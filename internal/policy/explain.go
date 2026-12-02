@@ -277,3 +277,32 @@ func groupDigits(n int64) string {
 	}
 	return b.String()
 }
+
+// ReachHost is one address a harness lets its sandbox ask to reach, as
+// written in the harness.
+type ReachHost struct {
+	Host  string `json:"host"`
+	Ports []int  `json:"ports,omitempty"`
+}
+
+// Reach is what a harness may ask to reach, for reporting it: "hcc explain"
+// and the web UI show it so a person can see what an agent may touch without
+// re-reading prose. It says what the harness asked for; whether any given
+// connection is allowed is still decided by CheckEgress.
+type Reach struct {
+	Hosts []ReachHost `json:"hosts,omitempty"`
+	// Private: the harness may also reach names on your own network, which
+	// is a separate grant and worth naming on its own.
+	Private bool `json:"private,omitempty"`
+}
+
+// Reach reports the harness's network permissions. A harness that asks for
+// no network reports nothing, which is the honest empty state.
+func (e *Engine) Reach() Reach {
+	net := e.h.Spec.Permissions.Network
+	r := Reach{Private: net.AllowPrivateNetworks}
+	for _, h := range net.Egress {
+		r.Hosts = append(r.Hosts, ReachHost{Host: h.Host, Ports: slices.Clone(h.Ports)})
+	}
+	return r
+}

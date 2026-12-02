@@ -899,6 +899,14 @@ type Check struct {
 	// Trigger is "schedule" or "loop" for harnesses that run
 	// unattended: starting them adds a schedule.
 	Trigger string `json:"trigger,omitempty"`
+	// Reach is what the sandbox may ask to reach, from the engine that
+	// decides every request: "what can this agent touch?" is the first
+	// question about an agent, and the answer must not be prose to parse.
+	Reach policy.Reach `json:"reach"`
+	// MaxCostUSD and MaxTokens are what the run and its helpers may spend,
+	// as written in the harness. Zero is no limit of that kind.
+	MaxCostUSD float64 `json:"maxCostUSD,omitempty"`
+	MaxTokens  int64   `json:"maxTokens,omitempty"`
 }
 
 func checkHarness(yamlDoc string) (Check, *spec.Harness) {
@@ -911,7 +919,8 @@ func checkHarness(yamlDoc string) (Check, *spec.Harness) {
 		return Check{Errors: splitErrors(err)}, nil
 	}
 	risk, why := e.Risk()
-	c := Check{Valid: true, Name: h.Metadata.Name, Target: h.Spec.Target, Risk: risk.String(), Reasons: why, Explain: e.Explain()}
+	c := Check{Valid: true, Name: h.Metadata.Name, Target: h.Spec.Target, Risk: risk.String(), Reasons: why,
+		Explain: e.Explain(), Reach: e.Reach(), MaxCostUSD: h.Spec.Budget.MaxCostUSD, MaxTokens: h.Spec.Budget.MaxTokens}
 	switch {
 	case h.Spec.Trigger.Schedule != "":
 		c.Trigger = "schedule"

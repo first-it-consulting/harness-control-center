@@ -44,6 +44,7 @@ const metrics = `(() => {
     .map((e) => e.className).filter((c) => c).slice(0, 4);
   return {
     innerWidth: innerWidth,
+    hash: location.hash.slice(0, 60),
     pageScrollX: document.documentElement.scrollWidth - innerWidth,
     viewScrollX: page ? page.scrollWidth - page.clientWidth : null,
     viewWidth: page ? Math.round(r(page).width) : null,

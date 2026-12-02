@@ -6,7 +6,7 @@
 
 const WHO = { agent: "agent", user: "you", system: "system" };
 
-const TERMINAL = new Set(["succeeded", "failed", "timed_out", "cancelled", "over_budget"]);
+import { TERMINAL } from "./states.js";
 
 const POLL_MS = 1000; // new lines from the agent
 const JOB_MS = 5000; // the job's own state and usage
