@@ -1,6 +1,8 @@
 package control
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The desktop side of remote access, all of it behind the loopback
@@ -215,5 +218,128 @@ func TestStartRemoteOverride(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(ts.dir, "control.yaml"))
 	if strings.Contains(string(data), "remote:") {
 		t.Errorf("--remote wrote the config:\n%s", data)
+	}
+}
+
+func TestRemoteFailedSaveKeepsListener(t *testing.T) {
+	ts := newTestServer(t)
+	ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"hcc.test"}}, nil)
+	got := ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"hcc.test"},
+		"certFile": "/nonexistent/c.pem", "keyFile": "/nonexistent/k.key"}, nil)
+	if got == 200 {
+		t.Fatal("a garbage certificate path was accepted")
+	}
+	var out struct {
+		Running bool `json:"running"`
+	}
+	ts.do("GET", "/api/remote", nil, &out)
+	if !out.Running {
+		t.Error("the failed save took the working listener down with it")
+	}
+}
+
+func TestRemoteStopsWithServe(t *testing.T) {
+	ts := newTestServer(t)
+	if err := ts.s.StartRemote("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	l, err := ListenLoopback("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ts.s.Serve(ctx, l) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Serve did not return")
+	}
+	if url, _ := ts.s.RemoteInfo(); url != "" {
+		t.Error("the remote face outlived the Control Center's shutdown")
+	}
+}
+
+func TestDevicePersistHoldsNoServerLocks(t *testing.T) {
+	ts := newTestServer(t)
+	// A device's last-seen persist runs while the hub's lock is held.
+	// If it ever waits for s.mu again, the Settings save - which takes
+	// s.mu and reaches the hub - can deadlock the whole Control
+	// Center. So: with both locks held by "someone else", the save
+	// must still finish, using only its own cfgMu.
+	devs := ts.s.hub.list()
+	ts.s.hub.mu.Lock()
+	ts.s.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- ts.s.saveRemoteDevices(devs) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("save: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the device persist waits for a lock a settings save also holds")
+	}
+	ts.s.mu.Unlock()
+	ts.s.hub.mu.Unlock()
+}
+
+func TestRemoteTLSPanicsOnCorruptKey(t *testing.T) {
+	dir := t.TempDir()
+	r := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.test"}}
+	if _, err := remoteTLS(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "remote-ca.key"), []byte("not PEM"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remoteTLS(dir, r); err == nil {
+		t.Error("a corrupt CA key was accepted")
+	}
+}
+
+func TestRemoteTLSCoversNewNames(t *testing.T) {
+	dir := t.TempDir()
+	r1 := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"one.test"}}
+	first, err := remoteTLS(dir, r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"one.test", "two.test"}}
+	second, err := remoteTLS(dir, r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Cert.Leaf == first.Cert.Leaf {
+		t.Error("the new name is not on a new certificate")
+	}
+	var has bool
+	for _, n := range second.Cert.Leaf.DNSNames {
+		if n == "two.test" {
+			has = true
+		}
+	}
+	if !has {
+		t.Errorf("the certificate does not cover the newly added name: %v", second.Cert.Leaf.DNSNames)
+	}
+	// The CA stays: the phone keeps its trust.
+	if !bytes.Equal(second.CAPEM, first.CAPEM) {
+		t.Error("the CA turned over with the certificate")
+	}
+}
+
+func TestPairBaseIPv6(t *testing.T) {
+	ts := newTestServer(t)
+	if err := ts.s.StartRemote("[::1]:0"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ts.s.remoteStop() })
+	url, _ := ts.s.RemoteInfo()
+	if !strings.HasPrefix(url, "https://[::1]:") {
+		t.Errorf("pair URL %q: an IPv6 address needs brackets", url)
 	}
 }

@@ -90,13 +90,16 @@ func (r Remote) Validate() error {
 			return fmt.Errorf("at most %d remote host names", MaxRemoteHosts)
 		}
 		for _, h := range r.Hosts {
+			if _, err := netip.ParseAddr(h); err == nil {
+				continue // an IP, IPv6 included: colons are part of it
+			}
 			if strings.Contains(h, ":") {
 				return fmt.Errorf("remote host %q must be a name or IP without a port", h)
 			}
 			if h != strings.ToLower(h) {
 				return fmt.Errorf("remote host %q must be lowercase", h)
 			}
-			if _, err := netip.ParseAddr(h); err != nil && !remoteHostRe.MatchString(h) {
+			if !remoteHostRe.MatchString(h) {
 				return fmt.Errorf("remote host %q is neither an IP nor a lowercase name", h)
 			}
 		}

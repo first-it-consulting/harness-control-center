@@ -124,7 +124,10 @@ type Server struct {
 
 	// hub is the remote listener's pairing and device bookkeeping
 	// (ADR-0024); remoteMu guards the running listener's state.
-	hub           *remoteHub
+	hub *remoteHub
+	// cfgMu serializes every read-modify-write of control.yaml. It is
+	// a leaf: nothing under it takes the hub's or the server's lock.
+	cfgMu         sync.Mutex
 	remoteMu      sync.Mutex
 	remoteSrv     *http.Server
 	remoteAddr    string // what the listener actually bound
@@ -275,7 +278,9 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(sctx)
+	err = srv.Shutdown(sctx)
+	s.remoteStop() // the remote face goes with the rest of it
+	return err
 }
 
 // HeartbeatInterval is how often a running Control Center contacts every

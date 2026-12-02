@@ -83,6 +83,9 @@ func remoteTLS(dir string, r Remote) (*remoteMaterial, error) {
 		return nil, fmt.Errorf("%s: %w", caPath, err)
 	}
 	caKeyBlock, _ := pem.Decode(caKey)
+	if caKeyBlock == nil {
+		return nil, fmt.Errorf("%s is not a PEM key", caKeyPath)
+	}
 	caKeyGo, err := x509.ParseECPrivateKey(caKeyBlock.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", caKeyPath, err)
@@ -97,11 +100,12 @@ func remoteTLS(dir string, r Remote) (*remoteMaterial, error) {
 	}
 	needNew := certPEM == nil || keyPEM == nil
 	if !needNew {
-		// Reuse the certificate while it has life left; a CA the phone
+		// Reuse the certificate while it has life left and still names
+		// everything the listener will answer to; a CA the phone
 		// trusted stays, only the short server certificate turns over.
 		if cb, _ := pem.Decode(certPEM); cb != nil {
 			old, perr := x509.ParseCertificate(cb.Bytes)
-			needNew = perr != nil || time.Until(old.NotAfter) < certRenewAfter
+			needNew = perr != nil || time.Until(old.NotAfter) < certRenewAfter || !sameNames(old, r)
 		} else {
 			needNew = true
 		}
@@ -209,6 +213,55 @@ func newServerCert(ca *x509.Certificate, caKey *ecdsa.PrivateKey, r Remote) (cer
 
 func netipToIP(a netip.Addr) net.IP {
 	return net.IP(a.AsSlice())
+}
+
+// sameNames says whether a kept certificate already covers exactly the
+// addresses and names the listener will answer to.
+func sameNames(cert *x509.Certificate, r Remote) bool {
+	wantDNS := []string{}
+	wantIPs := []net.IP{}
+	if ap, err := netip.ParseAddrPort(r.Listen); err == nil {
+		wantIPs = append(wantIPs, netipToIP(ap.Addr()))
+	}
+	for _, h := range r.Hosts {
+		if a, err := netip.ParseAddr(h); err == nil {
+			ip := netipToIP(a)
+			found := false
+			for _, x := range wantIPs {
+				if x.Equal(ip) {
+					found = true
+				}
+			}
+			if !found {
+				wantIPs = append(wantIPs, ip)
+			}
+		} else {
+			wantDNS = append(wantDNS, h)
+		}
+	}
+	return equalSetsStrings(cert.DNSNames, wantDNS) && equalSetsIPs(cert.IPAddresses, wantIPs)
+}
+
+func equalSetsStrings(a, b []string) bool {
+	x := append([]string(nil), a...)
+	y := append([]string(nil), b...)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
+}
+
+func equalSetsIPs(a, b []net.IP) bool {
+	x := make([]string, len(a))
+	for i, ip := range a {
+		x[i] = ip.String()
+	}
+	y := make([]string, len(b))
+	for i, ip := range b {
+		y[i] = ip.String()
+	}
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }
 
 func randSerial() (*big.Int, error) {

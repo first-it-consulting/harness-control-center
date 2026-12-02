@@ -30,9 +30,12 @@ func ListenRemote(addr string, tlsConfig *tls.Config) (net.Listener, error) {
 	return tls.NewListener(l, tlsConfig), nil
 }
 
+// saveRemoteDevices writes the device list into control.yaml. It takes
+// no lock but cfgMu: a caller may hold the hub's, and cfgMu must stay
+// a leaf so the two orders can never cross.
 func (s *Server) saveRemoteDevices(devs []Device) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	cfg, err := LoadConfig(s.cfgPath)
 	if err != nil {
 		return err
@@ -52,8 +55,8 @@ func (s *Server) pairBase() string {
 // remoteApply stops the current listener and starts one for cfg, off
 // when cfg has no address. The caller has validated cfg.
 func (s *Server) remoteApply(cfg Remote) error {
-	s.remoteStop()
 	if cfg.Listen == "" {
+		s.remoteStop()
 		return nil
 	}
 	m, err := remoteTLS(filepath.Dir(s.cfgPath), cfg)
@@ -67,9 +70,25 @@ func (s *Server) remoteApply(cfg Remote) error {
 		}
 	}
 	tlsConfig := &tls.Config{Certificates: []tls.Certificate{m.Cert}, MinVersion: tls.VersionTLS12}
+	// Bind the new one before the old one goes down, so a bad address
+	// or a busy port cannot leave the Control Center unreachable: the
+	// listener that worked keeps working and the settings stay as they
+	// were. Only a restart on the very same address has to make room
+	// first.
 	l, err := ListenRemote(cfg.Listen, tlsConfig)
 	if err != nil {
-		return fmt.Errorf("listening on %s: %w", cfg.Listen, err)
+		s.remoteMu.Lock()
+		same := s.remoteAddr != "" && s.remoteAddr == cfg.Listen
+		s.remoteMu.Unlock()
+		if !same {
+			return fmt.Errorf("listening on %s: %w", cfg.Listen, err)
+		}
+		s.remoteStop()
+		if l, err = ListenRemote(cfg.Listen, tlsConfig); err != nil {
+			return fmt.Errorf("listening on %s: %w", cfg.Listen, err)
+		}
+	} else {
+		s.remoteStop()
 	}
 	rl := &remoteListener{hub: s.hub, hosts: hosts, caPEM: m.CAPEM, api: s.remoteAPI(), log: s.log}
 	srv := &http.Server{
@@ -149,10 +168,7 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	s.mu.Lock()
-	devices := s.cfg.Remote.Devices
-	s.mu.Unlock()
-	next := Remote{Listen: strings.TrimSpace(in.Listen), Hosts: in.Hosts, CertFile: in.CertFile, KeyFile: in.KeyFile, Devices: devices}
+	next := Remote{Listen: strings.TrimSpace(in.Listen), Hosts: in.Hosts, CertFile: in.CertFile, KeyFile: in.KeyFile}
 	if err := next.Validate(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -161,15 +177,27 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	s.mu.Lock()
-	s.cfg.Remote = next
-	cfg := *s.cfg
-	cfg.Remote.Devices = s.hub.list()
-	s.mu.Unlock()
-	if err := SaveConfig(s.cfgPath, &cfg); err != nil {
+	// The device list in the file is always current (every membership
+	// change saves through the same lock), so the settings write keeps
+	// whatever the file holds and touches only the four settings.
+	s.cfgMu.Lock()
+	cfg, err := LoadConfig(s.cfgPath)
+	if err != nil {
+		s.cfgMu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	cfg.Remote.Listen, cfg.Remote.Hosts = next.Listen, next.Hosts
+	cfg.Remote.CertFile, cfg.Remote.KeyFile = next.CertFile, next.KeyFile
+	if err := SaveConfig(s.cfgPath, cfg); err != nil {
+		s.cfgMu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.cfgMu.Unlock()
+	s.mu.Lock()
+	s.cfg.Remote = cfg.Remote
+	s.mu.Unlock()
 	s.remoteGet(w, nil)
 }
 
@@ -293,5 +321,5 @@ func (s *Server) pairBaseLocked() string {
 			break
 		}
 	}
-	return "https://" + host + ":" + strconv.Itoa(int(ap.Port())) + "/pair?code="
+	return "https://" + net.JoinHostPort(host, strconv.Itoa(int(ap.Port()))) + "/pair?code="
 }

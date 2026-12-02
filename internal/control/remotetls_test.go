@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -174,7 +175,9 @@ func TestWriteOwnerOnlyForcesMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows has no owner-only modes to check; the chmod there is a
+	// no-op that must not fail the write.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v after writeOwnerOnly, want 0600", info.Mode().Perm())
 	}
 	data, err := os.ReadFile(path)
