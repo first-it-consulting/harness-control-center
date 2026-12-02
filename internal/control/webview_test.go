@@ -1879,3 +1879,51 @@ if (say(find(view.root, ".agent-panel")).includes("Approved in the last day")) {
 
 console.log("OK");
 `
+
+// TestDevicesPage checks the "Reach from other devices" page: the
+// listener state, the paired device with its Remove button, and that
+// Remove really deletes and says so.
+func TestDevicesPage(t *testing.T) {
+	runViewTest(t, `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/remote") {
+    return { listen: "192.168.1.10:7443", hosts: ["hcc.test"], running: true, ownCA: true, fingerprint: "AA:BB" };
+  }
+  if (path === "/api/devices") {
+    return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z" }] };
+  }
+  if (method === "DELETE" && path === "/api/devices/Pixel") return { ok: "removed" };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+let said = "";
+const ui = {
+  h,
+  api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: (m) => { said = m; },
+};
+await devicesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => {
+  for (const c of el.childNodes || []) {
+    if (c.nodeType === 1 || c.childNodes) { out.push(c); walk(c, out); }
+  }
+  return out;
+};
+if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
+if (!root.textContent.includes("AA:BB")) throw new Error("the CA fingerprint is missing");
+const remove = walk(root).find((e) => e.tagName === "button" && e.textContent === "Remove");
+if (!remove) throw new Error("no Remove button");
+remove.click();
+await new Promise((r) => setTimeout(r, 0));
+if (!calls.includes("DELETE /api/devices/Pixel")) throw new Error("Remove did not delete");
+if (!said.includes("removed")) throw new Error("no word about the removal: " + said);
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}

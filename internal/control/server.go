@@ -121,6 +121,18 @@ type Server struct {
 	credMu sync.Mutex
 	// providerClient asks model providers for their models.
 	providerClient *http.Client
+
+	// hub is the remote listener's pairing and device bookkeeping
+	// (ADR-0024); remoteMu guards the running listener's state.
+	hub           *remoteHub
+	remoteMu      sync.Mutex
+	remoteSrv     *http.Server
+	remoteAddr    string // what the listener actually bound
+	remoteFP      string // our CA's fingerprint, "" with the user's certificate
+	remoteCAPEM   []byte
+	remoteHosts   []string
+	lastPairURL   string
+	lastPairUntil time.Time
 }
 
 // NewServer returns a Control Center using the config file at cfgPath and
@@ -132,6 +144,8 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	}
 	s := &Server{cfgPath: cfgPath, lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
 	s.installs.activeJobs = s.activeJobs
+	s.hub = newRemoteHub(time.Now, log, s.saveRemoteDevices, s.pairBase)
+	s.hub.load(cfg.Remote.Devices)
 	if home, err := os.UserHomeDir(); err == nil {
 		s.sshConfig = filepath.Join(home, ".ssh", "config")
 	}
@@ -201,6 +215,13 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/runners/{runner}/settings", s.settingsGet)
 	mux.HandleFunc("PUT /api/runners/{runner}/settings", s.settingsSet)
 	mux.HandleFunc("GET /api/local", s.localState)
+	mux.HandleFunc("GET /api/remote", s.remoteGet)
+	mux.HandleFunc("PUT /api/remote", s.remotePut)
+	mux.HandleFunc("POST /api/remote/paircode", s.paircode)
+	mux.HandleFunc("GET /api/remote/qr.png", s.pairQR)
+	mux.HandleFunc("GET /api/remote/ca.pem", s.remoteCA)
+	mux.HandleFunc("GET /api/devices", s.devicesGet)
+	mux.HandleFunc("DELETE /api/devices/{name}", s.deviceDelete)
 	mux.HandleFunc("POST /api/local/setup", s.localSetup)
 	mux.HandleFunc("POST /api/local/stop", s.localStop)
 	s.handler = s.auth.guard(mux)
