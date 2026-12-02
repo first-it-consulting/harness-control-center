@@ -531,6 +531,10 @@ func validateSupervise(s *Spec, add addFunc) {
 	if s.Session == nil {
 		add("spec.supervise", "a supervisor has to be a live session as well, so add spec.session. Without one the job ends after its first turn and there is nothing left to watch.")
 	}
+	if s.Supervisor != "" {
+		add("spec.supervisor", "a supervisor cannot be supervised itself (here by %q). Two of them naming each other, or one naming itself, turns \"who decides for this agent\" into a question with no answer - and a supervisor that approves for itself is the one thing this is not for.",
+			s.Supervisor)
+	}
 	if su.MaxStarts < MinSuperviseStarts || su.MaxStarts > MaxSuperviseStarts {
 		add("spec.supervise.maxStarts", "must be a whole number of runs from %d to %d, and %d is not.",
 			MinSuperviseStarts, MaxSuperviseStarts, su.MaxStarts)
@@ -561,11 +565,13 @@ func validateSupervise(s *Spec, add addFunc) {
 	if s.Permissions.Network.AllowPrivateNetworks {
 		add("spec.permissions.network.allowPrivateNetworks", "a supervisor cannot be allowed to reach the local network: %s.", why)
 	}
-	// The model's own credential and its own host are not a widening: they
-	// are how the supervisor thinks at all.
-	host := ""
+	// The model's own credential and its own host and port are not a
+	// widening: they are how the supervisor thinks at all. Everything else
+	// on that machine, and every name under the domain it lives in, is.
+	mHost, mPort := "", 0
 	if s.Model != nil {
-		host = modelHost(s.Model.Endpoint)
+		_, h, port := s.Model.EndpointHostPort()
+		mHost, mPort = NormalizeHost(h), port
 	}
 	allowed := ""
 	if s.Model != nil {
@@ -579,9 +585,19 @@ func validateSupervise(s *Spec, add addFunc) {
 		}
 	}
 	for _, r := range s.Permissions.Network.Egress {
-		if host == "" || !sameHost(r.Host, host) {
+		if strings.HasPrefix(r.Host, "*.") {
+			add("spec.permissions.network.egress", "a supervisor cannot use a wildcard host (%s): %s. It may only reach the host of its own model (%s), named exactly.",
+				r.Host, why, mHost)
+			break
+		}
+		if mHost == "" || NormalizeHost(r.Host) != mHost {
 			add("spec.permissions.network.egress", "a supervisor may only reach the host of its own model%s: %s.",
-				named(host), why)
+				named(mHost), why)
+			break
+		}
+		if len(r.Ports) != 1 || r.Ports[0] != mPort {
+			add("spec.permissions.network.egress", "a supervisor may only reach the host of its own model (%s) on the port its model is reached on (%d), and this rule names %s. Another port there opens whatever else answers on that machine: %s.",
+				mHost, mPort, portList(r.Ports), why)
 			break
 		}
 	}
@@ -595,20 +611,11 @@ func named(v string) string {
 	return " (" + v + ")"
 }
 
-// modelHost is the host part of an endpoint URL, as the egress rules name it.
-func modelHost(endpoint string) string {
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return ""
+// portList puts the ports of one rule in a sentence.
+func portList(ports []int) string {
+	parts := make([]string, 0, len(ports))
+	for _, p := range ports {
+		parts = append(parts, strconv.Itoa(p))
 	}
-	return u.Hostname()
-}
-
-// sameHost compares an egress rule with a host, allowing the leading wildcard
-// a rule may carry.
-func sameHost(rule, host string) bool {
-	if rule == host {
-		return true
-	}
-	return strings.HasPrefix(rule, "*.") && strings.HasSuffix(host, rule[1:])
+	return strings.Join(parts, ", ")
 }

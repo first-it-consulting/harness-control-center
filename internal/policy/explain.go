@@ -40,6 +40,7 @@ func (r Risk) String() string {
 //	+1 any subagents          +2 private networks
 //	+1 http model endpoint    +1 runs unattended (schedule or loop)
 //	+3 secrets handed to the agent (always high: it can read and send them)
+//	+1 controls other agents  +3 decides approvals for them by its prompt
 //
 // 0 is low, 1-2 medium, 3+ high.
 func (e *Engine) Risk() (Risk, []string) {

@@ -105,11 +105,6 @@ func TestSuperviseLockdown(t *testing.T) {
 			say:   "secret",
 		},
 		{
-			name:  "another credential",
-			extra: "    credentials: [modelkey, github]",
-			say:   "credential",
-		},
-		{
 			name:  "an MCP server",
 			extra: "  mcp:\n    servers:\n      - {name: tools, url: 'https://mcp.example'}",
 			say:   "MCP",
@@ -154,6 +149,30 @@ func TestSuperviseLockdown(t *testing.T) {
 				t.Errorf("the refusal speaks the library's words:\n%s", first)
 			}
 		})
+	}
+}
+
+// TestSuperviseLockdownCredential: the model's own credential is allowed and
+// a second one is not. This is its own test because the case has to replace
+// the base line rather than add another credentials key - adding one makes the
+// document a duplicate key, which is refused for the wrong reason and leaves
+// the rule itself untested.
+func TestSuperviseLockdownCredential(t *testing.T) {
+	doc := strings.Replace(supervisorDoc(""), "credentials: [modelkey]", "credentials: [modelkey, github]", 1)
+	err := parseDoc(t, doc)
+	if err == nil {
+		t.Fatalf("a supervisor with a second credential was accepted:\n%s", doc)
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	if !strings.Contains(first, "credential") {
+		t.Errorf("the refusal does not name the credential rule:\n%s", first)
+	}
+	// A credential with nothing of its own to compare against: the model has
+	// none, so none is allowed.
+	bare := strings.Replace(strings.Replace(supervisorDoc(""), ", credential: modelkey", "", 1),
+		"credentials: [modelkey]", "credentials: [github]", 1)
+	if err := parseDoc(t, bare); err == nil {
+		t.Error("a supervisor with a credential and no model credential was accepted")
 	}
 }
 
@@ -378,4 +397,93 @@ func FuzzParseBundle(f *testing.F) {
 			seen[a.Metadata.Name] = true
 		}
 	})
+}
+
+// TestSuperviseEgressIsExactlyTheModel: "only the model host" has to mean the
+// host and the port, or the lockdown is a suggestion. A wildcard one level
+// above the model host opens every name under it, and a rule naming the model
+// host on another port opens whatever else answers there.
+func TestSuperviseEgressIsExactlyTheModel(t *testing.T) {
+	cases := []struct {
+		name string
+		rule string
+		say  string
+	}{
+		{"a wildcard above the model host", "        - {host: '*.example', ports: [443]}", "wildcard"},
+		{"another port on the model host", "        - {host: api.example, ports: [22]}", "443"},
+		{"the model port and one more", "        - {host: api.example, ports: [443, 22]}", "22"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := parseDoc(t, supervisorDoc(tc.rule))
+			if err == nil {
+				t.Fatalf("a supervisor was accepted with %s:\n%s", tc.name, supervisorDoc(tc.rule))
+			}
+			if !strings.Contains(err.Error(), tc.say) {
+				t.Errorf("the refusal does not say %s:\n%s", tc.say, err)
+			}
+		})
+	}
+}
+
+// TestSuperviseEgressComparesTheHostNameNotItsSpelling: an endpoint written
+// with capitals or a trailing dot names the same host the egress rule has to
+// be written as, and a refusal that echoes the raw spelling tells a person to
+// write something that will never match.
+// TestSuperviseEgressAllowsThePlainRule: a rule naming only the model host
+// takes the secure port the defaults give it, which is the port the model is
+// reached on - the lockdown has to allow the file a person writes without
+// thinking about it.
+func TestSuperviseEgressAllowsThePlainRule(t *testing.T) {
+	if err := parseDoc(t, supervisorDoc("        - {host: api.example}")); err != nil {
+		t.Errorf("a rule naming only the model host was refused:\n%v", err)
+	}
+}
+
+func TestSuperviseEgressComparesTheHostNameNotItsSpelling(t *testing.T) {
+	doc := strings.Replace(supervisorDoc(""), "endpoint: 'https://api.example'", "endpoint: 'https://API.Example.'", 1)
+	if err := parseDoc(t, doc); err != nil {
+		t.Errorf("a supervisor whose endpoint differs only in spelling was refused:\n%v", err)
+	}
+}
+
+// TestSupervisorCannotBeSupervised: a supervisor that names a supervisor is
+// either a chain nobody asked for or an agent approving its own gates, and
+// "who is in charge of this one" stops being one question.
+func TestSupervisorCannotBeSupervised(t *testing.T) {
+	for _, name := range []string{"someone-else", "boss"} {
+		t.Run(name, func(t *testing.T) {
+			doc := strings.Replace(supervisorDoc(""), "  supervise: {}\n",
+				"  supervisor: "+name+"\n  supervise: {}\n", 1)
+			err := parseDoc(t, doc)
+			if err == nil {
+				t.Fatalf("a supervisor naming %q as its supervisor was accepted", name)
+			}
+			if !strings.Contains(err.Error(), "supervisor") {
+				t.Errorf("the refusal does not name the setting:\n%s", err)
+			}
+		})
+	}
+}
+
+// TestParseBundleNamesTheSettingInALaterDocument: a multi-document file is
+// still a file a person has to fix, so the sentence from #53 has to name the
+// setting there too, not just point at a line.
+func TestParseBundleNamesTheSettingInALaterDocument(t *testing.T) {
+	bad := "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: third}\nspec:\n" +
+		"  runtime: claude-code\n  prompt: work\n  pretendField: 3\n"
+	_, _, err := ParseBundle(bundleOf(supervisorDoc(""), agentDoc("worker", "boss"), bad))
+	if err == nil {
+		t.Fatal("a bundle with an unknown setting in its third document was accepted")
+	}
+	text := err.Error()
+	if !strings.Contains(text, "pretendField") {
+		t.Errorf("the refusal does not name the setting:\n%s", text)
+	}
+	if strings.Contains(text, "at the top level") {
+		t.Errorf("the refusal says the wrong place for a setting under spec:\n%s", text)
+	}
+	if !strings.Contains(text, "spec") {
+		t.Errorf("the refusal does not name the setting it is under:\n%s", text)
+	}
 }
