@@ -278,9 +278,13 @@ func TestRemotePairPageAssets(t *testing.T) {
 			t.Errorf("%s got %d: the pairing page cannot work without it", p, rep.code)
 		}
 	}
-	// But not the app's files or anything else.
-	if rep := doRemote(t, srv, "GET", "/app.js", "", nil); rep.code != http.StatusNotFound {
-		t.Error("the whole web directory is served")
+	// But only the fixed names: files the app does not ship under these
+	// names are not fetched from anywhere. (The app's own files became
+	// part of the remote face in the phone-layout step.)
+	for _, p := range []string{"/nope.js", "/harnesses/haiku.yaml", "/../control.yaml"} {
+		if rep := doRemote(t, srv, "GET", p, "", nil); rep.code == http.StatusOK {
+			t.Errorf("GET %s got 200: the web directory is being read by path", p)
+		}
 	}
 }
 
