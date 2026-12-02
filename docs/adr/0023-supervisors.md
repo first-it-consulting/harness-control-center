@@ -56,11 +56,16 @@ gates, budgets, the kill switch.
   reach the supervisor only through `read`, as untrusted text, exactly
   like an A2A answer.
 - **A supervisor reads untrusted text, so it is locked down.** The spec
-  refuses a supervisor that holds secrets, installed tools, subagents,
-  MCP servers or private-network access: everything it can send out
-  could go with text it only repeated. What it keeps is its own allowted
-  egress, its own gates, its own budget - each checked by the ordinary
-  path, not by this one.
+  refuses a supervisor that holds secrets, installed tools, subagents or
+  MCP servers, and its egress is pinned to exactly the host and port of
+  its own model, named, no wildcards: everything it can send out could
+  go with text it only repeated. `allowPrivateNetworks` is allowed only
+  in that pinned shape, because for most people the model server lives
+  on their own network: the flag only lets an allowlisted name resolve
+  to a private address, and with the model as the only name it opens
+  exactly the model server and nothing else. What it keeps is its own
+  gates, its own budget - each checked by the ordinary path, not by
+  this one.
 - **Approving for another agent is opt-in, counted, and taken away at a
   click.** `approve.enabled` lets it answer its agents' gates with a
   reason; refusals are always free, so it is never pushed to approve to
@@ -85,11 +90,11 @@ gates, budgets, the kill switch.
   the conversation and taking approving away. Injection into the
   supervisor itself is not solved - it is documented and bounded, as
   injection into any agent is.
-- The lockdown has a shape consequence: a supervisor's model endpoint
-  must be reachable without private-network access, so a LAN model
-  server (http://nas.lan, a WireGuard address) cannot serve a supervisor
-  - the spec refuses the harness before anything starts. Supervising
-  agents needs a model endpoint at a public address.
+- The lockdown leaves one deliberate door: a LAN or VPN model server
+  may serve a supervisor, but only as the single pinned egress rule
+  above, and `allowPrivateNetworks` still says in the explanation and
+  the risk rating that it reaches the own network. The proxy re-checks
+  every resolved address per connection as for any job.
 - Supervisor and agents must run on one runner: the catalog travels with
   the job and the proxy answers only its own guest. Cross-runner
   supervision is out of scope (and would need a channel the threat model
