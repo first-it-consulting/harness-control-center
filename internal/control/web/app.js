@@ -2,6 +2,7 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
+import { homeView } from "./home.js";
 import { localPanel } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -216,6 +217,7 @@ function route() {
     // The old front pages all lead to the one list of agents now. The runs
     // table and the spend view did not lose their value, they just moved
     // out of the way, and Settings reaches both.
+    home: () => homePage(),
     dashboard: () => location.replace("#/agents"),
     jobs: () => location.replace("#/agents"),
     agents: () => agentsPage(),
@@ -237,7 +239,7 @@ function route() {
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
   // Object.prototype through the table.
-  if (parts[0] === "") location.replace("#/agents");
+  if (parts[0] === "") homePage();
   else if (Object.hasOwn(routes, parts[0])) routes[parts[0]]();
   else notFoundView();
   view.focus();
@@ -264,6 +266,40 @@ const JOB_FILTERS = [
   ["active", "Running or waiting", (j) => !TERMINAL.has(j.state)],
   ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
 ];
+
+// homeConfirm is the one gate between a sentence and an agent running: the
+// explanation the policy engine wrote, the risk, and an explicit choice.
+// The same dialog shape the harness page uses, so there is one way to be
+// asked this.
+function homeConfirm(c, handlers) {
+  set(dialog, h("div", {},
+    h("h1", {}, c.trigger ? "Schedule this agent?" : "Start this agent?"),
+    c.trigger && h("div", { class: "warn-box" },
+      "This adds a schedule: the runner starts it again on its own, without asking you, until you pause or delete it."),
+    ...checkBlock(c),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", type: "button", onclick: () => { dialog.close(); handlers.onStart(); } },
+        c.trigger ? "Add the schedule" : "Start"),
+      h("button", { type: "button", onclick: () => { dialog.close(); handlers.onEdit(); } }, "Edit details"),
+      h("button", { type: "button", onclick: () => dialog.close() }, "Back"))));
+  dialog.showModal();
+}
+
+// homePage is the front page: one question, one box.
+async function homePage() {
+  const root = h("div", {});
+  show(root);
+  const page = homeView({
+    h, api, say, fail, plural, badge,
+    openConfirm: homeConfirm,
+    go: (hash) => { location.hash = hash; },
+  }, { root });
+  try {
+    await page.load();
+  } catch (err) {
+    fail(err);
+  }
+}
 
 // agentsPage is the list of every agent. It refreshes on the same beat as
 // the sidebar and stops when you navigate away.

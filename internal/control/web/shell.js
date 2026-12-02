@@ -10,7 +10,7 @@
 import { plainState } from "./states.js";
 
 const NAV = [
-  ["new", "New agent", "#/new", "Start an agent from a sentence."],
+  ["home", "New agent", "#/", "Start an agent from a sentence."],
   ["agents", "Agents", "#/agents", "Every agent, what each is doing, and a search box."],
   ["schedules", "Schedules", "#/schedules", "Agents that run on a clock."],
   ["settings", "Settings", "#/settings", "Runners, models, network, secrets, harness files."],
@@ -21,7 +21,7 @@ const NAV = [
 // Runners, models, network and secrets all live under Settings now, so a
 // page about one of them lights Settings.
 const TABS = { runner: "settings", runners: "settings", models: "settings", network: "settings",
-  credentials: "settings", harness: "settings", harnesses: "settings", new: "new",
+  credentials: "settings", harness: "settings", harnesses: "settings", new: "home", home: "home",
   agent: "agents", agents: "agents", job: "agents", jobs: "agents",
   runs: "settings", usage: "settings",
   schedules: "schedules", settings: "settings" };
@@ -56,7 +56,7 @@ export function mountShell(deps, mount) {
   }, "Stop everything");
 
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
-    h("a", { class: "brand", href: "#/agents", title: "Every agent you have" },
+    h("a", { class: "brand", href: "#/", title: "Start an agent, or see them all" },
       h("img", { src: "icon.svg", alt: "", width: "22", height: "22" }),
       h("span", {}, "Harness Control")),
     nav, agents, allAgents, kill);

@@ -546,3 +546,80 @@ a.agents-open {
 .agents-note {
   margin: 0.25rem 0 0.5rem;
 }
+
+/* Home: one box to write in, the choices under it, two cards below. */
+.home-box {
+  width: 100%;
+  min-height: 6rem;
+  margin: 0.75rem 0 0.6rem;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.home-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+  align-items: flex-end;
+  margin-bottom: 1.5rem;
+}
+
+/* One choice: its name above the control, so a row of them lines up and
+   each still reads on its own when the page wraps. */
+.home-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.home-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.home-control {
+  min-width: 13rem;
+}
+
+.home-choice select,
+.home-choice input {
+  width: 100%;
+}
+
+.home-choice .home-cron {
+  min-width: 0;
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+.home-choices .primary {
+  height: 2.1rem;
+}
+
+/* On a phone each choice gets its own line and the full width of it. */
+@media (max-width: 640px) {
+  .home-choice {
+    flex: 1 1 100%;
+  }
+
+  .home-control {
+    min-width: 0;
+  }
+}
+
+.home-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.75rem;
+}
+
+.home-cards .card h2 {
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
