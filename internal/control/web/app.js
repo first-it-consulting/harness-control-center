@@ -12,7 +12,7 @@ import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
-import { TERMINAL, problemItems, why } from "./states.js";
+import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -229,7 +229,7 @@ function route() {
     refresh = null;
   }
   say("");
-  const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  const parts = hashParts(location.hash);
   shell.setActiveNav(parts[0]);
   shell.setOpen(false);
   const routes = {

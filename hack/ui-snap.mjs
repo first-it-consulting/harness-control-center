@@ -11,11 +11,38 @@
 // metrics. A page that scrolls sideways, or a kill switch pushed off
 // screen, shows up there before it shows up in a review.
 //
-// The login token is a secret: pass it on this command line only, never in
-// a file that gets committed.
+// The login token is a secret, so it has three ways in, best first:
+//
+//   HCC_UI_LOGIN='http://127.0.0.1:7878/login?token=…' node hack/ui-snap.mjs
+//   node hack/ui-snap.mjs --login -            (the URL on stdin)
+//   node hack/ui-snap.mjs --login 'http://…'   (a command line: anyone
+//       signed in on this machine can read it with ps, and it lands in the
+//       shell history - use it only when the other two are awkward)
+//
+// What is never acceptable is the URL in a file that gets committed.
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
-const loginURL = args.login;
+// Needs node 21 or newer: the global WebSocket and fetch this script uses
+// arrived there (fetch in 18, WebSocket in 21), and on an older node the
+// failure is a mysterious "WebSocket is not defined" halfway through.
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+if (nodeMajor < 21) {
+  console.error("this script needs node >= 21 for a global WebSocket and fetch; this is node " + process.versions.node);
+  process.exit(2);
+}
+
+let loginURL = process.env.HCC_UI_LOGIN || args.login;
+if (loginURL === "-" && process.stdin.isTTY) {
+  console.error("--login - reads the URL from stdin, and stdin is a terminal here: pipe the link in, e.g. printf %s '<url>' | node hack/ui-snap.mjs --login -");
+  process.exit(2);
+}
+if (loginURL === "-") {
+  const fsPre = await import("node:fs/promises");
+  loginURL = (await fsPre.readFile("/dev/stdin", "utf8")).trim();
+}
+if (loginURL && args.login && loginURL === args.login) {
+  console.error("warning: the login token on a command line can be read by anyone signed in on this machine (ps) and stays in the shell history; prefer HCC_UI_LOGIN or --login -.");
+}
 const pagePath = args.path || "#/dashboard";
 const widths = (args.widths || "1770,976,400").split(",").map(Number);
 const outDir = args.out || "/tmp/ui-snap";
@@ -56,13 +83,27 @@ const metrics = `(() => {
 
 for (const width of widths) {
   const height = Number(args.height || 1000);
-  const port = 9333 + (width % 40);
+  // Port 0: Chrome picks a free one and writes it beside the profile. The
+  // arithmetic this script used to do (9333 + width % 40) gave two widths
+  // that share a remainder the same port, and a second Chrome that cannot
+  // bind it leaves the script talking to the first one - screenshots of the
+  // wrong width, printed as if they were the width asked for.
+  const profile = `${outDir}/profile-${width}`;
   const proc = spawn(CHROME, [
     "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-    `--remote-debugging-port=${port}`, `--user-data-dir=${outDir}/profile-${width}`,
+    "--remote-debugging-port=0", `--user-data-dir=${profile}`,
     `--window-size=${width},${height}`, "about:blank",
   ], { stdio: "ignore" });
   try {
+    let port = 0;
+    for (let i = 0; i < 80 && !port; i++) {
+      await sleep(250);
+      try {
+        port = Number((await fs.readFile(`${profile}/DevToolsActivePort`, "utf8")).split("\n")[0]);
+      } catch { /* Chrome has not written it yet */ }
+    }
+    if (!port) throw new Error("chrome wrote no DevToolsActivePort in " + profile);
+
     let target;
     for (let i = 0; i < 80 && !target; i++) {
       await sleep(250);
