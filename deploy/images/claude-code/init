@@ -188,8 +188,19 @@ fi
 export DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
 	CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 USE_BUILTIN_RIPGREP=0
 
+# The agent line. A live session (ADR-0022) runs it through
+# hcc-guest session, which carries the conversation to and from the runner
+# over the proxy, so people can answer the agent while it works; its
+# messages arrive as further prompts. Without it the agent runs unattended,
+# exactly as before.
+AGENT_CMD="/usr/local/bin/claude -p --output-format text --dangerously-skip-permissions $MCP_ARGS"
+if [ "$(echo "$TASK" | jq -r '.session // empty')" = "true" ] && [ -n "$HCC_PROXY" ]; then
+	AGENT_CMD="hcc-guest session -- /usr/local/bin/claude -p --input-format stream-json --output-format stream-json --verbose --dangerously-skip-permissions $MCP_ARGS"
+	# The relay talks to the proxy's own address: never through a proxy.
+	export NO_PROXY="${HCC_PROXY%:*}" no_proxy="${HCC_PROXY%:*}"
+fi
 echo "HCC-RESULT-BEGIN"
-su -s /bin/sh agent -c "cd /tmp/workspace && /usr/local/bin/claude -p --output-format text --dangerously-skip-permissions $MCP_ARGS </tmp/prompt.txt" 2>&1
+su -s /bin/sh agent -c "cd /tmp/workspace && $AGENT_CMD </tmp/prompt.txt" 2>&1
 rc=$?
 hcc_save_results /tmp/workspace
 # Printed by init, right before the result line, after the agent exited:
