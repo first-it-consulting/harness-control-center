@@ -8,12 +8,18 @@ import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
+import { mountShell } from "./shell.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
 // attributes, never by parsing HTML. A test enforces that.
 
-const view = document.getElementById("view");
+// The shell (sidebar, main area, kill switch) is built first: the pages
+// render into what it hands back, and the approvals banner and the notice
+// live above them.
+const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything() }, document.getElementById("shell"));
+
+const view = shell.view;
 const dialog = document.getElementById("dialog");
 const notice = document.getElementById("notice");
 const approvalsBox = document.getElementById("approvals");
@@ -192,11 +198,8 @@ function route() {
   }
   say("");
   const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  for (const a of document.querySelectorAll("nav a")) {
-    // A detail page belongs to its list's tab.
-    const tab = { runner: "runners", harness: "harnesses", new: "harnesses", job: "jobs" }[parts[0]] || parts[0] || "dashboard";
-    a.classList.toggle("active", a.dataset.nav === tab);
-  }
+  shell.setActiveNav(parts[0]);
+  shell.setOpen(false);
   const routes = {
     dashboard: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
     jobs: () => jobsView(parts[1] || ""),
@@ -211,6 +214,7 @@ function route() {
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
     sessions: () => sessionsView(parts[1], parts[2]),
+    settings: () => settingsView(),
   };
   if (parts[0] === "") routes.dashboard();
   else if (routes[parts[0]]) routes[parts[0]]();
@@ -1177,7 +1181,9 @@ function approvalCard(a) {
 
 // --- kill switch ---
 
-document.getElementById("stop-all").addEventListener("click", async () => {
+// killEverything is the kill switch: the sidebar's button and the narrow
+// screen's button both come here.
+async function killEverything() {
   if (!confirm("Stop every job on every runner, pause every schedule, and refuse new jobs until you resume each runner?")) return;
   try {
     const res = await api("POST", "/api/kill");
@@ -1190,7 +1196,28 @@ document.getElementById("stop-all").addEventListener("click", async () => {
   } catch (err) {
     fail(err);
   }
-});
+}
+
+// --- settings ---
+
+// SETTINGS_PAGE is what the advanced pages are for, said in one sentence
+// each: these are the pages a newcomer is most likely to open by accident
+// and most likely to misread.
+const SETTINGS_PAGE = [
+  ["runners", "Runners", "The machines that run your agents, and what they are allowed to use."],
+  ["models", "Connections", "The model services your agents may talk to, and the keys they use."],
+  ["network", "Network", "Which addresses a sandbox may reach, and what needs your approval first."],
+  ["credentials", "Secrets & variables", "Names and secrets that only the runner holds; a sandbox asks for them by name."],
+  ["harnesses", "Harness files", "The saved definitions of your agents: prompt, model, permissions, budget."],
+];
+
+function settingsView() {
+  show(h("div", {},
+    h("h1", {}, "Settings"),
+    h("p", { class: "muted" }, "Everything advanced lives here. The pages above the sidebar are the everyday ones."),
+    h("div", { class: "cards" }, ...SETTINGS_PAGE.map(([route, title, why]) =>
+      h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));
+}
 
 // --- start ---
 
@@ -1206,6 +1233,12 @@ async function start() {
   route();
   loadApprovals();
   setInterval(loadApprovals, 3000);
+  // The sidebar's agents area is the shell's own business: it fills now and
+  // refreshes on its own beat, apart from whatever timer the page runs.
+  shell.refreshAgents();
+  setInterval(() => {
+    if (!document.hidden) shell.refreshAgents();
+  }, 15000);
 }
 
 start();

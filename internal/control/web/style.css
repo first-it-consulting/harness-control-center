@@ -58,22 +58,62 @@ p { margin: 0.25rem 0 0.75rem; }
 .muted { color: var(--muted); }
 code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 
-.top {
-  display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap;
-  padding: 0.6rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--border);
+/* --- the shell: a sidebar that is always there, and the page beside it --- */
+#shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+.sidebar {
+  position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px; padding: 0.9rem 0.6rem;
+  background: var(--surface); border-right: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--text); text-decoration: none; }
-/* The nav takes what it needs and wraps its own links, so the control at
-   the end of the header - the kill switch - is never what gets pushed off
-   the screen. A safety control that vanishes at a normal desktop width is
-   not a safety control. */
-nav { display: flex; flex-wrap: wrap; gap: 0.25rem; flex: 1 1 auto; min-width: 0; }
-nav a { padding: 0.35rem 0.75rem; border-radius: var(--radius); color: var(--muted); text-decoration: none; flex: none; }
-#stop-all { flex: none; }
-nav a:hover { color: var(--text); background: var(--badge-bg); }
-nav a.active { color: var(--text); background: var(--badge-bg); font-weight: 600; }
+.brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--text); text-decoration: none; padding: 0.15rem 0.5rem 0.9rem; }
+.nav, .nav-agents { display: grid; gap: 2px; min-width: 0; }
+.nav-item {
+  display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0.4rem 0.5rem;
+  border-radius: var(--radius); color: var(--text); text-decoration: none;
+}
+.nav-item:hover { background: var(--badge-bg); }
+.nav-item.active { background: var(--badge-bg); font-weight: 600; }
+.nav-sec { margin: 0.85rem 0.5rem 0.1rem; font-size: 0.75rem; color: var(--muted); }
+.nav-note { margin: 0.5rem 0.5rem; font-size: 0.8rem; color: var(--muted); }
+.nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-count { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
+/* The kill switch is the last thing in the sidebar and stays at its
+   bottom, whatever the list above it does. */
+.nav-stop { margin-top: auto; flex: none; }
+.nav-all { margin-top: 0.25rem; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+.dot.g { background: var(--good); }
+.dot.y { background: var(--warning); }
+.dot.r { background: var(--critical); }
+.body { display: flex; flex-direction: column; min-width: 0; }
+/* On a narrow screen the sidebar folds behind a menu button, and this bar
+   carries the button and the kill switch: an emergency control you have to
+   open a menu to reach is not one. */
+.bar { display: none; }
+@media (max-width: 56rem) {
+  #shell { grid-template-columns: minmax(0, 1fr); }
+  .sidebar {
+    position: fixed; inset: 0 auto 0 0; width: 15rem; z-index: 5; height: 100vh;
+    transform: translateX(-100%); transition: transform 0.15s ease-out;
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
+  }
+  .sidebar.open { transform: none; }
+  .bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    position: sticky; top: 0; z-index: 4; padding: 0.5rem 0.75rem;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+}
 
-main { max-width: 1200px; margin: 0 auto; padding: 1.25rem; outline: none; }
+main { max-width: 1200px; padding: 1.25rem 1.5rem; outline: none; }
+/* The settings cards: one sentence each, so an advanced page says what it
+   is for before you open it. */
+.cards { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); margin-top: 0.75rem; }
+.card.setting {
+  display: grid; gap: 0.25rem; padding: 0.8rem 1rem; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none;
+}
+.card.setting:hover { border-color: var(--muted); }
 /* A conversation needs width a form does not: the sessions page uses the
    whole window it is given, and its own breakpoints below follow that
    width, not the window's. */
@@ -116,7 +156,11 @@ tr:last-child td { border-bottom: none; }
 tbody tr.link { cursor: pointer; }
 tbody tr.link:hover { background: var(--badge-bg); }
 td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
-.table-wrap { overflow-x: auto; }
+/* A table may be wider than the card that holds it; it scrolls inside its
+   own wrapper instead of pushing the page sideways. Grid items size to
+   their content unless told otherwise, so every link in that chain needs
+   min-width: 0. */
+.table-wrap { overflow-x: auto; min-width: 0; }
 
 .badge { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: var(--badge-bg); color: var(--muted); white-space: nowrap; }
 .badge.succeeded, .badge.low { color: var(--ok); }
@@ -171,6 +215,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .segmented button + button { border-left: 1px solid var(--border); }
 .segmented button[aria-pressed="true"] { background: var(--badge-bg); font-weight: 600; }
 .dash { display: grid; gap: 0.75rem; }
+.dash > * { min-width: 0; }
 .dash .card h2 { margin: 0 0 0.75rem; font-size: 1rem; }
 .dash-row { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); }
 .dash-row > .card { min-width: 0; }
