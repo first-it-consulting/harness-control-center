@@ -1,0 +1,186 @@
+// The live session view (ADR-0022): what the agent said, what people
+// answered, and a way to answer back.
+//
+// Every line here was written by an agent or by a person, so it is only
+// ever put on the page as text - never parsed as HTML.
+
+const WHO = { agent: "agent", user: "you", system: "system" };
+
+const TERMINAL = new Set(["succeeded", "failed", "timed_out", "cancelled", "over_budget"]);
+
+const POLL_MS = 1000; // new lines from the agent
+const JOB_MS = 5000; // the job's own state and usage
+
+// sessionView returns the conversation of one live session, with an input
+// to answer and a button to end it. `job` is the job as the caller last saw
+// it; the view keeps its state and usage fresh by itself.
+export function sessionView(deps, jobPath, job) {
+  const { h, api, fail, badge, fmtTime } = deps;
+
+  let events = [];
+  let last = 0; // sequence number of the last event we show
+  let done = TERMINAL.has(job.state);
+  let state = job.state;
+  let usage = job.usage;
+
+  const log = h("div", { class: "session-log", "aria-live": "polite" });
+  const side = h("dl", { class: "facts" });
+  const errLine = h("p", { class: "muted" });
+  errLine.hidden = true;
+  const input = h("textarea", {
+    rows: "3",
+    placeholder: done ? "This session has ended." : "Write to the agent. Enter sends, Shift+Enter starts a new line.",
+  });
+  const sendBtn = h("button", { class: "primary", type: "submit" }, "Send");
+
+  const root = h("div", { class: "session" },
+    h("div", { class: "session-main" },
+      h("h2", {}, "Conversation"),
+      log,
+      h("form", { class: "session-send", onsubmit: (e) => { e.preventDefault(); send(); } },
+        input,
+        h("div", { class: "session-send-actions" }, sendBtn,
+          !done && h("button", { class: "button", type: "button", onclick: endSession }, "End session"))),
+      errLine),
+    h("div", { class: "session-side" }, h("h2", {}, "This session"), side));
+
+  input.disabled = done;
+  if (done) sendBtn.disabled = true;
+  // Enter sends, Shift+Enter writes a new line.
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  });
+
+  function showError(message) {
+    errLine.textContent = message;
+    errLine.hidden = !message;
+  }
+
+  async function send() {
+    const text = input.value;
+    // The runner refuses an empty message; saying so here keeps the text
+    // where it was typed and saves the round trip.
+    if (!text.trim()) {
+      showError("Write something first.");
+      input.focus();
+      return;
+    }
+    sendBtn.disabled = true;
+    try {
+      await api("POST", jobPath + "/messages", { text });
+      input.value = "";
+      showError("");
+      await poll(); // show the message right away
+    } catch (err) {
+      // The text stays typed: nothing is lost when a message cannot go.
+      showError(err.message || String(err));
+    } finally {
+      sendBtn.disabled = done;
+    }
+  }
+
+  async function endSession() {
+    if (!confirm("End this session? The agent is closed and the job finishes with its results.")) return;
+    try {
+      await api("POST", jobPath + "/end");
+    } catch (err) {
+      fail(err);
+    }
+  }
+
+  function row(e) {
+    const who = WHO[e.author] || e.author;
+    const at = fmtTime(e.at);
+    if (e.kind === "tool" || e.kind === "tool_result") {
+      // One line, the whole thing on click: a turn can hold dozens of these.
+      const d = h("details", { class: "session-row " + e.kind });
+      d.append(h("summary", {},
+        h("span", { class: "session-who" }, who),
+        h("span", { class: "session-kind" }, e.kind === "tool" ? "used a tool" : "tool result"),
+        h("span", { class: "session-brief" }, brief(e.text)),
+        h("span", { class: "session-at" }, at)));
+      d.append(h("pre", { class: "session-full" }, e.text));
+      return d;
+    }
+    if (e.kind === "turn_end" || e.kind === "notice") {
+      return h("p", { class: "session-line " + e.kind }, e.kind === "turn_end"
+        ? h("span", { class: "session-brief" }, "End of turn" + (e.text ? " (" + e.text + ")" : "") + " - waiting for a message")
+        : h("span", { class: "session-brief" }, e.text));
+    }
+    return h("div", { class: "session-row " + e.kind + " " + e.author },
+      h("div", { class: "session-meta" }, h("span", { class: "session-who" }, who), h("span", { class: "session-at" }, at)),
+      h("pre", { class: "session-text" }, e.text));
+  }
+
+  function render() {
+    const nearBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
+    log.replaceChildren(events.length === 0
+      ? h("p", { class: "muted" }, "Nothing said yet.")
+      : events.map(row));
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderSide() {
+    side.replaceChildren(
+      h("dt", {}, "Runner"), h("dd", {}, job.runner),
+      h("dt", {}, "Model"), h("dd", {}, job.model || "-"),
+      h("dt", {}, "State"), h("dd", {}, badge(state)),
+      h("dt", {}, "Model usage"), h("dd", {}, usage
+        ? usage.inputTokens.toLocaleString() + " in / " + usage.outputTokens.toLocaleString() + " out" +
+          (usage.costKnown ? " ($" + usage.costUSD.toFixed(4) + ")" : "")
+        : "-"));
+  }
+
+  async function poll() {
+    const d = await api("GET", jobPath + "/session?after=" + last);
+    const got = (d && d.events) || [];
+    if (got.length === 0) return;
+    last = got[got.length - 1].seq;
+    events = events.concat(got);
+    render();
+  }
+
+  // The job's state decides what the viewer may do, so it is refreshed too.
+  async function refreshJob() {
+    const j = await api("GET", jobPath);
+    state = j.state;
+    usage = j.usage;
+    done = TERMINAL.has(j.state);
+    input.disabled = done;
+    input.placeholder = done ? "This session has ended." : "Write to the agent. Enter sends, Shift+Enter starts a new line.";
+    sendBtn.disabled = done;
+    renderSide();
+  }
+
+  render();
+  renderSide();
+
+  // Both loops stop on their own once the view is off the page (the router
+  // replaced it) or the session ended.
+  let timer = setInterval(() => {
+    if (!root.isConnected) {
+      clearInterval(timer);
+      return;
+    }
+    if (!done) poll().catch(() => {});
+  }, POLL_MS);
+  let jobTimer = setInterval(() => {
+    if (!root.isConnected) {
+      clearInterval(jobTimer);
+      return;
+    }
+    if (!done) refreshJob().catch(() => {});
+  }, JOB_MS);
+
+  return root;
+}
+
+// brief is the first line of a tool call or result, shortened: the row is
+// a summary, the whole text is one click away.
+function brief(text) {
+  const line = (text || "").split("\n")[0].trim();
+  return line.length > 90 ? line.slice(0, 90) + "…" : line;
+}

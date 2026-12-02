@@ -6,6 +6,7 @@ import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
 import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
+import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 //
 // Everything shown here may come from an agent (job errors, console
@@ -209,6 +210,7 @@ function route() {
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
+    sessions: () => sessionsView(parts[1], parts[2]),
   };
   if (parts[0] === "") routes.dashboard();
   else if (routes[parts[0]]) routes[parts[0]]();
@@ -282,15 +284,99 @@ async function jobsView(filter) {
   every(3000, load);
 }
 
+// --- sessions (ADR-0022) ---
+
+// sessionsView lists every live session job of every runner on the left and
+// shows the chosen conversation on the right. The choice lives in the URL
+// (#/sessions/<runner>/<id>), so it can be bookmarked and survives a
+// reload. In step 2 the same list groups the sessions under their
+// supervisor.
+async function sessionsView(runner, id) {
+  const list = h("div", { class: "session-list" });
+  const pane = h("div", { class: "session-pane" },
+    h("p", { class: "muted" }, "Pick a session on the left to read it and answer."));
+  show(
+    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Sessions"),
+      h("p", { class: "muted" }, "Agents that wait for you: read what they did, answer them, end them."))),
+    h("div", { class: "sessions-split" }, h("div", { class: "card" }, list), pane));
+
+  // The last event of each session, so the rows can say when it last spoke.
+  // Known sequence numbers mean later refreshes only fetch what is new.
+  const lastSeen = new Map();
+  const key = (j) => j.runner + "/" + j.id;
+
+  async function load() {
+    let all;
+    try {
+      all = await api("GET", "/api/jobs");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    const sessions = all.jobs.filter((j) => j.session);
+    await Promise.all(sessions.map(async (j) => {
+      const k = key(j);
+      const after = lastSeen.has(k) ? lastSeen.get(k).seq : 0;
+      try {
+        const d = await api("GET", "/api/runners/" + encodeURIComponent(j.runner) + "/jobs/" + encodeURIComponent(j.id) + "/session?after=" + after);
+        const evs = (d && d.events) || [];
+        if (evs.length > 0) lastSeen.set(k, { seq: evs[evs.length - 1].seq, at: evs[evs.length - 1].at });
+        else if (!lastSeen.has(k)) lastSeen.set(k, { seq: 0, at: null });
+      } catch {
+        // A runner that is unreachable keeps the time it last had.
+      }
+    }));
+    sessions.sort((a, b) => {
+      const ta = TERMINAL.has(a.state), tb = TERMINAL.has(b.state);
+      if (ta !== tb) return ta ? 1 : -1;
+      const aa = (lastSeen.get(key(a)) || {}).at || (a.finished || a.started || "");
+      const bb = (lastSeen.get(key(b)) || {}).at || (b.finished || b.started || "");
+      return String(bb).localeCompare(String(aa));
+    });
+    set(list, sessions.length === 0
+      ? h("p", { class: "muted" }, "No session jobs yet. A harness with a session: section makes one.")
+      : sessions.map((j) => {
+        const at = (lastSeen.get(key(j)) || {}).at;
+        return h("a", {
+          class: "session-item" + (j.runner === runner && j.id === id ? " active" : ""),
+          href: "#/sessions/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id),
+        },
+        h("div", { class: "session-item-top" }, h("strong", {}, j.harness), badge(j.state)),
+        h("div", { class: "muted" }, j.runner + " - " + (at ? fmtTime(at) : "nothing said yet")));
+      }));
+  }
+
+  if (runner && id) {
+    try {
+      const jobPath = "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id);
+      const j = await api("GET", jobPath);
+      if (!j.session) {
+        set(pane, h("p", {}, "Job " + id + " was not started from a harness with a session."));
+      } else {
+        set(pane, sessionView({ h, api, fail, badge, fmtTime }, jobPath, j));
+      }
+    } catch (err) {
+      set(pane, h("p", {}, err.message));
+    }
+  }
+  await load();
+  every(5000, load);
+}
+
 async function jobView(runner, id) {
   const head = h("div", { class: "head" });
   const facts = h("dl", { class: "facts" });
   const results = h("div");
   const helpers = h("div");
+  const sessionBox = h("div");
   const consoleText = h("pre", { class: "console" }, "Loading…");
-  show(head, h("div", { class: "card" }, facts), helpers, results, h("h2", {}, "Console"),
+  show(head, h("div", { class: "card" }, facts), sessionBox, helpers, results, h("h2", {}, "Console"),
     h("p", { class: "muted" }, "What the sandbox printed while the job ran: the virtual machine starting, then the agent. Control characters are shown visibly."), consoleText);
   const jobPath = "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id);
+  // The session view is mounted once and then keeps itself up to date: the
+  // job page refreshes often and rebuilding it would lose the scroll and
+  // anything typed.
+  let sessionMounted = false;
 
   const load = async () => {
     let j;
@@ -323,6 +409,10 @@ async function jobView(runner, id) {
       j.loopDone && h("dt", {}, "Loop"), j.loopDone && h("dd", {}, "This run reported the task complete."),
       j.error && h("dt", {}, "Why it ended"), j.error && h("dd", {}, j.error));
     set(results, ...resultsBlock(j, jobPath));
+    if (j.session && !sessionMounted) {
+      sessionMounted = true;
+      set(sessionBox, sessionView({ h, api, fail, badge, fmtTime }, jobPath, j));
+    }
     try {
       const all = await api("GET", "/api/jobs");
       const kids = all.jobs.filter((k) => k.runner === runner && k.parent === j.id);

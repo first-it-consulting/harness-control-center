@@ -160,6 +160,9 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/console", s.console)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/download", s.download)
+	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/session", s.sessionEvents)
+	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/messages", s.sendMessage)
+	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/end", s.endSession)
 	mux.HandleFunc("GET /download/{ticket}", s.results)
 	mux.HandleFunc("GET /api/schedules", s.schedules)
 	mux.HandleFunc("POST /api/runners/{runner}/schedules/{id}/{action}", s.scheduleAction)
@@ -652,6 +655,85 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 		}
 		return map[string]string{"text": safetext.String(b.String())}, nil
 	})
+}
+
+// sessionEvents returns a live session's conversation (ADR-0022), the
+// events after ?after=<seq> so a viewer can poll for what is new. The text
+// is written by an agent and by whoever sent a message, so every line goes
+// through safetext before it reaches the browser. It keeps working after
+// the job ended: that is when people come back to read what happened.
+func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
+	s.withRunner(w, r, func(ctx context.Context, c *runnerd.Client) (any, error) {
+		id, err := jobID(r)
+		if err != nil {
+			return nil, err
+		}
+		var after int64
+		if v := r.URL.Query().Get("after"); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 0 {
+				return nil, errString("after must be a sequence number")
+			}
+			after = n
+		}
+		evs, err := c.Session(ctx, id, after)
+		if err != nil {
+			return nil, err
+		}
+		for i := range evs {
+			evs[i].Text = safetext.String(evs[i].Text)
+		}
+		if evs == nil {
+			evs = []runner.SessionEvent{} // always a list, for the web view
+		}
+		return map[string][]runner.SessionEvent{"events": evs}, nil
+	})
+}
+
+// sendMessage passes a message from the person using the Control Center on
+// to a live session. The runner's own answer is passed through, so a job
+// that is not a session says 404, one that has ended 409, and an empty or
+// over-long message 400 - the UI can then say why nothing was sent.
+func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Text string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	s.sessionAction(w, r, func(ctx context.Context, c *runnerd.Client, id string) error {
+		s.log.Info("session message", "runner", r.PathValue("runner"), "job", id, "bytes", len(in.Text))
+		return c.SendMessage(ctx, id, in.Text)
+	})
+}
+
+// endSession ends a live session: the agent is closed and the job finishes
+// with its results.
+func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {
+	s.sessionAction(w, r, func(ctx context.Context, c *runnerd.Client, id string) error {
+		s.log.Info("session end requested", "runner", r.PathValue("runner"), "job", id)
+		return c.EndSession(ctx, id)
+	})
+}
+
+// sessionAction runs a call that changes a live session and answers 204,
+// because the caller reads the result from the session view anyway.
+func (s *Server) sessionAction(w http.ResponseWriter, r *http.Request, fn func(context.Context, *runnerd.Client, string) error) {
+	c, err := s.client(r.PathValue("runner"))
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	id, err := jobID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), runnerTimeout)
+	defer cancel()
+	if err := fn(ctx, c, id); err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // download hands out a ticket for a job's results: a link cannot carry
