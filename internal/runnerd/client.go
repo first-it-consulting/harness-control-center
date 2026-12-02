@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
@@ -200,6 +201,48 @@ func (c *Client) Cancel(ctx context.Context, id string) error {
 		return err
 	}
 	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/cancel", nil, nil)
+}
+
+// Session returns a live session's conversation: the events after the
+// given sequence number, or all of them for 0 (ADR-0022). It works after
+// the job ended, which is when people usually come back to read it.
+func (c *Client) Session(ctx context.Context, id string, after int64) ([]runner.SessionEvent, error) {
+	if err := sandbox.ValidateID(id); err != nil {
+		return nil, err
+	}
+	path := "/v1/jobs/" + id + "/session"
+	if after > 0 {
+		path += "?after=" + strconv.FormatInt(after, 10)
+	}
+	var out struct {
+		Events []runner.SessionEvent `json:"events"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Events, nil
+}
+
+// SendMessage writes a message to a live session as the person using this
+// runner. A job that is not a session answers 404, one that has ended 409.
+func (c *Client) SendMessage(ctx context.Context, id, text string) error {
+	if err := sandbox.ValidateID(id); err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/messages", bytes.NewReader(body), nil)
+}
+
+// EndSession ends a live session: the agent is closed and the job finishes
+// with its results.
+func (c *Client) EndSession(ctx context.Context, id string) error {
+	if err := sandbox.ValidateID(id); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/end", nil, nil)
 }
 
 // KillAll engages the kill switch.

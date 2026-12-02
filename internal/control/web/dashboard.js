@@ -18,7 +18,7 @@ const RANGES = [
 // green of the status palette apart, for color-blind readers.
 const OUTCOMES = [
   { id: "succeeded", label: "Succeeded", states: ["succeeded"] },
-  { id: "active", label: "Running or queued", states: ["queued", "provisioning", "running", "awaiting_approval"] },
+  { id: "active", label: "Running or queued", states: ["queued", "provisioning", "running", "waiting", "awaiting_approval"] },
   { id: "stopped", label: "Stopped (cancelled, timed out, over budget)", states: ["cancelled", "timed_out", "over_budget"] },
   { id: "failed", label: "Failed", states: ["failed"] },
 ];
@@ -202,7 +202,7 @@ export async function dashboardView(ui) {
   // --- headline numbers ---
 
   function tiles(all, jobs, runners) {
-    const active = all.filter((j) => ["provisioning", "running", "awaiting_approval"].includes(j.state)).length;
+    const active = all.filter((j) => ["provisioning", "running", "waiting", "awaiting_approval"].includes(j.state)).length;
     const queued = all.filter((j) => j.state === "queued").length;
     const slots = runners.reduce((n, r) => n + (r.status ? r.status.maxConcurrent : 0), 0);
     const finished = jobs.filter((j) => OUTCOME_OF[j.state] && OUTCOME_OF[j.state] !== "active");

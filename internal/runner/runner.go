@@ -80,6 +80,10 @@ type Config struct {
 	// ApprovalTimeout bounds how long a gated request waits for a
 	// decision (default DefaultApprovalTimeout).
 	ApprovalTimeout time.Duration
+	// sessionIdle overrides a live session's idle timeout. Tests use it to
+	// watch a session time out without waiting for a real one; production
+	// leaves it 0 and the harness's spec.session.idleTimeout applies.
+	sessionIdle time.Duration
 	// Pricing gives models a price (USD per million tokens), so that
 	// budget.maxCostUSD can be enforced for them; unpriced models are
 	// limited by tokens only.
@@ -147,6 +151,17 @@ type job struct {
 	watch *resultWatcher
 	// masked are the secret values its console never shows.
 	masked []string
+	// session is a live session's conversation (ADR-0022); nil unless the
+	// harness opted in. Everything below it is guarded by r.mu.
+	session *sessionLog
+	// inbox holds messages written while the agent works, until the guest
+	// picks them up; notify wakes a long-poll.
+	inbox  []string
+	notify chan struct{}
+	// sessEnd tells the guest to close the session at its next poll.
+	sessEnd bool
+	// idleTimer ends a session nobody writes to after a turn.
+	idleTimer *time.Timer
 	// parent started this job (subagents); children are the jobs it
 	// started, and spawned counts every subagent started in its subtree.
 	parent   *job
@@ -438,6 +453,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		j       *job
 		api     *agentAPI
 		mcpAPIs *mcpAPI
+		sessAPI *sessionAPI
 	)
 	if needsNet {
 		if o.parent != nil {
@@ -458,7 +474,11 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			mcpAPIs = &mcpAPI{r: r, servers: servers}
 			local.Handle("/hcc/v1/mcp/", mcpAPIs)
 		}
-		if api != nil || mcpAPIs != nil {
+		if h.Spec.Session != nil {
+			sessAPI = &sessionAPI{r: r}
+			local.Handle("/hcc/v1/session/", sessAPI)
+		}
+		if api != nil || mcpAPIs != nil || sessAPI != nil {
 			ej.Local = local
 		}
 		proxy, err := r.cfg.Egress(ej)
@@ -476,7 +496,8 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(base)
 	j = &job{
-		Job:     Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued, Created: r.cfg.Now(), Schedule: o.scheduleID},
+		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
+			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,
@@ -495,6 +516,11 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		meter:  meter,
 		masked: masked,
 	}
+	if h.Spec.Session != nil {
+		// The session masks exactly what the console masks (ADR-0020).
+		j.session = newSessionLog(masked)
+		j.notify = make(chan struct{}, 1)
+	}
 	if diskMiB > 0 {
 		j.spec.Collect = func(disk io.Reader) error { return r.collect(j, disk) }
 	}
@@ -503,6 +529,9 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	}
 	if mcpAPIs != nil {
 		mcpAPIs.job = j
+	}
+	if sessAPI != nil {
+		sessAPI.j = j // before the guest exists, under r.mu
 	}
 	r.jobs[id] = j
 	if p := o.parent; p != nil {
@@ -630,6 +659,9 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 		if to != StateSucceeded {
 			j.Error = msg
 		}
+		// A session that ended has nothing left to wait for: its idle
+		// timer must not fire afterwards.
+		r.stopIdleLocked(j)
 	}
 	r.emitLocked(j, Event{JobID: j.ID, Harness: j.Harness, From: from, To: to, At: now, Message: msg})
 	r.save(j.snapshot())
@@ -1066,6 +1098,10 @@ type Task struct {
 	// (ADR-0021): each host gets a loopback address in the guest, where
 	// hcc-guest tcp-forward tunnels its ports through the egress proxy.
 	Forward []TaskForward `json:"forward,omitempty"`
+	// Session tells the guest to run the agent as a live session:
+	// hcc-guest session relays its stream to the runner and its answers
+	// back (ADR-0022).
+	Session bool `json:"session,omitempty"`
 }
 
 // TaskForward is one allowed host, its guest address and its ports.
@@ -1169,7 +1205,8 @@ func modelName(h *spec.Harness) string {
 }
 
 func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSecret) ([]byte, error) {
-	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env}
+	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env,
+		Session: h.Spec.Session != nil}
 	if n := h.Spec.Permissions.Subagents.Max; n > 0 {
 		t.Subagents = &TaskSubagents{Max: n}
 	}

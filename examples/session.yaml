@@ -1,0 +1,31 @@
+# A live session (ADR-0022): the agent keeps running between turns and you
+# can message it while it works, from the Control Center's Sessions page.
+# Without `session` a job runs unattended and you only see the result.
+# The sandbox timeout still ends everything: 2h here, so a session that
+# nobody writes to for 15m after a turn ends cleanly before that.
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata:
+  name: session-demo
+spec:
+  runtime: claude-code
+  prompt: |
+    Look at the files in /tmp/workspace and tell me in two sentences what
+    this project seems to do. Then stop and wait for my next message.
+  model:
+    name: claude-sonnet-5-5
+    endpoint: https://api.anthropic.com
+    credential: anthropic
+  target: server:my-runner
+  sandbox:
+    image: claude-code
+    cpus: 2
+    memoryMiB: 2048
+    timeout: 2h
+  session:
+    idleTimeout: 15m
+  permissions:
+    credentials: [anthropic]
+    network:
+      egress:
+        - host: api.anthropic.com

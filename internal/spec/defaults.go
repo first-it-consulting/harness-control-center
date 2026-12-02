@@ -14,6 +14,9 @@ const (
 	DefaultMaxCostUSD = 1.0
 	DefaultMaxTokens  = 1_000_000
 	DefaultEgressPort = 443
+	// DefaultSessionIdle is how long a live session waits for a message
+	// after a turn ends (ADR-0022).
+	DefaultSessionIdle = 30 * time.Minute
 )
 
 // Hard ceilings. A harness exceeding them is rejected rather than clamped,
@@ -43,6 +46,9 @@ const (
 	MaxSecrets        = 32
 	MaxEnv            = 64
 	MaxEnvValueBytes  = 4096
+	// Bounds of spec.session.idleTimeout (ADR-0022).
+	MinSessionIdle = time.Minute
+	MaxSessionIdle = 24 * time.Hour
 )
 
 // ApplyDefaults fills omitted fields in place. It never widens a
@@ -72,6 +78,10 @@ func (h *Harness) ApplyDefaults() {
 	}
 	if s.Budget.MaxTokens == 0 {
 		s.Budget.MaxTokens = DefaultMaxTokens
+	}
+	// Only a harness that opted in gets a session; nil stays "no session".
+	if s.Session != nil && s.Session.IdleTimeout.Duration == 0 {
+		s.Session.IdleTimeout.Duration = DefaultSessionIdle
 	}
 	for i := range s.Permissions.Network.Egress {
 		r := &s.Permissions.Network.Egress[i]

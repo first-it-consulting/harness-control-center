@@ -9,6 +9,9 @@
 //	    talks to the A2A agents of the job's harness (ADR-0015)
 //	hcc-guest vsock-proxy 127.0.0.1:PORT VSOCK-PORT
 //	    in a vz sandbox, carries the proxy address to the host (ADR-0016)
+//	hcc-guest session -- COMMAND [ARGS]
+//	    in a live session (ADR-0022), carries the conversation between
+//	    Claude Code and the runner through the sandbox's proxy
 //	hcc-guest tcp-forward CONFIG.json
 //	    lets programs without proxy support reach the allowed hosts
 //	    through the proxy (ADR-0021)
@@ -28,6 +31,7 @@ const usage = `usage:
   hcc-guest plugin-shim -- COMMAND [ARGS]
   hcc-guest a2a list|card|send|get ...   (hcc-guest a2a for help)
   hcc-guest vsock-proxy 127.0.0.1:PORT VSOCK-PORT
+  hcc-guest session -- COMMAND [ARGS]
   hcc-guest tcp-forward CONFIG.json
 `
 
@@ -43,6 +47,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdA2A(args[1:], stdin, stdout, stderr)
 	case "vsock-proxy":
 		return cmdVsockProxy(args[1:], stderr)
+	case "session":
+		return sessionRelay(args[1:], stdin, stdout, stderr)
 	case "tcp-forward":
 		return cmdTCPForward(args[1:], stderr)
 	default:

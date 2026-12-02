@@ -53,6 +53,10 @@ type Spec struct {
 	Permissions Permissions `yaml:"permissions,omitempty"`
 	Budget      Budget      `yaml:"budget,omitempty"`
 	Approvals   Approvals   `yaml:"approvals,omitempty"`
+	// Session makes this harness a live session (ADR-0022): people can
+	// message the running agent and it waits between turns. nil, the
+	// default, means the job runs unattended exactly as before.
+	Session *Session `yaml:"session,omitempty"`
 	// MCP lists the MCP servers the agent may use (ADR-0014).
 	MCP MCP `yaml:"mcp,omitempty"`
 	// A2A lists the A2A agents the agent may talk to (ADR-0015).
@@ -61,6 +65,13 @@ type Spec struct {
 	// secret (they are part of the harness, and shown in it). Secrets go
 	// in permissions.secrets.
 	Env map[string]string `yaml:"env,omitempty"`
+}
+
+// Session opts a harness into live sessions (ADR-0022).
+type Session struct {
+	// IdleTimeout is how long the job stays up after a finished turn
+	// waiting for a message before the session ends cleanly.
+	IdleTimeout Duration `yaml:"idleTimeout,omitempty"`
 }
 
 // A2A lists other agents, reached with the Agent2Agent protocol.

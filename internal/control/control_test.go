@@ -788,3 +788,198 @@ func TestSaveHarnessRefusesReplacingAnother(t *testing.T) {
 		t.Errorf("invalid harness: %d", code)
 	}
 }
+
+// --- live sessions (ADR-0022) ---
+
+const sessionHarness = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: live}
+spec:
+  runtime: claude-code
+  prompt: hi
+  sandbox: {memoryMiB: 256}
+  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  session: {idleTimeout: 5m}
+`
+
+// A session needs the egress proxy, so this runner has one.
+type nopProxy struct{}
+
+func (nopProxy) Serve(ctx context.Context, l net.Listener) error { <-ctx.Done(); return l.Close() }
+
+func startSessionRunner(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	dir, err := os.MkdirTemp("/tmp", "hcc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	log := slog.New(slog.DiscardHandler)
+	state := filepath.Join(dir, "state")
+	r, err := runner.New(runner.Config{Provider: uiProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state),
+		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "r.sock")
+	l, err := runnerd.Listen(sock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	srv := runnerd.NewServer(r, state, log)
+	go func() { _ = srv.Serve(ctx, l); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return sock
+}
+
+// waitForState waits until the job at base has one of the given states.
+func waitForState(t *testing.T, ts *testServer, base string, want ...string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var j JobView
+		if code := ts.do(http.MethodGet, base, nil, &j); code != http.StatusOK {
+			t.Fatalf("get %s: %d", base, code)
+		}
+		for _, w := range want {
+			if string(j.State) == w {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job at %s is %s, never became one of %v", base, j.State, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestSessionThroughTheUI(t *testing.T) {
+	ts := newTestServer(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: startSessionRunner(t)}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d %v", code, ref)
+	}
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: sessionHarness, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	id := started["id"]
+	base := "/api/runners/loc/jobs/" + id
+	waitForState(t, ts, base, "running")
+
+	// The Sessions page is built from the job list, so it needs the flag.
+	var list struct {
+		Jobs   []JobView         `json:"jobs"`
+		Errors map[string]string `json:"errors"`
+	}
+	if code := ts.do(http.MethodGet, "/api/jobs", nil, &list); code != http.StatusOK {
+		t.Fatalf("jobs: %d", code)
+	}
+	jobs := list.Jobs
+	if len(list.Errors) != 0 {
+		t.Fatalf("runner errors: %v", list.Errors)
+	}
+	if len(jobs) != 1 || !jobs[0].Session {
+		t.Fatalf("the job list does not say this is a session: %+v", jobs)
+	}
+
+	// An empty message is refused, so the UI never sends one by accident.
+	if code := ts.do(http.MethodPost, base+"/messages", map[string]string{"text": "  "}, &ref); code != http.StatusBadRequest {
+		t.Errorf("an empty message: %d %v, want 400", code, ref)
+	}
+	// A message is stored, and its text comes back neutralized: the
+	// conversation is the agent's and the user's text, shown in the browser.
+	const msg = "look \x1b[31mred\u202e"
+	if code := ts.do(http.MethodPost, base+"/messages", map[string]string{"text": msg}, nil); code != http.StatusNoContent {
+		t.Fatalf("send message: %d %v", code, ref)
+	}
+	var evs struct {
+		Events []runner.SessionEvent `json:"events"`
+	}
+	if code := ts.do(http.MethodGet, base+"/session", nil, &evs); code != http.StatusOK {
+		t.Fatalf("session: %d %v", code, evs)
+	}
+	if len(evs.Events) != 1 || evs.Events[0].Kind != "message" || evs.Events[0].Author != "user" {
+		t.Fatalf("events = %+v, want the one message", evs.Events)
+	}
+	if evs.Events[0].Text == msg {
+		t.Errorf("the escape sequence reached the browser untouched: %q", evs.Events[0].Text)
+	}
+	if !strings.Contains(evs.Events[0].Text, "look") {
+		t.Errorf("neutralizing lost the text: %q", evs.Events[0].Text)
+	}
+	// The Sessions page dates its rows from the job list, not from reading
+	// every conversation: the list carries when the session last spoke.
+	if code := ts.do(http.MethodGet, "/api/jobs", nil, &list); code != http.StatusOK ||
+		len(list.Jobs) != 1 || list.Jobs[0].LastEvent.IsZero() {
+		t.Errorf("the job list does not carry the session's last event: %d %+v", code, list.Jobs)
+	}
+
+	// A viewer continues from the last sequence number it saw.
+	var none struct {
+		Events []runner.SessionEvent `json:"events"`
+	}
+	if code := ts.do(http.MethodGet, base+"/session?after="+strconv.FormatInt(evs.Events[0].Seq, 10), nil, &none); code != http.StatusOK || len(none.Events) != 0 {
+		t.Errorf("session?after=%d: %d %+v, want nothing new", evs.Events[0].Seq, code, none.Events)
+	}
+
+	if code := ts.do(http.MethodPost, base+"/end", nil, nil); code != http.StatusNoContent {
+		t.Fatalf("end: %d %v", code, ref)
+	}
+	// The test guest has no relay, so nothing closes the agent: end the job
+	// the way a person would with Cancel, and check what an ended session
+	// answers.
+	if code := ts.do(http.MethodPost, base+"/cancel", map[string]string{}, &ref); code < 200 || code > 299 {
+		t.Fatalf("cancel: %d %v", code, ref)
+	}
+	waitForState(t, ts, base, "cancelled")
+	// Ended: nothing can be sent, and the UI must be able to say so.
+	if code := ts.do(http.MethodPost, base+"/messages", map[string]string{"text": "too late"}, &ref); code != http.StatusConflict {
+		t.Errorf("message to an ended session: %d %v, want 409", code, ref)
+	}
+	if code := ts.do(http.MethodPost, base+"/end", nil, &ref); code != http.StatusConflict {
+		t.Errorf("end twice: %d %v, want 409", code, ref)
+	}
+	// Its conversation stays readable.
+	if code := ts.do(http.MethodGet, base+"/session", nil, &evs); code != http.StatusOK || len(evs.Events) == 0 {
+		t.Errorf("session of an ended job: %d %+v, want its events", code, evs.Events)
+	}
+}
+
+// A job that is not a session has no session at all, and the UI needs to
+// tell that apart from a session that ended.
+func TestSessionRoutesOnPlainJobs(t *testing.T) {
+	ts := newTestServer(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: startSessionRunner(t)}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d %v", code, ref)
+	}
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: okHarness, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	base := "/api/runners/loc/jobs/" + started["id"]
+	for _, path := range []string{"/messages", "/end"} {
+		if code := ts.do(http.MethodPost, base+path, map[string]string{"text": "hi"}, &ref); code != http.StatusNotFound {
+			t.Errorf("POST %s on a plain job: %d %v, want 404", path, code, ref)
+		}
+	}
+	if code := ts.do(http.MethodGet, base+"/session", nil, &ref); code != http.StatusNotFound {
+		t.Errorf("GET session on a plain job: %d %v, want 404", code, ref)
+	}
+	// An unknown job is not a session either, and an unknown runner is not
+	// a runner.
+	if code := ts.do(http.MethodGet, "/api/runners/loc/jobs/job-nope/session", nil, &ref); code != http.StatusNotFound {
+		t.Errorf("session of an unknown job: %d %v, want 404", code, ref)
+	}
+	if code := ts.do(http.MethodGet, "/api/runners/nope/jobs/job-1/session", nil, &ref); code != http.StatusNotFound {
+		t.Errorf("session on an unknown runner: %d %v, want 404", code, ref)
+	}
+}
