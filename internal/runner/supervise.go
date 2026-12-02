@@ -1,6 +1,13 @@
 package runner
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
+)
 
 // approvalWindowSpan is the rolling window a supervisor's approval decisions
 // are counted in.
@@ -58,3 +65,50 @@ func (w *approvalWindow) record(now time.Time) {
 // takenAway says a refusal came from a person taking approving away, rather
 // than from a spent budget. The two are different sentences to whoever asks.
 func (w *approvalWindow) takenAway() bool { return w.Revoked }
+
+// SubmitBundle starts a supervisor job together with the agents it is in
+// charge of (ADR-0023). Every document is checked against this runner before
+// anything is started: an agent meant for another runner is refused, and so is
+// the supervisor with it, because a supervisor running with half the catalog a
+// person read would watch something else than what was approved.
+//
+// The agents are not started here. The supervisor starts them, and every start
+// counts against its own limit.
+func (r *Runner) SubmitBundle(sup *spec.Harness, agents []*spec.Harness) (string, error) {
+	if sup == nil || sup.Spec.Supervise == nil {
+		return "", errors.New("runner: the first document of a bundle is not a supervisor")
+	}
+	if err := r.check(sup); err != nil {
+		return "", err
+	}
+	for _, a := range agents {
+		if err := r.check(a); err != nil {
+			return "", fmt.Errorf("runner: the agent %s: %w", a.Metadata.Name, err)
+		}
+	}
+	if triggered(sup) {
+		return "", ErrTriggered
+	}
+	catalog := make(map[string]*spec.Harness, len(agents))
+	for _, a := range agents {
+		catalog[a.Metadata.Name] = a
+	}
+	return r.enqueue(sup, enqueueOpts{catalog: catalog})
+}
+
+// Supervised lists the harness names a supervisor job may watch, so a person
+// can see what a running supervisor is in charge of.
+func (r *Runner) Supervised(id string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j := r.jobs[id]
+	if j == nil || j.catalog == nil {
+		return nil
+	}
+	names := make([]string, 0, len(j.catalog))
+	for name := range j.catalog {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}

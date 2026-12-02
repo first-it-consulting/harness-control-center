@@ -167,6 +167,11 @@ type job struct {
 	parent   *job
 	children []*job
 	spawned  int
+	// catalog holds the agents a supervisor job was submitted with, by
+	// harness name (ADR-0023). It is the snapshot a person approved at submit
+	// time, so an edit to the library afterwards cannot add an agent to a
+	// running supervisor. Guarded by r.mu, and nil for every other job.
+	catalog map[string]*spec.Harness
 }
 
 // Runner runs jobs. It is safe for concurrent use.
@@ -307,6 +312,12 @@ func (r *Runner) save(j Job) {
 // Submit validates h against what this runner can enforce, queues it and
 // returns the job ID.
 func (r *Runner) Submit(h *spec.Harness) (string, error) {
+	if h != nil && h.Spec.Supervise != nil {
+		// A supervisor without its agents would run with nothing to watch and
+		// no way to get any, which is a different thing from what its harness
+		// promises. It has to come through SubmitBundle, with its catalog.
+		return "", errors.New("runner: a supervisor is started with the agents it watches: submit the whole bundle")
+	}
 	if err := r.check(h); err != nil {
 		return "", err
 	}
@@ -386,6 +397,10 @@ type enqueueOpts struct {
 	scheduleID string
 	loop       *TaskLoop
 	parent     *job
+	// catalog is the supervisor's own: the agents it may watch, set when the
+	// job is built so a supervisor that acts in its first second already sees
+	// them.
+	catalog map[string]*spec.Harness
 }
 
 // enqueue queues a checked harness as a job.
@@ -502,6 +517,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		cancel:  cancel,
 		harness: h,
 		parent:  o.parent,
+		catalog: o.catalog,
 		spec: sandbox.Spec{
 			ID:        id,
 			Image:     h.Spec.Sandbox.Image,
