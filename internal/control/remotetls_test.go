@@ -39,8 +39,12 @@ func TestRemoteTLSCreatesAndReuses(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "remote-ca.key")); err != nil {
 		t.Error("the CA key is not in the config dir:", err)
 	}
-	if info, err := os.Stat(filepath.Join(dir, "remote-ca.key")); err == nil && info.Mode().Perm()&0o077 != 0 {
-		t.Errorf("the CA key is readable by others: %v", info.Mode())
+	// Windows has no Unix modes: the key is protected there by the user
+	// profile's ACL, and Go reports 0666 after a successful chmod.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(filepath.Join(dir, "remote-ca.key")); err == nil && info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("the CA key is readable by others: %v", info.Mode())
+		}
 	}
 	// The server certificate chains to the CA and names the listener.
 	leaf := first.Cert.Leaf

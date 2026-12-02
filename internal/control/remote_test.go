@@ -1,6 +1,7 @@
 package control
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +83,11 @@ func TestRemoteDevicesValidate(t *testing.T) {
 func TestRemoteConfigRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/control.yaml"
-	c := &Config{Runners: []RunnerRef{{Name: "local", Socket: "/run/hcc/runner.sock"}},
+	local := RunnerRef{Name: "local", SSH: "hcc-local"}
+	if runtime.GOOS != "windows" { // runners are Unix; from Windows they are reached over ssh
+		local = RunnerRef{Name: "local", Socket: "/run/hcc/runner.sock"}
+	}
+	c := &Config{Runners: []RunnerRef{local},
 		Remote: Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.home.arpa", "192.168.1.10"},
 			CertFile: "/x/c.pem", KeyFile: "/x/c.key"}}
 	if err := SaveConfig(path, c); err != nil {
