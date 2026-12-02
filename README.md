@@ -25,7 +25,10 @@ Every agent starts with **nothing**: no network, no credentials, no helpers,
 30 minutes, $1. Everything beyond that is granted explicitly, shown to you in
 plain language before it starts, and enforced outside the agent's reach.
 Secrets never enter the sandbox. A helper agent can only ever get a subset of its
-parent's permissions. Read the [threat model](docs/threat-model.md).
+parent's permissions. One agent may watch over others as a *supervisor*: it
+reads and talks to exactly the agents handed to it at start, holds no secrets
+and no tools, and a person can take its approving away at any click. Read the
+[threat model](docs/threat-model.md).
 
 ## Try the spec today
 
