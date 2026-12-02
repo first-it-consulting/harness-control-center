@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.4](https://github.com/first-it-consulting/harness-control-center/compare/v0.1.3...v0.1.4) (2026-12-02)
+
+
+### Features
+
+* live agent sessions (step 1) ([#45](https://github.com/first-it-consulting/harness-control-center/issues/45)) ([f7505f9](https://github.com/first-it-consulting/harness-control-center/commit/f7505f97c6b3796e122d32dee9f1d0273a4b086d))
+* **web:** a Home page that starts an agent from one sentence ([#50](https://github.com/first-it-consulting/harness-control-center/issues/50)) ([5db5a95](https://github.com/first-it-consulting/harness-control-center/commit/5db5a9529c4ea790600d3e7f2c73920d191a0e08))
+* **web:** explain every page and control ([#51](https://github.com/first-it-consulting/harness-control-center/issues/51)) ([ccec90e](https://github.com/first-it-consulting/harness-control-center/commit/ccec90e28bbb026928cf587117d75559db5de08b))
+* **web:** move the navigation into a left sidebar ([#47](https://github.com/first-it-consulting/harness-control-center/issues/47)) ([5cfec99](https://github.com/first-it-consulting/harness-control-center/commit/5cfec9926b389a3d0a7d0d3eb58bc1c11bec14f4))
+* **web:** one list of every agent, and a sidebar that stays short ([#49](https://github.com/first-it-consulting/harness-control-center/issues/49)) ([2dd9723](https://github.com/first-it-consulting/harness-control-center/commit/2dd97238441676c2be420806aa138561f7761fe1))
+* **web:** one page per agent ([#48](https://github.com/first-it-consulting/harness-control-center/issues/48)) ([051c381](https://github.com/first-it-consulting/harness-control-center/commit/051c381f495d0320b3c1ad3e5532d82b61473977))
+
+
+### Bug Fixes
+
+* **deps:** migrate to go-yaml v4 ([#52](https://github.com/first-it-consulting/harness-control-center/issues/52)) ([d1924a5](https://github.com/first-it-consulting/harness-control-center/commit/d1924a507b6eedc910e75d975f96de097b6590d6))
+* **spec:** say what is wrong with a harness file in plain words ([c5ac379](https://github.com/first-it-consulting/harness-control-center/commit/c5ac37970ba7a6538a7b687516bcb5c4f2c12384))
+
 ## [0.1.3](https://github.com/first-it-consulting/harness-control-center/compare/v0.1.2...v0.1.3) (2026-11-18)
 
 
