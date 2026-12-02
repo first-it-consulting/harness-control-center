@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -47,7 +48,7 @@ func (rl *remoteListener) handler() http.Handler {
 		if err != nil {
 			host = r.Host
 		}
-		if !slicesContains(rl.hosts, host) {
+		if !slices.Contains(rl.hosts, host) {
 			writeJSON(w, http.StatusMisdirectedRequest, map[string]string{"error": "this address does not answer to that name"})
 			return
 		}
@@ -58,15 +59,6 @@ func (rl *remoteListener) handler() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
-}
-
-func slicesContains(list []string, x string) bool {
-	for _, v := range list {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }
 
 // pairRequest is a pairing body: both fields, strings only, nothing else.
