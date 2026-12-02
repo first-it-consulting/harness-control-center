@@ -27,9 +27,17 @@ var (
 type FieldError struct {
 	Path string
 	Msg  string
+	// Detail keeps what a library said, for anyone reporting a bug. It is
+	// shown under the plain sentence, never instead of it.
+	Detail string
 }
 
-func (e *FieldError) Error() string { return e.Path + ": " + e.Msg }
+func (e *FieldError) Error() string {
+	if e.Detail == "" {
+		return e.Path + ": " + e.Msg
+	}
+	return e.Path + ": " + e.Msg + "\n        (" + e.Detail + ")"
+}
 
 // Validate checks every invariant of a defaulted harness and returns all
 // problems at once (joined), so users can fix them in a single pass.

@@ -272,6 +272,9 @@ textarea.yaml {
 }
 ul.explain { padding-left: 1.1rem; margin: 0.5rem 0; }
 ul.explain li { margin: 0.3rem 0; }
+/* A problem with the file keeps its second line: the plain sentence first, the
+   library's own words under it. */
+ul.explain.errors li { white-space: pre-line; }
 ul.errors li { color: var(--danger); }
 
 form.inline { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end; }
