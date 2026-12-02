@@ -321,6 +321,10 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .session-meta { display: flex; gap: 0.5rem; align-items: baseline; color: var(--muted); font-size: 0.8rem; }
 .session-who { font-weight: 600; color: var(--text); }
 .session-kind, .session-at { color: var(--muted); font-size: 0.8rem; }
+/* A flex item shrinks below its words, and "used a tool" came out stacked
+   one word per line. It is three words of label, not content: give it its
+   own width and let the summary beside it take the squeeze. */
+.session-kind { flex: none; white-space: nowrap; }
 .session-brief { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-at { margin-left: auto; flex: none; }
 .session-text, .session-full { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, monospace); font-size: 0.85rem; }
