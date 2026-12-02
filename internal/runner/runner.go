@@ -172,6 +172,10 @@ type job struct {
 	// time, so an edit to the library afterwards cannot add an agent to a
 	// running supervisor. Guarded by r.mu, and nil for every other job.
 	catalog map[string]*spec.Harness
+	// starts counts the runs this supervisor job has already begun, so its
+	// maxStarts holds against two requests asking at once. It is the job's own
+	// count: a supervisor's allowance travels with it, not with the runner.
+	starts int
 }
 
 // Runner runs jobs. It is safe for concurrent use.

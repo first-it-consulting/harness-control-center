@@ -3,6 +3,7 @@ package runner
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -46,6 +47,8 @@ func (a *superviseAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	mux.HandleFunc("GET /hcc/v1/supervise/agents", a.agents)
 	mux.HandleFunc("GET /hcc/v1/supervise/jobs/{id}/session", a.session)
 	mux.HandleFunc("POST /hcc/v1/supervise/jobs/{id}/messages", a.message)
+	mux.HandleFunc("POST /hcc/v1/supervise/jobs/{id}/stop", a.stop)
+	mux.HandleFunc("POST /hcc/v1/supervise/agents/{name}/start", a.start)
 	// Anything else under the prefix is answered here rather than by the
 	// outer mux, so a supervisor that guesses a route gets the same refusal
 	// as one that walks past the catalog.
@@ -169,4 +172,81 @@ func (a *superviseAPI) refused(w http.ResponseWriter, err error) {
 	default:
 		apiError(w, http.StatusBadRequest, err)
 	}
+}
+
+// start runs one of the agents this supervisor was given. Two things hold it
+// back that its prompt cannot talk around: the catalog, which says which
+// harnesses are its business at all, and maxStarts, which is the whole reason a
+// supervisor cannot turn into a fan-out. The start is reserved under the
+// runner's lock, so two requests asking at once cannot both be told yes.
+func (a *superviseAPI) start(w http.ResponseWriter, req *http.Request) {
+	name := req.PathValue("name")
+	r := a.r
+	r.mu.Lock()
+	j := a.job
+	var (
+		h    *spec.Harness
+		max  int
+		used = -1
+	)
+	if j != nil {
+		h, used = j.catalog[name], j.starts
+		if su := j.harness.Spec.Supervise; su != nil {
+			max = su.MaxStarts
+		}
+	}
+	allowed := h != nil && used < max
+	if allowed {
+		j.starts++
+	}
+	r.mu.Unlock()
+
+	if h == nil {
+		apiError(w, http.StatusNotFound, errors.New("supervise: that agent is not one of yours"))
+		return
+	}
+	if !allowed {
+		apiError(w, http.StatusTooManyRequests, fmt.Errorf("supervise: it may start up to %d runs of its agents, and it has used them", max))
+		return
+	}
+	id, err := r.Submit(h)
+	if err != nil {
+		// The run did not happen, so the room is given back: a refusal from
+		// the kill switch must not spend the supervisor's allowance.
+		r.mu.Lock()
+		j.starts--
+		r.mu.Unlock()
+		a.refusedStart(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "harness": name})
+}
+
+// refusedStart tells the supervisor why its run did not start, in the code it
+// can act on: the kill switch and a closed runner are not its doing, so they
+// are 503, and a harness it cannot run here at all is 409.
+func (a *superviseAPI) refusedStart(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrKilled), errors.Is(err, ErrClosed):
+		apiError(w, http.StatusServiceUnavailable, err)
+	case errors.Is(err, ErrTriggered):
+		apiError(w, http.StatusConflict, err)
+	default:
+		apiError(w, http.StatusBadRequest, err)
+	}
+}
+
+// stop ends one of its agents' runs. It is the same cancel a person gets, and
+// it reaches only a job inside the catalog.
+func (a *superviseAPI) stop(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if _, ok := a.inCatalog(id); !ok {
+		apiError(w, http.StatusNotFound, errors.New("supervise: that job is not one of yours"))
+		return
+	}
+	if err := a.r.Cancel(id); err != nil {
+		a.refused(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
