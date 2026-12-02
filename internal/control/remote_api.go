@@ -112,7 +112,7 @@ func (s *Server) remoteStop() {
 	s.lastPairURL, s.lastPairUntil = "", time.Time{}
 	s.remoteMu.Unlock()
 	if srv != nil {
-		srv.Close()
+		_ = srv.Close()
 	}
 }
 
@@ -128,7 +128,7 @@ func (s *Server) remoteAPI() http.Handler {
 	return mux
 }
 
-func (s *Server) remoteGet(w http.ResponseWriter, r *http.Request) {
+func (s *Server) remoteGet(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	r0 := s.cfg.Remote
 	s.mu.Unlock()
@@ -175,10 +175,10 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	s.remoteGet(w, r)
+	s.remoteGet(w, nil)
 }
 
-func (s *Server) paircode(w http.ResponseWriter, r *http.Request) {
+func (s *Server) paircode(w http.ResponseWriter, _ *http.Request) {
 	s.remoteMu.Lock()
 	running := s.remoteAddr != ""
 	s.remoteMu.Unlock()
@@ -186,7 +186,7 @@ func (s *Server) paircode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "remote access is off; turn it on first"})
 		return
 	}
-	code, url, err := s.hub.newPairCode(pairCodeTTL)
+	code, url, err := s.hub.newPairCode()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -233,7 +233,7 @@ func (s *Server) pairQR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Write(buf.Bytes())
+	_, _ = w.Write(buf.Bytes())
 }
 
 func (s *Server) remoteCA(w http.ResponseWriter, r *http.Request) {
@@ -246,10 +246,10 @@ func (s *Server) remoteCA(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Content-Disposition", `attachment; filename="hcc-remote-ca.pem"`)
-	w.Write(ca)
+	_, _ = w.Write(ca)
 }
 
-func (s *Server) devicesGet(w http.ResponseWriter, r *http.Request) {
+func (s *Server) devicesGet(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"devices": s.hub.list()})
 }
 

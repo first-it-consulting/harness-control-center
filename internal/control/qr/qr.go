@@ -19,6 +19,7 @@ type Matrix struct {
 	on      []bool
 }
 
+// At is the module at row and column: true means dark.
 func (m *Matrix) At(row, col int) bool { return m.on[row*m.Size+col] }
 func (m *Matrix) set(row, col int, v bool) {
 	m.on[row*m.Size+col] = v

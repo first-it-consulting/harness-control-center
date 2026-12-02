@@ -164,7 +164,7 @@ func selfSignedPair(t *testing.T) (certPath, keyPath string) {
 // newly created files.
 func TestWriteOwnerOnlyForcesMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "k.key")
-	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil { //nolint:gosec // deliberately loose: this is what writeOwnerOnly must fix
 		t.Fatal(err)
 	}
 	if err := writeOwnerOnly(path, []byte("new")); err != nil {

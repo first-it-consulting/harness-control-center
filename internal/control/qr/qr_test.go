@@ -141,7 +141,7 @@ func decodeForTest(m *Matrix) ([]byte, error) {
 	if f < 0 {
 		return nil, fmt.Errorf("bad format info")
 	}
-	mask := int((f >> 10) & 7)
+	mask := (f >> 10) & 7
 	spec, ok := versions[m.Version]
 	if !ok {
 		return nil, fmt.Errorf("no table for version %d", m.Version)
@@ -197,7 +197,7 @@ func decodeForTest(m *Matrix) ([]byte, error) {
 		v := 0
 		for i := 0; i < n; i++ {
 			b := all[(off+i)/8]
-			v = v<<1 | int(b>>(7-uint((off+i)%8)))&1
+			v = v<<1 | int(b>>(7-(off+i)%8))&1
 		}
 		return v
 	}
@@ -217,7 +217,7 @@ func decodeForTest(m *Matrix) ([]byte, error) {
 	}
 	out := make([]byte, count)
 	for i := 0; i < count; i++ {
-		out[i] = byte(getBits(4+countBits+8*i, 8))
+		out[i] = byte(getBits(4+countBits+8*i, 8)) //nolint:gosec // eight bits by construction
 	}
 	return out, nil
 }

@@ -55,11 +55,11 @@ func remoteTLS(dir string, r Remote) (*remoteMaterial, error) {
 	caPath := filepath.Join(dir, "remote-ca.pem")
 	certPath := filepath.Join(dir, "remote-server.crt")
 	keyPath := filepath.Join(dir, "remote-server.key")
-	caPEM, err := os.ReadFile(caPath)
+	caPEM, err := os.ReadFile(caPath) //nolint:gosec // our own file in the user-owned config dir
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	caKey, err := os.ReadFile(caKeyPath)
+	caKey, err := os.ReadFile(caKeyPath) //nolint:gosec // our own file in the user-owned config dir
 	if os.IsNotExist(err) {
 		caPEM, caKey, err = newCA()
 		if err != nil {
@@ -87,11 +87,11 @@ func remoteTLS(dir string, r Remote) (*remoteMaterial, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", caKeyPath, err)
 	}
-	certPEM, err := os.ReadFile(certPath)
+	certPEM, err := os.ReadFile(certPath) //nolint:gosec // our own file in the user-owned config dir
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	keyPEM, err := os.ReadFile(keyPath)
+	keyPEM, err := os.ReadFile(keyPath) //nolint:gosec // our own file in the user-owned config dir
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -219,16 +219,16 @@ func randSerial() (*big.Int, error) {
 // when it existed with wider rights before: the mode is set on the open
 // descriptor, not only at creation.
 func writeOwnerOnly(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // the path is ours: a name in the config dir we own
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
 	if err := f.Chmod(0o600); err != nil {
-		f.Close()
+		_ = f.Close()
 		return fmt.Errorf("setting modes on %s: %w", path, err)
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
 	if err := f.Close(); err != nil {

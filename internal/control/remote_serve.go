@@ -138,10 +138,10 @@ func (rl *remoteListener) ca(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Content-Disposition", `attachment; filename="hcc-remote-ca.pem"`)
-	w.Write(rl.caPEM)
+	_, _ = w.Write(rl.caPEM)
 }
 
-func (rl *remoteListener) pairPage(w http.ResponseWriter, r *http.Request) {
+func (rl *remoteListener) pairPage(w http.ResponseWriter, _ *http.Request) {
 	sub, err := fs.Sub(webFS, "web")
 	if err != nil {
 		http.Error(w, "the web files are missing", http.StatusInternalServerError)

@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The remote listener's HTTP face: TLS only, Host allowlist, pairing
@@ -22,7 +21,7 @@ func testRemote(t *testing.T, ca []byte) (*httptest.Server, *remoteHub) {
 	api.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 		name, _ := r.Context().Value(remoteDeviceKey{}).(string)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"name": name})
+		_ = json.NewEncoder(w).Encode(map[string]string{"name": name})
 	})
 	rl := &remoteListener{
 		hub:   hub,
@@ -36,7 +35,15 @@ func testRemote(t *testing.T, ca []byte) (*httptest.Server, *remoteHub) {
 	return srv, hub
 }
 
-func doRemote(t *testing.T, srv *httptest.Server, method, path, body string, hdr map[string]string) *http.Response {
+// remoteReply is a finished answer: read and closed, so no test can
+// leak a body.
+type remoteReply struct {
+	code   int
+	header http.Header
+	body   []byte
+}
+
+func doRemote(t *testing.T, srv *httptest.Server, method, path, body string, hdr map[string]string) remoteReply {
 	t.Helper()
 	var rd io.Reader
 	if body != "" {
@@ -57,8 +64,12 @@ func doRemote(t *testing.T, srv *httptest.Server, method, path, body string, hdr
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
-	return resp
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return remoteReply{resp.StatusCode, resp.Header, b}
 }
 
 func TestRemotePlainHTTPRefused(t *testing.T) {
@@ -66,7 +77,7 @@ func TestRemotePlainHTTPRefused(t *testing.T) {
 	rl := &remoteListener{hub: hub, hosts: []string{"127.0.0.1"}, log: slog.New(slog.DiscardHandler)}
 	srv := httptest.NewServer(rl.handler())
 	defer srv.Close()
-	resp, err := http.Get(srv.URL + "/api/me") //nolint:bodyclose
+	resp, err := http.Get(srv.URL + "/api/me")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,80 +90,78 @@ func TestRemotePlainHTTPRefused(t *testing.T) {
 
 func TestRemoteWrongHostRefused(t *testing.T) {
 	srv, _ := testRemote(t, nil)
-	resp := doRemote(t, srv, "GET", "/api/me", "", map[string]string{"Host": "evil.example"})
-	if resp.StatusCode != http.StatusMisdirectedRequest {
-		t.Errorf("a foreign Host got %d, want 421", resp.StatusCode)
+	rep := doRemote(t, srv, "GET", "/api/me", "", map[string]string{"Host": "evil.example"})
+	if rep.code != http.StatusMisdirectedRequest {
+		t.Errorf("a foreign Host got %d, want 421", rep.code)
 	}
 }
 
 func TestRemotePairThenMe(t *testing.T) {
 	srv, hub := testRemote(t, nil)
-	code, _, err := hub.newPairCode(5 * time.Minute)
+	code, _, err := hub.newPairCode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"Pixel"}`, nil)
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("pair got %d %s", resp.StatusCode, b)
+	rep := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"Pixel"}`, nil)
+	if rep.code != http.StatusOK {
+		t.Fatalf("pair got %d %s", rep.code, rep.body)
 	}
 	var out struct {
 		Token string `json:"token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.Unmarshal(rep.body, &out); err != nil {
 		t.Fatal(err)
 	}
 	if len(out.Token) < 32 {
 		t.Fatalf("token %q", out.Token)
 	}
-	resp = doRemote(t, srv, "GET", "/api/me", "", map[string]string{sessionHeader: out.Token})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/api/me got %d", resp.StatusCode)
+	rep = doRemote(t, srv, "GET", "/api/me", "", map[string]string{sessionHeader: out.Token})
+	if rep.code != http.StatusOK {
+		t.Fatalf("/api/me got %d", rep.code)
 	}
 	var me struct{ Name string }
-	if err := json.NewDecoder(resp.Body).Decode(&me); err != nil {
+	if err := json.Unmarshal(rep.body, &me); err != nil {
 		t.Fatal(err)
 	}
 	if me.Name != "Pixel" {
 		t.Errorf("me says %q", me.Name)
 	}
 	// Security headers ride along.
-	if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'none'") {
-		t.Errorf("CSP %q", resp.Header.Get("Content-Security-Policy"))
+	if !strings.Contains(rep.header.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Errorf("CSP %q", rep.header.Get("Content-Security-Policy"))
 	}
 }
 
 func TestRemoteRemovedDeviceIs401(t *testing.T) {
 	srv, hub := testRemote(t, nil)
-	code, _, _ := hub.newPairCode(5 * time.Minute)
-	resp := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"Pixel"}`, nil)
+	code, _, _ := hub.newPairCode()
+	rep := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"Pixel"}`, nil)
 	var out struct{ Token string }
-	json.NewDecoder(resp.Body).Decode(&out)
+	_ = json.Unmarshal(rep.body, &out)
 	if err := hub.remove("Pixel"); err != nil {
 		t.Fatal(err)
 	}
-	resp = doRemote(t, srv, "GET", "/api/me", "", map[string]string{sessionHeader: out.Token})
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Errorf("a removed device got %d, want 401", resp.StatusCode)
+	rep = doRemote(t, srv, "GET", "/api/me", "", map[string]string{sessionHeader: out.Token})
+	if rep.code != http.StatusUnauthorized {
+		t.Errorf("a removed device got %d, want 401", rep.code)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(strings.ToLower(string(b)), "pair") {
-		t.Errorf("the 401 says %q, want a hint to pair again", b)
+	if !strings.Contains(strings.ToLower(string(rep.body)), "pair") {
+		t.Errorf("the 401 says %q, want a hint to pair again", rep.body)
 	}
 }
 
 func TestRemoteFiveWrongCodesBlock(t *testing.T) {
 	srv, hub := testRemote(t, nil)
 	for i := 0; i < 5; i++ {
-		resp := doRemote(t, srv, "POST", "/api/pair", `{"code":"WRONGCOD","name":"x"}`, nil)
-		if resp.StatusCode >= 500 {
-			t.Fatalf("a wrong code caused %d", resp.StatusCode)
+		rep := doRemote(t, srv, "POST", "/api/pair", `{"code":"WRONGCOD","name":"x"}`, nil)
+		if rep.code >= 500 {
+			t.Fatalf("a wrong code caused %d", rep.code)
 		}
 	}
-	code, _, _ := hub.newPairCode(5 * time.Minute)
-	resp := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"x"}`, nil)
-	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("the blocked address got %d, want 429", resp.StatusCode)
+	code, _, _ := hub.newPairCode()
+	rep := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"x"}`, nil)
+	if rep.code != http.StatusTooManyRequests {
+		t.Errorf("the blocked address got %d, want 429", rep.code)
 	}
 }
 
@@ -160,20 +169,20 @@ func TestRemoteNeverLogsIn(t *testing.T) {
 	srv, hub := testRemote(t, nil)
 	// The pages a link-token login would need are simply not there.
 	for _, p := range []string{"/login", "/login?token=abc"} {
-		resp := doRemote(t, srv, "GET", p, "", nil)
-		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s got %d, want 404: the remote listener has no login", p, resp.StatusCode)
+		rep := doRemote(t, srv, "GET", p, "", nil)
+		if rep.code != http.StatusNotFound {
+			t.Errorf("%s got %d, want 404: the remote listener has no login", p, rep.code)
 		}
 	}
 	// /api/login is not mounted even for a paired device: the answer is
 	// "no such path", never a login form or token check.
-	code, _, _ := hub.newPairCode(5 * time.Minute)
-	resp := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"Pixel"}`, nil)
+	code, _, _ := hub.newPairCode()
+	rep := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"Pixel"}`, nil)
 	var out struct{ Token string }
-	json.NewDecoder(resp.Body).Decode(&out)
-	resp = doRemote(t, srv, "GET", "/api/login", "", map[string]string{sessionHeader: out.Token})
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("a paired device at /api/login got %d, want 404", resp.StatusCode)
+	_ = json.Unmarshal(rep.body, &out)
+	rep = doRemote(t, srv, "GET", "/api/login", "", map[string]string{sessionHeader: out.Token})
+	if rep.code != http.StatusNotFound {
+		t.Errorf("a paired device at /api/login got %d, want 404", rep.code)
 	}
 }
 
@@ -182,12 +191,12 @@ func TestRemoteBadPairRequests(t *testing.T) {
 	bad := []string{"", "not json", `{"code":"X","name":"y","extra":1}`, `{"code":1,"name":"y"}`,
 		`{"code":"` + strings.Repeat("A", 5000) + `"}`}
 	for _, b := range bad {
-		resp := doRemote(t, srv, "POST", "/api/pair", b, nil)
-		if resp.StatusCode == http.StatusOK {
+		rep := doRemote(t, srv, "POST", "/api/pair", b, nil)
+		if rep.code == http.StatusOK {
 			t.Errorf("%q was accepted", b)
 		}
-		if resp.StatusCode >= 500 {
-			t.Errorf("%q caused %d", b, resp.StatusCode)
+		if rep.code >= 500 {
+			t.Errorf("%q caused %d", b, rep.code)
 		}
 	}
 }
@@ -195,33 +204,31 @@ func TestRemoteBadPairRequests(t *testing.T) {
 func TestRemoteCADownload(t *testing.T) {
 	ca := []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")
 	srv, _ := testRemote(t, ca)
-	resp := doRemote(t, srv, "GET", "/ca.pem", "", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("ca.pem got %d", resp.StatusCode)
+	rep := doRemote(t, srv, "GET", "/ca.pem", "", nil)
+	if rep.code != http.StatusOK {
+		t.Fatalf("ca.pem got %d", rep.code)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	if string(b) != string(ca) {
-		t.Errorf("ca.pem served %q", b)
+	if string(rep.body) != string(ca) {
+		t.Errorf("ca.pem served %q", rep.body)
 	}
-	if !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
+	if !strings.Contains(rep.header.Get("Content-Disposition"), "attachment") {
 		t.Error("the CA should be offered as a download")
 	}
 	// Without our own CA there is nothing to download.
 	srv2, _ := testRemote(t, nil)
-	if resp := doRemote(t, srv2, "GET", "/ca.pem", "", nil); resp.StatusCode != http.StatusNotFound {
+	if rep := doRemote(t, srv2, "GET", "/ca.pem", "", nil); rep.code != http.StatusNotFound {
 		t.Error("ca.pem answered without a CA of ours")
 	}
 }
 
 func TestRemotePairPageNeedsNoToken(t *testing.T) {
 	srv, _ := testRemote(t, nil)
-	resp := doRemote(t, srv, "GET", "/pair", "", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/pair got %d", resp.StatusCode)
+	rep := doRemote(t, srv, "GET", "/pair", "", nil)
+	if rep.code != http.StatusOK {
+		t.Fatalf("/pair got %d", rep.code)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(b), "pair") || !strings.Contains(string(b), "<form") {
-		t.Errorf("/pair does not look like a pairing page: %q", b)
+	if !strings.Contains(string(rep.body), "pair") || !strings.Contains(string(rep.body), "<form") {
+		t.Errorf("/pair does not look like a pairing page: %q", rep.body)
 	}
 }
 

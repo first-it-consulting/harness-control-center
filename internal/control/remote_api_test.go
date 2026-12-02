@@ -118,15 +118,15 @@ func TestRemoteDevicesListedAndRemoved(t *testing.T) {
 	ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"hcc.test"}}, nil)
 	// Pair one the way a phone would: through the remote listener.
 	cli, base, hub := remoteClient(t, ts)
-	code, _, _ := hub.newPairCode(pairCodeTTL)
+	code, _, _ := hub.newPairCode()
 	resp, err := cli.Post(base+"/api/pair", "application/json",
 		strings.NewReader(`{"code":"`+code+`","name":"Pixel"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var tok struct{ Token string }
-	json.NewDecoder(resp.Body).Decode(&tok)
-	resp.Body.Close()
+	_ = json.NewDecoder(resp.Body).Decode(&tok)
+	_ = resp.Body.Close()
 	if tok.Token == "" {
 		t.Fatal("pairing through the server listener failed")
 	}

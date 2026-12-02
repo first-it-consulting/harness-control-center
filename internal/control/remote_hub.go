@@ -67,7 +67,7 @@ func (h *remoteHub) load(devs []Device) {
 
 // newPairCode issues the one-time code a desktop shows and a phone
 // types; the returned URL is what the QR code carries.
-func (h *remoteHub) newPairCode(ttl time.Duration) (code, url string, err error) {
+func (h *remoteHub) newPairCode() (code, url string, err error) {
 	for {
 		b := make([]byte, 8)
 		if _, err := rand.Read(b); err != nil {
@@ -79,7 +79,7 @@ func (h *remoteHub) newPairCode(ttl time.Duration) (code, url string, err error)
 		}
 		code = string(cb)
 		h.mu.Lock()
-		_, taken := h.codes[string(code)]
+		_, taken := h.codes[code]
 		if !taken {
 			for c, exp := range h.codes {
 				if !exp.After(h.now()) {
@@ -95,7 +95,7 @@ func (h *remoteHub) newPairCode(ttl time.Duration) (code, url string, err error)
 				}
 				delete(h.codes, oldest)
 			}
-			h.codes[string(code)] = h.now().Add(ttl)
+			h.codes[code] = h.now().Add(pairCodeTTL)
 			h.mu.Unlock()
 			return code, h.pairBase() + code, nil
 		}
@@ -165,12 +165,12 @@ func (h *remoteHub) check(token string) (name string, ok bool) {
 	}
 	if !h.now().Before(ref.Add(deviceTTL)) {
 		delete(h.devices, d.TokenHash)
-		h.persistLocked()
+		_ = h.persistLocked()
 		return "", false
 	}
 	d.LastSeen = h.now()
 	if h.now().Sub(h.lastSave) >= deviceSaveEvery {
-		h.persistLocked()
+		_ = h.persistLocked()
 	}
 	return d.Name, true
 }

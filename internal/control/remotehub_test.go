@@ -22,7 +22,7 @@ func testHub() (*remoteHub, *[][]Device) {
 
 func TestPairCodeSingleUse(t *testing.T) {
 	h, _ := testHub()
-	code, url, err := h.newPairCode(5 * time.Minute)
+	code, url, err := h.newPairCode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestPairCodeExpires(t *testing.T) {
 	now := base
 	h := newRemoteHub(func() time.Time { return now }, slog.New(slog.DiscardHandler),
 		func([]Device) error { return nil }, func() string { return "https://h/pair?code=" })
-	code, _, _ := h.newPairCode(5 * time.Minute)
+	code, _, _ := h.newPairCode()
 	now = base.Add(5*time.Minute + time.Second)
 	if _, err := h.pair("1.2.3.4", code, "phone"); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("after the window: %v", err)
@@ -61,7 +61,7 @@ func TestPairCodeExpires(t *testing.T) {
 
 func TestFiveWrongCodesBlockTheIP(t *testing.T) {
 	h, _ := testHub()
-	code, _, _ := h.newPairCode(5 * time.Minute)
+	code, _, _ := h.newPairCode()
 	for i := 0; i < 5; i++ {
 		if _, err := h.pair("10.0.0.9", "WRONGCODE"[:8], "x"); err == nil {
 			t.Fatal("a wrong code was accepted")
@@ -81,10 +81,10 @@ func TestBlockExpiresAfterFifteenMinutes(t *testing.T) {
 	h := newRemoteHub(func() time.Time { return now }, slog.New(slog.DiscardHandler),
 		func([]Device) error { return nil }, func() string { return "https://h/pair?code=" })
 	for i := 0; i < 5; i++ {
-		h.pair("10.0.0.9", "ABCDEFGH", "x")
+		_, _ = h.pair("10.0.0.9", "ABCDEFGH", "x")
 	}
 	now = base.Add(15*time.Minute + time.Second)
-	code, _, _ := h.newPairCode(5 * time.Minute) // the first code aged out too
+	code, _, _ := h.newPairCode() // the first code aged out too
 	if _, err := h.pair("10.0.0.9", code, "phone"); err != nil {
 		t.Errorf("after the block window: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestBlockExpiresAfterFifteenMinutes(t *testing.T) {
 
 func TestDeviceTokenHashedRemovedImmediate(t *testing.T) {
 	h, saves := testHub()
-	code, _, _ := h.newPairCode(5 * time.Minute)
+	code, _, _ := h.newPairCode()
 	token, err := h.pair("10.0.0.9", code, "Pixel 8")
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestTokenStaleAfterThirtyDays(t *testing.T) {
 	now := base
 	h := newRemoteHub(func() time.Time { return now }, slog.New(slog.DiscardHandler),
 		func([]Device) error { return nil }, func() string { return "https://h/pair?code=" })
-	code, _, _ := h.newPairCode(5 * time.Minute)
+	code, _, _ := h.newPairCode()
 	token, _ := h.pair("10.0.0.9", code, "phone")
 	now = base.Add(30*24*time.Hour + time.Hour)
 	if _, ok := h.check(token); ok {
@@ -138,12 +138,12 @@ func TestTokenStaleAfterThirtyDays(t *testing.T) {
 func TestDeviceLimit(t *testing.T) {
 	h, _ := testHub()
 	for i := 0; i < MaxDevices; i++ {
-		code, _, _ := h.newPairCode(5 * time.Minute)
+		code, _, _ := h.newPairCode()
 		if _, err := h.pair("10.0.0.9", code, "phone"); err != nil {
 			t.Fatalf("device %d: %v", i, err)
 		}
 	}
-	code, _, _ := h.newPairCode(5 * time.Minute)
+	code, _, _ := h.newPairCode()
 	if _, err := h.pair("10.0.0.9", code, "phone"); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Errorf("device %d: %v", MaxDevices+1, err)
 	}
@@ -151,11 +151,11 @@ func TestDeviceLimit(t *testing.T) {
 
 func TestPairNameChecked(t *testing.T) {
 	h, _ := testHub()
-	code, _, _ := h.newPairCode(5 * time.Minute)
+	code, _, _ := h.newPairCode()
 	if _, err := h.pair("10.0.0.9", code, ""); err == nil {
 		t.Error("an empty device name was accepted")
 	}
-	code, _, _ = h.newPairCode(5 * time.Minute)
+	code, _, _ = h.newPairCode()
 	if _, err := h.pair("10.0.0.9", code, strings.Repeat("x", 41)); err == nil {
 		t.Error("a 41-character name was accepted")
 	}
