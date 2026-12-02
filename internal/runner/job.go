@@ -27,12 +27,16 @@ const (
 	// StateAwaitingApproval: running, with a request held by an approval
 	// gate until a human decides.
 	StateAwaitingApproval State = "awaiting_approval"
+	// StateWaiting: running, its turn finished, waiting for a message
+	// (live sessions). The VM and its runner slot stay in place.
+	StateWaiting State = "waiting"
 )
 
 var transitions = map[State][]State{
 	StateQueued:           {StateProvisioning, StateCancelled},
 	StateProvisioning:     {StateRunning, StateFailed, StateCancelled},
-	StateRunning:          {StateSucceeded, StateFailed, StateTimedOut, StateCancelled, StateOverBudget, StateAwaitingApproval},
+	StateRunning:          {StateSucceeded, StateFailed, StateTimedOut, StateCancelled, StateOverBudget, StateAwaitingApproval, StateWaiting},
+	StateWaiting:          {StateRunning, StateSucceeded, StateFailed, StateTimedOut, StateCancelled, StateOverBudget},
 	StateAwaitingApproval: {StateRunning, StateSucceeded, StateFailed, StateTimedOut, StateCancelled, StateOverBudget},
 }
 
@@ -65,6 +69,9 @@ type Job struct {
 	// Parent is the job whose agent started this one (a subagent). Its
 	// Usage is the whole tree's: they share one budget.
 	Parent string `json:"parent,omitempty"`
+	// Session marks a live session (ADR-0022): its conversation can be
+	// watched and written to while it runs.
+	Session bool `json:"session,omitempty"`
 }
 
 // Status describes a runner.

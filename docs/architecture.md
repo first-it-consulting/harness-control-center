@@ -45,9 +45,12 @@
 
 ```
 queued → provisioning → running ⇄ awaiting_approval → succeeded | failed | cancelled | timed_out | over_budget
+                              ⇄ waiting
 ```
 
 `awaiting_approval`: a request is held by an approval gate (ADR-0009).
+`waiting`: a live session finished its turn and waits for a message; its VM
+and its runner slot stay in place (ADR-0022).
 
 ## Plugins
 

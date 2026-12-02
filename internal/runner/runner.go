@@ -476,7 +476,8 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(base)
 	j = &job{
-		Job:     Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued, Created: r.cfg.Now(), Schedule: o.scheduleID},
+		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
+			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,

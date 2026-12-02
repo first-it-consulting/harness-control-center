@@ -440,6 +440,68 @@ func TestTransitions(t *testing.T) {
 	}
 }
 
+func TestWaitingTransitions(t *testing.T) {
+	for _, tr := range [][2]State{
+		{StateRunning, StateWaiting}, {StateWaiting, StateRunning},
+		{StateWaiting, StateSucceeded}, {StateWaiting, StateFailed},
+		{StateWaiting, StateTimedOut}, {StateWaiting, StateCancelled},
+		{StateWaiting, StateOverBudget},
+	} {
+		if !canTransition(tr[0], tr[1]) {
+			t.Errorf("%s → %s should be allowed", tr[0], tr[1])
+		}
+	}
+	for _, tr := range [][2]State{
+		// An approval gate belongs to a running turn, not to the pause
+		// between turns, and a queued job has not had a turn yet.
+		{StateWaiting, StateAwaitingApproval}, {StateQueued, StateWaiting},
+		{StateProvisioning, StateWaiting}, {StateWaiting, StateProvisioning},
+	} {
+		if canTransition(tr[0], tr[1]) {
+			t.Errorf("%s → %s must be forbidden", tr[0], tr[1])
+		}
+	}
+	if StateWaiting.Terminal() {
+		t.Error("waiting must not be terminal: a session still takes messages")
+	}
+}
+
+// The UI only offers the session view for jobs the runner marks as
+// sessions, so the flag has to come from the harness.
+func TestJobReportsSession(t *testing.T) {
+	// A session needs a model, a model needs the egress proxy, so this
+	// runner has one (a nop proxy: the job never starts a real network).
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, MaxConcurrent: 2,
+		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	sid, err := r.Submit(harness(t, `  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  session: {idleTimeout: 5m}
+`))
+	if err != nil {
+		t.Fatalf("Submit a session harness: %v", err)
+	}
+	plain, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatalf("Submit a plain harness: %v", err)
+	}
+	for _, tt := range []struct {
+		id   string
+		want bool
+	}{{sid, true}, {plain, false}} {
+		j, ok := r.Get(tt.id)
+		if !ok {
+			t.Fatalf("Get(%q) = not found", tt.id)
+		}
+		if j.Session != tt.want {
+			t.Errorf("job %s Session = %v, want %v", tt.id, j.Session, tt.want)
+		}
+	}
+}
+
 func TestSubscribeNeverBlocksRunner(t *testing.T) {
 	p := newFakeProvider()
 	r := newRunner(t, p, 1)
