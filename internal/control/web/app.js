@@ -10,9 +10,9 @@ import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
-import { mountShell } from "./shell.js";
+import { mountShell, tip } from "./shell.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
-import { TERMINAL } from "./states.js";
+import { TERMINAL, why } from "./states.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -128,12 +128,26 @@ function set(el, ...children) {
   append(el, children);
 }
 
+let pageLeave = [];
+
 function show(...children) {
+  // Whatever the page being replaced was waiting for, it stops waiting.
+  for (const off of pageLeave) off();
+  pageLeave = [];
   set(view, ...children);
 }
 
+// onPageLeave takes the work that has to stop when this page is replaced -
+// a subscription to the shared poll, or a timer of its own.
+function onPageLeave(fn) {
+  if (fn) pageLeave.push(fn);
+}
+
+// A badge is a coloured word, which is the least self-explanatory thing on
+// the page, so every one of them carries a sentence about what it means.
 function badge(text, kind) {
-  return h("span", { class: "badge " + (kind || text) }, text.replace("_", " "));
+  const el = h("span", { class: "badge " + (kind || text) }, text.replace("_", " "));
+  return tip(el, why(kind || text));
 }
 
 function say(message, isError) {
@@ -289,7 +303,11 @@ async function homePage() {
     h, api, say, fail, plural, badge,
     openConfirm: homeConfirm,
     go: (hash) => { location.hash = hash; },
+    agentsNow: shell.agentsNow,
   }, { root });
+  // The two cards live on the same beat as the sidebar, so they do not go
+  // stale while someone is reading them or deciding what to type.
+  onPageLeave(shell.subscribeAgents((d) => page.set(d)));
   try {
     await page.load();
   } catch (err) {
@@ -306,7 +324,7 @@ async function agentsPage() {
   // One fetch serves the sidebar and this page: the shell polls and hands
   // the same answer here. Two 5s polls of the same document would only
   // double the fan-out to every runner over ssh.
-  shell.subscribeAgents((d) => page.set((d && d.agents) || [], (d && d.errors) || {}));
+  onPageLeave(shell.subscribeAgents((d) => page.set((d && d.agents) || [], (d && d.errors) || {})));
   const now = shell.agentsNow();
   if (now) {
     page.set((now.agents) || [], (now.errors) || {});

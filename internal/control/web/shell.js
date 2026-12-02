@@ -33,6 +33,28 @@ const MAX_RECENT = 8;
 // mountShell builds the layout into `mount` and returns the handles app.js
 // needs: the element pages render into, the way to light the current item,
 // and the way to refresh the agents area.
+// tip explains a control or a mark in one sentence: as a real tooltip for
+// the keyboard and screen reader (role=tooltip, tied with
+// aria-describedby), and as a bubble on hover or focus for the eye. The
+// visible words of the element stay its name, so nothing is announced
+// twice.
+let tipSeq = 0;
+
+export function tip(el, text) {
+  if (!el || !text) return el;
+  const id = "hcc-tip-" + (++tipSeq);
+  const bubble = document.createElement("span");
+  bubble.className = "tip";
+  bubble.setAttribute("id", id);
+  bubble.setAttribute("role", "tooltip");
+  bubble.textContent = text;
+  el.classList.add("tip-host");
+  el.setAttribute("title", text);
+  el.setAttribute("aria-describedby", id);
+  el.appendChild(bubble);
+  return el;
+}
+
 export function mountShell(deps, mount) {
   const { h, api, fmtTime, onKill } = deps;
 
@@ -79,7 +101,15 @@ export function mountShell(deps, mount) {
     h("div", { id: "notice", role: "status", "aria-live": "polite", hidden: true }));
   const view = h("main", { class: "page", id: "view", tabindex: "-1" });
 
-  mount.replaceChildren(sidebar, h("div", { class: "body" }, bar, notices, view));
+    // What is behind the drawer is what a person meant to come back to, so
+  // the space beside it is clickable, and Escape does the same thing.
+  const scrim = h("div", {
+    class: "nav-scrim", "aria-hidden": "true", onclick: () => setOpen(false),
+  });
+  mount.replaceChildren(sidebar, scrim, h("div", { class: "body" }, bar, notices, view));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && menuOpen) setOpen(false);
+  });
 
   // setOpen shows or hides the sidebar on a narrow screen; on a wide screen
   // the CSS ignores it and the sidebar is simply there. The button's
@@ -87,6 +117,7 @@ export function mountShell(deps, mount) {
   // the sidebar's own visibility is the CSS's business, so no aria-hidden
   // is claimed for it.
   let menuOpen = false;
+
   function setOpen(force, fromButton) {
     const was = menuOpen;
     menuOpen = force === undefined ? !menuOpen : force;
@@ -103,7 +134,8 @@ export function mountShell(deps, mount) {
   }
 
   function setActiveNav(route) {
-    const tab = TABS[route] || route || "dashboard";
+    // An empty route is "#/", which is the front page and nothing else.
+    const tab = TABS[route] || route || "home";
     for (const a of links) a.className = "nav-item" + (a.getAttribute("data-nav") === tab ? " active" : "");
   }
 
@@ -115,7 +147,15 @@ export function mountShell(deps, mount) {
   let lastKey = "";
   let busy = false;
   const subs = [];
-  function subscribeAgents(fn) { subs.push(fn); }
+  // Subscribing hands back the way to stop, because a page that is replaced
+  // must not keep listening: its closure would hold its DOM forever.
+  function subscribeAgents(fn) {
+    subs.push(fn);
+    return () => {
+      const i = subs.indexOf(fn);
+      if (i >= 0) subs.splice(i, 1);
+    };
+  }
   function agentsNow() { return last; }
 
   async function refreshAgents() {
@@ -184,7 +224,8 @@ export function mountShell(deps, mount) {
         class: "nav-item nav-agent", href: "#/agent/" + encodeURIComponent(a.name),
         title: a.name + " - " + agentWords(a) + (hint ? " (" + hint + ")" : ""),
         onclick: () => setOpen(false),
-      }, h("span", { class: "dot " + agentDot(a.status) }), h("span", { class: "nav-name" }, a.name),
+      }, h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
+        h("span", { class: "nav-name" }, a.name),
         hint ? h("span", { class: "nav-hint" }, hint) : null));
     }
     if (list.length > MAX_RECENT) {

@@ -309,7 +309,8 @@ function basics(ed) {
       help(h, "Lowercase letters, digits and '-'. Saving under a new name makes a copy.")),
     h("label", {}, "Description", text(ed, "metadata.description", { placeholder: "What this agent is for (optional)" })),
     h("div", { class: "row" },
-      h("label", {}, "Runs on", target),
+      h("label", {}, "Runs on", target,
+        help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
       h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", [["", "Default (" + ed.ctx.limits.defaults.image + ")"], ...images.map((i) => [i, i])], {}, true),
         help(h, "claude-code has the agent; base is an empty Linux."))),
   ];
@@ -553,8 +554,10 @@ function limits(ed) {
         help(h, "Text the model reads and writes, in tokens (about ¾ of a word each). Counted for every model."))),
     h("details", {}, h("summary", {}, "Size of the sandbox"),
       h("div", { class: "row" },
-        h("label", {}, "CPUs", number(ed, "spec.sandbox.cpus", { min: "1", max: String(l.maxCPUs), step: "1", placeholder: String(l.defaults.cpus) })),
-        h("label", {}, "Memory", select(ed, "spec.sandbox.memoryMiB", [["", "Default (" + l.defaults.memoryMiB + " MiB)"], ...MEMORY.map((m) => [m, m >= 1024 ? m / 1024 + " GiB" : m + " MiB"])])),
+        h("label", {}, "CPUs", number(ed, "spec.sandbox.cpus", { min: "1", max: String(l.maxCPUs), step: "1", placeholder: String(l.defaults.cpus) }),
+          help(h, "How many processor cores the sandbox gets. A runner with fewer cores than this cannot take the job.")),
+        h("label", {}, "Memory", select(ed, "spec.sandbox.memoryMiB", [["", "Default (" + l.defaults.memoryMiB + " MiB)"], ...MEMORY.map((m) => [m, m >= 1024 ? m / 1024 + " GiB" : m + " MiB"])]),
+          help(h, "How much memory the sandbox has. A job that needs more than this fails.")),
         h("label", {}, "Results it can hand back (MiB)", number(ed, "spec.sandbox.diskMiB", { min: "1", max: String(l.maxDiskMiB), step: "1", placeholder: String(l.defaults.diskMiB) }),
           help(h, "Files the agent leaves in its work folder are returned when it finishes, up to this size.")))),
   ];
@@ -825,7 +828,10 @@ function advanced(ed) {
   return [
     [h("h3", {}, "Helper agents"),
       help(h, "The agent can split a big task and start helper agents for parts of it by itself; you do not talk to them. Each helper runs in its own sandbox with at most this harness's permissions and shares its limits. Leave it at 0 unless the task is large."),
-      h("label", {}, "Helper agents it may start", number(ed, "spec.permissions.subagents.max", { min: "0", max: String(l.maxSubagents), step: "1", placeholder: "0 (it works alone)" }))],
+      h("label", {}, "Helper agents it may start", number(ed, "spec.permissions.subagents.max", { min: "0", max: String(l.maxSubagents), step: "1", placeholder: "0 (it works alone)" }),
+        // The same words the explanation uses, so the form and the summary
+        // cannot drift apart.
+        help(h, "0 means it works alone. A helper runs in its own sandbox, never with more than these permissions, and shares this budget."))],
     rows(ed, "MCP servers", "spec.mcp.servers", [["name", "Name", "notes"], ["url", "Address (https://…)", "https://mcp.example.com/mcp"]],
       "Tools the agent may call. Their host must be allowed under Internet and network."),
     rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer"], ["url", "Address (https://…)", "https://agent.example.com/a2a"]],

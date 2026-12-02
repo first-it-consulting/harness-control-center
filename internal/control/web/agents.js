@@ -4,6 +4,9 @@
 //
 // One call fills it: the Control Center asks the runners, not the browser.
 
+import { tip } from "./shell.js";
+import { why } from "./states.js";
+
 // AGENT_WORDS says an agent's state in the words you would use out loud.
 // "cannot tell" is one of them on purpose: a runner that did not answer is
 // not evidence that an agent is idle.
@@ -172,9 +175,11 @@ export function agentsView(deps, opts) {
       h("a", { class: "agents-open", href }, h("span", { class: "agents-name" }, a.name)),
       h("div", { class: "muted" }, a.error || a.description || "")),
     h("td", {},
+      // The dot repeats the word next to it, so it stays out of the way of
+      // anyone reading aloud; the word is the one that carries the sentence.
       h("span", { class: "agents-state" },
-        h("span", { class: "dot " + agentDot(a.status) }),
-        h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status)),
+        h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
+        tip(h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status), why(a.status))),
       hint ? h("div", { class: "muted" }, hint) : null),
     // A runner that did not answer is named where its agent belongs, rather
     // than a dash: "gone, offline" is something a person can act on.

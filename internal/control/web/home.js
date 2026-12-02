@@ -207,10 +207,14 @@ export function homeView(deps, opts) {
     // broken models.yaml used to leave a heading and a box and nothing else;
     // now the choices that do work and the cards that do answer stay, and
     // what failed is said where it belongs.
+    // The shell polls the same answer for the sidebar and the agent list.
+    // When it already holds one, asking every runner again would only fan
+    // the same work out twice.
+    const seeded = (deps.agentsNow && deps.agentsNow()) || null;
     const [r, p, a] = await Promise.allSettled([
       api("GET", "/api/runners"),
       api("GET", "/api/providers"),
-      api("GET", "/api/agents"),
+      seeded ? Promise.resolve(seeded) : api("GET", "/api/agents"),
     ]);
     runnersFailed = r.status === "rejected";
     providersFailed = p.status === "rejected";
@@ -465,5 +469,13 @@ export function homeView(deps, opts) {
     }
   }
 
-  return { root, load };
+  // set takes the answer the shell polls, so the two cards and the names
+  // that are already taken stay true while the page stands open.
+  function set(payload) {
+    const agents = ((payload && payload.agents) || []);
+    names = new Set(agents.map((x) => x.name));
+    drawCards(agents, (payload && payload.today) || null, (payload && payload.errors) || {}, false);
+  }
+
+  return { root, load, set };
 }

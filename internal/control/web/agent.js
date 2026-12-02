@@ -245,7 +245,8 @@ export function agentView(deps, opts) {
             class: "agent-host",
             // The port is nearly always 443, so it goes on the hover rather
             // than in the middle of every line.
-            title: "on port " + (host.ports || [443]).join(", "),
+            title: "It may connect to " + host.host + " on port " +
+              (host.ports || [443]).join(", ") + ", and to nothing else it does not name.",
           }, host.host))),
         hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
       section("Budget",

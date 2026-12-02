@@ -49,6 +49,73 @@ func runViewTest(t *testing.T, body string, files map[string]string) {
 // kill switch in the sidebar and - because a control hidden behind a menu
 // is not an emergency control - another one outside the menu on a narrow
 // screen.
+// TestDrawerCloses checks that a drawer a person opened on a narrow screen
+// can be put down again without hunting for the button that opened it.
+func TestDrawerCloses(t *testing.T) {
+	runViewTest(t, drawerBody, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+const drawerBody = `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents: [], errors: {} };
+};
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} };
+const mount = document.createElement("body");
+const shell = mountShell(deps, mount);
+
+const menu = find(mount, ".nav-menu");
+const sidebar = find(mount, ".sidebar");
+menu.click();
+if (!(sidebar.className || "").includes("open")) throw new Error("the button did not open the drawer");
+
+// Escape gives the page back, and says so on the button.
+fireKey("Escape");
+if ((sidebar.className || "").includes("open")) throw new Error("Escape left the drawer open");
+if (menu.getAttribute("aria-expanded") !== "false") throw new Error("Escape left the button saying open");
+
+// Clicking beside the drawer closes it too: what is behind it is what a
+// person meant to get back to.
+menu.click();
+if (!(sidebar.className || "").includes("open")) throw new Error("the drawer did not reopen");
+const scrim = find(mount, ".nav-scrim");
+if (!scrim) throw new Error("there is nothing to click beside the drawer");
+scrim.click();
+if ((sidebar.className || "").includes("open")) throw new Error("clicking beside the drawer left it open");
+
+// A page that listens to the shared poll hands its listening in when it is
+// replaced: otherwise every page ever opened would keep a copy of itself -
+// and its DOM - behind.
+const got = [];
+const off = shell.subscribeAgents((d) => got.push(d.agents.length));
+if (typeof off !== "function") throw new Error("subscribing gives back no way to stop");
+off();
+await shell.refreshAgents();
+if (got.length !== 0) throw new Error("a page that left still hears the poll");
+
+// The front page is the front page: on "#" nothing else is lit, and the
+// item that opened it is the one that should be.
+shell.setActiveNav("");
+let home = null;
+(function w(n) {
+  for (const c of n.childNodes || []) {
+    if (c.tagName === "a" && c.getAttribute("data-nav") === "home") home = c;
+    if (c.childNodes) w(c);
+  }
+})(mount);
+if (!home) throw new Error("the sidebar has no item for the front page");
+if (!(home.className || "").includes("active")) throw new Error("the front page lights nothing");
+console.log("OK");
+`
+
+func TestControlsExplained(t *testing.T) {
+	runViewTest(t, explainedBody, map[string]string{
+		"SHELL_JS": "shell.js", "STATES_JS": "states.js", "AGENTS_JS": "agents.js",
+	})
+}
+
 func TestShellSidebar(t *testing.T) {
 	runViewTest(t, shellBody, map[string]string{"SHELL_JS": "shell.js"})
 }
@@ -107,6 +174,16 @@ class El {
     this.childNodes = [];
     this._text = String(v);
   }
+  // classList, because tips mark their host element through it.
+  classList = {
+    add: (c) => {
+      const parts = (this.className || "").split(" ").filter(Boolean);
+      if (!parts.includes(c)) parts.push(c);
+      this.className = parts.join(" ");
+    },
+    contains: (c) => (this.className || "").split(" ").includes(c),
+  };
+
   get value() {
     if (this._value !== undefined) return this._value;
     if (this.tagName === "select") {
@@ -117,6 +194,10 @@ class El {
   }
   set value(v) { this._value = String(v); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  appendChild(c) {
+    this.childNodes.push(c);
+    return c;
+  }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   click() { for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
@@ -142,8 +223,16 @@ class El {
 }
 globalThis.document = {
   activeElement: null,
+  listeners: {},
   createElement: (tag) => new El(tag),
   createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+  addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); },
+};
+// fireKey stands for a key pressed while nothing in particular has focus.
+const fireKey = (key) => {
+  for (const fn of document.listeners[key === "Escape" ? "keydown" : "keydown"] || []) {
+    fn({ key });
+  }
 };
 const timers = [];
 globalThis.setInterval = (fn) => { timers.push(fn); return timers.length; };
@@ -179,6 +268,109 @@ function find(el, sel) {
 const findByText = (el, text) =>
   (el.childNodes || []).find((c) => c.textContent === text);
 const hasText = (el, text) => (el.textContent || "").includes(text);
+`
+
+// explainedBody checks the rule behind every coloured dot and short badge:
+// the mark itself never explains anything, so a sentence has to be attached
+// to it - for the mouse, the keyboard and the screen reader alike.
+const explainedBody = `
+const { mountShell, tip } = await import(new URL("__SHELL_JS__"));
+const { why } = await import(new URL("__STATES_JS__"));
+const { agentsView } = await import(new URL("__AGENTS_JS__"));
+
+// Every word a badge or a dot can show has to come with a sentence, so a
+// state added later cannot appear on screen with nothing to explain it.
+const TOKENS = ["queued", "provisioning", "running", "waiting", "awaiting_approval",
+  "succeeded", "failed", "timed_out", "over_budget", "cancelled",
+  "needs_you", "scheduled", "idle", "unknown",
+  "low", "medium", "high",
+  "ready", "unreachable", "installing", "killed", "active", "paused"];
+for (const t of TOKENS) {
+  if (!why(t)) throw new Error("nothing explains " + t);
+}
+
+// tip hands the sentence to all three: title for the mouse, a described-by
+// tooltip for the reader, and a bubble for the keyboard.
+const host = document.createElement("span");
+tip(host, "It finished and its results were kept.");
+if (!host.getAttribute("title")) throw new Error("tip set no title");
+const described = host.getAttribute("aria-describedby");
+if (!described) throw new Error("tip tied no tooltip to the element");
+const bubble = (host.childNodes || []).find((c) => (c.className || "").includes("tip"));
+if (!bubble) throw new Error("tip added no bubble");
+if (bubble.getAttribute("role") !== "tooltip") throw new Error("the bubble is not a tooltip");
+if (bubble.getAttribute("id") !== described) throw new Error("the element does not describe itself");
+if (!bubble.textContent) throw new Error("the bubble says nothing");
+// The element's own words stay its name: the bubble is not part of them.
+if (!host.classList.contains("tip-host")) throw new Error("the host is not marked for the bubble");
+
+// The rule, applied to whole pages. marksOf collects every element below a
+// root, together with its parent.
+const marksOf = (root) => {
+  const out = [];
+  (function walk(el) {
+    for (const c of el.childNodes || []) {
+      if (!c.tagName) continue;
+      out.push({ el: c, parent: el });
+      walk(c);
+    }
+  })(root);
+  return out;
+};
+
+// The bubble's words are not the mark's words: a button that only holds a
+// tooltip is still a button without a name.
+const ownText = (el) => {
+  const bubbles = (el.childNodes || [])
+    .filter((c) => (c.className || "").split(" ").includes("tip"))
+    .map((c) => c.textContent || "").join("");
+  return (el.textContent || "").replace(bubbles, "").trim();
+};
+const says = (el) => el.getAttribute("title") !== null || el.getAttribute("aria-label") !== null
+  || el.getAttribute("aria-describedby") !== null;
+const bad = [];
+const check = (list) => {
+  for (const m of list) {
+    const el = m.el;
+    const cls = (el.className || "").split(" ");
+    if (cls.includes("badge") && !says(el)) bad.push("badge " + JSON.stringify(ownText(el)));
+    if (cls.includes("dot") && el.getAttribute("aria-hidden") !== "true" && !says(el)) {
+      bad.push("a dot that neither says anything nor stays out of the way");
+    }
+    if (el.tagName === "button" && !ownText(el) && !el.getAttribute("aria-label")) {
+      bad.push("a button nobody can name (" + (el.className || "no class") + ")");
+    }
+  }
+};
+
+// The sidebar: dots next to names, and the kill switch.
+const AG = (name, extra) => Object.assign(
+  { name, description: "what " + name + " does", risk: "low", target: "server:hcc-dev", status: "idle" }, extra);
+const agents = [
+  AG("ask", { status: "needs_you", waiting: 1, approvals: 1, runner: "local", job: "job-a",
+    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z" }),
+  AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" }),
+  AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
+  AG("gone-agent", { status: "unknown" }),
+];
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
+};
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} };
+const mount = document.createElement("body");
+const shell = mountShell(deps, mount);
+await new Promise((r) => setTimeout(r, 0));
+check(marksOf(mount));
+
+// The All agents page: a dot, a badge and a word for every agent.
+const root = document.createElement("div");
+const view = agentsView(deps, { root });
+await view.load();
+check(marksOf(root));
+
+if (bad.length) throw new Error("unexplained marks: " + bad.join("; "));
+console.log("OK");
 `
 
 const shellBody = `
@@ -984,6 +1176,21 @@ await view6.load();
 if (!hasText(root6, "did not answer")) {
   throw new Error("a silent runner leaves a confident total behind: " + root6.textContent.slice(0, 240));
 }
+// The cards and the names that are taken come from the answer the sidebar
+// already polls, so a page that stands open does not go stale - and Home
+// does not ask every runner a second time for what the shell is holding.
+const rootA = document.createElement("div");
+const agentsBefore = calls.filter((c) => c === "GET /api/agents").length;
+const viewA = homeView(Object.assign({}, deps, { agentsNow: () => agentsPayload }), { root: rootA });
+await viewA.load();
+if (calls.filter((c) => c === "GET /api/agents").length !== agentsBefore) {
+  throw new Error("Home asked the runners again for what the shell already had");
+}
+if (!hasText(rootA, "Waiting for you")) throw new Error("the answer the shell held did not fill the cards");
+viewA.set({ agents: [{ name: "quiet", status: "idle" }], errors: {}, today: { costUSD: 3.25, tokens: 10, known: true } });
+if (!hasText(rootA, "$3.25")) throw new Error("a later answer did not reach the spend card: " + rootA.textContent.slice(0, 240));
+if (!hasText(rootA, "Nothing waits for you")) throw new Error("a later answer did not reach the waiting card");
+
 console.log("OK");
 `
 
