@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // MaxDocumentBytes bounds the input size to keep parsing cheap and

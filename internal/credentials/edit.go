@@ -13,7 +13,7 @@ import (
 	"strings"
 	"syscall"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const storeHeader = `# The credential broker's store (internal/credentials): which secret goes
