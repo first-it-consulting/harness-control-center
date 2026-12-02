@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/Code-Hex/vz/v3 v3.8.0
-	go.yaml.in/yaml/v3 v3.0.6
+	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 )
