@@ -99,18 +99,15 @@ func (a *superviseAPI) agents(w http.ResponseWriter, _ *http.Request) {
 // inCatalog returns the live job behind id, if this supervisor was given that
 // harness. A job that ended a moment ago is not there either: there is nothing
 // left to read or steer.
-func (a *superviseAPI) inCatalog(id string) (*job, bool) {
+func (a *superviseAPI) inCatalog(id string) bool {
 	r := a.r
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if a.job == nil {
-		return nil, false
+		return false
 	}
 	j := r.jobs[id]
-	if j == nil || a.job.catalog[j.Harness] == nil {
-		return nil, false
-	}
-	return j, true
+	return j != nil && a.job.catalog[j.Harness] != nil
 }
 
 // session hands the supervisor what its agent has said and been told, from a
@@ -118,7 +115,7 @@ func (a *superviseAPI) inCatalog(id string) (*job, bool) {
 // every time.
 func (a *superviseAPI) session(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
-	if _, ok := a.inCatalog(id); !ok {
+	if !a.inCatalog(id) {
 		apiError(w, http.StatusNotFound, errors.New("supervise: that job is not one of yours"))
 		return
 	}
@@ -150,7 +147,7 @@ func (a *superviseAPI) session(w http.ResponseWriter, req *http.Request) {
 // be able to tell an agent's advice from their own instruction.
 func (a *superviseAPI) message(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
-	if _, ok := a.inCatalog(id); !ok {
+	if !a.inCatalog(id) {
 		apiError(w, http.StatusNotFound, errors.New("supervise: that job is not one of yours"))
 		return
 	}
@@ -193,17 +190,17 @@ func (a *superviseAPI) start(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	j := a.job
 	var (
-		h    *spec.Harness
-		max  int
-		used = -1
+		h     *spec.Harness
+		limit int
+		used  = -1
 	)
 	if j != nil {
 		h, used = j.catalog[name], j.starts
 		if su := j.harness.Spec.Supervise; su != nil {
-			max = su.MaxStarts
+			limit = su.MaxStarts
 		}
 	}
-	allowed := h != nil && used < max
+	allowed := h != nil && used < limit
 	if allowed {
 		j.starts++
 	}
@@ -214,7 +211,7 @@ func (a *superviseAPI) start(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if !allowed {
-		apiError(w, http.StatusTooManyRequests, fmt.Errorf("supervise: it may start up to %d runs of its agents, and it has used them", max))
+		apiError(w, http.StatusTooManyRequests, fmt.Errorf("supervise: it may start up to %d runs of its agents, and it has used them", limit))
 		return
 	}
 	id, err := r.Submit(h)
@@ -248,7 +245,7 @@ func (a *superviseAPI) refusedStart(w http.ResponseWriter, err error) {
 // it reaches only a job inside the catalog.
 func (a *superviseAPI) stop(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
-	if _, ok := a.inCatalog(id); !ok {
+	if !a.inCatalog(id) {
 		apiError(w, http.StatusNotFound, errors.New("supervise: that job is not one of yours"))
 		return
 	}
@@ -312,7 +309,7 @@ func (a *superviseAPI) approvals(w http.ResponseWriter, _ *http.Request) {
 func (a *superviseAPI) decide(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	owner, pending := a.r.approvalOwner(id)
-	if _, ok := a.inCatalog(owner); !ok {
+	if !a.inCatalog(owner) {
 		apiError(w, http.StatusNotFound, errors.New("supervise: that gate is not one of yours"))
 		return
 	}

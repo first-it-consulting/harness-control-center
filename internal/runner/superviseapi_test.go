@@ -29,7 +29,7 @@ func supervisePost(t *testing.T, h http.Handler, path, body string) *httptest.Re
 
 // runningSupervisor submits a supervisor with its two agents and returns the
 // runner, the local API its guest sees, and the supervisor's job id.
-func runningSupervisor(t *testing.T) (*Runner, http.Handler, string) {
+func runningSupervisor(t *testing.T) (*Runner, http.Handler) {
 	t.Helper()
 	r, eg, _ := sessionRunner(t, 0)
 	sup, agents := supBundle(t, "")
@@ -38,13 +38,13 @@ func runningSupervisor(t *testing.T) (*Runner, http.Handler, string) {
 		t.Fatalf("SubmitBundle: %v", err)
 	}
 	waitState(t, r, id, StateRunning)
-	return r, eg.handler(t), id
+	return r, eg.handler(t)
 }
 
 // TestSuperviseAPIListsItsAgents: a supervisor starts by asking who it is in
 // charge of, and gets the names it was submitted with and what they are doing.
 func TestSuperviseAPIListsItsAgents(t *testing.T) {
-	_, h, _ := runningSupervisor(t)
+	_, h := runningSupervisor(t)
 	rec := superviseGet(t, h, "/hcc/v1/supervise/agents")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET agents = %d: %s", rec.Code, rec.Body)
@@ -71,7 +71,7 @@ func TestSuperviseAPIListsItsAgents(t *testing.T) {
 // job id a person never mentioned, and a harness name that was not submitted,
 // are answered the same way as anything else that is not there.
 func TestSuperviseAPIRefusesWhatIsNotInItsCatalog(t *testing.T) {
-	_, h, _ := runningSupervisor(t)
+	_, h := runningSupervisor(t)
 	cases := []struct{ method, path, body string }{
 		{http.MethodGet, "/hcc/v1/supervise/jobs/job-999/session", ""},
 		{http.MethodPost, "/hcc/v1/supervise/jobs/job-999/messages", `{"text":"hello"}`},

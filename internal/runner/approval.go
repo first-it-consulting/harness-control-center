@@ -227,10 +227,10 @@ func (r *Runner) RevokeApprove(jobID string) error {
 	if j.harness == nil || j.harness.Spec.Supervise == nil {
 		return errors.New("runner: that job does not supervise anything")
 	}
-	if j.Job.Supervise == nil {
-		j.Job.Supervise = &SuperviseState{}
+	if j.Supervise == nil {
+		j.Supervise = &SuperviseState{}
 	}
-	j.Job.Supervise.ApproveRevoked = true
+	j.Supervise.ApproveRevoked = true
 	r.save(j.Job)
 	return nil
 }

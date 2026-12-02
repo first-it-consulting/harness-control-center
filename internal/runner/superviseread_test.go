@@ -44,7 +44,7 @@ func catalogAgent(t *testing.T, r *Runner) string {
 }
 
 func TestSuperviseAPIMessagesItsAgent(t *testing.T) {
-	r, h, _ := runningSupervisor(t)
+	r, h := runningSupervisor(t)
 	agent := catalogAgent(t, r)
 
 	rec := supervisePost(t, h, "/hcc/v1/supervise/jobs/"+agent+"/messages", `{"text":"send the draft first"}`)
@@ -75,7 +75,7 @@ func TestSuperviseAPIMessagesItsAgent(t *testing.T) {
 }
 
 func TestSuperviseAPIReadsItsAgent(t *testing.T) {
-	r, h, _ := runningSupervisor(t)
+	r, h := runningSupervisor(t)
 	agent := catalogAgent(t, r)
 	// What the person said to it, in its conversation: the supervisor reads what
 	// went in as well as what came out.
@@ -95,7 +95,7 @@ func TestSuperviseAPIReadsItsAgent(t *testing.T) {
 // ten agents every turn must not be shown, or pay for, the whole conversation
 // each time.
 func TestSuperviseAPIReadsWithoutReplayingTheWholeLog(t *testing.T) {
-	r, h, _ := runningSupervisor(t)
+	r, h := runningSupervisor(t)
 	agent := catalogAgent(t, r)
 	if err := r.SendMessage(agent, AuthorUser, "first"); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestSuperviseAPIReadsWithoutReplayingTheWholeLog(t *testing.T) {
 // TestSuperviseAPIRefusesAnEmptyMessage: a supervisor that sends nothing costs
 // the agent a turn for no reason.
 func TestSuperviseAPIRefusesAnEmptyMessage(t *testing.T) {
-	r, h, _ := runningSupervisor(t)
+	r, h := runningSupervisor(t)
 	agent := catalogAgent(t, r)
 	rec := supervisePost(t, h, "/hcc/v1/supervise/jobs/"+agent+"/messages", `{"text":"  "}`)
 	if rec.Code != http.StatusBadRequest {

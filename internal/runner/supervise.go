@@ -147,7 +147,7 @@ func (r *Runner) DecideAsSupervisor(supID, approvalID string, approve bool, reas
 	}
 	maxPerDay := sup.harness.Spec.Supervise.Approve.MaxPerDay
 	if approve {
-		w := sup.Job.Supervise.window()
+		w := sup.Supervise.window()
 		if w.takenAway() {
 			return errApproveTakenAway
 		}
@@ -161,9 +161,9 @@ func (r *Runner) DecideAsSupervisor(supID, approvalID string, approve bool, reas
 		return err
 	}
 	if approve {
-		w := sup.Job.Supervise.window()
+		w := sup.Supervise.window()
 		w.record(at)
-		sup.Job.Supervise = &SuperviseState{ApprovalsAt: w.At, ApproveRevoked: w.Revoked}
+		sup.Supervise = &SuperviseState{ApprovalsAt: w.At, ApproveRevoked: w.Revoked}
 		r.save(sup.Job)
 	}
 	return nil

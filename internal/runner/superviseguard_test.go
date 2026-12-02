@@ -12,7 +12,7 @@ import (
 // at all would pass even with the catalog check deleted, because the runner
 // itself would answer 404.
 func TestSuperviseAPIRefusesAJobItWasNotGiven(t *testing.T) {
-	r, h, _ := runningSupervisor(t)
+	r, h := runningSupervisor(t)
 	doc := "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: stranger}\nspec:\n" +
 		"  runtime: claude-code\n  prompt: somebody else's business\n" +
 		"  model: {name: m, endpoint: 'https://api.example'}\n" +

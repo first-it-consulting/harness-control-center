@@ -255,7 +255,7 @@ func TestSuperviseAPIApproveBudget(t *testing.T) {
 	if rec := supervisePost(t, h, "/hcc/v1/supervise/approvals/"+id2, `{"approve":true,"reason":"fine"}`); rec.Code != http.StatusOK {
 		t.Fatalf("the denial spent the budget: %d %s", rec.Code, rec.Body)
 	}
-	waitGate(t, result2)
+	_ = waitGate(t, result2)
 	// Now it is used up.
 	id3, result3 := gate(t, r, eg, agent)
 	rec := supervisePost(t, h, "/hcc/v1/supervise/approvals/"+id3, `{"approve":true,"reason":"again"}`)
@@ -270,7 +270,7 @@ func TestSuperviseAPIApproveBudget(t *testing.T) {
 	if rec := supervisePost(t, h, "/hcc/v1/supervise/approvals/"+id3, `{"approve":false,"reason":"no"}`); rec.Code != http.StatusOK {
 		t.Errorf("a denial after the budget = %d, want 200: %s", rec.Code, rec.Body)
 	}
-	waitGate(t, result3)
+	_ = waitGate(t, result3)
 }
 
 // TestSuperviseAPIApproveTakenAway: the person's button works at once and the
@@ -294,7 +294,7 @@ func TestSuperviseAPIApproveTakenAway(t *testing.T) {
 	if err := r.Decide(id, true); err != nil {
 		t.Errorf("a person cannot answer what the supervisor may not: %v", err)
 	}
-	waitGate(t, result)
+	_ = waitGate(t, result)
 }
 
 // TestSuperviseAPIApproveRefusesALargeOrEmptyReason: the reason is the audit
@@ -317,7 +317,7 @@ func TestSuperviseAPIApproveRefusesALargeOrEmptyReason(t *testing.T) {
 			if err := r.Decide(id, true); err != nil {
 				t.Error(err)
 			}
-			waitGate(t, result)
+			_ = waitGate(t, result)
 		})
 	}
 }
@@ -347,7 +347,7 @@ func TestSuperviseAPIApprovesOnlyItsAgentsGates(t *testing.T) {
 	if err := r.Decide(pending[0].ID, false); err != nil {
 		t.Error(err)
 	}
-	waitGate(t, result)
+	_ = waitGate(t, result)
 	// And its own list stays empty.
 	list := superviseGet(t, eg.handler(t, sup), "/hcc/v1/supervise/approvals")
 	var out struct {

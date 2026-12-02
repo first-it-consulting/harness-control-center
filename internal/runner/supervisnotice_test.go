@@ -45,7 +45,7 @@ func TestSupervisorNoticesItsAgents(t *testing.T) {
 	if err := r.Decide(id, false); err != nil {
 		t.Fatal(err)
 	}
-	waitGate(t, result)
+	_ = waitGate(t, result)
 	// A finished turn: the agent is idle and could use a word.
 	endTurn(t, eg.handler(t, agent))
 	waitState(t, r, agent, StateWaiting)
