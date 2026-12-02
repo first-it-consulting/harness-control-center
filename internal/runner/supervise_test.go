@@ -203,3 +203,42 @@ func TestApprovalDecisionsWithoutAJobListThemAll(t *testing.T) {
 		t.Errorf("a stranger's job has decisions: %+v", got)
 	}
 }
+
+// The sidebar groups agents under their supervisor, and the supervisor's
+// own page names who it watches: both read the job, so the agent names
+// travel on it from the start - even for a supervisor that may not approve
+// anything, and after a restart.
+func TestSupervisorJobCarriesItsAgents(t *testing.T) {
+	r, _, _ := sessionRunner(t, 0)
+	sup, agents := supBundle(t, "")
+	id, err := r.SubmitBundle(sup, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the supervisor job is not there")
+	}
+	if j.Supervise == nil {
+		t.Fatal("the supervisor job carries no supervise state")
+	}
+	if got := strings.Join(j.Supervise.Agents, ","); got != "other,worker" {
+		t.Errorf("the job lists %q, want its agents in order", got)
+	}
+	// A decision must not drop them.
+	if err := r.DecideAsSupervisor(id, "approval-none", false, "no", r.cfg.Now()); err == nil {
+		t.Error("a decision about a stranger's gate was accepted")
+	}
+	j, _ = r.Get(id)
+	if got := strings.Join(j.Supervise.Agents, ","); got != "other,worker" {
+		t.Errorf("after a refused decision the job lists %q", got)
+	}
+	// And so must taking approving away.
+	if err := r.RevokeApprove(id); err != nil {
+		t.Fatal(err)
+	}
+	j, _ = r.Get(id)
+	if got := strings.Join(j.Supervise.Agents, ","); got != "other,worker" {
+		t.Errorf("after a revoke the job lists %q", got)
+	}
+}

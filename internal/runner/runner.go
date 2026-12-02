@@ -526,7 +526,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	j = &job{
 		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
 			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil,
-			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h)},
+			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog)},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,
@@ -1252,15 +1252,25 @@ func modelName(h *spec.Harness) string {
 	return h.Spec.Model.Name
 }
 
-// initialSupervise writes a supervisor's approve limit on its job from the
-// start, so the UI can show "approved today: n / N" before the first
-// decision exists. A supervisor without approving enabled carries nothing.
-func initialSupervise(h *spec.Harness) *SuperviseState {
+// initialSupervise writes a supervisor's own state on its job from the
+// start: the approve limit, so the UI can show "approved today: n / N"
+// before the first decision exists, and the agents it was given, so the
+// grouping survives a restart (the in-memory catalog does not). A job that
+// supervises nothing carries nothing.
+func initialSupervise(h *spec.Harness, catalog map[string]*spec.Harness) *SuperviseState {
 	su := h.Spec.Supervise
-	if su == nil || !su.Approve.Enabled {
+	if su == nil {
 		return nil
 	}
-	return &SuperviseState{MaxPerDay: su.Approve.MaxPerDay}
+	st := &SuperviseState{}
+	if su.Approve.Enabled {
+		st.MaxPerDay = su.Approve.MaxPerDay
+	}
+	for name := range catalog {
+		st.Agents = append(st.Agents, name)
+	}
+	slices.Sort(st.Agents)
+	return st
 }
 
 func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSecret, catalog map[string]*spec.Harness) ([]byte, error) {

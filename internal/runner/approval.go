@@ -234,6 +234,7 @@ func (r *Runner) RevokeApprove(jobID string) error {
 	if j.Supervise != nil {
 		next.ApprovalsAt = j.Supervise.ApprovalsAt
 		next.MaxPerDay = j.Supervise.MaxPerDay
+		next.Agents = j.Supervise.Agents
 	}
 	j.Supervise = &next
 	r.save(j.Job)

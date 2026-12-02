@@ -248,6 +248,7 @@ function render(ed) {
       h("h3", {}, "Variables"), ...variablesPart(ed)]),
     section(ed, "Tools", tools(ed)),
     section(ed, "Ask me first", approvals(ed)),
+    section(ed, "Supervising", supervising(ed)),
     h("details", { class: "form-section card" }, h("summary", {}, "Advanced: helper agents, MCP servers, other agents"), ...advanced(ed)));
 }
 
@@ -818,6 +819,30 @@ function approvals(ed) {
       changed(ed);
     }))),
   ];
+}
+
+// --- supervising (ADR-0023) ---
+
+function supervising(ed) {
+  const { h } = ed.ui;
+  const approveOn = Boolean(get(ed.doc, "spec.supervise.approve.enabled"));
+  return [
+    h("h3", {}, "Being supervised"),
+    help(h, "A supervisor is another harness that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
+    h("label", {}, "Supervised by", text(ed, "spec.supervisor", { placeholder: "(nobody: this agent answers to itself)" }),
+      help(h, "The harness name of the supervisor. This agent then starts together with it and shows under it in the sidebar.")),
+    h("h3", {}, "Watching over others"),
+    help(h, "Leave this empty unless this harness is meant to watch over other agents. The agents it watches are the saved harnesses that name it as their supervisor and fit the same runner; they start with it."),
+    h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "0", max: "50", step: "1", placeholder: "0 (it starts nothing)" }),
+      help(h, "How many runs of the agents it supervises one run of this harness may start in total.")),
+    checkbox(ed, "It may answer its agents' approvals", approveOn, (on) => {
+      put(ed.doc, "spec.supervise.approve.enabled", on || undefined);
+      changed(ed, true);
+    }),
+    approveOn && h("label", {}, "Approvals it may answer per day", number(ed, "spec.supervise.approve.maxPerDay", { min: "1", max: "100", step: "1", placeholder: "how many in 24 hours" }),
+      help(h, "A rolling day: an approval counts for 24 hours after it was given. Refusals cost nothing.")),
+    approveOn && help(h, "Answering approvals means acting on traffic it only read. Keep the number small, read the conversation, and take it away on the agent's page at any time."),
+  ].filter(Boolean);
 }
 
 // --- MCP servers and A2A agents ---

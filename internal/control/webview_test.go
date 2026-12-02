@@ -588,6 +588,10 @@ const agents = [
     finished: "2026-12-02T00:07:00Z" }),
   AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
   AG("gone-agent", { status: "unknown" }),
+  AG("boss", { runner: "local", job: "jb1", jobState: "succeeded",
+    finished: "2026-12-02T00:06:00Z", agents: ["worker"] }),
+  AG("worker", { runner: "local", job: "jw1", jobState: "succeeded",
+    finished: "2026-12-02T00:06:30Z", supervisor: "boss" }),
 ];
 for (let i = 0; i < 10; i++) {
   agents.push(AG("quiet " + i, { runner: "local", job: "jq" + i, jobState: "succeeded",
@@ -664,6 +668,22 @@ if (sectionRows(area, "Running (1)").map((r) => r.textContent).join() !== "busy"
 // person is never hidden by that cut.
 const recent = sectionRows(area, "Recent");
 if (recent.length !== 8) throw new Error("Recent shows " + recent.length + " rows, want 8");
+
+// Supervised agents sit under their supervisor in the sidebar, foldable,
+// and not listed a second time on their own.
+const fold = find(sidebar, ".nav-fold");
+if (!fold) throw new Error("a supervisor with agents has no fold under it");
+if (!hasText(fold, "worker")) throw new Error("the fold does not hold the supervised agent");
+if (!sectionRows(area, "Recent").some((r) => r.textContent.includes("boss"))) {
+  throw new Error("the supervisor is not listed where it finished");
+}
+if (sectionRows(area, "Recent").some((r) => r.textContent.includes("worker"))) {
+  throw new Error("the supervised agent is listed on its own as well");
+}
+const wLink = find(fold, ".nav-agent");
+if (!wLink || !String(wLink.getAttribute("href")).includes("worker")) {
+  throw new Error("the folded row does not link to the agent");
+}
 if (recent.some((r) => r.textContent.includes("ask"))) {
   throw new Error("an agent that waits for you is also listed under Recent");
 }

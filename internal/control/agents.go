@@ -44,6 +44,11 @@ type AgentView struct {
 	Runner    string    `json:"runner,omitempty"`
 	Job       string    `json:"job,omitempty"`
 	JobState  string    `json:"jobState,omitempty"`
+	// Supervisor names the harness watching this agent and Agents the ones
+	// a supervisor holds, both from the newest run: the sidebar groups
+	// agents under their supervisor from these, and nothing else.
+	Supervisor string   `json:"supervisor,omitempty"`
+	Agents     []string `json:"agents,omitempty"`
 	LastEvent time.Time `json:"lastEvent,omitzero"`
 	Finished  time.Time `json:"finished,omitzero"`
 	// NextRun is when an active schedule starts the next run, if any.
@@ -151,6 +156,10 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			if !seen { // the first is the newest
 				seen = true
 				a.Runner, a.Job, a.JobState = j.Runner, j.ID, string(j.State)
+				a.Supervisor = j.Supervisor
+				if j.Supervise != nil {
+					a.Agents = j.Supervise.Agents
+				}
 				a.LastEvent, a.Finished = j.LastEvent, j.Finished
 				failed = j.State == runner.StateFailed || j.State == runner.StateTimedOut ||
 					j.State == runner.StateOverBudget

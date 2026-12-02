@@ -100,6 +100,10 @@ type SuperviseState struct {
 	// "approved today: n / N" reads the job and not a harness edited since.
 	// Zero: approving is not enabled for this job.
 	MaxPerDay int `json:"maxPerDay,omitempty"`
+	// Agents are the harness names this supervisor was started with, in
+	// order: the UI groups agents under their supervisor from the job, and
+	// a bundle's catalog is not re-read from anywhere after a restart.
+	Agents []string `json:"agents,omitempty"`
 }
 
 // Status describes a runner.
