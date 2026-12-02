@@ -1,7 +1,7 @@
 # Live agents and supervisors
 
 - Date: 2026-12-01
-- Status: draft, for the user's approval
+- Status: step 1 (live sessions) implemented on branch `feat/live-sessions` (ADR-0022). Step 2 (supervisors) and step 3 (reaching a runner from elsewhere) are not started.
 - Bean: none yet (one bean per step once approved)
 
 ## Why

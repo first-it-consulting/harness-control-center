@@ -70,7 +70,7 @@ transports are still part of the core.
 | `internal/sandbox` | provider-neutral sandbox interface and validated run spec |
 | `internal/sandbox/firecracker` | Firecracker provider: jailer, cgroup v2 limits, kill switch, cleanup |
 | `internal/sandbox/vz` | macOS provider with Apple's Virtualization framework: one VM per run, no network device, the proxy on vsock (ADR-0016) |
-| `internal/runner` | job queue and state machine, concurrency limit, per-job cancel, kill switch, event stream, schedules and loops (ADR-0008), subagents and their API (ADR-0011) |
+| `internal/runner` | job queue and state machine, concurrency limit, per-job cancel, kill switch, event stream, schedules and loops (ADR-0008), subagents and their API (ADR-0011), live sessions: their state, log, message inbox and the API the guest talks to (ADR-0022) |
 | `internal/cron` | 5-field cron expressions in UTC |
 | `internal/helper`, `cmd/hcc-helper` | the only root-side code: start, kill, remove a jail, network links, copy out a jail's disk; validates every argument |
 | `internal/budget` | per-job token and cost meter |
@@ -83,7 +83,7 @@ transports are still part of the core.
 | `internal/credentials` | the broker's store: secrets bound to hosts and headers |
 | `internal/control` | Control Center: loopback web UI (embedded, no dependencies) and JSON API, runner list, harness library (ADR-0007) |
 | `internal/safetext` | shows agent-written text without letting it drive a terminal or disguise itself |
-| `internal/runnerd` | runner daemon: HTTP API on an owner-only Unix socket, client (Unix socket or ssh), size-capped console logs, job store and results |
+| `internal/runnerd` | runner daemon: HTTP API on an owner-only Unix socket (jobs, schedules, approvals, a session's events and messages), client (Unix socket or ssh), size-capped console logs, job store and results |
 | `deploy/` | systemd unit and install script for runners |
 | `hack/firecracker-poc` | standalone proof of concept and e2e test assets |
 | `examples/` | example harnesses (tested to stay valid) |
