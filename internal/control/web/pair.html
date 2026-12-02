@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pair with Harness Control Center</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/pair.js"></script>
+</head>
+<body class="pair-page">
+<main class="pair-card">
+<h1>Pair this device</h1>
+<p>Open the Control Center on your computer, choose <em>Add a device</em>
+in Settings, and type the code it shows. The code works once and stays
+alive for five minutes.</p>
+<form id="pair-form">
+<label>Code
+<input id="pair-code" name="code" autocomplete="one-time-code"
+       maxlength="8" spellcheck="false" autocapitalize="characters" required>
+</label>
+<label>What is this device?
+<input id="pair-name" name="name" maxlength="40" autocomplete="off" required>
+</label>
+<button type="submit" id="pair-go">Pair</button>
+</form>
+<p id="pair-msg" role="status"></p>
+<p><a id="ca-link" href="/ca.pem" download>Download the certificate (CA)</a>
+- the phone will ask about it once; trusting it is what makes this
+address trusted everywhere, so only do it on a network you own.</p>
+</main>
+</body>
+</html>
