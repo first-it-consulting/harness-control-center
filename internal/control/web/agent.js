@@ -34,6 +34,21 @@ function agentAnswer(text) {
     .join("\n").trim();
 }
 
+// deadLink is what an old address shows when the run behind it cannot be
+// read: the name of what is missing and a way back, instead of an empty page.
+export function deadLink(deps, opts) {
+  const { h } = deps;
+  const root = opts.root;
+  root.replaceChildren(h("div", { class: "empty" },
+    h("h1", {}, "That run cannot be read"),
+    h("p", {}, "Nothing answers for run ", h("code", {}, opts.id), " on ", h("code", {}, opts.runner), "."),
+    h("p", { class: "muted" }, "The runner may be switched off, the run may be older than what it keeps, " +
+      "or the address may be mistyped."),
+    h("a", { class: "button primary", href: "#/jobs" }, "All runs"),
+    " ", h("a", { class: "button", href: "#/dashboard" }, "Dashboard")));
+  return root;
+}
+
 // isMarkerLine says whether a console line is one of ours. The console shows
 // control characters visibly, so a marker can arrive as
 // "^[[?25hHCC-RESULTS saved": strip those first, then look at what is left.
@@ -45,7 +60,7 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtDuration, fmtBytes, plural, sessionView } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtBytes, plural, sessionView } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
 
@@ -61,7 +76,29 @@ export function agentView(deps, opts) {
   let known = null;            // the last job we managed to read
   let scheds = [];             // this harness's schedules, fetched with the rest
 
+  let busy = false;
+
+  // load reads the page again. One at a time: a runner that answers slower
+  // than the poll must not stack loads up behind it, or their answers arrive
+  // out of order and the console flickers back to an older one.
   async function load() {
+    if (busy) return;
+    busy = true;
+    try {
+      await loadOnce();
+    } finally {
+      busy = false;
+    }
+  }
+
+  // settled: the run is over and is not a session, so there is nothing left
+  // to watch. app.js stops the poll then - a page left open on last month's
+  // run should not keep asking every runner twice a second.
+  function settled() {
+    return Boolean(known) && TERMINAL.has(known.state) && !known.session;
+  }
+
+  async function loadOnce() {
     const check = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
     const jobs = (await get(() => api("GET", "/api/jobs"), { jobs: [] })).jobs || [];
     const mine = jobs.filter((j) => j.harness === harness);
@@ -95,16 +132,30 @@ export function agentView(deps, opts) {
   function draw(c, j, mine) {
     const state = j ? j.state : "unknown";
     const done = j ? TERMINAL.has(state) : false;
+    const acts = [];
+    if (c && c.valid && c.trigger) {
+      // Starting a harness with a trigger adds a schedule or a loop: the
+      // runner runs it again on its own, without asking. That needs the
+      // explicit "I want it unattended" confirmation, which the harness page
+      // asks for - so this page points there instead of asking a yes/no.
+      acts.push(h("a", {
+        class: "button primary", href: "#/harness/" + encodeURIComponent(harness),
+        title: c.trigger === "loop"
+          ? "This harness runs several times in a row on its own. The harness page asks you to confirm that."
+          : "This harness runs again and again on its own. The harness page asks you to confirm that.",
+      }, c.trigger === "loop" ? "Add the loop" : "Add the schedule"));
+    } else {
+      acts.push(h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now"));
+    }
+    acts.push(h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"));
+    if (!done && j) acts.push(h("button", { class: "danger", type: "button", onclick: () => stop(j) }, "Stop"));
     top.replaceChildren(
       h("div", {}, h("h1", {}, harness),
         h("p", { class: "muted" }, j
           ? plainState(state) + " - run " + j.id + (j.runner ? " on " + j.runner : "") +
             (j.started ? ", started " + fmtTime(j.started) : "")
           : "Nothing has run yet, or no runner answered.")),
-      h("div", { class: "actions" },
-        h("button", { class: "primary", type: "button", onclick: () => runNow(c) }, "Run now"),
-        h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"),
-        !done && j && h("button", { class: "danger", type: "button", onclick: () => stop(j) }, "Stop")));
+      h("div", { class: "actions" }, ...acts));
 
     drawPanel(c, j, mine, scheds);
     if (!j) {
@@ -170,31 +221,42 @@ export function agentView(deps, opts) {
   }
 
   function drawPanel(c, j, mine, scheds) {
-    const reach = (c && c.reach) || { hosts: [] };
+    const hasCheck = Boolean(c) && c.valid;
+    const unknown = h("p", { class: "muted" }, "Cannot tell: the stored harness could not be read.");
+    const reach = (hasCheck && c.reach) || { hosts: [] };
     const hosts = reach.hosts || [];
     const budget = [];
-    if (c && c.maxCostUSD) budget.push("$" + c.maxCostUSD.toFixed(2));
-    if (c && c.maxTokens) budget.push(plural(c.maxTokens, "token"));
+    if (hasCheck && c.maxCostUSD) budget.push("$" + c.maxCostUSD.toFixed(2));
+    if (hasCheck && c.maxTokens) budget.push(plural(c.maxTokens, "token"));
     panel.replaceChildren(
+      // Said once, at the top: the panel describes the harness as it is
+      // stored now, which someone may have edited while this run was going.
+      h("p", { class: "agent-note muted" },
+        "What the stored harness says now, not what this run was given."),
       section("Environment",
-        row("Runner", (j && j.runner) || (c && c.target) || "unknown"),
-        row("Model", (j && j.model) || "the runtime's default"),
-        c && c.risk ? row("Risk", c.risk) : null),
+        row("Runner", (j && j.runner) || "unknown"),
+        hasCheck && c.target && c.target !== (j && j.runner) ? row("Meant for", c.target) : null,
+        row("Model", (j && j.model) || "not known until a run reports it"),
+        hasCheck && c.risk ? row("Risk", c.risk) : null),
       section("May reach",
-        hosts.length === 0 ? h("p", { class: "muted" }, "It has no network.")
+        !hasCheck ? unknown
+          : hosts.length === 0 ? h("p", { class: "muted" }, "It has no network.")
           : h("ul", { class: "agent-hosts" }, hosts.map((host) => h("li", {
             class: "agent-host",
             // The port is nearly always 443, so it goes on the hover rather
             // than in the middle of every line.
-            title: host.ports && host.ports.length ? "on port " + host.ports.join(", ") : "the usual port",
+            title: "on port " + (host.ports || [443]).join(", "),
           }, host.host))),
-        reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
+        hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
       section("Budget",
         h("p", {}, j && j.usage
           ? j.usage.inputTokens.toLocaleString() + " in / " + j.usage.outputTokens.toLocaleString() + " out" +
             (j.usage.costKnown ? " ($" + j.usage.costUSD.toFixed(4) + ")" : "")
           : "nothing spent yet"),
-        budget.length ? h("p", { class: "muted" }, "Limited to " + budget.join(" and ") + ".") : null,
+        budget.length ? h("p", { class: "muted" }, "Limited to " + budget.join(" and ") +
+          // The cost cap only bites where the runner knows what the model
+          // costs; saying "limited to $2.50" alone would promise more.
+          (hasCheck && c.maxCostUSD ? " (the cost cap applies to models the runner has a price for)" : "") + ".") : null,
         j && j.parent ? h("p", { class: "muted" }, "Shared with the agent that started it.") : null),
       section("Schedule", scheds.length === 0 ? h("p", { class: "muted" }, "It runs when you start it.")
         : h("ul", {}, scheds.map((sc) => h("li", {},
@@ -267,15 +329,26 @@ export function agentView(deps, opts) {
   // runNow starts this harness again. It only starts what it can say the
   // runner will accept, and it shows the same explanation the harness page
   // shows before anything is confirmed.
-  async function runNow(c) {
-    const doc = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
-    if (!doc || !doc.yaml) {
-      fail(new Error("The harness could not be read, so nothing was started."));
+  async function runNow() {
+    // Read again, here, now: what is confirmed has to be what is about to
+    // run, not what a poll fetched two seconds ago.
+    let doc;
+    try {
+      doc = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
+    } catch {
+      doc = null;
+    }
+    if (!doc || !doc.yaml || !doc.check || !doc.check.valid) {
+      say("The stored harness could not be read, or is not valid, so nothing was started.", true);
       return;
     }
-    const where = await pickRunner(c);
+    if (doc.check.trigger) {
+      say("This harness runs on its own; add its schedule from the harness page, where you confirm that.", true);
+      return;
+    }
+    const where = await pickRunner(doc.check);
     if (!where) return;
-    if (!confirm("Start " + harness + " on " + where + "?\n\n" + ((c && c.explain) || []).join("\n"))) return;
+    if (!confirm("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n"))) return;
     try {
       const r = await api("POST", "/api/runs", { runner: where, yaml: doc.yaml, confirmed: true });
       if (r.schedule) {
@@ -286,6 +359,13 @@ export function agentView(deps, opts) {
       say("Started.");
       location.hash = agentHash({ harness, runner: r.runner, id: r.id });
     } catch (err) {
+      if (err && err.data && err.data.needPassword) {
+        // Its credentials are copied to the runner first, which may need a
+        // password this page does not have a field for.
+        say("Its credentials are copied to the runner first and that needs your password: " +
+          "start it from the harness page, which asks for it.", true);
+        return;
+      }
       fail(err);
     }
   }
@@ -326,5 +406,5 @@ export function agentView(deps, opts) {
     }
   }
 
-  return { root, load };
+  return { root, load, settled };
 }

@@ -9,7 +9,7 @@ import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell } from "./shell.js";
-import { agentView, agentHash } from "./agent.js";
+import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL } from "./states.js";
 //
 // Everything shown here may come from an agent (job errors, console
@@ -363,10 +363,22 @@ async function agentPage(harness, runner, id) {
   }
   const root = h("div", {});
   show(root);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtDuration, fmtBytes, plural, sessionView },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView },
     { harness, runner: runner || "", id: id || "", root });
-  await page.load();
-  every(2000, page.load);
+  const tick = async () => {
+    await page.load();
+    // A run that is over has nothing left to watch: stop asking every runner
+    // twice a second about a job that finished last month.
+    if (page.settled() && refresh) {
+      clearInterval(refresh);
+      refresh = null;
+    }
+  };
+  // Claim the poll's handle before the first load finishes: navigating away
+  // during a slow first load must not leave this page's poller running behind
+  // the next one.
+  every(2000, tick);
+  await tick();
 }
 
 // redirectToAgent: a run has one home now, which is its agent's page. The
@@ -380,6 +392,9 @@ async function redirectToAgent(runner, id) {
     const j = await api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id));
     location.replace(agentHash(j));
   } catch (err) {
+    // An empty main area is not an explanation: say which run nobody can
+    // answer about, and give a way back.
+    show(deadLink({ h }, { runner, id, root: h("div", {}) }));
     fail(err);
   }
 }

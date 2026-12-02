@@ -333,7 +333,7 @@ console.log("OK");
 `
 
 const agentBody = `
-const { agentView, agentHash } = await import(new URL("__AGENT_JS__"));
+const { agentView, agentHash, deadLink } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 
 const CHECK = {
@@ -525,6 +525,113 @@ if (say(ansS).includes("sneaky")) throw new Error("a forged marker does not end 
 if (!say(byTag(viewS.root, "details")[0]).includes("sneaky")) throw new Error("the technical log lost the line");
 CONSOLE_LINES.length = 0;
 CONSOLE_LINES.push(...before);
+
+// A harness that cannot be read is not the same as a harness with no
+// network: the panel must not state permissions it does not know.
+current = job("running");
+const noHarness = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) throw new Error("gone");
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "still running" };
+  if (path.endsWith("/jobs/job-1")) return current;
+  return {};
+};
+const viewH = agentView({ ...deps, api: noHarness },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewH.load();
+const panelH = find(viewH.root, ".agent-panel");
+if (say(panelH).includes("It has no network")) {
+  throw new Error("a harness that could not be read is reported as having no network");
+}
+if (!say(panelH).includes("Cannot tell")) throw new Error("the panel does not say it does not know: " + say(panelH));
+
+// What the panel describes is the stored harness, which a person may have
+// edited since this run started. It has to say so.
+if (!say(find(view.root, ".agent-panel")).includes("stored harness")) {
+  throw new Error("the panel does not say what it describes");
+}
+
+// A harness that runs on its own is not started with a plain yes: that
+// decision needs the explicit "it runs unattended" confirmation, which lives
+// on the harness page.
+const withTrigger = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) {
+    return { yaml: "kind: Harness", check: Object.assign({}, CHECK, { trigger: "schedule" }) };
+  }
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "x" };
+  if (path.endsWith("/jobs/job-1")) return current;
+  return {};
+};
+const viewT = agentView({ ...deps, api: withTrigger },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewT.load();
+if (button(viewT.root, "Run now")) throw new Error("a scheduled harness offers Run now, which would add a schedule under a plain yes");
+const schedLink = linkTo(viewT.root, "#/harness/");
+if (!schedLink || !say(schedLink).toLowerCase().includes("schedule")) {
+  throw new Error("a scheduled harness gives no way to add its schedule where that is confirmed");
+}
+
+// A start is never confirmed on a check that could not be read.
+posted.length = 0;
+let toldH = "";
+const viewH2 = agentView({ ...deps, api: noHarness, say: (m) => { toldH = m; } },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewH2.load();
+button(viewH2.root, "Run now").click();
+await new Promise((r) => setTimeout(r, 0));
+if (posted.some((x) => x.startsWith("POST /api/runs"))) throw new Error("it started a harness it could not read");
+if (!toldH.includes("nothing was started")) throw new Error("it stayed silent about the start it refused: " + toldH);
+
+// When the runner wants a password the agent page cannot take, it says where
+// to go instead of showing a message that leads nowhere.
+let toldP = "";
+const pwApi = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/runs") {
+    const e = new Error("the runner's server needs your password to copy the credentials");
+    e.data = { needPassword: true };
+    throw e;
+  }
+  return noHarness(method, path);
+};
+const viewP = agentView({ ...deps, api: pwApi, say: (m) => { toldP = m; } },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewP.load();
+button(viewP.root, "Run now").click();
+await new Promise((r) => setTimeout(r, 0));
+if (!toldP.includes("harness page")) throw new Error("the password dead end is not explained: " + toldP);
+
+// One load at a time: a runner slower than the poll must not stack loads up.
+view = await render("running");
+posted.length = 0;
+await view.load();
+const oneLoad = posted.length;
+posted.length = 0;
+await Promise.all([view.load(), view.load(), view.load()]);
+if (posted.length > oneLoad) {
+  throw new Error("three loads at once made " + posted.length + " calls, one load makes " + oneLoad);
+}
+
+// A run that is over stops being asked about; one that waits or works does not.
+view = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+if (!view.settled()) throw new Error("a finished run keeps polling every runner");
+view = await render("running");
+if (view.settled()) throw new Error("a running job stops being watched");
+view = await render("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
+if (view.settled()) throw new Error("a live session stops being watched");
+
+// A deep link to a run nothing can answer about says so, and gives a way
+// back. An empty main area is not an explanation.
+const dead = deadLink(deps, { runner: "old-runner", id: "job-9", root: document.createElement("div") });
+if (!say(dead).includes("old-runner") || !say(dead).includes("job-9")) {
+  throw new Error("the dead link does not say which run it could not read: " + say(dead));
+}
+if (!linkTo(dead, "#/")) throw new Error("the dead link gives no way back");
 
 // Run now: it starts this harness again on the runner that runs it, and
 // takes you to the run it started.
