@@ -200,7 +200,7 @@ func runRelay(t *testing.T, p *fakeProxy, prompt string, env ...string) (int, *b
 	t.Helper()
 	// The fake agent is this same binary, so what the relay passes on is
 	// what the child inherits.
-	t.Setenv("HCC_PROXY", p.address())
+	t.Setenv("HCC_SESSION_API", p.address())
 	t.Setenv("HCC_FAKE_AGENT", "1")
 	for _, e := range env {
 		k, v, _ := strings.Cut(e, "=")
@@ -330,12 +330,12 @@ func TestSessionRelayRetriesProxyErrors(t *testing.T) {
 
 // Without a proxy address there is nowhere to send anything.
 func TestSessionRelayNeedsTheProxy(t *testing.T) {
-	t.Setenv("HCC_PROXY", "")
+	t.Setenv("HCC_SESSION_API", "")
 	errs := &bytes.Buffer{}
 	if code := run([]string{"session", "--", "/bin/true"}, strings.NewReader("hi"), io.Discard, errs); code != 2 {
 		t.Errorf("exit = %d, want 2", code)
 	}
-	if !strings.Contains(errs.String(), "HCC_PROXY") {
+	if !strings.Contains(errs.String(), "HCC_SESSION_API") {
 		t.Errorf("the error does not name what is missing: %q", errs.String())
 	}
 }

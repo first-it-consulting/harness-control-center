@@ -197,6 +197,7 @@ AGENT_CMD="/usr/local/bin/claude -p --output-format text --dangerously-skip-perm
 if [ "$(echo "$TASK" | jq -r '.session // empty')" = "true" ] && [ -n "$HCC_PROXY" ]; then
 	AGENT_CMD="hcc-guest session -- /usr/local/bin/claude -p --input-format stream-json --output-format stream-json --verbose --dangerously-skip-permissions $MCP_ARGS"
 	# The relay talks to the proxy's own address: never through a proxy.
+	export HCC_SESSION_API="$HCC_PROXY"
 	export NO_PROXY="${HCC_PROXY%:*}" no_proxy="${HCC_PROXY%:*}"
 fi
 echo "HCC-RESULT-BEGIN"

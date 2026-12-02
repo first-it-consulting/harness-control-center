@@ -54,9 +54,12 @@ func sessionRelay(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	api := os.Getenv("HCC_PROXY")
+	// init exports the proxy's address for this command, as it does for the
+	// plugin shim and the subagent command; HCC_PROXY itself is init's own
+	// variable and is not in the agent's environment.
+	api := os.Getenv("HCC_SESSION_API")
 	if len(args) == 0 || api == "" {
-		fmt.Fprintln(stderr, "hcc-guest session: HCC_PROXY and a command are required")
+		fmt.Fprintln(stderr, "hcc-guest session: HCC_SESSION_API and a command are required")
 		return 2
 	}
 	base := "http://" + api + "/hcc/v1/session"
