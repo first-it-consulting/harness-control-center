@@ -35,6 +35,14 @@ type maskWriter struct {
 
 // newMaskWriter masks the given secret values in w; with none, it is w.
 func newMaskWriter(w io.Writer, values []string) io.WriteCloser {
+	return &maskWriter{w: w, secrets: secretPieces(values)}
+}
+
+// secretPieces turns secret values into the byte strings to replace,
+// longest first so a longer secret is not half-eaten by a shorter one.
+// The session log masks with the same pieces as the console (ADR-0020),
+// so a secret the agent prints looks the same in both.
+func secretPieces(values []string) [][]byte {
 	seen := map[string]bool{}
 	var secrets [][]byte
 	add := func(s string) {
@@ -60,7 +68,16 @@ func newMaskWriter(w io.Writer, values []string) io.WriteCloser {
 		}
 	}
 	slices.SortFunc(secrets, func(a, b []byte) int { return len(b) - len(a) })
-	return &maskWriter{w: w, secrets: secrets}
+	return secrets
+}
+
+// maskWith replaces every piece in b with Masked.
+func maskWith(pieces [][]byte, b []byte) []byte {
+	out := b
+	for _, s := range pieces {
+		out = bytes.ReplaceAll(out, s, []byte(Masked))
+	}
+	return out
 }
 
 func (m *maskWriter) Write(p []byte) (int, error) {
@@ -92,13 +109,7 @@ func (m *maskWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (m *maskWriter) mask(b []byte) []byte {
-	out := b
-	for _, s := range m.secrets {
-		out = bytes.ReplaceAll(out, s, []byte(Masked))
-	}
-	return out
-}
+func (m *maskWriter) mask(b []byte) []byte { return maskWith(m.secrets, b) }
 
 func (m *maskWriter) emit(b []byte) error {
 	_, err := m.w.Write(m.mask(b))
