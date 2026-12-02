@@ -50,6 +50,7 @@ var webFS embed.FS
 //	GET    /api/jobs                             jobs of every runner
 //	GET    /api/runners/{runner}/jobs/{id}
 //	POST   /api/runners/{runner}/jobs/{id}/cancel
+//	POST   /api/runners/{runner}/jobs/{id}/revoke-approve  take approving away from a supervisor
 //	GET    /api/runners/{runner}/jobs/{id}/console   console, control characters made visible
 //	POST   /api/runners/{runner}/jobs/{id}/download  a ticket for GET /download/{ticket}: the results archive
 //	GET    /api/schedules                        schedules of every runner
@@ -159,6 +160,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/agents", s.agents)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}", s.job)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/cancel", s.cancel)
+	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/revoke-approve", s.revokeApprove)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/console", s.console)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/download", s.download)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/session", s.sessionEvents)
@@ -169,6 +171,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("POST /api/runners/{runner}/schedules/{id}/{action}", s.scheduleAction)
 	mux.HandleFunc("DELETE /api/runners/{runner}/schedules/{id}", s.scheduleAction)
 	mux.HandleFunc("GET /api/approvals", s.approvals)
+	mux.HandleFunc("GET /api/approvals/decisions", s.decisions)
 	mux.HandleFunc("POST /api/runners/{runner}/approvals/{id}", s.decide)
 	mux.HandleFunc("POST /api/check", s.check)
 	mux.HandleFunc("POST /api/runs", s.run)
@@ -644,6 +647,20 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 
 // console returns the console log with control characters made visible:
 // it is the agent's output.
+// revokeApprove takes approving away from a supervisor job, for as long as
+// that job lives; the gate itself stays, because a person can still answer
+// it. That is the point of taking it away.
+func (s *Server) revokeApprove(w http.ResponseWriter, r *http.Request) {
+	s.withRunner(w, r, func(ctx context.Context, c *runnerd.Client) (any, error) {
+		id, err := jobID(r)
+		if err != nil {
+			return nil, err
+		}
+		s.log.Info("approve revoked", "runner", r.PathValue("runner"), "job", id)
+		return map[string]string{}, c.RevokeApprove(ctx, id)
+	})
+}
+
 func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	s.withRunner(w, r, func(ctx context.Context, c *runnerd.Client) (any, error) {
 		id, err := jobID(r)
@@ -863,6 +880,35 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": list, "errors": errs})
+}
+
+// decisions lists the approval decisions every runner still remembers, so
+// the Approvals page can show who decided what, and why.
+func (s *Server) decisions(w http.ResponseWriter, r *http.Request) {
+	var mu sync.Mutex
+	list := []DecisionView{}
+	views := s.eachRunner(r.Context(), func(ctx context.Context, c *runnerd.Client, ref RunnerRef) error {
+		ds, err := c.Decisions(ctx, "")
+		mu.Lock()
+		for _, d := range ds {
+			list = append(list, DecisionView{Runner: ref.Name, ApprovalDecision: d})
+		}
+		mu.Unlock()
+		return err
+	})
+	errs := map[string]string{}
+	for _, v := range views {
+		if v.Error != "" {
+			errs[v.Name] = v.Error
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"decisions": list, "errors": errs})
+}
+
+// DecisionView is one recorded approval decision, named by its runner.
+type DecisionView struct {
+	Runner string `json:"runner"`
+	runner.ApprovalDecision
 }
 
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {

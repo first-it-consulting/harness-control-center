@@ -163,7 +163,7 @@ func (r *Runner) DecideAsSupervisor(supID, approvalID string, approve bool, reas
 	if approve {
 		w := sup.Supervise.window()
 		w.record(at)
-		sup.Supervise = &SuperviseState{ApprovalsAt: w.At, ApproveRevoked: w.Revoked}
+		sup.Supervise = &SuperviseState{ApprovalsAt: w.At, ApproveRevoked: w.Revoked, MaxPerDay: maxPerDay}
 		r.save(sup.Job)
 	}
 	return nil

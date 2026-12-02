@@ -72,6 +72,10 @@ type Job struct {
 	// Session marks a live session (ADR-0022): its conversation can be
 	// watched and written to while it runs.
 	Session bool `json:"session,omitempty"`
+	// Supervisor is the harness named by spec.supervisor when this job
+	// started: the UI says "Supervised by" from the job, not from a harness
+	// that may have been edited since.
+	Supervisor string `json:"supervisor,omitempty"`
 	// LastEvent is when a live session last said anything, so a list of
 	// sessions can be ordered and dated without reading every conversation.
 	LastEvent time.Time `json:"lastEvent,omitzero"`
@@ -92,6 +96,10 @@ type SuperviseState struct {
 	// ApproveRevoked: a person took approving away from this job, and it
 	// stays away while the job lives.
 	ApproveRevoked bool `json:"approveRevoked,omitempty"`
+	// MaxPerDay is the job's own daily limit, written when it started, so
+	// "approved today: n / N" reads the job and not a harness edited since.
+	// Zero: approving is not enabled for this job.
+	MaxPerDay int `json:"maxPerDay,omitempty"`
 }
 
 // Status describes a runner.

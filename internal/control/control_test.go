@@ -1247,3 +1247,55 @@ func TestCheckNamesTheAgentsASupervisorWillWatch(t *testing.T) {
 		t.Errorf("an ordinary harness claims agents: %v", plain.Supervises)
 	}
 }
+
+// "Take away approving" is a button on the supervisor's page: the Control
+// Center passes it to the runner, and the runner remembers it for as long
+// as the job lives.
+func TestRevokeApproveThroughTheControlCenter(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: supHarness, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners/loc/jobs/"+started["id"]+"/revoke-approve", nil, &out); code != http.StatusOK {
+		t.Fatalf("revoke: %d %v", code, out)
+	}
+	j, ok := r.Get(started["id"])
+	if !ok {
+		t.Fatal("the supervisor job is not there")
+	}
+	if j.Supervise == nil || !j.Supervise.ApproveRevoked {
+		t.Errorf("the runner did not take approving away: %+v", j.Supervise)
+	}
+}
+
+// The Approvals page shows who decided what: the decisions of every runner,
+// with the runner's name on each one.
+func TestDecisionsFanOutToTheApprovalsPage(t *testing.T) {
+	ts := newTestServer(t)
+	sock, _ := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	var got struct {
+		Decisions []map[string]any `json:"decisions"`
+		Errors    map[string]string `json:"errors"`
+	}
+	if code := ts.do(http.MethodGet, "/api/approvals/decisions", nil, &got); code != http.StatusOK {
+		t.Fatalf("decisions: %d %v", code, got)
+	}
+	if len(got.Decisions) != 0 {
+		t.Errorf("a fresh runner has decisions: %v", got.Decisions)
+	}
+	if len(got.Errors) != 0 {
+		t.Errorf("the live runner answered with errors: %v", got.Errors)
+	}
+}

@@ -301,13 +301,11 @@ func (s *Server) approvals(w http.ResponseWriter, _ *http.Request) {
 // mixing answered gates into that would make the list mean two things.
 func (s *Server) approvalDecisions(w http.ResponseWriter, req *http.Request) {
 	job := req.URL.Query().Get("job")
-	if job == "" {
-		writeError(w, http.StatusBadRequest, errors.New("expected ?job=<id>"))
-		return
-	}
-	if err := sandbox.ValidateID(job); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+	if job != "" {
+		if err := sandbox.ValidateID(job); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, s.r.ApprovalDecisions(job))
 }

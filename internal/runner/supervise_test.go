@@ -139,3 +139,67 @@ func TestSupervisorJobTaskReachesTheGuestWithItsAgents(t *testing.T) {
 		t.Errorf("the task handed to the guest does not name its agents, in order:\n%s", specs[0].Task)
 	}
 }
+
+// The UI has to show "Supervised by" and "approved today: n / N" from the
+// job alone: who watches it, and the supervisor's own limit, are written on
+// the job when it starts, not looked up later from a harness that may have
+// been edited since.
+
+func TestJobRecordsItsSupervisorAndLimit(t *testing.T) {
+	r, _, _ := sessionRunner(t, 0)
+	sup, agents := supBundle(t, "")
+	supID, err := r.SubmitBundle(sup, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(supID)
+	if !ok {
+		t.Fatal("the supervisor job is not there")
+	}
+	if j.Supervisor != "" {
+		t.Errorf("the supervisor names a supervisor of its own: %q", j.Supervisor)
+	}
+	agentID, err := r.Submit(agents[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	aj, ok := r.Get(agentID)
+	if !ok {
+		t.Fatal("the agent job is not there")
+	}
+	if aj.Supervisor != "boss" {
+		t.Errorf("the agent job says it is supervised by %q, want boss", aj.Supervisor)
+	}
+}
+
+func TestSupervisorJobCarriesItsApproveLimit(t *testing.T) {
+	r, eg, sup, _ := approveFixture(t, true, 7)
+	j, ok := r.Get(sup)
+	if !ok {
+		t.Fatal("the supervisor job is not there")
+	}
+	if j.Supervise == nil || j.Supervise.MaxPerDay != 7 {
+		t.Errorf("the job does not carry its approve limit: %+v", j.Supervise)
+	}
+	_ = eg
+}
+
+// ApprovalDecisions with no job says everything the runner has decided
+// lately: the Approvals page shows who decided what, across every job.
+func TestApprovalDecisionsWithoutAJobListThemAll(t *testing.T) {
+	r, eg, _, agent := approveFixture(t, true, 5)
+	id, result := gate(t, r, eg, agent)
+	if err := r.Decide(id, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = waitGate(t, result)
+	if got := r.ApprovalDecisions(""); len(got) != 1 || got[0].JobID != agent {
+		t.Errorf("all decisions = %+v, want the one for the agent", got)
+	}
+	if got := r.ApprovalDecisions(agent); len(got) != 1 {
+		t.Errorf("the agent's decisions = %+v, want one", got)
+	}
+	if got := r.ApprovalDecisions("job-nobody"); len(got) != 0 {
+		t.Errorf("a stranger's job has decisions: %+v", got)
+	}
+}

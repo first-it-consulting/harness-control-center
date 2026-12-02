@@ -207,7 +207,7 @@ func (r *Runner) ApprovalDecisions(jobID string) []ApprovalDecision {
 	defer r.mu.Unlock()
 	out := make([]ApprovalDecision, 0, 4)
 	for _, d := range r.decided {
-		if d.JobID == jobID {
+		if jobID == "" || d.JobID == jobID {
 			out = append(out, d)
 		}
 	}
@@ -233,6 +233,7 @@ func (r *Runner) RevokeApprove(jobID string) error {
 	next := SuperviseState{ApproveRevoked: true}
 	if j.Supervise != nil {
 		next.ApprovalsAt = j.Supervise.ApprovalsAt
+		next.MaxPerDay = j.Supervise.MaxPerDay
 	}
 	j.Supervise = &next
 	r.save(j.Job)
