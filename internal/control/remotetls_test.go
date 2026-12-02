@@ -158,3 +158,30 @@ func selfSignedPair(t *testing.T) (certPath, keyPath string) {
 	}
 	return certPath, keyPath
 }
+
+// The private material must end up owner-only even when the file was
+// there already with wider rights — os.WriteFile's mode only applies to
+// newly created files.
+func TestWriteOwnerOnlyForcesMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "k.key")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOwnerOnly(path, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v after writeOwnerOnly, want 0600", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new" {
+		t.Errorf("content %q", data)
+	}
+}
