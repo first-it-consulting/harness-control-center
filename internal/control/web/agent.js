@@ -44,8 +44,8 @@ export function deadLink(deps, opts) {
     h("p", {}, "Nothing answers for run ", h("code", {}, opts.id), " on ", h("code", {}, opts.runner), "."),
     h("p", { class: "muted" }, "The runner may be switched off, the run may be older than what it keeps, " +
       "or the address may be mistyped."),
-    h("a", { class: "button primary", href: "#/jobs" }, "All runs"),
-    " ", h("a", { class: "button", href: "#/dashboard" }, "Dashboard")));
+    h("a", { class: "button primary", href: "#/runs" }, "All runs"),
+    " ", h("a", { class: "button", href: "#/agents" }, "All agents")));
   return root;
 }
 

@@ -438,3 +438,65 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
    message. */
 textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-bg); }
 .session-send-actions { display: flex; gap: 0.5rem; }
+
+/* The sidebar's agents area: a heading, its rows, and a hint that says how
+   much there is to do. */
+.nav-hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+/* The All agents page: search, chips, and the table. */
+.agents-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.75rem 0;
+}
+
+.agents-tools input[type="search"] {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+/* .chip-row is the filter row; .chips (above) is the badge list. */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  padding: 0.2rem 0.7rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.chip.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text, #0b1020);
+}
+
+.agents-row {
+  cursor: pointer;
+}
+
+.agents-row td {
+  vertical-align: top;
+}
+
+.agents-name {
+  font-weight: 600;
+}
+
+.agents-note {
+  margin: 0.25rem 0 0.5rem;
+}

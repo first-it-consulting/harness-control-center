@@ -1,0 +1,167 @@
+//go:build unix
+
+package control
+
+import (
+	"encoding/json"
+	"io"
+	stdlog "log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/runner"
+)
+
+// harnessNamed is okHarness with another name and description.
+func harnessNamed(name, desc string) string {
+	return strings.Replace(okHarness, "{name: hello, description: says hello}",
+		"{name: "+name+", description: "+desc+"}", 1)
+}
+
+// fakeRunner answers the few runner endpoints /api/agents reads, so a test
+// can show the Control Center agents in states a real run reaches only
+// slowly, or never on its own: a session waiting for a person, an approval
+// nobody decided, a schedule not yet due.
+func fakeRunner(t *testing.T, jobs []runner.Job, scheds []runner.Schedule, approvals []runner.Approval) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "f.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(v); err != nil {
+			t.Error(err)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/jobs", func(w http.ResponseWriter, _ *http.Request) { send(w, jobs) })
+	mux.HandleFunc("GET /v1/schedules", func(w http.ResponseWriter, _ *http.Request) { send(w, scheds) })
+	mux.HandleFunc("GET /v1/approvals", func(w http.ResponseWriter, _ *http.Request) { send(w, approvals) })
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ErrorLog: stdlog.New(io.Discard, "", 0)}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return sock
+}
+
+// addRunner registers a runner by socket, as the Settings page does.
+func (ts *testServer) addRunner(t *testing.T, name, sock string) {
+	t.Helper()
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: name, Socket: sock}, nil); code != http.StatusCreated {
+		t.Fatalf("add runner %s: %d", name, code)
+	}
+}
+
+func TestAgentsEndpoint(t *testing.T) {
+	ts := newTestServer(t)
+	for _, name := range []struct{ name, desc string }{
+		{"ask", "asks me things"}, {"busy", "works"}, {"broken", "went wrong"},
+		{"nightly", "runs at night"}, {"quiet", "ran once and finished"}, {"far", "lives on the dead runner"},
+	} {
+		if code := ts.do(http.MethodPut, "/api/harnesses",
+			map[string]string{"yaml": harnessNamed(name.name, name.desc)}, nil); code != http.StatusOK {
+			t.Fatalf("save %s: %d", name.name, code)
+		}
+	}
+	now := time.Now().UTC()
+	askJob := runner.Job{ID: "job-ask", Harness: "ask", State: runner.StateWaiting, Created: now, LastEvent: now}
+	busyJob := runner.Job{ID: "job-busy", Harness: "busy", State: runner.StateRunning, Created: now}
+	oldOK := runner.Job{ID: "job-old", Harness: "broken", State: runner.StateSucceeded,
+		Created: now.Add(-time.Hour), Finished: now.Add(-time.Hour)}
+	badJob := runner.Job{ID: "job-bad", Harness: "broken", State: runner.StateFailed,
+		Created: now, Finished: now, Error: "the agent left no answer"}
+	quietJob := runner.Job{ID: "job-quiet", Harness: "quiet", State: runner.StateSucceeded,
+		Created: now.Add(-time.Hour), Finished: now.Add(-time.Hour)}
+	jobs := []runner.Job{askJob, busyJob, oldOK, badJob, quietJob}
+	scheds := []runner.Schedule{{ID: "sch-1", Harness: "nightly", Cron: "0 3 * * *", State: "active",
+		Created: now, NextRun: now.Add(2 * time.Hour)}}
+	approvals := []runner.Approval{{ID: "ap1", JobID: "job-ask", Harness: "ask",
+		Created: now, Expires: now.Add(time.Minute)}}
+	ts.addRunner(t, "local", fakeRunner(t, jobs, scheds, approvals))
+	// A runner that does not answer must not fail the request: what it
+	// knows stays empty and the answer says it could not be read.
+	ts.addRunner(t, "gone", filepath.Join(t.TempDir(), "missing.sock"))
+
+	var out struct {
+		Agents []AgentView       `json:"agents"`
+		Errors map[string]string `json:"errors"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/agents: %d", code)
+	}
+	by := map[string]AgentView{}
+	for _, a := range out.Agents {
+		by[a.Name] = a
+	}
+	if len(out.Agents) != 6 {
+		t.Errorf("agents: %d, want one per harness in the library", len(out.Agents))
+	}
+	if out.Errors["gone"] == "" {
+		t.Errorf("the unreachable runner is not reported: %v", out.Errors)
+	}
+	// The library's own words come through.
+	if a := by["ask"]; a.Description != "asks me things" || a.Risk == "" {
+		t.Errorf("ask: %+v", a)
+	}
+	// What a person must act on ranks first, and says how much.
+	a := by["ask"]
+	if a.Status != "needs_you" || a.Runner != "local" || a.Job != "job-ask" || a.JobState != "waiting" {
+		t.Errorf("ask: %+v, want needs_you on job-ask", a)
+	}
+	if a.Waiting != 1 || a.Approvals != 1 {
+		t.Errorf("ask counts: %+v, want 1 waiting and 1 approval", a)
+	}
+	if s := by["busy"]; s.Status != "running" {
+		t.Errorf("busy: %+v", s)
+	}
+	// The newest run decides: an older success does not hide a newer failure.
+	if b := by["broken"]; b.Status != "failed" || b.Job != "job-bad" {
+		t.Errorf("broken: %+v, want failed on job-bad", b)
+	}
+	if n := by["nightly"]; n.Status != "scheduled" || n.NextRun.IsZero() {
+		t.Errorf("nightly: %+v, want scheduled with a next run", n)
+	}
+	// A run that ended well is simply idle, even while another runner is
+	// down: we saw this one.
+	if q := by["quiet"]; q.Status != "idle" {
+		t.Errorf("quiet: %+v, want idle", q)
+	}
+	// Nothing seen anywhere and a runner that did not answer is not "idle":
+	// the honest word is that nobody could tell.
+	if f := by["far"]; f.Status != "unknown" || f.Job != "" || f.Runner != "" {
+		t.Errorf("far: %+v, want unknown with empty fields", f)
+	}
+}
+
+// An agent whose file is not a valid harness still shows up: it is in the
+// library, and hiding it would hide the problem.
+func TestAgentsEndpointKeepsBrokenHarnesses(t *testing.T) {
+	ts := newTestServer(t)
+	// A file edited outside the Control Center into something that is not
+	// a harness: the list still shows it, with the reason.
+	bad := "kind: Harness\nmetadata: {name: half}\n"
+	if err := os.MkdirAll(filepath.Join(ts.dir, "harnesses"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ts.dir, "harnesses", "half.yaml"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Agents []AgentView `json:"agents"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/agents: %d", code)
+	}
+	if len(out.Agents) != 1 || out.Agents[0].Name != "half" {
+		t.Fatalf("agents: %+v", out.Agents)
+	}
+	if out.Agents[0].Error == "" {
+		t.Errorf("the broken harness is reported as fine: %+v", out.Agents[0])
+	}
+}

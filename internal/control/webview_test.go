@@ -60,6 +60,13 @@ func TestAgentPage(t *testing.T) {
 	runViewTest(t, agentBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// TestAgentsPage checks the list of every agent: what each one is doing,
+// the search box and the filter chips that narrow it, and what a newcomer
+// sees before there is anything.
+func TestAgentsPage(t *testing.T) {
+	runViewTest(t, agentsBody, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
 // TestSessionViewRendersRows checks the conversation view.
 func TestSessionViewRendersRows(t *testing.T) {
 	runViewTest(t, sessionBody, map[string]string{"SESSION_JS": "session.js"})
@@ -77,6 +84,9 @@ class El {
     this.listeners = {};
     this.className = "";
     this._text = "";
+    // A form control's value is a property, not an attribute: views read
+    // what a person typed through it.
+    this.value = "";
     this.scrollTop = 0;
     this.clientHeight = 100;
     this.scrollHeight = 100;
@@ -157,27 +167,49 @@ const hasText = (el, text) => (el.textContent || "").includes(text);
 const shellBody = `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 
+// Sections are flat children of the agents area: a heading, then its rows.
+const sectionRows = (area, title) => {
+  let cur = null;
+  const out = [];
+  for (const c of area.childNodes) {
+    if ((c.className || "").includes("nav-sec")) cur = c.textContent;
+    else if (cur === title && (c.className || "").includes("nav-agent")) out.push(c);
+  }
+  return out;
+};
+
 let killed = 0;
-// Twenty runs of ten agents: the count next to "All agents" is agents, not
-// runs, and the list stays at eight rows.
-const jobs = [];
-for (let i = 0; i < 20; i++) {
-  jobs.push({ harness: "agent " + (i % 10), runner: "hcc-dev", id: "job-" + i, state: "succeeded",
-    started: "2026-12-02T00:00:" + String(i).padStart(2, "0") + "Z",
-    finished: "2026-12-02T00:00:" + String(i).padStart(2, "0") + "Z" });
+// The agents the sidebar is built from: one waiting for a decision, one
+// running, one that went wrong, one on a schedule, one nobody could read,
+// and ten quiet ones, so the Recent list has to stay short.
+const AG = (name, extra) => Object.assign(
+  { name, description: "what " + name + " does", risk: "low", target: "server:hcc-dev", status: "idle" }, extra);
+const agents = [
+  AG("ask", { status: "needs_you", waiting: 1, approvals: 1, runner: "local", job: "job-a",
+    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z" }),
+  AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running",
+    lastEvent: "2026-12-02T00:08:00Z" }),
+  AG("broken", { status: "failed", runner: "local", job: "job-c", jobState: "failed",
+    finished: "2026-12-02T00:07:00Z" }),
+  AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
+  AG("gone-agent", { status: "unknown" }),
+];
+for (let i = 0; i < 10; i++) {
+  agents.push(AG("quiet " + i, { runner: "local", job: "jq" + i, jobState: "succeeded",
+    finished: "2026-12-01T0" + i + ":00:00Z" }));
 }
 const api = async (method, path) => {
-  if (path !== "/api/jobs") throw new Error("unexpected call " + method + " " + path);
-  return { jobs };
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
 };
-const deps = { h, api, fmtTime: (s) => s, onKill: () => { killed++; } };
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => { killed++; } };
 
 const mount = document.createElement("body");
 const shell = mountShell(deps, mount);
 
 const sidebar = find(mount, ".sidebar");
 if (!sidebar) throw new Error("there is no sidebar");
-for (const label of ["New agent", "Search", "Schedules", "Settings"]) {
+for (const label of ["New agent", "Agents", "Schedules", "Settings"]) {
   if (!hasText(sidebar, label)) throw new Error("the sidebar has no " + label);
 }
 if (!find(sidebar, "#stop-all")) throw new Error("the kill switch is not in the sidebar");
@@ -193,9 +225,7 @@ if (!find(bar, "#stop-all-compact")) throw new Error("the kill switch is hidden 
 menu.click();
 if (menu.getAttribute("aria-expanded") !== "true") throw new Error("the menu button does not open");
 if (!(sidebar.className || "").includes("open")) throw new Error("opening the menu did not show the sidebar");
-// A menu that covers the screen has to bring the keyboard with it: focus
-// belongs inside the drawer while it is open, and back on the button when
-// it closes - a hidden drawer must never hold the keyboard.
+// A menu that covers the screen has to bring the keyboard with it.
 const inside = (el) => { for (let n = el; n; n = n.parent) if (n === sidebar) return true; return false; };
 if (!inside(document.activeElement)) throw new Error("opening the menu left the keyboard outside it");
 menu.click();
@@ -215,22 +245,60 @@ if (bodyCol.childNodes.indexOf(shell.view) < bodyCol.childNodes.indexOf(find(mou
   throw new Error("the approvals banner is not above the page");
 }
 
-// The agents area: the newest run of each agent, at most eight, and the
-// total count.
 await shell.refreshAgents();
-const agents = find(sidebar, ".nav-agents");
-const rows = agents.childNodes.filter((c) => (c.className || "").includes("nav-agent"));
-if (rows.length !== 8) throw new Error("the sidebar shows " + rows.length + " recent agents, want 8");
-if (!rows[0].textContent.includes("agent ")) throw new Error("an agent row has no name");
-if (rows[0].tagName !== "a") throw new Error("an agent row is not a link");
-if (find(sidebar, ".nav-count").textContent !== "10") {
-  throw new Error("All agents counts " + find(sidebar, ".nav-count").textContent + ", want 10 agents not 20 runs");
+const area = find(sidebar, ".nav-agents");
+const heads = area.childNodes.filter((c) => (c.className || "").includes("nav-sec")).map((c) => c.textContent);
+if (heads[0] !== "Needs you (1)") throw new Error("the first section is " + JSON.stringify(heads));
+if (!heads.includes("Running (1)")) throw new Error("there is no Running section: " + JSON.stringify(heads));
+if (!heads.includes("Recent")) throw new Error("there is no Recent section: " + JSON.stringify(heads));
+const needRows = sectionRows(area, "Needs you (1)");
+if (needRows.length !== 1 || !needRows[0].textContent.includes("ask")) {
+  throw new Error("Needs you holds " + needRows.map((r) => r.textContent).join("/"));
+}
+// The hint says how much there is to do, not just that there is something.
+if (!needRows[0].textContent.includes("1 approval")) {
+  throw new Error("the hint does not say how much waits: " + needRows[0].textContent);
+}
+if (needRows[0].getAttribute("href") !== "#/agent/ask") {
+  throw new Error("an agent row does not open its agent page: " + needRows[0].getAttribute("href"));
+}
+if (sectionRows(area, "Running (1)").map((r) => r.textContent).join() !== "busy") {
+  throw new Error("Running holds the wrong agents");
+}
+// Recent stays short so the sidebar fits one screen, and what waits for a
+// person is never hidden by that cut.
+const recent = sectionRows(area, "Recent");
+if (recent.length !== 8) throw new Error("Recent shows " + recent.length + " rows, want 8");
+if (recent.some((r) => r.textContent.includes("ask"))) {
+  throw new Error("an agent that waits for you is also listed under Recent");
+}
+
+// A runner that stopped answering is named where its agents are missing,
+// and does not empty the rest of the sidebar.
+const mount5 = document.createElement("body");
+const shell5 = mountShell({ ...deps, api: async () => ({
+  agents: [AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" })],
+  errors: { "hcc-dev": "ssh: connection refused" },
+}) }, mount5);
+await shell5.refreshAgents();
+if (!hasText(find(mount5, ".nav-agents"), "hcc-dev")) {
+  throw new Error("a runner that stopped answering is not named");
+}
+if (!find(find(mount5, ".nav-agents"), ".nav-agent")) throw new Error("one dead runner emptied the sidebar");
+
+// The total is agents, not runs.
+if (find(sidebar, ".nav-count").textContent !== String(agents.length)) {
+  throw new Error("All agents counts " + find(sidebar, ".nav-count").textContent);
+}
+if (find(sidebar, ".nav-all").getAttribute("href") !== "#/agents") {
+  throw new Error("All agents does not open the agents page");
 }
 
 // A name is text, never markup.
-const nasty = { harness: "<img src=x onerror=alert(1)>", runner: "r", id: "j", state: "running" };
 const mount2 = document.createElement("body");
-const shell2 = mountShell({ ...deps, api: async () => ({ jobs: [nasty] }) }, mount2);
+const shell2 = mountShell({ ...deps, api: async () => ({
+  agents: [AG("<img src=x onerror=alert(1)>", { status: "running" })], errors: {},
+}) }, mount2);
 await shell2.refreshAgents();
 const name = find(mount2, ".nav-name");
 if (!name || name.tagName !== "span") throw new Error("an agent name is not plain text");
@@ -238,39 +306,147 @@ if (find(mount2, ".nav-name").childNodes.some((c) => c.tagName === "img")) {
   throw new Error("an agent name became an element");
 }
 
-// An unreachable runner is a sentence, not an error wall.
+// An unreachable runner is a sentence, not an error wall, and a count from
+// before the outage must not stay on screen as if it were now.
 const mount3 = document.createElement("body");
 const shell3 = mountShell({ ...deps, api: async () => { throw new Error("unreachable"); } }, mount3);
 await shell3.refreshAgents();
 if (!hasText(find(mount3, ".nav-agents"), "No runner is reachable")) {
   throw new Error("an unreachable runner is not explained");
 }
-// A count from before an outage must not stay on screen as if it were now.
-let reachable = true;
-const mount4 = document.createElement("body");
-const shell4 = mountShell({ ...deps, api: async () => {
-  if (!reachable) throw new Error("unreachable");
-  return { jobs };
-} }, mount4);
-await shell4.refreshAgents();
-if (find(mount4, ".nav-count").textContent !== "10") throw new Error("setup: the count should be 10");
-reachable = false;
-await shell4.refreshAgents();
-if (find(mount4, ".nav-count").textContent !== "") {
-  throw new Error("a count from before the outage is still shown: " + find(mount4, ".nav-count").textContent);
+if (find(mount3, ".nav-count").textContent !== "") {
+  throw new Error("a count from before the outage is still shown");
 }
 
-// The lit item follows the route: a job page belongs to Search.
-shell.setActiveNav("job"); // a run's page belongs to Search
-const items = find(sidebar, ".nav").childNodes;
-const lit = items.filter((c) => (c.className || "").includes("active"));
-if (lit.length !== 1 || lit[0].textContent !== "Search") {
-  throw new Error("the lit item on a job page is " + lit.map((c) => c.textContent).join("/"));
+// The lit item follows the route: an agent page belongs to Agents.
+shell.setActiveNav("agent");
+const lit = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
+if (lit.length !== 1 || lit[0].textContent !== "Agents") {
+  throw new Error("the lit item on an agent page is " + lit.map((c) => c.textContent).join("/"));
 }
 shell.setActiveNav("runner"); // runners live under Settings now
 const lit2 = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
 if (lit2.length !== 1 || lit2[0].textContent !== "Settings") {
   throw new Error("a runner page lit " + lit2.map((c) => c.textContent).join("/"));
+}
+console.log("OK");
+`
+
+const agentsBody = `
+const { agentsView } = await import(new URL("__AGENTS_JS__"));
+
+const all = (el, cls) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (!c.childNodes) continue;
+      if ((c.className || "").split(" ").includes(cls)) out.push(c);
+      w(c);
+    }
+  })(el);
+  return out;
+};
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+
+const AG = (name, extra) => Object.assign(
+  { name, description: "what " + name + " does", risk: "low", target: "server:hcc-dev", status: "idle" }, extra);
+const agents = [
+  AG("ask", { status: "needs_you", waiting: 1, approvals: 1, runner: "local", job: "job-a",
+    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z" }),
+  AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" }),
+  AG("broken", { status: "failed", runner: "old", job: "job-c", jobState: "failed",
+    finished: "2026-12-01T22:00:00Z" }),
+  AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
+  AG("gone-agent", { status: "unknown" }),
+];
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: { gone: "no route to host" } };
+};
+const deps = { h, api, fmtTime: (s) => String(s) };
+const root = document.createElement("div");
+const view = agentsView(deps, { root });
+await view.load();
+
+const rows = () => all(root, "agents-row");
+const rowNames = () => rows().map((r) => all(r, "agents-name")[0].textContent);
+if (rows().length !== 5) throw new Error("the page lists " + rows().length + " agents, want 5");
+// Each row says what it is doing in plain words, and opens its agent page.
+const ask = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
+if (!ask) throw new Error("ask is not listed");
+if (!byTag(ask, "a")[0].getAttribute("href").startsWith("#/agent/ask")) {
+  throw new Error("a row does not open the agent page");
+}
+if (!ask.textContent.includes("needs you")) throw new Error("the state is not in plain words: " + ask.textContent);
+if (!ask.textContent.includes("what ask does")) throw new Error("the description is missing");
+if (!ask.textContent.includes("local")) throw new Error("the runner is missing");
+// The runner that did not answer is said out loud, not hidden.
+if (!hasText(root, "gone")) throw new Error("the unreachable runner is not named");
+// A schedule shows when it next runs; a finished run shows when it last ran.
+const nightly = rows().find((r) => all(r, "agents-name")[0].textContent === "nightly");
+if (!nightly.textContent.includes("2026-12-03T03:00:00Z")) {
+  throw new Error("a schedule does not show its next run: " + nightly.textContent);
+}
+// Nothing about an agent nobody could read is claimed.
+const gone = rows().find((r) => all(r, "agents-name")[0].textContent === "gone-agent");
+if (!gone.textContent.includes("cannot tell")) {
+  throw new Error("an unknown agent is reported as idle: " + gone.textContent);
+}
+
+// The search box narrows by name and description, on the spot.
+const box = byTag(root, "input")[0];
+if (!box || box.getAttribute("type") !== "search") throw new Error("there is no search box");
+const type = (v) => { box.value = v; for (const fn of box.listeners.input || []) fn({}); };
+type("nightly");
+if (rowNames().join() !== "nightly") throw new Error("search left " + rowNames().join("/"));
+type("what busy does");
+if (rowNames().join() !== "busy") throw new Error("search does not read descriptions");
+type("");
+if (rows().length !== 5) throw new Error("clearing the search did not bring the list back");
+
+// The chips filter by what a person means, and the runner menu by runner.
+const chip = (label) => all(root, "chip").find((c) => c.textContent === label);
+for (const label of ["All", "Needs you", "Running", "Scheduled", "Failed"]) {
+  if (!chip(label)) throw new Error("there is no " + label + " chip");
+}
+chip("Failed").click();
+if (rowNames().join() !== "broken") throw new Error("Failed left " + rowNames().join("/"));
+chip("Needs you").click();
+if (rowNames().join() !== "ask") throw new Error("Needs you left " + rowNames().join("/"));
+chip("All").click();
+if (rows().length !== 5) throw new Error("All did not bring the list back");
+const sel = byTag(root, "select")[0];
+if (!sel) throw new Error("there is no runner filter");
+sel.value = "old";
+for (const fn of sel.listeners.change || []) fn({});
+if (rowNames().join() !== "broken") throw new Error("the runner filter left " + rowNames().join("/"));
+sel.value = "";
+for (const fn of sel.listeners.change || []) fn({});
+if (rows().length !== 5) throw new Error("clearing the runner filter did not bring the list back");
+
+// Before there is anything, the page says what to do next.
+const empty = document.createElement("div");
+const viewE = agentsView({ ...deps, api: async () => ({ agents: [], errors: {} }) }, { root: empty });
+await viewE.load();
+if (!hasText(empty, "No agents yet")) throw new Error("the empty page does not say what to do");
+
+// An agent name is text, never markup.
+const nasty = document.createElement("div");
+const viewN = agentsView({ ...deps, api: async () => ({
+  agents: [AG("<img src=x onerror=alert(1)>", { status: "running" })], errors: {},
+}) }, { root: nasty });
+await viewN.load();
+if (all(nasty, "agents-name")[0].childNodes.some((c) => c.tagName === "img")) {
+  throw new Error("an agent name became an element");
 }
 console.log("OK");
 `

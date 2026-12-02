@@ -1,6 +1,7 @@
 // Harness Control Center UI.
 
 import { dashboardView } from "./dashboard.js";
+import { agentsView } from "./agents.js";
 import { localPanel } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -52,7 +53,7 @@ let session = "";
 function loadSession() {
   if (location.hash.startsWith("#session=")) {
     session = location.hash.slice("#session=".length);
-    history.replaceState(null, "", "/#/dashboard");
+    history.replaceState(null, "", "/#/agents");
     try {
       sessionStorage.setItem(SESSION_KEY, session);
     } catch {
@@ -147,6 +148,12 @@ function say(message, isError) {
 
 function fail(err) {
   if (err && err.status === 401) {
+    // The session is gone: every later poll would answer the same, so stop
+    // asking and point at the one thing that helps.
+    if (refresh) {
+      clearInterval(refresh);
+      refresh = null;
+    }
     show(h("div", { class: "empty" },
       h("h1", {}, "Not signed in"),
       h("p", {}, "Open the link that \"hcc control serve\" printed in your terminal.")));
@@ -203,8 +210,14 @@ function route() {
   shell.setActiveNav(parts[0]);
   shell.setOpen(false);
   const routes = {
-    dashboard: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
-    jobs: () => jobsView(parts[1] || ""),
+    // The old front pages all lead to the one list of agents now. The runs
+    // table and the spend view did not lose their value, they just moved
+    // out of the way, and Settings reaches both.
+    dashboard: () => location.replace("#/agents"),
+    jobs: () => location.replace("#/agents"),
+    agents: () => agentsPage(),
+    runs: () => jobsView(parts[1] || ""),
+    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
     agent: () => agentPage(parts[1], parts[2], parts[3]),
     job: () => redirectToAgent(parts[1], parts[2]),
     harnesses: () => harnessesView(),
@@ -216,12 +229,12 @@ function route() {
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
-    sessions: () => (parts[1] && parts[2] ? redirectToAgent(parts[1], parts[2]) : sessionsView()),
+    sessions: () => (parts[1] && parts[2] ? redirectToAgent(parts[1], parts[2]) : location.replace("#/agents")),
     settings: () => settingsView(),
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
   // Object.prototype through the table.
-  if (parts[0] === "") routes.dashboard();
+  if (parts[0] === "") location.replace("#/agents");
   else if (Object.hasOwn(routes, parts[0])) routes[parts[0]]();
   else notFoundView();
   view.focus();
@@ -237,7 +250,7 @@ function every(ms, fn) {
 
 function notFoundView() {
   show(h("div", { class: "empty" }, h("h1", {}, "Page not found"),
-    h("p", { class: "muted" }, "There is no page at this address."), h("a", { class: "button primary", href: "#/dashboard" }, "Go to the Dashboard")));
+    h("p", { class: "muted" }, "There is no page at this address."), h("a", { class: "button primary", href: "#/agents" }, "All agents")));
 }
 
 // JOB_FILTERS are the Jobs page's views (#/jobs/<id>).
@@ -249,15 +262,32 @@ const JOB_FILTERS = [
   ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
 ];
 
+// agentsPage is the list of every agent. It refreshes on the same beat as
+// the sidebar and stops when you navigate away.
+async function agentsPage() {
+  const root = h("div", {});
+  show(root);
+  const page = agentsView({ h, api, fmtTime, say }, { root });
+  const tick = async () => {
+    try {
+      await page.load();
+    } catch (err) {
+      fail(err);
+    }
+  };
+  every(5000, tick);
+  await tick();
+}
+
 async function jobsView(filter) {
   const chosen = JOB_FILTERS.find(([id]) => id === filter) || JOB_FILTERS[0];
-  const show_ = h("select", { name: "jobs-filter", "aria-label": "Show", onchange: (e) => { location.hash = "#/jobs" + (e.target.value ? "/" + e.target.value : ""); } },
+  const show_ = h("select", { name: "jobs-filter", "aria-label": "Show", onchange: (e) => { location.hash = "#/runs" + (e.target.value ? "/" + e.target.value : ""); } },
     JOB_FILTERS.map(([id, label]) => h("option", { value: id, selected: id === chosen[0] }, label)));
   const body = h("tbody");
   const errors = h("div");
   show(
     h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Jobs"), h("p", { class: "muted" }, "Every run on every runner, newest first.")),
+      h("div", {}, h("h1", {}, "Runs"), h("p", { class: "muted" }, "Every run on every runner, newest first.")),
       h("div", { class: "actions" }, h("label", { class: "inline" }, "Show ", show_), h("a", { class: "button primary", href: "#/harnesses" }, "Start a harness"))),
     errors,
     h("div", { class: "table-wrap" }, h("table", {},
@@ -293,72 +323,11 @@ async function jobsView(filter) {
   every(3000, load);
 }
 
-// --- sessions (ADR-0022) ---
-
-// sessionsView lists every live session job of every runner on the left and
-// shows the chosen conversation on the right. The choice lives in the URL
-// (#/sessions/<runner>/<id>), so it can be bookmarked and survives a
-// reload. In step 2 the same list groups the sessions under their
-// supervisor.
-async function sessionsView(runner, id) {
-  const list = h("div", { class: "session-list" });
-  const pane = h("div", { class: "session-pane" },
-    h("p", { class: "muted" }, "Pick a session on the left to read it and answer."));
-  show(
-    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Sessions"),
-      h("p", { class: "muted" }, "Agents that wait for you: read what they did, answer them, end them."))),
-    h("div", { class: "sessions-split" }, h("div", { class: "card" }, list), pane));
-
-  async function load() {
-    let all;
-    try {
-      all = await api("GET", "/api/jobs");
-    } catch (err) {
-      fail(err);
-      return;
-    }
-    const sessions = all.jobs.filter((j) => j.session);
-    // Live ones first; within a group, the one that spoke last on top. The
-    // job carries when it last said anything, so dating the rows costs no
-    // read of the conversations: they can hold 10 MiB each, and this page
-    // gets read on a phone too.
-    const stamp = (j) => j.lastEvent || j.finished || j.started || "";
-    sessions.sort((a, b) => {
-      const ta = TERMINAL.has(a.state), tb = TERMINAL.has(b.state);
-      if (ta !== tb) return ta ? 1 : -1;
-      return String(stamp(b)).localeCompare(String(stamp(a)));
-    });
-    set(list, sessions.length === 0
-      ? h("p", { class: "muted" }, "No session jobs yet. A harness with a session: section makes one.")
-      : sessions.map((j) => h("a", {
-        class: "session-item" + (j.runner === runner && j.id === id ? " active" : ""),
-        href: "#/sessions/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id),
-      },
-      h("div", { class: "session-item-top" }, h("strong", {}, j.harness), badge(j.state)),
-      h("div", { class: "muted" }, j.runner + " - " + (j.lastEvent ? fmtTime(j.lastEvent) : "nothing said yet")))));
-  }
-
-  if (runner && id) {
-    try {
-      const jobPath = "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id);
-      const j = await api("GET", jobPath);
-      if (!j.session) {
-        set(pane, h("p", {}, "Job " + id + " was not started from a harness with a session."));
-      } else {
-        set(pane, sessionView({ h, api, fail, badge, fmtTime }, jobPath, j));
-      }
-    } catch (err) {
-      set(pane, h("p", {}, err.message));
-    }
-  }
-  await load();
-  every(5000, load);
-}
 
 // agentPage is one agent's page: its newest run, or one run you linked to.
 async function agentPage(harness, runner, id) {
   if (!harness) {
-    location.replace("#/dashboard");
+    location.replace("#/agents");
     return;
   }
   const root = h("div", {});
@@ -1151,6 +1120,8 @@ const SETTINGS_PAGE = [
   ["network", "Network", "Which addresses a sandbox may reach, and what needs your approval first."],
   ["credentials", "Secrets & variables", "Names and secrets that only the runner holds; a sandbox asks for them by name."],
   ["harnesses", "Harness files", "The saved definitions of your agents: prompt, model, permissions, budget."],
+  ["runs", "All runs", "Every run on every runner, newest first - the plain table, for when something is odd."],
+  ["usage", "Spending", "What the runs cost over time, and this Mac's own runner."],
 ];
 
 function settingsView() {
@@ -1180,7 +1151,7 @@ async function start() {
   shell.refreshAgents();
   setInterval(() => {
     if (!document.hidden) shell.refreshAgents();
-  }, 15000);
+  }, 5000);
 }
 
 start();
