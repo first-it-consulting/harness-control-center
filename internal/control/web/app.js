@@ -12,7 +12,7 @@ import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
-import { TERMINAL, why } from "./states.js";
+import { TERMINAL, problemItems, why } from "./states.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -483,7 +483,7 @@ async function harnessView(name) {
 
 function checkBlock(c) {
   if (!c.valid) {
-    return [h("h2", {}, "Not valid yet"), h("ul", { class: "explain errors" }, (c.errors || []).map((e) => h("li", {}, e)))];
+    return [h("h2", {}, "Not valid yet"), h("ul", { class: "explain errors" }, problemItems(h, c.errors))];
   }
   return [
     h("h2", {}, "What it may do"),

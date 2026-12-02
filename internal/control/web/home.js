@@ -6,6 +6,8 @@
 // WHEN are the ways an agent can be started: the choice, the cron behind it,
 // and the words that say it in the confirmation. "Every morning" is not a
 // contract; "07:00 UTC on the runner" is.
+import { problemItems } from "./states.js";
+
 const WHEN = [
   ["once", "Once now", "", "Once now"],
   ["morning", "Every morning", "0 7 * * *", "Every morning (07:00 UTC on the runner)"],
@@ -135,7 +137,7 @@ export function confirmBody(deps, o) {
     h("h1", {}, (c.trigger ? 'Schedule "' : 'Start "') + c.name + (c.trigger ? '" on a schedule?' : '"?')),
     !c.valid && h("div", { class: "error-box" },
       h("p", {}, "Not valid yet, so it cannot be started."),
-      h("ul", { class: "explain errors" }, (c.errors || []).map((e) => h("li", {}, e)))),
+      h("ul", { class: "explain errors" }, problemItems(h, c.errors))),
     c.valid && h("p", { class: "home-risk" }, "Risk: ", badge(c.risk, c.risk)),
     (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
     h("ul", { class: "home-facts" }, ...facts),
