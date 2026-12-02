@@ -67,12 +67,19 @@ func (ts *testServer) addRunner(t *testing.T, name, sock string) {
 func TestAgentsEndpoint(t *testing.T) {
 	ts := newTestServer(t)
 	for _, name := range []struct{ name, desc string }{
-		{"ask", "asks me things"}, {"busy", "works"}, {"broken", "went wrong"},
-		{"nightly", "runs at night"}, {"quiet", "ran once and finished"},
+		{"ask", "asks me things"}, {"busy", "works"}, {"broken", "went wrong"}, {"plain", "ran once with no target"},
 	} {
 		if code := ts.do(http.MethodPut, "/api/harnesses",
 			map[string]string{"yaml": harnessNamed(name.name, name.desc)}, nil); code != http.StatusOK {
 			t.Fatalf("save %s: %d", name.name, code)
+		}
+	}
+	// Two agents meant for the runner that did answer: a silent runner
+	// elsewhere says nothing about them.
+	for _, name := range []string{"quiet", "nightly"} {
+		if code := ts.do(http.MethodPut, "/api/harnesses",
+			map[string]string{"yaml": harnessOnTarget(name, "local")}, nil); code != http.StatusOK {
+			t.Fatalf("save %s: %d", name, code)
 		}
 	}
 	now := time.Now().UTC()
@@ -84,7 +91,9 @@ func TestAgentsEndpoint(t *testing.T) {
 		Created: now, Finished: now, Error: "the agent left no answer"}
 	quietJob := runner.Job{ID: "job-quiet", Harness: "quiet", State: runner.StateSucceeded,
 		Created: now.Add(-time.Hour), Finished: now.Add(-time.Hour)}
-	jobs := []runner.Job{askJob, busyJob, oldOK, badJob, quietJob}
+	plainJob := runner.Job{ID: "job-plain", Harness: "plain", State: runner.StateSucceeded,
+		Created: now.Add(-time.Hour), Finished: now.Add(-time.Hour)}
+	jobs := []runner.Job{askJob, busyJob, oldOK, badJob, quietJob, plainJob}
 	scheds := []runner.Schedule{{ID: "sch-1", Harness: "nightly", Cron: "0 3 * * *", State: "active",
 		Created: now, NextRun: now.Add(2 * time.Hour)}}
 	approvals := []runner.Approval{{ID: "ap1", JobID: "job-ask", Harness: "ask",
@@ -109,7 +118,7 @@ func TestAgentsEndpoint(t *testing.T) {
 	for _, a := range out.Agents {
 		by[a.Name] = a
 	}
-	if len(out.Agents) != 6 {
+	if len(out.Agents) != 7 {
 		t.Errorf("agents: %d, want one per harness in the library", len(out.Agents))
 	}
 	if out.Errors["gone"] == "" {
@@ -135,18 +144,26 @@ func TestAgentsEndpoint(t *testing.T) {
 	if b := by["broken"]; b.Status != "failed" || b.Job != "job-bad" {
 		t.Errorf("broken: %+v, want failed on job-bad", b)
 	}
-	// Seeing one finished run is not evidence that nothing is running now:
-	// while a runner does not answer, only what was positively seen can be
-	// claimed. "quiet" saw a good run, but its other runs could be on the
-	// runner that is not answering, so nobody may say idle.
-	if q := by["quiet"]; q.Status != "unknown" {
-		t.Errorf("quiet: %+v, want unknown while a runner is unreachable", q)
+	// An agent meant for the runner that answered can be called idle while a
+	// different runner is silent: the silent one could not be running it.
+	if q := by["quiet"]; q.Status != "idle" {
+		t.Errorf("quiet: %+v, want idle - its target runner answered", q)
 	}
-	// The same for a schedule: seeing it is real, but the run it may have
-	// started on the silent runner is not, so the state is unknown and the
-	// next run is still worth showing.
-	if n := by["nightly"]; n.Status != "unknown" || n.NextRun.IsZero() {
-		t.Errorf("nightly: %+v, want unknown with the next run kept", n)
+	// The same for a schedule that is due: the runner that would start it
+	// answered, so "scheduled" is something we know.
+	if n := by["nightly"]; n.Status != "scheduled" || n.NextRun.IsZero() {
+		t.Errorf("nightly: %+v, want scheduled with the next run", n)
+	}
+	// An agent with no target could be run by any runner, so while one of
+	// them is silent nobody may say it is idle.
+	if q := by["plain"]; q.Status != "unknown" {
+		t.Errorf("plain: %+v, want unknown - any runner could be running it", q)
+	}
+	// A scheduled agent that has not run yet still names the runner its
+	// target points at: "local" is where it would run, and a dash would
+	// leave a person guessing.
+	if n := by["nightly"]; n.Runner != "local" || n.RunnerOffline {
+		t.Errorf("nightly: %+v, want its target runner named and online", n)
 	}
 	// What was positively seen is still said: this one waits for a person
 	// even while another runner is silent.

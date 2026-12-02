@@ -139,15 +139,22 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 				a.NextRun = sc.NextRun
 			}
 		}
-		if a.Runner == "" {
-			// Nothing was seen of it anywhere. If it is meant for a runner
-			// that did not answer, say which one rather than a dash.
-			for name := range errs {
-				if strings.Contains(e.Target, "server:"+name) {
-					a.Runner, a.RunnerOffline = name, true
-					break
-				}
+		// Which runners could run this agent at all? Only they can say it is
+		// not running: a silent runner on the other side of the house says
+		// nothing about an agent that could never run there.
+		cands := runnersFor(e.Target, views)
+		answered := true
+		var names []string
+		for _, v := range cands {
+			names = append(names, v.Name)
+			if v.Error != "" {
+				answered = false
 			}
+		}
+		if a.Runner == "" && len(names) > 0 {
+			// Nothing has run of it yet: name where it would run rather than
+			// leaving a dash, and say if that runner is the silent one.
+			a.Runner, a.RunnerOffline = strings.Join(names, ", "), !answered
 		}
 		switch {
 		case a.Waiting > 0 || a.Approvals > 0:
@@ -156,9 +163,10 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			a.Status = "running"
 		case failed:
 			a.Status = "failed"
-		case len(errs) > 0:
-			// Nothing positive was seen and a runner stayed silent: the
-			// absence of a run is not something anybody checked.
+		case !answered:
+			// Nothing positive was seen and a runner that could be running
+			// this one stayed silent: the absence of a run is not something
+			// anybody checked.
 			a.Status = "unknown"
 		case !a.NextRun.IsZero():
 			a.Status = "scheduled"
@@ -167,6 +175,41 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		agents = append(agents, a)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": agents, "errors": errs})
+}
+
+// runnersFor lists the runners that could run a harness with this target.
+// "local" means a runner on this machine; "server:<name>" means one runner,
+// matched by its name or the ssh host it is reached at. A target nothing
+// matches - or none at all - leaves every runner a candidate, because then
+// any of them could still be the one.
+func runnersFor(target string, views []RunnerView) []RunnerView {
+	host, remote := strings.CutPrefix(target, "server:")
+	var out []RunnerView
+	for _, v := range views {
+		switch {
+		case remote && (v.Name == host || sshHost(v.SSH) == host):
+			out = append(out, v)
+		case !remote && target == "local" && v.SSH == "":
+			out = append(out, v)
+		}
+	}
+	if len(out) > 0 || target == "" {
+		return out
+	}
+	// A target that names a kind of runner nobody has - a "local" agent with
+	// no local runner, or "server:x" with no such runner - can run nowhere,
+	// so no runner is a candidate and none can be blamed for what it does
+	// not say.
+	return nil
+}
+
+// sshHost is the host part of an ssh target ("user@host" or "host").
+func sshHost(ssh string) string {
+	_, host, found := strings.Cut(ssh, "@")
+	if !found {
+		return ssh
+	}
+	return host
 }
 
 // anyJobState says whether any run of the harness is in one of the states.
