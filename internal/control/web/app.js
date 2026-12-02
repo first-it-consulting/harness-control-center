@@ -9,6 +9,8 @@ import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell } from "./shell.js";
+import { agentView, agentHash, deadLink } from "./agent.js";
+import { TERMINAL } from "./states.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -37,7 +39,7 @@ spec:
     image: claude-code
 `;
 
-const TERMINAL = new Set(["succeeded", "failed", "timed_out", "cancelled", "over_budget"]);
+
 
 // --- API ---
 
@@ -203,7 +205,8 @@ function route() {
   const routes = {
     dashboard: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
     jobs: () => jobsView(parts[1] || ""),
-    job: () => jobView(parts[1], parts[2]),
+    agent: () => agentPage(parts[1], parts[2], parts[3]),
+    job: () => redirectToAgent(parts[1], parts[2]),
     harnesses: () => harnessesView(),
     harness: () => harnessView(parts[1]),
     new: () => harnessView(""),
@@ -213,11 +216,13 @@ function route() {
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
-    sessions: () => sessionsView(parts[1], parts[2]),
+    sessions: () => (parts[1] && parts[2] ? redirectToAgent(parts[1], parts[2]) : sessionsView()),
     settings: () => settingsView(),
   };
+  // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
+  // Object.prototype through the table.
   if (parts[0] === "") routes.dashboard();
-  else if (routes[parts[0]]) routes[parts[0]]();
+  else if (Object.hasOwn(routes, parts[0])) routes[parts[0]]();
   else notFoundView();
   view.focus();
 }
@@ -350,103 +355,48 @@ async function sessionsView(runner, id) {
   every(5000, load);
 }
 
-async function jobView(runner, id) {
-  const head = h("div", { class: "head" });
-  const facts = h("dl", { class: "facts" });
-  const results = h("div");
-  const helpers = h("div");
-  const sessionBox = h("div");
-  const consoleText = h("pre", { class: "console" }, "Loading…");
-  show(head, h("div", { class: "card" }, facts), sessionBox, helpers, results, h("h2", {}, "Console"),
-    h("p", { class: "muted" }, "What the sandbox printed while the job ran: the virtual machine starting, then the agent. Control characters are shown visibly."), consoleText);
-  const jobPath = "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id);
-  // The session view is mounted once and then keeps itself up to date: the
-  // job page refreshes often and rebuilding it would lose the scroll and
-  // anything typed.
-  let sessionMounted = false;
-
-  const load = async () => {
-    let j;
-    try {
-      j = await api("GET", jobPath);
-    } catch (err) {
-      fail(err);
-      return;
-    }
-    const done = TERMINAL.has(j.state);
-    set(head,
-      h("div", {}, h("h1", {}, j.harness, " ", badge(j.state)), h("p", { class: "muted" }, "Job " + j.id + " on " + runner)),
-      h("div", { class: "actions" },
-        !done && h("button", { class: "danger", onclick: () => cancelJob(jobPath) }, "Stop this job"),
-        h("a", { class: "button", href: "#/jobs" }, "All jobs")));
-    set(facts,
-      h("dt", {}, "Created"), h("dd", {}, fmtTime(j.created)),
-      h("dt", {}, "Started"), h("dd", {}, fmtTime(j.started)),
-      h("dt", {}, "Finished"), h("dd", {}, fmtTime(j.finished)),
-      h("dt", {}, "Duration"), h("dd", {}, fmtDuration(j.started, j.finished)),
-      h("dt", {}, "Model usage"), h("dd", {}, j.usage
-        ? j.usage.inputTokens.toLocaleString() + " in / " + j.usage.outputTokens.toLocaleString() + " out" +
-          (j.usage.costKnown ? " ($" + j.usage.costUSD.toFixed(4) + ")" : "") +
-          (j.parent ? " (the whole group of agents: they share one budget)" : "")
-        : "–"),
-      j.schedule && h("dt", {}, "Started by"), j.schedule && h("dd", {}, h("a", { href: "#/schedules" }, "schedule " + j.schedule)),
-      j.parent && h("dt", {}, "Started by"), j.parent && h("dd", {}, "the agent of ",
-        h("a", { href: "#/job/" + encodeURIComponent(runner) + "/" + encodeURIComponent(j.parent) }, "job " + j.parent),
-        " (a helper: at most its permissions, and it stops when that job ends)"),
-      j.loopDone && h("dt", {}, "Loop"), j.loopDone && h("dd", {}, "This run reported the task complete."),
-      j.error && h("dt", {}, "Why it ended"), j.error && h("dd", {}, j.error));
-    set(results, ...resultsBlock(j, jobPath));
-    if (j.session && !sessionMounted) {
-      sessionMounted = true;
-      set(sessionBox, sessionView({ h, api, fail, badge, fmtTime }, jobPath, j));
-    }
-    try {
-      const all = await api("GET", "/api/jobs");
-      const kids = all.jobs.filter((k) => k.runner === runner && k.parent === j.id);
-      set(helpers, ...(kids.length === 0 ? [] : [
-        h("h2", {}, "Helper agents it started"),
-        h("ul", {}, kids.map((k) => h("li", {},
-          h("a", { href: "#/job/" + encodeURIComponent(runner) + "/" + encodeURIComponent(k.id) }, k.harness + " (" + k.id + ")"),
-          " ", badge(k.state))))]));
-    } catch (err) {
-      set(helpers);
-    }
-    try {
-      const c = await api("GET", jobPath + "/console");
-      const atBottom = consoleText.scrollTop + consoleText.clientHeight >= consoleText.scrollHeight - 8;
-      consoleText.textContent = c.text || "(nothing yet)";
-      if (atBottom) consoleText.scrollTop = consoleText.scrollHeight;
-    } catch (err) {
-      consoleText.textContent = "Console unavailable: " + err.message;
-    }
-    if (done && refresh) {
+// agentPage is one agent's page: its newest run, or one run you linked to.
+async function agentPage(harness, runner, id) {
+  if (!harness) {
+    location.replace("#/dashboard");
+    return;
+  }
+  const root = h("div", {});
+  show(root);
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView },
+    { harness, runner: runner || "", id: id || "", root });
+  const tick = async () => {
+    await page.load();
+    // A run that is over has nothing left to watch: stop asking every runner
+    // twice a second about a job that finished last month.
+    if (page.settled() && refresh) {
       clearInterval(refresh);
       refresh = null;
     }
   };
-  await load();
-  every(2000, load);
+  // Claim the poll's handle before the first load finishes: navigating away
+  // during a slow first load must not leave this page's poller running behind
+  // the next one.
+  every(2000, tick);
+  await tick();
 }
 
-function resultsBlock(j, jobPath) {
-  const r = j.results;
-  if (!r) {
-    return TERMINAL.has(j.state) ? [h("h2", {}, "Results"), h("p", { class: "muted" }, "This job handed nothing back.")] : [];
+// redirectToAgent: a run has one home now, which is its agent's page. The
+// old addresses stay working, and a bookmark keeps its run.
+async function redirectToAgent(runner, id) {
+  if (!runner || !id) {
+    location.replace("#/jobs");
+    return;
   }
-  const out = [h("h2", {}, "Results")];
-  if (r.files > 0) {
-    out.push(h("p", {}, plural(r.files, "file") + ", " + fmtBytes(r.bytes) + ". ",
-      h("button", { onclick: () => download(jobPath) }, "Download (.tar)")),
-    h("p", { class: "muted" }, "Written by the agent: review it like any download before running anything in it."));
-  } else {
-    out.push(h("p", { class: "muted" }, "No files."));
+  try {
+    const j = await api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id));
+    location.replace(agentHash(j));
+  } catch (err) {
+    // An empty main area is not an explanation: say which run nobody can
+    // answer about, and give a way back.
+    show(deadLink({ h }, { runner, id, root: h("div", {}) }));
+    fail(err);
   }
-  if (r.error) out.push(h("div", { class: "error-box" }, "Problem: " + r.error));
-  if (r.skipped && r.skipped.length) {
-    out.push(h("p", { class: "muted" }, "Left out (only plain files and folders with safe names are kept):"),
-      h("ul", {}, r.skipped.map((s) => h("li", {}, h("code", {}, s)))));
-  }
-  return out;
 }
 
 // download fetches a single-use ticket (a link cannot carry the session
@@ -460,14 +410,6 @@ async function download(jobPath) {
   }
 }
 
-async function cancelJob(jobPath) {
-  try {
-    await api("POST", jobPath + "/cancel");
-    say("Stopping the job…");
-  } catch (err) {
-    fail(err);
-  }
-}
 
 // --- harnesses ---
 

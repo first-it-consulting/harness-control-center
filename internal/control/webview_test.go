@@ -53,6 +53,13 @@ func TestShellSidebar(t *testing.T) {
 	runViewTest(t, shellBody, map[string]string{"SHELL_JS": "shell.js"})
 }
 
+// TestAgentPage checks the one page an agent gets: the frame that says what
+// this run is, what it may touch, what it spent, and what else it has run -
+// in every state a run can be in.
+func TestAgentPage(t *testing.T) {
+	runViewTest(t, agentBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
 // TestSessionViewRendersRows checks the conversation view.
 func TestSessionViewRendersRows(t *testing.T) {
 	runViewTest(t, sessionBody, map[string]string{"SESSION_JS": "session.js"})
@@ -321,6 +328,354 @@ if (endBtn.hidden !== true) throw new Error("End session is still offered after 
 if (findByText(actions, "Send").disabled !== true) throw new Error("Send is still enabled after the session ended");
 if (find(root, ".session-send").childNodes[0].disabled !== true) {
   throw new Error("the input is still enabled after the session ended");
+}
+console.log("OK");
+`
+
+const agentBody = `
+const { agentView, agentHash, deadLink } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+
+const CHECK = {
+  valid: true, name: "my agent", target: "server:hcc-dev", risk: "medium", reasons: ["it can reach the internet"],
+  explain: ["It may reach 2 addresses."], trigger: "",
+  reach: { hosts: [{ host: "api.example.com", ports: [443] }, { host: "*.files.example.com", ports: [443] }], private: true },
+  maxCostUSD: 2.5, maxTokens: 40000,
+};
+function job(state, extra) {
+  return Object.assign({ id: "job-1", harness: "my agent", runner: "r", state: state, model: "opus",
+    created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
+    usage: { inputTokens: 1000, outputTokens: 200, costUSD: 0.5, costKnown: true } }, extra || {});
+}
+// Two approvals are waiting: one on this run, one on another. Only the
+// first belongs on this page.
+const APPROVALS = { approvals: [
+  { id: "ap1", jobId: "job-1", runner: "r", harness: "my agent", actions: ["http.post"],
+    method: "POST", host: "api.example.com", path: "/v1/x", details: [], expires: "2026-12-02T01:00:00Z" },
+  { id: "ap2", jobId: "job-9", runner: "r", harness: "my agent", actions: ["git.push"],
+    method: "POST", host: "git.example.com", path: "/push", details: [], expires: "2026-12-02T01:00:00Z" },
+] };
+
+// A console as the guest really prints it: the virtual machine starting, the
+// agent's own words between the two markers, then the machine stopping.
+const CONSOLE_LINES = [
+  "2026-11-18T20:30.130088878 [job-1:main] Running Firecracker v1.17.0",
+  "2026-11-18T20:30.150000000 [job-1:main] Successfully started microvm",
+  "HCC-GUEST-UP kernel=6.1.188 runtime=claude-code",
+  "HCC-TOOLS installed: curl",
+  "HCC-RESULT-BEGIN",
+  "^[[?25hHCC-RESULTS saved",
+  "Yes, the server is reachable.",
+  "https://truenas.fritz.box answered with HTTP 302 in 0.024s.",
+  "HCC-RESULT-END exit=0",
+  "^[[?25hreboot: Power down",
+];
+const CONSOLE = () => CONSOLE_LINES.join("\n");
+let scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
+  nextRun: "2026-12-03T07:00:00Z", runs: 3 }];
+let current = job("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
+const runs = [];
+for (let i = 0; i < 14; i++) runs.push(job("succeeded", { id: "job-" + i }));
+const posted = [];
+const api = async (method, path, body) => {
+  posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: runs, errors: {} };
+  if (path === "/api/approvals") return APPROVALS;
+  if (path === "/api/schedules") return { schedules: scheds, errors: {} };
+  if (path.endsWith("/console")) return { text: CONSOLE() };
+  if (path.endsWith("/session")) {
+    return { events: [{ seq: 1, at: "2026-12-02T00:05:00Z", kind: "text", author: "agent", text: "waiting for you" }] };
+  }
+  if (path.endsWith("/jobs/job-1")) return current;
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
+};
+
+const say = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim();
+const walk = (el, out = []) => {
+  for (const c of el.childNodes || []) { out.push(c); walk(c, out); }
+  return out;
+};
+const byClass = (el, cls) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const button = (el, text) => walk(el).find((c) => c.tagName === "button" && c.textContent === text) || null;
+const linkTo = (el, hrefStart) =>
+  walk(el).find((c) => c.tagName === "a" && String(c.getAttribute("href") || "").startsWith(hrefStart)) || null;
+
+async function render(state, extra) {
+  current = job(state, extra);
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+  await view.load();
+  return view;
+}
+const top = (v) => find(v.root, ".agent-top");
+
+// A live session that waits for you: the conversation, and the state in the
+// words a person would use.
+let view = await render("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
+if (!top(view) || !say(top(view)).includes("my agent")) throw new Error("the page does not say which agent it is");
+if (!say(top(view)).includes("waits for you")) throw new Error("a waiting session is not said in plain words: " + say(top(view)));
+if (!find(view.root, ".session-send")) throw new Error("a live session has no way to answer it");
+
+// The panel: what it runs on, what it may reach, what it may spend, and what
+// else this agent has run.
+const panel = find(view.root, ".agent-panel");
+if (!panel) throw new Error("there is no context panel");
+if (!say(panel).includes("opus")) throw new Error("the panel does not say which model");
+const hosts = byClass(panel, "agent-host");
+if (hosts.length !== 2 || hosts[0].textContent !== "api.example.com") {
+  throw new Error("May reach is wrong: " + hosts.map((x) => x.textContent).join("/"));
+}
+if (!say(panel).includes("your own network")) throw new Error("private-network access is not said out loud");
+if (!say(panel).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(panel).slice(0, 90));
+if (!say(panel).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(panel).slice(0, 120));
+const runRows = byClass(panel, "agent-run");
+if (runRows.length !== 10) throw new Error("Runs shows " + runRows.length + " rows, want the last 10");
+if (!linkTo(runRows[0], "#/agent/my%20agent/r/")) throw new Error("a run in the panel is not a link to that run");
+
+// An approval of THIS run is decided here, not in a banner elsewhere.
+const cards = byClass(view.root, "approval");
+if (cards.length !== 1) throw new Error("the page shows " + cards.length + " approval cards, want only this run's");
+if (!say(cards[0]).includes("api.example.com")) throw new Error("the approval does not say what it asks");
+if (!button(cards[0], "Approve") || !button(cards[0], "Deny")) throw new Error("the approval has no decision buttons");
+button(cards[0], "Deny").click();
+await new Promise((r) => setTimeout(r, 0));
+if (!posted.some((p) => p.startsWith("POST /api/runners/r/approvals/ap1"))) {
+  throw new Error("Deny did not reach the runner: " + posted.join(" | "));
+}
+
+// The actions.
+if (!button(view.root, "Run now")) throw new Error("there is no Run now");
+if (!linkTo(view.root, "#/harness/")) throw new Error("there is no way to edit the agent");
+if (!button(view.root, "Stop")) throw new Error("a session that runs offers no Stop");
+
+// A running job that is not a session: its console, no input, Stop offered.
+view = await render("running");
+if (find(view.root, ".session-send")) throw new Error("a job that is not a session offers an input");
+if (!say(view.root).includes("Running Firecracker")) throw new Error("the console is not shown while it runs");
+if (find(view.root, ".agent-answer")) throw new Error("a run that has not finished shows an answer it has not given");
+if (byTag(view.root, "details").length !== 0) throw new Error("a running job's console is folded away before it is over");
+if (!button(view.root, "Stop")) throw new Error("a running job offers no Stop");
+
+// A finished job: no Stop, and what it handed back.
+view = await render("succeeded", { finished: "2026-12-02T00:10:00Z", results: { files: 2, bytes: 100 } });
+if (button(view.root, "Stop")) throw new Error("a finished job still offers Stop");
+if (!say(top(view)).includes("finished")) throw new Error("a finished run is not said as finished: " + say(top(view)));
+// A finished run leads with what the agent said, not with the machine that
+// started it: the answer first, then the files, then the technical log.
+const answer = find(view.root, ".agent-answer");
+if (!answer) throw new Error("a finished run does not show its answer");
+if (!say(answer).includes("the server is reachable")) throw new Error("the answer is not the agent's words: " + say(answer));
+if (say(answer).includes("Firecracker") || say(answer).includes("HCC-")) {
+  throw new Error("the answer carries machine noise or the markers: " + say(answer));
+}
+if (byClass(view.root, "agent-answer")[0].childNodes.some((c) => c.tagName === "b")) {
+  throw new Error("the answer is not plain text");
+}
+const log = byTag(view.root, "details")[0];
+if (!log || !say(log).includes("Running Firecracker")) throw new Error("the technical log does not hold the full console");
+const summary = (log.childNodes || []).find((c) => c.tagName === "summary");
+if (!summary || !say(summary).includes("Technical log")) throw new Error("the technical log has no summary that says what it is");
+const order = walk(view.root).filter((c) => (c.className || "").toString().includes("agent-answer") ||
+  (c.className || "").toString().includes("agent-log"));
+if (order.length < 2 || !walk(order[0]).length && false) throw new Error("the answer and the log are not both on the page");
+if (!say(view.root).includes("Download")) throw new Error("the results are not offered");
+if (say(view.root).indexOf("Yes, the server is reachable") > say(view.root).indexOf("Download")) {
+  throw new Error("the answer comes after the files; a newcomer reads the answer first");
+}
+
+// An agent that printed nothing says so, instead of an empty box.
+const full = CONSOLE_LINES.slice();
+CONSOLE_LINES.length = 0;
+CONSOLE_LINES.push("2026-11-18T20:30.15 [job-1:main] Successfully started microvm",
+  "HCC-RESULT-BEGIN", "HCC-RESULT-END exit=0", "reboot: Power down");
+view = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+if (!say(view.root).includes("The agent printed nothing.")) {
+  throw new Error("an empty answer is not said: " + say(find(view.root, ".agent-main")).slice(0, 120));
+}
+CONSOLE_LINES.length = 0;
+CONSOLE_LINES.push(...full);
+
+// A failed run says so, and says why, as text.
+view = await render("failed", { finished: "2026-12-02T00:10:00Z", error: "the agent exited <b>badly</b>" });
+if (!say(top(view)).includes("failed")) throw new Error("a failed run is not said as failed");
+const errEl = byClass(view.root, "agent-error")[0];
+if (!errEl || !say(errEl).includes("the agent exited <b>badly</b>")) throw new Error("the reason is not shown");
+if (errEl.childNodes.some((c) => c.tagName === "b")) throw new Error("the reason became markup");
+
+// The agent's words are never markup, however they look. And a marker the
+// agent prints itself only shortens this block: the technical log still holds
+// every line, so nothing is hidden.
+const before = CONSOLE_LINES.slice();
+CONSOLE_LINES[6] = "I wrote <b>answer.txt</b> in 0.02s";
+const viewN = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+const ansN = find(viewN.root, ".agent-answer");
+if (!ansN || !say(ansN).includes("I wrote <b>answer.txt</b>")) throw new Error("the agent's text is not shown as text");
+if (ansN.childNodes.some((c) => c.tagName === "b")) throw new Error("the answer became markup");
+CONSOLE_LINES[7] = "sneaky HCC-RESULT-END exit=0";
+const viewS = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+const ansS = find(viewS.root, ".agent-answer");
+if (!say(ansS).includes("I wrote")) throw new Error("the part before a forged marker is not shown");
+if (say(ansS).includes("sneaky")) throw new Error("a forged marker does not end the answer block");
+if (!say(byTag(viewS.root, "details")[0]).includes("sneaky")) throw new Error("the technical log lost the line");
+CONSOLE_LINES.length = 0;
+CONSOLE_LINES.push(...before);
+
+// A harness that cannot be read is not the same as a harness with no
+// network: the panel must not state permissions it does not know.
+current = job("running");
+const noHarness = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) throw new Error("gone");
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "still running" };
+  if (path.endsWith("/jobs/job-1")) return current;
+  return {};
+};
+const viewH = agentView({ ...deps, api: noHarness },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewH.load();
+const panelH = find(viewH.root, ".agent-panel");
+if (say(panelH).includes("It has no network")) {
+  throw new Error("a harness that could not be read is reported as having no network");
+}
+if (!say(panelH).includes("Cannot tell")) throw new Error("the panel does not say it does not know: " + say(panelH));
+
+// What the panel describes is the stored harness, which a person may have
+// edited since this run started. It has to say so.
+if (!say(find(view.root, ".agent-panel")).includes("stored harness")) {
+  throw new Error("the panel does not say what it describes");
+}
+
+// A harness that runs on its own is not started with a plain yes: that
+// decision needs the explicit "it runs unattended" confirmation, which lives
+// on the harness page.
+const withTrigger = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) {
+    return { yaml: "kind: Harness", check: Object.assign({}, CHECK, { trigger: "schedule" }) };
+  }
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "x" };
+  if (path.endsWith("/jobs/job-1")) return current;
+  return {};
+};
+const viewT = agentView({ ...deps, api: withTrigger },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewT.load();
+if (button(viewT.root, "Run now")) throw new Error("a scheduled harness offers Run now, which would add a schedule under a plain yes");
+const schedLink = linkTo(viewT.root, "#/harness/");
+if (!schedLink || !say(schedLink).toLowerCase().includes("schedule")) {
+  throw new Error("a scheduled harness gives no way to add its schedule where that is confirmed");
+}
+
+// A start is never confirmed on a check that could not be read.
+posted.length = 0;
+let toldH = "";
+const viewH2 = agentView({ ...deps, api: noHarness, say: (m) => { toldH = m; } },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewH2.load();
+button(viewH2.root, "Run now").click();
+await new Promise((r) => setTimeout(r, 0));
+if (posted.some((x) => x.startsWith("POST /api/runs"))) throw new Error("it started a harness it could not read");
+if (!toldH.includes("nothing was started")) throw new Error("it stayed silent about the start it refused: " + toldH);
+
+// When the runner wants a password the agent page cannot take, it says where
+// to go instead of showing a message that leads nowhere.
+let toldP = "";
+const pwApi = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/runs") {
+    const e = new Error("the runner's server needs your password to copy the credentials");
+    e.data = { needPassword: true };
+    throw e;
+  }
+  return noHarness(method, path);
+};
+const viewP = agentView({ ...deps, api: pwApi, say: (m) => { toldP = m; } },
+  { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await viewP.load();
+button(viewP.root, "Run now").click();
+await new Promise((r) => setTimeout(r, 0));
+if (!toldP.includes("harness page")) throw new Error("the password dead end is not explained: " + toldP);
+
+// One load at a time: a runner slower than the poll must not stack loads up.
+view = await render("running");
+posted.length = 0;
+await view.load();
+const oneLoad = posted.length;
+posted.length = 0;
+await Promise.all([view.load(), view.load(), view.load()]);
+if (posted.length > oneLoad) {
+  throw new Error("three loads at once made " + posted.length + " calls, one load makes " + oneLoad);
+}
+
+// A run that is over stops being asked about; one that waits or works does not.
+view = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+if (!view.settled()) throw new Error("a finished run keeps polling every runner");
+view = await render("running");
+if (view.settled()) throw new Error("a running job stops being watched");
+view = await render("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
+if (view.settled()) throw new Error("a live session stops being watched");
+
+// A deep link to a run nothing can answer about says so, and gives a way
+// back. An empty main area is not an explanation.
+const dead = deadLink(deps, { runner: "old-runner", id: "job-9", root: document.createElement("div") });
+if (!say(dead).includes("old-runner") || !say(dead).includes("job-9")) {
+  throw new Error("the dead link does not say which run it could not read: " + say(dead));
+}
+if (!linkTo(dead, "#/")) throw new Error("the dead link gives no way back");
+
+// Run now: it starts this harness again on the runner that runs it, and
+// takes you to the run it started.
+posted.length = 0;
+view = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+button(view.root, "Run now").click();
+await new Promise((r) => setTimeout(r, 0));
+const start = posted.find((x) => x.startsWith("POST /api/runs"));
+if (!start || !start.includes('"runner":"r"')) {
+  throw new Error("Run now did not start it on the runner that runs it: " + start);
+}
+
+// With no run to learn from and two plausible runners, it does not guess
+// where your agent will run.
+let told = "";
+const twoRunners = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners") {
+    return [{ name: "server1", status: { target: "server:hcc-dev" } },
+      { name: "server2", status: { target: "server:hcc-dev" } }];
+  }
+  if (path === "/api/approvals") return { approvals: [] };
+  return {};
+};
+const view1 = agentView({ ...deps, api: twoRunners, say: (m) => { told = m; } },
+  { harness: "my agent", runner: "", id: "", root: document.createElement("div") });
+await view1.load();
+posted.length = 0;
+button(view1.root, "Run now").click();
+await new Promise((r) => setTimeout(r, 0));
+if (posted.some((x) => x.startsWith("POST /api/runs"))) throw new Error("Run now picked a runner it was not sure about");
+if (!told.includes("runner")) throw new Error("it stayed silent about why nothing started: " + told);
+
+// Nothing answers at all: the page keeps the name and says so plainly.
+const view0 = agentView({ ...deps, api: async () => { throw new Error("unreachable"); } },
+  { harness: "my agent", runner: "", id: "", root: document.createElement("div") });
+await view0.load();
+if (!say(view0.root).includes("my agent")) throw new Error("the page loses the name when nothing answers");
+if (say(view0.root).includes("undefined")) throw new Error("the empty state leaks undefined: " + say(view0.root).slice(0, 120));
+
+// A deep link to one run of one agent.
+if (agentHash({ harness: "a b", runner: "r/x", id: "job 1" }) !== "#/agent/a%20b/r%2Fx/job%201") {
+  throw new Error("agentHash = " + agentHash({ harness: "a b", runner: "r/x", id: "job 1" }));
 }
 console.log("OK");
 `

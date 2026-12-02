@@ -7,6 +7,8 @@
 // menu button - and the kill switch stays outside that menu, because a
 // control you have to open a menu to reach is not an emergency control.
 
+import { dotClass, plainState } from "./states.js";
+
 const NAV = [
   ["new", "New agent", "#/new", "Start an agent from a sentence."],
   ["jobs", "Search", "#/jobs", "Find a run by state, and read what it did."],
@@ -128,9 +130,9 @@ export function mountShell(deps, mount) {
     agents.replaceChildren(h("p", { class: "nav-sec" }, "Recent"),
       ...rows.map((j) => h("a", {
         class: "nav-item nav-agent", href: `#/job/${encodeURIComponent(j.runner)}/${encodeURIComponent(j.id)}`,
-        title: `${j.harness} - ${j.state}${j.finished ? " (" + fmtTime(j.finished) + ")" : ""}`,
+        title: `${j.harness} - ${plainState(j.state)}${j.finished ? " (" + fmtTime(j.finished) + ")" : ""}`,
         onclick: () => setOpen(false),
-      }, h("span", { class: "dot " + dot(j.state) }), h("span", { class: "nav-name" }, j.harness))));
+      }, h("span", { class: "dot " + dotClass(j.state) }), h("span", { class: "nav-name" }, j.harness))));
   }
 
   return { view, setActiveNav, refreshAgents, setOpen, sidebar };
@@ -142,11 +144,4 @@ function byNewest(a, b) {
     String(a.lastEvent || a.finished || a.started || ""));
 }
 
-// dot is the colour of a run's state: green while it works, yellow when it
-// waits for a person, red when it failed, grey once it is over.
-function dot(state) {
-  if (["queued", "provisioning", "running"].includes(state)) return "g";
-  if (["waiting", "awaiting_approval"].includes(state)) return "y";
-  if (["failed", "timed_out", "over_budget"].includes(state)) return "r";
-  return "n";
-}
+

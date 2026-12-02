@@ -17,12 +17,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
 	"testing"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 const host = "127.0.0.1:7878"
@@ -204,6 +206,71 @@ func TestWebNeverParsesHTML(t *testing.T) {
 				t.Errorf("%s has inline script, handlers or styles (the CSP forbids them)", e.Name())
 			}
 		}
+	}
+}
+
+// The agent page shows what a run may reach and may spend. The web UI must
+// not re-read the explanation prose to get that, so the check carries it.
+func TestCheckReportsWhatTheAgentMayReach(t *testing.T) {
+	ts := newTestServer(t)
+	const withNet = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: fetcher}
+spec:
+  runtime: claude-code
+  prompt: hi
+  permissions:
+    network:
+      egress:
+        - {host: api.example.com, ports: [443]}
+        - {host: "*.files.example.com"}
+      allowPrivateNetworks: true
+  budget: {maxCostUSD: 2.5, maxTokens: 40000}
+`
+	var saved map[string]any
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]string{"yaml": withNet}, &saved); code != http.StatusOK {
+		t.Fatalf("save: %d %v", code, saved)
+	}
+	var got struct {
+		Check Check `json:"check"`
+	}
+	ts.do(http.MethodGet, "/api/harnesses/fetcher", nil, &got)
+	c := got.Check
+	if !c.Valid {
+		t.Fatalf("harness refused: %v", c.Errors)
+	}
+	// What is reported is what the runner will enforce, defaults included: a
+	// rule with no ports means 443, and a harness that names no budget still
+	// has one. Showing the written text instead would promise more than the
+	// sandbox gives.
+	if len(c.Reach.Hosts) != 2 || c.Reach.Hosts[0].Host != "api.example.com" ||
+		len(c.Reach.Hosts[0].Ports) != 1 || c.Reach.Hosts[0].Ports[0] != 443 ||
+		c.Reach.Hosts[1].Host != "*.files.example.com" ||
+		len(c.Reach.Hosts[1].Ports) != 1 || c.Reach.Hosts[1].Ports[0] != spec.DefaultEgressPort {
+		t.Errorf("reach = %+v", c.Reach.Hosts)
+	}
+	if !c.Reach.Private {
+		t.Error("allowPrivateNetworks is not reported")
+	}
+	if c.MaxCostUSD != 2.5 || c.MaxTokens != 40000 {
+		t.Errorf("budget = %v %v", c.MaxCostUSD, c.MaxTokens)
+	}
+
+	// A harness that asks for no network gets none: no hosts, no private
+	// names. The budget shows the default limit it is held to anyway.
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]string{"yaml": okHarness}, &saved); code != http.StatusOK {
+		t.Fatalf("save plain: %d %v", code, saved)
+	}
+	var plain struct {
+		Check Check `json:"check"`
+	}
+	ts.do(http.MethodGet, "/api/harnesses/hello", nil, &plain)
+	if len(plain.Check.Reach.Hosts) != 0 || plain.Check.Reach.Private {
+		t.Errorf("a harness with no network reports %+v", plain.Check.Reach)
+	}
+	if plain.Check.MaxCostUSD != spec.DefaultMaxCostUSD || plain.Check.MaxTokens != spec.DefaultMaxTokens {
+		t.Errorf("a harness with no budget of its own reports %v %v, want the defaults",
+			plain.Check.MaxCostUSD, plain.Check.MaxTokens)
 	}
 }
 
