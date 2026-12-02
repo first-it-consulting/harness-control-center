@@ -24,12 +24,3 @@ const PLAIN = {
 export function plainState(state) {
   return PLAIN[state] || state;
 }
-
-// dotClass is the colour of a state: green while it works, yellow when it
-// waits for a person, red when it went wrong, grey once it is over.
-export function dotClass(state) {
-  if (["queued", "provisioning", "running"].includes(state)) return "g";
-  if (["waiting", "awaiting_approval"].includes(state)) return "y";
-  if (["failed", "timed_out", "over_budget"].includes(state)) return "r";
-  return "n";
-}

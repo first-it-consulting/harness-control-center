@@ -7,11 +7,11 @@
 // menu button - and the kill switch stays outside that menu, because a
 // control you have to open a menu to reach is not an emergency control.
 
-import { dotClass, plainState } from "./states.js";
+import { plainState } from "./states.js";
 
 const NAV = [
   ["new", "New agent", "#/new", "Start an agent from a sentence."],
-  ["jobs", "Search", "#/jobs", "Find a run by state, and read what it did."],
+  ["agents", "Agents", "#/agents", "Every agent, what each is doing, and a search box."],
   ["schedules", "Schedules", "#/schedules", "Agents that run on a clock."],
   ["settings", "Settings", "#/settings", "Runners, models, network, secrets, harness files."],
 ];
@@ -21,8 +21,10 @@ const NAV = [
 // Runners, models, network and secrets all live under Settings now, so a
 // page about one of them lights Settings.
 const TABS = { runner: "settings", runners: "settings", models: "settings", network: "settings",
-  credentials: "settings", harness: "settings", harnesses: "settings", new: "new", job: "jobs",
-  jobs: "jobs", schedules: "schedules", settings: "settings" };
+  credentials: "settings", harness: "settings", harnesses: "settings", new: "new",
+  agent: "agents", agents: "agents", job: "agents", jobs: "agents",
+  runs: "settings", usage: "settings",
+  schedules: "schedules", settings: "settings" };
 
 // MAX_RECENT is what fits under the four items without pushing "All
 // agents" off a laptop screen.
@@ -44,7 +46,7 @@ export function mountShell(deps, mount) {
 
   const agents = h("div", { class: "nav-agents" });
   const allCount = h("span", { class: "nav-count" });
-  const allAgents = h("a", { class: "nav-item nav-all", href: "#/jobs", title: "Every agent and every run.", onclick: () => setOpen(false) },
+  const allAgents = h("a", { class: "nav-item nav-all", href: "#/agents", title: "Every agent, with a search box.", onclick: () => setOpen(false) },
     h("span", {}, "All agents"), allCount);
 
   const kill = h("button", {
@@ -54,7 +56,7 @@ export function mountShell(deps, mount) {
   }, "Stop everything");
 
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
-    h("a", { class: "brand", href: "#/dashboard", title: "The Control Center's front page" },
+    h("a", { class: "brand", href: "#/agents", title: "Every agent you have" },
       h("img", { src: "icon.svg", alt: "", width: "22", height: "22" }),
       h("span", {}, "Harness Control")),
     nav, agents, allAgents, kill);
@@ -105,43 +107,118 @@ export function mountShell(deps, mount) {
     for (const a of links) a.className = "nav-item" + (a.getAttribute("data-nav") === tab ? " active" : "");
   }
 
-  // The agents that matter now: the newest run of each, by name, at most
-  // eight, and how many there are altogether.
+  // The agents area: what waits for a person first, then what is running,
+  // then the rest, most recent first and short enough to fit one screen.
+  // Everything here comes from one call the Control Center answers itself,
+  // and the same answer is handed to the page - one fetch, not two.
+  let last = null;
+  let lastKey = "";
+  let busy = false;
+  const subs = [];
+  function subscribeAgents(fn) { subs.push(fn); }
+  function agentsNow() { return last; }
+
   async function refreshAgents() {
-    let jobs = [];
+    if (busy) return;   // a runner that answers slowly must not stack calls up
+    busy = true;
+    let d = null;
     try {
-      const d = await api("GET", "/api/jobs");
-      jobs = (d && d.jobs) || [];
-    } catch {
-      // An unreachable runner is a plain sentence, not a wall of errors:
-      // the page you asked for is still there behind this.
-      allCount.textContent = "";   // a number from before the outage is not a fact now
-      agents.replaceChildren(h("p", { class: "nav-note" }, "No runner is reachable, so nothing to show yet."));
+      d = await api("GET", "/api/agents");
+      last = d;
+    } catch (err) {
+      last = null;
+      allCount.textContent = "";   // a number from before is not a fact now
+      const why = err && err.status === 401 ? "Not signed in, so nothing to show yet."
+        : err && err.status >= 500 ? "The Control Center could not read its harness library."
+          : "No runner is reachable, so nothing to show yet.";
+      agents.replaceChildren(h("p", { class: "nav-note" }, why));
+      busy = false;
       return;
     }
-    const newest = new Map();
-    for (const j of jobs) if (!newest.has(j.harness)) newest.set(j.harness, j);
-    allCount.textContent = String(newest.size);   // agents, not runs
-    const rows = [...newest.values()].sort(byNewest).slice(0, MAX_RECENT);
-    if (rows.length === 0) {
+    busy = false;
+    for (const fn of subs) fn(d);
+    const list = (d && d.agents) || [];
+    const errors = (d && d.errors) || {};
+    allCount.textContent = String(list.length);
+    const needs = list.filter((a) => a.status === "needs_you");
+    const running = list.filter((a) => a.status === "running");
+    const rest = list.filter((a) => a.status !== "needs_you" && a.status !== "running").sort(byNewest);
+    const kids = [];
+    if (needs.length) kids.push(section("Needs you", needs));
+    if (running.length) kids.push(section("Running", running));
+    if (rest.length) kids.push(section("Recent", rest, true));
+    // One runner out of five answering is not a reason to show nothing, and
+    // it is not a fact worth hiding either. The line stays short - the full
+    // sentence is the tooltip - because the sidebar has to stay scannable.
+    const dead = Object.keys(errors);
+    if (dead.length) {
+      kids.push(h("p", {
+        class: "nav-note",
+        title: dead.join(", ") + (dead.length === 1 ? " does not answer" : " do not answer") +
+          ", so the agents meant for it cannot be checked right now.",
+      }, dead.join(", ") + " offline"));
+    }
+    if (kids.length === 0) {
       agents.replaceChildren(h("p", { class: "nav-note" }, "No agents yet. Start one with New agent."));
+      lastKey = "";
       return;
     }
-    agents.replaceChildren(h("p", { class: "nav-sec" }, "Recent"),
-      ...rows.map((j) => h("a", {
-        class: "nav-item nav-agent", href: `#/job/${encodeURIComponent(j.runner)}/${encodeURIComponent(j.id)}`,
-        title: `${j.harness} - ${plainState(j.state)}${j.finished ? " (" + fmtTime(j.finished) + ")" : ""}`,
-        onclick: () => setOpen(false),
-      }, h("span", { class: "dot " + dotClass(j.state) }), h("span", { class: "nav-name" }, j.harness))));
+    // Rebuilding the rows every five seconds throws away the keyboard focus
+    // of anyone standing on one, so an unchanged list is left alone.
+    const key = kids.flat().map((k) => k.textContent).join("|");
+    if (key !== lastKey) {
+      agents.replaceChildren(...kids.flat());
+      lastKey = key;
+    }
   }
 
-  return { view, setActiveNav, refreshAgents, setOpen, sidebar };
+  // section is a heading and its rows; the heading says how many, and a
+  // section that does not fit says what it left out. No section may push the
+  // kill switch off the screen.
+  function section(title, list, noCount) {
+    const out = [h("p", { class: "nav-sec" }, noCount ? title : title + " (" + list.length + ")")];
+    for (const a of list.slice(0, MAX_RECENT)) {
+      const hint = a.approvals > 0 ? a.approvals + (a.approvals === 1 ? " approval" : " approvals")
+        : a.waiting > 0 ? "waits for you" : "";
+      out.push(h("a", {
+        class: "nav-item nav-agent", href: "#/agent/" + encodeURIComponent(a.name),
+        title: a.name + " - " + agentWords(a) + (hint ? " (" + hint + ")" : ""),
+        onclick: () => setOpen(false),
+      }, h("span", { class: "dot " + agentDot(a.status) }), h("span", { class: "nav-name" }, a.name),
+        hint ? h("span", { class: "nav-hint" }, hint) : null));
+    }
+    if (list.length > MAX_RECENT) {
+      out.push(h("a", { class: "nav-item nav-more", href: "#/agents", onclick: () => setOpen(false) },
+        "+" + (list.length - MAX_RECENT) + " more"));
+    }
+    return out;
+  }
+
+  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow };
 }
 
-// byNewest puts the run with the most recent activity first.
-function byNewest(a, b) {
-  return String(b.lastEvent || b.finished || b.started || "").localeCompare(
-    String(a.lastEvent || a.finished || a.started || ""));
+// agentWords says an agent's state the way you would say it over someone's
+// shoulder. "cannot tell" is a state too: a runner that does not answer is
+// not evidence that an agent is idle.
+function agentWords(a) {
+  if (a.status === "needs_you") return "needs you";
+  if (a.status === "unknown") return "cannot tell - a runner did not answer";
+  return plainState(a.status === "scheduled" ? "scheduled" : a.status);
 }
+
+// agentDot is the colour of that state.
+function agentDot(status) {
+  if (status === "needs_you") return "y";
+  if (status === "running") return "g";
+  if (status === "failed") return "r";
+  return "n";
+}
+
+// byNewest puts the agent with the most recent activity first. A future
+// scheduled run is not activity: it does not belong in a "Recent" order.
+function byNewest(a, b) {
+  return String(b.lastEvent || b.finished || "").localeCompare(String(a.lastEvent || a.finished || ""));
+}
+
 
 

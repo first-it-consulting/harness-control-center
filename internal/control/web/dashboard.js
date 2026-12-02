@@ -181,7 +181,7 @@ export async function dashboardView(ui) {
       else if (r.status.killed) items.push(["critical", "Runner " + r.name + " is stopped (kill switch): it refuses new jobs.", "#/runner/" + encodeURIComponent(r.name)]);
     }
     const failed = jobs.filter((j) => j.state === "failed").length;
-    if (failed > 0) items.push(["critical", failed + (failed === 1 ? " job" : " jobs") + " failed in this range.", "#/jobs/failed"]);
+    if (failed > 0) items.push(["critical", failed + (failed === 1 ? " job" : " jobs") + " failed in this range.", "#/runs/failed"]);
     const paused = data.schedules.filter((s) => mine2(s) && s.state === "paused").length;
     if (paused > 0) items.push(["warning", paused + (paused === 1 ? " schedule is" : " schedules are") + " paused.", "#/schedules"]);
     if (items.length === 0) {

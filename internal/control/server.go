@@ -156,6 +156,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/runner-version", s.runnerVersion)
 	mux.HandleFunc("POST /api/kill", s.killAll)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
+	mux.HandleFunc("GET /api/agents", s.agents)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}", s.job)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/console", s.console)
