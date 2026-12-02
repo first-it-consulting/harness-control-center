@@ -259,10 +259,11 @@ func TestSessionCancelWhileWaiting(t *testing.T) {
 		t.Fatalf("Cancel: %v", err)
 	}
 	waitState(t, r, id, StateCancelled)
+	// The timer must be gone, not merely still armed: an armed timer that
+	// nobody stopped would fire an hour later and end a job that is already
+	// over. Stop() would answer true for it, so ask for the field.
 	if j := jobOf(t, r, id); j.idleTimer != nil {
-		if !j.idleTimer.Stop() {
-			t.Error("the idle timer of a cancelled session was not stopped")
-		}
+		t.Error("a cancelled session still has an idle timer")
 	}
 	// Give a leaked goroutine a chance to show up.
 	time.Sleep(50 * time.Millisecond)
