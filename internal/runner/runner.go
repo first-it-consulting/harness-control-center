@@ -446,7 +446,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			masked = append(masked, values[s.Name])
 		}
 	}
-	task, err := taskFor(h, o.loop, taskTools, secrets)
+	task, err := taskFor(h, o.loop, taskTools, secrets, o.catalog)
 	if err != nil {
 		return "", err
 	}
@@ -1137,6 +1137,18 @@ type Task struct {
 	// hcc-guest session relays its stream to the runner and its answers
 	// back (ADR-0022).
 	Session bool `json:"session,omitempty"`
+	// Supervise marks a supervisor job and names the agents it watches
+	// (ADR-0023): init gives that agent the hcc-guest supervise command and
+	// two lines about what it is for. A supervisor given no agents still has
+	// the section - it is a supervisor that watches nobody, not a job that
+	// supervises nothing.
+	Supervise *TaskSupervise `json:"supervise,omitempty"`
+}
+
+// TaskSupervise is the supervisor's view of its bundle: the catalog names,
+// in order, so the prompt line reads the same every time.
+type TaskSupervise struct {
+	Agents []string `json:"agents,omitempty"`
 }
 
 // TaskForward is one allowed host, its guest address and its ports.
@@ -1239,9 +1251,17 @@ func modelName(h *spec.Harness) string {
 	return h.Spec.Model.Name
 }
 
-func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSecret) ([]byte, error) {
+func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSecret, catalog map[string]*spec.Harness) ([]byte, error) {
 	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env,
 		Session: h.Spec.Session != nil}
+	if h.Spec.Supervise != nil {
+		names := make([]string, 0, len(catalog))
+		for name := range catalog {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		t.Supervise = &TaskSupervise{Agents: names}
+	}
 	if n := h.Spec.Permissions.Subagents.Max; n > 0 {
 		t.Subagents = &TaskSubagents{Max: n}
 	}

@@ -1201,7 +1201,7 @@ type writerFunc func([]byte) (int, error)
 func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
 
 func TestTaskCarriesEnv(t *testing.T) {
-	task, err := taskFor(harness(t, "  env: {REGION: eu}\n"), nil, nil, nil)
+	task, err := taskFor(harness(t, "  env: {REGION: eu}\n"), nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

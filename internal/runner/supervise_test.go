@@ -1,8 +1,12 @@
 package runner
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // A supervisor that decides approval gates does it under a limit: at most
@@ -69,5 +73,69 @@ func TestApprovalWindowZeroBudget(t *testing.T) {
 	var w approvalWindow
 	if w.allow(now, 0) {
 		t.Error("maxPerDay 0 was read as no limit")
+	}
+}
+
+// The guest can only tell a supervisor what it watches if the task says so:
+// init appends its two prompt lines from the names, and the command is worth
+// exporting only for a supervisor.
+
+func TestTaskOfASupervisorNamesItsAgents(t *testing.T) {
+	sup, agents := supBundle(t, "")
+	cat := map[string]*spec.Harness{}
+	for _, a := range agents {
+		cat[a.Metadata.Name] = a
+	}
+	b, err := taskFor(sup, nil, nil, nil, cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tk Task
+	if err := json.Unmarshal(b, &tk); err != nil {
+		t.Fatal(err)
+	}
+	if tk.Supervise == nil {
+		t.Fatal("the task of a supervisor says nothing about supervising")
+	}
+	if got := strings.Join(tk.Supervise.Agents, ","); got != "other,worker" {
+		t.Errorf("the task lists %q, want the catalog names in order", got)
+	}
+	// A supervisor that was given nobody is still a supervisor: the command
+	// and the two lines are what tell it so.
+	b, err = taskFor(sup, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk = Task{}
+	if err := json.Unmarshal(b, &tk); err != nil {
+		t.Fatal(err)
+	}
+	if tk.Supervise == nil || len(tk.Supervise.Agents) != 0 {
+		t.Errorf("an empty-catalog supervisor lost its supervise section: %s", b)
+	}
+	// And an ordinary job keeps the task it always had.
+	b, err = taskFor(harness(t, "  env: {REGION: eu}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "supervise") {
+		t.Errorf("an ordinary job's task grew a supervise section:\n%s", b)
+	}
+}
+
+func TestSupervisorJobTaskReachesTheGuestWithItsAgents(t *testing.T) {
+	r, _, p := sessionRunner(t, 0)
+	sup, agents := supBundle(t, "")
+	id, err := r.SubmitBundle(sup, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, id, StateRunning)
+	specs := p.startedSpecs()
+	if len(specs) != 1 {
+		t.Fatalf("%d specs, want the supervisor's own", len(specs))
+	}
+	if !strings.Contains(string(specs[0].Task), `"agents":["other","worker"]`) {
+		t.Errorf("the task handed to the guest does not name its agents, in order:\n%s", specs[0].Task)
 	}
 }
