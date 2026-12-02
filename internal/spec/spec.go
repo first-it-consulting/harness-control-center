@@ -57,6 +57,14 @@ type Spec struct {
 	// message the running agent and it waits between turns. nil, the
 	// default, means the job runs unattended exactly as before.
 	Session *Session `yaml:"session,omitempty"`
+	// Supervisor names the harness that watches this agent (ADR-0023): it
+	// may read this conversation, send messages here and start runs of this
+	// harness. One name, so exactly one agent is in charge of it.
+	Supervisor string `yaml:"supervisor,omitempty"`
+	// Supervise makes this live session the supervisor of the harnesses
+	// that name it (ADR-0023). nil, the default, means it supervises
+	// nothing.
+	Supervise *Supervise `yaml:"supervise,omitempty"`
 	// MCP lists the MCP servers the agent may use (ADR-0014).
 	MCP MCP `yaml:"mcp,omitempty"`
 	// A2A lists the A2A agents the agent may talk to (ADR-0015).
@@ -65,6 +73,28 @@ type Spec struct {
 	// secret (they are part of the harness, and shown in it). Secrets go
 	// in permissions.secrets.
 	Env map[string]string `yaml:"env,omitempty"`
+}
+
+// Supervise opts a live session into being a supervisor (ADR-0023). What it
+// may do is bounded here and checked on the runner; what it decides is
+// written in its own prompt, which is why its own harness is locked down.
+type Supervise struct {
+	// MaxStarts is how many runs of its agents one supervisor job may
+	// start. It is not a rate: it is the ceiling on what one job can set in
+	// motion.
+	MaxStarts int `yaml:"maxStarts,omitempty"`
+	// Approve lets it decide its agents' approval gates by the rules in its
+	// prompt. Off by default, because it then acts on text it only read.
+	Approve SuperviseApprove `yaml:"approve,omitempty"`
+}
+
+// SuperviseApprove is the approval opt-in of a supervisor.
+type SuperviseApprove struct {
+	// Enabled is the switch: off, the endpoints do not exist for it.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// MaxPerDay is how many decisions it may make in a rolling 24 hours;
+	// past that a decision goes to the person.
+	MaxPerDay int `yaml:"maxPerDay,omitempty"`
 }
 
 // Session opts a harness into live sessions (ADR-0022).
