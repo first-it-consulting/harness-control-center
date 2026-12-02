@@ -683,6 +683,9 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 	}
 	now := r.cfg.Now()
 	j.State = to
+	// A supervisor hears about its agents from here, the one place a state
+	// changes, so no path can move a job without the notice going too.
+	r.noticeSupervisorLocked(j, to, msg)
 	if to == StateRunning && j.Started.IsZero() { // not again after an approval
 		j.Started = now
 	}

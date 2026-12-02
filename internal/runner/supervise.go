@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
@@ -193,4 +194,36 @@ func (r *Runner) AppendNotice(id, author, text string) error {
 	}
 	j.LastEvent = j.session.append(SessionEvent{Kind: EventNotice, Author: author, Text: text})
 	return nil
+}
+
+// noticeSupervisorLocked tells every running supervisor that one of its agents
+// changed in a way it asked to hear about: its turn ended, it waits at a gate,
+// or it ended. Called with r.mu held, from the one place a state changes.
+//
+// The line goes into the supervisor's conversation and its inbox, the way a
+// person's message does: the notice has to reach the agent that is doing the
+// watching, not only the log a person can read. A supervisor is never told about
+// its own state - it knows, and a notice about itself is how two of them start
+// answering each other forever.
+func (r *Runner) noticeSupervisorLocked(j *job, to State, why string) {
+	var what string
+	switch {
+	case to == StateAwaitingApproval:
+		what = "is waiting for an approval: " + strings.TrimPrefix(why, "waiting for approval: ")
+	case to == StateWaiting:
+		what = "is waiting for a message"
+	case to.Terminal():
+		what = "finished: " + string(to)
+	default:
+		return
+	}
+	for _, sup := range r.jobs {
+		if sup.ID == j.ID || sup.session == nil || sup.catalog[j.Harness] == nil {
+			continue
+		}
+		text := "notice: " + j.Harness + " (" + j.ID + ") " + what
+		sup.LastEvent = sup.session.append(SessionEvent{Kind: EventNotice, Author: AuthorSystem, Text: text})
+		sup.inbox = append(sup.inbox, text)
+		notifySession(sup)
+	}
 }
