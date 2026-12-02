@@ -4,10 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -705,8 +707,25 @@ func TestApprovalAPI(t *testing.T) {
 		t.Error("denied request went through")
 	}
 	var apiErr *APIError
-	if err := c.Decide(ctx, list[0].ID, true); !errors.As(err, &apiErr) || apiErr.Status != 404 {
-		t.Errorf("deciding again: %v", err)
+	if err := c.Decide(ctx, list[0].ID, true); !errors.As(err, &apiErr) || apiErr.Status != 409 {
+		t.Errorf("deciding again: %v, want 409", err)
+	}
+	// And the answered gate is on the record, with the decider named: this is
+	// the audit trail of letting one agent decide for another.
+	dresp, derr := c.http.Get(baseURL + "/v1/approvals/decisions?job=" + id)
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	defer dresp.Body.Close()
+	if dresp.StatusCode != 200 {
+		t.Fatalf("decisions = %d", dresp.StatusCode)
+	}
+	var decisions []runner.ApprovalDecision
+	if err := json.Unmarshal(readAll(t, dresp), &decisions); err != nil {
+		t.Fatalf("decisions: %v", err)
+	}
+	if len(decisions) != 1 || decisions[0].DecidedBy != "user" || decisions[0].Approved {
+		t.Errorf("decisions = %+v, want one denial by user", decisions)
 	}
 	// The body must say what to do.
 	resp, err := c.http.Post(baseURL+"/v1/approvals/"+list[0].ID, "application/json", strings.NewReader(`{}`))
@@ -716,6 +735,16 @@ func TestApprovalAPI(t *testing.T) {
 			t.Errorf("decision without approve: %d", resp.StatusCode)
 		}
 	}
+}
+
+// readAll reads a response body for a test.
+func readAll(t *testing.T, resp *http.Response) []byte {
+	t.Helper()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
 
 func TestEveryRequestIsContact(t *testing.T) {
@@ -781,5 +810,31 @@ func TestPluginInstallNeedsTheConfirmedChecksum(t *testing.T) {
 	}
 	if err := d.client.RemovePlugin(ctx, "echo"); !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		t.Errorf("second remove: %v", err)
+	}
+}
+
+// TestRevokeApproveRoute: the button a person presses. A job that supervises
+// nothing cannot have approving taken from it, and saying so beats accepting a
+// request that did nothing - a person would believe a supervisor was stopped
+// when there was never one.
+func TestRevokeApproveRoute(t *testing.T) {
+	dir := shortTempDir(t)
+	d := startDaemonIn(t, dir)
+	ctx := context.Background()
+
+	id, err := d.client.Submit(ctx, []byte(harnessDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apiErr *APIError
+	err = d.client.do(ctx, "POST", "/v1/jobs/"+id+"/revoke-approve", strings.NewReader(`{}`), nil)
+	if !errors.As(err, &apiErr) || apiErr.Status != 400 {
+		t.Errorf("revoking an ordinary job: %v, want 400", err)
+	}
+	if !strings.Contains(err.Error(), "supervise") {
+		t.Errorf("the refusal does not say why: %v", err)
+	}
+	if err := d.client.do(ctx, "POST", "/v1/jobs/job-does-not-exist/revoke-approve", strings.NewReader(`{}`), nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		t.Errorf("revoking an unknown job: %v, want 404", err)
 	}
 }

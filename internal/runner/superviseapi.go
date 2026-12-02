@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
@@ -49,6 +50,13 @@ func (a *superviseAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	mux.HandleFunc("POST /hcc/v1/supervise/jobs/{id}/messages", a.message)
 	mux.HandleFunc("POST /hcc/v1/supervise/jobs/{id}/stop", a.stop)
 	mux.HandleFunc("POST /hcc/v1/supervise/agents/{name}/start", a.start)
+	if a.approveEnabled() {
+		// Deciding a gate is not a route that can be refused politely: with
+		// approve off it does not exist, so a supervisor that was never given
+		// it cannot even ask.
+		mux.HandleFunc("GET /hcc/v1/supervise/approvals", a.approvals)
+		mux.HandleFunc("POST /hcc/v1/supervise/approvals/{id}", a.decide)
+	}
 	// Anything else under the prefix is answered here rather than by the
 	// outer mux, so a supervisor that guesses a route gets the same refusal
 	// as one that walks past the catalog.
@@ -249,4 +257,117 @@ func (a *superviseAPI) stop(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// maxSuperviseReason bounds the one line a supervisor gives for a decision. It
+// is a reason, not an essay: a person reading the Approvals page has to be able
+// to read it.
+const maxSuperviseReason = 500
+
+// approveEnabled reports whether this job's harness lets it decide gates.
+func (a *superviseAPI) approveEnabled() bool {
+	r := a.r
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a.job == nil || a.job.harness == nil {
+		return false
+	}
+	su := a.job.harness.Spec.Supervise
+	return su != nil && su.Approve.Enabled
+}
+
+// ownID is this supervisor's own job id, or "" if it has none yet.
+func (a *superviseAPI) ownID() string {
+	r := a.r
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a.job == nil {
+		return ""
+	}
+	return a.job.ID
+}
+
+// approvals lists the gates its agents are waiting at - and only theirs.
+func (a *superviseAPI) approvals(w http.ResponseWriter, _ *http.Request) {
+	r := a.r
+	r.mu.Lock()
+	var cat map[string]*spec.Harness
+	if a.job != nil {
+		cat = a.job.catalog
+	}
+	out := make([]Approval, 0, 4)
+	for _, ap := range r.pendingLocked() {
+		if _, ok := cat[ap.Harness]; ok {
+			out = append(out, ap)
+		}
+	}
+	r.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"approvals": out})
+}
+
+// decide answers one of its agents' gates, under its daily budget, with a
+// reason it has to give and that is kept. The budget and the decision are spent
+// in one locked step, so two decisions at once cannot each spend what only one
+// could afford.
+func (a *superviseAPI) decide(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	owner, pending := a.r.approvalOwner(id)
+	if _, ok := a.inCatalog(owner); !ok {
+		apiError(w, http.StatusNotFound, errors.New("supervise: that gate is not one of yours"))
+		return
+	}
+	if !pending {
+		apiError(w, http.StatusConflict, ErrAlreadyDecided)
+		return
+	}
+	var body struct {
+		Approve bool   `json:"approve"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.NewDecoder(io.LimitReader(req.Body, 2*maxSuperviseReason+256)).Decode(&body); err != nil {
+		apiError(w, http.StatusBadRequest, errors.New(`supervise: send {"approve": true, "reason": "..."}`))
+		return
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if reason == "" || len(reason) > maxSuperviseReason || strings.ContainsAny(reason, "\n\r") {
+		apiError(w, http.StatusBadRequest, fmt.Errorf("supervise: a decision needs a reason of one line, up to %d characters", maxSuperviseReason))
+		return
+	}
+	err := a.r.DecideAsSupervisor(a.ownID(), id, body.Approve, reason, time.Now())
+	if err != nil {
+		a.refusedDecision(w, err)
+		return
+	}
+	// The agent's conversation gets the decision and the reason: what happened
+	// to it, and who said so.
+	what := "denied"
+	if body.Approve {
+		what = "approved"
+	}
+	if err := a.r.AppendNotice(owner, AuthorSupervisor, fmt.Sprintf("supervisor %s this: %s", what, reason)); err != nil {
+		a.refused(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "decidedBy": AuthorSupervisor})
+}
+
+// refusedDecision says why a supervisor could not decide, in a code the guest
+// can act on. A spent budget and a taken-away permission both say "ask a
+// person", and neither says "try again", because trying again changes nothing.
+func (a *superviseAPI) refusedDecision(w http.ResponseWriter, err error) {
+	var spent *budgetSpentError
+	switch {
+	case errors.Is(err, errApproveTakenAway):
+		apiError(w, http.StatusForbidden, err)
+	case errors.As(err, &spent):
+		apiError(w, http.StatusForbidden, err)
+	case errors.Is(err, ErrAlreadyDecided):
+		apiError(w, http.StatusConflict, err)
+	case errors.Is(err, ErrNoApproval):
+		apiError(w, http.StatusNotFound, err)
+	case errors.Is(err, errNotSupervisor):
+		apiError(w, http.StatusForbidden, err)
+	default:
+		apiError(w, http.StatusBadRequest, err)
+	}
 }

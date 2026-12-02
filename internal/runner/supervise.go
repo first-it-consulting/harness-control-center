@@ -112,3 +112,85 @@ func (r *Runner) Supervised(id string) []string {
 	slices.Sort(names)
 	return names
 }
+
+// Why a supervisor was refused a decision. They are different sentences on
+// purpose: "you have used up your approvals" and "a person took this from you"
+// lead a supervisor to different behaviour, and the second must not invite it to
+// try again later.
+var (
+	errApproveTakenAway = errors.New("supervise: a person took approving away from this job; only a person can decide this now")
+	errNotSupervisor    = errors.New("runner: that job does not supervise anything")
+)
+
+// budgetSpentError says the daily limit is reached, and names it: the guest has
+// to be able to tell "ask a person" from "you did something wrong".
+type budgetSpentError struct{ max int }
+
+func (e *budgetSpentError) Error() string {
+	return fmt.Sprintf("supervise: it may approve at most %d of its agents' requests in a day, and it has used them", e.max)
+}
+
+// DecideAsSupervisor answers one of its agents' gates in the supervisor's name.
+// The budget is checked and spent in the same locked step as the decision, so
+// two decisions at once cannot each spend what only one could afford, and a
+// supervisor cannot answer a gate twice by racing itself.
+//
+// Denials are always allowed and cost nothing: a supervisor that refuses an
+// action must never be pushed to approve in order to save its allowance.
+func (r *Runner) DecideAsSupervisor(supID, approvalID string, approve bool, reason string, at time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sup := r.jobs[supID]
+	if sup == nil || sup.harness == nil || sup.harness.Spec.Supervise == nil {
+		return errNotSupervisor
+	}
+	maxPerDay := sup.harness.Spec.Supervise.Approve.MaxPerDay
+	if approve {
+		w := sup.Job.Supervise.window()
+		if w.takenAway() {
+			return errApproveTakenAway
+		}
+		if !w.allow(at, maxPerDay) {
+			return &budgetSpentError{max: maxPerDay}
+		}
+	}
+	// The decision itself, first answer wins.
+	err := r.decideLocked(approvalID, approve, AuthorSupervisor, reason, at)
+	if err != nil {
+		return err
+	}
+	if approve {
+		w := sup.Job.Supervise.window()
+		w.record(at)
+		sup.Job.Supervise = &SuperviseState{ApprovalsAt: w.At, ApproveRevoked: w.Revoked}
+		r.save(sup.Job)
+	}
+	return nil
+}
+
+// window returns the stored approval budget. A supervisor that has decided
+// nothing has no state yet, and that is an empty budget, not an unlimited one.
+func (s *SuperviseState) window() approvalWindow {
+	if s == nil {
+		return approvalWindow{}
+	}
+	return approvalWindow{At: slices.Clone(s.ApprovalsAt), Revoked: s.ApproveRevoked}
+}
+
+// AppendNotice records a line in a live session's conversation without handing
+// it to the agent as an instruction. A decision made about the agent is
+// something the agent reads, and something a person must be able to read
+// afterwards; it is not a message the agent is asked to act on.
+func (r *Runner) AppendNotice(id, author, text string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j := r.jobs[id]
+	if j == nil {
+		return ErrNotFound
+	}
+	if j.session == nil {
+		return ErrNotSession
+	}
+	j.LastEvent = j.session.append(SessionEvent{Kind: EventNotice, Author: author, Text: text})
+	return nil
+}

@@ -195,7 +195,11 @@ type Runner struct {
 	root       context.Context
 	cancelRoot context.CancelFunc
 
-	approvals     map[string]*pendingApproval
+	approvals map[string]*pendingApproval
+	// decided holds the answered gates, newest last, so the Approvals page can
+	// say who decided what. In memory: a restart ends the live jobs anyway, and
+	// the agent's own conversation keeps the line that matters.
+	decided       []ApprovalDecision
 	firing        int // schedule runs being started
 	onKill        []func()
 	lastContact   time.Time

@@ -72,8 +72,11 @@ func TestApprovalApproveAndDeny(t *testing.T) {
 	if j := waitState(t, r, id, StateRunning); !j.Started.Equal(started) {
 		t.Errorf("the start time moved from %v to %v after the approval", started, j.Started)
 	}
-	if err := r.Decide(pending[0].ID, true); !errors.Is(err, ErrNoApproval) {
-		t.Errorf("decided twice: %v", err)
+	// The first answer stands, and whoever reaches it again is told so rather
+	// than given a silent yes: a decider that believes it opened a gate it did
+	// not would tell the agent something untrue.
+	if err := r.Decide(pending[0].ID, true); !errors.Is(err, ErrAlreadyDecided) {
+		t.Errorf("decided twice: %v, want ErrAlreadyDecided", err)
 	}
 
 	go func() {
