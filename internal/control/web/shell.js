@@ -33,11 +33,12 @@ const MAX_RECENT = 8;
 // mountShell builds the layout into `mount` and returns the handles app.js
 // needs: the element pages render into, the way to light the current item,
 // and the way to refresh the agents area.
-// tip explains a control or a mark in one sentence: as a real tooltip for
-// the keyboard and screen reader (role=tooltip, tied with
-// aria-describedby), and as a bubble on hover or focus for the eye. The
-// visible words of the element stay its name, so nothing is announced
-// twice.
+// tip explains a control or a mark in one sentence, and hands it to each
+// way of reading the page in the way that suits it: the mouse gets the
+// browser's own tooltip, a screen reader gets the sentence once through
+// aria-describedby, and the eye gets a bubble on hover. Marks here are not
+// focusable - a tab stop on every badge would make the page harder to walk
+// through - so the bubble is the mouse's, and the sentence is everyone's.
 let tipSeq = 0;
 
 export function tip(el, text) {
@@ -47,6 +48,11 @@ export function tip(el, text) {
   bubble.className = "tip";
   bubble.setAttribute("id", id);
   bubble.setAttribute("role", "tooltip");
+  // The bubble holds the element's own words again, so a reader would hear
+  // them twice - once as the name, once as the description. It stays out of
+  // the tree, and the sentence reaches a reader through aria-describedby,
+  // which still reads a hidden node.
+  bubble.setAttribute("aria-hidden", "true");
   bubble.textContent = text;
   el.classList.add("tip-host");
   el.setAttribute("title", text);
@@ -104,11 +110,13 @@ export function mountShell(deps, mount) {
     // What is behind the drawer is what a person meant to come back to, so
   // the space beside it is clickable, and Escape does the same thing.
   const scrim = h("div", {
-    class: "nav-scrim", "aria-hidden": "true", onclick: () => setOpen(false),
+    class: "nav-scrim", "aria-hidden": "true", onclick: () => setOpen(false, true),
   });
   mount.replaceChildren(sidebar, scrim, h("div", { class: "body" }, bar, notices, view));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && menuOpen) setOpen(false);
+    // As with the button: the keyboard goes back to the button that opened
+    // the drawer, because the drawer it stands in is about to be hidden.
+    if (e.key === "Escape" && menuOpen) setOpen(false, true);
   });
 
   // setOpen shows or hides the sidebar on a narrow screen; on a wide screen

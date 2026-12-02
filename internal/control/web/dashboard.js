@@ -429,7 +429,9 @@ export async function dashboardView(ui) {
         const st = r.status;
         return h("tr", {},
           h("td", {}, h("a", { href: "#/runner/" + encodeURIComponent(r.name) }, r.name)),
-          h("td", {}, st ? (st.killed ? badge("stopped", "killed") : badge("ready", "succeeded")) : badge("unreachable", "failed")),
+          h("td", {}, st ? (st.killed ? badge("stopped", "killed", "killed")
+            : badge("ready", "succeeded", "ready"))
+          : badge("unreachable", "failed", "unreachable")),
           h("td", { class: "num" }, st ? st.running + " of " + st.maxConcurrent + (st.queued ? " (+" + st.queued + " queued)" : "") : "–"),
           h("td", {}, st ? fmtTime(st.lastContact) : "–"));
       }))));

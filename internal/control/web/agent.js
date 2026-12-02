@@ -7,6 +7,7 @@
 // not in a banner somewhere else, because the question is about this run.
 
 import { TERMINAL, plainState } from "./states.js";
+import { tip } from "./shell.js";
 
 const MAX_RUNS = 10;
 
@@ -241,13 +242,12 @@ export function agentView(deps, opts) {
       section("May reach",
         !hasCheck ? unknown
           : hosts.length === 0 ? h("p", { class: "muted" }, "It has no network.")
-          : h("ul", { class: "agent-hosts" }, hosts.map((host) => h("li", {
+          // The port is nearly always 443, so it rides on the explanation
+          // rather than in the middle of every line.
+          : h("ul", { class: "agent-hosts" }, hosts.map((host) => tip(h("li", {
             class: "agent-host",
-            // The port is nearly always 443, so it goes on the hover rather
-            // than in the middle of every line.
-            title: "It may connect to " + host.host + " on port " +
-              (host.ports || [443]).join(", ") + ", and to nothing else it does not name.",
-          }, host.host))),
+          }, host.host), "It may connect to " + host.host + " on port " +
+            (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
         hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
       section("Budget",
         h("p", {}, j && j.usage

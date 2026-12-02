@@ -209,6 +209,49 @@ func TestWebNeverParsesHTML(t *testing.T) {
 	}
 }
 
+// A badge's colour class says how urgent something looks, not what it is, so
+// a caller that passes one has to say which meaning the badge carries. A key
+// that is not in the vocabulary would mean a badge with no sentence at all,
+// and a key that is in it by accident (a colour borrowed for a different
+// thing) means a badge that explains itself wrongly - which is worse.
+func TestBadgeMeaningKeysExist(t *testing.T) {
+	states, err := webFS.ReadFile("web/states.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\["([a-z-]+)", "`).FindAllStringSubmatch(string(states), -1) {
+		known[m[1]] = true
+	}
+	if len(known) < 20 {
+		t.Fatalf("only %d explanation keys found; the pattern is wrong", len(known))
+	}
+	entries, err := webFS.ReadDir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := regexp.MustCompile(`badge\(([^()]*)\)`)
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		data, _ := webFS.ReadFile("web/" + e.Name())
+		for _, m := range call.FindAllStringSubmatch(string(data), -1) {
+			args := strings.Split(m[1], ",")
+			if len(args) < 3 {
+				continue
+			}
+			key := strings.Trim(strings.TrimSpace(args[2]), "\"")
+			if !strings.HasPrefix(strings.TrimSpace(args[2]), "\"") {
+				continue // a computed key: checked where it is built
+			}
+			if !known[key] {
+				t.Errorf("%s: badge explains itself with %q, which the vocabulary does not know", e.Name(), key)
+			}
+		}
+	}
+}
+
 // The login link "hcc control serve" prints is the first thing a person
 // opens, so the page it hands them has to be the front page. The session
 // bootstrap once dropped everyone on the agent list, from before there was a

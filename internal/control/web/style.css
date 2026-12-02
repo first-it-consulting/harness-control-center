@@ -244,6 +244,12 @@ td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .tip { left: 0; transform: none; max-width: min(18rem, 80vw); }
 }
+/* A table is a scroll container, and a scroll container cuts anything that
+   sticks out of it: a bubble above a badge in the first row is cut by the
+   table's own edge. Inside a table the sentence is the browser's own
+   tooltip instead (the title attribute, drawn outside the page, so it can
+   never be cut), and the bubble that would be cut is not shown at all. */
+.table-wrap .tip { display: none; }
 
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 0; }
 dl.facts dt { color: var(--muted); }

@@ -27,40 +27,55 @@ export function plainState(state) {
 
 // WHY says what a word on screen means, in one sentence. It is for the
 // tooltip a person reaches for when a coloured dot or a short word is not
-// enough - and for the keyboard, where a mouse hover is not available.
-// Keyed by the plain token the API uses, not by the label shown.
-const WHY = {
-  // A run's state.
-  queued: "Waiting for a free slot on its runner.",
-  provisioning: "Its sandbox is being built now.",
-  running: "The agent is working.",
-  waiting: "It asked you something and is paused until you answer.",
-  awaiting_approval: "It wants to do something you said to ask about first.",
-  succeeded: "It finished and its results were kept.",
-  failed: "It ended badly. Its page says what went wrong.",
-  timed_out: "It reached the time its harness allows for one run.",
-  over_budget: "It reached the money or tokens its harness allows.",
-  cancelled: "Someone stopped it.",
-  // An agent's state on the list of agents.
-  needs_you: "It is waiting for you: a question, or an action to approve.",
-  scheduled: "It is not running; it starts on its own at the time its schedule says.",
-  idle: "It is not running and nothing waits for you.",
-  unknown: "No runner that could run it answered, so nobody can say what it is doing.",
-  // Risk.
-  low: "It can do very little: no network, no credentials, no secrets.",
-  medium: "It can do something worth reading before you start it.",
-  high: "It can reach out, or act with your credentials, or keep running without you.",
-  // A runner's state.
-  ready: "It answers, and it can take work.",
-  unreachable: "It did not answer, so nothing can be asked of it right now.",
-  queued: "Something is happening on it that has not finished.",
-  installing: "Its VM images are being put in place.",
-  killed: "Everything on it was stopped by the kill switch.",
-  // A schedule's state.
-  active: "It runs again on its own, without anyone asking.",
-  paused: "It will not start again until you resume it.",
-};
+// enough - and for the description a screen reader reads out. Keyed by what
+// the badge means, never by the colour class it is painted with: the same
+// colour is borrowed for a run, a runner and a schedule, and "ready" on a
+// runner is not "finished" on a run.
+//
+// A list of pairs rather than an object, because an object that says one
+// word twice keeps the last sentence quietly, and a run that was queued once
+// got a runner's sentence that way.
+const PAIRS = [
+  ["queued", "Waiting for a free slot on its runner."],
+  ["provisioning", "Its sandbox is being built now."],
+  ["running", "The agent is working."],
+  ["waiting", "It asked you something and is paused until you answer."],
+  ["awaiting_approval", "It wants to do something you said to ask about first."],
+  ["succeeded", "It finished and its results were kept."],
+  ["failed", "It ended badly. Its page says what went wrong."],
+  ["timed_out", "It reached the time its harness allows for one run."],
+  ["over_budget", "It reached the money or tokens its harness allows."],
+  ["cancelled", "Someone stopped it."],
+  ["needs_you", "It is waiting for you: a question, or an action to approve."],
+  ["scheduled", "It is not running; it starts on its own at the time its schedule says."],
+  ["idle", "It is not running and nothing waits for you."],
+  ["unknown", "No runner that could run it answered, so nobody can say what it is doing."],
+  ["low", "It can do very little: no network, no credentials, no secrets."],
+  ["medium", "It can do something worth reading before you start it."],
+  ["high", "It can reach out, or act with your credentials, or keep running without you."],
+  ["ready", "It answers, and it can take work."],
+  ["unreachable", "It did not answer, so nothing can be asked of it right now."],
+  ["installing", "Its VM images are being put in place."],
+  ["killed", "Everything on it was stopped by the kill switch."],
+  ["checking", "Its state is being asked for now."],
+  ["update-available", "A newer version is waiting to be put on the runner."],
+  ["runner-current", "That runner holds the newest copy."],
+  ["runner-older", "That runner still holds an older copy; copy it again to bring it up to date."],
+  ["active", "It runs again on its own, without anyone asking."],
+  ["paused", "It will not start again until you resume it."],
+  ["finished", "Its runs are over; it will not start again."],
+  ["invalid", "This file cannot be read as a harness; opening it says what is wrong."],
+  ["private-network", "Its hosts include a private network, where an agent can reach machines inside your own."],
+  ["unencrypted", "The address is plain http, so what your agent sends can be read on the way."],
+];
+
+const WHY = new Map(PAIRS);
 
 export function why(token) {
-  return WHY[token] || "";
+  return WHY.get(token) || "";
+}
+
+// whyKeys is for the test that nothing in the list was said twice.
+export function whyKeys() {
+  return PAIRS.map(([k]) => k);
 }

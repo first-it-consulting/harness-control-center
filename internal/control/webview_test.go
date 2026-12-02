@@ -75,6 +75,9 @@ if (!(sidebar.className || "").includes("open")) throw new Error("the button did
 fireKey("Escape");
 if ((sidebar.className || "").includes("open")) throw new Error("Escape left the drawer open");
 if (menu.getAttribute("aria-expanded") !== "false") throw new Error("Escape left the button saying open");
+// Focus was inside a drawer that is now hidden: it goes back to the button,
+// not to the top of the page.
+if (document.activeElement !== menu) throw new Error("Escape left the keyboard nowhere");
 
 // Clicking beside the drawer closes it too: what is behind it is what a
 // person meant to get back to.
@@ -230,7 +233,7 @@ globalThis.document = {
 };
 // fireKey stands for a key pressed while nothing in particular has focus.
 const fireKey = (key) => {
-  for (const fn of document.listeners[key === "Escape" ? "keydown" : "keydown"] || []) {
+  for (const fn of document.listeners.keydown || []) {
     fn({ key });
   }
 };
@@ -275,7 +278,7 @@ const hasText = (el, text) => (el.textContent || "").includes(text);
 // to it - for the mouse, the keyboard and the screen reader alike.
 const explainedBody = `
 const { mountShell, tip } = await import(new URL("__SHELL_JS__"));
-const { why } = await import(new URL("__STATES_JS__"));
+const { why, whyKeys } = await import(new URL("__STATES_JS__"));
 const { agentsView } = await import(new URL("__AGENTS_JS__"));
 
 // Every word a badge or a dot can show has to come with a sentence, so a
@@ -287,6 +290,21 @@ const TOKENS = ["queued", "provisioning", "running", "waiting", "awaiting_approv
   "ready", "unreachable", "installing", "killed", "active", "paused"];
 for (const t of TOKENS) {
   if (!why(t)) throw new Error("nothing explains " + t);
+}
+// A word said twice in the list wins silently, which is how a run that is
+// queued got a runner's sentence once already.
+const keys = whyKeys();
+if (new Set(keys).size !== keys.length) {
+  throw new Error("the vocabulary holds a word twice: " + keys.join(", "));
+}
+// And the sentences have to belong to the words they sit on.
+const SAID = {
+  queued: "slot", succeeded: "finished", running: "working", failed: "badly",
+  ready: "take work", unreachable: "did not answer", installing: "images",
+  active: "on its own", paused: "resume",
+};
+for (const [k, word] of Object.entries(SAID)) {
+  if (!why(k).includes(word)) throw new Error(k + " is explained with the wrong sentence: " + why(k));
 }
 
 // tip hands the sentence to all three: title for the mouse, a described-by
@@ -301,11 +319,18 @@ if (!bubble) throw new Error("tip added no bubble");
 if (bubble.getAttribute("role") !== "tooltip") throw new Error("the bubble is not a tooltip");
 if (bubble.getAttribute("id") !== described) throw new Error("the element does not describe itself");
 if (!bubble.textContent) throw new Error("the bubble says nothing");
+// The words are the element's own name; a reader hears the sentence once,
+// through the description, not twice through the bubble as well.
+if (bubble.getAttribute("aria-hidden") !== "true") throw new Error("the bubble is read as part of the element");
 // The element's own words stay its name: the bubble is not part of them.
 if (!host.classList.contains("tip-host")) throw new Error("the host is not marked for the bubble");
 
-// The rule, applied to whole pages. marksOf collects every element below a
-// root, together with its parent.
+// The rule, applied to whole pages. Two views are walked here, because they
+// are the two that can be built without a server: the sidebar and the agent
+// list. What guards the rest is TestBadgeMeaningKeysExist, which reads every
+// script in the UI and refuses a badge that explains itself with a word the
+// vocabulary does not have - the way a wrong sentence actually gets in.
+// marksOf collects every element below a root, together with its parent.
 const marksOf = (root) => {
   const out = [];
   (function walk(el) {
@@ -1346,9 +1371,16 @@ if (!find(view.root, ".session-send")) throw new Error("a live session has no wa
 const panel = find(view.root, ".agent-panel");
 if (!panel) throw new Error("there is no context panel");
 if (!say(panel).includes("opus")) throw new Error("the panel does not say which model");
+// A host's own words, without the sentence that explains it.
+const said = (el) => (el.childNodes || [])
+  .filter((c) => !(c.className || "").split(" ").includes("tip"))
+  .map((c) => c.textContent || "").join("").trim();
 const hosts = byClass(panel, "agent-host");
-if (hosts.length !== 2 || hosts[0].textContent !== "api.example.com") {
-  throw new Error("May reach is wrong: " + hosts.map((x) => x.textContent).join("/"));
+if (hosts.length !== 2 || said(hosts[0]) !== "api.example.com") {
+  throw new Error("May reach is wrong: " + hosts.map((x) => said(x)).join("/"));
+}
+if (!hosts[0].getAttribute("title") || !hosts[0].getAttribute("aria-describedby")) {
+  throw new Error("a host is listed without saying what it is about it");
 }
 if (!say(panel).includes("your own network")) throw new Error("private-network access is not said out loud");
 if (!say(panel).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(panel).slice(0, 90));
