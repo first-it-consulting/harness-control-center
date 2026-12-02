@@ -79,6 +79,7 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/jobs/{id}/session", s.session)
 	mux.HandleFunc("POST /v1/jobs/{id}/messages", s.sendMessage)
 	mux.HandleFunc("POST /v1/jobs/{id}/end", s.endSession)
+	mux.HandleFunc("POST /v1/jobs/{id}/revoke-approve", s.revokeApprove)
 	mux.HandleFunc("GET /v1/jobs/{id}/results", s.results)
 	mux.HandleFunc("POST /v1/schedules", s.addSchedule)
 	mux.HandleFunc("GET /v1/schedules", s.schedules)
@@ -87,6 +88,7 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("POST /v1/schedules/{id}/resume", s.scheduleAction)
 	mux.HandleFunc("DELETE /v1/schedules/{id}", s.scheduleAction)
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
+	mux.HandleFunc("GET /v1/approvals/decisions", s.approvalDecisions)
 	mux.HandleFunc("POST /v1/approvals/{id}", s.decide)
 	mux.HandleFunc("GET /v1/events", s.events)
 	mux.HandleFunc("POST /v1/kill", s.kill)
@@ -195,12 +197,19 @@ func (s *Server) submit(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, err)
 		return
 	}
-	h, err := spec.Parse(data)
+	// A supervisor arrives with the agents it watches; anything else is one
+	// harness as before.
+	h, agents, err := runner.ParseSubmission(data)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	id, err := s.r.Submit(h)
+	var id string
+	if h.Spec.Supervise != nil {
+		id, err = s.r.SubmitBundle(h, agents)
+	} else {
+		id, err = s.r.Submit(h)
+	}
 	switch {
 	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)
@@ -287,6 +296,43 @@ func (s *Server) approvals(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.r.Approvals())
 }
 
+// approvalDecisions answers "who decided this, and what did they say for it".
+// It is its own endpoint because GET /v1/approvals means "what is waiting", and
+// mixing answered gates into that would make the list mean two things.
+func (s *Server) approvalDecisions(w http.ResponseWriter, req *http.Request) {
+	job := req.URL.Query().Get("job")
+	if job == "" {
+		writeError(w, http.StatusBadRequest, errors.New("expected ?job=<id>"))
+		return
+	}
+	if err := sandbox.ValidateID(job); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.r.ApprovalDecisions(job))
+}
+
+// revokeApprove takes approving away from a supervisor job, at once and for as
+// long as it lives. The gates themselves are untouched: a person can still
+// answer them, which is the point of taking it away.
+func (s *Server) revokeApprove(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if err := sandbox.ValidateID(id); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.r.RevokeApprove(id); err != nil {
+		if errors.Is(err, runner.ErrNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	s.log.Warn("approving taken away", "job", id)
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "approveRevoked": true})
+}
+
 func (s *Server) decide(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	if err := sandbox.ValidateID(id); err != nil {
@@ -303,6 +349,13 @@ func (s *Server) decide(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if err := s.r.Decide(id, *body.Approve); err != nil {
+		// Someone answered this gate already. That is not "no such approval":
+		// a person who is told the gate does not exist may go looking for a
+		// gate that is in fact open, or believe they decided it.
+		if errors.Is(err, runner.ErrAlreadyDecided) {
+			writeError(w, http.StatusConflict, err)
+			return
+		}
 		writeError(w, http.StatusNotFound, err)
 		return
 	}

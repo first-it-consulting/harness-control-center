@@ -24,6 +24,11 @@ const (
 	AuthorAgent  = "agent"
 	AuthorUser   = "user"
 	AuthorSystem = "system"
+	// AuthorSupervisor: another agent that the person put in charge of this
+	// one (ADR-0023). It is its own author rather than "user" or "system"
+	// because a person has to be able to see, afterwards, that an agent - and
+	// not they - steered this one.
+	AuthorSupervisor = "supervisor"
 )
 
 // maxToolText bounds the tool input and tool result shown per event: a

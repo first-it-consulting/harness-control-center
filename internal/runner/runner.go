@@ -167,6 +167,15 @@ type job struct {
 	parent   *job
 	children []*job
 	spawned  int
+	// catalog holds the agents a supervisor job was submitted with, by
+	// harness name (ADR-0023). It is the snapshot a person approved at submit
+	// time, so an edit to the library afterwards cannot add an agent to a
+	// running supervisor. Guarded by r.mu, and nil for every other job.
+	catalog map[string]*spec.Harness
+	// starts counts the runs this supervisor job has already begun, so its
+	// maxStarts holds against two requests asking at once. It is the job's own
+	// count: a supervisor's allowance travels with it, not with the runner.
+	starts int
 }
 
 // Runner runs jobs. It is safe for concurrent use.
@@ -186,7 +195,11 @@ type Runner struct {
 	root       context.Context
 	cancelRoot context.CancelFunc
 
-	approvals     map[string]*pendingApproval
+	approvals map[string]*pendingApproval
+	// decided holds the answered gates, newest last, so the Approvals page can
+	// say who decided what. In memory: a restart ends the live jobs anyway, and
+	// the agent's own conversation keeps the line that matters.
+	decided       []ApprovalDecision
 	firing        int // schedule runs being started
 	onKill        []func()
 	lastContact   time.Time
@@ -307,6 +320,12 @@ func (r *Runner) save(j Job) {
 // Submit validates h against what this runner can enforce, queues it and
 // returns the job ID.
 func (r *Runner) Submit(h *spec.Harness) (string, error) {
+	if h != nil && h.Spec.Supervise != nil {
+		// A supervisor without its agents would run with nothing to watch and
+		// no way to get any, which is a different thing from what its harness
+		// promises. It has to come through SubmitBundle, with its catalog.
+		return "", errors.New("runner: a supervisor is started with the agents it watches: submit the whole bundle")
+	}
 	if err := r.check(h); err != nil {
 		return "", err
 	}
@@ -386,6 +405,10 @@ type enqueueOpts struct {
 	scheduleID string
 	loop       *TaskLoop
 	parent     *job
+	// catalog is the supervisor's own: the agents it may watch, set when the
+	// job is built so a supervisor that acts in its first second already sees
+	// them.
+	catalog map[string]*spec.Harness
 }
 
 // enqueue queues a checked harness as a job.
@@ -454,6 +477,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		api     *agentAPI
 		mcpAPIs *mcpAPI
 		sessAPI *sessionAPI
+		supAPI  *superviseAPI
 	)
 	if needsNet {
 		if o.parent != nil {
@@ -478,7 +502,11 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			sessAPI = &sessionAPI{r: r}
 			local.Handle("/hcc/v1/session/", sessAPI)
 		}
-		if api != nil || mcpAPIs != nil || sessAPI != nil {
+		if h.Spec.Supervise != nil {
+			supAPI = &superviseAPI{r: r}
+			local.Handle("/hcc/v1/supervise/", supAPI)
+		}
+		if api != nil || mcpAPIs != nil || sessAPI != nil || supAPI != nil {
 			ej.Local = local
 		}
 		proxy, err := r.cfg.Egress(ej)
@@ -502,6 +530,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		cancel:  cancel,
 		harness: h,
 		parent:  o.parent,
+		catalog: o.catalog,
 		spec: sandbox.Spec{
 			ID:        id,
 			Image:     h.Spec.Sandbox.Image,
@@ -532,6 +561,9 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	}
 	if sessAPI != nil {
 		sessAPI.j = j // before the guest exists, under r.mu
+	}
+	if supAPI != nil {
+		supAPI.job = j // its catalog is the job's, so it is set with the job
 	}
 	r.jobs[id] = j
 	if p := o.parent; p != nil {
@@ -651,6 +683,9 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 	}
 	now := r.cfg.Now()
 	j.State = to
+	// A supervisor hears about its agents from here, the one place a state
+	// changes, so no path can move a job without the notice going too.
+	r.noticeSupervisorLocked(j, to, msg)
 	if to == StateRunning && j.Started.IsZero() { // not again after an approval
 		j.Started = now
 	}

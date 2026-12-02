@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -77,20 +78,54 @@ type ScheduleStore interface {
 
 type schedule struct {
 	Schedule
-	h    *spec.Harness
-	cron *cron.Schedule
+	h *spec.Harness
+	// catalog holds the agents of a supervisor schedule, by name. It came with
+	// the schedule's document, so every run this schedule starts is made of
+	// what a person read when they set it up.
+	catalog map[string]*spec.Harness
+	cron    *cron.Schedule
+}
+
+// ParseSubmission reads what a submitted document holds: one harness, or a
+// supervisor with the agents it is in charge of. Schedules and one-off runs
+// take the same shape, so both ask here.
+//
+// The order is deliberate. A single harness is the ordinary case, so it is
+// parsed first and answered in its own words; only a document that really
+// holds a second one goes to the bundle, whose error is then the one a person
+// reads - "multiple documents are not allowed" would send them looking for a
+// mistake they did not make.
+func ParseSubmission(doc []byte) (*spec.Harness, []*spec.Harness, error) {
+	h, err := spec.Parse(doc)
+	if err == nil {
+		return h, nil, nil
+	}
+	if !errors.Is(err, spec.ErrMultipleDocuments) {
+		return nil, nil, err
+	}
+	return spec.ParseBundle(doc)
 }
 
 func (s *schedule) loop() bool { return s.cron == nil }
 
 // AddSchedule adds a harness that has a trigger as a schedule.
 func (r *Runner) AddSchedule(doc []byte) (Schedule, error) {
-	h, err := spec.Parse(doc)
+	h, agents, err := ParseSubmission(doc)
 	if err != nil {
 		return Schedule{}, fmt.Errorf("runner: invalid harness: %w", err)
 	}
 	if err := r.check(h); err != nil {
 		return Schedule{}, err
+	}
+	// Every agent is checked now, against this runner, rather than at the due
+	// time: a schedule that turns out at three in the morning to hold an agent
+	// for another machine has failed quietly for weeks.
+	catalog := make(map[string]*spec.Harness, len(agents))
+	for _, a := range agents {
+		if err := r.check(a); err != nil {
+			return Schedule{}, fmt.Errorf("runner: the agent %s: %w", a.Metadata.Name, err)
+		}
+		catalog[a.Metadata.Name] = a
 	}
 	if !triggered(h) {
 		return Schedule{}, ErrNotTriggered
@@ -99,6 +134,7 @@ func (r *Runner) AddSchedule(doc []byte) (Schedule, error) {
 	if err != nil {
 		return Schedule{}, err
 	}
+	s.catalog = catalog
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
@@ -348,8 +384,17 @@ func (r *Runner) fire(s *schedule, now time.Time) {
 	}()
 
 	// Checked again for every run: the runner's configuration may have
-	// changed since the schedule was added.
+	// changed since the schedule was added. The agents too, in name order -
+	// a pause that blames a different agent each time tells nobody anything.
 	err := r.check(h)
+	if err == nil {
+		for _, name := range slices.Sorted(maps.Keys(s.catalog)) {
+			if aerr := r.check(s.catalog[name]); aerr != nil {
+				err = fmt.Errorf("its agent %s: %w", name, aerr)
+				break
+			}
+		}
+	}
 	if err != nil {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -360,7 +405,7 @@ func (r *Runner) fire(s *schedule, now time.Time) {
 		}
 		return
 	}
-	id, err := r.enqueue(h, enqueueOpts{scheduleID: s.ID, loop: loop})
+	id, err := r.enqueue(h, enqueueOpts{scheduleID: s.ID, loop: loop, catalog: s.catalog})
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -422,10 +467,16 @@ func (r *Runner) loadSchedules() error {
 	}
 	now := r.cfg.Now()
 	for _, sc := range stored {
-		h, err := spec.Parse(sc.Document)
+		h, agents, err := ParseSubmission(sc.Document)
 		var s *schedule
 		if err == nil {
 			s, err = r.newSchedule(sc, h)
+			if err == nil {
+				s.catalog = make(map[string]*spec.Harness, len(agents))
+				for _, a := range agents {
+					s.catalog[a.Metadata.Name] = a
+				}
+			}
 		}
 		if err != nil {
 			r.cfg.Log.Error("skipping a stored schedule that is no longer valid", "schedule", sc.ID, "err", err)
@@ -437,8 +488,16 @@ func (r *Runner) loadSchedules() error {
 			}
 		}
 		if s.State == ScheduleActive {
+			// A stored bundle is re-checked whole, agents included.
 			if err := r.check(h); err != nil {
 				s.State, s.Message = SchedulePaused, "paused: this runner can no longer run it: "+err.Error()
+			} else {
+				for _, name := range slices.Sorted(maps.Keys(s.catalog)) {
+					if err := r.check(s.catalog[name]); err != nil {
+						s.State, s.Message = SchedulePaused, "paused: this runner can no longer run its agent "+name+": "+err.Error()
+						break
+					}
+				}
 			}
 		}
 		r.planLocked(s, now)

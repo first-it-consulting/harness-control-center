@@ -22,7 +22,7 @@ type SessionEvent struct {
 	// Kind is one of EventText, EventTool, EventToolResult, EventTurnEnd,
 	// EventMessage or EventNotice.
 	Kind string `json:"kind"`
-	// Author is AuthorAgent, AuthorUser or AuthorSystem.
+	// Author is AuthorAgent, AuthorUser, AuthorSystem or AuthorSupervisor.
 	Author string `json:"author"`
 	Text   string `json:"text"`
 }

@@ -24,6 +24,16 @@ const (
 // ErrNoApproval is returned for an approval that is not pending.
 var ErrNoApproval = errors.New("runner: no such pending approval")
 
+// ErrAlreadyDecided is returned when a gate was answered once already. Two
+// deciders can reach the same gate - a person and a supervisor, or two live
+// jobs of the same supervisor harness - and the first answer is the one that
+// held the agent, so it stands and the second is told so.
+var ErrAlreadyDecided = errors.New("runner: that request was already decided")
+
+// maxDecidedApprovals is how many answered gates a runner keeps in memory for
+// whoever is watching, oldest dropped first.
+const maxDecidedApprovals = 200
+
 // ApprovalRequest is what a gate asks about. Path and Details come from
 // the agent.
 type ApprovalRequest struct {
@@ -36,6 +46,18 @@ type ApprovalRequest struct {
 
 // Approver asks for a decision; nil means approved. It blocks.
 type Approver func(ctx context.Context, req ApprovalRequest) error
+
+// ApprovalDecision is an answered gate. It is kept apart from the pending list
+// because the question a person asks afterwards is not "what is waiting" but
+// "who answered this, and what did they say for it" - which is the whole audit
+// trail of letting one agent decide for another.
+type ApprovalDecision struct {
+	Approval
+	Approved  bool      `json:"approved"`
+	DecidedBy string    `json:"decidedBy"`
+	Reason    string    `json:"reason,omitempty"`
+	Decided   time.Time `json:"decided"`
+}
 
 // Approval is a pending decision.
 type Approval struct {
@@ -109,20 +131,111 @@ func (r *Runner) awaitApproval(ctx context.Context, j *job, req ApprovalRequest)
 	return result
 }
 
-// Decide approves or denies a pending request.
+// Decide approves or denies a pending request, as the person who started it.
 func (r *Runner) Decide(id string, approve bool) error {
+	return r.DecideAs(id, approve, AuthorUser, "")
+}
+
+// DecideAs answers a gate in someone's name: "user" for a person, "supervisor"
+// for an agent that was allowed to decide. The name and the reason are kept, so
+// a decision an agent made is never mistaken for one a person made.
+//
+// The first answer wins. A second decider gets ErrAlreadyDecided rather than a
+// silent yes, because a supervisor that believes it opened a gate it did not
+// would tell its agent something untrue.
+func (r *Runner) DecideAs(id string, approve bool, by, reason string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.decideLocked(id, approve, by, reason, r.cfg.Now())
+}
+
+// decideLocked answers a gate. r.mu is held.
+func (r *Runner) decideLocked(id string, approve bool, by, reason string, at time.Time) error {
 	a, ok := r.approvals[id]
-	if !ok || a.done {
+	if !ok {
+		// A decided gate is dropped from the pending map the moment it is
+		// answered, so the answered list is what says "someone got here first".
+		for _, d := range r.decided {
+			if d.ID == id {
+				return ErrAlreadyDecided
+			}
+		}
 		return ErrNoApproval
 	}
+	if a.done {
+		return ErrAlreadyDecided
+	}
 	a.done = true
+	r.decided = append(r.decided, ApprovalDecision{
+		Approval:  a.Approval,
+		Approved:  approve,
+		DecidedBy: by,
+		Reason:    reason,
+		Decided:   at,
+	})
+	if len(r.decided) > maxDecidedApprovals {
+		r.decided = r.decided[len(r.decided)-maxDecidedApprovals:]
+	}
 	if approve {
 		a.decided <- nil
 	} else {
 		a.decided <- errors.New("denied")
 	}
+	return nil
+}
+
+// approvalOwner says which job a gate belongs to and whether it is still
+// waiting. A supervisor is allowed to act only on its own agents' gates, and
+// only while one is open, so it has to be able to tell those apart.
+func (r *Runner) approvalOwner(id string) (jobID string, pending bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a, ok := r.approvals[id]; ok && !a.done {
+		return a.JobID, true
+	}
+	for _, d := range r.decided {
+		if d.ID == id {
+			return d.JobID, false
+		}
+	}
+	return "", false
+}
+
+// ApprovalDecisions returns the answered gates of one job, oldest first.
+func (r *Runner) ApprovalDecisions(jobID string) []ApprovalDecision {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]ApprovalDecision, 0, 4)
+	for _, d := range r.decided {
+		if d.JobID == jobID {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// RevokeApprove takes approving away from a supervisor job, for as long as it
+// lives. The gate itself is untouched: a person can still answer it, which is
+// the point of taking it away.
+func (r *Runner) RevokeApprove(jobID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j := r.jobs[jobID]
+	if j == nil {
+		return ErrNotFound
+	}
+	if j.harness == nil || j.harness.Spec.Supervise == nil {
+		return errors.New("runner: that job does not supervise anything")
+	}
+	// Replace the state, never write through the pointer: a snapshot handed
+	// to List or Get aliases this field, and a reader marshals it after the
+	// lock is gone. The spent budget carries over unchanged.
+	next := SuperviseState{ApproveRevoked: true}
+	if j.Supervise != nil {
+		next.ApprovalsAt = j.Supervise.ApprovalsAt
+	}
+	j.Supervise = &next
+	r.save(j.Job)
 	return nil
 }
 

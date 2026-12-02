@@ -4,10 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -94,6 +96,25 @@ func startDaemon(t *testing.T) *testDaemon {
 // a previous daemon's state.
 func startDaemonIn(t *testing.T, dir string) *testDaemon {
 	t.Helper()
+	return startDaemonNet(t, dir, nil)
+}
+
+// startDaemonNetworked starts a daemon that can give a job network. A
+// supervisor needs a model, a model needs egress, and the plain daemon has
+// neither. The proxy serves nothing; nothing in these tests reaches it.
+func startDaemonNetworked(t *testing.T) *testDaemon {
+	t.Helper()
+	return startDaemonNet(t, shortTempDir(t), func(runner.EgressJob) (sandbox.Proxy, error) {
+		return blockedProxy{}, nil
+	})
+}
+
+type blockedProxy struct{}
+
+func (blockedProxy) Serve(ctx context.Context, l net.Listener) error { <-ctx.Done(); return l.Close() }
+
+func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (sandbox.Proxy, error)) *testDaemon {
+	t.Helper()
 	state := filepath.Join(dir, "state")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
@@ -106,6 +127,7 @@ func startDaemonIn(t *testing.T, dir string) *testDaemon {
 		ScheduleStore: NewFileStore(state, log),
 		LastContact:   NewFileStore(state, log).LoadContact(),
 		SaveContact:   NewFileStore(state, log).SaveContact,
+		Egress:        egress,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +216,56 @@ func TestSubmitFollowConsole(t *testing.T) {
 	j, err := d.client.Get(ctx, id)
 	if err != nil || j.State != runner.StateSucceeded {
 		t.Errorf("Get = %+v, %v", j, err)
+	}
+}
+
+// supervisorBundleDoc is what the Control Center sends for a supervisor:
+// the supervisor first, then the agents that name it. Both need a model, so
+// this goes to the networked daemon. The point is that a multi-document file
+// reaches the runner intact - spec.Parse refuses a second document, so a
+// plain-harness path could never accept this.
+const supervisorBundleDoc = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: boss}
+spec:
+  runtime: claude-code
+  prompt: watch over them
+  model: {name: m, endpoint: 'https://api.example'}
+  permissions: {network: {egress: [{host: api.example}]}}
+  session: {}
+  supervise: {maxStarts: 3}
+---
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: worker}
+spec:
+  runtime: claude-code
+  prompt: work
+  model: {name: m, endpoint: 'https://api.example'}
+  permissions: {network: {egress: [{host: api.example}]}}
+  supervisor: boss
+`
+
+func TestSubmitBundle(t *testing.T) {
+	d := startDaemonNetworked(t)
+	ctx := context.Background()
+	id, err := d.client.Submit(ctx, []byte(supervisorBundleDoc))
+	if err != nil {
+		t.Fatalf("a supervisor submitted with its agents was refused: %v", err)
+	}
+	j, err := d.client.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Harness != "boss" {
+		t.Errorf("the job runs %q, want the bundle's supervisor", j.Harness)
+	}
+
+	// And the bundle's own rules are enforced here, not quietly dropped:
+	// an agent that names a different supervisor is refused by name.
+	drift := strings.Replace(supervisorBundleDoc, "supervisor: boss", "supervisor: someone-else", 1)
+	if _, err := d.client.Submit(ctx, []byte(drift)); err == nil || !strings.Contains(err.Error(), "someone-else") {
+		t.Errorf("an agent naming another supervisor was accepted or said nothing of it: %v", err)
 	}
 }
 
@@ -467,6 +539,49 @@ func TestFileStore(t *testing.T) {
 	}
 }
 
+// TestFileStoreKeepsSuperviseState: a supervisor's approval budget and the
+// flag a person sets are part of the job's state, so they are written with it
+// and survive a restart. A restart that lost them would hand a supervisor back
+// an allowance it had already spent, or give back approving a person took away.
+func TestFileStoreKeepsSuperviseState(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStore(dir, slog.New(slog.DiscardHandler))
+	at := []time.Time{time.Unix(1700000000, 0).UTC(), time.Unix(1700003600, 0).UTC()}
+	j := runner.Job{ID: "job-9", Harness: "boss", State: runner.StateRunning,
+		Created:   time.Unix(1700000000, 0).UTC(),
+		Supervise: &runner.SuperviseState{ApprovalsAt: at, ApproveRevoked: true}}
+	if err := s.Save(j); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Load()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("Load = %d jobs, %v", len(jobs), err)
+	}
+	got := jobs[0].Supervise
+	if got == nil {
+		t.Fatal("the supervisor's state was not stored with the job")
+	}
+	if len(got.ApprovalsAt) != 2 || !got.ApprovalsAt[1].Equal(at[1]) {
+		t.Errorf("ApprovalsAt = %v, want the two decisions", got.ApprovalsAt)
+	}
+	if !got.ApproveRevoked {
+		t.Error("the flag a person set was not stored")
+	}
+	// A job that supervises nothing says nothing: the UI reads an absent
+	// supervise as "this is an ordinary job".
+	plain := runner.Job{ID: "job-10", Harness: "h", State: runner.StateQueued, Created: j.Created}
+	if err := s.Save(plain); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "jobs", "job-10", "job.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "supervise") {
+		t.Errorf("an ordinary job was stored with a supervise section:\n%s", raw)
+	}
+}
+
 func TestPruneOrphans(t *testing.T) {
 	dir := t.TempDir()
 	s := NewFileStore(dir, slog.New(slog.DiscardHandler))
@@ -662,8 +777,25 @@ func TestApprovalAPI(t *testing.T) {
 		t.Error("denied request went through")
 	}
 	var apiErr *APIError
-	if err := c.Decide(ctx, list[0].ID, true); !errors.As(err, &apiErr) || apiErr.Status != 404 {
-		t.Errorf("deciding again: %v", err)
+	if err := c.Decide(ctx, list[0].ID, true); !errors.As(err, &apiErr) || apiErr.Status != 409 {
+		t.Errorf("deciding again: %v, want 409", err)
+	}
+	// And the answered gate is on the record, with the decider named: this is
+	// the audit trail of letting one agent decide for another.
+	dresp, derr := c.http.Get(baseURL + "/v1/approvals/decisions?job=" + id)
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	defer dresp.Body.Close()
+	if dresp.StatusCode != 200 {
+		t.Fatalf("decisions = %d", dresp.StatusCode)
+	}
+	var decisions []runner.ApprovalDecision
+	if err := json.Unmarshal(readAll(t, dresp), &decisions); err != nil {
+		t.Fatalf("decisions: %v", err)
+	}
+	if len(decisions) != 1 || decisions[0].DecidedBy != "user" || decisions[0].Approved {
+		t.Errorf("decisions = %+v, want one denial by user", decisions)
 	}
 	// The body must say what to do.
 	resp, err := c.http.Post(baseURL+"/v1/approvals/"+list[0].ID, "application/json", strings.NewReader(`{}`))
@@ -673,6 +805,16 @@ func TestApprovalAPI(t *testing.T) {
 			t.Errorf("decision without approve: %d", resp.StatusCode)
 		}
 	}
+}
+
+// readAll reads a response body for a test.
+func readAll(t *testing.T, resp *http.Response) []byte {
+	t.Helper()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
 
 func TestEveryRequestIsContact(t *testing.T) {
@@ -738,5 +880,31 @@ func TestPluginInstallNeedsTheConfirmedChecksum(t *testing.T) {
 	}
 	if err := d.client.RemovePlugin(ctx, "echo"); !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		t.Errorf("second remove: %v", err)
+	}
+}
+
+// TestRevokeApproveRoute: the button a person presses. A job that supervises
+// nothing cannot have approving taken from it, and saying so beats accepting a
+// request that did nothing - a person would believe a supervisor was stopped
+// when there was never one.
+func TestRevokeApproveRoute(t *testing.T) {
+	dir := shortTempDir(t)
+	d := startDaemonIn(t, dir)
+	ctx := context.Background()
+
+	id, err := d.client.Submit(ctx, []byte(harnessDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apiErr *APIError
+	err = d.client.do(ctx, "POST", "/v1/jobs/"+id+"/revoke-approve", strings.NewReader(`{}`), nil)
+	if !errors.As(err, &apiErr) || apiErr.Status != 400 {
+		t.Errorf("revoking an ordinary job: %v, want 400", err)
+	}
+	if !strings.Contains(err.Error(), "supervise") {
+		t.Errorf("the refusal does not say why: %v", err)
+	}
+	if err := d.client.do(ctx, "POST", "/v1/jobs/job-does-not-exist/revoke-approve", strings.NewReader(`{}`), nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		t.Errorf("revoking an unknown job: %v, want 404", err)
 	}
 }
