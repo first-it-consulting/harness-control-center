@@ -227,10 +227,14 @@ func (r *Runner) RevokeApprove(jobID string) error {
 	if j.harness == nil || j.harness.Spec.Supervise == nil {
 		return errors.New("runner: that job does not supervise anything")
 	}
-	if j.Supervise == nil {
-		j.Supervise = &SuperviseState{}
+	// Replace the state, never write through the pointer: a snapshot handed
+	// to List or Get aliases this field, and a reader marshals it after the
+	// lock is gone. The spent budget carries over unchanged.
+	next := SuperviseState{ApproveRevoked: true}
+	if j.Supervise != nil {
+		next.ApprovalsAt = j.Supervise.ApprovalsAt
 	}
-	j.Supervise.ApproveRevoked = true
+	j.Supervise = &next
 	r.save(j.Job)
 	return nil
 }

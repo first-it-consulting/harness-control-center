@@ -176,3 +176,22 @@ func specParseBundle(t *testing.T, doc string) (*spec.Harness, []*spec.Harness, 
 	t.Helper()
 	return spec.ParseBundle([]byte(doc))
 }
+
+// TestDeadSupervisorIsNotToldAnything: a supervisor that ended stays in the
+// runner until Prune, its session still readable for a person. It must not be
+// written to any more: nobody drains a dead job's inbox, so every notice it
+// took was a slow leak, and the UI would keep dating a finished job as
+// recently active because its agents are still turning.
+func TestDeadSupervisorIsNotToldAnything(t *testing.T) {
+	r, eg, sup, agent := approveFixture(t, false, 5)
+	if err := r.Cancel(sup); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, sup, StateCancelled)
+	// The agent keeps working after the one watching it is gone.
+	endTurn(t, eg.handler(t, agent))
+	waitState(t, r, agent, StateWaiting)
+	if n := len(noticeLines(t, r, sup)); n != 0 {
+		t.Errorf("a supervisor that ended was still written to:\n%s", strings.Join(noticeLines(t, r, sup), "\n"))
+	}
+}

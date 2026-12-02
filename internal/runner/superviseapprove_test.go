@@ -360,3 +360,61 @@ func TestSuperviseAPIApprovesOnlyItsAgentsGates(t *testing.T) {
 		t.Errorf("a stranger's gate is listed as its own:\n%s", list.Body)
 	}
 }
+
+// TestSuperviseAPIDecidesAGateOfAnAgentWithoutSession: the decision is a fait
+// accompli the moment the gate opens. A notice that cannot be delivered - an
+// agent run without a session, or one already pruned - must not turn it into a
+// refused response: the supervisor would tell its own prompt it had failed,
+// and a retry would be told "already decided" with its budget gone.
+func TestSuperviseAPIDecidesAGateOfAnAgentWithoutSession(t *testing.T) {
+	r, eg, sup, _ := approveFixture(t, true, 5)
+	agent, err := r.Submit(harnessDoc(t, "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: worker}\nspec:\n"+
+		"  runtime: claude-code\n  prompt: work\n  model: {name: m, endpoint: 'https://api.example'}\n"+
+		"  approvals: {requireFor: [http.delete]}\n"+
+		"  permissions: {network: {egress: [{host: api.example, ports: [443]}, {host: example.com, ports: [443]}]}}\n"+
+		"  supervisor: boss\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, agent, StateRunning)
+	id, result := gate(t, r, eg, agent)
+	rec := supervisePost(t, eg.handler(t, sup), "/hcc/v1/supervise/approvals/"+id, `{"approve":true,"reason":"it is fine"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("decide of a sessionless agent's gate = %d: %s", rec.Code, rec.Body)
+	}
+	if err := waitGate(t, result); err != nil {
+		t.Errorf("the gate was not opened: %v", err)
+	}
+}
+
+// TestRevokeApproveDoesNotRewriteAJobUnderReaders: a job handed to List or Get
+// is a snapshot a reader marshals without the runner's lock. The job embeds its
+// stored Job by value, but Supervise is a pointer - so revoking has to replace
+// the pointer, the way a decision does, not write through it while somebody
+// is reading what it points at.
+func TestRevokeApproveDoesNotRewriteAJobUnderReaders(t *testing.T) {
+	r, eg, sup, agent := approveFixture(t, true, 5)
+	id, result := gate(t, r, eg, agent)
+	rec := supervisePost(t, eg.handler(t, sup), "/hcc/v1/supervise/approvals/"+id, `{"approve":true,"reason":"fine"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("decide = %d: %s", rec.Code, rec.Body)
+	}
+	_ = waitGate(t, result)
+	before, ok := r.Get(sup)
+	if !ok || before.Supervise == nil {
+		t.Fatal("the decision left no state on the supervisor's job")
+	}
+	if err := r.RevokeApprove(sup); err != nil {
+		t.Fatal(err)
+	}
+	if before.Supervise.ApproveRevoked {
+		t.Error("revoking approving rewrote the snapshot a reader was holding")
+	}
+	now, _ := r.Get(sup)
+	if !now.Supervise.ApproveRevoked {
+		t.Error("a fresh read does not see that approving was taken away")
+	}
+	if len(now.Supervise.ApprovalsAt) != len(before.Supervise.ApprovalsAt) {
+		t.Errorf("revoking lost the spent budget: %v -> %v", before.Supervise.ApprovalsAt, now.Supervise.ApprovalsAt)
+	}
+}

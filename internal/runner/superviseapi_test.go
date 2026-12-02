@@ -1,11 +1,13 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The supervise API is a supervisor's only way to its agents: the same per-job
@@ -101,5 +103,49 @@ func TestSuperviseAPIAbsentForAnOrdinaryJob(t *testing.T) {
 	rec := superviseGet(t, eg.handler(t), "/hcc/v1/supervise/agents")
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("an ordinary job's API answered %d for a supervise route: %s", rec.Code, rec.Body)
+	}
+}
+
+// TestSuperviseAPIStartsNothingWhileNobodyWatches: a lapse of contact pauses
+// the schedules because runs that nobody can stop are runs that nobody is
+// responsible for. A supervisor starting VMs on its own is exactly that kind
+// of run, so the same lapse refuses it - and refuses without spending one of
+// the supervisor's starts.
+func TestSuperviseAPIStartsNothingWhileNobodyWatches(t *testing.T) {
+	eg := &perJobEgress{}
+	p := newFakeProvider()
+	p.block = true
+	r, err := New(Config{
+		Provider: p, Images: []string{"base"}, MaxConcurrent: 8, Egress: eg.factory,
+		ContactTimeout: time.Hour, LastContact: time.Now().Add(-2 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(p.release)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	sup, agents := supBundle(t, "")
+	id, err := r.SubmitBundle(sup, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, id, StateRunning)
+
+	rec := supervisePost(t, eg.handler(t, id), "/hcc/v1/supervise/agents/worker/start", "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("start while the runner is unwatched = %d, want 503: %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "contacted") {
+		t.Errorf("the refusal does not say why: %s", rec.Body)
+	}
+	// Contact again, and the very same request goes through: the refusal
+	// spent nothing.
+	r.Contact()
+	if rec := supervisePost(t, eg.handler(t, id), "/hcc/v1/supervise/agents/worker/start", ""); rec.Code != http.StatusOK {
+		t.Errorf("start after contact = %d, want 200: %s", rec.Code, rec.Body)
 	}
 }

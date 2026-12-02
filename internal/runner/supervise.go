@@ -218,7 +218,10 @@ func (r *Runner) noticeSupervisorLocked(j *job, to State, why string) {
 		return
 	}
 	for _, sup := range r.jobs {
-		if sup.ID == j.ID || sup.session == nil || sup.catalog[j.Harness] == nil {
+		// A supervisor that ended waits in the map only until Prune; its
+		// guest is gone and nobody drains its inbox again, so every notice
+		// it still took was a leak and a lie about a live job.
+		if sup.ID == j.ID || sup.session == nil || sup.State.Terminal() || sup.catalog[j.Harness] == nil {
 			continue
 		}
 		text := "notice: " + j.Harness + " (" + j.ID + ") " + what

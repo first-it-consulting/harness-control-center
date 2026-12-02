@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
@@ -96,9 +95,12 @@ func (a *superviseAPI) agents(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 }
 
-// inCatalog returns the live job behind id, if this supervisor was given that
-// harness. A job that ended a moment ago is not there either: there is nothing
-// left to read or steer.
+// inCatalog reports whether the job behind id belongs to a harness this
+// supervisor was given. A job that ended is still there until Prune, and that
+// is deliberate: reading what its agent said matters most after it ended, and
+// steering it is answered by the job itself - a message to a dead session is
+// refused, and cancelling what already ended is the idempotent cancel a
+// person has always had.
 func (a *superviseAPI) inCatalog(id string) bool {
 	r := a.r
 	r.mu.Lock()
@@ -188,6 +190,14 @@ func (a *superviseAPI) start(w http.ResponseWriter, req *http.Request) {
 	name := req.PathValue("name")
 	r := a.r
 	r.mu.Lock()
+	// A lapse of contact pauses the schedules, because runs that nobody can
+	// stop are runs nobody is responsible for - and a supervisor starting VMs
+	// on its own is exactly that. Refused before anything is reserved.
+	if r.cfg.ContactTimeout > 0 && r.cfg.Now().Sub(r.lastContact) >= r.cfg.ContactTimeout {
+		r.mu.Unlock()
+		apiError(w, http.StatusServiceUnavailable, fmt.Errorf("supervise: nobody has contacted this runner for %s, so it starts nothing new", r.cfg.ContactTimeout))
+		return
+	}
 	j := a.job
 	var (
 		h     *spec.Harness
@@ -229,7 +239,10 @@ func (a *superviseAPI) start(w http.ResponseWriter, req *http.Request) {
 
 // refusedStart tells the supervisor why its run did not start, in the code it
 // can act on: the kill switch and a closed runner are not its doing, so they
-// are 503, and a harness it cannot run here at all is 409.
+// are 503; a catalog harness that carries a trigger is a mistake in the
+// bundle, 409; and anything else the runner refused about that harness - an
+// image it does not have, tools it cannot resolve - is 400, said in the
+// runner's own words.
 func (a *superviseAPI) refusedStart(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrKilled), errors.Is(err, ErrClosed):
@@ -330,21 +343,21 @@ func (a *superviseAPI) decide(w http.ResponseWriter, req *http.Request) {
 		apiError(w, http.StatusBadRequest, fmt.Errorf("supervise: a decision needs a reason of one line, up to %d characters", maxSuperviseReason))
 		return
 	}
-	err := a.r.DecideAsSupervisor(a.ownID(), id, body.Approve, reason, time.Now())
+	err := a.r.DecideAsSupervisor(a.ownID(), id, body.Approve, reason, a.r.cfg.Now())
 	if err != nil {
 		a.refusedDecision(w, err)
 		return
 	}
 	// The agent's conversation gets the decision and the reason: what happened
-	// to it, and who said so.
+	// to it, and who said so. Where there is no conversation to write to - an
+	// agent run without a session, or one already pruned - the decision still
+	// stands: the gate is open, and refusing the request now would tell the
+	// supervisor its decision had failed when it had long taken effect.
 	what := "denied"
 	if body.Approve {
 		what = "approved"
 	}
-	if err := a.r.AppendNotice(owner, AuthorSupervisor, fmt.Sprintf("supervisor %s this: %s", what, reason)); err != nil {
-		a.refused(w, err)
-		return
-	}
+	_ = a.r.AppendNotice(owner, AuthorSupervisor, fmt.Sprintf("supervisor %s this: %s", what, reason))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "decidedBy": AuthorSupervisor})
 }
 

@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -383,11 +384,15 @@ func (r *Runner) fire(s *schedule, now time.Time) {
 	}()
 
 	// Checked again for every run: the runner's configuration may have
-	// changed since the schedule was added.
+	// changed since the schedule was added. The agents too, in name order -
+	// a pause that blames a different agent each time tells nobody anything.
 	err := r.check(h)
-	for _, a := range s.catalog {
-		if err == nil {
-			err = r.check(a)
+	if err == nil {
+		for _, name := range slices.Sorted(maps.Keys(s.catalog)) {
+			if aerr := r.check(s.catalog[name]); aerr != nil {
+				err = fmt.Errorf("its agent %s: %w", name, aerr)
+				break
+			}
 		}
 	}
 	if err != nil {
@@ -487,9 +492,9 @@ func (r *Runner) loadSchedules() error {
 			if err := r.check(h); err != nil {
 				s.State, s.Message = SchedulePaused, "paused: this runner can no longer run it: "+err.Error()
 			} else {
-				for _, a := range s.catalog {
-					if err := r.check(a); err != nil {
-						s.State, s.Message = SchedulePaused, "paused: this runner can no longer run its agent "+a.Metadata.Name+": "+err.Error()
+				for _, name := range slices.Sorted(maps.Keys(s.catalog)) {
+					if err := r.check(s.catalog[name]); err != nil {
+						s.State, s.Message = SchedulePaused, "paused: this runner can no longer run its agent "+name+": "+err.Error()
 						break
 					}
 				}
