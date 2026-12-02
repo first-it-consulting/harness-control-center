@@ -40,8 +40,11 @@ if (loginURL === "-") {
   const fsPre = await import("node:fs/promises");
   loginURL = (await fsPre.readFile("/dev/stdin", "utf8")).trim();
 }
-if (loginURL && args.login && loginURL === args.login) {
-  console.error("warning: the login token on a command line can be read by anyone signed in on this machine (ps) and stays in the shell history; prefer HCC_UI_LOGIN or --login -.");
+if (args.login && args.login !== "-") {
+  console.error("warning: the login token is on the command line, where anyone signed in on this machine can read it (ps) and it stays in the shell history; prefer HCC_UI_LOGIN or --login -.");
+}
+if (process.env.HCC_UI_LOGIN && args.login && args.login !== "-") {
+  console.error("note: HCC_UI_LOGIN wins over --login, so the link on the command line is not the one being used - but it is still readable.");
 }
 const pagePath = args.path || "#/dashboard";
 const widths = (args.widths || "1770,976,400").split(",").map(Number);
@@ -89,6 +92,12 @@ for (const width of widths) {
   // bind it leaves the script talking to the first one - screenshots of the
   // wrong width, printed as if they were the width asked for.
   const profile = `${outDir}/profile-${width}`;
+  // A run that ended hard (Ctrl-C, a Chrome that died) leaves the port file
+  // behind, and reading it before the new Chrome writes its own sends this
+  // script to a browser that is not there, or to the old one - the exact
+  // mistake the port arithmetic used to make.
+  await fs.rm(`${profile}/DevToolsActivePort`, { force: true });
+  await fs.mkdir(profile, { recursive: true });
   const proc = spawn(CHROME, [
     "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
     "--remote-debugging-port=0", `--user-data-dir=${profile}`,
@@ -101,8 +110,12 @@ for (const width of widths) {
       try {
         port = Number((await fs.readFile(`${profile}/DevToolsActivePort`, "utf8")).split("\n")[0]);
       } catch { /* Chrome has not written it yet */ }
+      if (!port && proc.exitCode !== null) {
+        throw new Error("chrome exited with code " + proc.exitCode + " before writing its port (profile " + profile +
+          "); is another Chrome still using it?");
+      }
     }
-    if (!port) throw new Error("chrome wrote no DevToolsActivePort in " + profile);
+    if (!port) throw new Error("chrome wrote no DevToolsActivePort in " + profile + " within 20s");
 
     let target;
     for (let i = 0; i < 80 && !target; i++) {
@@ -127,7 +140,16 @@ for (const width of widths) {
     const call = (method, params = {}) => new Promise((res) => {
       const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params }));
     });
-    await new Promise((res) => ws.addEventListener("open", res));
+    // A ws that never opens (the wrong port, a Chrome on its way out) used to
+    // wait forever, so finally never ran and the browser stayed alive.
+    await new Promise((res, rej) => {
+      const timer = setTimeout(() => rej(new Error("the debugger socket on port " + port + " never opened")), 30000);
+      ws.addEventListener("open", () => { clearTimeout(timer); res(); });
+      ws.addEventListener("error", (ev) => {
+        clearTimeout(timer);
+        rej(new Error("the debugger socket on port " + port + " failed: " + (ev.message || "see chrome's own output")));
+      });
+    });
     const goto = async (url, ms) => { await call("Page.navigate", { url }); await sleep(ms); };
 
     await call("Page.enable");

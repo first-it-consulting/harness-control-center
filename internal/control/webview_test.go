@@ -259,6 +259,17 @@ if (show(hashParts("#/harness/a%2Fb")) !== show(["harness", "a/b"])) {
 if (show(hashParts("#/job/r/1/extra")) !== show(["job", "r", "1", "extra"])) {
   throw new Error("a long path: " + show(hashParts("#/job/r/1/extra")));
 }
+// A name that really ends in a percent sign is the case the fallback is for:
+// it is an unknown or known page, never a blank screen.
+if (show(hashParts("#/agent/50%")) !== show(["agent", "50%"])) {
+  throw new Error("a trailing percent: " + show(hashParts("#/agent/50%")));
+}
+// A plus is a literal plus in a path (it is not a form encoding), before and
+// after the change alike - pinned so a later "tidy up" cannot quietly start
+// turning it into a space.
+if (show(hashParts("#/agent/a+b")) !== show(["agent", "a+b"])) {
+  throw new Error("a plus: " + show(hashParts("#/agent/a+b")));
+}
 console.log("OK");
 `, map[string]string{"STATES_JS": "states.js"})
 }
