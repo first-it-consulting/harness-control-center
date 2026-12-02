@@ -137,6 +137,143 @@ console.log("OK");
 `, map[string]string{"states": "states.js"})
 }
 
+// TestSidebarOrdersByInstant: a runner that writes its times with a UTC
+// offset and one that writes them in Z are describing the same clock, and the
+// sidebar must agree. Comparing the strings puts "10:00+01:00" - which is
+// 09:00 - after "09:30Z", so the older run sits on top.
+func TestSidebarOrdersByInstant(t *testing.T) {
+	runViewTest(t, sidebarOrderBody, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+const sidebarOrderBody = `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const hasClass = (el, cls) => (el.className || "").split(/\s+/).includes(cls);
+const AGENTS = [
+  { name: "earlier", status: "succeeded", lastEvent: "2026-12-02T10:00:00+01:00" },
+  { name: "newest", status: "succeeded", lastEvent: "2026-12-02T09:30:00Z" },
+  { name: "undated", status: "succeeded" },
+];
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents: AGENTS, errors: {} };
+};
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} };
+const mount = document.createElement("body");
+const shell = mountShell(deps, mount);
+await shell.refreshAgents();
+
+// The agent rows in the order the sidebar put them there.
+const rows = [];
+(function w(n) {
+  for (const c of n.childNodes || []) {
+    if (hasClass(c, "nav-agent")) rows.push(c);
+    if (c.childNodes) w(c);
+  }
+})(mount);
+const names = rows.map((r) => (r.textContent || "").trim());
+if (names.join(",") !== "newest,earlier,undated") {
+  throw new Error("the Recent list is not ordered by the instant: " + names.join(",") +
+    " (10:00+01:00 is 09:00, so it is older than 09:30Z)");
+}
+console.log("OK");
+`
+
+// TestSidebarKeepsAnUnchangedList: the sidebar is re-polled every few seconds.
+// Rebuilding rows that did not change throws away the keyboard focus of
+// anyone standing on one and resets what the mouse is over, so an unchanged
+// answer has to leave the nodes alone - and an answer that did change must
+// still be rendered.
+func TestSidebarKeepsAnUnchangedList(t *testing.T) {
+	runViewTest(t, sidebarSteadyBody, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+const sidebarSteadyBody = `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const hasClass = (el, cls) => (el.className || "").split(/\s+/).includes(cls);
+let payload = { agents: [], errors: {} };
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return payload;
+};
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} };
+const mount = document.createElement("body");
+const shell = mountShell(deps, mount);
+const area = find(mount, ".nav-agents");
+
+// Nothing to show is a fact worth saying, not a blank space.
+await shell.refreshAgents();
+if (!area.textContent.includes("No agents yet")) {
+  throw new Error("an empty library says nothing: " + area.textContent);
+}
+
+function rows() {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (hasClass(c, "nav-agent")) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(mount);
+  return out;
+}
+
+payload = { agents: [{ name: "one", status: "succeeded", lastEvent: "2026-12-02T09:30:00Z" }], errors: {} };
+await shell.refreshAgents();
+const first = rows();
+if (first.length !== 1) throw new Error("one agent did not make one row: " + first.length);
+
+// The same answer again: the row must be the very same node, because a new
+// node is a lost focus and a lost hover.
+await shell.refreshAgents();
+const again = rows();
+if (again.length !== 1 || again[0] !== first[0]) {
+  throw new Error("an unchanged answer rebuilt the rows");
+}
+
+// A different answer must be rendered: the same-node rule is not a freeze.
+payload = { agents: [{ name: "two", status: "running", lastEvent: "2026-12-02T09:31:00Z" }], errors: {} };
+await shell.refreshAgents();
+const third = rows();
+if (third.length !== 1 || third[0] === first[0]) throw new Error("a changed answer was not rendered");
+if (!third[0].textContent.includes("two")) throw new Error("the new row says: " + third[0].textContent);
+console.log("OK");
+`
+
+// TestHashParts: a hash is a path a person can type, paste or mangle. A
+// malformed escape must not take the page down with it - decodeURIComponent
+// throws, and a throw inside the router leaves an empty screen.
+func TestHashParts(t *testing.T) {
+	runViewTest(t, `
+import { hashParts } from "__STATES_JS__";
+const show = (p) => JSON.stringify(p);
+if (show(hashParts("#/agent/r1/job%201")) !== show(["agent", "r1", "job 1"])) {
+  throw new Error("a path with an escape: " + show(hashParts("#/agent/r1/job%201")));
+}
+if (show(hashParts("#/")) !== show([""])) throw new Error("the front page: " + show(hashParts("#/")));
+if (show(hashParts("#")) !== show([""])) throw new Error("a bare hash: " + show(hashParts("#")));
+if (show(hashParts("#agents")) !== show(["agents"])) throw new Error("no slash: " + show(hashParts("#agents")));
+if (show(hashParts("#/%zz")) !== show(["%zz"])) throw new Error("a broken escape: " + show(hashParts("#/%zz")));
+if (show(hashParts("#/harness/a%2Fb")) !== show(["harness", "a/b"])) {
+  throw new Error("an escaped slash stays inside its part: " + show(hashParts("#/harness/a%2Fb")));
+}
+if (show(hashParts("#/job/r/1/extra")) !== show(["job", "r", "1", "extra"])) {
+  throw new Error("a long path: " + show(hashParts("#/job/r/1/extra")));
+}
+// A name that really ends in a percent sign is the case the fallback is for:
+// it is an unknown or known page, never a blank screen.
+if (show(hashParts("#/agent/50%")) !== show(["agent", "50%"])) {
+  throw new Error("a trailing percent: " + show(hashParts("#/agent/50%")));
+}
+// A plus is a literal plus in a path (it is not a form encoding), before and
+// after the change alike - pinned so a later "tidy up" cannot quietly start
+// turning it into a space.
+if (show(hashParts("#/agent/a+b")) !== show(["agent", "a+b"])) {
+  throw new Error("a plus: " + show(hashParts("#/agent/a+b")));
+}
+console.log("OK");
+`, map[string]string{"STATES_JS": "states.js"})
+}
+
 func TestControlsExplained(t *testing.T) {
 	runViewTest(t, explainedBody, map[string]string{
 		"SHELL_JS": "shell.js", "STATES_JS": "states.js", "AGENTS_JS": "agents.js",

@@ -265,8 +265,26 @@ function agentDot(status) {
 
 // byNewest puts the agent with the most recent activity first. A future
 // scheduled run is not activity: it does not belong in a "Recent" order.
+//
+// The comparison is on the instant, never on the text: one runner writes
+// "2026-12-02T09:30:00Z" and another writes the same moment as
+// "2026-12-02T10:30:00+01:00", and comparing the strings puts the older one
+// first because "1" sorts above "0". A time that cannot be read is not a
+// moment at all, so it goes last - a real time always beats an unreadable
+// one, and an agent that has never run never sits on top of the list.
 function byNewest(a, b) {
-  return String(b.lastEvent || b.finished || "").localeCompare(String(a.lastEvent || a.finished || ""));
+  const x = instant(a);
+  const y = instant(b);
+  if (x === null) return y === null ? 0 : 1;
+  if (y === null) return -1;
+  return y - x;
+}
+
+// instant is the number of milliseconds the words describe, or null when
+// they describe no moment.
+function instant(a) {
+  const t = Date.parse(a.lastEvent || a.finished || "");
+  return Number.isNaN(t) ? null : t;
 }
 
 

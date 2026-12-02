@@ -174,7 +174,7 @@ func TestSessionsExpire(t *testing.T) {
 
 func TestStaticFilesAndHeaders(t *testing.T) {
 	ts := newTestServer(t)
-	for path, ctype := range map[string]string{"/": "text/html", "/app.js": "javascript", "/dashboard.js": "javascript", "/local.js": "javascript", "/credentials.js": "javascript", "/settings.js": "javascript", "/models.js": "javascript", "/harness-form.js": "javascript", "/network.js": "javascript", "/eye.svg": "image/svg+xml", "/eye-off.svg": "image/svg+xml", "/style.css": "text/css", "/icon.svg": "image/svg+xml"} {
+	for path, ctype := range map[string]string{"/": "text/html", "/app.js": "javascript", "/dashboard.js": "javascript", "/local.js": "javascript", "/credentials.js": "javascript", "/settings.js": "javascript", "/models.js": "javascript", "/harness-form.js": "javascript", "/network.js": "javascript", "/shell.js": "javascript", "/states.js": "javascript", "/agents.js": "javascript", "/agent.js": "javascript", "/session.js": "javascript", "/home.js": "javascript", "/eye.svg": "image/svg+xml", "/eye-off.svg": "image/svg+xml", "/style.css": "text/css", "/icon.svg": "image/svg+xml"} {
 		rec := ts.raw(http.MethodGet, path, "", nil)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), ctype) {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Header().Get("Content-Type"))

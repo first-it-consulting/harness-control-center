@@ -80,6 +80,24 @@ export function whyKeys() {
   return PAIRS.map(([k]) => k);
 }
 
+// hashParts turns the address in the bar into the parts a route is chosen
+// from: "#/agent/r1/job%201" is the page for agent "r1", job "1" - the
+// escapes are the author's, so they are undone. A broken escape is not a
+// reason to lose the page: decodeURIComponent throws, and a throw inside the
+// router leaves a blank screen where a name was only mistyped, so that part
+// keeps the text as written and the router answers it as an unknown page.
+export function hashParts(hash) {
+  return String(hash || "").replace(/^#\/?/, "").split("/").map(decodePart);
+}
+
+function decodePart(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 // problemItems turns the reasons a harness file is not valid into list items:
 // the sentence a person acts on first, and under it, quietly, what the YAML
 // library said - which is what they paste into a bug report, not what they fix.
