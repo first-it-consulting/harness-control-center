@@ -69,7 +69,9 @@ func fakeAgent() int {
 			"type":    "assistant",
 			"message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "echo: " + text}}},
 		})
-		os.Stdout.Write(append(out, '\n'))
+		// A write that fails is not acted on here: the test that depends
+		// on this line is the thing that notices it is missing.
+		_, _ = os.Stdout.Write(append(out, '\n'))
 	}
 	return 0
 }
