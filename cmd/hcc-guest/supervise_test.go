@@ -159,3 +159,47 @@ func TestSuperviseWithoutTheAPI(t *testing.T) {
 		t.Errorf("exit %d, want 2: %s", code, errs.String())
 	}
 }
+
+// A supervisor that may approve has to see the gates and answer them, or
+// be refused with the runner's words: the API mounts these only when
+// approving is on, and the command is the only hand the guest has.
+func TestSuperviseApprovalsAndDecide(t *testing.T) {
+	var got []string
+	var bodies []string
+	superviseServer(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(b))
+		}
+		if r.URL.Path == "/hcc/v1/supervise/approvals" {
+			superviseOK(t, w, `{"approvals":[{"id":"ap1","jobId":"job-1","harness":"worker","method":"POST","host":"git.example","path":"/push","actions":["git.push"]}]}`)
+			return
+		}
+		superviseOK(t, w, `{"ok":true,"decidedBy":"supervisor"}`)
+	})
+	var out, errs strings.Builder
+	if code := cmdSupervise([]string{"approvals"}, strings.NewReader(""), &out, &errs); code != 0 {
+		t.Fatalf("approvals exit %d: %s", code, errs.String())
+	}
+	if !strings.Contains(out.String(), "ap1") || !strings.Contains(out.String(), "POST git.example/push") {
+		t.Errorf("approvals printed:\n%s", out.String())
+	}
+	if code := cmdSupervise([]string{"decide", "ap1", "yes", "the", "push", "is", "the", "task"}, strings.NewReader(""), &out, &errs); code != 0 {
+		t.Fatalf("decide exit %d: %s", code, errs.String())
+	}
+	if code := cmdSupervise([]string{"decide", "ap1", "no", "not", "this"}, strings.NewReader(""), &out, &errs); code != 0 {
+		t.Fatalf("decide no exit %d: %s", code, errs.String())
+	}
+	if len(bodies) != 2 ||
+		!strings.Contains(bodies[0], `"approve":true`) || !strings.Contains(bodies[0], `"reason":"the push is the task"`) ||
+		!strings.Contains(bodies[1], `"approve":false`) || !strings.Contains(bodies[1], `"reason":"not this"`) {
+		t.Errorf("decide bodies = %v", bodies)
+	}
+	// A decision without a reason is refused before anything is sent: the
+	// runner demands one, and the supervisor learns it here, cheaply.
+	errs.Reset()
+	if code := cmdSupervise([]string{"decide", "ap1", "yes"}, strings.NewReader(""), &out, &errs); code != 1 {
+		t.Errorf("decide without a reason exited %d, want 1: %s", code, errs.String())
+	}
+	}

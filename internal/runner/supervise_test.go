@@ -242,3 +242,25 @@ func TestSupervisorJobCarriesItsAgents(t *testing.T) {
 		t.Errorf("after a revoke the job lists %q", got)
 	}
 }
+
+// init only tells the supervisor about answering gates when it may: the
+// task says so, and the sentence is appended for it.
+func TestTaskOfAnApprovingSupervisorSaysSo(t *testing.T) {
+	sup, agents := supBundle(t, "")
+	cat := map[string]*spec.Harness{"worker": agents[0], "other": agents[1]}
+	b, err := taskFor(sup, nil, nil, nil, cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"approve":true`) {
+		t.Errorf("a supervisor without approving carries approve in its task:\n%s", b)
+	}
+	sup.Spec.Supervise.Approve = spec.SuperviseApprove{Enabled: true, MaxPerDay: 3}
+	b, err = taskFor(sup, nil, nil, nil, cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"approve":true`) {
+		t.Errorf("an approving supervisor's task does not say so:\n%s", b)
+	}
+}

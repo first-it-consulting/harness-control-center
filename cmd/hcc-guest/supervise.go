@@ -29,6 +29,8 @@ const superviseUsage = `usage:
   hcc-guest supervise say JOB [TEXT]       a word into the agent's inbox (TEXT, or stdin if none)
   hcc-guest supervise start NAME           one run of that agent, up to your limit; prints the job id
   hcc-guest supervise stop JOB             end that agent's run
+  hcc-guest supervise approvals            gates your agents wait at (only if you may decide)
+  hcc-guest supervise decide ID yes|no TEXT   answer one gate with a one-line reason kept on record
 `
 
 func cmdSupervise(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -209,6 +211,50 @@ func supervise(sub string, pos []string, after int64, stdin io.Reader, stdout io
 			return errors.New("stop wants one job id")
 		}
 		_, err := superviseCall(http.MethodPost, "/hcc/v1/supervise/jobs/"+pos[0]+"/stop", nil)
+		return err
+	case "approvals":
+		out, err := superviseCall(http.MethodGet, "/hcc/v1/supervise/approvals", nil)
+		if err != nil {
+			return err
+		}
+		var got struct {
+			Approvals []struct {
+				ID      string   `json:"id"`
+				JobID   string   `json:"jobId"`
+				Harness string   `json:"harness"`
+				Method  string   `json:"method"`
+				Host    string   `json:"host"`
+				Path    string   `json:"path"`
+				Actions []string `json:"actions"`
+			} `json:"approvals"`
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			return fmt.Errorf("bad answer from the runner: %w", err)
+		}
+		for _, a := range got.Approvals {
+			fmt.Fprintf(stdout, "%s  %s (%s)  %s %s%s  [%s]\n",
+				a.ID, a.Harness, a.JobID, a.Method, a.Host, a.Path, strings.Join(a.Actions, ","))
+		}
+		return nil
+	case "decide":
+		// The reason is not decoration: it stays on the record and reaches
+		// the agent's conversation, so a decision without one is not sent.
+		if len(pos) < 3 {
+			return errors.New("decide wants: ID yes|no and a one-line reason")
+		}
+		var approve bool
+		switch pos[1] {
+		case "yes":
+			approve = true
+		case "no":
+		default:
+			return errors.New(`decide wants "yes" or "no"`)
+		}
+		body, err := json.Marshal(map[string]any{"approve": approve, "reason": strings.Join(pos[2:], " ")})
+		if err != nil {
+			return err
+		}
+		_, err = superviseCall(http.MethodPost, "/hcc/v1/supervise/approvals/"+pos[0], body)
 		return err
 	default:
 		return fmt.Errorf("unknown command %q (see the usage above)", sub)

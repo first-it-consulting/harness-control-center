@@ -1150,6 +1150,9 @@ type Task struct {
 // in order, so the prompt line reads the same every time.
 type TaskSupervise struct {
 	Agents []string `json:"agents,omitempty"`
+	// Approve: the supervisor may answer its agents' gates; init appends
+	// the sentence about it to the prompt only then.
+	Approve bool `json:"approve,omitempty"`
 }
 
 // TaskForward is one allowed host, its guest address and its ports.
@@ -1282,7 +1285,7 @@ func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSe
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		t.Supervise = &TaskSupervise{Agents: names}
+		t.Supervise = &TaskSupervise{Agents: names, Approve: h.Spec.Supervise.Approve.Enabled}
 	}
 	if n := h.Spec.Permissions.Subagents.Max; n > 0 {
 		t.Subagents = &TaskSubagents{Max: n}
