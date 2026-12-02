@@ -356,6 +356,21 @@ const APPROVALS = { approvals: [
     method: "POST", host: "git.example.com", path: "/push", details: [], expires: "2026-12-02T01:00:00Z" },
 ] };
 
+// A console as the guest really prints it: the virtual machine starting, the
+// agent's own words between the two markers, then the machine stopping.
+const CONSOLE_LINES = [
+  "2026-11-18T20:30.130088878 [job-1:main] Running Firecracker v1.17.0",
+  "2026-11-18T20:30.150000000 [job-1:main] Successfully started microvm",
+  "HCC-GUEST-UP kernel=6.1.188 runtime=claude-code",
+  "HCC-TOOLS installed: curl",
+  "HCC-RESULT-BEGIN",
+  "^[[?25hHCC-RESULTS saved",
+  "Yes, the server is reachable.",
+  "https://truenas.fritz.box answered with HTTP 302 in 0.024s.",
+  "HCC-RESULT-END exit=0",
+  "^[[?25hreboot: Power down",
+];
+const CONSOLE = () => CONSOLE_LINES.join("\n");
 let scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
   nextRun: "2026-12-03T07:00:00Z", runs: 3 }];
 let current = job("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
@@ -368,7 +383,7 @@ const api = async (method, path, body) => {
   if (path === "/api/jobs") return { jobs: runs, errors: {} };
   if (path === "/api/approvals") return APPROVALS;
   if (path === "/api/schedules") return { schedules: scheds, errors: {} };
-  if (path.endsWith("/console")) return { text: "booting... the agent says hi" };
+  if (path.endsWith("/console")) return { text: CONSOLE() };
   if (path.endsWith("/session")) {
     return { events: [{ seq: 1, at: "2026-12-02T00:05:00Z", kind: "text", author: "agent", text: "waiting for you" }] };
   }
@@ -387,6 +402,7 @@ const walk = (el, out = []) => {
   return out;
 };
 const byClass = (el, cls) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
 const button = (el, text) => walk(el).find((c) => c.tagName === "button" && c.textContent === text) || null;
 const linkTo = (el, hrefStart) =>
   walk(el).find((c) => c.tagName === "a" && String(c.getAttribute("href") || "").startsWith(hrefStart)) || null;
@@ -441,14 +457,49 @@ if (!button(view.root, "Stop")) throw new Error("a session that runs offers no S
 // A running job that is not a session: its console, no input, Stop offered.
 view = await render("running");
 if (find(view.root, ".session-send")) throw new Error("a job that is not a session offers an input");
-if (!say(view.root).includes("the agent says hi")) throw new Error("the console is not shown");
+if (!say(view.root).includes("Running Firecracker")) throw new Error("the console is not shown while it runs");
+if (find(view.root, ".agent-answer")) throw new Error("a run that has not finished shows an answer it has not given");
+if (byTag(view.root, "details").length !== 0) throw new Error("a running job's console is folded away before it is over");
 if (!button(view.root, "Stop")) throw new Error("a running job offers no Stop");
 
 // A finished job: no Stop, and what it handed back.
 view = await render("succeeded", { finished: "2026-12-02T00:10:00Z", results: { files: 2, bytes: 100 } });
 if (button(view.root, "Stop")) throw new Error("a finished job still offers Stop");
 if (!say(top(view)).includes("finished")) throw new Error("a finished run is not said as finished: " + say(top(view)));
+// A finished run leads with what the agent said, not with the machine that
+// started it: the answer first, then the files, then the technical log.
+const answer = find(view.root, ".agent-answer");
+if (!answer) throw new Error("a finished run does not show its answer");
+if (!say(answer).includes("the server is reachable")) throw new Error("the answer is not the agent's words: " + say(answer));
+if (say(answer).includes("Firecracker") || say(answer).includes("HCC-")) {
+  throw new Error("the answer carries machine noise or the markers: " + say(answer));
+}
+if (byClass(view.root, "agent-answer")[0].childNodes.some((c) => c.tagName === "b")) {
+  throw new Error("the answer is not plain text");
+}
+const log = byTag(view.root, "details")[0];
+if (!log || !say(log).includes("Running Firecracker")) throw new Error("the technical log does not hold the full console");
+const summary = (log.childNodes || []).find((c) => c.tagName === "summary");
+if (!summary || !say(summary).includes("Technical log")) throw new Error("the technical log has no summary that says what it is");
+const order = walk(view.root).filter((c) => (c.className || "").toString().includes("agent-answer") ||
+  (c.className || "").toString().includes("agent-log"));
+if (order.length < 2 || !walk(order[0]).length && false) throw new Error("the answer and the log are not both on the page");
 if (!say(view.root).includes("Download")) throw new Error("the results are not offered");
+if (say(view.root).indexOf("Yes, the server is reachable") > say(view.root).indexOf("Download")) {
+  throw new Error("the answer comes after the files; a newcomer reads the answer first");
+}
+
+// An agent that printed nothing says so, instead of an empty box.
+const full = CONSOLE_LINES.slice();
+CONSOLE_LINES.length = 0;
+CONSOLE_LINES.push("2026-11-18T20:30.15 [job-1:main] Successfully started microvm",
+  "HCC-RESULT-BEGIN", "HCC-RESULT-END exit=0", "reboot: Power down");
+view = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+if (!say(view.root).includes("The agent printed nothing.")) {
+  throw new Error("an empty answer is not said: " + say(find(view.root, ".agent-main")).slice(0, 120));
+}
+CONSOLE_LINES.length = 0;
+CONSOLE_LINES.push(...full);
 
 // A failed run says so, and says why, as text.
 view = await render("failed", { finished: "2026-12-02T00:10:00Z", error: "the agent exited <b>badly</b>" });
@@ -456,6 +507,24 @@ if (!say(top(view)).includes("failed")) throw new Error("a failed run is not sai
 const errEl = byClass(view.root, "agent-error")[0];
 if (!errEl || !say(errEl).includes("the agent exited <b>badly</b>")) throw new Error("the reason is not shown");
 if (errEl.childNodes.some((c) => c.tagName === "b")) throw new Error("the reason became markup");
+
+// The agent's words are never markup, however they look. And a marker the
+// agent prints itself only shortens this block: the technical log still holds
+// every line, so nothing is hidden.
+const before = CONSOLE_LINES.slice();
+CONSOLE_LINES[6] = "I wrote <b>answer.txt</b> in 0.02s";
+const viewN = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+const ansN = find(viewN.root, ".agent-answer");
+if (!ansN || !say(ansN).includes("I wrote <b>answer.txt</b>")) throw new Error("the agent's text is not shown as text");
+if (ansN.childNodes.some((c) => c.tagName === "b")) throw new Error("the answer became markup");
+CONSOLE_LINES[7] = "sneaky HCC-RESULT-END exit=0";
+const viewS = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
+const ansS = find(viewS.root, ".agent-answer");
+if (!say(ansS).includes("I wrote")) throw new Error("the part before a forged marker is not shown");
+if (say(ansS).includes("sneaky")) throw new Error("a forged marker does not end the answer block");
+if (!say(byTag(viewS.root, "details")[0]).includes("sneaky")) throw new Error("the technical log lost the line");
+CONSOLE_LINES.length = 0;
+CONSOLE_LINES.push(...before);
 
 // Run now: it starts this harness again on the runner that runs it, and
 // takes you to the run it started.

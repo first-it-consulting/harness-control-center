@@ -17,6 +17,31 @@ export function agentHash(job) {
     encodeURIComponent(job.runner) + "/" + encodeURIComponent(job.id);
 }
 
+// agentAnswer picks the agent's own words out of the console. The guest
+// prints HCC-RESULT-BEGIN before the agent runs and HCC-RESULT-END after it,
+// so everything outside them is the virtual machine starting and stopping.
+// Our own marker lines are dropped from what is shown; the technical log
+// keeps every line, so nothing is lost - and an agent that prints a marker of
+// ours can only shorten what this block shows, never what the log holds.
+function agentAnswer(text) {
+  const lines = String(text || "").split("\n");
+  const begin = lines.findIndex((l) => l.includes("HCC-RESULT-BEGIN"));
+  if (begin < 0) return "";
+  const rest = lines.slice(begin + 1);
+  const end = rest.findIndex((l) => l.includes("HCC-RESULT-END") || l.includes("HCC-RESULT-ERROR"));
+  return (end < 0 ? rest : rest.slice(0, end))
+    .filter((l) => !isMarkerLine(l))
+    .join("\n").trim();
+}
+
+// isMarkerLine says whether a console line is one of ours. The console shows
+// control characters visibly, so a marker can arrive as
+// "^[[?25hHCC-RESULTS saved": strip those first, then look at what is left.
+function isMarkerLine(line) {
+  const bare = line.replace(/\^\[+\[?[^a-zA-Z]*[a-zA-Z]?/g, "").trimStart();
+  return /^HCC-[A-Z][A-Z-]*(\s|$)/.test(bare);
+}
+
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
@@ -52,8 +77,8 @@ export function agentView(deps, opts) {
     if (job) known = job;
     const shown = job || known;
     draw(check && check.check ? check.check : null, shown, mine);
-    if (shown && shown.session) await loadConsoleIfAny(shown);
-    else await loadConsole(shown);
+    if (!(shown && shown.session)) await loadConsole(shown);
+    drawMiddle(shown);
     await loadAsks(shown);
   }
 
@@ -81,7 +106,6 @@ export function agentView(deps, opts) {
         h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"),
         !done && j && h("button", { class: "danger", type: "button", onclick: () => stop(j) }, "Stop")));
 
-    drawMiddle(j);
     drawPanel(c, j, mine, scheds);
     if (!j) {
       middle.append(h("p", { class: "muted" },
@@ -101,10 +125,24 @@ export function agentView(deps, opts) {
     sessionMounted = null;
     const kids = [];
     if (j && j.error) kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
-    kids.push(...(j ? results(j) : []));
-    kids.push(h("h2", {}, "Console"),
-      h("p", { class: "muted" }, "What the sandbox printed while it ran. Control characters are shown visibly."),
-      consoleText);
+    const answer = j && TERMINAL.has(j.state) ? agentAnswer(consoleText.textContent) : null;
+    if (answer !== null) {
+      // What the agent said, then what it made, then the machine noise - in
+      // that order, because that is the order a person wants it in.
+      kids.push(h("h2", {}, "Answer"),
+        answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
+          : h("pre", { class: "agent-answer" }, answer),
+        ...results(j),
+        h("details", { class: "agent-log" },
+          h("summary", {}, "Technical log (sandbox console)"),
+          h("p", { class: "muted" }, "Everything the sandbox printed while it ran, including the virtual machine starting. Control characters are shown visibly."),
+          consoleText));
+    } else {
+      kids.push(...(j ? results(j) : []));
+      kids.push(h("h2", {}, "Console"),
+        h("p", { class: "muted" }, "What the sandbox printed while it ran. Control characters are shown visibly."),
+        consoleText);
+    }
     middle.replaceChildren(...kids);
   }
 
@@ -193,10 +231,6 @@ export function agentView(deps, opts) {
       consoleText.textContent = "Console unavailable: " + err.message;
     }
   }
-
-  // A session keeps its own conversation going; its console is only read
-  // while it has no conversation to show.
-  async function loadConsoleIfAny() {}
 
   async function loadAsks(j) {
     if (!j) {

@@ -130,6 +130,14 @@ main:has(.agent-split) { max-width: 1500px; container-type: inline-size; contain
 .agent-runs { margin: 0; padding-left: 1.1rem; }
 .agent-run { overflow-wrap: anywhere; }
 .agent-error { overflow-wrap: anywhere; }
+/* The agent's own words read like a message, not like a log line. */
+.agent-answer {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.3rem 0 0; padding: 0.85rem 1rem;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.agent-log { margin-top: 0.5rem; }
+.agent-log summary { cursor: pointer; color: var(--muted); }
+.agent-log .console { margin-top: 0.5rem; }
 .agent-asks:empty { display: none; }
 @container page (max-width: 60rem) {
   .agent-split { grid-template-columns: minmax(0, 1fr); }
