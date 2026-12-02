@@ -35,6 +35,7 @@ export function agentsView(deps, opts) {
   let chip = "All";
   let query = "";
   let runner = "";
+  let lastKey = "";
 
   const box = h("input", {
     type: "search", placeholder: "Search by name or what it does",
@@ -42,14 +43,23 @@ export function agentsView(deps, opts) {
     oninput: () => { query = box.value; draw(); },
   });
   const chips = CHIPS.map((label) => h("button", {
-    class: "chip", type: "button",
+    class: "chip" + (label === "All" ? " on" : ""), type: "button",
     onclick: () => {
       chip = label;
-      for (const c of chips) c.className = "chip" + (c === btn ? " on" : "");
+      mark();
       draw();
     },
+    "data-label": label,
   }, label));
-  const btn = chips[0];
+
+  // mark lights the chip that is chosen and says how many each one holds,
+  // so a filter never hides its own size.
+  function mark() {
+    for (const c of chips) {
+      const label = c.getAttribute("data-label");
+      c.className = "chip" + (label === chip ? " on" : "");
+    }
+  }
   const sel = h("select", {
     "aria-label": "Show only one runner",
     onchange: () => { runner = sel.value; draw(); },
@@ -72,27 +82,46 @@ export function agentsView(deps, opts) {
 
   async function load() {
     const d = await api("GET", "/api/agents");
-    agents = (d && d.agents) || [];
-    errors = (d && d.errors) || {};
+    set((d && d.agents) || [], (d && d.errors) || {});
+  }
+
+  // set takes a payload - from the load above or from the sidebar's shared
+  // poll - and shows it.
+  function set(list, errs) {
+    agents = list;
+    errors = errs;
     const dead = Object.keys(errors);
     note.textContent = dead.length
       ? dead.join(", ") + (dead.length === 1 ? " does not answer" : " do not answer") +
-        ", so its agents may be missing from this list."
+        ", so the agents meant for it cannot be checked right now."
       : "";
     note.hidden = dead.length === 0;
     fillRunners();
+    counts();
     draw();
   }
 
-  // fillRunners keeps the menu in step with what the list holds, and keeps
-  // the choice you already made when the same runner is still there.
+  // counts puts the number of agents behind each chip on the chip.
+  function counts() {
+    for (const c of chips) {
+      const label = c.getAttribute("data-label");
+      const n = label === "All" ? agents.length
+        : agents.filter((a) => a.status === CHIP_STATUS[label]).length;
+      c.textContent = label + " " + n;
+    }
+  }
+
+  // fillRunners keeps the menu in step with what the list holds. An open
+  // dropdown is not rebuilt, or it closes under the hand reaching for it.
+  let runnerNames = "";
   function fillRunners() {
     const seen = [...new Set(agents.map((a) => a.runner).filter(Boolean))].sort();
-    const had = runner;
+    if (seen.join(",") === runnerNames && (runner === "" || seen.includes(runner))) return;
+    runnerNames = seen.join(",");
     sel.replaceChildren(h("option", { value: "" }, "all runners"),
       ...seen.map((r) => h("option", { value: r }, r)));
-    if (seen.includes(had)) {
-      sel.value = had;
+    if (seen.includes(runner)) {
+      sel.value = runner;
     } else {
       runner = "";
       sel.value = "";
@@ -105,37 +134,56 @@ export function agentsView(deps, opts) {
     if (q) list = list.filter((a) => (a.name + " " + (a.description || "")).toLowerCase().includes(q));
     if (CHIP_STATUS[chip]) list = list.filter((a) => a.status === CHIP_STATUS[chip]);
     if (runner) list = list.filter((a) => a.runner === runner);
+    // The rows are only rebuilt when something changed: a poll must not
+    // throw away the focus or the hover of someone reading the list.
+    const key = list.map((a) => a.name + a.status + (a.nextRun || "") + (a.finished || "")).join("|");
     if (list.length === 0) {
-      const why = agents.length === 0 ? "No agents yet. Create one on Home."
+      // Home does not exist yet (PR 4); point at what does.
+      const why = agents.length === 0 ? "No agents yet. Start one with New agent."
         : "No agent matches this search.";
       body.replaceChildren(h("tr", {}, h("td", { colspan: "4" }, h("p", { class: "muted" }, why))));
+      lastKey = "";
       return;
     }
-    body.replaceChildren(...list.map(row));
+    if (key !== lastKey) {
+      body.replaceChildren(...list.map(row));
+      lastKey = key;
+    }
   }
 
   function row(a) {
     const hint = a.approvals > 0 ? a.approvals + (a.approvals === 1 ? " approval" : " approvals")
       : a.waiting > 0 ? "waits for you" : "";
     const when = !a.nextRun ? (a.lastEvent || a.finished) : a.nextRun;
+    const href = "#/agent/" + encodeURIComponent(a.name);
     return h("tr", {
       class: "agents-row",
-      // The name is the link, so the row stays a row; clicking anywhere in
-      // it follows the same link.
+      // The row is the thing you open; the name inside it is the real link,
+      // so the keyboard and the middle click still work.
       onclick: (ev) => {
-        if (typeof location !== "undefined" && !(ev && ev.target && ev.target.tagName === "A")) {
-          location.hash = "#/agent/" + encodeURIComponent(a.name);
-        }
+        if (ev && ev.target && ev.target.tagName === "A") return;
+        // Someone selecting text in a row is not asking to leave it.
+        const selNow = typeof getSelection === "function" ? getSelection() : null;
+        if (selNow && !selNow.isCollapsed) return;
+        location.hash = href;
       },
     },
-    h("td", {}, h("span", { class: "dot " + agentDot(a.status) }), " ",
-      h("a", { class: "agents-open", href: "#/agent/" + encodeURIComponent(a.name) },
-        h("span", { class: "agents-name" }, a.name)),
+    h("td", {},
+      h("a", { class: "agents-open", href }, h("span", { class: "agents-name" }, a.name)),
       h("div", { class: "muted" }, a.error || a.description || "")),
-    h("td", {}, AGENT_WORDS[a.status] || a.status, hint ? h("div", { class: "muted" }, hint) : null),
-    h("td", {}, a.runner || "–"),
+    h("td", {},
+      h("span", { class: "agents-state" },
+        h("span", { class: "dot " + agentDot(a.status) }),
+        h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status)),
+      hint ? h("div", { class: "muted" }, hint) : null),
+    // A runner that did not answer is named where its agent belongs, rather
+    // than a dash: "gone, offline" is something a person can act on.
+    h("td", {}, a.runner
+      ? a.runner + (a.runnerOffline ? " " : "")
+      : "–",
+    a.runnerOffline ? h("span", { class: "muted" }, a.runner ? "offline" : "offline") : null),
     h("td", {}, a.nextRun ? "next " + fmtTime(a.nextRun) : when ? fmtTime(when) : "–"));
   }
 
-  return { root, load };
+  return { root, load, set };
 }

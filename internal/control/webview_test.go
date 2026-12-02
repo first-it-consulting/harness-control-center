@@ -318,6 +318,46 @@ if (find(mount3, ".nav-count").textContent !== "") {
   throw new Error("a count from before the outage is still shown");
 }
 
+// The page and the sidebar share one fetch: the shell hands the same
+// payload to whoever subscribed, and never overlaps itself.
+let heard = 0;
+shell.subscribeAgents(() => { heard++; });
+await shell.refreshAgents();
+if (heard !== 1) throw new Error("a subscriber heard " + heard + " refreshes");
+if (!shell.agentsNow() || shell.agentsNow().agents.length !== agents.length) {
+  throw new Error("the last payload is not kept for the page");
+}
+let slow = 0;
+const shell6 = mountShell({
+  ...deps,
+  api: async () => { slow++; await new Promise((r) => setTimeout(r, 0)); return { agents, errors: {} }; },
+}, document.createElement("body"));
+await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
+if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
+
+// Needs you and Running stay short too: a storm of approvals must not push
+// the rest of the sidebar away, and the cut has to be said.
+const many = [];
+for (let i = 0; i < 12; i++) many.push(AG("wait " + i, { status: "needs_you", approvals: 1 }));
+const shell7 = mountShell({ ...deps, api: async () => ({ agents: many, errors: {} }) }, document.createElement("body"));
+await shell7.refreshAgents();
+const area7 = find(shell7.sidebar, ".nav-agents");
+if (sectionRows(area7, "Needs you (12)").length !== 8) {
+  throw new Error("Needs you is uncapped: " + sectionRows(area7, "Needs you (12)").length + " rows");
+}
+if (!hasText(area7, "+4 more")) throw new Error("the cut is not said: " + area7.textContent);
+
+// The outage notice is one short line; the full sentence is the tooltip.
+const shell8 = mountShell({ ...deps, api: async () => ({ agents: [], errors: { "hcc-dev": "ssh: refused" } }) },
+  document.createElement("body"));
+await shell8.refreshAgents();
+const note8 = find(shell8.sidebar, ".nav-note");
+if (!note8) throw new Error("the outage is not said");
+if (note8.textContent.length > 40) throw new Error("the notice is not one short line: " + note8.textContent);
+if (!(note8.getAttribute("title") || "").includes("does not answer")) {
+  throw new Error("the tooltip does not say what the line means");
+}
+
 // The lit item follows the route: an agent page belongs to Agents.
 shell.setActiveNav("agent");
 const lit = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
@@ -367,6 +407,7 @@ const agents = [
     finished: "2026-12-01T22:00:00Z" }),
   AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
   AG("gone-agent", { status: "unknown" }),
+  AG("far", { status: "unknown", runner: "gone", runnerOffline: true }),
 ];
 const api = async (method, path) => {
   if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
@@ -379,7 +420,7 @@ await view.load();
 
 const rows = () => all(root, "agents-row");
 const rowNames = () => rows().map((r) => all(r, "agents-name")[0].textContent);
-if (rows().length !== 5) throw new Error("the page lists " + rows().length + " agents, want 5");
+if (rows().length !== 6) throw new Error("the page lists " + rows().length + " agents, want 6");
 // Each row says what it is doing in plain words, and opens its agent page.
 const ask = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
 if (!ask) throw new Error("ask is not listed");
@@ -411,10 +452,10 @@ if (rowNames().join() !== "nightly") throw new Error("search left " + rowNames()
 type("what busy does");
 if (rowNames().join() !== "busy") throw new Error("search does not read descriptions");
 type("");
-if (rows().length !== 5) throw new Error("clearing the search did not bring the list back");
+if (rows().length !== 6) throw new Error("clearing the search did not bring the list back");
 
 // The chips filter by what a person means, and the runner menu by runner.
-const chip = (label) => all(root, "chip").find((c) => c.textContent === label);
+const chip = (label) => all(root, "chip").find((c) => c.getAttribute("data-label") === label);
 for (const label of ["All", "Needs you", "Running", "Scheduled", "Failed"]) {
   if (!chip(label)) throw new Error("there is no " + label + " chip");
 }
@@ -423,7 +464,7 @@ if (rowNames().join() !== "broken") throw new Error("Failed left " + rowNames().
 chip("Needs you").click();
 if (rowNames().join() !== "ask") throw new Error("Needs you left " + rowNames().join("/"));
 chip("All").click();
-if (rows().length !== 5) throw new Error("All did not bring the list back");
+if (rows().length !== 6) throw new Error("All did not bring the list back");
 const sel = byTag(root, "select")[0];
 if (!sel) throw new Error("there is no runner filter");
 sel.value = "old";
@@ -431,13 +472,42 @@ for (const fn of sel.listeners.change || []) fn({});
 if (rowNames().join() !== "broken") throw new Error("the runner filter left " + rowNames().join("/"));
 sel.value = "";
 for (const fn of sel.listeners.change || []) fn({});
-if (rows().length !== 5) throw new Error("clearing the runner filter did not bring the list back");
+if (rows().length !== 6) throw new Error("clearing the runner filter did not bring the list back");
+
+// The chip you clicked is the one that shows as chosen, and the chips say
+// how much there is - a filter that hides its own count is a guess.
+chip("Failed").click();
+if (!(chip("Failed").className || "").includes("on")) throw new Error("the chip you clicked is not the one lit");
+if ((chip("All").className || "").includes("on")) throw new Error("All glows while Failed is chosen");
+chip("All").click();
+if (!(chip("All").className || "").includes("on")) throw new Error("no chip is lit at the start");
+if (!chip("Needs you").textContent.includes("1")) {
+  throw new Error("the chips do not count: " + chip("Needs you").textContent);
+}
+
+// The state is a dot and a soft badge, so it can be read at a glance.
+const askRow2 = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
+if (!all(askRow2, "badge")[0] || !(all(askRow2, "badge")[0].className || "").includes("b-needs_you")) {
+  throw new Error("no status badge on the row that needs you");
+}
+if (!all(askRow2, "dot")[0]) throw new Error("no status dot on the row");
+// The name is the row's own control, not a link dressed as one.
+const open = byTag(askRow2, "a")[0];
+if (!(open.className || "").includes("agents-open")) throw new Error("the name is not the row's control");
+// The whole row answers to a click, so the table reads as a list of things
+// you open rather than a page of blue words.
+if (!(askRow2.listeners.click || []).length) throw new Error("the row itself is not a click target");
+// A runner that is meant for an offline runner is named, not a dash.
+const far = rows().find((r) => all(r, "agents-name")[0].textContent === "far");
+if (!far.textContent.includes("gone")) throw new Error("the offline runner is not named: " + far.textContent);
+if (!far.textContent.includes("offline")) throw new Error("it is not said to be offline: " + far.textContent);
 
 // Before there is anything, the page says what to do next.
 const empty = document.createElement("div");
 const viewE = agentsView({ ...deps, api: async () => ({ agents: [], errors: {} }) }, { root: empty });
 await viewE.load();
 if (!hasText(empty, "No agents yet")) throw new Error("the empty page does not say what to do");
+if (hasText(empty, "Home")) throw new Error("the empty page points at a Home page that does not exist yet");
 
 // An agent name is text, never markup.
 const nasty = document.createElement("div");

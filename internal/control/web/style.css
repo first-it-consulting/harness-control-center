@@ -497,6 +497,52 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
   font-weight: 600;
 }
 
+/* The row is the thing you open, so it looks like one: the name is plain
+   text, and the row answers to the pointer and the keyboard. */
+a.agents-open {
+  color: inherit;
+  text-decoration: none;
+}
+
+.agents-row:hover {
+  background: var(--surface);
+}
+
+.agents-row:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.agents-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+/* Soft status badges: the dot carries the colour, the badge the word. */
+.badge {
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+  font-size: 0.78rem;
+  background: var(--badge-bg);
+  border: 1px solid transparent;
+}
+
+.badge.b-needs_you { color: #b8860b; background: rgba(255, 193, 7, 0.12); border-color: rgba(255, 193, 7, 0.35); }
+.badge.b-running { color: #2e7d32; background: rgba(76, 175, 80, 0.12); border-color: rgba(76, 175, 80, 0.35); }
+.badge.b-failed { color: #c62828; background: rgba(244, 67, 54, 0.12); border-color: rgba(244, 67, 54, 0.35); }
+.badge.b-scheduled { color: #1565c0; background: rgba(33, 150, 243, 0.12); border-color: rgba(33, 150, 243, 0.35); }
+.badge.b-idle { color: var(--muted); }
+.badge.b-unknown { color: var(--muted); border-style: dashed; }
+
+@media (prefers-color-scheme: dark) {
+  .badge.b-needs_you { color: #ffd54f; }
+  .badge.b-running { color: #81c784; }
+  .badge.b-failed { color: #ef9a9a; }
+  .badge.b-scheduled { color: #90caf9; }
+}
+
 .agents-note {
   margin: 0.25rem 0 0.5rem;
 }

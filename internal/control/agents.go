@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,12 +23,14 @@ import (
 //	running    queued, starting up or running
 //	failed     its newest run went wrong (failed, out of time or out of budget)
 //	scheduled  nothing is running; an active schedule will start one
-//	idle       nothing running and nothing due, and we saw it
-//	unknown    nothing was seen and a runner did not answer: nobody can say
+//	idle       nothing running, nothing due, and every runner answered
+//	unknown    a runner did not answer, so what is not running cannot be claimed
 //
-// Unknown is a status on purpose. A runner that is switched off is not
-// evidence that an agent is idle, and saying "idle" would promise a calm
-// that nobody checked.
+// Unknown is a status on purpose, and it is the answer whenever a runner is
+// silent and nothing was positively seen: one finished run on the runner
+// that did answer is not evidence that nothing is running on the one that
+// did not. Positive things - a run that waits for a person, a run in
+// progress, a run that failed - stay said, because they were seen.
 type AgentView struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -45,6 +48,9 @@ type AgentView struct {
 	Finished  time.Time `json:"finished,omitzero"`
 	// NextRun is when an active schedule starts the next run, if any.
 	NextRun time.Time `json:"nextRun,omitzero"`
+	// RunnerOffline says the runner this agent is meant for did not answer,
+	// so the name shown is where it should be rather than where it was seen.
+	RunnerOffline bool `json:"runnerOffline,omitempty"`
 	// Waiting counts the runs of this agent that wait for a person;
 	// Approvals counts the requests of its runs that wait for a decision.
 	// They say how much there is to do ("2 approvals"), not just that
@@ -133,6 +139,16 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 				a.NextRun = sc.NextRun
 			}
 		}
+		if a.Runner == "" {
+			// Nothing was seen of it anywhere. If it is meant for a runner
+			// that did not answer, say which one rather than a dash.
+			for name := range errs {
+				if strings.Contains(e.Target, "server:"+name) {
+					a.Runner, a.RunnerOffline = name, true
+					break
+				}
+			}
+		}
 		switch {
 		case a.Waiting > 0 || a.Approvals > 0:
 			a.Status = "needs_you"
@@ -140,15 +156,15 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			a.Status = "running"
 		case failed:
 			a.Status = "failed"
+		case len(errs) > 0:
+			// Nothing positive was seen and a runner stayed silent: the
+			// absence of a run is not something anybody checked.
+			a.Status = "unknown"
 		case !a.NextRun.IsZero():
 			a.Status = "scheduled"
-		case !seen && len(errs) > 0:
-			a.Status = "unknown"
 		}
+		_ = seen // seen is only here to keep the reading honest: nothing above claims an absence
 		agents = append(agents, a)
-	}
-	if agents == nil {
-		agents = []AgentView{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": agents, "errors": errs})
 }

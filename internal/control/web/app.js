@@ -146,10 +146,13 @@ function say(message, isError) {
   }
 }
 
+let signedOut = false;
+
 function fail(err) {
   if (err && err.status === 401) {
     // The session is gone: every later poll would answer the same, so stop
-    // asking and point at the one thing that helps.
+    // asking (all three of them) and point at the one thing that helps.
+    signedOut = true;
     if (refresh) {
       clearInterval(refresh);
       refresh = null;
@@ -253,7 +256,7 @@ function notFoundView() {
     h("p", { class: "muted" }, "There is no page at this address."), h("a", { class: "button primary", href: "#/agents" }, "All agents")));
 }
 
-// JOB_FILTERS are the Jobs page's views (#/jobs/<id>).
+// JOB_FILTERS are the runs table's views (#/runs/<filter>).
 const JOB_FILTERS = [
   ["", "All jobs", () => true],
   ["failed", "Failed", (j) => j.state === "failed"],
@@ -267,16 +270,21 @@ const JOB_FILTERS = [
 async function agentsPage() {
   const root = h("div", {});
   show(root);
-  const page = agentsView({ h, api, fmtTime, say }, { root });
-  const tick = async () => {
-    try {
-      await page.load();
-    } catch (err) {
-      fail(err);
-    }
-  };
-  every(5000, tick);
-  await tick();
+  const page = agentsView({ h, api, fmtTime }, { root });
+  // One fetch serves the sidebar and this page: the shell polls and hands
+  // the same answer here. Two 5s polls of the same document would only
+  // double the fan-out to every runner over ssh.
+  shell.subscribeAgents((d) => page.set((d && d.agents) || [], (d && d.errors) || {}));
+  const now = shell.agentsNow();
+  if (now) {
+    page.set((now.agents) || [], (now.errors) || {});
+    return;
+  }
+  try {
+    await shell.refreshAgents();
+  } catch (err) {
+    fail(err);
+  }
 }
 
 async function jobsView(filter) {
@@ -354,7 +362,7 @@ async function agentPage(harness, runner, id) {
 // old addresses stay working, and a bookmark keeps its run.
 async function redirectToAgent(runner, id) {
   if (!runner || !id) {
-    location.replace("#/jobs");
+    location.replace("#/runs");
     return;
   }
   try {
@@ -825,7 +833,7 @@ async function runnerView(name) {
             h("td", {}, badge(j.state)), h("td", {}, h("a", { href }, j.harness)), h("td", {}, fmtTime(j.started || j.created)),
             h("td", {}, fmtDuration(j.started, j.finished)));
         })))),
-      mine.length > 0 && h("p", {}, h("a", { href: "#/jobs" }, "All jobs")));
+      mine.length > 0 && h("p", {}, h("a", { href: "#/runs" }, "All runs")));
   };
   const paint = () => {
     const st = r.status;
@@ -1145,12 +1153,16 @@ async function start() {
   window.addEventListener("hashchange", route);
   route();
   loadApprovals();
-  setInterval(loadApprovals, 3000);
+  setInterval(() => {
+    if (signedOut || document.hidden) return;
+    loadApprovals();
+  }, 3000);
   // The sidebar's agents area is the shell's own business: it fills now and
   // refreshes on its own beat, apart from whatever timer the page runs.
   shell.refreshAgents();
   setInterval(() => {
-    if (!document.hidden) shell.refreshAgents();
+    if (signedOut || document.hidden) return;
+    shell.refreshAgents();
   }, 5000);
 }
 

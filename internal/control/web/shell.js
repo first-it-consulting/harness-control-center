@@ -22,7 +22,8 @@ const NAV = [
 // page about one of them lights Settings.
 const TABS = { runner: "settings", runners: "settings", models: "settings", network: "settings",
   credentials: "settings", harness: "settings", harnesses: "settings", new: "new",
-  agent: "agents", agents: "agents", job: "agents", jobs: "agents", runs: "agents",
+  agent: "agents", agents: "agents", job: "agents", jobs: "agents",
+  runs: "settings", usage: "settings",
   schedules: "schedules", settings: "settings" };
 
 // MAX_RECENT is what fits under the four items without pushing "All
@@ -108,18 +109,34 @@ export function mountShell(deps, mount) {
 
   // The agents area: what waits for a person first, then what is running,
   // then the rest, most recent first and short enough to fit one screen.
-  // Everything here comes from one call the Control Center answers itself.
+  // Everything here comes from one call the Control Center answers itself,
+  // and the same answer is handed to the page - one fetch, not two.
+  let last = null;
+  let lastKey = "";
+  let busy = false;
+  const subs = [];
+  function subscribeAgents(fn) { subs.push(fn); }
+  function agentsNow() { return last; }
+
   async function refreshAgents() {
-    let d;
+    if (busy) return;   // a runner that answers slowly must not stack calls up
+    busy = true;
+    let d = null;
     try {
       d = await api("GET", "/api/agents");
-    } catch {
-      // No runner could be asked at all: a plain sentence, not a wall of
-      // errors, and no number left over from before the outage.
-      allCount.textContent = "";
-      agents.replaceChildren(h("p", { class: "nav-note" }, "No runner is reachable, so nothing to show yet."));
+      last = d;
+    } catch (err) {
+      last = null;
+      allCount.textContent = "";   // a number from before is not a fact now
+      const why = err && err.status === 401 ? "Not signed in, so nothing to show yet."
+        : err && err.status >= 500 ? "The Control Center could not read its harness library."
+          : "No runner is reachable, so nothing to show yet.";
+      agents.replaceChildren(h("p", { class: "nav-note" }, why));
+      busy = false;
       return;
     }
+    busy = false;
+    for (const fn of subs) fn(d);
     const list = (d && d.agents) || [];
     const errors = (d && d.errors) || {};
     allCount.textContent = String(list.length);
@@ -129,27 +146,38 @@ export function mountShell(deps, mount) {
     const kids = [];
     if (needs.length) kids.push(section("Needs you", needs));
     if (running.length) kids.push(section("Running", running));
-    const recent = rest.slice(0, MAX_RECENT);
-    if (recent.length) kids.push(section("Recent", recent, false));
+    if (rest.length) kids.push(section("Recent", rest, true));
     // One runner out of five answering is not a reason to show nothing, and
-    // it is not a fact worth hiding either: name who did not answer.
+    // it is not a fact worth hiding either. The line stays short - the full
+    // sentence is the tooltip - because the sidebar has to stay scannable.
     const dead = Object.keys(errors);
     if (dead.length) {
-      kids.push(h("p", { class: "nav-note" },
-        dead.join(", ") + (dead.length === 1 ? " does not answer" : " do not answer") +
-        ", so its agents may be missing from this list."));
+      kids.push(h("p", {
+        class: "nav-note",
+        title: dead.join(", ") + (dead.length === 1 ? " does not answer" : " do not answer") +
+          ", so the agents meant for it cannot be checked right now.",
+      }, dead.join(", ") + " offline"));
     }
     if (kids.length === 0) {
       agents.replaceChildren(h("p", { class: "nav-note" }, "No agents yet. Start one with New agent."));
+      lastKey = "";
       return;
     }
-    agents.replaceChildren(...kids.flat());
+    // Rebuilding the rows every five seconds throws away the keyboard focus
+    // of anyone standing on one, so an unchanged list is left alone.
+    const key = kids.flat().map((k) => k.textContent).join("|");
+    if (key !== lastKey) {
+      agents.replaceChildren(...kids.flat());
+      lastKey = key;
+    }
   }
 
-  // section is a heading and its rows; the heading says how many.
-  function section(title, list, withHint) {
-    const out = [h("p", { class: "nav-sec" }, withHint === false ? title : title + " (" + list.length + ")")];
-    for (const a of list) {
+  // section is a heading and its rows; the heading says how many, and a
+  // section that does not fit says what it left out. No section may push the
+  // kill switch off the screen.
+  function section(title, list, noCount) {
+    const out = [h("p", { class: "nav-sec" }, noCount ? title : title + " (" + list.length + ")")];
+    for (const a of list.slice(0, MAX_RECENT)) {
       const hint = a.approvals > 0 ? a.approvals + (a.approvals === 1 ? " approval" : " approvals")
         : a.waiting > 0 ? "waits for you" : "";
       out.push(h("a", {
@@ -159,10 +187,14 @@ export function mountShell(deps, mount) {
       }, h("span", { class: "dot " + agentDot(a.status) }), h("span", { class: "nav-name" }, a.name),
         hint ? h("span", { class: "nav-hint" }, hint) : null));
     }
+    if (list.length > MAX_RECENT) {
+      out.push(h("a", { class: "nav-item nav-more", href: "#/agents", onclick: () => setOpen(false) },
+        "+" + (list.length - MAX_RECENT) + " more"));
+    }
     return out;
   }
 
-  return { view, setActiveNav, refreshAgents, setOpen, sidebar };
+  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow };
 }
 
 // agentWords says an agent's state the way you would say it over someone's
@@ -182,10 +214,10 @@ function agentDot(status) {
   return "n";
 }
 
-// byNewest puts the agent with the most recent activity first.
+// byNewest puts the agent with the most recent activity first. A future
+// scheduled run is not activity: it does not belong in a "Recent" order.
 function byNewest(a, b) {
-  return String(b.lastEvent || b.finished || b.nextRun || "").localeCompare(
-    String(a.lastEvent || a.finished || a.nextRun || ""));
+  return String(b.lastEvent || b.finished || "").localeCompare(String(a.lastEvent || a.finished || ""));
 }
 
 

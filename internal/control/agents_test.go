@@ -23,6 +23,12 @@ func harnessNamed(name, desc string) string {
 		"{name: "+name+", description: "+desc+"}", 1)
 }
 
+// harnessOnTarget is a harness meant for one named runner.
+func harnessOnTarget(name, target string) string {
+	return strings.Replace(harnessNamed(name, "lives on "+target), "  prompt: hi\n",
+		"  prompt: hi\n  target: server:"+target+"\n", 1)
+}
+
 // fakeRunner answers the few runner endpoints /api/agents reads, so a test
 // can show the Control Center agents in states a real run reaches only
 // slowly, or never on its own: a session waiting for a person, an approval
@@ -62,7 +68,7 @@ func TestAgentsEndpoint(t *testing.T) {
 	ts := newTestServer(t)
 	for _, name := range []struct{ name, desc string }{
 		{"ask", "asks me things"}, {"busy", "works"}, {"broken", "went wrong"},
-		{"nightly", "runs at night"}, {"quiet", "ran once and finished"}, {"far", "lives on the dead runner"},
+		{"nightly", "runs at night"}, {"quiet", "ran once and finished"},
 	} {
 		if code := ts.do(http.MethodPut, "/api/harnesses",
 			map[string]string{"yaml": harnessNamed(name.name, name.desc)}, nil); code != http.StatusOK {
@@ -86,6 +92,10 @@ func TestAgentsEndpoint(t *testing.T) {
 	ts.addRunner(t, "local", fakeRunner(t, jobs, scheds, approvals))
 	// A runner that does not answer must not fail the request: what it
 	// knows stays empty and the answer says it could not be read.
+	if code := ts.do(http.MethodPut, "/api/harnesses",
+		map[string]string{"yaml": harnessOnTarget("far", "gone")}, nil); code != http.StatusOK {
+		t.Fatalf("save far: %d", code)
+	}
 	ts.addRunner(t, "gone", filepath.Join(t.TempDir(), "missing.sock"))
 
 	var out struct {
@@ -121,21 +131,36 @@ func TestAgentsEndpoint(t *testing.T) {
 		t.Errorf("busy: %+v", s)
 	}
 	// The newest run decides: an older success does not hide a newer failure.
+	// A failure is something we saw, so an unreachable runner does not undo it.
 	if b := by["broken"]; b.Status != "failed" || b.Job != "job-bad" {
 		t.Errorf("broken: %+v, want failed on job-bad", b)
 	}
-	if n := by["nightly"]; n.Status != "scheduled" || n.NextRun.IsZero() {
-		t.Errorf("nightly: %+v, want scheduled with a next run", n)
+	// Seeing one finished run is not evidence that nothing is running now:
+	// while a runner does not answer, only what was positively seen can be
+	// claimed. "quiet" saw a good run, but its other runs could be on the
+	// runner that is not answering, so nobody may say idle.
+	if q := by["quiet"]; q.Status != "unknown" {
+		t.Errorf("quiet: %+v, want unknown while a runner is unreachable", q)
 	}
-	// A run that ended well is simply idle, even while another runner is
-	// down: we saw this one.
-	if q := by["quiet"]; q.Status != "idle" {
-		t.Errorf("quiet: %+v, want idle", q)
+	// The same for a schedule: seeing it is real, but the run it may have
+	// started on the silent runner is not, so the state is unknown and the
+	// next run is still worth showing.
+	if n := by["nightly"]; n.Status != "unknown" || n.NextRun.IsZero() {
+		t.Errorf("nightly: %+v, want unknown with the next run kept", n)
 	}
-	// Nothing seen anywhere and a runner that did not answer is not "idle":
-	// the honest word is that nobody could tell.
-	if f := by["far"]; f.Status != "unknown" || f.Job != "" || f.Runner != "" {
-		t.Errorf("far: %+v, want unknown with empty fields", f)
+	// What was positively seen is still said: this one waits for a person
+	// even while another runner is silent.
+	if a := by["ask"]; a.Status != "needs_you" {
+		t.Errorf("ask: %+v, want needs_you to survive an unreachable runner", a)
+	}
+	// An agent meant for the runner that did not answer says which runner it
+	// is waiting for, rather than a dash: a runner name marked offline is a
+	// fact a person can act on.
+	if f := by["far"]; f.Status != "unknown" || f.Job != "" {
+		t.Errorf("far: %+v, want unknown with no job", f)
+	}
+	if f := by["far"]; f.Runner != "gone" || !f.RunnerOffline {
+		t.Errorf("far: %+v, want the runner it is meant for, marked offline", f)
 	}
 }
 
