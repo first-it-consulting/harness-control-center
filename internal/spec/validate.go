@@ -60,6 +60,7 @@ func (h *Harness) Validate() error {
 	}
 	validateTarget(s.Target, add)
 	validateTrigger(&s.Trigger, add)
+	validateSession(s, add)
 	validateSandbox(&s.Sandbox, add)
 	validatePermissions(&s.Permissions, add)
 	if s.Model != nil {
@@ -105,6 +106,29 @@ func validateTrigger(t *Trigger, add addFunc) {
 		if t.Loop.Interval.Duration < 0 || t.Loop.Interval.Duration > MaxLoopInterval {
 			add("spec.trigger.loop.interval", "must be between 0 and %s", MaxLoopInterval)
 		}
+	}
+}
+
+// validateSession checks a live-session opt-in (ADR-0022). A session only
+// exists for a claude-code harness with a model to talk through: the runner
+// relays messages to that model conversation, and a loop run has no turn to
+// wait after.
+func validateSession(s *Spec, add addFunc) {
+	if s.Session == nil {
+		return
+	}
+	d := s.Session.IdleTimeout.Duration
+	if d < MinSessionIdle || d > MaxSessionIdle {
+		add("spec.session.idleTimeout", "must be between 1m and 24h")
+	}
+	if s.Trigger.Loop != nil {
+		add("spec.session", "a live session cannot be combined with trigger.loop: a loop run has no turn to wait after")
+	}
+	if s.Runtime != "claude-code" {
+		add("spec.session", "a live session needs runtime claude-code, got %q", s.Runtime)
+	}
+	if s.Model == nil {
+		add("spec.session", "a live session needs a model: messages go to the model conversation")
 	}
 }
 

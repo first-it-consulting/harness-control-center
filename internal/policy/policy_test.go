@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
@@ -375,6 +376,41 @@ func TestExplainTriggers(t *testing.T) {
 	e = mustEngine(t, base+"  trigger: {schedule: '0 2 * * *'}\n")
 	if text := strings.Join(e.Explain(), "\n"); !strings.Contains(text, `cron schedule "0 2 * * *" (times in UTC)`) || !strings.Contains(text, "skipped while the previous one") {
 		t.Errorf("schedule explanation:\n%s", text)
+	}
+}
+
+func TestExplainSession(t *testing.T) {
+	const model = "  model: {name: m, endpoint: 'https://api.anthropic.com'}\n" +
+		"  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n"
+	e := mustEngine(t, base+model+"  session: {idleTimeout: 45m}\n")
+	text := strings.Join(e.Explain(), "\n")
+	const want = "Live session: people using this runner or the Control Center can send the agent messages while it runs. After each turn it waits up to 45m for a message, keeping its sandbox; the sandbox timeout still ends it."
+	if !strings.Contains(text, want) {
+		t.Errorf("session explanation missing %q:\n%s", want, text)
+	}
+	// Without the opt-in nothing may mention a live session.
+	for _, line := range mustEngine(t, base+model).Explain() {
+		if strings.HasPrefix(line, "Live session") {
+			t.Errorf("harness without spec.session explains: %q", line)
+		}
+	}
+	// A session adds no reach and no permission, so the risk rating must
+	// not move: only people may write, and sandbox.timeout still bounds it.
+	plain, _ := mustEngine(t, base+model).Risk()
+	live, why := e.Risk()
+	if live != plain {
+		t.Errorf("Risk with a session = %s (%v), want the session-less risk %s", live, why, plain)
+	}
+}
+
+func TestShortDur(t *testing.T) {
+	for in, want := range map[time.Duration]string{
+		45 * time.Minute: "45m", 2 * time.Hour: "2h", 90 * time.Minute: "1h30m",
+		30 * time.Second: "30s", 24 * time.Hour: "24h", 1*time.Minute + 30*time.Second: "1m30s",
+	} {
+		if got := shortDur(in); got != want {
+			t.Errorf("shortDur(%v) = %q, want %q", in, got, want)
+		}
 	}
 }
 

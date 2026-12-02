@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Risk is a coarse, explainable rating shown to the user before a
@@ -146,6 +147,12 @@ func (e *Engine) Explain() []string {
 		lines = append(lines, "Starts only when you start it.")
 	}
 
+	if s.Session != nil {
+		lines = append(lines, "Live session: people using this runner or the Control Center can send the agent messages while it runs. "+
+			"After each turn it waits up to "+shortDur(s.Session.IdleTimeout.Duration)+
+			" for a message, keeping its sandbox; the sandbox timeout still ends it.")
+	}
+
 	if len(p.Network.Egress) == 0 {
 		lines = append(lines, "Has no network access at all.")
 	} else {
@@ -243,6 +250,20 @@ func describeEgress(host string, ports []int) string {
 		ps[i] = strconv.Itoa(p)
 	}
 	return host + " (ports " + strings.Join(ps, ", ") + ")"
+}
+
+// shortDur writes a duration the way a person would: 45m, 2h, 1h30m, 1m30s.
+// Go's own format ("45m0s", "2h0m0s") is precise but reads like a config
+// file, and these lines are meant to read like English.
+func shortDur(d time.Duration) string {
+	s := d.String() // 45m0s, 2h0m0s, 1h30m0s, 1m30s, 30s
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s") // 45m0s -> 45m, 2h0m0s -> 2h0m
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m") // 2h0m -> 2h
+	}
+	return s
 }
 
 func groupDigits(n int64) string {
