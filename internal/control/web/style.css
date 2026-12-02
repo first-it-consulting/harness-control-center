@@ -91,8 +91,15 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas
    carries the button and the kill switch: an emergency control you have to
    open a menu to reach is not one. */
 .bar { display: none; }
+/* The drawer's own space: what it covers stays clickable-to-dismiss, and it
+   never appears on a wide screen, where the sidebar is simply part of the
+   page. */
+.nav-scrim { display: none; }
 @media (max-width: 56rem) {
   #shell { grid-template-columns: minmax(0, 1fr); }
+  .sidebar.open ~ .nav-scrim {
+    display: block; position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 0.35);
+  }
   /* A closed drawer is off screen but still in the page: without
      visibility: hidden a keyboard user tabs through the whole menu, and
      through a second, invisible "Stop everything", before reaching the
@@ -206,6 +213,43 @@ td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
 .badge.running, .badge.provisioning, .badge.queued, .badge.waiting { color: var(--accent); }
 .badge.failed, .badge.timed_out, .badge.over_budget, .badge.high, .badge.killed { color: var(--danger); }
 .badge.cancelled, .badge.medium, .badge.awaiting_approval { color: var(--warn); }
+
+/* A dot or a badge explains itself: the sentence is part of the element and
+   shows on hover or keyboard focus. Where it sits is CSS only, and its words
+   are text, so nothing here can be read as markup. */
+.tip-host { position: relative; }
+.tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  z-index: 20;
+  width: max-content;
+  max-width: 18rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  pointer-events: none;
+}
+.tip-host:hover > .tip, .tip-host:focus > .tip, .tip-host:focus-within > .tip { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { .tip { transition: opacity 0.12s ease-in; } }
+/* A tooltip that would run off the screen turns around instead. */
+@media (max-width: 640px) {
+  .tip { left: 0; transform: none; max-width: min(18rem, 80vw); }
+}
+/* A table is a scroll container, and a scroll container cuts anything that
+   sticks out of it: a bubble above a badge in the first row is cut by the
+   table's own edge. Inside a table the sentence is the browser's own
+   tooltip instead (the title attribute, drawn outside the page, so it can
+   never be cut), and the bubble that would be cut is not shown at all. */
+.table-wrap .tip { display: none; }
 
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 0; }
 dl.facts dt { color: var(--muted); }

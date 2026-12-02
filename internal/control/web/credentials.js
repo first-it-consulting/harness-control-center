@@ -78,7 +78,8 @@ function secretsTab(page) {
         ? "The agent reads it (as a variable or a file, chosen in the harness)"
         : ["Added to requests to ", c.hosts.join(", "), " — the agent never sees it", c.scheme === "http" ? " (unencrypted)" : ""].join("")),
       Object.keys(c.runners).length > 0 && h("div", { class: "muted small" }, "On runners: ", Object.entries(c.runners).sort().flatMap(([r, state], i) =>
-        [i > 0 ? ", " : null, r, " ", state === "current" ? badge("current", "succeeded") : [badge("older version", "queued"), " ",
+        [i > 0 ? ", " : null, r, " ", state === "current" ? badge("current", "succeeded", "runner-current")
+            : [badge("older version", "queued", "runner-older"), " ",
           h("button", { class: "link-button", onclick: () => copyNow(page, c, r) }, "copy now")]]))),
     h("div", { class: "muted small" }, c.updated ? "Updated " + ago(c.updated) : ""),
     h("div", { class: "actions" },

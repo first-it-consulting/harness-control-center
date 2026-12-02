@@ -38,7 +38,7 @@ export async function networkView(ui) {
 function policyCard(page, p, index) {
   const { h, badge } = page.ui;
   return h("div", { class: "card" },
-    h("h3", {}, p.name, " ", p.private && badge("own network", "queued")),
+    h("h3", {}, p.name, " ", p.private && badge("own network", "queued", "private-network")),
     p.description && h("p", { class: "muted" }, p.description),
     h("ul", { class: "chips" }, p.hosts.map((r) => h("li", {}, hostText(r)))),
     h("p", { class: "muted" }, p.usedBy.length === 0 ? "Not attached to a harness." : ["Attached to ", ...p.usedBy.flatMap((n, j) =>

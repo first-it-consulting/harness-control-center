@@ -10,9 +10,9 @@ import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
-import { mountShell } from "./shell.js";
+import { mountShell, tip } from "./shell.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
-import { TERMINAL } from "./states.js";
+import { TERMINAL, why } from "./states.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -54,7 +54,7 @@ let session = "";
 function loadSession() {
   if (location.hash.startsWith("#session=")) {
     session = location.hash.slice("#session=".length);
-    history.replaceState(null, "", "/#/agents");
+    history.replaceState(null, "", "/#/");
     try {
       sessionStorage.setItem(SESSION_KEY, session);
     } catch {
@@ -128,12 +128,31 @@ function set(el, ...children) {
   append(el, children);
 }
 
+let pageLeave = [];
+
 function show(...children) {
+  // Whatever the page being replaced was waiting for, it stops waiting.
+  for (const off of pageLeave) off();
+  pageLeave = [];
   set(view, ...children);
 }
 
-function badge(text, kind) {
-  return h("span", { class: "badge " + (kind || text) }, text.replace("_", " "));
+// onPageLeave takes the work that has to stop when this page is replaced -
+// a subscription to the shared poll, or a timer of its own. Register it
+// before the first await: show() has run by then, so a hook added after an
+// await would be handed to the page that replaces this one instead.
+function onPageLeave(fn) {
+  if (fn) pageLeave.push(fn);
+}
+
+// A badge is a coloured word, which is the least self-explanatory thing on
+// the page, so every one of them carries a sentence about what it means.
+// The colour class says how urgent a badge looks, not what it means: the
+// same class paints a finished run and a ready runner. So the meaning is
+// either the word shown, or said by the caller - never guessed from colour.
+function badge(text, kind, key) {
+  const el = h("span", { class: "badge " + (kind || text) }, text.replace("_", " "));
+  return tip(el, why(key !== undefined ? key : (kind ? "" : text)));
 }
 
 function say(message, isError) {
@@ -289,7 +308,11 @@ async function homePage() {
     h, api, say, fail, plural, badge,
     openConfirm: homeConfirm,
     go: (hash) => { location.hash = hash; },
+    agentsNow: shell.agentsNow,
   }, { root });
+  // The two cards live on the same beat as the sidebar, so they do not go
+  // stale while someone is reading them or deciding what to type.
+  onPageLeave(shell.subscribeAgents((d) => page.set(d)));
   try {
     await page.load();
   } catch (err) {
@@ -306,7 +329,7 @@ async function agentsPage() {
   // One fetch serves the sidebar and this page: the shell polls and hands
   // the same answer here. Two 5s polls of the same document would only
   // double the fan-out to every runner over ssh.
-  shell.subscribeAgents((d) => page.set((d && d.agents) || [], (d && d.errors) || {}));
+  onPageLeave(shell.subscribeAgents((d) => page.set((d && d.agents) || [], (d && d.errors) || {})));
   const now = shell.agentsNow();
   if (now) {
     page.set((now.agents) || [], (now.errors) || {});
@@ -438,7 +461,7 @@ async function harnessesView() {
     }
     set(list, ...entries.map((e) =>
       h("a", { class: "card", href: "#/harness/" + encodeURIComponent(e.name) },
-        h("h3", {}, e.name, " ", e.risk ? badge(e.risk + " risk", e.risk) : badge("invalid", "failed")),
+        h("h3", {}, e.name, " ", e.risk ? badge(e.risk + " risk", e.risk, e.risk) : badge("invalid", "failed", "invalid")),
         h("p", { class: "muted" }, e.error || e.description || ""),
         h("p", { class: "muted" }, [e.runtime, e.target].filter(Boolean).join(" · ")))));
   } catch (err) {
@@ -594,7 +617,7 @@ function scheduleRow(s) {
     : "loop, at most " + s.maxRuns + " runs" + (s.interval ? ", " + Math.round(s.interval / 6e10) + " min apart" : "");
   const kind = { active: "running", paused: "cancelled", finished: "queued" }[s.state] || s.state;
   return h("tr", {},
-    h("td", {}, badge(s.state, kind)),
+    h("td", {}, badge(s.state, kind, s.state)),
     h("td", {}, s.harness),
     h("td", {}, s.runner),
     h("td", {}, when),
@@ -754,10 +777,10 @@ function elapsed(since) {
 // runnerCard shows a runner; pending while it has not answered yet.
 function runnerBadge(r, pending) {
   const st = r.status;
-  if (r.installing) return badge(st ? "updating…" : "installing…", "queued");
-  if (pending) return badge("checking…", "queued");
-  if (!st) return badge("unreachable", "failed");
-  return st.killed ? badge("stopped", "killed") : badge("ready", "succeeded");
+  if (r.installing) return badge(st ? "updating…" : "installing…", "queued", "installing");
+  if (pending) return badge("checking…", "queued", "checking");
+  if (!st) return badge("unreachable", "failed", "unreachable");
+  return st.killed ? badge("stopped", "killed", "killed") : badge("ready", "succeeded", "ready");
 }
 
 function installingNotice(r) {
@@ -806,7 +829,7 @@ function runnerCard(r, pending) {
       h("dt", {}, "Target"), h("dd", {}, st.target),
       h("dt", {}, "Jobs"), h("dd", {}, st.running + " of " + st.maxConcurrent + " running" + (st.queued ? ", " + st.queued + " waiting" : "")),
       h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules)),
-      h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && " ", update && badge("update available", "queued"))),
+      h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && " ", update && badge("update available", "queued", "update-available"))),
     r.error && h("div", { class: "error-box" }, r.error),
     h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), h("a", { class: "button", href }, "Open")));
   // The whole card opens the runner's page, except its buttons and links.
