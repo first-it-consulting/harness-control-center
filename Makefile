@@ -1,7 +1,7 @@
 GO       ?= go
 FUZZTIME ?= 30s
 
-.PHONY: all build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner
+.PHONY: all build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner ui-snap
 
 all: check build
 
@@ -40,6 +40,14 @@ lint:
 
 vuln:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
+# Layout screenshots of the web UI at three widths, for a human to look at
+# (not used in CI). Start the Control Center, then pass its login link:
+#   bin/hcc control serve
+#   make ui-snap LOGIN='http://127.0.0.1:7878/login?token=...' [PAGE='#/settings']
+ui-snap:
+	@test -n "$(LOGIN)" || { echo "usage: bin/hcc control serve, then make ui-snap LOGIN='http://127.0.0.1:7878/login?token=...' [PAGE='#/settings'] [WIDTHS='1770,976,400'] [OUT=/tmp/ui-snap]"; exit 2; }
+	node hack/ui-snap.mjs --login '$(LOGIN)' --path '$(or $(PAGE),#/dashboard)' --widths '$(or $(WIDTHS),1770,976,400)' --out '$(or $(OUT),/tmp/ui-snap)'
 
 # End-to-end tests with real VMs on a host installed with deploy-runner,
 # e.g. make e2e E2E_HOST=hcc-dev: as hcc-runner, through hcc-helper, with

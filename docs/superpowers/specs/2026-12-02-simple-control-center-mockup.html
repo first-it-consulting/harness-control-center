@@ -1,0 +1,139 @@
+<h2>The three main screens (v4: the agent page uses the full width)</h2>
+<p class="subtitle">1 Home · 2 All agents (the list) · 3 One agent (opened by clicking it in the sidebar or the list)</p>
+
+<style>
+.hx{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#1a1a1a;color:#e8e6e3;border-radius:10px;overflow:hidden;display:flex;height:470px;font-size:13px;margin-bottom:8px}
+.hx .sb{width:200px;background:#151515;border-right:1px solid #2a2a2a;padding:12px 8px;display:flex;flex-direction:column;gap:2px;flex:none}
+.hx .brand{font-weight:600;font-size:15px;padding:4px 8px 10px}
+.hx .it{padding:5px 8px;border-radius:6px;color:#cfccc8;display:flex;gap:8px;align-items:center}
+.hx .it.on{background:#2a2a2a;color:#fff}
+.hx .sec{font-size:11px;color:#8a8783;padding:10px 8px 3px;display:flex;justify-content:space-between}
+.hx .dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.hx .g{background:#4ade80}.hx .y{background:#fbbf24}.hx .r{background:#f87171}.hx .n{background:#666}
+.hx .cnt{margin-left:auto;color:#8a8783;font-size:11px}
+.hx .stop{margin-top:auto;background:#3a1717;color:#fca5a5;border:1px solid #5b2121;border-radius:8px;padding:7px 8px;text-align:center;font-weight:600}
+.hx .main{flex:1;display:flex;flex-direction:column;min-width:0}
+.hx .top{height:40px;border-bottom:1px solid #2a2a2a;display:flex;align-items:center;padding:0 16px;font-weight:500}
+.hx .body{flex:1;padding:16px 24px;overflow:hidden}
+.hx .hello{font-size:22px;font-weight:500;text-align:center;margin:36px 0 16px}
+.hx .ask{max-width:460px;margin:0 auto;background:#262626;border:1px solid #333;border-radius:14px;padding:12px 14px;color:#8a8783}
+.hx .chips{display:flex;gap:6px;justify-content:center;margin-top:10px;flex-wrap:wrap}
+.hx .chips.l{justify-content:flex-start;margin:0 0 10px}
+.hx .chip{border:1px solid #333;border-radius:999px;padding:3px 9px;color:#cfccc8;font-size:12px}
+.hx .chip.on{background:#e8e6e3;color:#111;border-color:#e8e6e3}
+.hx .cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:460px;margin:20px auto 0}
+.hx .card2{background:#202020;border:1px solid #2c2c2c;border-radius:10px;padding:10px}
+.hx .card2 b{display:block;margin-bottom:3px}
+.hx .muted{color:#8a8783;font-size:12px}
+.hx .search{background:#262626;border:1px solid #333;border-radius:10px;padding:8px 12px;color:#8a8783;margin-bottom:10px}
+.hx table{width:100%;border-collapse:collapse}
+.hx td,.hx th{padding:7px 6px;border-bottom:1px solid #262626;text-align:left}
+.hx th{color:#8a8783;font-weight:500;font-size:11px}
+.hx .side{width:200px;border-left:1px solid #2a2a2a;padding:14px;display:flex;flex-direction:column;gap:5px;flex:none}
+.hx .side h4{margin:8px 0 2px;font-size:11px;color:#8a8783;font-weight:500}
+.hx .msg{margin:0 0 12px}
+.hx .you{background:#262626;border-radius:12px;padding:8px 12px;margin-left:auto;width:fit-content}
+.hx .tool{color:#8a8783;font-size:12px}
+.hx .draft{max-width:720px;border:1px solid #3b3b3b;border-radius:10px;padding:8px 10px;background:#1f1f1f}
+.hx .btn{display:inline-block;border-radius:7px;padding:4px 10px;margin-top:6px;margin-right:6px;border:1px solid #444}
+.hx .btn.p{background:#e8e6e3;color:#111;border-color:#e8e6e3}
+.hx .tip{border-bottom:1px dotted #8a8783;cursor:help;position:relative}
+.hx .bubble{position:absolute;left:0;top:18px;background:#333;color:#eee;padding:6px 8px;border-radius:6px;width:160px;font-size:11px;z-index:2}
+.lbl{font-weight:600;margin:14px 0 6px}
+</style>
+
+<div class="lbl">1 · Home</div>
+<div class="hx">
+  <div class="sb">
+    <div class="brand">Harness Control</div>
+    <div class="it on">+ New agent</div><div class="it">⌕ Search</div><div class="it">◷ Schedules</div><div class="it">⚙ Settings</div>
+    <div class="sec"><span>Needs you</span><span>2</span></div>
+    <div class="it"><span class="dot y"></span>Gmail triage<span class="cnt">3 drafts</span></div>
+    <div class="it"><span class="dot y"></span>Job offers<span class="cnt">1</span></div>
+    <div class="sec"><span>Running</span><span>1</span></div>
+    <div class="it"><span class="dot g"></span>PR check</div>
+    <div class="sec"><span>Recent</span></div>
+    <div class="it"><span class="dot n"></span>Social outreach</div>
+    <div class="it"><span class="dot r"></span>K8s health check</div>
+    <div class="it">All agents <span class="cnt">34</span></div>
+    <div class="stop">■ Stop everything</div>
+  </div>
+  <div class="main">
+    <div class="top">Home</div>
+    <div class="body">
+      <div class="hello">What should an agent do?</div>
+      <div class="ask">Sort my Gmail every morning and draft replies to recruiters…</div>
+      <div class="chips"><span class="chip">Runs on: hcc-dev ▾</span><span class="chip">Model: Qwen 3.8 ▾</span><span class="chip">Every morning ▾</span></div>
+      <div class="cards">
+        <div class="card2"><b>2 agents wait for you</b><span class="muted">Gmail triage has 3 drafts to approve</span></div>
+        <div class="card2"><b>Spent today</b><span class="muted">$0.42 of $5.00</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="lbl">2 · All agents (the list)</div>
+<div class="hx">
+  <div class="sb">
+    <div class="brand">Harness Control</div>
+    <div class="it">+ New agent</div><div class="it">⌕ Search</div><div class="it">◷ Schedules</div><div class="it">⚙ Settings</div>
+    <div class="sec"><span>Needs you</span><span>2</span></div>
+    <div class="it"><span class="dot y"></span>Gmail triage<span class="cnt">3 drafts</span></div>
+    <div class="it"><span class="dot y"></span>Job offers<span class="cnt">1</span></div>
+    <div class="sec"><span>Running</span><span>1</span></div>
+    <div class="it"><span class="dot g"></span>PR check</div>
+    <div class="sec"><span>Recent</span></div>
+    <div class="it"><span class="dot n"></span>Social outreach</div>
+    <div class="it"><span class="dot r"></span>K8s health check</div>
+    <div class="it on">All agents <span class="cnt">34</span></div>
+    <div class="stop">■ Stop everything</div>
+  </div>
+  <div class="main">
+    <div class="top">All agents</div>
+    <div class="body">
+      <div class="search">Search agents…</div>
+      <div class="chips l"><span class="chip on">All 34</span><span class="chip">Needs you 2</span><span class="chip">Running 1</span><span class="chip">Scheduled 12</span><span class="chip">Failed 1</span><span class="chip">Runner ▾</span></div>
+      <table>
+        <tr><th>Agent</th><th>Status</th><th>Runner</th><th>Next / last run</th></tr>
+        <tr><td><span class="dot y"></span> Gmail triage</td><td>waits for you</td><td>hcc-dev</td><td class="muted">today 07:00</td></tr>
+        <tr><td><span class="dot y"></span> Job offers</td><td>waits for you</td><td>hcc-dev</td><td class="muted">today 07:15</td></tr>
+        <tr><td><span class="dot g"></span> PR check</td><td>running</td><td>openclaw</td><td class="muted">now</td></tr>
+        <tr><td><span class="dot r"></span> K8s health check</td><td>failed</td><td>hcc-dev</td><td class="muted">yesterday</td></tr>
+        <tr><td><span class="dot n"></span> Social outreach</td><td>scheduled</td><td>this Mac</td><td class="muted">Fri 09:00</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="lbl">3 · One agent (here: Gmail triage)</div>
+<div class="hx">
+  <div class="sb">
+    <div class="brand">Harness Control</div>
+    <div class="it">+ New agent</div><div class="it">⌕ Search</div><div class="it">◷ Schedules</div><div class="it">⚙ Settings</div>
+    <div class="sec"><span>Needs you</span><span>2</span></div>
+    <div class="it on"><span class="dot y"></span>Gmail triage<span class="cnt">3 drafts</span></div>
+    <div class="it"><span class="dot y"></span>Job offers<span class="cnt">1</span></div>
+    <div class="sec"><span>Running</span><span>1</span></div>
+    <div class="it"><span class="dot g"></span>PR check</div>
+    <div class="sec"><span>Recent</span></div>
+    <div class="it"><span class="dot n"></span>Social outreach</div>
+    <div class="it">All agents <span class="cnt">34</span></div>
+    <div class="stop">■ Stop everything</div>
+  </div>
+  <div class="main">
+    <div class="top">Gmail triage <span class="muted" style="margin-left:8px">· waits for you</span></div>
+    <div class="body">
+      <div class="msg">I sorted 14 new mails. 3 need a reply; I drafted them.</div>
+      <div class="msg tool">▸ Read 14 messages · ▸ Created 3 drafts</div>
+      <div class="msg draft"><b>Draft: Re: Senior DevOps role</b><div class="muted">Thanks for reaching out — I'd be happy to talk…</div><span class="btn p">Approve &amp; send</span><span class="btn">Edit</span><span class="btn">Discard</span></div>
+      <div class="msg you">Shorter, and skip the newsletters</div>
+      <div class="ask" style="margin-top:12px;max-width:none">Reply to the agent…</div>
+    </div>
+  </div>
+  <div class="side">
+    <h4>Environment</h4><div>Runner · hcc-dev</div><div>Model · Qwen 3.8</div>
+    <h4>May reach</h4><div><span class="tip">gmail.googleapis.com<span class="bubble">Allowed because the task reads your mail. Sending needs your click.</span></span></div>
+    <h4>Budget</h4><div>$0.42 / $2.00</div>
+    <h4>Runs</h4><div class="muted">Every morning 07:00 · last 14 runs ▸</div>
+  </div>
+</div>

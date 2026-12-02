@@ -9,27 +9,7 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="#/dashboard">
-    <img src="icon.svg" alt="" width="24" height="24">
-    <span>Harness Control Center</span>
-  </a>
-  <nav aria-label="Main">
-    <a href="#/dashboard" data-nav="dashboard">Dashboard</a>
-    <a href="#/jobs" data-nav="jobs">Jobs</a>
-    <a href="#/schedules" data-nav="schedules">Schedules</a>
-    <a href="#/sessions" data-nav="sessions">Sessions</a>
-    <a href="#/harnesses" data-nav="harnesses">Harnesses</a>
-    <a href="#/models" data-nav="models">Connections</a>
-    <a href="#/network" data-nav="network">Network</a>
-    <a href="#/runners" data-nav="runners">Runners</a>
-    <a href="#/credentials" data-nav="credentials">Secrets &amp; variables</a>
-  </nav>
-  <button type="button" id="stop-all" class="danger" title="Kill switch: stop every job on every runner and refuse new ones">Stop everything</button>
-</header>
-<section id="approvals" aria-live="assertive" hidden></section>
-<div id="notice" role="status" aria-live="polite" hidden></div>
-<main id="view" tabindex="-1"></main>
+<div id="shell"></div>
 <dialog id="dialog"></dialog>
 </body>
 </html>
