@@ -18,8 +18,6 @@ const DefaultContactTimeout = 72 * time.Hour
 // contactSaveEvery throttles persisting the time of the last contact.
 const contactSaveEvery = time.Minute
 
-// Contact records that a person (or their Control Center) reached the
-// runner.
 // leaseLapsed reports whether nobody has contacted the runner within the
 // contact lease. The caller holds r.mu: the same lock Contact takes to
 // write the clock, so a supervisor's start or decide never reads it torn.
@@ -27,6 +25,8 @@ func (r *Runner) leaseLapsed() bool {
 	return r.cfg.ContactTimeout > 0 && r.cfg.Now().Sub(r.lastContact) >= r.cfg.ContactTimeout
 }
 
+// Contact records that a person (or their Control Center) reached the
+// runner.
 func (r *Runner) Contact() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
