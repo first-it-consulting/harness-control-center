@@ -2,6 +2,7 @@ package spec
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -392,7 +393,8 @@ func TestPlainWordsNameTheSentenceNotTheLibrary(t *testing.T) {
 	}
 	var fe *FieldError
 	for _, e := range joined.Unwrap() {
-		if f, ok := e.(*FieldError); ok && strings.Contains(f.Msg, "whole number") {
+		var f *FieldError
+		if errors.As(e, &f) && strings.Contains(f.Msg, "whole number") {
 			fe = f
 		}
 	}
