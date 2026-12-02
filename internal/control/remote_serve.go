@@ -118,9 +118,20 @@ func (rl *remoteListener) pair(w http.ResponseWriter, r *http.Request) {
 // device is everything else: a paired device token or nothing.
 func (rl *remoteListener) device(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
+		ip, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			ip = r.RemoteAddr
+		}
 		token := r.Header.Get(sessionHeader)
+		if rl.hub.blocked(ip) {
+			// The address earned its block with bad tokens; a good
+			// token waits it out too, so the block means something.
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed attempts from this address; try again later"})
+			return
+		}
 		name, ok := rl.hub.check(token)
 		if !ok {
+			rl.hub.badToken(ip)
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "this device is not paired any more: open /pair and enter a new code"})
 			return
 		}

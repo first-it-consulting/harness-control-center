@@ -53,6 +53,47 @@ func newRemoteHub(now func() time.Time, log *slog.Logger, save func([]Device) er
 type failState struct {
 	count int
 	until time.Time
+	// touch is the last failure time: an address that gave up fades
+	// out of the map instead of accumulating forever.
+	touch time.Time
+}
+
+// blocked says whether address ip is inside a failure block window.
+func (h *remoteHub) blocked(ip string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st, ok := h.fails[ip]
+	return ok && st.until.After(h.now())
+}
+
+// badToken records one failed API call from ip: five of them, like the
+// pairing codes, block the address for a quarter of an hour.
+func (h *remoteHub) badToken(ip string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.bumpLocked(ip)
+}
+
+// bumpLocked counts one failure from ip and sweeps addresses that fell
+// silent a block-window ago; callers hold h.mu.
+func (h *remoteHub) bumpLocked(ip string) {
+	now := h.now()
+	for k, st := range h.fails {
+		if now.Sub(st.touch) > pairBlock && !st.until.After(now) {
+			delete(h.fails, k)
+		}
+	}
+	st, ok := h.fails[ip]
+	if !ok {
+		st = &failState{}
+		h.fails[ip] = st
+	}
+	st.touch = now
+	st.count++
+	if st.count >= pairMaxFail {
+		st.count = 0
+		st.until = now.Add(pairBlock)
+	}
 }
 
 // load adopts the devices from the config file at startup.
@@ -111,16 +152,7 @@ func (h *remoteHub) pair(ip, code, name string) (string, error) {
 		return "", errors.New("too many failed attempts from this address; try again later")
 	}
 	fail := func(err error) (string, error) {
-		st, ok := h.fails[ip]
-		if !ok {
-			st = &failState{}
-			h.fails[ip] = st
-		}
-		st.count++
-		if st.count >= pairMaxFail {
-			st.count = 0
-			st.until = h.now().Add(pairBlock)
-		}
+		h.bumpLocked(ip)
 		return "", err
 	}
 	name = strings.TrimSpace(name)

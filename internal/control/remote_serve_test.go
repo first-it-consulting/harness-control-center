@@ -283,3 +283,26 @@ func TestRemotePairPageAssets(t *testing.T) {
 		t.Error("the whole web directory is served")
 	}
 }
+
+func TestRemoteBadTokensRateLimited(t *testing.T) {
+	srv, hub := testRemote(t, nil)
+	code, _, _ := hub.newPairCode()
+	rep := doRemote(t, srv, "POST", "/api/pair", `{"code":"`+code+`","name":"x"}`, nil)
+	if rep.code != http.StatusOK {
+		t.Fatalf("pair got %d", rep.code)
+	}
+	var out struct{ Token string }
+	if err := json.Unmarshal(rep.body, &out); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		rep := doRemote(t, srv, "GET", "/api/me", "", map[string]string{sessionHeader: "wrong"})
+		if rep.code != http.StatusUnauthorized {
+			t.Fatalf("bad token %d got %d, want 401", i, rep.code)
+		}
+	}
+	rep = doRemote(t, srv, "GET", "/api/me", "", map[string]string{sessionHeader: out.Token})
+	if rep.code != http.StatusTooManyRequests {
+		t.Errorf("a good token from the blocked address got %d, want 429", rep.code)
+	}
+}

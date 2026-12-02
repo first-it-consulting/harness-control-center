@@ -1,6 +1,7 @@
 package control
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -166,5 +167,46 @@ func TestLoadDevicesFromConfig(t *testing.T) {
 	h.load([]Device{{Name: "old phone", TokenHash: hashToken("tok"), Created: time.Unix(1700000000, 0).UTC()}})
 	if name, ok := h.check("tok"); !ok || name != "old phone" {
 		t.Errorf("a device from the config file does not work: %q %v", name, ok)
+	}
+}
+
+func TestBadTokensBlockTheIP(t *testing.T) {
+	base := time.Unix(1700000000, 0).UTC()
+	now := base
+	h := newRemoteHub(func() time.Time { return now }, slog.New(slog.DiscardHandler),
+		func([]Device) error { return nil }, func() string { return "https://h/pair?code=" })
+	for i := 0; i < 5; i++ {
+		if h.blocked("10.0.0.9") {
+			t.Fatalf("blocked after only %d", i)
+		}
+		h.badToken("10.0.0.9")
+	}
+	if !h.blocked("10.0.0.9") {
+		t.Error("five bad tokens did not block the address")
+	}
+	if h.blocked("10.0.0.8") {
+		t.Error("another address was blocked too")
+	}
+	now = base.Add(15*time.Minute + time.Second)
+	if h.blocked("10.0.0.9") {
+		t.Error("the block outlived its fifteen minutes")
+	}
+}
+
+func TestFailureEntriesExpireAway(t *testing.T) {
+	base := time.Unix(1700000000, 0).UTC()
+	now := base
+	h := newRemoteHub(func() time.Time { return now }, slog.New(slog.DiscardHandler),
+		func([]Device) error { return nil }, func() string { return "https://h/pair?code=" })
+	for i := 0; i < 50; i++ {
+		h.badToken(fmt.Sprintf("10.0.%d.%d", i/256, i%256))
+	}
+	now = base.Add(2 * time.Hour)
+	h.badToken("10.9.9.9") // any touch sweeps
+	h.mu.Lock()
+	n := len(h.fails)
+	h.mu.Unlock()
+	if n > 2 {
+		t.Errorf("%d failure entries an hour after everyone gave up", n)
 	}
 }
