@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
@@ -291,14 +292,22 @@ func plainParseError(data []byte, err error) error {
 	if len(issues) == 0 {
 		return err
 	}
-	var root yaml.Node
-	if yaml.Unmarshal(data, &root) != nil {
-		root = yaml.Node{} // the file does not parse at all: no settings to name
+	// Every document in the file is indexed, not just the first: a bundle is
+	// read as one file by a person who has to fix it, and a problem in the
+	// third document would otherwise be named by line number alone.
+	var roots []*yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var n yaml.Node
+		if err := dec.Decode(&n); err != nil {
+			break
+		}
+		roots = append(roots, &n)
 	}
 	// One walk over the file for every problem: the editor re-checks the
 	// document as a person types, and a file with thousands of problems would
 	// otherwise cost thousands of walks.
-	idx := indexSettings(&root)
+	idx := indexSettings(roots)
 
 	more := 0
 	if len(issues) > plainMaxIssues {
@@ -442,15 +451,17 @@ type index struct {
 // short; the bound is here for hand-made input.
 const maxPlainDepth = 128
 
-func indexSettings(root *yaml.Node) *index {
-
+func indexSettings(roots []*yaml.Node) *index {
 	ix := &index{
 		byValue: map[[2]int]where{},
 		byKey:   map[[2]int]where{},
 		byLine:  map[int]where{},
 	}
-	if root != nil {
-		indexWalk(root, nil, ix, 0)
+	// Marks are absolute over the file, so one index serves every document.
+	for _, r := range roots {
+		if r != nil {
+			indexWalk(r, nil, ix, 0)
+		}
 	}
 	return ix
 }

@@ -34,6 +34,32 @@ func deny(format string, args ...any) Decision {
 // for concurrent use.
 type Engine struct {
 	h *spec.Harness
+	// supervised and supervisor are who an engine knows about the other
+	// agents around this harness (ADR-0023): the catalog a supervisor was
+	// started with, and the supervisor an agent was started under. They are
+	// only ever set through the With* methods below, which copy, so an
+	// engine stays immutable and a person reading an explanation later sees
+	// the same agents the run was approved with.
+	supervised []*spec.Harness
+	supervisor *spec.Harness
+}
+
+// WithSupervised returns an engine that knows the agents this harness
+// supervises. Whoever holds the bundle - the Control Center or the runner -
+// calls it; a supervisor started without one explains itself as watching
+// nothing rather than guessing.
+func (e *Engine) WithSupervised(agents []*spec.Harness) *Engine {
+	c := *e
+	c.supervised = slices.Clone(agents)
+	return &c
+}
+
+// WithSupervisor returns an engine that knows the supervisor this harness
+// runs under, so the agent's own explanation can say what may be done to it.
+func (e *Engine) WithSupervisor(sup *spec.Harness) *Engine {
+	c := *e
+	c.supervisor = sup
+	return &c
 }
 
 // New returns an engine for h. h must come from spec.Parse (or have passed

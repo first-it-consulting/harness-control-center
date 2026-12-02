@@ -47,6 +47,19 @@ const (
 	MaxEnv            = 64
 	MaxEnvValueBytes  = 4096
 	// Bounds of spec.session.idleTimeout (ADR-0022).
+	// DefaultSuperviseStarts is how many runs a supervisor job may start
+	// when its harness does not say.
+	DefaultSuperviseStarts = 5
+	// MinSuperviseStarts / MaxSuperviseStarts bound that number.
+	MinSuperviseStarts = 1
+	MaxSuperviseStarts = 50
+	// DefaultSuperviseApprovals is how many approval decisions a supervisor
+	// may make in a rolling 24 hours when approving is on.
+	DefaultSuperviseApprovals = 50
+	// MinSuperviseApprovals / MaxSuperviseApprovals bound that number.
+	MinSuperviseApprovals = 1
+	MaxSuperviseApprovals = 500
+
 	MinSessionIdle = time.Minute
 	MaxSessionIdle = 24 * time.Hour
 )
@@ -80,6 +93,14 @@ func (h *Harness) ApplyDefaults() {
 		s.Budget.MaxTokens = DefaultMaxTokens
 	}
 	// Only a harness that opted in gets a session; nil stays "no session".
+	if s.Supervise != nil {
+		if s.Supervise.MaxStarts == 0 {
+			s.Supervise.MaxStarts = DefaultSuperviseStarts
+		}
+		if s.Supervise.Approve.MaxPerDay == 0 {
+			s.Supervise.Approve.MaxPerDay = DefaultSuperviseApprovals
+		}
+	}
 	if s.Session != nil && s.Session.IdleTimeout.Duration == 0 {
 		s.Session.IdleTimeout.Duration = DefaultSessionIdle
 	}

@@ -69,6 +69,8 @@ func (h *Harness) Validate() error {
 	validateTarget(s.Target, add)
 	validateTrigger(&s.Trigger, add)
 	validateSession(s, add)
+	validateSupervisor(s, add)
+	validateSupervise(s, add)
 	validateSandbox(&s.Sandbox, add)
 	validatePermissions(&s.Permissions, add)
 	if s.Model != nil {
@@ -499,4 +501,121 @@ func isPrivateName(name string) bool {
 		}
 	}
 	return false
+}
+
+// validateSupervisor checks the one name an agent gives to the harness that
+// watches it. A wrong name here means a person believes someone is keeping
+// watch over an agent that nobody is watching, so it is checked as strictly
+// as a harness name.
+func validateSupervisor(s *Spec, add addFunc) {
+	if s.Supervisor == "" {
+		return
+	}
+	if !nameRe.MatchString(s.Supervisor) {
+		add("spec.supervisor", "%q is not a harness name. Use the letters, numbers and dashes a name is made of.", s.Supervisor)
+	}
+}
+
+// validateSupervise checks a harness that says it will watch other agents
+// (ADR-0023). Two rules hold it: it has to stay reachable, so it must be a
+// live session; and it reads text its agents read and wrote, so everything
+// that could carry that text out - a secret, a credential, a tool, another
+// host, a machine on the local network - is refused here rather than left to
+// the prompt. Each refusal says what was taken away and why, in the sentence
+// a person reads.
+func validateSupervise(s *Spec, add addFunc) {
+	su := s.Supervise
+	if su == nil {
+		return
+	}
+	if s.Session == nil {
+		add("spec.supervise", "a supervisor has to be a live session as well, so add spec.session. Without one the job ends after its first turn and there is nothing left to watch.")
+	}
+	if s.Supervisor != "" {
+		add("spec.supervisor", "a supervisor cannot be supervised itself (here by %q). Two of them naming each other, or one naming itself, turns \"who decides for this agent\" into a question with no answer - and a supervisor that approves for itself is the one thing this is not for.",
+			s.Supervisor)
+	}
+	if su.MaxStarts < MinSuperviseStarts || su.MaxStarts > MaxSuperviseStarts {
+		add("spec.supervise.maxStarts", "must be a whole number of runs from %d to %d, and %d is not.",
+			MinSuperviseStarts, MaxSuperviseStarts, su.MaxStarts)
+	}
+	if su.Approve.MaxPerDay < MinSuperviseApprovals || su.Approve.MaxPerDay > MaxSuperviseApprovals {
+		add("spec.supervise.approve.maxPerDay", "must be a whole number of decisions from %d to %d, and %d is not.",
+			MinSuperviseApprovals, MaxSuperviseApprovals, su.Approve.MaxPerDay)
+	}
+
+	// Everything below is the lockdown: what a reader of untrusted text may
+	// not be handed.
+	why := "a supervisor reads what its agents read and wrote, so anything it can send out could go with text it only repeated"
+	if len(s.Permissions.Secrets) > 0 {
+		add("spec.permissions.secrets", "a supervisor cannot be given secrets: %s.", why)
+	}
+	if len(s.Permissions.Tools.Install) > 0 {
+		add("spec.permissions.tools.install", "a supervisor cannot have tools installed: %s.", why)
+	}
+	if s.Permissions.Subagents.Max > 0 {
+		add("spec.permissions.subagents", "a supervisor cannot spawn subagents: %s.", why)
+	}
+	if len(s.MCP.Servers) > 0 {
+		add("spec.mcp", "a supervisor cannot use MCP servers: %s.", why)
+	}
+	if len(s.A2A.Agents) > 0 {
+		add("spec.a2a", "a supervisor cannot talk to A2A agents: %s.", why)
+	}
+	if s.Permissions.Network.AllowPrivateNetworks {
+		add("spec.permissions.network.allowPrivateNetworks", "a supervisor cannot be allowed to reach the local network: %s.", why)
+	}
+	// The model's own credential and its own host and port are not a
+	// widening: they are how the supervisor thinks at all. Everything else
+	// on that machine, and every name under the domain it lives in, is.
+	mHost, mPort := "", 0
+	if s.Model != nil {
+		_, h, port := s.Model.EndpointHostPort()
+		mHost, mPort = NormalizeHost(h), port
+	}
+	allowed := ""
+	if s.Model != nil {
+		allowed = s.Model.Credential
+	}
+	for _, c := range s.Permissions.Credentials {
+		if c != allowed {
+			add("spec.permissions.credentials", "a supervisor may only be given the credential of its own model%s: %s.",
+				named(allowed), why)
+			break
+		}
+	}
+	for _, r := range s.Permissions.Network.Egress {
+		if strings.HasPrefix(r.Host, "*.") {
+			add("spec.permissions.network.egress", "a supervisor cannot use a wildcard host (%s): %s. It may only reach the host of its own model (%s), named exactly.",
+				r.Host, why, mHost)
+			break
+		}
+		if mHost == "" || NormalizeHost(r.Host) != mHost {
+			add("spec.permissions.network.egress", "a supervisor may only reach the host of its own model%s: %s.",
+				named(mHost), why)
+			break
+		}
+		if len(r.Ports) != 1 || r.Ports[0] != mPort {
+			add("spec.permissions.network.egress", "a supervisor may only reach the host of its own model (%s) on the port its model is reached on (%d), and this rule names %s. Another port there opens whatever else answers on that machine: %s.",
+				mHost, mPort, portList(r.Ports), why)
+			break
+		}
+	}
+}
+
+// named puts a value in a sentence, or says there was none to name.
+func named(v string) string {
+	if v == "" {
+		return ""
+	}
+	return " (" + v + ")"
+}
+
+// portList puts the ports of one rule in a sentence.
+func portList(ports []int) string {
+	parts := make([]string, 0, len(ports))
+	for _, p := range ports {
+		parts = append(parts, strconv.Itoa(p))
+	}
+	return strings.Join(parts, ", ")
 }

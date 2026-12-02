@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // Risk is a coarse, explainable rating shown to the user before a
@@ -38,6 +40,7 @@ func (r Risk) String() string {
 //	+1 any subagents          +2 private networks
 //	+1 http model endpoint    +1 runs unattended (schedule or loop)
 //	+3 secrets handed to the agent (always high: it can read and send them)
+//	+1 controls other agents  +3 decides approvals for them by its prompt
 //
 // 0 is low, 1-2 medium, 3+ high.
 func (e *Engine) Risk() (Risk, []string) {
@@ -98,6 +101,14 @@ func (e *Engine) Risk() (Risk, []string) {
 	}
 	if t := e.h.Spec.Trigger; t.Schedule != "" || t.Loop != nil {
 		bump(1, "runs again and again without anyone watching")
+	}
+	// A supervisor acts on other agents, and approving for them is the
+	// dangerous half: it decides by a prompt, on text it only read.
+	if su := e.h.Spec.Supervise; su != nil {
+		bump(1, "controls other agents")
+		if su.Approve.Enabled {
+			bump(3, "decides approvals for other agents by its prompt")
+		}
 	}
 	switch {
 	case score == 0:
@@ -170,6 +181,17 @@ func (e *Engine) Explain() []string {
 		lines = append(lines, "Live session: people using this runner or the Control Center can send the agent messages while it runs. "+
 			"After each turn it waits up to "+shortDur(s.Session.IdleTimeout.Duration)+
 			" for a message, keeping its sandbox; the sandbox timeout still ends it.")
+	}
+
+	if su := s.Supervise; su != nil {
+		lines = append(lines, explainSupervises(su, e.supervised)...)
+	}
+	if sup := e.supervisor; sup != nil {
+		word := "Supervised by " + sup.Metadata.Name + ": it may read this agent's conversation, send it messages, start and stop it."
+		if sup.Spec.Supervise != nil && sup.Spec.Supervise.Approve.Enabled {
+			word = strings.TrimSuffix(word, ".") + ", and decide its approval requests."
+		}
+		lines = append(lines, word)
 	}
 
 	if len(p.Network.Egress) == 0 {
@@ -324,4 +346,31 @@ func (e *Engine) Reach() Reach {
 		r.Hosts = append(r.Hosts, ReachHost{Host: h.Host, Ports: slices.Clone(h.Ports)})
 	}
 	return r
+}
+
+// explainSupervises says what a supervisor may do to the agents it was
+// started with, and what it may not. The names matter: "it can control other
+// agents" is not a fact a person can weigh, "it can control gmail-triage and
+// nightly-triage" is.
+func explainSupervises(su *spec.Supervise, agents []*spec.Harness) []string {
+	var lines []string
+	if len(agents) == 0 {
+		lines = append(lines, "Supervises no agents in this run: it has nothing to watch.")
+	} else {
+		names := make([]string, 0, len(agents))
+		for _, a := range agents {
+			names = append(names, a.Metadata.Name)
+		}
+		lines = append(lines, fmt.Sprintf("Supervises %d agents: %s.", len(agents), strings.Join(names, ", "))+
+			fmt.Sprintf(" It may read their conversations, send them messages and start up to %d runs of them, "+
+				"and each run starts from the harness as it was when this supervisor started, not from whatever the library holds under that name later.",
+				su.MaxStarts))
+	}
+	if su.Approve.Enabled {
+		lines = append(lines, fmt.Sprintf("It may approve or deny its agents' approval requests by the rules in its prompt, "+
+			"at most %d per day; you can take this away at any time.", su.Approve.MaxPerDay))
+	} else {
+		lines = append(lines, "It cannot approve anything: every gate its agent reaches goes to a person.")
+	}
+	return lines
 }
