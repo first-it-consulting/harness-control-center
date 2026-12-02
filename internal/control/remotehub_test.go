@@ -223,7 +223,7 @@ func TestPairRefusesUnreadableNames(t *testing.T) {
 		}
 		return c
 	}
-	bad := []string{"", "a\nb", "a\tb", "del\x7f", "bad‮name", "zero​width", strings.Repeat("x", 41)}
+	bad := []string{"", "a\nb", "a\tb", "del\x7f", "bad\u202ename", "zero\u200bwidth", strings.Repeat("x", 41)}
 	for i, name := range bad {
 		ip := fmt.Sprintf("10.0.0.%d", i+1) // one address each: the fifth failure would block it
 		if _, err := h.pair(ip, next(), name); err == nil {
