@@ -144,8 +144,10 @@ func (r *Runner) recordSessionEvents(id string, evs []SessionEvent, bad int) {
 		if bad != 1 {
 			word = "lines"
 		}
-		j.session.append(SessionEvent{Kind: EventNotice, Author: AuthorSystem,
-			Text: strconv.Itoa(bad) + " unread " + word + " from the agent"})
+		if last := j.session.append(SessionEvent{Kind: EventNotice, Author: AuthorSystem,
+			Text: strconv.Itoa(bad) + " unread " + word + " from the agent"}); !last.IsZero() {
+			j.LastEvent = last
+		}
 	}
 	turnEnd := false
 	for _, e := range evs {
@@ -153,7 +155,9 @@ func (r *Runner) recordSessionEvents(id string, evs []SessionEvent, bad int) {
 			turnEnd = true
 		}
 	}
-	j.session.append(evs...)
+	if last := j.session.append(evs...); !last.IsZero() {
+		j.LastEvent = last
+	}
 	if turnEnd {
 		r.transitionLocked(j, StateWaiting, "its turn is over, waiting for a message")
 		// Only a job that is really waiting has something to time out:
@@ -272,7 +276,7 @@ func (r *Runner) SendMessage(id, author, text string) error {
 	if j.State.Terminal() {
 		return ErrNotLive
 	}
-	j.session.append(SessionEvent{Kind: EventMessage, Author: author, Text: text})
+	j.LastEvent = j.session.append(SessionEvent{Kind: EventMessage, Author: author, Text: text})
 	j.inbox = append(j.inbox, text)
 	notifySession(j)
 	return nil

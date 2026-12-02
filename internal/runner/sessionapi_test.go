@@ -399,3 +399,36 @@ func TestSessionLateEventsDoNotArmIdle(t *testing.T) {
 		t.Error("events that arrived after the job ended armed an idle timer")
 	}
 }
+
+// The Sessions page lists every session with the time it last said
+// anything. Reading that must not cost a fetch of every conversation, so
+// the job carries it.
+func TestSessionLastEventOnTheJob(t *testing.T) {
+	r, sess, _ := sessionRunner(t, 0)
+	id := startSession(t, r)
+	if j, ok := r.Get(id); !ok || !j.LastEvent.IsZero() {
+		t.Errorf("a session that said nothing has a last event: %+v", j)
+	}
+
+	post(t, sess.handler(t), "/hcc/v1/session/events", resultLine)
+	afterOutput, ok := r.Get(id)
+	if !ok || afterOutput.LastEvent.IsZero() {
+		t.Fatal("output did not set the session's last event time")
+	}
+	if err := r.SendMessage(id, "user", "hi"); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	afterMessage, ok := r.Get(id)
+	if !ok || afterMessage.LastEvent.Before(afterOutput.LastEvent) {
+		t.Errorf("a message did not move the last event time: %v then %v", afterOutput.LastEvent, afterMessage.LastEvent)
+	}
+
+	// A job without a session has no conversation to date.
+	plain, err := r.Submit(harness(t, "  permissions: {network: {egress: [{host: gitlab.com}]}}\n"))
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if j, ok := r.Get(plain); !ok || !j.LastEvent.IsZero() {
+		t.Errorf("a plain job carries a last event time: %+v", j)
+	}
+}

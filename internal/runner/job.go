@@ -72,6 +72,9 @@ type Job struct {
 	// Session marks a live session (ADR-0022): its conversation can be
 	// watched and written to while it runs.
 	Session bool `json:"session,omitempty"`
+	// LastEvent is when a live session last said anything, so a list of
+	// sessions can be ordered and dated without reading every conversation.
+	LastEvent time.Time `json:"lastEvent,omitzero"`
 }
 
 // Status describes a runner.

@@ -915,6 +915,13 @@ func TestSessionThroughTheUI(t *testing.T) {
 	if !strings.Contains(evs.Events[0].Text, "look") {
 		t.Errorf("neutralizing lost the text: %q", evs.Events[0].Text)
 	}
+	// The Sessions page dates its rows from the job list, not from reading
+	// every conversation: the list carries when the session last spoke.
+	if code := ts.do(http.MethodGet, "/api/jobs", nil, &list); code != http.StatusOK ||
+		len(list.Jobs) != 1 || list.Jobs[0].Job.LastEvent.IsZero() {
+		t.Errorf("the job list does not carry the session's last event: %d %+v", code, list.Jobs)
+	}
+
 	// A viewer continues from the last sequence number it saw.
 	var none struct {
 		Events []runner.SessionEvent `json:"events"`

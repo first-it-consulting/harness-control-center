@@ -53,11 +53,13 @@ func newSessionLog(secrets []string) *sessionLog {
 // the cap is reached it records the truncation notice once and drops
 // everything after it: dropping new events keeps the conversation the
 // viewer already read stable.
-func (l *sessionLog) append(evs ...SessionEvent) {
+// append stores the events, masked, and returns the time of the last one
+// (zero when nothing was stored) so the job can carry when it last spoke.
+func (l *sessionLog) append(evs ...SessionEvent) time.Time {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.full {
-		return
+		return time.Time{}
 	}
 	for _, e := range evs {
 		e.Text = string(maskWith(l.pieces, []byte(e.Text)))
@@ -66,13 +68,17 @@ func (l *sessionLog) append(evs ...SessionEvent) {
 			l.events = append(l.events, SessionEvent{Seq: l.seq, At: l.now(), Kind: EventNotice, Author: AuthorSystem, Text: truncatedNotice})
 			l.size += int64(len(truncatedNotice))
 			l.full = true
-			return
+			return l.events[len(l.events)-1].At
 		}
 		l.seq++
 		e.Seq, e.At = l.seq, l.now()
 		l.events = append(l.events, e)
 		l.size += int64(len(e.Text))
 	}
+	if len(l.events) == 0 {
+		return time.Time{}
+	}
+	return l.events[len(l.events)-1].At
 }
 
 // since returns copies of the events after the given sequence number.

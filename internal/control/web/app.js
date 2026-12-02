@@ -300,11 +300,6 @@ async function sessionsView(runner, id) {
       h("p", { class: "muted" }, "Agents that wait for you: read what they did, answer them, end them."))),
     h("div", { class: "sessions-split" }, h("div", { class: "card" }, list), pane));
 
-  // The last event of each session, so the rows can say when it last spoke.
-  // Known sequence numbers mean later refreshes only fetch what is new.
-  const lastSeen = new Map();
-  const key = (j) => j.runner + "/" + j.id;
-
   async function load() {
     let all;
     try {
@@ -314,36 +309,24 @@ async function sessionsView(runner, id) {
       return;
     }
     const sessions = all.jobs.filter((j) => j.session);
-    await Promise.all(sessions.map(async (j) => {
-      const k = key(j);
-      const after = lastSeen.has(k) ? lastSeen.get(k).seq : 0;
-      try {
-        const d = await api("GET", "/api/runners/" + encodeURIComponent(j.runner) + "/jobs/" + encodeURIComponent(j.id) + "/session?after=" + after);
-        const evs = (d && d.events) || [];
-        if (evs.length > 0) lastSeen.set(k, { seq: evs[evs.length - 1].seq, at: evs[evs.length - 1].at });
-        else if (!lastSeen.has(k)) lastSeen.set(k, { seq: 0, at: null });
-      } catch {
-        // A runner that is unreachable keeps the time it last had.
-      }
-    }));
+    // Live ones first; within a group, the one that spoke last on top. The
+    // job carries when it last said anything, so dating the rows costs no
+    // read of the conversations: they can hold 10 MiB each, and this page
+    // gets read on a phone too.
+    const stamp = (j) => j.lastEvent || j.finished || j.started || "";
     sessions.sort((a, b) => {
       const ta = TERMINAL.has(a.state), tb = TERMINAL.has(b.state);
       if (ta !== tb) return ta ? 1 : -1;
-      const aa = (lastSeen.get(key(a)) || {}).at || (a.finished || a.started || "");
-      const bb = (lastSeen.get(key(b)) || {}).at || (b.finished || b.started || "");
-      return String(bb).localeCompare(String(aa));
+      return String(stamp(b)).localeCompare(String(stamp(a)));
     });
     set(list, sessions.length === 0
       ? h("p", { class: "muted" }, "No session jobs yet. A harness with a session: section makes one.")
-      : sessions.map((j) => {
-        const at = (lastSeen.get(key(j)) || {}).at;
-        return h("a", {
-          class: "session-item" + (j.runner === runner && j.id === id ? " active" : ""),
-          href: "#/sessions/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id),
-        },
-        h("div", { class: "session-item-top" }, h("strong", {}, j.harness), badge(j.state)),
-        h("div", { class: "muted" }, j.runner + " - " + (at ? fmtTime(at) : "nothing said yet")));
-      }));
+      : sessions.map((j) => h("a", {
+        class: "session-item" + (j.runner === runner && j.id === id ? " active" : ""),
+        href: "#/sessions/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id),
+      },
+      h("div", { class: "session-item-top" }, h("strong", {}, j.harness), badge(j.state)),
+      h("div", { class: "muted" }, j.runner + " - " + (j.lastEvent ? fmtTime(j.lastEvent) : "nothing said yet")))));
   }
 
   if (runner && id) {
