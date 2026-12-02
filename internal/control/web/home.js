@@ -316,6 +316,10 @@ export function homeView(deps, opts) {
     if (providers.length === 0) {
       return ["No model connection is set up yet. Add one under Settings, or ", form, " instead."];
     }
+    if (providers.length > 1) {
+      return ["This connection did not list its models, so nothing can be chosen. Pick ",
+        h("em", {}, "another connection"), " above, or ", form, " instead."];
+    }
     return ["This connection did not list its models, so nothing can be chosen. ", form, " instead."];
   }
 

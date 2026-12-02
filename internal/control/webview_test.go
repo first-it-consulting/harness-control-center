@@ -905,6 +905,10 @@ if (!hasText(root5, "did not list its models")) {
   throw new Error("it does not say why nothing can be chosen: " + root5.textContent.slice(0, 240));
 }
 if (!hasText(root5, "form")) throw new Error("there is no way to the form when the models are unknown: " + root5.textContent.slice(0, 200));
+// One connection that does not answer is not the end of it: another may.
+if (!hasText(root5, "another connection")) {
+  throw new Error("it does not say to try another connection: " + root5.textContent.slice(0, 240));
+}
 mode = "ok";
 
 // One source that cannot be read must not blank the page: the person still
