@@ -202,4 +202,4 @@ func TestSuperviseApprovalsAndDecide(t *testing.T) {
 	if code := cmdSupervise([]string{"decide", "ap1", "yes"}, strings.NewReader(""), &out, &errs); code != 1 {
 		t.Errorf("decide without a reason exited %d, want 1: %s", code, errs.String())
 	}
-	}
+}

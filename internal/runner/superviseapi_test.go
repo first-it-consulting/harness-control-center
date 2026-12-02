@@ -3,12 +3,13 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"github.com/first-it-consulting/harness-control-center/internal/spec"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // The supervise API is a supervisor's only way to its agents: the same per-job
