@@ -260,3 +260,39 @@ func TestAgentsEndpointTodaySpendUnknown(t *testing.T) {
 		t.Errorf("today: %+v, want the tokens counted anyway", out.Today)
 	}
 }
+
+// The sidebar groups agents under their supervisor, so the agent view
+// carries who supervises it and whom a supervisor holds - read from the
+// newest run, where the person's approval actually wrote them.
+func TestAgentsCarryTheirSupervision(t *testing.T) {
+	ts := newTestServer(t)
+	for _, name := range []struct{ name, desc string }{{"boss", "watches"}, {"worker", "works"}} {
+		if code := ts.do(http.MethodPut, "/api/harnesses",
+			map[string]string{"yaml": harnessNamed(name.name, name.desc)}, nil); code != http.StatusOK {
+			t.Fatalf("save %s: %d", name.name, code)
+		}
+	}
+	now := time.Now().UTC()
+	jobs := []runner.Job{
+		{ID: "job-boss", Harness: "boss", State: runner.StateRunning, Created: now,
+			Supervise: &runner.SuperviseState{Agents: []string{"worker"}, MaxPerDay: 3}},
+		{ID: "job-worker", Harness: "worker", State: runner.StateRunning, Created: now, Supervisor: "boss"},
+	}
+	ts.addRunner(t, "local", fakeRunner(t, jobs, nil, nil))
+	var out struct {
+		Agents []AgentView `json:"agents"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("agents: %d", code)
+	}
+	by := map[string]AgentView{}
+	for _, a := range out.Agents {
+		by[a.Name] = a
+	}
+	if by["boss"].Supervisor != "" || strings.Join(by["boss"].Agents, ",") != "worker" {
+		t.Errorf("the supervisor view says %+v, want it holding worker and nobody above it", by["boss"])
+	}
+	if by["worker"].Supervisor != "boss" {
+		t.Errorf("the agent view says it is supervised by %q, want boss", by["worker"].Supervisor)
+	}
+}

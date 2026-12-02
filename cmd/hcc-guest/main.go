@@ -33,6 +33,7 @@ const usage = `usage:
   hcc-guest vsock-proxy 127.0.0.1:PORT VSOCK-PORT
   hcc-guest session -- COMMAND [ARGS]
   hcc-guest tcp-forward CONFIG.json
+  hcc-guest supervise list|read|say|start|stop  (hcc-guest supervise for help)
 `
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -51,6 +52,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return sessionRelay(args[1:], stdin, stdout, stderr)
 	case "tcp-forward":
 		return cmdTCPForward(args[1:], stderr)
+	case "supervise":
+		return cmdSupervise(args[1:], stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "hcc-guest: unknown command %q\n%s", args[0], usage)
 		return 2

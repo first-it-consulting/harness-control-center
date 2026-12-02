@@ -490,6 +490,7 @@ function checkBlock(c) {
     h("p", {}, "Risk: ", badge(c.risk, c.risk)),
     (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
     h("ul", { class: "explain" }, c.explain.map((l) => h("li", {}, l))),
+    (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
   ];
 }
 
@@ -530,6 +531,9 @@ async function runDialog(doc) {
     start.disabled = true;
     try {
       const body = { runner: select.value, yaml: doc, confirmed: true };
+      // A supervisor's run carries the agent list the person read: the run
+      // refuses when the library no longer holds exactly those.
+      if (c.supervising) body.supervises = (c.supervises || []).slice();
       if (!pwBox.hidden && pw.value !== "") body.sudoPassword = pw.value;
       pw.value = "";
       const r = await api("POST", "/api/runs", body);
@@ -1125,8 +1129,18 @@ async function loadApprovals() {
   } catch {
     return; // the views report connection problems
   }
-  set(approvalsBox, ...data.approvals.map(approvalCard));
+  const dec = await api("GET", "/api/approvals/decisions").catch(() => ({ decisions: [] }));
+  // The three most recent decisions ride along, so "who answered that,
+  // and why" reads here too and not only on the agent's own page.
+  const done = (dec.decisions || []).slice(-3).reverse();
+  set(approvalsBox, ...data.approvals.map(approvalCard), ...done.map(decidedLine));
   approvalsBox.hidden = data.approvals.length === 0;
+}
+
+function decidedLine(d) {
+  return h("p", { class: "approval-decided muted" },
+    (d.approved ? "Approved" : "Denied") + " by " + d.decidedBy + " on " + d.runner + ": " + d.harness +
+    (d.reason ? " - " + d.reason : ""));
 }
 
 function approvalCard(a) {

@@ -122,3 +122,24 @@ func FuzzEncodeForm(f *testing.F) {
 		}
 	})
 }
+
+// The form's Supervising fields ride the encoder like every other value:
+// the empty supervisor name disappears, and what is filled in arrives in
+// the YAML the server checks.
+func TestEncodeFormSupervision(t *testing.T) {
+	doc := `{"apiVersion":"hcc/v1alpha1","kind":"Harness","metadata":{"name":"boss"},
+		"spec":{"runtime":"claude-code","prompt":"watch","supervisor":"",
+		"supervise":{"maxStarts":4,"approve":{"enabled":true,"maxPerDay":5}}}}`
+	out, err := encodeForm(json.RawMessage(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"supervise:", "maxStarts: 4", "enabled: true", "maxPerDay: 5"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q missing from:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "supervisor") {
+		t.Errorf("the empty supervisor name was kept:\n%s", out)
+	}
+}

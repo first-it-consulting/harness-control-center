@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -958,6 +959,14 @@ func (nopProxy) Serve(ctx context.Context, l net.Listener) error { <-ctx.Done();
 
 func startSessionRunner(t *testing.T) string {
 	t.Helper()
+	sock, _ := startSessionRunnerJob(t)
+	return sock
+}
+
+// startSessionRunnerJob is startSessionRunner with the runner too, for
+// tests that ask it what a job ended up holding.
+func startSessionRunnerJob(t *testing.T) (string, *runner.Runner) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix sockets")
 	}
@@ -984,7 +993,7 @@ func startSessionRunner(t *testing.T) string {
 	srv := runnerd.NewServer(r, state, log)
 	go func() { _ = srv.Serve(ctx, l); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return sock
+	return sock, r
 }
 
 // waitForState waits until the job at base has one of the given states.
@@ -1129,5 +1138,232 @@ func TestSessionRoutesOnPlainJobs(t *testing.T) {
 	}
 	if code := ts.do(http.MethodGet, "/api/runners/nope/jobs/job-1/session", nil, &ref); code != http.StatusNotFound {
 		t.Errorf("session on an unknown runner: %d %v, want 404", code, ref)
+	}
+}
+
+// A supervisor runs with the agents it was given: the Control Center
+// collects them from the library - the ones that name it and fit this
+// runner - so the person confirms one document that travels with exactly
+// those agents.
+
+const supHarness = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: boss}
+spec:
+  runtime: claude-code
+  prompt: watch over them
+  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  session: {idleTimeout: 5m}
+  supervise: {maxStarts: 2}
+`
+
+const supAgent = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: worker}
+spec:
+  runtime: claude-code
+  prompt: work
+  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  supervisor: boss
+`
+
+// saveSupLibrary fills the library with the supervisor, its agent, an agent
+// that names a different supervisor, and an agent meant for another runner.
+func saveSupLibrary(t *testing.T, ts *testServer) {
+	t.Helper()
+	drifter := strings.Replace(supAgent, "supervisor: boss", "supervisor: someone-else", 1)
+	drifter = strings.Replace(drifter, "name: worker", "name: drifter", 1)
+	docs := []string{supHarness, supAgent, drifter,
+		strings.Replace(supAgent, "name: worker", "name: stray", 1) + "  target: server:other\n"}
+	for _, doc := range docs {
+		var out map[string]string
+		if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: doc}, &out); code != http.StatusOK {
+			t.Fatalf("save: %d %v", code, out)
+		}
+	}
+}
+
+func TestRunSendsTheSupervisorsBundle(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: supHarness, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	if got := strings.Join(r.Supervised(started["id"]), ","); got != "worker" {
+		t.Errorf("the supervisor job holds %q, want the library's worker and nobody else", got)
+	}
+}
+
+func TestScheduleSendsTheSupervisorsBundle(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	doc := supHarness + "  trigger: {schedule: '0 2 * * *'}\n"
+	var added map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: doc, Confirmed: true}, &added); code != http.StatusCreated || added["schedule"] == "" {
+		t.Fatalf("schedule: %d %v", code, added)
+	}
+	sc, ok := r.GetSchedule(added["schedule"])
+	if !ok {
+		t.Fatal("the schedule did not come back")
+	}
+	if !strings.Contains(string(sc.Document), "name: worker") {
+		t.Errorf("the stored schedule lost the agent it was made with:\n%s", sc.Document)
+	}
+	if strings.Contains(string(sc.Document), "someone-else") || strings.Contains(string(sc.Document), "stray") {
+		t.Errorf("the schedule carries agents that do not belong to it:\n%s", sc.Document)
+	}
+}
+
+// The confirm dialog has to name the agents before the person says yes:
+// "this supervisor will watch worker" is part of what they approve.
+func TestCheckNamesTheAgentsASupervisorWillWatch(t *testing.T) {
+	ts := newTestServer(t)
+	saveSupLibrary(t, ts)
+	var chk Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: supHarness}, &chk); code != http.StatusOK {
+		t.Fatalf("check: %d", code)
+	}
+	if strings.Join(chk.Supervises, ",") != "worker" {
+		t.Errorf("check says it supervises %q, want just the library's worker", chk.Supervises)
+	}
+	// An ordinary harness says nothing about supervising.
+	var plain Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: okHarness}, &plain); code != http.StatusOK {
+		t.Fatalf("check: %d", code)
+	}
+	if len(plain.Supervises) != 0 {
+		t.Errorf("an ordinary harness claims agents: %v", plain.Supervises)
+	}
+}
+
+// "Take away approving" is a button on the supervisor's page: the Control
+// Center passes it to the runner, and the runner remembers it for as long
+// as the job lives.
+func TestRevokeApproveThroughTheControlCenter(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: supHarness, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners/loc/jobs/"+started["id"]+"/revoke-approve", nil, &out); code != http.StatusOK {
+		t.Fatalf("revoke: %d %v", code, out)
+	}
+	j, ok := r.Get(started["id"])
+	if !ok {
+		t.Fatal("the supervisor job is not there")
+	}
+	if j.Supervise == nil || !j.Supervise.ApproveRevoked {
+		t.Errorf("the runner did not take approving away: %+v", j.Supervise)
+	}
+}
+
+// The Approvals page shows who decided what: the decisions of every runner,
+// with the runner's name on each one.
+func TestDecisionsFanOutToTheApprovalsPage(t *testing.T) {
+	ts := newTestServer(t)
+	sock, _ := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	var got struct {
+		Decisions []map[string]any  `json:"decisions"`
+		Errors    map[string]string `json:"errors"`
+	}
+	if code := ts.do(http.MethodGet, "/api/approvals/decisions", nil, &got); code != http.StatusOK {
+		t.Fatalf("decisions: %d %v", code, got)
+	}
+	if len(got.Decisions) != 0 {
+		t.Errorf("a fresh runner has decisions: %v", got.Decisions)
+	}
+	if len(got.Errors) != 0 {
+		t.Errorf("the live runner answered with errors: %v", got.Errors)
+	}
+}
+
+// The explanation is where the person reads what supervision means for the
+// harness in front of them: a supervisor names the agents it takes, an
+// agent names the supervisor that may act on it. A supervisor that is not
+// in the library is not invented.
+func TestCheckExplainsTheSupervision(t *testing.T) {
+	ts := newTestServer(t)
+	saveSupLibrary(t, ts)
+	var chk Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: supHarness}, &chk); code != http.StatusOK {
+		t.Fatalf("check: %d", code)
+	}
+	joined := strings.Join(chk.Explain, "\n")
+	if !strings.Contains(joined, "Supervises 1 agents: worker.") {
+		t.Errorf("the supervisor's explanation does not name its agent:\n%s", joined)
+	}
+	var ag Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: supAgent}, &ag); code != http.StatusOK {
+		t.Fatalf("check agent: %d", code)
+	}
+	joined = strings.Join(ag.Explain, "\n")
+	if !strings.Contains(joined, "Supervised by boss:") {
+		t.Errorf("the agent's explanation does not name its supervisor:\n%s", joined)
+	}
+	var orph Check
+	doc := strings.Replace(supAgent, "supervisor: boss", "supervisor: ghost", 1)
+	doc = strings.Replace(doc, "name: worker", "name: orphan", 1)
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: doc}, &orph); code != http.StatusOK {
+		t.Fatalf("check orphan: %d", code)
+	}
+	for _, l := range orph.Explain {
+		if strings.Contains(l, "Supervised by ghost") {
+			t.Errorf("the explanation invents a supervisor the library does not hold: %q", l)
+		}
+	}
+}
+
+// The confirm dialog names the agents a supervisor takes. The run refuses
+// when the library no longer holds exactly those: what starts is what was
+// read, or nothing.
+func TestRunRefusesWhenTheSupervisorsAgentsChanged(t *testing.T) {
+	ts := newTestServer(t)
+	sock, _ := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	seen := []string{"worker"}
+	req := runRequest{Runner: "loc", YAML: supHarness, Confirmed: true, Supervises: &seen}
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", req, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	var out map[string]string
+	late := strings.Replace(supAgent, "name: worker", "name: late", 1)
+	if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: late}, &out); code != http.StatusOK {
+		t.Fatalf("save late: %d %v", code, out)
+	}
+	var fail map[string]any
+	if code := ts.do(http.MethodPost, "/api/runs", req, &fail); code != http.StatusConflict {
+		t.Fatalf("run after the library changed = %d, want 409: %v", code, fail)
+	}
+	if got := fmt.Sprint(fail["supervises"]); got != "[late worker]" {
+		t.Errorf("the refusal does not say what it would take now: %v", fail["supervises"])
 	}
 }

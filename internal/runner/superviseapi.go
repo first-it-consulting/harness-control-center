@@ -193,7 +193,7 @@ func (a *superviseAPI) start(w http.ResponseWriter, req *http.Request) {
 	// A lapse of contact pauses the schedules, because runs that nobody can
 	// stop are runs nobody is responsible for - and a supervisor starting VMs
 	// on its own is exactly that. Refused before anything is reserved.
-	if r.cfg.ContactTimeout > 0 && r.cfg.Now().Sub(r.lastContact) >= r.cfg.ContactTimeout {
+	if r.leaseLapsed() {
 		r.mu.Unlock()
 		apiError(w, http.StatusServiceUnavailable, fmt.Errorf("supervise: nobody has contacted this runner for %s, so it starts nothing new", r.cfg.ContactTimeout))
 		return
@@ -328,6 +328,18 @@ func (a *superviseAPI) decide(w http.ResponseWriter, req *http.Request) {
 	}
 	if !pending {
 		apiError(w, http.StatusConflict, ErrAlreadyDecided)
+		return
+	}
+	// The same lease that pauses the schedules and the supervisor's starts:
+	// a gate answered while nobody can watch the runner is a decision
+	// nobody can be asked about. Refused before the budget is spent, so a
+	// supervisor tries again the moment a person is back.
+	r := a.r
+	r.mu.Lock()
+	lapsed := r.leaseLapsed()
+	r.mu.Unlock()
+	if lapsed {
+		apiError(w, http.StatusServiceUnavailable, fmt.Errorf("supervise: nobody has contacted this runner for %s, so it decides nothing new", r.cfg.ContactTimeout))
 		return
 	}
 	var body struct {

@@ -225,20 +225,43 @@ export function mountShell(deps, mount) {
   // kill switch off the screen.
   function section(title, list, noCount) {
     const out = [h("p", { class: "nav-sec" }, noCount ? title : title + " (" + list.length + ")")];
-    for (const a of list.slice(0, MAX_RECENT)) {
+    // Grouping is one level deep and stays inside its section: a supervised
+    // agent is listed under its supervisor and not twice. When the two sit
+    // in different sections - one waits for you, one runs - each stands on
+    // its own, because the section heading is the more important fact.
+    const byName = new Map(list.map((a) => [a.name, a]));
+    const grouped = new Set();
+    for (const a of list) {
+      for (const k of a.agents || []) {
+        if (k !== a.name && byName.has(k)) grouped.add(k);
+      }
+    }
+    const row = (a) => {
       const hint = a.approvals > 0 ? a.approvals + (a.approvals === 1 ? " approval" : " approvals")
         : a.waiting > 0 ? "waits for you" : "";
-      out.push(h("a", {
+      const watched = (a.agents || []).length > 0 ? " - supervises " + a.agents.join(", ") : "";
+      return h("a", {
         class: "nav-item nav-agent", href: "#/agent/" + encodeURIComponent(a.name),
-        title: a.name + " - " + agentWords(a) + (hint ? " (" + hint + ")" : ""),
+        title: a.name + " - " + agentWords(a) + watched + (hint ? " (" + hint + ")" : ""),
         onclick: () => setOpen(false),
       }, h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
         h("span", { class: "nav-name" }, a.name),
-        hint ? h("span", { class: "nav-hint" }, hint) : null));
+        hint ? h("span", { class: "nav-hint" }, hint) : null);
+    };
+    const top = list.filter((a) => !grouped.has(a.name));
+    for (const a of top.slice(0, MAX_RECENT)) {
+      out.push(row(a));
+      const kids = (a.agents || []).map((n) => byName.get(n)).filter(Boolean);
+      if (kids.length > 0) {
+        out.push(h("details", { class: "nav-fold" },
+          h("summary", { class: "nav-fold-sum" },
+            kids.length + (kids.length === 1 ? " agent under it" : " agents under it")),
+          ...kids.map((k) => h("div", { class: "nav-under" }, row(k)))));
+      }
     }
-    if (list.length > MAX_RECENT) {
+    if (top.length > MAX_RECENT) {
       out.push(h("a", { class: "nav-item nav-more", href: "#/agents", onclick: () => setOpen(false) },
-        "+" + (list.length - MAX_RECENT) + " more"));
+        "+" + (top.length - MAX_RECENT) + " more"));
     }
     return out;
   }

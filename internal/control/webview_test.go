@@ -588,6 +588,10 @@ const agents = [
     finished: "2026-12-02T00:07:00Z" }),
   AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
   AG("gone-agent", { status: "unknown" }),
+  AG("boss", { runner: "local", job: "jb1", jobState: "succeeded",
+    finished: "2026-12-02T00:06:00Z", agents: ["worker"] }),
+  AG("worker", { runner: "local", job: "jw1", jobState: "succeeded",
+    finished: "2026-12-02T00:06:30Z", supervisor: "boss" }),
 ];
 for (let i = 0; i < 10; i++) {
   agents.push(AG("quiet " + i, { runner: "local", job: "jq" + i, jobState: "succeeded",
@@ -664,6 +668,22 @@ if (sectionRows(area, "Running (1)").map((r) => r.textContent).join() !== "busy"
 // person is never hidden by that cut.
 const recent = sectionRows(area, "Recent");
 if (recent.length !== 8) throw new Error("Recent shows " + recent.length + " rows, want 8");
+
+// Supervised agents sit under their supervisor in the sidebar, foldable,
+// and not listed a second time on their own.
+const fold = find(sidebar, ".nav-fold");
+if (!fold) throw new Error("a supervisor with agents has no fold under it");
+if (!hasText(fold, "worker")) throw new Error("the fold does not hold the supervised agent");
+if (!sectionRows(area, "Recent").some((r) => r.textContent.includes("boss"))) {
+  throw new Error("the supervisor is not listed where it finished");
+}
+if (sectionRows(area, "Recent").some((r) => r.textContent.includes("worker"))) {
+  throw new Error("the supervised agent is listed on its own as well");
+}
+const wLink = find(fold, ".nav-agent");
+if (!wLink || !String(wLink.getAttribute("href")).includes("worker")) {
+  throw new Error("the folded row does not link to the agent");
+}
 if (recent.some((r) => r.textContent.includes("ask"))) {
   throw new Error("an agent that waits for you is also listed under Recent");
 }
@@ -1194,6 +1214,16 @@ const dailyBody = confirmBody(deps, {
   onStart: () => {}, onEdit: () => {}, onBack: () => {},
 });
 if (!hasText(dailyBody, "07:00 UTC")) throw new Error("a schedule does not say which clock: " + dailyBody.textContent.slice(0, 200));
+
+// A supervisor names the agents it will take before a person says yes:
+// which agents it watches is part of what they approve.
+const supBody = confirmBody(deps, {
+  check: { ...CHECK, supervises: ["worker", "other"] },
+  facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {},
+});
+if (!hasText(supBody, "supervise worker, other")) throw new Error("the dialog does not name the agents: " + supBody.textContent.slice(0, 300));
+const plainBody2 = confirmBody(deps, { check: CHECK, facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {} });
+if (hasText(plainBody2, "supervise")) throw new Error("an ordinary harness claims agents");
 if (!hasText(dailyBody, "without anyone asking again")) {
   throw new Error("adding a schedule is not said out loud: " + dailyBody.textContent.slice(0, 240));
 }
@@ -1461,6 +1491,16 @@ const APPROVALS = { approvals: [
     method: "POST", host: "git.example.com", path: "/push", details: [], expires: "2026-12-02T01:00:00Z" },
 ] };
 
+// One gate on this run was already answered, by a supervisor, with a reason.
+const DECISIONS = { decisions: [
+  { id: "ap0", jobId: "job-1", runner: "r", harness: "my agent", approved: true, decidedBy: "supervisor",
+    reason: "it looked safe", decided: "2026-12-02T00:04:00Z",
+    method: "POST", host: "api.example.com", path: "/v1/x", actions: ["http.post"] },
+  { id: "ap9", jobId: "job-9", runner: "r", harness: "my agent", approved: false, decidedBy: "user",
+    reason: "not this run's business", decided: "2026-12-02T00:03:00Z",
+    method: "POST", host: "git.example.com", path: "/push", actions: ["git.push"] },
+] };
+
 // A console as the guest really prints it: the virtual machine starting, the
 // agent's own words between the two markers, then the machine stopping.
 const CONSOLE_LINES = [
@@ -1487,6 +1527,7 @@ const api = async (method, path, body) => {
   if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
   if (path === "/api/jobs") return { jobs: runs, errors: {} };
   if (path === "/api/approvals") return APPROVALS;
+  if (path === "/api/approvals/decisions") return DECISIONS;
   if (path === "/api/schedules") return { schedules: scheds, errors: {} };
   if (path.endsWith("/console")) return { text: CONSOLE() };
   if (path.endsWith("/session")) {
@@ -1789,5 +1830,52 @@ if (say(view0.root).includes("undefined")) throw new Error("the empty state leak
 if (agentHash({ harness: "a b", runner: "r/x", id: "job 1" }) !== "#/agent/a%20b/r%2Fx/job%201") {
   throw new Error("agentHash = " + agentHash({ harness: "a b", runner: "r/x", id: "job 1" }));
 }
+// A supervised agent names who watches it, and an answered gate says who
+// decided it, and why.
+view = await render("waiting", { session: true, supervisor: "boss" });
+if (!say(find(view.root, ".agent-panel")).includes("Supervised by: boss")) {
+  throw new Error("the panel does not say who supervises this agent: " + say(find(view.root, ".agent-panel")));
+}
+const asksText = say(find(view.root, ".agent-asks"));
+if (!asksText.includes("Approved by supervisor: it looked safe")) {
+  throw new Error("an answered gate does not say who decided it: " + asksText);
+}
+if (asksText.includes("not this run's business")) {
+  throw new Error("another run's decision is shown on this page: " + asksText);
+}
+
+// A supervisor's page counts the approvals of its day and can lose them.
+const day = 24 * 3600 * 1000;
+view = await render("waiting", { session: true, supervise: {
+  approvalsAt: [new Date(Date.now() - day * 2).toISOString(), new Date(Date.now() - day / 2).toISOString()],
+  maxPerDay: 5,
+} });
+const ptext = say(find(view.root, ".agent-panel"));
+if (!ptext.includes("Approved in the last day: 1 of 5")) {
+  throw new Error("the panel does not count the approvals: " + ptext);
+}
+const take = button(view.root, "Take away approving");
+if (!take) throw new Error("a supervisor is not offered the way to lose its approving");
+posted.length = 0;
+take.click();
+if (!posted.some((p) => p === "POST /api/runners/r/jobs/job-1/revoke-approve")) {
+  throw new Error("taking approving away did not reach the runner: " + posted.join(" | "));
+}
+view = await render("waiting", { session: true, supervise: { approveRevoked: true, maxPerDay: 5 } });
+if (button(view.root, "Take away approving")) throw new Error("approving already taken away is offered again");
+if (!say(find(view.root, ".agent-panel")).includes("taken away")) {
+  throw new Error("the panel does not say approving was taken away");
+}
+
+// A supervisor that was never granted approving is not offered a way to
+// lose a power it never had.
+view = await render("waiting", { session: true, supervise: { agents: ["worker"] } });
+if (button(view.root, "Take away approving")) {
+  throw new Error("a supervisor without approving is offered to lose approving");
+}
+if (say(find(view.root, ".agent-panel")).includes("Approved in the last day")) {
+  throw new Error("the panel counts approvals that cannot exist");
+}
+
 console.log("OK");
 `

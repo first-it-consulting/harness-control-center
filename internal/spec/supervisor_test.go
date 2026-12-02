@@ -129,11 +129,6 @@ func TestSuperviseLockdown(t *testing.T) {
 			deep: "        - {host: other.example, ports: [443]}",
 			say:  "egress",
 		},
-		{
-			name: "its own network opened",
-			deep: "      allowPrivateNetworks: true",
-			say:  "private",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,6 +145,40 @@ func TestSuperviseLockdown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The one local-network exception (ADR-0023): a supervisor may open the
+// private network exactly when its only egress is the host and port of its
+// own model - for most users the model lives on their own network. The
+// proxy still checks every resolved address per connection; the flag only
+// lets an allowlisted name resolve to a private address, and the lockdown
+// leaves no other name to abuse it. Anything wider is refused.
+func TestSupervisePrivateNetwork(t *testing.T) {
+	t.Run("the model's own host on the local network", func(t *testing.T) {
+		if err := parseDoc(t, supervisorDoc("      allowPrivateNetworks: true")); err != nil {
+			t.Fatalf("a supervisor reaching only its model was refused:\n%v", err)
+		}
+	})
+	t.Run("with a second host", func(t *testing.T) {
+		err := parseDoc(t, supervisorDoc("        - {host: other.example, ports: [443]}\n      allowPrivateNetworks: true"))
+		if err == nil || !strings.Contains(err.Error(), "egress") {
+			t.Fatalf("private network with a second host: %v", err)
+		}
+	})
+	t.Run("with a wildcard", func(t *testing.T) {
+		err := parseDoc(t, supervisorDoc("        - {host: '*.example', ports: [443]}\n      allowPrivateNetworks: true"))
+		if err == nil || !strings.Contains(err.Error(), "wildcard") {
+			t.Fatalf("private network with a wildcard: %v", err)
+		}
+	})
+	t.Run("with no egress at all", func(t *testing.T) {
+		doc := strings.Replace(supervisorDoc(""), "      egress:\n        - {host: api.example, ports: [443]}\n",
+			"      allowPrivateNetworks: true\n", 1)
+		err := parseDoc(t, doc)
+		if err == nil || !strings.Contains(err.Error(), "local network") {
+			t.Fatalf("private network with nothing to reach: %v", err)
+		}
+	})
 }
 
 // TestSuperviseLockdownCredential: the model's own credential is allowed and

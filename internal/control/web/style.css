@@ -458,6 +458,10 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }
 .session-row.message { border-left: 3px solid var(--ok); }
+.session-row.supervisor { border-left: 3px solid var(--warn); }
+.nav-fold { margin: 0.1rem 0 0.2rem 1.15rem; }
+.nav-fold-sum { font-size: 0.75rem; color: var(--muted); cursor: pointer; }
+.nav-under { border-left: 2px solid var(--border); padding-left: 0.45rem; }
 .session-row.tool, .session-row.tool_result { background: transparent; border: 1px dashed var(--border); }
 /* A row's own header wraps instead of pushing the column wider: the author
    and the label each keep their line, and the timestamp drops below them

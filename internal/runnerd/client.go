@@ -203,6 +203,33 @@ func (c *Client) Cancel(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/cancel", nil, nil)
 }
 
+// Decisions returns the approval decisions the runner has recorded: only
+// the given job's, or - with an empty job - every one it still remembers,
+// which is what the Approvals page shows.
+func (c *Client) Decisions(ctx context.Context, jobID string) ([]runner.ApprovalDecision, error) {
+	path := "/v1/approvals/decisions"
+	if jobID != "" {
+		if err := sandbox.ValidateID(jobID); err != nil {
+			return nil, err
+		}
+		path += "?job=" + jobID
+	}
+	var out []runner.ApprovalDecision
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RevokeApprove takes approving away from a supervisor job, for as long as
+// that job lives. The gate itself stays: a person can still answer it.
+func (c *Client) RevokeApprove(ctx context.Context, id string) error {
+	if err := sandbox.ValidateID(id); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/revoke-approve", nil, nil)
+}
+
 // Session returns a live session's conversation: the events after the
 // given sequence number, or all of them for 0 (ADR-0022). It works after
 // the job ended, which is when people usually come back to read it.

@@ -520,9 +520,10 @@ func validateSupervisor(s *Spec, add addFunc) {
 // (ADR-0023). Two rules hold it: it has to stay reachable, so it must be a
 // live session; and it reads text its agents read and wrote, so everything
 // that could carry that text out - a secret, a credential, a tool, another
-// host, a machine on the local network - is refused here rather than left to
-// the prompt. Each refusal says what was taken away and why, in the sentence
-// a person reads.
+// host than its model's - is refused here rather than left to the prompt.
+// The local network is allowed only around the model's exact host and port,
+// which is where most people's model server lives. Each refusal says what
+// was taken away and why, in the sentence a person reads.
 func validateSupervise(s *Spec, add addFunc) {
 	su := s.Supervise
 	if su == nil {
@@ -562,8 +563,13 @@ func validateSupervise(s *Spec, add addFunc) {
 	if len(s.A2A.Agents) > 0 {
 		add("spec.a2a", "a supervisor cannot talk to A2A agents: %s.", why)
 	}
-	if s.Permissions.Network.AllowPrivateNetworks {
-		add("spec.permissions.network.allowPrivateNetworks", "a supervisor cannot be allowed to reach the local network: %s.", why)
+	// The local network is allowed only in the one shape the egress checks
+	// below already pin down: every rule is the model's own host and port.
+	// The flag lets an allowlisted name resolve to a private address and
+	// nothing else, so with only the model named it opens exactly the
+	// model server - which is where most people's model lives.
+	if s.Permissions.Network.AllowPrivateNetworks && len(s.Permissions.Network.Egress) == 0 {
+		add("spec.permissions.network.allowPrivateNetworks", "a supervisor that reaches no host cannot open the local network: the box would promise a way out that nothing uses. Name the host of its model under egress instead, or leave the box off.")
 	}
 	// The model's own credential and its own host and port are not a
 	// widening: they are how the supervisor thinks at all. Everything else

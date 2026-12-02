@@ -133,6 +133,7 @@ export function confirmBody(deps, o) {
     h("li", {}, "When ", h("strong", {}, f.whenText)),
   ];
   if (f.sessionText) facts.push(h("li", {}, f.sessionText));
+  if ((c.supervises || []).length > 0) facts.push(h("li", {}, "It will supervise ", h("strong", {}, c.supervises.join(", "))));
   return h("div", {},
     h("h1", {}, (c.trigger ? 'Schedule "' : 'Start "') + c.name + (c.trigger ? '" on a schedule?' : '"?')),
     !c.valid && h("div", { class: "error-box" },
@@ -445,7 +446,11 @@ export function homeView(deps, opts) {
       return;
     }
     try {
-      await api("POST", "/api/runs", { runner: picked.name, yaml, confirmed: true });
+      const body = { runner: picked.name, yaml, confirmed: true };
+      // The list the person read travels with the run; a changed library
+      // is refused, not silently taken along.
+      if (c.supervising) body.supervises = (c.supervises || []).slice();
+      await api("POST", "/api/runs", body);
       go("#/agent/" + encodeURIComponent(c.name));
     } catch (err) {
       if (err && err.data && err.data.needPassword) {

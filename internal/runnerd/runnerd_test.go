@@ -797,6 +797,22 @@ func TestApprovalAPI(t *testing.T) {
 	if len(decisions) != 1 || decisions[0].DecidedBy != "user" || decisions[0].Approved {
 		t.Errorf("decisions = %+v, want one denial by user", decisions)
 	}
+	// And without naming a job, the client asks for everything the runner
+	// has decided lately: the Approvals page shows who decided what.
+	all, aerr := c.Decisions(ctx, "")
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	if len(all) != 1 || all[0].JobID != id || all[0].DecidedBy != "user" {
+		t.Errorf("all decisions = %+v, want the one denial by user", all)
+	}
+	own, oerr := c.Decisions(ctx, id)
+	if oerr != nil {
+		t.Fatal(oerr)
+	}
+	if len(own) != 1 {
+		t.Errorf("the job's decisions = %+v, want one", own)
+	}
 	// The body must say what to do.
 	resp, err := c.http.Post(baseURL+"/v1/approvals/"+list[0].ID, "application/json", strings.NewReader(`{}`))
 	if err == nil {

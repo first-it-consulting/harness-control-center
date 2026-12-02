@@ -50,6 +50,7 @@ var webFS embed.FS
 //	GET    /api/jobs                             jobs of every runner
 //	GET    /api/runners/{runner}/jobs/{id}
 //	POST   /api/runners/{runner}/jobs/{id}/cancel
+//	POST   /api/runners/{runner}/jobs/{id}/revoke-approve  take approving away from a supervisor
 //	GET    /api/runners/{runner}/jobs/{id}/console   console, control characters made visible
 //	POST   /api/runners/{runner}/jobs/{id}/download  a ticket for GET /download/{ticket}: the results archive
 //	GET    /api/schedules                        schedules of every runner
@@ -159,6 +160,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/agents", s.agents)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}", s.job)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/cancel", s.cancel)
+	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/revoke-approve", s.revokeApprove)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/console", s.console)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/download", s.download)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/session", s.sessionEvents)
@@ -169,6 +171,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("POST /api/runners/{runner}/schedules/{id}/{action}", s.scheduleAction)
 	mux.HandleFunc("DELETE /api/runners/{runner}/schedules/{id}", s.scheduleAction)
 	mux.HandleFunc("GET /api/approvals", s.approvals)
+	mux.HandleFunc("GET /api/approvals/decisions", s.decisions)
 	mux.HandleFunc("POST /api/runners/{runner}/approvals/{id}", s.decide)
 	mux.HandleFunc("POST /api/check", s.check)
 	mux.HandleFunc("POST /api/runs", s.run)
@@ -642,6 +645,20 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// revokeApprove takes approving away from a supervisor job, for as long as
+// that job lives; the gate itself stays, because a person can still answer
+// it. That is the point of taking it away.
+func (s *Server) revokeApprove(w http.ResponseWriter, r *http.Request) {
+	s.withRunner(w, r, func(ctx context.Context, c *runnerd.Client) (any, error) {
+		id, err := jobID(r)
+		if err != nil {
+			return nil, err
+		}
+		s.log.Info("approve revoked", "runner", r.PathValue("runner"), "job", id)
+		return map[string]string{}, c.RevokeApprove(ctx, id)
+	})
+}
+
 // console returns the console log with control characters made visible:
 // it is the agent's output.
 func (s *Server) console(w http.ResponseWriter, r *http.Request) {
@@ -865,6 +882,35 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"approvals": list, "errors": errs})
 }
 
+// decisions lists the approval decisions every runner still remembers, so
+// the Approvals page can show who decided what, and why.
+func (s *Server) decisions(w http.ResponseWriter, r *http.Request) {
+	var mu sync.Mutex
+	list := []DecisionView{}
+	views := s.eachRunner(r.Context(), func(ctx context.Context, c *runnerd.Client, ref RunnerRef) error {
+		ds, err := c.Decisions(ctx, "")
+		mu.Lock()
+		for _, d := range ds {
+			list = append(list, DecisionView{Runner: ref.Name, ApprovalDecision: d})
+		}
+		mu.Unlock()
+		return err
+	})
+	errs := map[string]string{}
+	for _, v := range views {
+		if v.Error != "" {
+			errs[v.Name] = v.Error
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"decisions": list, "errors": errs})
+}
+
+// DecisionView is one recorded approval decision, named by its runner.
+type DecisionView struct {
+	Runner string `json:"runner"`
+	runner.ApprovalDecision
+}
+
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Approve *bool `json:"approve"`
@@ -908,6 +954,15 @@ type Check struct {
 	// as written in the harness. Zero is no limit of that kind.
 	MaxCostUSD float64 `json:"maxCostUSD,omitempty"`
 	MaxTokens  int64   `json:"maxTokens,omitempty"`
+	// Supervises are the agents a supervisor takes with it when it starts:
+	// the library harnesses that name it and fit this runner. The confirm
+	// dialog names them, because which agents a supervisor will watch is
+	// part of what the person approves.
+	Supervises []string `json:"supervises,omitempty"`
+	// Supervising is true when this harness is a supervisor: the dialog
+	// then sends the list it showed back with the run, so what starts is
+	// what was read.
+	Supervising bool `json:"supervising,omitempty"`
 }
 
 func checkHarness(yamlDoc string) (Check, *spec.Harness) {
@@ -940,8 +995,93 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	c, _ := checkHarness(b.YAML)
-	writeJSON(w, http.StatusOK, c)
+	writeJSON(w, http.StatusOK, s.checkDoc(b.YAML))
+}
+
+// checkDoc checks a harness document knowing the library: a supervisor's
+// explanation names the agents it takes with it, and an agent's names the
+// supervisor that may read, message and start it. A library that will not
+// read, or a supervisor it does not hold, explains the harness alone - the
+// runner re-checks everything at submit either way.
+func (s *Server) checkDoc(yamlDoc string) Check {
+	c, h := checkHarness(yamlDoc)
+	if h == nil {
+		return c
+	}
+	if h.Spec.Supervise != nil {
+		c.Supervising = true
+		es, _ := s.supervisees(h) // a library that will not read says nothing here; run refuses it
+		for _, e := range es {
+			c.Supervises = append(c.Supervises, e.name)
+		}
+		if len(es) > 0 {
+			if eng, err := policy.New(h); err == nil {
+				agents := make([]*spec.Harness, 0, len(es))
+				for _, e := range es {
+					agents = append(agents, e.h)
+				}
+				c.Explain = eng.WithSupervised(agents).Explain()
+			}
+		}
+	} else if h.Spec.Supervisor != "" {
+		if sup := s.libraryHarness(h.Spec.Supervisor); sup != nil &&
+			sup.Spec.Supervise != nil && sup.Spec.Target == h.Spec.Target {
+			if eng, err := policy.New(h); err == nil {
+				c.Explain = eng.WithSupervisor(sup).Explain()
+			}
+		}
+	}
+	return c
+}
+
+// libraryHarness parses a library harness by name: nil when the library
+// does not hold it or it stopped being valid.
+func (s *Server) libraryHarness(name string) *spec.Harness {
+	data, err := s.lib.Get(name)
+	if err != nil {
+		return nil
+	}
+	h, err := spec.Parse(data)
+	if err != nil {
+		return nil
+	}
+	return h
+}
+
+// supervisee is one library harness that travels with a supervisor.
+type supervisee struct {
+	name string
+	doc  string
+	h    *spec.Harness
+}
+
+// supervisees collects the agents of a supervisor from the library: the
+// harnesses that name it, are not it, and carry its target, by name. The
+// runner re-checks every one of them at submit; the Control Center only
+// collects what a person can see in the confirm dialog before approving.
+// A library entry that stopped being valid on disk is left out: the runner
+// would refuse it, and a stale file must not block a supervisor's run.
+func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
+	list, err := s.lib.List()
+	if err != nil {
+		return nil, err
+	}
+	var out []supervisee
+	for _, e := range list {
+		if e.Name == sup.Metadata.Name {
+			continue
+		}
+		data, err := s.lib.Get(e.Name)
+		if err != nil {
+			continue // it went away between the list and the read
+		}
+		a, err := spec.Parse(data)
+		if err != nil || a.Spec.Supervisor != sup.Metadata.Name || a.Spec.Target != sup.Spec.Target {
+			continue
+		}
+		out = append(out, supervisee{name: a.Metadata.Name, doc: string(data), h: a})
+	}
+	return out, nil
 }
 
 type runRequest struct {
@@ -953,6 +1093,11 @@ type runRequest struct {
 	// SudoPassword is for copying credentials to a runner over ssh whose
 	// sudo needs it.
 	SudoPassword *string `json:"sudoPassword,omitempty"`
+	// Supervises is the agent list the confirm dialog showed for a
+	// supervisor, as the person read it. Sent, the run refuses when the
+	// library no longer holds exactly those agents; nil (an older client)
+	// keeps the runner's own re-check as the only gate.
+	Supervises *[]string `json:"supervises,omitempty"`
 }
 
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
@@ -1010,8 +1155,37 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel2 = context.WithTimeout(r.Context(), runnerTimeout)
 		defer cancel2()
 	}
+	// A supervisor travels with the agents it was given: the exact
+	// documents the confirm dialog showed, collected from the library.
+	doc := req.YAML
+	if h.Spec.Supervise != nil {
+		agents, err := s.supervisees(h)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		actual := make([]string, 0, len(agents))
+		for _, a := range agents {
+			actual = append(actual, a.name)
+		}
+		slices.Sort(actual)
+		if req.Supervises != nil {
+			shown := slices.Clone(*req.Supervises)
+			slices.Sort(shown)
+			if !slices.Equal(shown, actual) {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error":      "the agents of this supervisor changed in the library since you confirmed: check it again",
+					"supervises": actual,
+				})
+				return
+			}
+		}
+		for _, a := range agents {
+			doc += "\n---\n" + a.doc
+		}
+	}
 	if chk.Trigger != "" {
-		sc, err := c.AddSchedule(ctx, []byte(req.YAML))
+		sc, err := c.AddSchedule(ctx, []byte(doc))
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -1020,7 +1194,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]string{"runner": req.Runner, "schedule": sc.ID})
 		return
 	}
-	id, err := c.Submit(ctx, []byte(req.YAML))
+	id, err := c.Submit(ctx, []byte(doc))
 	if err != nil {
 		writeError(w, statusFor(err), err)
 		return
@@ -1047,8 +1221,7 @@ func (s *Server) harness(w http.ResponseWriter, r *http.Request) {
 		writeError(w, statusFor(err), err)
 		return
 	}
-	c, _ := checkHarness(string(data))
-	writeJSON(w, http.StatusOK, map[string]any{"yaml": string(data), "check": c})
+	writeJSON(w, http.StatusOK, map[string]any{"yaml": string(data), "check": s.checkDoc(string(data))})
 }
 
 // saveBody is a harness to save. Replaces, when sent, names the harness
