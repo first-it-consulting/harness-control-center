@@ -86,9 +86,11 @@ class El {
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   click() { for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
+  focus() { document.activeElement = this; }
   append(...kids) {
     for (const k of kids) {
       if (!k || !k.nodeType) throw new TypeError("append takes a Node, got " + JSON.stringify(k));
+      k.parent = this;
       this.childNodes.push(k);
     }
   }
@@ -99,11 +101,13 @@ class El {
           (Array.isArray(k) ? "an Array" : JSON.stringify(k)));
       }
     }
+    for (const k of kids) k.parent = this;
     this.childNodes = kids;
   }
   get isConnected() { return true; }
 }
 globalThis.document = {
+  activeElement: null,
   createElement: (tag) => new El(tag),
   createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
 };
@@ -147,10 +151,13 @@ const shellBody = `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 
 let killed = 0;
+// Twenty runs of ten agents: the count next to "All agents" is agents, not
+// runs, and the list stays at eight rows.
 const jobs = [];
-for (let i = 0; i < 12; i++) {
-  jobs.push({ harness: "agent " + i, runner: "hcc-dev", id: "job-" + i, state: "succeeded",
-    started: "2026-12-02T00:00:0" + (i % 10) + "Z", finished: "2026-12-02T00:00:0" + (i % 10) + "Z" });
+for (let i = 0; i < 20; i++) {
+  jobs.push({ harness: "agent " + (i % 10), runner: "hcc-dev", id: "job-" + i, state: "succeeded",
+    started: "2026-12-02T00:00:" + String(i).padStart(2, "0") + "Z",
+    finished: "2026-12-02T00:00:" + String(i).padStart(2, "0") + "Z" });
 }
 const api = async (method, path) => {
   if (path !== "/api/jobs") throw new Error("unexpected call " + method + " " + path);
@@ -179,8 +186,14 @@ if (!find(bar, "#stop-all-compact")) throw new Error("the kill switch is hidden 
 menu.click();
 if (menu.getAttribute("aria-expanded") !== "true") throw new Error("the menu button does not open");
 if (!(sidebar.className || "").includes("open")) throw new Error("opening the menu did not show the sidebar");
+// A menu that covers the screen has to bring the keyboard with it: focus
+// belongs inside the drawer while it is open, and back on the button when
+// it closes - a hidden drawer must never hold the keyboard.
+const inside = (el) => { for (let n = el; n; n = n.parent) if (n === sidebar) return true; return false; };
+if (!inside(document.activeElement)) throw new Error("opening the menu left the keyboard outside it");
 menu.click();
 if (menu.getAttribute("aria-expanded") !== "false") throw new Error("the menu button does not close");
+if (document.activeElement !== menu) throw new Error("closing the menu left the keyboard in a hidden drawer");
 
 // Both kill switches reach the same action.
 find(bar, "#stop-all-compact").click();
@@ -203,7 +216,9 @@ const rows = agents.childNodes.filter((c) => (c.className || "").includes("nav-a
 if (rows.length !== 8) throw new Error("the sidebar shows " + rows.length + " recent agents, want 8");
 if (!rows[0].textContent.includes("agent ")) throw new Error("an agent row has no name");
 if (rows[0].tagName !== "a") throw new Error("an agent row is not a link");
-if (find(sidebar, ".nav-count").textContent !== "12") throw new Error("the total count is wrong");
+if (find(sidebar, ".nav-count").textContent !== "10") {
+  throw new Error("All agents counts " + find(sidebar, ".nav-count").textContent + ", want 10 agents not 20 runs");
+}
 
 // A name is text, never markup.
 const nasty = { harness: "<img src=x onerror=alert(1)>", runner: "r", id: "j", state: "running" };
@@ -222,6 +237,20 @@ const shell3 = mountShell({ ...deps, api: async () => { throw new Error("unreach
 await shell3.refreshAgents();
 if (!hasText(find(mount3, ".nav-agents"), "No runner is reachable")) {
   throw new Error("an unreachable runner is not explained");
+}
+// A count from before an outage must not stay on screen as if it were now.
+let reachable = true;
+const mount4 = document.createElement("body");
+const shell4 = mountShell({ ...deps, api: async () => {
+  if (!reachable) throw new Error("unreachable");
+  return { jobs };
+} }, mount4);
+await shell4.refreshAgents();
+if (find(mount4, ".nav-count").textContent !== "10") throw new Error("setup: the count should be 10");
+reachable = false;
+await shell4.refreshAgents();
+if (find(mount4, ".nav-count").textContent !== "") {
+  throw new Error("a count from before the outage is still shown: " + find(mount4, ".nav-count").textContent);
 }
 
 // The lit item follows the route: a job page belongs to Search.

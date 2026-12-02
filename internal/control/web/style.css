@@ -60,6 +60,7 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas
 
 /* --- the shell: a sidebar that is always there, and the page beside it --- */
 #shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+
 .sidebar {
   position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
   display: flex; flex-direction: column; gap: 2px; padding: 0.9rem 0.6rem;
@@ -92,12 +93,18 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas
 .bar { display: none; }
 @media (max-width: 56rem) {
   #shell { grid-template-columns: minmax(0, 1fr); }
+  /* A closed drawer is off screen but still in the page: without
+     visibility: hidden a keyboard user tabs through the whole menu, and
+     through a second, invisible "Stop everything", before reaching the
+     button that opens it. The delayed 0s visibility keeps the slide-out
+     visible while it slides. */
   .sidebar {
     position: fixed; inset: 0 auto 0 0; width: 15rem; z-index: 5; height: 100vh;
-    transform: translateX(-100%); transition: transform 0.15s ease-out;
+    transform: translateX(-100%); visibility: hidden;
+    transition: transform 0.15s ease-out, visibility 0s 0.15s;
     box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
   }
-  .sidebar.open { transform: none; }
+  .sidebar.open { transform: none; visibility: visible; transition: transform 0.15s ease-out, visibility 0s 0s; }
   .bar {
     display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
     position: sticky; top: 0; z-index: 4; padding: 0.5rem 0.75rem;
@@ -118,12 +125,15 @@ main { max-width: 1200px; padding: 1.25rem 1.5rem; outline: none; }
    whole window it is given, and its own breakpoints below follow that
    width, not the window's. */
 main:has(.sessions-split) { max-width: 1500px; container-type: inline-size; container-name: page; }
-#approvals { max-width: 1200px; margin: 0.75rem auto 0; padding: 0 1.25rem; display: grid; gap: 0.5rem; }
+/* The banner and the notice line up with the page under them: centring them
+   in a column that is wider than the page would float them to the right of
+   what they are about. */
+#approvals { max-width: 1200px; margin: 0.75rem 0 0; padding: 0 1.5rem; display: grid; gap: 0.5rem; }
 .approval { border: 2px solid var(--warn); background: var(--surface); border-radius: var(--radius); padding: 0.75rem 1rem; }
 .approval h2 { margin: 0 0 0.25rem; font-size: 1rem; }
 .approval ul { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; }
 .approval code { overflow-wrap: anywhere; }
-#notice { max-width: 1200px; margin: 0.75rem auto 0; padding: 0.6rem 1rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
+#notice { max-width: 1200px; margin: 0.75rem 1.5rem 0; padding: 0.6rem 1rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
 #notice.error { border-color: var(--danger); color: var(--danger); }
 
 button, .button {

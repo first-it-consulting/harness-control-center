@@ -61,7 +61,7 @@ export function mountShell(deps, mount) {
   // outside the menu. Only one of the two is ever on screen, by CSS.
   const menu = h("button", {
     class: "nav-menu", type: "button", "aria-expanded": "false", "aria-controls": "sidebar",
-    "aria-label": "Open the menu", onclick: () => setOpen(),
+    "aria-label": "Open the menu", onclick: () => setOpen(undefined, true),
   }, "Menu");
   const bar = h("header", { class: "bar" }, menu,
     h("button", {
@@ -83,11 +83,19 @@ export function mountShell(deps, mount) {
   // the sidebar's own visibility is the CSS's business, so no aria-hidden
   // is claimed for it.
   let menuOpen = false;
-  function setOpen(force) {
+  function setOpen(force, fromButton) {
+    const was = menuOpen;
     menuOpen = force === undefined ? !menuOpen : force;
+    if (menuOpen === was) return;
     sidebar.className = "sidebar" + (menuOpen ? " open" : "");
     menu.setAttribute("aria-expanded", menuOpen ? "true" : "false");
     menu.setAttribute("aria-label", menuOpen ? "Close the menu" : "Open the menu");
+    // A drawer that covers the screen takes the keyboard with it, and gives it
+    // back to the button when it closes. Without this the focus stays on (or
+    // inside) what the drawer just covered, and a closed drawer - hidden by
+    // CSS - would still be holding it.
+    if (menuOpen) links[0].focus();
+    else if (fromButton) menu.focus();
   }
 
   function setActiveNav(route) {
@@ -105,12 +113,13 @@ export function mountShell(deps, mount) {
     } catch {
       // An unreachable runner is a plain sentence, not a wall of errors:
       // the page you asked for is still there behind this.
+      allCount.textContent = "";   // a number from before the outage is not a fact now
       agents.replaceChildren(h("p", { class: "nav-note" }, "No runner is reachable, so nothing to show yet."));
       return;
     }
-    allCount.textContent = jobs.length ? String(jobs.length) : "";
     const newest = new Map();
     for (const j of jobs) if (!newest.has(j.harness)) newest.set(j.harness, j);
+    allCount.textContent = String(newest.size);   // agents, not runs
     const rows = [...newest.values()].sort(byNewest).slice(0, MAX_RECENT);
     if (rows.length === 0) {
       agents.replaceChildren(h("p", { class: "nav-note" }, "No agents yet. Start one with New agent."));
