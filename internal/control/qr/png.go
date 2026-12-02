@@ -12,6 +12,8 @@ import (
 	"image/png"
 )
 
+// PNG draws m as a PNG image: scale pixels per module, quiet modules of
+// white around it.
 func PNG(m *Matrix, scale, quiet int) ([]byte, error) {
 	size := (m.Size + 2*quiet) * scale
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
