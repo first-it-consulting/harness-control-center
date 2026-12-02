@@ -160,6 +160,7 @@ export function homeView(deps, opts) {
   let models = [];
   let byName = {};
   let names = new Set();
+  let fellBackFrom = "";
   let runnersFailed = false;
   let providersFailed = false;
   let agentsFailed = false;
@@ -238,17 +239,31 @@ export function homeView(deps, opts) {
 
   async function fillModels() {
     models = [];
-    const name = provSel.value;
-    if (name) {
+    fellBackFrom = "";
+    const wanted = provSel.value;
+    // A connection that will not answer, or answers with nothing, is not a
+    // reason to leave the page without a model: ask the others, in order, and
+    // say whose models are being offered. A switched-off connection was never
+    // put in the list, so it is never asked.
+    const order = [wanted, ...providers.map((x) => x.name)].filter((n, i, all) => n && all.indexOf(n) === i);
+    for (const name of order) {
       try {
         const d = await api("POST", "/api/providers/" + encodeURIComponent(name) + "/models");
         // A provider's own list shape comes through as it is: OpenAI-style
         // endpoints call it "id", others "name".
-        models = ((d && d.models) || [])
+        const got = ((d && d.models) || [])
           .map((m) => (typeof m === "string" ? m : m.name || m.id))
           .filter(Boolean);
+        if (got.length > 0) {
+          models = got;
+          if (name !== wanted) {
+            provSel.value = name;
+            fellBackFrom = wanted;
+          }
+          break;
+        }
       } catch {
-        models = [];
+        // This one did not answer; the next may.
       }
     }
     modelSel.replaceChildren(...models.map((m) => h("option", { value: m }, m)));
@@ -267,7 +282,7 @@ export function homeView(deps, opts) {
         : choice("Runs on", runnerSel),
       choice("Model connection", provSel),
       models.length > 0
-        ? choice("Model", modelSel)
+        ? choice("Model", modelSel, ...modelExtras())
         : h("div", { class: "home-choice" },
           h("span", { class: "home-label" }, "Model"),
           h("p", { class: "muted home-hint" }, ...modelHint())),
@@ -304,6 +319,14 @@ export function homeView(deps, opts) {
     cards.replaceChildren(
       h("div", { class: "card" }, h("h2", {}, "Waiting for you"), wait),
       h("div", { class: "card" }, h("h2", {}, "Today"), spend));
+  }
+
+  // Said out loud when the models on offer did not come from the connection
+  // that was chosen: whose models these are, and which one stayed silent.
+  function modelExtras() {
+    if (!fellBackFrom) return [];
+    return [h("p", { class: "muted home-hint" },
+      "Models from " + provSel.value + ": " + fellBackFrom + " did not list any.")];
   }
 
   // Why nothing can be chosen, in the words a person can act on.

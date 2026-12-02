@@ -540,6 +540,7 @@ console.log("OK");
 
 const homeBody = `
 const { homeView, buildDoc, confirmBody, nameFrom } = await import(new URL("__HOME_JS__"));
+const byName = (n) => providers.find((p) => p.name === n);
 
 const all = (el, cls) => {
   const out = [];
@@ -565,6 +566,8 @@ const byTag = (el, tag) => {
 
 const calls = [];
 const providers = [
+  // First, and switched off: it must not be offered at all.
+  { name: "old", type: "ollama", url: "http://old.home:11434", local: true, disabled: true },
   { name: "lab", type: "ollama", url: "http://ollama.home:11434", local: true },
   { name: "anth", type: "anthropic", url: "https://api.anthropic.com", credential: "anth-key" },
 ];
@@ -600,7 +603,11 @@ const api = async (method, path, body) => {
   }
   // The Control Center answers with the provider's own objects: an OpenAI-style
   // list carries "id", not "name".
-  if (path === "/api/providers/lab/models") return { models: mode === "noModels" ? [] : [{ id: "llama" }] };
+  if (path === "/api/providers/old/models") throw new Error("a switched-off connection is not asked");
+  if (path === "/api/providers/lab/models") {
+    if (mode === "labFails") throw new Error("nothing is listening at ollama.home");
+    return { models: mode === "noModels" ? [] : [{ id: "llama" }] };
+  }
   if (path === "/api/providers/anth/models") return { models: mode === "noModels" ? [] : [{ id: "claude-x" }] };
   if (path === "/api/agents") return agentsPayload;
   if (path === "/api/harness/encode") {
@@ -657,6 +664,15 @@ if (!runnerOpts.includes("desk:on") || !runnerOpts.includes("laptop:on")) {
 // The three choices that decide everything else.
 const sels = byTag(root, "select").map((s) => byTag(s, "option").map((o) => o.textContent).join("/"));
 if (!sels.some((o) => o.includes("anth"))) throw new Error("no connection to choose: " + sels.join(" | "));
+// A connection that is switched off is not offered, and the first that is
+// enabled is the one chosen.
+{
+  const provSel0 = byTag(root, "select")[1];
+  const provOpts = byTag(provSel0, "option").map((o) => o.getAttribute("value"));
+  if (provOpts.includes("old")) throw new Error("a switched-off connection is offered: " + provOpts);
+  if (provSel0.value !== "lab") throw new Error("the first enabled connection is not preselected: " + provSel0.value);
+}
+
 // Choosing a connection asks it what models it has, and offers one.
 const provSel = byTag(root, "select")[1];
 provSel.value = "anth";
@@ -685,7 +701,7 @@ if (nameFrom("Summarise yesterday's backup log.") !== "summarise-yesterdays-back
 // The template is the safety promise, so what it sends is checked.
 const doc = buildDoc({
   sentence: "Check the nightly backups and tell me what changed.",
-  target: "server:hcc-dev", provider: { ...providers[1] }, model: "claude-x", when: "once", cron: "",
+  target: "server:hcc-dev", provider: { ...byName("anth") }, model: "claude-x", when: "once", cron: "",
 });
 if (doc.spec.runtime !== "claude-code") throw new Error("wrong runtime: " + doc.spec.runtime);
 if (!doc.spec.session) throw new Error("a new agent should be one you can talk to: " + JSON.stringify(doc.spec));
@@ -724,7 +740,7 @@ if (doc.metadata.name !== "check-the-nightly-backups") throw new Error("name: " 
 // A model on the home network needs the private switch, and says so.
 const localDoc = buildDoc({
   sentence: "Summarise the log.", target: "server:hcc-dev",
-  provider: { ...providers[0], private: true }, model: "llama", when: "once", cron: "",
+  provider: { ...byName("lab"), private: true }, model: "llama", when: "once", cron: "",
 });
 if (!localDoc.spec.permissions.network.allowPrivateNetworks) throw new Error("a local model cannot be reached without it");
 const localHosts = localDoc.spec.permissions.network.egress.map((e) => e.host);
@@ -732,12 +748,12 @@ if (localHosts.join() !== "ollama.home") throw new Error("local egress: " + loca
 
 // "Every morning" is a schedule, and it says which.
 const daily = buildDoc({
-  sentence: "Check the backups.", target: "server:hcc-dev", provider: { ...providers[1] }, model: "claude-x",
+  sentence: "Check the backups.", target: "server:hcc-dev", provider: { ...byName("anth") }, model: "claude-x",
   when: "morning", cron: "",
 });
 if (daily.spec.trigger.schedule !== "0 7 * * *") throw new Error("morning schedule: " + JSON.stringify(daily.spec.trigger));
 const custom = buildDoc({
-  sentence: "Check the backups.", target: "server:hcc-dev", provider: { ...providers[1] }, model: "claude-x",
+  sentence: "Check the backups.", target: "server:hcc-dev", provider: { ...byName("anth") }, model: "claude-x",
   when: "cron", cron: "15 4 * * 1",
 });
 if (custom.spec.trigger.schedule !== "15 4 * * 1") throw new Error("custom cron: " + JSON.stringify(custom.spec.trigger));
@@ -929,6 +945,20 @@ await view8.load();
 if (!hasText(root8, "runners could not be read")) {
   throw new Error("a broken runner list is not said: " + root8.textContent.slice(0, 240));
 }
+mode = "ok";
+
+// A connection that will not answer does not leave the page without a model:
+// the next enabled one that lists models is used, and said out loud.
+mode = "labFails";
+const root9 = document.createElement("div");
+const view9 = homeView(deps, { root: root9 });
+await view9.load();
+const m9 = byTag(root9, "select")[2];
+if (!byTag(m9, "option").some((o) => o.textContent === "claude-x")) {
+  throw new Error("the next connection's models were not offered: " + byTag(m9, "option").map((o) => o.textContent));
+}
+if (!hasText(root9, "anth")) throw new Error("it does not say which connection the models come from");
+if (!hasText(root9, "lab")) throw new Error("it does not say which connection did not answer");
 mode = "ok";
 
 // A day whose money is not known is not a bill, and the tokens are still said.
