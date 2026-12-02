@@ -4,7 +4,7 @@
 // Every line here was written by an agent or by a person, so it is only
 // ever put on the page as text - never parsed as HTML.
 
-const WHO = { agent: "agent", user: "you", system: "system" };
+const WHO = { agent: "agent", user: "you", system: "system", supervisor: "supervisor" };
 
 import { TERMINAL } from "./states.js";
 

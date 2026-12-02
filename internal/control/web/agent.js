@@ -238,6 +238,7 @@ export function agentView(deps, opts) {
         row("Runner", (j && j.runner) || "unknown"),
         hasCheck && c.target && c.target !== (j && j.runner) ? row("Meant for", c.target) : null,
         row("Model", (j && j.model) || "not known until a run reports it"),
+        j && j.supervisor ? row("Supervised by", j.supervisor) : null,
         hasCheck && c.risk ? row("Risk", c.risk) : null),
       section("May reach",
         !hasCheck ? unknown
@@ -259,6 +260,16 @@ export function agentView(deps, opts) {
           // costs; saying "limited to $2.50" alone would promise more.
           (hasCheck && c.maxCostUSD ? " (the cost cap applies to models the runner has a price for)" : "") + ".") : null,
         j && j.parent ? h("p", { class: "muted" }, "Shared with the agent that started it.") : null),
+      // A supervisor decides its agents' gates only while a person lets it.
+      // The count is its own limit, written on the job when it started.
+      ...(j && j.supervise ? [section("Approving",
+        j.supervise.maxPerDay ? h("p", {}, "Approved in the last day: " + approvedToday(j.supervise) +
+          " of " + j.supervise.maxPerDay + ".") : null,
+        j.supervise.approveRevoked
+          ? h("p", {}, "Approving was taken away: only you can answer its agents' requests now.")
+          : settled() ? null : h("p", {},
+            h("button", { class: "danger", type: "button", onclick: () => takeAway(j) }, "Take away approving"),
+            h("span", { class: "muted" }, " It cannot decide any more; only you can answer its agents.")))] : []),
       section("Schedule", scheds.length === 0 ? h("p", { class: "muted" }, "It runs when you start it.")
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
@@ -300,9 +311,15 @@ export function agentView(deps, opts) {
       asks.replaceChildren();
       return;
     }
-    const d = await get(() => api("GET", "/api/approvals"), { approvals: [] });
+    const [d, dd] = await Promise.all([
+      get(() => api("GET", "/api/approvals"), { approvals: [] }),
+      get(() => api("GET", "/api/approvals/decisions"), { decisions: [] }),
+    ]);
     const mine = (d.approvals || []).filter((a) => a.jobId === j.id && a.runner === j.runner);
-    asks.replaceChildren(...mine.map((a) => askCard(a)));
+    const done = (dd.decisions || [])
+      .filter((a) => a.jobId === j.id && a.runner === j.runner)
+      .slice(-3).reverse();
+    asks.replaceChildren(...mine.map((a) => askCard(a)), ...done.map(decidedRow));
   }
 
   function askCard(a) {
@@ -325,6 +342,35 @@ export function agentView(deps, opts) {
       h("div", { class: "actions" },
         h("button", { class: "primary", type: "button", onclick: decide(true) }, "Approve"),
         h("button", { class: "danger", type: "button", onclick: decide(false) }, "Deny")));
+  }
+
+  // decidedRow names who answered a gate of this run, and why. A supervisor
+  // deciding for another agent is exactly the thing a person reads back.
+  function decidedRow(a) {
+    return h("p", { class: "muted agent-decided" },
+      (a.approved ? "Approved" : "Denied") + " by " + a.decidedBy +
+      (a.reason ? ": " + a.reason : "") + ".");
+  }
+
+  // approvedToday counts the supervisor's approvals still inside its rolling
+  // day. The runner counts the same way when it spends the budget; this is
+  // the same record, read out.
+  function approvedToday(sup) {
+    const day = 24 * 3600 * 1000;
+    const now = Date.now();
+    return (sup.approvalsAt || []).filter((t) => now - new Date(t).getTime() < day).length;
+  }
+
+  async function takeAway(j) {
+    if (!confirm("Take approving away from this supervisor?\n\n" +
+      "It cannot decide its agents' requests any more - only you can answer them, until this run ends.")) return;
+    try {
+      await api("POST", jobPath(j) + "/revoke-approve");
+      say("Approving taken away: only you can answer its agents now.");
+      await loadOnce();
+    } catch (err) {
+      fail(err);
+    }
   }
 
   // runNow starts this harness again. It only starts what it can say the

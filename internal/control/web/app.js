@@ -1126,8 +1126,18 @@ async function loadApprovals() {
   } catch {
     return; // the views report connection problems
   }
-  set(approvalsBox, ...data.approvals.map(approvalCard));
+  const dec = await api("GET", "/api/approvals/decisions").catch(() => ({ decisions: [] }));
+  // The three most recent decisions ride along, so "who answered that,
+  // and why" reads here too and not only on the agent's own page.
+  const done = (dec.decisions || []).slice(-3).reverse();
+  set(approvalsBox, ...data.approvals.map(approvalCard), ...done.map(decidedLine));
   approvalsBox.hidden = data.approvals.length === 0;
+}
+
+function decidedLine(d) {
+  return h("p", { class: "approval-decided muted" },
+    (d.approved ? "Approved" : "Denied") + " by " + d.decidedBy + " on " + d.runner + ": " + d.harness +
+    (d.reason ? " - " + d.reason : ""));
 }
 
 function approvalCard(a) {
