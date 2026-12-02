@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -101,5 +102,52 @@ func TestSessionLogNoSecrets(t *testing.T) {
 	l.append(SessionEvent{Kind: EventText, Author: AuthorAgent, Text: "plain"})
 	if got := l.since(0)[0].Text; got != "plain" {
 		t.Errorf("text changed without secrets: %q", got)
+	}
+}
+
+// The 2 KiB cut must not become a way for a secret to escape: cutting the
+// tail off a secret leaves its head, and the mask then finds nothing to
+// replace. The console, which masks whole lines before anything is cut,
+// shows *** - the session log has to do the same.
+func TestSessionSecretAtTheCutIsMasked(t *testing.T) {
+	secret := "tok-" + strings.Repeat("x", 4000)
+	l := newSessionLog([]string{secret})
+	line := []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"cmd":"` +
+		strings.Repeat("a", 1900) + secret + `"}}]}}`)
+	evs, err := ParseClaudeLine(line)
+	if err != nil {
+		t.Fatalf("ParseClaudeLine: %v", err)
+	}
+	l.append(evs...)
+	got := l.since(0)[0].Text
+	if strings.Contains(got, secret[:60]) {
+		t.Errorf("the head of the secret was stored unmasked: %q", got[:100])
+	}
+	if !strings.Contains(got, Masked) {
+		t.Errorf("nothing was masked where the secret was: %q", got[:100])
+	}
+}
+
+// What the agent said is the conversation, not a tool's payload: it is
+// shown whole. (Memory is bounded by the batch and log caps.)
+func TestSessionAgentTextIsNotCut(t *testing.T) {
+	l := newSessionLog(nil)
+	text := strings.Repeat("word ", 1000) // 5000 bytes
+	line, err := json.Marshal(map[string]any{
+		"type": "assistant",
+		"message": map[string]any{"content": []any{
+			map[string]any{"type": "text", "text": text},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := ParseClaudeLine(line)
+	if err != nil {
+		t.Fatalf("ParseClaudeLine: %v", err)
+	}
+	l.append(evs...)
+	if got := l.since(0)[0].Text; got != text {
+		t.Errorf("the agent's answer was cut: %d bytes stored of %d", len(got), len(text))
 	}
 }

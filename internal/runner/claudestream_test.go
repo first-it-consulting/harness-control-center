@@ -71,10 +71,11 @@ func TestParseClaudeLine(t *testing.T) {
 	}
 }
 
-func TestParseClaudeLineCutsLongText(t *testing.T) {
-	long := strings.Repeat("x", 5<<10)
+// toolResultEvent is one tool_result line of the shape Claude Code prints.
+func toolResultEvent(t *testing.T, payload string) SessionEvent {
+	t.Helper()
 	body, err := json.Marshal(map[string]any{"type": "user",
-		"message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "content": long}}}})
+		"message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "content": payload}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,29 +86,31 @@ func TestParseClaudeLineCutsLongText(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d events, want 1", len(got))
 	}
-	if n := len([]rune(got[0].Text)); n != maxToolText+1 {
+	return got[0]
+}
+
+// A tool's payload is kept short in the log, and the cut is marked. What the
+// agent said is not cut at all: see TestSessionAgentTextIsNotCut.
+func TestSessionLogCutsLongToolText(t *testing.T) {
+	stored := newSessionLog(nil)
+	stored.append(toolResultEvent(t, strings.Repeat("x", 5<<10)))
+	text := stored.since(0)[0].Text
+	if n := len([]rune(text)); n != maxToolText+1 {
 		t.Errorf("text is %d runes, want %d (cut to %d plus the ellipsis)", n, maxToolText+1, maxToolText)
 	}
-	if !strings.HasSuffix(got[0].Text, "…") {
-		t.Errorf("cut text must end with an ellipsis, ends with %q", got[0].Text[len(got[0].Text)-8:])
+	if !strings.HasSuffix(text, "…") {
+		t.Errorf("cut text must end with an ellipsis, ends with %q", text[len(text)-8:])
 	}
 }
 
 // A multi-byte character must not be cut in half: the text goes to a
 // browser, and invalid UTF-8 there becomes replacement characters.
-func TestParseClaudeLineCutKeepsUTF8(t *testing.T) {
-	long := strings.Repeat("ä", 5<<10)
-	body, err := json.Marshal(map[string]any{"type": "user",
-		"message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "content": long}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := ParseClaudeLine(body)
-	if err != nil {
-		t.Fatalf("ParseClaudeLine: %v", err)
-	}
-	if !utf8.ValidString(got[0].Text) {
-		t.Errorf("cut text is not valid UTF-8 any more: %q", got[0].Text[len(got[0].Text)-8:])
+func TestSessionLogCutKeepsUTF8(t *testing.T) {
+	stored := newSessionLog(nil)
+	stored.append(toolResultEvent(t, strings.Repeat("ä", 5<<10)))
+	text := stored.since(0)[0].Text
+	if !utf8.ValidString(text) {
+		t.Errorf("cut text is not valid UTF-8 any more: %q", text[len(text)-8:])
 	}
 }
 

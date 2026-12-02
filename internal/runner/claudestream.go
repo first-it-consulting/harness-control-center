@@ -27,8 +27,9 @@ const (
 )
 
 // maxToolText bounds the tool input and tool result shown per event: a
-// file an agent read is not the conversation, and the caps keep a flooding
-// agent from filling the runner's memory.
+// file an agent read is not the conversation. What the agent *said* is not
+// cut - that is what a person came to read. sessionLog.append applies this
+// after masking, so a cut can never leave the head of a secret behind.
 const maxToolText = 2 << 10
 
 // ParseClaudeLine turns one line of `claude -p --output-format
@@ -64,10 +65,10 @@ func ParseClaudeLine(line []byte) ([]SessionEvent, error) {
 			switch c.Type {
 			case "text":
 				if c.Text != "" {
-					out = append(out, SessionEvent{Kind: EventText, Author: AuthorAgent, Text: cutText(c.Text)})
+					out = append(out, SessionEvent{Kind: EventText, Author: AuthorAgent, Text: c.Text})
 				}
 			case "tool_use":
-				out = append(out, SessionEvent{Kind: EventTool, Author: AuthorAgent, Text: cutText(c.Name + ": " + compactJSON(c.Input))})
+				out = append(out, SessionEvent{Kind: EventTool, Author: AuthorAgent, Text: c.Name + ": " + compactJSON(c.Input)})
 			}
 		}
 		return out, nil
@@ -77,7 +78,7 @@ func ParseClaudeLine(line []byte) ([]SessionEvent, error) {
 			if c.Type != "tool_result" {
 				continue
 			}
-			out = append(out, SessionEvent{Kind: EventToolResult, Author: AuthorAgent, Text: cutText(partsText(c.Content))})
+			out = append(out, SessionEvent{Kind: EventToolResult, Author: AuthorAgent, Text: partsText(c.Content)})
 		}
 		return out, nil
 	case "result":
@@ -130,7 +131,8 @@ func partsText(raw json.RawMessage) string {
 	return b.String()
 }
 
-// cutText keeps the first maxToolText bytes of s and marks the cut. The cut
+// cutText keeps the first maxToolText bytes of s and marks the cut. It runs
+// after masking, never before: see sessionLog.append. The cut
 // moves back to a character boundary: cutting bytes can split a multi-byte
 // character, and this text goes to a browser, where invalid UTF-8 shows as
 // replacement characters.

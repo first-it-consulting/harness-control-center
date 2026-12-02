@@ -62,7 +62,13 @@ func (l *sessionLog) append(evs ...SessionEvent) time.Time {
 		return time.Time{}
 	}
 	for _, e := range evs {
+		// Mask first, then cut: cutting first would leave the head of a
+		// secret that straddles the cut, and the mask would find nothing
+		// left to replace.
 		e.Text = string(maskWith(l.pieces, []byte(e.Text)))
+		if e.Kind == EventTool || e.Kind == EventToolResult {
+			e.Text = cutText(e.Text)
+		}
 		if l.size+int64(len(e.Text)) > MaxSessionBytes-int64(len(truncatedNotice)) {
 			l.seq++
 			l.events = append(l.events, SessionEvent{Seq: l.seq, At: l.now(), Kind: EventNotice, Author: AuthorSystem, Text: truncatedNotice})
