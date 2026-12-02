@@ -1194,6 +1194,16 @@ const dailyBody = confirmBody(deps, {
   onStart: () => {}, onEdit: () => {}, onBack: () => {},
 });
 if (!hasText(dailyBody, "07:00 UTC")) throw new Error("a schedule does not say which clock: " + dailyBody.textContent.slice(0, 200));
+
+// A supervisor names the agents it will take before a person says yes:
+// which agents it watches is part of what they approve.
+const supBody = confirmBody(deps, {
+  check: { ...CHECK, supervises: ["worker", "other"] },
+  facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {},
+});
+if (!hasText(supBody, "supervise worker, other")) throw new Error("the dialog does not name the agents: " + supBody.textContent.slice(0, 300));
+const plainBody2 = confirmBody(deps, { check: CHECK, facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {} });
+if (hasText(plainBody2, "supervise")) throw new Error("an ordinary harness claims agents");
 if (!hasText(dailyBody, "without anyone asking again")) {
   throw new Error("adding a schedule is not said out loud: " + dailyBody.textContent.slice(0, 240));
 }

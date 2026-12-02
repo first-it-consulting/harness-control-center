@@ -349,7 +349,8 @@ export function agentView(deps, opts) {
     }
     const where = await pickRunner(doc.check);
     if (!where) return;
-    if (!confirm("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n"))) return;
+    const sup = (doc.check.supervises || []).length > 0 ? "\n\nIt will supervise: " + doc.check.supervises.join(", ") : "";
+    if (!confirm("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup)) return;
     try {
       const r = await api("POST", "/api/runs", { runner: where, yaml: doc.yaml, confirmed: true });
       if (r.schedule) {

@@ -490,6 +490,7 @@ function checkBlock(c) {
     h("p", {}, "Risk: ", badge(c.risk, c.risk)),
     (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
     h("ul", { class: "explain" }, c.explain.map((l) => h("li", {}, l))),
+    (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
   ];
 }
 

@@ -133,6 +133,7 @@ export function confirmBody(deps, o) {
     h("li", {}, "When ", h("strong", {}, f.whenText)),
   ];
   if (f.sessionText) facts.push(h("li", {}, f.sessionText));
+  if ((c.supervises || []).length > 0) facts.push(h("li", {}, "It will supervise ", h("strong", {}, c.supervises.join(", "))));
   return h("div", {},
     h("h1", {}, (c.trigger ? 'Schedule "' : 'Start "') + c.name + (c.trigger ? '" on a schedule?' : '"?')),
     !c.valid && h("div", { class: "error-box" },

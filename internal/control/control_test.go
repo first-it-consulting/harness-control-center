@@ -958,6 +958,14 @@ func (nopProxy) Serve(ctx context.Context, l net.Listener) error { <-ctx.Done();
 
 func startSessionRunner(t *testing.T) string {
 	t.Helper()
+	sock, _ := startSessionRunnerJob(t)
+	return sock
+}
+
+// startSessionRunnerJob is startSessionRunner with the runner too, for
+// tests that ask it what a job ended up holding.
+func startSessionRunnerJob(t *testing.T) (string, *runner.Runner) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix sockets")
 	}
@@ -984,7 +992,7 @@ func startSessionRunner(t *testing.T) string {
 	srv := runnerd.NewServer(r, state, log)
 	go func() { _ = srv.Serve(ctx, l); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return sock
+	return sock, r
 }
 
 // waitForState waits until the job at base has one of the given states.
@@ -1129,5 +1137,113 @@ func TestSessionRoutesOnPlainJobs(t *testing.T) {
 	}
 	if code := ts.do(http.MethodGet, "/api/runners/nope/jobs/job-1/session", nil, &ref); code != http.StatusNotFound {
 		t.Errorf("session on an unknown runner: %d %v, want 404", code, ref)
+	}
+}
+
+// A supervisor runs with the agents it was given: the Control Center
+// collects them from the library - the ones that name it and fit this
+// runner - so the person confirms one document that travels with exactly
+// those agents.
+
+const supHarness = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: boss}
+spec:
+  runtime: claude-code
+  prompt: watch over them
+  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  session: {idleTimeout: 5m}
+  supervise: {maxStarts: 2}
+`
+
+const supAgent = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: worker}
+spec:
+  runtime: claude-code
+  prompt: work
+  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  supervisor: boss
+`
+
+// saveSupLibrary fills the library with the supervisor, its agent, an agent
+// that names a different supervisor, and an agent meant for another runner.
+func saveSupLibrary(t *testing.T, ts *testServer) {
+	t.Helper()
+	drifter := strings.Replace(supAgent, "supervisor: boss", "supervisor: someone-else", 1)
+	drifter = strings.Replace(drifter, "name: worker", "name: drifter", 1)
+	docs := []string{supHarness, supAgent, drifter,
+		strings.Replace(supAgent, "name: worker", "name: stray", 1) + "  target: server:other\n"}
+	for _, doc := range docs {
+		var out map[string]string
+		if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: doc}, &out); code != http.StatusOK {
+			t.Fatalf("save: %d %v", code, out)
+		}
+	}
+}
+
+func TestRunSendsTheSupervisorsBundle(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: supHarness, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	if got := strings.Join(r.Supervised(started["id"]), ","); got != "worker" {
+		t.Errorf("the supervisor job holds %q, want the library's worker and nobody else", got)
+	}
+}
+
+func TestScheduleSendsTheSupervisorsBundle(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	doc := supHarness + "  trigger: {schedule: '0 2 * * *'}\n"
+	var added map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "loc", YAML: doc, Confirmed: true}, &added); code != http.StatusCreated || added["schedule"] == "" {
+		t.Fatalf("schedule: %d %v", code, added)
+	}
+	sc, ok := r.GetSchedule(added["schedule"])
+	if !ok {
+		t.Fatal("the schedule did not come back")
+	}
+	if !strings.Contains(string(sc.Document), "name: worker") {
+		t.Errorf("the stored schedule lost the agent it was made with:\n%s", sc.Document)
+	}
+	if strings.Contains(string(sc.Document), "someone-else") || strings.Contains(string(sc.Document), "stray") {
+		t.Errorf("the schedule carries agents that do not belong to it:\n%s", sc.Document)
+	}
+}
+
+// The confirm dialog has to name the agents before the person says yes:
+// "this supervisor will watch worker" is part of what they approve.
+func TestCheckNamesTheAgentsASupervisorWillWatch(t *testing.T) {
+	ts := newTestServer(t)
+	saveSupLibrary(t, ts)
+	var chk Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: supHarness}, &chk); code != http.StatusOK {
+		t.Fatalf("check: %d", code)
+	}
+	if strings.Join(chk.Supervises, ",") != "worker" {
+		t.Errorf("check says it supervises %q, want just the library's worker", chk.Supervises)
+	}
+	// An ordinary harness says nothing about supervising.
+	var plain Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: okHarness}, &plain); code != http.StatusOK {
+		t.Fatalf("check: %d", code)
+	}
+	if len(plain.Supervises) != 0 {
+		t.Errorf("an ordinary harness claims agents: %v", plain.Supervises)
 	}
 }
