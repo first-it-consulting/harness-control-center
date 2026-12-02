@@ -330,6 +330,14 @@ func (a *superviseAPI) decide(w http.ResponseWriter, req *http.Request) {
 		apiError(w, http.StatusConflict, ErrAlreadyDecided)
 		return
 	}
+	// The same lease that pauses the schedules and the supervisor's starts:
+	// a gate answered while nobody can watch the runner is a decision
+	// nobody can be asked about. Refused before the budget is spent, so a
+	// supervisor tries again the moment a person is back.
+	if r := a.r; r.cfg.ContactTimeout > 0 && r.cfg.Now().Sub(r.lastContact) >= r.cfg.ContactTimeout {
+		apiError(w, http.StatusServiceUnavailable, fmt.Errorf("supervise: nobody has contacted this runner for %s, so it decides nothing new", r.cfg.ContactTimeout))
+		return
+	}
 	var body struct {
 		Approve bool   `json:"approve"`
 		Reason  string `json:"reason"`

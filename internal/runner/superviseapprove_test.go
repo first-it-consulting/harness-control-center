@@ -64,6 +64,30 @@ func (c *perJobEgress) approver(t *testing.T, id string) Approver {
 
 // approveFixture returns a running supervisor (with approve as asked) and a
 // live, gated session agent named worker, plus the per-job APIs.
+// approveBundleDoc and approveAgentDoc are the pair behind the approval
+// fixtures: a supervisor with an approve budget and one agent whose DELETE
+// waits at a gate.
+func approveBundleDoc(enabled bool, maxPerDay int) string {
+	approve := "false"
+	if enabled {
+		approve = "true"
+	}
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss}\nspec:\n" +
+		"  runtime: claude-code\n  prompt: watch over them\n" +
+		"  model: {name: m, endpoint: 'https://api.example', credential: modelkey}\n" +
+		"  permissions:\n    credentials: [modelkey]\n    network:\n      egress:\n        - {host: api.example, ports: [443]}\n" +
+		"  session: {}\n  supervise: {maxStarts: 4, approve: {enabled: " + approve + ", maxPerDay: " + strconv.Itoa(maxPerDay) + "}}\n" +
+		"---\n" + approveAgentDoc()
+}
+
+func approveAgentDoc() string {
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: worker}\nspec:\n" +
+		"  runtime: claude-code\n  prompt: work\n  model: {name: m, endpoint: 'https://api.example'}\n" +
+		"  approvals: {requireFor: [http.delete]}\n" +
+		"  permissions: {network: {egress: [{host: api.example, ports: [443]}, {host: example.com, ports: [443]}]}}\n" +
+		"  supervisor: boss\n  session: {idleTimeout: 5m}\n"
+}
+
 func approveFixture(t *testing.T, enabled bool, maxPerDay int) (*Runner, *perJobEgress, string, string) {
 	t.Helper()
 	eg := &perJobEgress{}
@@ -86,21 +110,7 @@ func approveFixture(t *testing.T, enabled bool, maxPerDay int) (*Runner, *perJob
 		_ = r.Shutdown(ctx)
 	})
 
-	approve := "false"
-	if enabled {
-		approve = "true"
-	}
-	doc := "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss}\nspec:\n" +
-		"  runtime: claude-code\n  prompt: watch over them\n" +
-		"  model: {name: m, endpoint: 'https://api.example', credential: modelkey}\n" +
-		"  permissions:\n    credentials: [modelkey]\n    network:\n      egress:\n        - {host: api.example, ports: [443]}\n" +
-		"  session: {}\n  supervise: {maxStarts: 4, approve: {enabled: " + approve + ", maxPerDay: " + strconv.Itoa(maxPerDay) + "}}\n" +
-		"---\napiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: worker}\nspec:\n" +
-		"  runtime: claude-code\n  prompt: work\n  model: {name: m, endpoint: 'https://api.example'}\n" +
-		"  approvals: {requireFor: [http.delete]}\n" +
-		"  permissions: {network: {egress: [{host: api.example, ports: [443]}, {host: example.com, ports: [443]}]}}\n" +
-		"  supervisor: boss\n  session: {idleTimeout: 5m}\n"
-	sup, agents, err := spec.ParseBundle([]byte(doc))
+	sup, agents, err := spec.ParseBundle([]byte(approveBundleDoc(enabled, maxPerDay)))
 	if err != nil {
 		t.Fatalf("the bundle was refused: %v", err)
 	}
@@ -109,11 +119,7 @@ func approveFixture(t *testing.T, enabled bool, maxPerDay int) (*Runner, *perJob
 		t.Fatalf("SubmitBundle: %v", err)
 	}
 	waitState(t, r, supID, StateRunning)
-	agentID, err := r.Submit(harnessDoc(t, "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: worker}\nspec:\n"+
-		"  runtime: claude-code\n  prompt: work\n  model: {name: m, endpoint: 'https://api.example'}\n"+
-		"  approvals: {requireFor: [http.delete]}\n"+
-		"  permissions: {network: {egress: [{host: api.example, ports: [443]}, {host: example.com, ports: [443]}]}}\n"+
-		"  supervisor: boss\n  session: {idleTimeout: 5m}\n"))
+	agentID, err := r.Submit(harnessDoc(t, approveAgentDoc()))
 	if err != nil {
 		t.Fatalf("the agent was refused: %v", err)
 	}

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -148,4 +149,57 @@ func TestSuperviseAPIStartsNothingWhileNobodyWatches(t *testing.T) {
 	if rec := supervisePost(t, eg.handler(t, id), "/hcc/v1/supervise/agents/worker/start", ""); rec.Code != http.StatusOK {
 		t.Errorf("start after contact = %d, want 200: %s", rec.Code, rec.Body)
 	}
+}
+
+// TestSuperviseAPIDecidesNothingWhileNobodyWatches: the contact lease that
+// pauses the schedules guards a supervisor's deciding too. A gate answered
+// while nobody can watch the runner is a decision nobody can be asked
+// about - and the refusal spends nothing: after contact the same request
+// goes through.
+func TestSuperviseAPIDecidesNothingWhileNobodyWatches(t *testing.T) {
+	eg := &perJobEgress{}
+	p := newFakeProvider()
+	p.block = true
+	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 8, Egress: eg.factory,
+		ContactTimeout: time.Hour, LastContact: time.Now().Add(-2 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, a := range r.Approvals() {
+			_ = r.Decide(a.ID, true)
+		}
+		close(p.release)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	sup, agents, err := spec.ParseBundle([]byte(approveBundleDoc(true, 5)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	supID, err := r.SubmitBundle(sup, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, supID, StateRunning)
+	agentID, err := r.Submit(agents[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, agentID, StateRunning)
+	id, result := gate(t, r, eg, agentID)
+
+	rec := supervisePost(t, eg.handler(t, supID), "/hcc/v1/supervise/approvals/"+id, `{"approve":true,"reason":"lease test"}`)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("decide while unwatched = %d, want 503: %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "contacted") {
+		t.Errorf("the refusal does not say why: %s", rec.Body)
+	}
+	r.Contact()
+	if rec := supervisePost(t, eg.handler(t, supID), "/hcc/v1/supervise/approvals/"+id, `{"approve":true,"reason":"lease test"}`); rec.Code != http.StatusOK {
+		t.Fatalf("decide after contact = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	_ = waitGate(t, result)
 }
