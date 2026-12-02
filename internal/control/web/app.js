@@ -2,6 +2,7 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
+import { homeView, confirmBody } from "./home.js";
 import { localPanel } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -216,6 +217,7 @@ function route() {
     // The old front pages all lead to the one list of agents now. The runs
     // table and the spend view did not lose their value, they just moved
     // out of the way, and Settings reaches both.
+    home: () => homePage(),
     dashboard: () => location.replace("#/agents"),
     jobs: () => location.replace("#/agents"),
     agents: () => agentsPage(),
@@ -237,7 +239,7 @@ function route() {
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
   // Object.prototype through the table.
-  if (parts[0] === "") location.replace("#/agents");
+  if (parts[0] === "") homePage();
   else if (Object.hasOwn(routes, parts[0])) routes[parts[0]]();
   else notFoundView();
   view.focus();
@@ -264,6 +266,36 @@ const JOB_FILTERS = [
   ["active", "Running or waiting", (j) => !TERMINAL.has(j.state)],
   ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
 ];
+
+// homeConfirm puts the gate in the shared dialog. The content is built in
+// home.js, where it can be tested: risk and reasons first, the facts a
+// person needs next, and the engine's remaining lines folded away.
+function homeConfirm(c, extra) {
+  set(dialog, confirmBody({ h, badge }, {
+    check: c,
+    facts: extra.facts,
+    onStart: extra.onStart,
+    onEdit: extra.onEdit,
+    onBack: () => dialog.close(),
+  }));
+  dialog.showModal();
+}
+
+// homePage is the front page: one question, one box.
+async function homePage() {
+  const root = h("div", {});
+  show(root);
+  const page = homeView({
+    h, api, say, fail, plural, badge,
+    openConfirm: homeConfirm,
+    go: (hash) => { location.hash = hash; },
+  }, { root });
+  try {
+    await page.load();
+  } catch (err) {
+    fail(err);
+  }
+}
 
 // agentsPage is the list of every agent. It refreshes on the same beat as
 // the sidebar and stops when you navigate away.

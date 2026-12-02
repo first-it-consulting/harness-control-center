@@ -59,6 +59,40 @@ type AgentView struct {
 	Approvals int `json:"approvals,omitempty"`
 }
 
+// TodaySpend is what today's runs cost, for the Home page's card. Known is
+// false when any of today's runs used a model the runner has no price for:
+// showing only the priced part would read as the whole bill, so the card is
+// hidden instead. Tokens are counted either way.
+type TodaySpend struct {
+	CostUSD float64 `json:"costUSD"`
+	Tokens  int64   `json:"tokens"`
+	Known   bool    `json:"known"`
+}
+
+// todaySpend adds up the runs that started today, where "today" is the day
+// of the machine the Control Center runs on, because that is the day the
+// person reading the card is in. A helper run's usage is already inside its
+// parent's, so helpers are left out rather than counted twice.
+func todaySpend(jobs []JobView, now time.Time) TodaySpend {
+	today := now.Local().Format("2006-01-02")
+	out := TodaySpend{Known: true}
+	for _, j := range jobs {
+		if j.Parent != "" || j.Usage == nil {
+			continue
+		}
+		if j.Created.Local().Format("2006-01-02") != today {
+			continue
+		}
+		out.Tokens += j.Usage.InputTokens + j.Usage.OutputTokens
+		if !j.Usage.CostKnown {
+			out.Known = false
+			continue
+		}
+		out.CostUSD += j.Usage.CostUSD
+	}
+	return out
+}
+
 // agents answers GET /api/agents. It reads the harness library and asks
 // every runner once (jobs, schedules, approvals in the same pass), so one
 // call is enough for the sidebar and the page. A runner that does not
@@ -174,7 +208,11 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		_ = seen // seen is only here to keep the reading honest: nothing above claims an absence
 		agents = append(agents, a)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": agents, "errors": errs})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"agents": agents,
+		"errors": errs,
+		"today":  todaySpend(jobs, time.Now()),
+	})
 }
 
 // runnersFor lists the runners that could run a harness with this target.

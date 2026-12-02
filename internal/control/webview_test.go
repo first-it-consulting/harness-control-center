@@ -67,6 +67,13 @@ func TestAgentsPage(t *testing.T) {
 	runViewTest(t, agentsBody, map[string]string{"AGENTS_JS": "agents.js"})
 }
 
+// TestHomePage checks the first page a new person sees: the one question,
+// the choices that decide what the agent may touch, and the safety promise
+// of the template it is built from.
+func TestHomePage(t *testing.T) {
+	runViewTest(t, homeBody, map[string]string{"HOME_JS": "home.js"})
+}
+
 // TestSessionViewRendersRows checks the conversation view.
 func TestSessionViewRendersRows(t *testing.T) {
 	runViewTest(t, sessionBody, map[string]string{"SESSION_JS": "session.js"})
@@ -85,8 +92,9 @@ class El {
     this.className = "";
     this._text = "";
     // A form control's value is a property, not an attribute: views read
-    // what a person typed through it.
-    this.value = "";
+    // what a person typed through it. A select with nothing chosen answers
+    // with its first usable option, the way a browser does.
+    this._value = undefined;
     this.scrollTop = 0;
     this.clientHeight = 100;
     this.scrollHeight = 100;
@@ -99,6 +107,15 @@ class El {
     this.childNodes = [];
     this._text = String(v);
   }
+  get value() {
+    if (this._value !== undefined) return this._value;
+    if (this.tagName === "select") {
+      const o = (this.childNodes || []).find((c) => c.tagName === "option" && c.getAttribute("disabled") === null);
+      return o ? o.getAttribute("value") : "";
+    }
+    return "";
+  }
+  set value(v) { this._value = String(v); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
@@ -521,6 +538,455 @@ if (all(nasty, "agents-name")[0].childNodes.some((c) => c.tagName === "img")) {
 console.log("OK");
 `
 
+const homeBody = `
+const { homeView, buildDoc, confirmBody, nameFrom } = await import(new URL("__HOME_JS__"));
+const byName = (n) => providers.find((p) => p.name === n);
+
+const all = (el, cls) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (!c.childNodes) continue;
+      if ((c.className || "").split(" ").includes(cls)) out.push(c);
+      w(c);
+    }
+  })(el);
+  return out;
+};
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+
+const calls = [];
+const providers = [
+  // First, and switched off: it must not be offered at all.
+  { name: "old", type: "ollama", url: "http://old.home:11434", local: true, disabled: true },
+  { name: "lab", type: "ollama", url: "http://ollama.home:11434", local: true },
+  { name: "anth", type: "anthropic", url: "https://api.anthropic.com", credential: "anth-key" },
+];
+const CHECK = {
+  valid: true, name: "check-the-backups", risk: "medium", trigger: "",
+  reasons: ["talks to a model", "can connect to 1 named host"],
+  explain: ["It may reach api.anthropic.com on port 443.", "Runs the claude-code agent on server hcc-dev."],
+  reach: { hosts: [{ host: "api.anthropic.com", ports: [443] }] },
+  maxTokens: 1000000, maxCostUSD: 1,
+};
+let agentsPayload = {
+  agents: [
+    { name: "a", status: "needs_you", approvals: 1 },
+    { name: "b", status: "needs_you", waiting: 1 },
+    { name: "c", status: "idle" },
+  ],
+  errors: {},
+  today: { costUSD: 1.5, tokens: 4000, known: true },
+};
+const api = async (method, path, body) => {
+  calls.push(method + " " + path);
+  if (path === "/api/runners") {
+    if (mode === "runnersFail") throw new Error("ssh: could not reach the runner");
+    return [
+    { name: "hcc-dev", status: { target: "server:hcc-dev" } },
+    { name: "desk", status: { target: "local" } },
+    { name: "laptop", status: { target: "local" } },
+    { name: "openclaw", status: null, error: "no route"}];
+  }
+  if (path === "/api/providers") {
+    if (mode === "providersFail") throw new Error("models.yaml: provider stub: unknown type");
+    return { providers: mode === "noProviders" ? [] : providers };
+  }
+  // The Control Center answers with the provider's own objects: an OpenAI-style
+  // list carries "id", not "name".
+  if (path === "/api/providers/old/models") throw new Error("a switched-off connection is not asked");
+  if (path === "/api/providers/lab/models") {
+    if (mode === "labFails") throw new Error("nothing is listening at ollama.home");
+    return { models: mode === "noModels" ? [] : [{ id: "llama" }] };
+  }
+  if (path === "/api/providers/anth/models") return { models: mode === "noModels" ? [] : [{ id: "claude-x" }] };
+  if (path === "/api/agents") return agentsPayload;
+  if (path === "/api/harness/encode") {
+    if (mode === "slowEncode") await slowGate;
+    return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK };
+  }
+  if (path === "/api/harnesses") {
+    if (method !== "PUT") throw new Error("the library is saved with PUT, not " + method);
+    return {};
+  }
+  if (path === "/api/runs") {
+    if (mode === "needPassword") {
+      const e = new Error("the runner needs a password");
+      e.data = { needPassword: true };
+      throw e;
+    }
+    if (mode === "runFails") throw new Error("the runner refused the job");
+    return { job: { id: "job-9", harness: "check-the-backups", runner: "hcc-dev" } };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+let confirmed = null;
+let went = "";
+let said = [];
+let mode = "ok";
+let slowGate = Promise.resolve();
+const deps = {
+  h, api,
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+  plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
+  openConfirm: (c, handlers) => { confirmed = { c, handlers }; },
+  go: (hash) => { went = hash; },
+  say: (t) => { said.push(String(t)); },
+  fail: () => {},
+};
+const root = document.createElement("div");
+const view = homeView(deps, { root });
+await view.load();
+
+// The page asks one question and gives one box to answer it.
+if (!hasText(root, "What should an agent do?")) throw new Error("Home does not ask the question");
+const box = byTag(root, "textarea")[0];
+if (!box) throw new Error("there is no box to write in");
+// Only a runner that answers can be chosen, and it is said why not.
+const runnerSel = byTag(root, "select")[0];
+const runnerOpts = byTag(runnerSel, "option").map((o) => o.getAttribute("value") + ":" + (o.getAttribute("disabled") === null ? "on" : "off"));
+if (!runnerOpts.includes("hcc-dev:on")) throw new Error("the reachable runner is not offered: " + runnerOpts);
+if (!runnerOpts.some((o) => o.startsWith("openclaw:off"))) throw new Error("a silent runner is offered as if it worked: " + runnerOpts);
+// Two runners that both answer for "local" are still two choices: picking
+// one must not start the agent on the other.
+if (!runnerOpts.includes("desk:on") || !runnerOpts.includes("laptop:on")) {
+  throw new Error("runners with the same target collapsed: " + runnerOpts);
+}
+// The three choices that decide everything else.
+const sels = byTag(root, "select").map((s) => byTag(s, "option").map((o) => o.textContent).join("/"));
+if (!sels.some((o) => o.includes("anth"))) throw new Error("no connection to choose: " + sels.join(" | "));
+// A connection that is switched off is not offered, and the first that is
+// enabled is the one chosen.
+{
+  const provSel0 = byTag(root, "select")[1];
+  const provOpts = byTag(provSel0, "option").map((o) => o.getAttribute("value"));
+  if (provOpts.includes("old")) throw new Error("a switched-off connection is offered: " + provOpts);
+  if (provSel0.value !== "lab") throw new Error("the first enabled connection is not preselected: " + provSel0.value);
+}
+
+// Choosing a connection asks it what models it has, and offers one.
+const provSel = byTag(root, "select")[1];
+provSel.value = "anth";
+for (const fn of provSel.listeners.change || []) fn({});
+await new Promise((r) => setTimeout(r, 0));
+const modelSel = byTag(root, "select")[2];
+if (!byTag(modelSel, "option").some((o) => o.textContent === "claude-x")) {
+  throw new Error("the connection's models were not offered: " + byTag(modelSel, "option").map((o) => o.textContent));
+}
+if (!sels.some((o) => o.includes("Once now") && o.includes("Every morning") && o.includes("Custom cron"))) {
+  throw new Error("the when choices are incomplete: " + sels.join(" | "));
+}
+// The two cards, with what they say.
+if (!hasText(root, "2 agents wait for you")) throw new Error("the waiting card is wrong: " + root.textContent.slice(0, 200));
+if (!hasText(root, "$1.50")) throw new Error("the spend card is wrong");
+
+// The name comes from the sentence, not from a counter.
+if (nameFrom("Check the nightly backups every day!") !== "check-the-nightly-backups") {
+  throw new Error("name: " + nameFrom("Check the nightly backups every day!"));
+}
+// An apostrophe is inside a word, not a word break.
+if (nameFrom("Summarise yesterday's backup log.") !== "summarise-yesterdays-backup-log") {
+  throw new Error("apostrophe: " + nameFrom("Summarise yesterday's backup log."));
+}
+
+// The template is the safety promise, so what it sends is checked.
+const doc = buildDoc({
+  sentence: "Check the nightly backups and tell me what changed.",
+  target: "server:hcc-dev", provider: { ...byName("anth") }, model: "claude-x", when: "once", cron: "",
+});
+if (doc.spec.runtime !== "claude-code") throw new Error("wrong runtime: " + doc.spec.runtime);
+if (!doc.spec.session) throw new Error("a new agent should be one you can talk to: " + JSON.stringify(doc.spec));
+if (doc.spec.permissions.secrets) throw new Error("the template hands secrets to the agent");
+if ((doc.spec.permissions.credentials || []).join() !== "anth-key") {
+  throw new Error("the only credential is the model's: " + (doc.spec.permissions.credentials || []).join());
+}
+const hosts = doc.spec.permissions.network.egress.map((e) => e.host);
+if (hosts.join() !== "api.anthropic.com") throw new Error("egress is not just the model: " + hosts.join());
+// The port the model lives on is part of the grant: an allowlist of 443
+// would not let an endpoint on 11234 through, and the check would say so.
+if ((doc.spec.permissions.network.egress[0].ports || []).length !== 0) {
+  throw new Error("https on 443 needs no port written out: " + JSON.stringify(doc.spec.permissions.network.egress));
+}
+const ported = buildDoc({
+  sentence: "Summarise the log.", target: "server:hcc-dev",
+  provider: { name: "mlx", url: "http://mac.fritz.box:11234", private: true }, model: "llama", when: "once", cron: "",
+});
+const pe = ported.spec.permissions.network.egress[0];
+if (pe.host !== "mac.fritz.box" || (pe.ports || []).join() !== "11234") {
+  throw new Error("a model on its own port: " + JSON.stringify(pe));
+}
+const plain = buildDoc({
+  sentence: "Summarise the log.", target: "server:hcc-dev",
+  provider: { name: "mlx", url: "http://mac.fritz.box", private: true }, model: "llama", when: "once", cron: "",
+});
+if ((plain.spec.permissions.network.egress[0].ports || []).join() !== "80") {
+  throw new Error("http needs port 80 named: " + JSON.stringify(plain.spec.permissions.network.egress[0]));
+}
+if (doc.spec.model.endpoint !== "https://api.anthropic.com") throw new Error("the endpoint is missing: " + JSON.stringify(doc.spec.model));
+if (doc.spec.model.credential !== "anth-key") throw new Error("the model's credential is missing: " + JSON.stringify(doc.spec.model));
+if (doc.spec.permissions.network.allowPrivateNetworks) throw new Error("a public model does not need private networks");
+if (doc.spec.trigger) throw new Error("an agent started now should not be scheduled: " + JSON.stringify(doc.spec));
+if (doc.metadata.name !== "check-the-nightly-backups") throw new Error("name: " + doc.metadata.name);
+
+// A model on the home network needs the private switch, and says so.
+const localDoc = buildDoc({
+  sentence: "Summarise the log.", target: "server:hcc-dev",
+  provider: { ...byName("lab"), private: true }, model: "llama", when: "once", cron: "",
+});
+if (!localDoc.spec.permissions.network.allowPrivateNetworks) throw new Error("a local model cannot be reached without it");
+const localHosts = localDoc.spec.permissions.network.egress.map((e) => e.host);
+if (localHosts.join() !== "ollama.home") throw new Error("local egress: " + localHosts.join());
+
+// "Every morning" is a schedule, and it says which.
+const daily = buildDoc({
+  sentence: "Check the backups.", target: "server:hcc-dev", provider: { ...byName("anth") }, model: "claude-x",
+  when: "morning", cron: "",
+});
+if (daily.spec.trigger.schedule !== "0 7 * * *") throw new Error("morning schedule: " + JSON.stringify(daily.spec.trigger));
+const custom = buildDoc({
+  sentence: "Check the backups.", target: "server:hcc-dev", provider: { ...byName("anth") }, model: "claude-x",
+  when: "cron", cron: "15 4 * * 1",
+});
+if (custom.spec.trigger.schedule !== "15 4 * * 1") throw new Error("custom cron: " + JSON.stringify(custom.spec.trigger));
+// A scheduled agent is not a conversation waiting for you: a run that holds
+// its VM waiting would pile up behind the next one.
+if (daily.spec.session) throw new Error("a scheduled agent should not wait for a person: " + JSON.stringify(daily.spec));
+
+// Creating one shows what it may do before anything runs.
+box.value = "Check the nightly backups and tell me what changed.";
+for (const fn of box.listeners.input || []) fn({});
+const create = all(root, "home-create")[0];
+if (!create) throw new Error("there is no Create agent button");
+create.click();
+await new Promise((r) => setTimeout(r, 0));
+if (!confirmed) throw new Error("nothing was confirmed before starting");
+if (!calls.includes("POST /api/harness/encode")) throw new Error("the file was never written by the server");
+if (confirmed.c.explain[0] !== CHECK.explain[0]) throw new Error("the confirmation does not carry the explanation");
+
+// A second click while the server is still writing the file cannot start a
+// second one: what is confirmed has to be what is on the screen.
+mode = "slowEncode";
+let releaseEncode;
+slowGate = new Promise((r) => { releaseEncode = r; });
+calls.length = 0;
+create.click();
+create.click();
+await new Promise((r) => setTimeout(r, 0));
+const encCalls = calls.filter((c) => c === "POST /api/harness/encode").length;
+releaseEncode();
+await new Promise((r) => setTimeout(r, 0));
+if (encCalls !== 1) throw new Error("two encodes were in flight: " + encCalls);
+mode = "ok";
+
+// What is confirmed names the agent it creates: a person must be able to see
+// which one is about to be written.
+const FACTS = {
+  runner: "hcc-dev", target: "server:hcc-dev", model: "claude-x", connection: "anth",
+  whenText: "Once now", sessionText: "You can keep talking to it for 30m after each turn.",
+};
+const body = confirmBody(deps, { check: CHECK, facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {} });
+if (!hasText(body, "check-the-backups")) throw new Error("the dialog does not name the agent: " + body.textContent.slice(0, 160));
+const bodyText = body.textContent;
+if (bodyText.indexOf("medium") > bodyText.indexOf("Runs the claude-code agent")) {
+  throw new Error("the risk does not come first: " + bodyText.slice(0, 200));
+}
+if (!hasText(body, "Because it talks to a model")) throw new Error("the reasons are missing");
+if (!hasText(body, "api.anthropic.com")) throw new Error("what it may reach is missing");
+if (!hasText(body, "hcc-dev")) throw new Error("where it runs is missing");
+if (!hasText(body, "claude-x")) throw new Error("the model is missing");
+if (!hasText(body, "1,000,000 tokens")) throw new Error("the budget is missing");
+if (!hasText(body, "Once now")) throw new Error("when it runs is missing");
+const folded = byTag(body, "details")[0];
+if (!folded) throw new Error("the rest is not folded under a heading");
+if (!hasText(folded, "Runs the claude-code agent")) throw new Error("the full explanation is not in the fold");
+
+// A schedule says when, in the clock it is written in.
+const dailyBody = confirmBody(deps, {
+  check: { ...CHECK, trigger: "schedule" },
+  facts: { ...FACTS, whenText: "Every morning (07:00 UTC on the runner)" },
+  onStart: () => {}, onEdit: () => {}, onBack: () => {},
+});
+if (!hasText(dailyBody, "07:00 UTC")) throw new Error("a schedule does not say which clock: " + dailyBody.textContent.slice(0, 200));
+if (!hasText(dailyBody, "without anyone asking again")) {
+  throw new Error("adding a schedule is not said out loud: " + dailyBody.textContent.slice(0, 240));
+}
+
+// A harness the engine calls invalid cannot be started from here.
+const bad = confirmBody(deps, {
+  check: { ...CHECK, valid: false, errors: ["spec.model.endpoint: host looks internal"] },
+  facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {},
+});
+const badStart = all(bad, "home-start")[0];
+if (!badStart) throw new Error("an invalid harness has no way out at all");
+if (badStart.getAttribute("disabled") === null) throw new Error("Start is offered for a harness that is not valid");
+if (!hasText(bad, "host looks internal")) throw new Error("the reason it is not valid is hidden");
+
+// "Start" saves it, starts it, and opens its page.
+calls.length = 0;
+await confirmed.handlers.onStart();
+if (!calls.includes("PUT /api/harnesses")) throw new Error("the harness was not saved: " + calls.join());
+if (!calls.includes("POST /api/runs")) throw new Error("nothing was started: " + calls.join());
+if (went !== "#/agent/check-the-backups") throw new Error("it did not open the agent page: " + went);
+
+// "Edit details" saves it and opens the form, without starting anything.
+confirmed = null;
+create.click();
+await new Promise((r) => setTimeout(r, 0));
+calls.length = 0;
+went = "";
+await confirmed.handlers.onEdit();
+if (!calls.includes("PUT /api/harnesses")) throw new Error("the harness was not saved: " + calls.join());
+if (calls.includes("POST /api/runs")) throw new Error("Edit details started a run");
+if (went !== "#/harness/check-the-backups") throw new Error("it did not open the form: " + went);
+
+// Credentials that are copied to the runner first are said, not thrown.
+mode = "needPassword";
+confirmed = null;
+create.click();
+await new Promise((r) => setTimeout(r, 0));
+went = "";
+await confirmed.handlers.onStart();
+if (!said.some((t) => t.includes("needs your password"))) throw new Error("the password step is a dead end: " + said.join(" | "));
+if (went !== "") throw new Error("it left the page without starting anything");
+
+// A run that fails after saving says the agent was saved, so the file in the
+// library is not a mystery.
+mode = "runFails";
+confirmed = null;
+create.click();
+await new Promise((r) => setTimeout(r, 0));
+await confirmed.handlers.onStart();
+if (!said.some((t) => t.toLowerCase().includes("saved") && t.includes("did not start"))) {
+  throw new Error("a saved agent that never started is not explained: " + said.join(" | "));
+}
+mode = "ok";
+
+// A name that is already taken is not written over.
+agentsPayload = {
+  agents: [
+    { name: "check-the-nightly-backups", status: "idle" },
+    { name: "a", status: "needs_you", approvals: 1 },
+    { name: "b", status: "needs_you", waiting: 1 },
+    { name: "c", status: "idle" },
+  ],
+  errors: {},
+  today: { costUSD: 1.5, tokens: 4000, known: true },
+};
+const root3 = document.createElement("div");
+const view3 = homeView(deps, { root: root3 });
+await view3.load();
+const box3 = byTag(root3, "textarea")[0];
+box3.value = "Check the nightly backups and tell me what changed.";
+for (const fn of box3.listeners.input || []) fn({});
+calls.length = 0;
+confirmed = null;
+all(root3, "home-create")[0].click();
+await new Promise((r) => setTimeout(r, 0));
+if (confirmed) throw new Error("an existing agent was about to be overwritten");
+if (!said.some((t) => t.includes("check-the-nightly-backups"))) {
+  throw new Error("the taken name is not named: " + said.join(" | "));
+}
+if (calls.includes("POST /api/harness/encode")) throw new Error("it wrote a file over an existing agent");
+
+// A page with no model connection says so, and shows the way out, instead of
+// offering a button that cannot do anything.
+mode = "noProviders";
+const root4 = document.createElement("div");
+const view4 = homeView(deps, { root: root4 });
+await view4.load();
+if (all(root4, "home-create").length !== 0) {
+  throw new Error("Create agent is offered with no connection to run on");
+}
+if (!hasText(root4, "Settings")) {
+  throw new Error("no connection does not say where to add one: " + root4.textContent.slice(0, 240));
+}
+if (!hasText(root4, "form")) throw new Error("there is no way to the form: " + root4.textContent.slice(0, 200));
+mode = "noModels";
+const root5 = document.createElement("div");
+const view5 = homeView(deps, { root: root5 });
+await view5.load();
+if (all(root5, "home-create").length !== 0) {
+  throw new Error("Create agent is offered when no model can be chosen");
+}
+if (!hasText(root5, "did not list its models")) {
+  throw new Error("it does not say why nothing can be chosen: " + root5.textContent.slice(0, 240));
+}
+if (!hasText(root5, "form")) throw new Error("there is no way to the form when the models are unknown: " + root5.textContent.slice(0, 200));
+// One connection that does not answer is not the end of it: another may.
+if (!hasText(root5, "another connection")) {
+  throw new Error("it does not say to try another connection: " + root5.textContent.slice(0, 240));
+}
+mode = "ok";
+
+// One source that cannot be read must not blank the page: the person still
+// sees the choices that do work and the cards that do answer.
+mode = "providersFail";
+const root7 = document.createElement("div");
+const view7 = homeView(deps, { root: root7 });
+await view7.load();
+if (byTag(root7, "select").length === 0) {
+  throw new Error("a broken connection list took the whole page with it: " + root7.textContent.slice(0, 240));
+}
+if (!hasText(root7, "Waiting for you")) throw new Error("the cards vanished with the connections");
+if (!hasText(root7, "connections")) throw new Error("it does not say what could not be read: " + root7.textContent.slice(0, 240));
+mode = "runnersFail";
+const root8 = document.createElement("div");
+const view8 = homeView(deps, { root: root8 });
+await view8.load();
+if (!hasText(root8, "runners could not be read")) {
+  throw new Error("a broken runner list is not said: " + root8.textContent.slice(0, 240));
+}
+mode = "ok";
+
+// A connection that will not answer does not leave the page without a model:
+// the next enabled one that lists models is used, and said out loud.
+mode = "labFails";
+const root9 = document.createElement("div");
+const view9 = homeView(deps, { root: root9 });
+await view9.load();
+const m9 = byTag(root9, "select")[2];
+if (!byTag(m9, "option").some((o) => o.textContent === "claude-x")) {
+  throw new Error("the next connection's models were not offered: " + byTag(m9, "option").map((o) => o.textContent));
+}
+if (!hasText(root9, "anth")) throw new Error("it does not say which connection the models come from");
+if (!hasText(root9, "lab")) throw new Error("it does not say which connection did not answer");
+mode = "ok";
+
+// A day whose money is not known is not a bill, and the tokens are still said.
+agentsPayload = { agents: [{ name: "a", status: "idle" }], errors: {}, today: { costUSD: 0, tokens: 900, known: false } };
+const root2 = document.createElement("div");
+const view2 = homeView(deps, { root: root2 });
+await view2.load();
+if (hasText(root2, "$0.00")) throw new Error("an unpriced day is shown as a number");
+if (!hasText(root2, "Nothing waits for you")) {
+  throw new Error("the waiting card vanished instead of saying nothing waits: " + root2.textContent.slice(0, 200));
+}
+if (!hasText(root2, "900 tokens")) throw new Error("the tokens that were counted are not shown");
+
+// A runner that did not answer takes its spending with it, and the card says so.
+agentsPayload = {
+  agents: [{ name: "a", status: "idle" }],
+  errors: { openclaw: "no route" },
+  today: { costUSD: 2.5, tokens: 1000, known: true },
+};
+const root6 = document.createElement("div");
+const view6 = homeView(deps, { root: root6 });
+await view6.load();
+if (!hasText(root6, "did not answer")) {
+  throw new Error("a silent runner leaves a confident total behind: " + root6.textContent.slice(0, 240));
+}
+console.log("OK");
+`
+
 const sessionBody = `
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 
@@ -583,7 +1049,7 @@ const { agentView, agentHash, deadLink } = await import(new URL("__AGENT_JS__"))
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 
 const CHECK = {
-  valid: true, name: "my agent", target: "server:hcc-dev", risk: "medium", reasons: ["it can reach the internet"],
+  valid: true, name: "my agent", target: "server:hcc-dev", risk: "medium", reasons: ["it can connect to 1 named host"],
   explain: ["It may reach 2 addresses."], trigger: "",
   reach: { hosts: [{ host: "api.example.com", ports: [443] }, { host: "*.files.example.com", ports: [443] }], private: true },
   maxCostUSD: 2.5, maxTokens: 40000,

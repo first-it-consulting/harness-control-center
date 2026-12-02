@@ -37,13 +37,13 @@ go run ./cmd/hcc explain examples/nightly-dependency-bump.yaml
 
 ```
 Risk: high
-  because it can reach the internet
+  because it can connect to 2 named hosts
   because it can act with your credentials
   because it combines network access with credentials
   because it runs again and again without anyone watching
 
 • Runs the claude-code agent on server homelab-01.
-• Stops after 2h0m0s per run, or once its model has used 2,000,000 tokens (or cost $5.00, for models the runner has a price for).
+• Stops after 2h per run, or once its model has used 2,000,000 tokens (or cost $5.00, for models the runner has a price for).
 • When it finishes, it can hand back up to 4,096 MiB of files (plain files and folders only; nothing else is kept).
 • Starts automatically on the cron schedule "0 2 * * *" (times in UTC), without anyone watching, until you pause or delete the schedule. A run is skipped while the previous one is still going. Every run has the limits above. If nobody contacts its runner for a while (72 hours unless the runner is set otherwise), the schedule pauses.
 • Can connect only to: gitlab.com, registry.npmjs.org.

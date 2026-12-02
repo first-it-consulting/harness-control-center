@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
 
@@ -35,7 +36,13 @@ func harnessOnTarget(name, target string) string {
 // nobody decided, a schedule not yet due.
 func fakeRunner(t *testing.T, jobs []runner.Job, scheds []runner.Schedule, approvals []runner.Approval) string {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "f.sock")
+	// A short path: a unix socket name is limited, and t.TempDir()'s is not.
+	dir, err := os.MkdirTemp("/tmp", "hcct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "f.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +90,15 @@ func TestAgentsEndpoint(t *testing.T) {
 		}
 	}
 	now := time.Now().UTC()
-	askJob := runner.Job{ID: "job-ask", Harness: "ask", State: runner.StateWaiting, Created: now, LastEvent: now}
+	askJob := runner.Job{ID: "job-ask", Harness: "ask", State: runner.StateWaiting, Created: now, LastEvent: now,
+		Usage: &budget.Usage{InputTokens: 100, OutputTokens: 50, CostUSD: 0.5, CostKnown: true}}
+	// A helper of that run, whose usage is the same money counted again.
+	helperJob := runner.Job{ID: "job-helper", Harness: "ask", Parent: "job-ask", State: runner.StateRunning,
+		Created: now, Usage: &budget.Usage{InputTokens: 10, OutputTokens: 5, CostUSD: 0.25, CostKnown: true}}
+	// Yesterday's run is not today's money.
+	yesterday := runner.Job{ID: "job-yest", Harness: "quiet", State: runner.StateSucceeded,
+		Created: now.Add(-24 * time.Hour), Finished: now.Add(-24 * time.Hour),
+		Usage: &budget.Usage{CostUSD: 7, CostKnown: true}}
 	busyJob := runner.Job{ID: "job-busy", Harness: "busy", State: runner.StateRunning, Created: now}
 	oldOK := runner.Job{ID: "job-old", Harness: "broken", State: runner.StateSucceeded,
 		Created: now.Add(-time.Hour), Finished: now.Add(-time.Hour)}
@@ -93,7 +108,7 @@ func TestAgentsEndpoint(t *testing.T) {
 		Created: now.Add(-time.Hour), Finished: now.Add(-time.Hour)}
 	plainJob := runner.Job{ID: "job-plain", Harness: "plain", State: runner.StateSucceeded,
 		Created: now.Add(-time.Hour), Finished: now.Add(-time.Hour)}
-	jobs := []runner.Job{askJob, busyJob, oldOK, badJob, quietJob, plainJob}
+	jobs := []runner.Job{askJob, helperJob, yesterday, busyJob, oldOK, badJob, quietJob, plainJob}
 	scheds := []runner.Schedule{{ID: "sch-1", Harness: "nightly", Cron: "0 3 * * *", State: "active",
 		Created: now, NextRun: now.Add(2 * time.Hour)}}
 	approvals := []runner.Approval{{ID: "ap1", JobID: "job-ask", Harness: "ask",
@@ -110,6 +125,7 @@ func TestAgentsEndpoint(t *testing.T) {
 	var out struct {
 		Agents []AgentView       `json:"agents"`
 		Errors map[string]string `json:"errors"`
+		Today  TodaySpend        `json:"today"`
 	}
 	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
 		t.Fatalf("GET /api/agents: %d", code)
@@ -124,6 +140,13 @@ func TestAgentsEndpoint(t *testing.T) {
 	if out.Errors["gone"] == "" {
 		t.Errorf("the unreachable runner is not reported: %v", out.Errors)
 	}
+	// Home's second card asks what today cost. A helper run's usage is
+	// already inside its parent's, so counting it twice would tell a person
+	// they spent money they did not.
+	if out.Today.CostUSD != 0.5 || !out.Today.Known {
+		t.Errorf("today: %+v, want $0.50 known", out.Today)
+	}
+
 	// The library's own words come through.
 	if a := by["ask"]; a.Description != "asks me things" || a.Risk == "" {
 		t.Errorf("ask: %+v", a)
@@ -205,5 +228,35 @@ func TestAgentsEndpointKeepsBrokenHarnesses(t *testing.T) {
 	}
 	if out.Agents[0].Error == "" {
 		t.Errorf("the broken harness is reported as fine: %+v", out.Agents[0])
+	}
+}
+
+// A model the runner has no price for makes "what did today cost?"
+// unanswerable: the total has to be marked unknown rather than showing the
+// part that happens to be priced.
+func TestAgentsEndpointTodaySpendUnknown(t *testing.T) {
+	ts := newTestServer(t)
+	if code := ts.do(http.MethodPut, "/api/harnesses",
+		map[string]string{"yaml": harnessNamed("free", "uses a model without a price")}, nil); code != http.StatusOK {
+		t.Fatalf("save: %d", code)
+	}
+	now := time.Now().UTC()
+	priced := runner.Job{ID: "job-p", Harness: "free", State: runner.StateSucceeded, Created: now,
+		Usage: &budget.Usage{CostUSD: 1.25, CostKnown: true}}
+	free := runner.Job{ID: "job-f", Harness: "free", State: runner.StateSucceeded, Created: now,
+		Usage: &budget.Usage{InputTokens: 900, OutputTokens: 400, CostKnown: false}}
+	ts.addRunner(t, "local", fakeRunner(t, []runner.Job{priced, free}, nil, nil))
+
+	var out struct {
+		Today TodaySpend `json:"today"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/agents: %d", code)
+	}
+	if out.Today.Known {
+		t.Errorf("today: %+v, want unknown when a run has no price", out.Today)
+	}
+	if out.Today.Tokens == 0 {
+		t.Errorf("today: %+v, want the tokens counted anyway", out.Today)
 	}
 }
