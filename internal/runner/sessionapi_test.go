@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -52,9 +53,9 @@ func sessionRunner(t *testing.T, idle time.Duration) (*Runner, *captureEgress, *
 	t.Helper()
 	p := newFakeProvider()
 	p.block = true
-	cap := &captureEgress{}
+	eg := &captureEgress{}
 	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 4,
-		Egress: cap.factory, sessionIdle: idle})
+		Egress: eg.factory, sessionIdle: idle})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,21 +65,25 @@ func sessionRunner(t *testing.T, idle time.Duration) (*Runner, *captureEgress, *
 		defer cancel()
 		_ = r.Shutdown(ctx)
 	})
-	return r, cap, p
+	return r, eg, p
 }
 
-func post(t *testing.T, h http.Handler, path, body string) *httptest.ResponseRecorder {
+// postEvents posts stream lines the way the guest relay does; every test
+// posts to the same address the relay uses.
+func postEvents(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/hcc/v1/session/events", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
 }
 
-func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
+// getInbox long-polls the inbox the way the guest relay does.
+func getInbox(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
 	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/hcc/v1/session/inbox?wait=1", nil)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	h.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -134,11 +139,11 @@ func TestSessionTaskTellsTheGuest(t *testing.T) {
 }
 
 func TestSessionTurnAndMessage(t *testing.T) {
-	r, cap, _ := sessionRunner(t, 0)
+	r, eg, _ := sessionRunner(t, 0)
 	id := startSession(t, r)
-	h := cap.handler(t)
+	h := eg.handler(t)
 
-	if rec := post(t, h, "/hcc/v1/session/events", resultLine); rec.Code != http.StatusNoContent {
+	if rec := postEvents(t, h, resultLine); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST events = %d, want 204 (%s)", rec.Code, rec.Body.String())
 	}
 	waitState(t, r, id, StateWaiting)
@@ -154,7 +159,7 @@ func TestSessionTurnAndMessage(t *testing.T) {
 		t.Errorf("the message is not in the events: %+v", evs)
 	}
 
-	rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+	rec := getInbox(t, h)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET inbox = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
@@ -171,7 +176,7 @@ func TestSessionTurnAndMessage(t *testing.T) {
 	waitState(t, r, id, StateRunning)
 
 	// The same message must not be delivered twice.
-	if rec := get(t, h, "/hcc/v1/session/inbox?wait=1"); rec.Code != http.StatusNoContent {
+	if rec := getInbox(t, h); rec.Code != http.StatusNoContent {
 		t.Errorf("second inbox = %d (%s), want 204 (nothing left to deliver)", rec.Code, rec.Body.String())
 	}
 }
@@ -179,16 +184,16 @@ func TestSessionTurnAndMessage(t *testing.T) {
 // Review focus 5: a message written while the agent is mid-turn is queued,
 // not dropped, and the inbox gives both in order.
 func TestSessionMessageWhileRunning(t *testing.T) {
-	r, cap, _ := sessionRunner(t, 0)
+	r, eg, _ := sessionRunner(t, 0)
 	id := startSession(t, r)
-	h := cap.handler(t)
+	h := eg.handler(t)
 
 	for _, msg := range []string{"first", "second"} {
 		if err := r.SendMessage(id, "user", msg); err != nil {
 			t.Fatalf("SendMessage(%q): %v", msg, err)
 		}
 	}
-	rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+	rec := getInbox(t, h)
 	var out struct {
 		Messages []string `json:"messages"`
 	}
@@ -201,16 +206,16 @@ func TestSessionMessageWhileRunning(t *testing.T) {
 }
 
 func TestSessionIdleEnds(t *testing.T) {
-	r, cap, _ := sessionRunner(t, 50*time.Millisecond)
+	r, eg, _ := sessionRunner(t, 50*time.Millisecond)
 	id := startSession(t, r)
-	h := cap.handler(t)
+	h := eg.handler(t)
 
-	post(t, h, "/hcc/v1/session/events", resultLine)
+	postEvents(t, h, resultLine)
 	waitState(t, r, id, StateWaiting)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+		rec := getInbox(t, h)
 		if rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), `"end":true`) {
 			break
 		}
@@ -226,16 +231,16 @@ func TestSessionIdleEnds(t *testing.T) {
 }
 
 func TestSessionEndSession(t *testing.T) {
-	r, cap, _ := sessionRunner(t, time.Hour)
+	r, eg, _ := sessionRunner(t, time.Hour)
 	id := startSession(t, r)
-	h := cap.handler(t)
+	h := eg.handler(t)
 
-	post(t, h, "/hcc/v1/session/events", resultLine)
+	postEvents(t, h, resultLine)
 	waitState(t, r, id, StateWaiting)
 	if err := r.EndSession(id); err != nil {
 		t.Fatalf("EndSession: %v", err)
 	}
-	rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+	rec := getInbox(t, h)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"end":true`) {
 		t.Errorf("inbox after EndSession = %d %q, want {\"end\":true}", rec.Code, rec.Body.String())
 	}
@@ -244,11 +249,11 @@ func TestSessionEndSession(t *testing.T) {
 // Review focus 4: cancelling a waiting session stops its idle timer and
 // leaves nothing behind.
 func TestSessionCancelWhileWaiting(t *testing.T) {
-	r, cap, _ := sessionRunner(t, time.Hour)
+	r, eg, _ := sessionRunner(t, time.Hour)
 	id := startSession(t, r)
-	h := cap.handler(t)
+	h := eg.handler(t)
 
-	post(t, h, "/hcc/v1/session/events", resultLine)
+	postEvents(t, h, resultLine)
 	waitState(t, r, id, StateWaiting)
 	if j := jobOf(t, r, id); j.idleTimer == nil {
 		t.Fatal("a waiting session must have an idle timer")
@@ -271,7 +276,7 @@ func TestSessionCancelWhileWaiting(t *testing.T) {
 		t.Errorf("goroutines went from %d to %d", before, after)
 	}
 	// A cancelled session takes no messages.
-	if err := r.SendMessage(id, "user", "too late"); err != ErrNotLive {
+	if err := r.SendMessage(id, "user", "too late"); !errors.Is(err, ErrNotLive) {
 		t.Errorf("SendMessage to a cancelled job = %v, want ErrNotLive", err)
 	}
 }
@@ -283,13 +288,13 @@ func TestSessionErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Submit a plain harness: %v", err)
 	}
-	if err := r.SendMessage(plain, "user", "hi"); err != ErrNotSession {
+	if err := r.SendMessage(plain, "user", "hi"); !errors.Is(err, ErrNotSession) {
 		t.Errorf("SendMessage to a non-session job = %v, want ErrNotSession", err)
 	}
-	if _, err := r.SessionEvents(plain, 0); err != ErrNotSession {
+	if _, err := r.SessionEvents(plain, 0); !errors.Is(err, ErrNotSession) {
 		t.Errorf("SessionEvents of a non-session job = %v, want ErrNotSession", err)
 	}
-	if err := r.EndSession(plain); err != ErrNotSession {
+	if err := r.EndSession(plain); !errors.Is(err, ErrNotSession) {
 		t.Errorf("EndSession of a non-session job = %v, want ErrNotSession", err)
 	}
 	if err := r.SendMessage("job-unknown", "user", "hi"); err == nil {
@@ -323,10 +328,10 @@ func TestSessionEmptyMessage(t *testing.T) {
 }
 
 func TestSessionEventsTooLarge(t *testing.T) {
-	r, cap, _ := sessionRunner(t, 0)
+	r, eg, _ := sessionRunner(t, 0)
 	startSession(t, r)
-	h := cap.handler(t)
-	if rec := post(t, h, "/hcc/v1/session/events", strings.Repeat("x", 2<<20)); rec.Code != http.StatusRequestEntityTooLarge {
+	h := eg.handler(t)
+	if rec := postEvents(t, h, strings.Repeat("x", 2<<20)); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("POST 2 MiB = %d, want 413", rec.Code)
 	}
 }
@@ -335,8 +340,8 @@ func TestSessionEventsTooLarge(t *testing.T) {
 func TestNoSessionNoAPI(t *testing.T) {
 	p := newFakeProvider()
 	p.block = true
-	cap := &captureEgress{}
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 2, Egress: cap.factory})
+	eg := &captureEgress{}
+	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 2, Egress: eg.factory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,11 +356,11 @@ func TestNoSessionNoAPI(t *testing.T) {
 		t.Fatalf("Submit: %v", err)
 	}
 	waitState(t, r, id, StateRunning)
-	h := cap.handler(t)
-	if rec := get(t, h, "/hcc/v1/session/inbox?wait=1"); rec.Code != http.StatusNotFound {
+	h := eg.handler(t)
+	if rec := getInbox(t, h); rec.Code != http.StatusNotFound {
 		t.Errorf("GET /hcc/v1/session/inbox for a plain job = %d, want 404", rec.Code)
 	}
-	if rec := post(t, h, "/hcc/v1/session/events", resultLine); rec.Code != http.StatusNotFound {
+	if rec := postEvents(t, h, resultLine); rec.Code != http.StatusNotFound {
 		t.Errorf("POST /hcc/v1/session/events for a plain job = %d, want 404", rec.Code)
 	}
 }
@@ -363,10 +368,10 @@ func TestNoSessionNoAPI(t *testing.T) {
 // A line the parser cannot read is skipped and counted, never lost in
 // silence and never fatal for the session.
 func TestSessionBadLinesAreCounted(t *testing.T) {
-	r, cap, _ := sessionRunner(t, 0)
+	r, eg, _ := sessionRunner(t, 0)
 	id := startSession(t, r)
-	h := cap.handler(t)
-	if rec := post(t, h, "/hcc/v1/session/events", "not json\n"+resultLine); rec.Code != http.StatusNoContent {
+	h := eg.handler(t)
+	if rec := postEvents(t, h, "not json\n"+resultLine); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST events = %d (%s), want 204", rec.Code, rec.Body.String())
 	}
 	evs, err := r.SessionEvents(id, 0)
@@ -393,7 +398,7 @@ func TestSessionLateEventsDoNotArmIdle(t *testing.T) {
 		t.Fatalf("Cancel: %v", err)
 	}
 	waitState(t, r, id, StateCancelled)
-	if rec := post(t, h, "/hcc/v1/session/events", resultLine); rec.Code != http.StatusNoContent {
+	if rec := postEvents(t, h, resultLine); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST events = %d, want 204", rec.Code)
 	}
 	if j := jobOf(t, r, id); j.idleTimer != nil {
@@ -411,7 +416,7 @@ func TestSessionLastEventOnTheJob(t *testing.T) {
 		t.Errorf("a session that said nothing has a last event: %+v", j)
 	}
 
-	post(t, sess.handler(t), "/hcc/v1/session/events", resultLine)
+	postEvents(t, sess.handler(t), resultLine)
 	afterOutput, ok := r.Get(id)
 	if !ok || afterOutput.LastEvent.IsZero() {
 		t.Fatal("output did not set the session's last event time")

@@ -25,9 +25,9 @@ const (
 )
 
 var (
-	// ErrNotSession: the job was not started from a session harness.
+	// ErrNotSession means the job was not started from a session harness.
 	ErrNotSession = errors.New("runner: the job is not a live session")
-	// ErrNotLive: the job has ended, so nothing can be sent to it.
+	// ErrNotLive means the job has ended, so nothing can be sent to it.
 	ErrNotLive = errors.New("runner: the job has ended")
 )
 

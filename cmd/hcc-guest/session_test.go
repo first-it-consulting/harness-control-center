@@ -37,7 +37,7 @@ func fakeAgent() int {
 				"type":    "assistant",
 				"message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "line " + strconv.Itoa(i) + " " + strings.Repeat("y", 200<<10)}}},
 			})
-			os.Stdout.Write(append(out, '\n'))
+			_, _ = os.Stdout.Write(append(out, '\n'))
 		}
 		return 0
 	}
@@ -51,7 +51,7 @@ func fakeAgent() int {
 		if os.Getenv("HCC_FAKE_RAW") == "1" {
 			// Hand the line back untouched, so a test can check its shape.
 			out, _ := json.Marshal(map[string]any{"type": "raw", "line": sc.Text()})
-			os.Stdout.Write(append(out, '\n'))
+			_, _ = os.Stdout.Write(append(out, '\n'))
 			continue
 		}
 		var in struct {
@@ -124,7 +124,7 @@ func newFakeProxy(t *testing.T) *fakeProxy {
 		p.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /hcc/v1/session/inbox", func(w http.ResponseWriter, req *http.Request) {
+	mux.HandleFunc("GET /hcc/v1/session/inbox", func(w http.ResponseWriter, _ *http.Request) {
 		switch {
 		case !p.ok():
 			drop(w)

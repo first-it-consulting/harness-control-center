@@ -118,7 +118,10 @@ func sessionRelay(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		sc.Buffer(make([]byte, 0, 64<<10), sessionMaxLine)
 		for sc.Scan() {
 			b := sc.Bytes()
-			stdout.Write(append(bytes.Clone(b), '\n'))
+			// The console keeps the record it always had. A copy that
+			// cannot be written is not worth stopping a conversation
+			// for, so the error is seen here and not acted on.
+			_, _ = stdout.Write(append(bytes.Clone(b), '\n'))
 			lines <- string(bytes.Clone(b))
 		}
 		if err := sc.Err(); err != nil {

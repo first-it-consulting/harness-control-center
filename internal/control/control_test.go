@@ -849,12 +849,12 @@ func waitForState(t *testing.T, ts *testServer, base string, want ...string) {
 			t.Fatalf("get %s: %d", base, code)
 		}
 		for _, w := range want {
-			if string(j.Job.State) == w {
+			if string(j.State) == w {
 				return
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("job at %s is %s, never became one of %v", base, j.Job.State, want)
+			t.Fatalf("job at %s is %s, never became one of %v", base, j.State, want)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -886,7 +886,7 @@ func TestSessionThroughTheUI(t *testing.T) {
 	if len(list.Errors) != 0 {
 		t.Fatalf("runner errors: %v", list.Errors)
 	}
-	if len(jobs) != 1 || !jobs[0].Job.Session {
+	if len(jobs) != 1 || !jobs[0].Session {
 		t.Fatalf("the job list does not say this is a session: %+v", jobs)
 	}
 
@@ -896,7 +896,7 @@ func TestSessionThroughTheUI(t *testing.T) {
 	}
 	// A message is stored, and its text comes back neutralized: the
 	// conversation is the agent's and the user's text, shown in the browser.
-	const msg = "look \x1b[31mred‮"
+	const msg = "look \x1b[31mred\u202e"
 	if code := ts.do(http.MethodPost, base+"/messages", map[string]string{"text": msg}, nil); code != http.StatusNoContent {
 		t.Fatalf("send message: %d %v", code, ref)
 	}
@@ -918,7 +918,7 @@ func TestSessionThroughTheUI(t *testing.T) {
 	// The Sessions page dates its rows from the job list, not from reading
 	// every conversation: the list carries when the session last spoke.
 	if code := ts.do(http.MethodGet, "/api/jobs", nil, &list); code != http.StatusOK ||
-		len(list.Jobs) != 1 || list.Jobs[0].Job.LastEvent.IsZero() {
+		len(list.Jobs) != 1 || list.Jobs[0].LastEvent.IsZero() {
 		t.Errorf("the job list does not carry the session's last event: %d %+v", code, list.Jobs)
 	}
 

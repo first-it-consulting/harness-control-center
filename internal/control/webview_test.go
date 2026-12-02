@@ -25,7 +25,10 @@ func TestSessionViewRendersRows(t *testing.T) {
 	}
 	dir := t.TempDir()
 	harness := filepath.Join(dir, "harness.mjs")
-	if err := os.WriteFile(harness, []byte(strings.Replace(viewHarness, "__SESSION_JS__", src, 1)), 0o600); err != nil {
+	// node's module loader takes a URL, and on Windows it reads a bare
+	// "d:\..." as a protocol, so hand it the file URL it asks for.
+	importURL := "file:///" + strings.TrimPrefix(filepath.ToSlash(src), "/")
+	if err := os.WriteFile(harness, []byte(strings.Replace(viewHarness, "__SESSION_JS__", importURL, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command(node, harness).CombinedOutput()
@@ -105,7 +108,7 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
-const { sessionView } = await import("__SESSION_JS__");
+const { sessionView } = await import(new URL("__SESSION_JS__"));
 
 const answer = {
   events: [
