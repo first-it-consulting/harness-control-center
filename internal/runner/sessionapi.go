@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -253,6 +254,9 @@ func (r *Runner) SessionEvents(id string, after int64) ([]SessionEvent, error) {
 // mid-turn: a message written during a turn is delivered at the next inbox
 // poll rather than dropped.
 func (r *Runner) SendMessage(id, author, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("runner: the message is empty")
+	}
 	if len(text) > MaxMessageBytes {
 		return errors.New("runner: the message is longer than 16 KiB")
 	}

@@ -302,6 +302,25 @@ func TestSessionErrors(t *testing.T) {
 	}
 }
 
+// An empty message would wake the agent for nothing and leave a blank line
+// in the conversation, so it is refused rather than delivered.
+func TestSessionEmptyMessage(t *testing.T) {
+	r, _, _ := sessionRunner(t, 0)
+	id := startSession(t, r)
+	for _, msg := range []string{"", "   ", "\n\t "} {
+		if err := r.SendMessage(id, "user", msg); err == nil || err.Error() != "runner: the message is empty" {
+			t.Errorf("SendMessage(%q) = %v, want the message to be refused as empty", msg, err)
+		}
+	}
+	evs, err := r.SessionEvents(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evs) != 0 {
+		t.Errorf("a refused message was still stored: %+v", evs)
+	}
+}
+
 func TestSessionEventsTooLarge(t *testing.T) {
 	r, cap, _ := sessionRunner(t, 0)
 	startSession(t, r)
