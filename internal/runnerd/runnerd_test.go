@@ -467,6 +467,49 @@ func TestFileStore(t *testing.T) {
 	}
 }
 
+// TestFileStoreKeepsSuperviseState: a supervisor's approval budget and the
+// flag a person sets are part of the job's state, so they are written with it
+// and survive a restart. A restart that lost them would hand a supervisor back
+// an allowance it had already spent, or give back approving a person took away.
+func TestFileStoreKeepsSuperviseState(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStore(dir, slog.New(slog.DiscardHandler))
+	at := []time.Time{time.Unix(1700000000, 0).UTC(), time.Unix(1700003600, 0).UTC()}
+	j := runner.Job{ID: "job-9", Harness: "boss", State: runner.StateRunning,
+		Created:   time.Unix(1700000000, 0).UTC(),
+		Supervise: &runner.SuperviseState{ApprovalsAt: at, ApproveRevoked: true}}
+	if err := s.Save(j); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Load()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("Load = %d jobs, %v", len(jobs), err)
+	}
+	got := jobs[0].Supervise
+	if got == nil {
+		t.Fatal("the supervisor's state was not stored with the job")
+	}
+	if len(got.ApprovalsAt) != 2 || !got.ApprovalsAt[1].Equal(at[1]) {
+		t.Errorf("ApprovalsAt = %v, want the two decisions", got.ApprovalsAt)
+	}
+	if !got.ApproveRevoked {
+		t.Error("the flag a person set was not stored")
+	}
+	// A job that supervises nothing says nothing: the UI reads an absent
+	// supervise as "this is an ordinary job".
+	plain := runner.Job{ID: "job-10", Harness: "h", State: runner.StateQueued, Created: j.Created}
+	if err := s.Save(plain); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "jobs", "job-10", "job.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "supervise") {
+		t.Errorf("an ordinary job was stored with a supervise section:\n%s", raw)
+	}
+}
+
 func TestPruneOrphans(t *testing.T) {
 	dir := t.TempDir()
 	s := NewFileStore(dir, slog.New(slog.DiscardHandler))

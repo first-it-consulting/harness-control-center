@@ -75,6 +75,23 @@ type Job struct {
 	// LastEvent is when a live session last said anything, so a list of
 	// sessions can be ordered and dated without reading every conversation.
 	LastEvent time.Time `json:"lastEvent,omitzero"`
+	// Supervise is a supervisor job's own state, and is absent on every job
+	// that does not supervise. It is here rather than in memory because a
+	// restart must not hand a supervisor back approvals it already spent, or
+	// approving a person took away.
+	Supervise *SuperviseState `json:"supervise,omitempty"`
+}
+
+// SuperviseState is what a supervisor job has to remember about itself.
+type SuperviseState struct {
+	// ApprovalsAt are the times of the approval decisions that counted
+	// against this supervisor's daily limit. Denials are not listed: a
+	// supervisor that refuses an action costs itself nothing, so it is never
+	// pushed to approve to save its allowance.
+	ApprovalsAt []time.Time `json:"approvalsAt,omitempty"`
+	// ApproveRevoked: a person took approving away from this job, and it
+	// stays away while the job lives.
+	ApproveRevoked bool `json:"approveRevoked,omitempty"`
 }
 
 // Status describes a runner.
