@@ -547,14 +547,55 @@ a.agents-open {
   margin: 0.25rem 0 0.5rem;
 }
 
-/* Home: one box to write in, the choices under it, two cards below. */
+/* In the confirmation, the reasons are the risk and the facts are the agent:
+   they should not read as one list. */
+.home-risk { margin: 0 0 0.35rem; }
+
+.home-facts {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.7rem 0 0;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 0.2rem;
+}
+
+.home-all { margin-top: 0.7rem; }
+
+.home-all summary { color: var(--muted); cursor: pointer; }
+
+/* Home is one column down the middle of the page: the question, the box to
+   answer it, the choices under it in one row, and today's two cards. The box
+   is the surface a card has rather than the browser's own grey, so the page
+   reads as one thing the app built. */
+.home-wrap {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.home-title {
+  margin: 0 0 0.4rem;
+  text-align: center;
+}
+
 .home-box {
   width: 100%;
-  min-height: 6rem;
-  margin: 0.75rem 0 0.6rem;
+  min-height: 7rem;
+  margin: 0.6rem 0 1.1rem;
+  padding: 0.7rem 0.85rem;
   font: inherit;
   line-height: 1.5;
   resize: vertical;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.home-box:focus {
+  border-color: var(--accent);
+  outline: none;
 }
 
 .home-choices {
@@ -565,8 +606,8 @@ a.agents-open {
   margin-bottom: 1.5rem;
 }
 
-/* One choice: its name above the control, so a row of them lines up and
-   each still reads on its own when the page wraps. */
+/* One choice: its name above the control, so the row lines up and each one
+   still reads on its own when the page wraps. */
 .home-choice {
   display: flex;
   flex-direction: column;
@@ -574,14 +615,14 @@ a.agents-open {
 }
 
 .home-label {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .home-control {
-  min-width: 13rem;
+  min-width: 9rem;
 }
 
 .home-choice select,
@@ -595,8 +636,15 @@ a.agents-open {
   margin-top: 0.25rem;
 }
 
+/* Create agent closes the row: it is what the row is for. */
 .home-choices .primary {
-  height: 2.1rem;
+  height: 2.15rem;
+  margin-left: auto;
+}
+
+.home-hint {
+  margin: 0;
+  max-width: 24rem;
 }
 
 /* On a phone each choice gets its own line and the full width of it. */
@@ -607,6 +655,11 @@ a.agents-open {
 
   .home-control {
     min-width: 0;
+  }
+
+  .home-choices .primary {
+    margin-left: 0;
+    width: 100%;
   }
 }
 

@@ -2,7 +2,7 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
-import { homeView } from "./home.js";
+import { homeView, confirmBody } from "./home.js";
 import { localPanel } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -267,21 +267,17 @@ const JOB_FILTERS = [
   ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
 ];
 
-// homeConfirm is the one gate between a sentence and an agent running: the
-// explanation the policy engine wrote, the risk, and an explicit choice.
-// The same dialog shape the harness page uses, so there is one way to be
-// asked this.
-function homeConfirm(c, handlers) {
-  set(dialog, h("div", {},
-    h("h1", {}, c.trigger ? "Schedule this agent?" : "Start this agent?"),
-    c.trigger && h("div", { class: "warn-box" },
-      "This adds a schedule: the runner starts it again on its own, without asking you, until you pause or delete it."),
-    ...checkBlock(c),
-    h("div", { class: "actions" },
-      h("button", { class: "primary", type: "button", onclick: () => { dialog.close(); handlers.onStart(); } },
-        c.trigger ? "Add the schedule" : "Start"),
-      h("button", { type: "button", onclick: () => { dialog.close(); handlers.onEdit(); } }, "Edit details"),
-      h("button", { type: "button", onclick: () => dialog.close() }, "Back"))));
+// homeConfirm puts the gate in the shared dialog. The content is built in
+// home.js, where it can be tested: risk and reasons first, the facts a
+// person needs next, and the engine's remaining lines folded away.
+function homeConfirm(c, extra) {
+  set(dialog, confirmBody({ h, badge }, {
+    check: c,
+    facts: extra.facts,
+    onStart: extra.onStart,
+    onEdit: extra.onEdit,
+    onBack: () => dialog.close(),
+  }));
   dialog.showModal();
 }
 

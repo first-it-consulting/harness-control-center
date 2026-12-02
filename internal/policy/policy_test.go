@@ -258,6 +258,44 @@ func TestRisk(t *testing.T) {
 	}
 }
 
+// A risk line has to say what the grant actually is. An agent allowed to
+// reach one named host on one port is not roaming the internet, and the
+// person deciding whether to start it should not have to work that out from
+// a phrase written for the wildcard case.
+func TestRiskNamesWhatTheNetworkGrantIs(t *testing.T) {
+	one := base + "  permissions: {network: {egress: [{host: api.example.com}]}}\n"
+	if _, why := mustEngine(t, one).Risk(); !slices.Contains(why, "can connect to 1 named host") {
+		t.Errorf("one named host: %v", why)
+	}
+	two := base + "  permissions: {network: {egress: [{host: api.example.com}, {host: files.example.com}]}}\n"
+	if _, why := mustEngine(t, two).Risk(); !slices.Contains(why, "can connect to 2 named hosts") {
+		t.Errorf("two named hosts: %v", why)
+	}
+	wide := base + "  permissions: {network: {egress: [{host: \"*.example.com\"}]}}\n"
+	if _, why := mustEngine(t, wide).Risk(); !slices.Contains(why, "can reach the internet") ||
+		!slices.Contains(why, "uses wildcard hosts") {
+		t.Errorf("a wildcard still says what it opens: %v", why)
+	}
+	// The words changed, the score did not.
+	for _, doc := range []string{one, two, wide} {
+		if r, why := mustEngine(t, doc).Risk(); r != RiskMedium {
+			t.Errorf("the wording changed the score (%v): %v", why, doc)
+		}
+	}
+}
+
+// An explanation is read out loud to yourself, not parsed: a duration reads
+// "30m", not "30m0s".
+func TestExplainPrintsDurationsBriefly(t *testing.T) {
+	out := strings.Join(mustEngine(t, base).Explain(), "\n")
+	if !strings.Contains(out, "Stops after 30m per run") {
+		t.Errorf("the run's timeout is not brief:\n%s", out)
+	}
+	if strings.Contains(out, "30m0s") {
+		t.Errorf("a raw duration is left in the explanation:\n%s", out)
+	}
+}
+
 func TestExplain(t *testing.T) {
 	offline := strings.Join(mustEngine(t, base).Explain(), "\n")
 	for _, want := range []string{"this computer", "no network access", "no credentials", "Cannot start other agents", "$1.00", "1,000,000 tokens", "only when you start it", "hand back up to 4,096 MiB of files"} {

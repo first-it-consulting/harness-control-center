@@ -49,12 +49,31 @@ func (e *Engine) Risk() (Risk, []string) {
 		why = append(why, reason)
 	}
 	if len(p.Network.Egress) > 0 {
-		bump(1, "can reach the internet")
+		// One pass decides whether anything is wildcarded: a host like
+		// "*.example.com" opens every name under it, which is a different
+		// thing from an allowlist and has to be said differently.
+		wildcard := false
 		for _, r := range p.Network.Egress {
 			if strings.HasPrefix(r.Host, "*.") {
-				bump(1, "uses wildcard hosts")
+				wildcard = true
 				break
 			}
+		}
+		// The words have to match the grant. An allowlist of named hosts is
+		// not the open internet, and the person deciding whether to start
+		// this should not have to work out which of the two they are looking
+		// at. The score is the same either way: what adds the risk is that the
+		// agent can make outbound connections at all.
+		switch {
+		case wildcard:
+			bump(1, "can reach the internet")
+		case len(p.Network.Egress) == 1:
+			bump(1, "can connect to 1 named host")
+		default:
+			bump(1, fmt.Sprintf("can connect to %d named hosts", len(p.Network.Egress)))
+		}
+		if wildcard {
+			bump(1, "uses wildcard hosts")
 		}
 	}
 	if len(p.Credentials) > 0 {
@@ -99,7 +118,7 @@ func (e *Engine) Explain() []string {
 	lines := []string{
 		fmt.Sprintf("Runs the %s agent on %s.", s.Runtime, describeTarget(s.Target)),
 		fmt.Sprintf("Stops after %s per run, or once its model has used %s tokens (or cost $%.2f, for models the runner has a price for).",
-			s.Sandbox.Timeout, groupDigits(s.Budget.MaxTokens), s.Budget.MaxCostUSD),
+			shortDur(s.Sandbox.Timeout.Duration), groupDigits(s.Budget.MaxTokens), s.Budget.MaxCostUSD),
 	}
 	lines = append(lines, fmt.Sprintf("When it finishes, it can hand back up to %s MiB of files (plain files and folders only; nothing else is kept).",
 		groupDigits(int64(s.Sandbox.DiskMiB))))
