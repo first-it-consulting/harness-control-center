@@ -50,7 +50,13 @@ spec:
 // to a server) and stays in sessionStorage, which only this origin (this
 // port) can read. It is sent in a header; there is no cookie.
 const SESSION_KEY = "hcc-session";
+// A paired device keeps its token in localStorage (pair.js put it there)
+// and sends it in the same header. Same header, different store: the
+// server tells the two apart by which book holds the value.
+const DEVICE_KEY = "hcc-device-token";
 let session = "";
+let deviceMode = false;
+let deviceName = null;
 
 function loadSession() {
   if (location.hash.startsWith("#session=")) {
@@ -67,6 +73,14 @@ function loadSession() {
     session = sessionStorage.getItem(SESSION_KEY) || "";
   } catch {
     session = "";
+  }
+  if (!session) {
+    try {
+      session = localStorage.getItem(DEVICE_KEY) || "";
+      deviceMode = session !== "";
+    } catch {
+      session = "";
+    }
   }
 }
 
@@ -178,6 +192,13 @@ function fail(err) {
       clearInterval(refresh);
       refresh = null;
     }
+    if (deviceMode) {
+      show(h("div", { class: "empty" },
+        h("h1", {}, "This device is not paired any more"),
+        h("p", {}, "Someone removed it from the paired list, or its thirty days have passed."),
+        h("a", { class: "button primary", href: "/pair" }, "Open the pairing page")));
+      return;
+    }
     show(h("div", { class: "empty" },
       h("h1", {}, "Not signed in"),
       h("p", {}, "Open the link that \"hcc control serve\" printed in your terminal.")));
@@ -255,7 +276,7 @@ function route() {
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
     sessions: () => (parts[1] && parts[2] ? redirectToAgent(parts[1], parts[2]) : location.replace("#/agents")),
-    devices: () => devicesView({ h, api, set, show, fail, say }),
+    devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
@@ -302,8 +323,16 @@ function homeConfirm(c, extra) {
   dialog.showModal();
 }
 
-// homePage is the front page: one question, one box.
+// homePage is the front page: one question, one box. A phone does not
+// get the question: creating and editing agents is a computer act.
 async function homePage() {
+  if (deviceName) {
+    show(h("div", { class: "empty" },
+      h("h1", {}, "Agents"),
+      h("p", {}, "Creating and editing agents is done on your computer. From here you watch and steer them."),
+      h("a", { class: "button primary", href: "#/agents" }, "All agents")));
+    return;
+  }
   const root = h("div", {});
   show(root);
   const page = homeView({
@@ -397,7 +426,7 @@ async function agentPage(harness, runner, id) {
   }
   const root = h("div", {});
   show(root);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView, remote: deviceName !== null },
     { harness, runner: runner || "", id: id || "", root });
   const tick = async () => {
     await page.load();
@@ -1205,6 +1234,15 @@ const SETTINGS_PAGE = [
 ];
 
 function settingsView() {
+  if (deviceName) {
+    const pages = SETTINGS_PAGE.filter(([route]) => ["devices", "runs", "usage"].includes(route));
+    show(h("div", {},
+      h("h1", {}, "Settings"),
+      h("p", { class: "muted" }, "Runners, connections, network, secrets and harness files are managed on your computer."),
+      h("div", { class: "cards" }, ...pages.map(([route, title, why]) =>
+        h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));
+    return;
+  }
   show(h("div", {},
     h("h1", {}, "Settings"),
     h("p", { class: "muted" }, "Everything advanced lives here. The pages above the sidebar are the everyday ones."),
@@ -1221,6 +1259,12 @@ async function start() {
   } catch (err) {
     fail(err);
     return;
+  }
+  if (deviceMode) {
+    // Only a paired device gets an answer here; the name also tells every
+    // page which side of the allowlist it is on.
+    const me = await api("GET", "/api/me").catch(() => null);
+    deviceName = (me && me.name) || "(this device)";
   }
   window.addEventListener("hashchange", route);
   route();

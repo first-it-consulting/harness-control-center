@@ -724,3 +724,52 @@ a.agents-open {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+/* --- the phone layout (plan call 7): below 700px the app is a chat app --- */
+
+.details-button { display: none; }
+.agents-cards { display: none; }
+.sheet-scrim { position: fixed; inset: 0; background: rgba(8, 10, 14, 0.4); z-index: 5; }
+.bar-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+@media (max-width: 700px) {
+  main { padding: 0.75rem 0.75rem 1rem; }
+  #approvals, #notice { margin-left: 0.75rem; margin-right: 0.75rem; padding-left: 0.75rem; padding-right: 0.75rem; }
+
+  /* The reply box sticks to the bottom, clear of the home indicator. */
+  .session-send {
+    position: sticky; bottom: 0; z-index: 3; background: var(--bg);
+    padding: 0.5rem 0 0.5rem; padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  .session-send textarea { resize: none; }
+
+  /* The right panel becomes a bottom sheet, opened by Details. */
+  .details-button { display: inline-block; }
+  .agent-panel {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
+    max-height: 70vh; overflow-y: auto; background: var(--surface);
+    border-top: 1px solid var(--border);
+    border-top-left-radius: 14px; border-top-right-radius: 14px;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25);
+    padding: 0.9rem 0.9rem calc(0.9rem + env(safe-area-inset-bottom, 0px));
+    transform: translateY(105%); transition: transform 0.18s ease;
+  }
+  .agent-panel.sheet-open { transform: translateY(0); }
+
+  /* Approvals are full-width cards with buttons a thumb can hit. */
+  .approval .actions { display: flex; gap: 0.5rem; }
+  .approval .actions button { flex: 1 1 0; padding: 0.8rem 1rem; font-size: 1rem; }
+
+  /* Lists are cards, never a sideways table. */
+  .agents-table { display: none; }
+  .agents-cards { display: grid; gap: 0.5rem; }
+  .agents-card { display: grid; gap: 0.25rem; }
+  .agents-card-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+
+  /* Home: the question box full width, choices stacked. */
+  .home-choices { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-panel { will-change: transform; }
+}

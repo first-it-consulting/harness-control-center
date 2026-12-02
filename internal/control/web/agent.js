@@ -61,7 +61,7 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtBytes, plural, sessionView } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtBytes, plural, sessionView, remote } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
 
@@ -69,8 +69,24 @@ export function agentView(deps, opts) {
   const asks = h("div", { class: "agent-asks" });
   const middle = h("div", { class: "agent-main" });
   const panel = h("div", { class: "agent-panel" });
+  // On a phone the right panel becomes a bottom sheet: a Details button
+  // opens it over a scrim, and the conversation stays full screen below.
+  const sheetScrim = h("div", { class: "sheet-scrim", "aria-hidden": "true", hidden: true,
+    onclick: () => setSheet(false) });
+  let sheetOpen = false;
+  function setSheet(on) {
+    sheetOpen = on;
+    panel.className = "agent-panel" + (on ? " sheet-open" : "");
+    sheetScrim.hidden = !on;
+    detailsBtn.textContent = on ? "Close details" : "Details";
+    detailsBtn.setAttribute("aria-expanded", on ? "true" : "false");
+  }
+  const detailsBtn = h("button", {
+    class: "details-button", type: "button", "aria-expanded": "false",
+    onclick: () => setSheet(!sheetOpen),
+  }, "Details");
   root.replaceChildren(top,
-    h("div", { class: "agent-split" }, h("div", { class: "agent-col" }, asks, middle), panel));
+    h("div", { class: "agent-split" }, h("div", { class: "agent-col" }, asks, middle), panel), sheetScrim);
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
@@ -148,7 +164,8 @@ export function agentView(deps, opts) {
     } else {
       acts.push(h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now"));
     }
-    acts.push(h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"));
+    if (!remote) acts.push(h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"));
+    acts.push(detailsBtn);
     if (!done && j) acts.push(h("button", { class: "danger", type: "button", onclick: () => stop(j) }, "Stop"));
     top.replaceChildren(
       h("div", {}, h("h1", {}, harness),
@@ -395,10 +412,19 @@ export function agentView(deps, opts) {
     }
     const where = await pickRunner(doc.check);
     if (!where) return;
+    if (remote && (doc.check.supervises || []).length > 0) {
+      say("Supervised agents are started from your computer, where the whole agent list can be confirmed.", true);
+      return;
+    }
     const sup = (doc.check.supervises || []).length > 0 ? "\n\nIt will supervise: " + doc.check.supervises.join(", ") : "";
     if (!confirm("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup)) return;
     try {
-      const body = { runner: where, yaml: doc.yaml, confirmed: true };
+      // From a phone the run names the saved harness and the Control
+      // Center loads the file itself; from the desktop the confirmed
+      // text is sent as read.
+      const body = remote
+        ? { name: harness, runner: where, confirmed: true }
+        : { runner: where, yaml: doc.yaml, confirmed: true };
       // What starts must be what the confirmation named: a supervisor's
       // run carries that list, and the Control Center refuses if the
       // library changed since.

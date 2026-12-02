@@ -95,7 +95,8 @@ export function mountShell(deps, mount) {
     class: "nav-menu", type: "button", "aria-expanded": "false", "aria-controls": "sidebar",
     "aria-label": "Open the menu", onclick: () => setOpen(undefined, true),
   }, "Menu");
-  const bar = h("header", { class: "bar" }, menu,
+  const barTitle = h("span", { class: "bar-title" }, "Agents");
+  const bar = h("header", { class: "bar" }, menu, barTitle,
     h("button", {
       class: "danger bar-stop", type: "button", id: "stop-all-compact",
       title: "Kill switch: stop every job on every runner and refuse new ones",
@@ -141,10 +142,20 @@ export function mountShell(deps, mount) {
     else if (fromButton) menu.focus();
   }
 
+  // BAR_TITLE is the narrow-screen header's name for each page: short
+  // words that fit beside the menu button and the stop button.
+  const BAR_TITLE = {
+    home: "New agent", agents: "Agents", agent: "Agent", schedules: "Schedules",
+    settings: "Settings", runs: "Runs", usage: "Spending", devices: "Devices",
+    runners: "Runners", runner: "Runner", models: "Connections", network: "Network",
+    credentials: "Secrets", harness: "Harness", harnesses: "Harness files", new: "New harness",
+  };
+
   function setActiveNav(route) {
     // An empty route is "#/", which is the front page and nothing else.
     const tab = TABS[route] || route || "home";
     for (const a of links) a.className = "nav-item" + (a.getAttribute("data-nav") === tab ? " active" : "");
+    barTitle.textContent = BAR_TITLE[route] || BAR_TITLE[tab] || "Harness Control";
   }
 
   // The agents area: what waits for a person first, then what is running,
