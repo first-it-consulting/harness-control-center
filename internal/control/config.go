@@ -71,6 +71,9 @@ func (r RunnerRef) client() (*runnerd.Client, error) {
 // Config is the Control Center's configuration file (control.yaml).
 type Config struct {
 	Runners []RunnerRef `yaml:"runners"`
+	// Remote is the optional remote listener (ADR-0024), off by
+	// default.
+	Remote Remote `yaml:"remote,omitempty" json:"remote,omitempty"`
 }
 
 // Validate checks every runner and that names are unique.
@@ -79,6 +82,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("at most %d runners", MaxRunners)
 	}
 	var errs []error
+	if err := c.Remote.Validate(); err != nil {
+		errs = append(errs, err)
+	}
 	seen := map[string]bool{}
 	for _, r := range c.Runners {
 		if err := r.Validate(); err != nil {

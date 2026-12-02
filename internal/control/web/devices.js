@@ -1,0 +1,131 @@
+// "Reach from other devices" (ADR-0024): the remote listener switch,
+// the pairing code with its QR, and the list of paired devices. Only
+// the loopback page ever shows this; the phone reaches the pairing page
+// at /pair instead.
+
+export async function devicesView(ui) {
+  const { h, api, set, show, fail, say } = ui;
+  const body = h("div", {}, h("p", { class: "muted" }, "Loading…"));
+  show(h("div", {}, h("h1", {}, "Reach from other devices"),
+    h("p", { class: "muted" }, "Nothing is reachable from outside this Mac until you turn this on. It is meant for your own network or VPN - never port-forward it to the internet."),
+    body));
+  let st;
+  try {
+    st = await api("GET", "/api/remote");
+  } catch (err) {
+    fail(err);
+    return;
+  }
+  render(ui, body, st);
+}
+
+function render(ui, body, st) {
+  const { h, api, set, fail, say } = ui;
+  const listen = h("input", { value: st.listen || "", placeholder: "192.168.1.10:7443", size: 24 });
+  const hosts = h("input", { value: (st.hosts || []).join(", "), placeholder: "hcc.home.arpa, 192.168.1.10", size: 32 });
+  const cert = h("input", { value: st.certFile || "", placeholder: "/path/to/fullchain.pem (optional)", size: 32 });
+  const key = h("input", { value: st.keyFile || "", placeholder: "/path/to/privkey.pem (optional)", size: 32 });
+  const problem = h("div", {});
+  const save = async () => {
+    const split = (t) => t.split(/[\n,;\s]+/).filter(Boolean);
+    try {
+      const next = await api("PUT", "/api/remote", {
+        listen: listen.value.trim(),
+        hosts: split(hosts.value).map((x) => x.toLowerCase()),
+        certFile: cert.value.trim(),
+        keyFile: key.value.trim(),
+      });
+      say(next.running ? "The remote listener is up." : "Remote access is off.");
+      render(ui, body, next);
+    } catch (err) {
+      fail(err);
+    }
+  };
+  const form = h("div", { class: "card" },
+    h("h2", {}, st.running ? "On" : "Off"),
+    h("label", {}, "Address to serve https on ", listen),
+    h("label", {}, "Names this address answers to ", hosts),
+    h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
+    h("label", {}, "Its key ", key),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: save }, "Save"),
+      st.listen ? h("button", { onclick: async () => { listen.value = ""; await save(); } }, "Turn off") : null),
+    problem);
+  const extra = [];
+  if (st.running) {
+    if (st.ownCA) {
+      extra.push(h("div", { class: "card" }, h("h2", {}, "The certificate a phone must trust"),
+        h("p", {}, "Fingerprint: ", h("code", {}, st.fingerprint)),
+        h("p", { class: "muted" }, "The pairing page offers the certificate for download. Check the fingerprint against this screen on the phone before trusting it."),
+        h("div", { class: "actions" }, h("a", { class: "button", href: "/api/remote/ca.pem", download: "hcc-remote-ca.pem" }, "Download the certificate"))));
+    }
+    extra.push(pairCard(ui));
+  }
+  extra.push(devicesCard(ui));
+  set(body, form, ...extra);
+}
+
+function pairCard(ui) {
+  const { h, api, fail } = ui;
+  const out = h("div", {});
+  let timer = null;
+  const make = async () => {
+    try {
+      const pc = await api("POST", "/api/remote/paircode");
+      if (timer) clearInterval(timer);
+      const code = h("b", { class: "pair-code" }, pc.code);
+      const img = h("img", { src: "/api/remote/qr.png", alt: "QR code for pairing", width: 220, height: 220 });
+      const msg = h("p", { class: "muted" }, "Works once, for five minutes.");
+      const tick = () => {
+        const left = Math.max(0, Math.round((new Date(pc.expiresAt) - Date.now()) / 1000));
+        msg.textContent = left > 0 ? `Works once, ${left}s left.` : "Expired - ask for a new code.";
+        if (left === 0) clearInterval(timer);
+      };
+      tick();
+      timer = setInterval(tick, 1000);
+      out.replaceChildren(h("p", {}, "Code: ", code), img, msg);
+    } catch (err) {
+      fail(err);
+    }
+  };
+  return h("div", { class: "card" }, h("h2", {}, "Add a device"), out,
+    h("div", { class: "actions" }, h("button", { class: "primary", onclick: make }, "Show a code")),
+    h("p", { class: "muted" }, "On the phone, open the pairing address shown above (or scan the QR) and type this code."));
+}
+
+function devicesCard(ui) {
+  const { h, api, set, fail, say } = ui;
+  const list = h("div", {});
+  const load = async () => {
+    let devs;
+    try {
+      devs = (await api("GET", "/api/devices")).devices;
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    set(list, ...(devs.length === 0
+      ? [h("p", { class: "muted" }, "No paired devices yet.")]
+      : devs.map((d) => h("div", { class: "card" },
+        h("b", {}, d.name),
+        h("p", { class: "muted" }, "paired " + short(d.created) + (d.lastSeen ? ", last seen " + short(d.lastSeen) : "") + (d.lastIP ? " from " + d.lastIP : "")),
+        h("div", { class: "actions" }, h("button", {
+          onclick: async () => {
+            if (!confirm(`Remove ${d.name}? It stops working at once and has to pair again.`)) return;
+            try {
+              await api("DELETE", "/api/devices/" + encodeURIComponent(d.name));
+              say(d.name + " removed.");
+            } catch (err) {
+              fail(err);
+            }
+            load();
+          },
+        }, "Remove"))))));
+  };
+  load();
+  return h("div", {}, h("h2", {}, "Paired devices"), list);
+}
+
+function short(d) {
+  return d ? String(d).slice(0, 16).replace("T", " ") : "";
+}

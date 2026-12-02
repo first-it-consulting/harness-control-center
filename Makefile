@@ -30,6 +30,7 @@ fuzz:
 	$(GO) test ./internal/results -run='^$$' -fuzz=FuzzSanitize -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/cron -run='^$$' -fuzz=FuzzNext -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz=FuzzParse -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz=FuzzPairRequest -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/mcp -run='^$$' -fuzz=FuzzToolCalls -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/mcp -run='^$$' -fuzz=FuzzStrictJSON -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runner -run='^$$' -fuzz=FuzzParseClaudeLine -fuzztime=$(FUZZTIME)

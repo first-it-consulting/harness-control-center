@@ -6,6 +6,7 @@ import { homeView, confirmBody } from "./home.js";
 import { localPanel } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
+import { devicesView } from "./devices.js";
 import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
@@ -254,6 +255,7 @@ function route() {
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
     sessions: () => (parts[1] && parts[2] ? redirectToAgent(parts[1], parts[2]) : location.replace("#/agents")),
+    devices: () => devicesView({ h, api, set, show, fail, say }),
     settings: () => settingsView(),
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
@@ -1199,6 +1201,7 @@ const SETTINGS_PAGE = [
   ["harnesses", "Harness files", "The saved definitions of your agents: prompt, model, permissions, budget."],
   ["runs", "All runs", "Every run on every runner, newest first - the plain table, for when something is odd."],
   ["usage", "Spending", "What the runs cost over time, and this Mac's own runner."],
+  ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
 ];
 
 function settingsView() {
