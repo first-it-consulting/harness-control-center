@@ -197,12 +197,19 @@ func (s *Server) submit(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, err)
 		return
 	}
-	h, err := spec.Parse(data)
+	// A supervisor arrives with the agents it watches; anything else is one
+	// harness as before.
+	h, agents, err := runner.ParseSubmission(data)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	id, err := s.r.Submit(h)
+	var id string
+	if h.Spec.Supervise != nil {
+		id, err = s.r.SubmitBundle(h, agents)
+	} else {
+		id, err = s.r.Submit(h)
+	}
 	switch {
 	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)

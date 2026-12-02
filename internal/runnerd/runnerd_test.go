@@ -96,6 +96,25 @@ func startDaemon(t *testing.T) *testDaemon {
 // a previous daemon's state.
 func startDaemonIn(t *testing.T, dir string) *testDaemon {
 	t.Helper()
+	return startDaemonNet(t, dir, nil)
+}
+
+// startDaemonNetworked starts a daemon that can give a job network. A
+// supervisor needs a model, a model needs egress, and the plain daemon has
+// neither. The proxy serves nothing; nothing in these tests reaches it.
+func startDaemonNetworked(t *testing.T) *testDaemon {
+	t.Helper()
+	return startDaemonNet(t, shortTempDir(t), func(runner.EgressJob) (sandbox.Proxy, error) {
+		return blockedProxy{}, nil
+	})
+}
+
+type blockedProxy struct{}
+
+func (blockedProxy) Serve(ctx context.Context, l net.Listener) error { <-ctx.Done(); return l.Close() }
+
+func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (sandbox.Proxy, error)) *testDaemon {
+	t.Helper()
 	state := filepath.Join(dir, "state")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
@@ -108,6 +127,7 @@ func startDaemonIn(t *testing.T, dir string) *testDaemon {
 		ScheduleStore: NewFileStore(state, log),
 		LastContact:   NewFileStore(state, log).LoadContact(),
 		SaveContact:   NewFileStore(state, log).SaveContact,
+		Egress:        egress,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +216,56 @@ func TestSubmitFollowConsole(t *testing.T) {
 	j, err := d.client.Get(ctx, id)
 	if err != nil || j.State != runner.StateSucceeded {
 		t.Errorf("Get = %+v, %v", j, err)
+	}
+}
+
+// supervisorBundleDoc is what the Control Center sends for a supervisor:
+// the supervisor first, then the agents that name it. Both need a model, so
+// this goes to the networked daemon. The point is that a multi-document file
+// reaches the runner intact - spec.Parse refuses a second document, so a
+// plain-harness path could never accept this.
+const supervisorBundleDoc = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: boss}
+spec:
+  runtime: claude-code
+  prompt: watch over them
+  model: {name: m, endpoint: 'https://api.example'}
+  permissions: {network: {egress: [{host: api.example}]}}
+  session: {}
+  supervise: {maxStarts: 3}
+---
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: worker}
+spec:
+  runtime: claude-code
+  prompt: work
+  model: {name: m, endpoint: 'https://api.example'}
+  permissions: {network: {egress: [{host: api.example}]}}
+  supervisor: boss
+`
+
+func TestSubmitBundle(t *testing.T) {
+	d := startDaemonNetworked(t)
+	ctx := context.Background()
+	id, err := d.client.Submit(ctx, []byte(supervisorBundleDoc))
+	if err != nil {
+		t.Fatalf("a supervisor submitted with its agents was refused: %v", err)
+	}
+	j, err := d.client.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Harness != "boss" {
+		t.Errorf("the job runs %q, want the bundle's supervisor", j.Harness)
+	}
+
+	// And the bundle's own rules are enforced here, not quietly dropped:
+	// an agent that names a different supervisor is refused by name.
+	drift := strings.Replace(supervisorBundleDoc, "supervisor: boss", "supervisor: someone-else", 1)
+	if _, err := d.client.Submit(ctx, []byte(drift)); err == nil || !strings.Contains(err.Error(), "someone-else") {
+		t.Errorf("an agent naming another supervisor was accepted or said nothing of it: %v", err)
 	}
 }
 

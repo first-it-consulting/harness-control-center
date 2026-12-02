@@ -17,6 +17,12 @@ const MaxDocumentBytes = 1 << 20
 // ErrTooLarge is returned for documents over MaxDocumentBytes.
 var ErrTooLarge = errors.New("spec: document exceeds maximum size")
 
+// ErrMultipleDocuments is returned when a single-harness document holds more
+// than one YAML document. A caller that also accepts a bundle checks for it,
+// so the bundle's own error - the one that says what is wrong with the
+// second document - can reach the person instead.
+var ErrMultipleDocuments = errors.New("spec: multiple documents are not allowed")
+
 // Parse decodes, defaults and validates a single harness document.
 // The returned harness is safe to hand to the policy engine.
 func Parse(data []byte) (*Harness, error) {
@@ -37,7 +43,7 @@ func Parse(data []byte) (*Harness, error) {
 	// settings a reviewer of the first document never sees.
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, errors.New("spec: multiple documents are not allowed")
+		return nil, ErrMultipleDocuments
 	}
 
 	h.ApplyDefaults()
