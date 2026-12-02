@@ -32,6 +32,9 @@ import (
 //	POST /v1/jobs/{id}/cancel   cancel one job
 //	GET  /v1/jobs/{id}/console  console log
 //	GET  /v1/jobs/{id}/results  the job's results (a sanitized tar archive)
+//	GET  /v1/jobs/{id}/session[?after=N]  a live session's events (ADR-0022)
+//	POST /v1/jobs/{id}/messages {"text": "..."} to a live session
+//	POST /v1/jobs/{id}/end      end a live session with its results
 //	POST /v1/schedules          add a harness with a trigger (YAML body)
 //	GET  /v1/schedules          list schedules
 //	GET  /v1/schedules/{id}     one schedule
@@ -73,6 +76,9 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/jobs/{id}", s.get)
 	mux.HandleFunc("POST /v1/jobs/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET /v1/jobs/{id}/console", s.console)
+	mux.HandleFunc("GET /v1/jobs/{id}/session", s.session)
+	mux.HandleFunc("POST /v1/jobs/{id}/messages", s.sendMessage)
+	mux.HandleFunc("POST /v1/jobs/{id}/end", s.endSession)
 	mux.HandleFunc("GET /v1/jobs/{id}/results", s.results)
 	mux.HandleFunc("POST /v1/schedules", s.addSchedule)
 	mux.HandleFunc("GET /v1/schedules", s.schedules)
@@ -363,6 +369,98 @@ func (s *Server) console(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.Copy(w, io.LimitReader(f, MaxConsoleBytes+int64(len(truncatedMarker))))
+}
+
+// session serves a live session's events, and the ones that came after
+// ?after=<seq> (ADR-0022). It works after the job ended: the conversation
+// is what people come back to read.
+func (s *Server) session(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	if err := sandbox.ValidateID(id); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	var after int64
+	if v := req.URL.Query().Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, errors.New("after must be a sequence number"))
+			return
+		}
+		after = n
+	}
+	evs, err := s.r.SessionEvents(id, after)
+	switch {
+	case errors.Is(err, runner.ErrNotSession), errors.Is(err, runner.ErrNotFound):
+		writeError(w, http.StatusNotFound, err)
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if evs == nil {
+		evs = []runner.SessionEvent{} // a list, never null, for the web view
+	}
+	writeJSON(w, http.StatusOK, map[string][]runner.SessionEvent{"events": evs})
+}
+
+// sendMessage passes a message from a person on to a live session. The
+// author is the person using this runner; step 2 adds supervisors.
+func (s *Server) sendMessage(w http.ResponseWriter, req *http.Request) {
+	id, body, ok := s.sessionBody(w, req)
+	if !ok {
+		return
+	}
+	var in struct{ Text string }
+	if err := json.Unmarshal(body, &in); err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("body must be {\"text\": \"...\"}"))
+		return
+	}
+	switch err := s.r.SendMessage(id, "user", in.Text); {
+	case errors.Is(err, runner.ErrNotSession), errors.Is(err, runner.ErrNotFound):
+		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, runner.ErrNotLive):
+		writeError(w, http.StatusConflict, err)
+	case err != nil: // too long, or nothing the caller can act on
+		writeError(w, http.StatusBadRequest, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// endSession ends a live session cleanly: the guest closes the agent and
+// the job finishes with its results.
+func (s *Server) endSession(w http.ResponseWriter, req *http.Request) {
+	id, _, ok := s.sessionBody(w, req)
+	if !ok {
+		return
+	}
+	switch err := s.r.EndSession(id); {
+	case errors.Is(err, runner.ErrNotSession), errors.Is(err, runner.ErrNotFound):
+		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, runner.ErrNotLive):
+		writeError(w, http.StatusConflict, err)
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// sessionBody validates the job id and reads a request body a message may
+// carry (the end route needs no body).
+func (s *Server) sessionBody(w http.ResponseWriter, req *http.Request) (string, []byte, bool) {
+	id := req.PathValue("id")
+	if err := sandbox.ValidateID(id); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return "", nil, false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, errors.New("body too large (at most 1 MiB)"))
+		return "", nil, false
+	}
+	return id, body, true
 }
 
 // results serves a job's stored results archive. It was re-packed from
