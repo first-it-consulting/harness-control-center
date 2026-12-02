@@ -6,13 +6,8 @@ package control
 // sees these routes.
 
 import (
-	"bytes"
 	"crypto/tls"
 	"fmt"
-	"image"
-	"image/color"
-	"image/draw"
-	"image/png"
 	"net"
 	"net/http"
 	"net/netip"
@@ -212,28 +207,13 @@ func (s *Server) pairQR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	const scale, quiet = 8, 4
-	size := (m.Size + 2*quiet) * scale
-	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	draw.Draw(img, img.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
-	for row := 0; row < m.Size; row++ {
-		for col := 0; col < m.Size; col++ {
-			if !m.At(row, col) {
-				continue
-			}
-			for dy := 0; dy < scale; dy++ {
-				for dx := 0; dx < scale; dx++ {
-					img.Set((row+quiet)*scale+dy, (col+quiet)*scale+dx, color.Black)
-				}
-			}
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	img, err := qr.PNG(m, scale, quiet)
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	_, _ = w.Write(buf.Bytes())
+	_, _ = w.Write(img)
 }
 
 func (s *Server) remoteCA(w http.ResponseWriter, r *http.Request) {

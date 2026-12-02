@@ -60,7 +60,7 @@ var versions = map[int]versionSpec{
 	4:  {ecPerBlock: 18, groups: []group{{2, 32}}},
 	5:  {ecPerBlock: 24, groups: []group{{2, 43}}},
 	6:  {ecPerBlock: 16, groups: []group{{4, 27}}},
-	7:  {ecPerBlock: 18, groups: []group{{2, 31}, {2, 32}}},
+	7:  {ecPerBlock: 18, groups: []group{{4, 31}}},
 	8:  {ecPerBlock: 22, groups: []group{{2, 38}, {2, 39}}},
 	9:  {ecPerBlock: 22, groups: []group{{3, 36}, {2, 37}}},
 	10: {ecPerBlock: 26, groups: []group{{4, 43}, {1, 44}}},
@@ -279,7 +279,10 @@ func functionMap(ver int) [][]bool {
 				if r < 0 || r >= size || col < 0 || col >= size {
 					continue
 				}
-				if max(abs(dr), abs(dc)) <= 3 {
+				// The separator ring belongs to the function
+				// pattern too: data may never touch it, or the light
+				// ring a scanner uses to find the finder disappears.
+				if max(abs(dr), abs(dc)) <= 4 {
 					f[r][col] = true
 				}
 			}
