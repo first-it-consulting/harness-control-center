@@ -209,6 +209,24 @@ func TestWebNeverParsesHTML(t *testing.T) {
 	}
 }
 
+// The login link "hcc control serve" prints is the first thing a person
+// opens, so the page it hands them has to be the front page. The session
+// bootstrap once dropped everyone on the agent list, from before there was a
+// front page at all.
+func TestLoginLandsOnTheFrontPage(t *testing.T) {
+	app, err := webFS.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	if !strings.Contains(text, `history.replaceState(null, "", "/#/")`) {
+		t.Error("after the login link the page must land on the front page")
+	}
+	if !regexp.MustCompile(`parts\[0\] === ""\)\s*homePage\(\)`).MatchString(text) {
+		t.Error(`"#/" must route to the home page`)
+	}
+}
+
 // The agent page shows what a run may reach and may spend. The web UI must
 // not re-read the explanation prose to get that, so the check carries it.
 func TestCheckReportsWhatTheAgentMayReach(t *testing.T) {

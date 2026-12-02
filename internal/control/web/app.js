@@ -54,7 +54,7 @@ let session = "";
 function loadSession() {
   if (location.hash.startsWith("#session=")) {
     session = location.hash.slice("#session=".length);
-    history.replaceState(null, "", "/#/agents");
+    history.replaceState(null, "", "/#/");
     try {
       sessionStorage.setItem(SESSION_KEY, session);
     } catch {
