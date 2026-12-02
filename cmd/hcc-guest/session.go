@@ -25,13 +25,18 @@ import (
 //
 // The relay copies the agent's lines to its own stdout, so the console
 // keeps the same record it always had, and it never kills the agent over a
-// proxy problem: a batch that cannot be posted is retried, and if it still
-// fails the run goes on without it.
+// proxy problem: a batch that cannot be posted is retried while the proxy
+// is unreachable, a batch the runner refuses is named and dropped at once,
+// and either way the run goes on without it.
 const (
 	sessionMaxLine = 4 << 20 // one stream line from the agent
 	flushLines     = 64      // post at most this many lines at once
-	flushEvery     = 200 * time.Millisecond
-	retryMax       = 30 * time.Second // how long one batch keeps trying
+	// maxBatchBytes stays under what the runner takes for one POST (1 MiB):
+	// a batch counted only in lines can hold many times that, and a batch
+	// the runner refuses is refused every time it is sent.
+	maxBatchBytes = 512 << 10
+	flushEvery    = 200 * time.Millisecond
+	retryMax      = 30 * time.Second // how long one batch keeps trying
 )
 
 // userLineText is what Claude Code expects on stdin for one message. The
@@ -203,6 +208,9 @@ func postStream(ctx context.Context, client *http.Client, base string, lines <-c
 				flush()
 				return
 			}
+			if n > 0 && len(batch)+len(line)+1 > maxBatchBytes {
+				flush()
+			}
 			batch = append(append(batch, line...), '\n')
 			n++
 			if n >= flushLines {
@@ -238,6 +246,13 @@ func postWithRetry(ctx context.Context, client *http.Client, url string, body []
 				return
 			}
 			err = fmt.Errorf("proxy answered %s", resp.Status)
+		}
+		// A refusal (4xx) will not fix itself: say so and move on. Holding
+		// the pipeline open for the whole retry window would stop the
+		// agent's output and can lose the line that ends a turn.
+		if strings.Contains(err.Error(), "proxy answered 4") {
+			fmt.Fprintf(stderr, "hcc-guest session: the runner refused %d bytes of output: %v\n", len(body), err)
+			return
 		}
 		if ctx.Err() != nil || time.Now().After(deadline) {
 			fmt.Fprintf(stderr, "hcc-guest session: dropped %d bytes of output: %v\n", len(body), err)

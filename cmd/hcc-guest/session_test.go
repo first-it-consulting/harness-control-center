@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,18 @@ func TestMain(m *testing.M) {
 // fakeAgent stands in for Claude Code: it echoes every line it is given on
 // stdin as one assistant line, and exits when its input closes.
 func fakeAgent() int {
+	// Print N big lines and finish: what an agent that has a lot to say
+	// looks like to the relay.
+	if n := os.Getenv("HCC_FAKE_LINES"); n != "" {
+		for i := 0; i < atoi(n); i++ {
+			out, _ := json.Marshal(map[string]any{
+				"type":    "assistant",
+				"message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "line " + strconv.Itoa(i) + " " + strings.Repeat("y", 200<<10)}}},
+			})
+			os.Stdout.Write(append(out, '\n'))
+		}
+		return 0
+	}
 	if code := os.Getenv("HCC_FAKE_EXIT"); code != "" {
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"leaving"}]}}`)
 		return atoi(code)
@@ -75,12 +88,14 @@ func atoi(s string) int {
 // fakeProxy stands in for the job's egress proxy: it records every line the
 // relay posts and hands out what the runner would answer.
 type fakeProxy struct {
-	mu     sync.Mutex
-	lines  []string // every line posted to /session/events, in order
-	inbox  []string // answers to the next inbox polls
-	broken int      // how many requests die without an answer
-	bad    int      // how many requests answer 500
-	srv    *httptest.Server
+	mu      sync.Mutex
+	lines   []string // every line posted to /session/events, in order
+	inbox   []string // answers to the next inbox polls
+	broken  int      // how many requests die without an answer
+	bad     int      // how many requests answer 500
+	maxBody int      // refuse a bigger batch with 413, as the runner does
+	sizes   []int    // size of every batch that got through
+	srv     *httptest.Server
 }
 
 func newFakeProxy(t *testing.T) *fakeProxy {
@@ -97,6 +112,9 @@ func newFakeProxy(t *testing.T) *fakeProxy {
 			return
 		}
 		body, _ := io.ReadAll(req.Body)
+		if p.limit(w, body) {
+			return
+		}
 		p.mu.Lock()
 		for _, l := range strings.Split(string(body), "\n") {
 			if l = strings.TrimSpace(l); l != "" {
@@ -160,6 +178,19 @@ func (p *fakeProxy) ok() bool {
 		return false
 	}
 	return true
+}
+
+// limit answers 413 for a batch over the cap, the way the runner does, and
+// reports whether it refused.
+func (p *fakeProxy) limit(w http.ResponseWriter, body []byte) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.maxBody > 0 && len(body) > p.maxBody {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return true
+	}
+	p.sizes = append(p.sizes, len(body))
+	return false
 }
 
 func (p *fakeProxy) okBad() bool {
@@ -337,5 +368,49 @@ func TestSessionRelayNeedsTheProxy(t *testing.T) {
 	}
 	if !strings.Contains(errs.String(), "HCC_SESSION_API") {
 		t.Errorf("the error does not name what is missing: %q", errs.String())
+	}
+}
+
+// maxPostBytes is what the runner accepts for one batch of stream lines;
+// the fake proxy enforces it the way the real one does.
+const maxPostBytes = 1 << 20
+
+// A batch counted in lines can hold far more bytes than the runner takes:
+// 64 lines of 200 KiB is 12 MiB, and the runner answers 413. The relay has
+// to keep its batches under that, or the conversation is dropped.
+func TestSessionRelayKeepsBatchesSmall(t *testing.T) {
+	p := newFakeProxy(t)
+	p.maxBody = maxPostBytes
+	p.inbox = []string{"END"}
+	const want = 10
+	code, _ := runRelay(t, p, "start", "HCC_FAKE_LINES="+strconv.Itoa(want))
+	if code != 0 {
+		t.Fatalf("relay exit = %d, want 0", code)
+	}
+	posted := p.posted()
+	if len(posted) != want {
+		t.Errorf("the agent produced %d lines and the runner got %d: output was dropped", want, len(posted))
+	}
+	for i, size := range p.sizes {
+		if size > maxPostBytes {
+			t.Errorf("POST %d was %d bytes, more than the runner takes (%d)", i, size, maxPostBytes)
+		}
+	}
+}
+
+// A batch the runner rejects will not start working on the fifth try: the
+// relay says so and moves on instead of holding the pipeline open for half
+// a minute - which would stop the agent's output and can lose the turn_end.
+func TestSessionRelayDoesNotRetryARejection(t *testing.T) {
+	p := newFakeProxy(t)
+	p.maxBody = 1 // every batch is refused with 413
+	p.inbox = []string{"END"}
+	start := time.Now()
+	code, _ := runRelay(t, p, "hello", "HCC_FAKE_EXIT=3")
+	if code != 3 {
+		t.Errorf("relay exit = %d, want the agent's 3", code)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the relay spent %v retrying a rejection it could not fix", d.Round(time.Millisecond))
 	}
 }
