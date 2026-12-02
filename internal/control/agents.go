@@ -41,16 +41,16 @@ type AgentView struct {
 	Error  string `json:"error,omitempty"`
 	Status string `json:"status"`
 	// The newest run, so a row can link straight to it and date itself.
-	Runner    string    `json:"runner,omitempty"`
-	Job       string    `json:"job,omitempty"`
-	JobState  string    `json:"jobState,omitempty"`
+	Runner   string `json:"runner,omitempty"`
+	Job      string `json:"job,omitempty"`
+	JobState string `json:"jobState,omitempty"`
 	// Supervisor names the harness watching this agent and Agents the ones
 	// a supervisor holds, both from the newest run: the sidebar groups
 	// agents under their supervisor from these, and nothing else.
-	Supervisor string   `json:"supervisor,omitempty"`
-	Agents     []string `json:"agents,omitempty"`
-	LastEvent time.Time `json:"lastEvent,omitzero"`
-	Finished  time.Time `json:"finished,omitzero"`
+	Supervisor string    `json:"supervisor,omitempty"`
+	Agents     []string  `json:"agents,omitempty"`
+	LastEvent  time.Time `json:"lastEvent,omitzero"`
+	Finished   time.Time `json:"finished,omitzero"`
 	// NextRun is when an active schedule starts the next run, if any.
 	NextRun time.Time `json:"nextRun,omitzero"`
 	// RunnerOffline says the runner this agent is meant for did not answer,

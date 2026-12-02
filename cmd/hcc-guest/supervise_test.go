@@ -11,12 +11,11 @@ import (
 // superviseServer stands in for the runner's supervise API and records the
 // requests it got, so a test can check the path, the query and the body the
 // command sent.
-func superviseServer(t *testing.T, handler http.HandlerFunc) string {
+func superviseServer(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	t.Setenv("HCC_SUPERVISE_API", strings.TrimPrefix(strings.TrimPrefix(srv.URL, "http://"), "https://"))
-	return strings.TrimPrefix(srv.URL, "http://")
 }
 
 func superviseOK(t *testing.T, w http.ResponseWriter, body string) {
@@ -139,7 +138,7 @@ func TestSuperviseStartAndStop(t *testing.T) {
 // start more" and "that gate is not one of yours" are what its prompt can
 // act on, and a refusal is an exit code, not a silent zero.
 func TestSuperviseReportsTheRunnerRefusal(t *testing.T) {
-	superviseServer(t, func(w http.ResponseWriter, r *http.Request) {
+	superviseServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		superviseOK(t, w, `{"error":"supervise: it may start up to 4 runs of its agents, and it has used them"}`)
 	})

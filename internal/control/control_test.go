@@ -1286,7 +1286,7 @@ func TestDecisionsFanOutToTheApprovalsPage(t *testing.T) {
 		t.Fatalf("add runner: %d", code)
 	}
 	var got struct {
-		Decisions []map[string]any `json:"decisions"`
+		Decisions []map[string]any  `json:"decisions"`
 		Errors    map[string]string `json:"errors"`
 	}
 	if code := ts.do(http.MethodGet, "/api/approvals/decisions", nil, &got); code != http.StatusOK {
