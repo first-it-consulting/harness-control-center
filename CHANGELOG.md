@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.5](https://github.com/first-it-consulting/harness-control-center/compare/v0.1.4...v0.1.5) (2026-12-02)
+
+
+### Features
+
+* **runner:** supervisors read and steer their agents ([#57](https://github.com/first-it-consulting/harness-control-center/issues/57)) ([c650ad7](https://github.com/first-it-consulting/harness-control-center/commit/c650ad75900cd68ac4a5cd5ea8cb775fa8cd725d))
+* **spec:** agents can name a supervisor ([#56](https://github.com/first-it-consulting/harness-control-center/issues/56)) ([cbab9b7](https://github.com/first-it-consulting/harness-control-center/commit/cbab9b74a039a24e61ea1cc5b90568c401fcba37))
+* supervisors (step 2) ([#58](https://github.com/first-it-consulting/harness-control-center/issues/58)) ([2f0c76e](https://github.com/first-it-consulting/harness-control-center/commit/2f0c76ee10dbeeba70c7fc1e4db0aa68398de758))
+
+
+### Bug Fixes
+
+* **web:** order agents by instant, survive a broken address ([#54](https://github.com/first-it-consulting/harness-control-center/issues/54)) ([083195f](https://github.com/first-it-consulting/harness-control-center/commit/083195f09941193fb564c0d8bfdca5551dd1d637))
+
 ## [0.1.4](https://github.com/first-it-consulting/harness-control-center/compare/v0.1.3...v0.1.4) (2026-12-02)
 
 
