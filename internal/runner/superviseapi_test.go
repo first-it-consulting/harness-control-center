@@ -204,3 +204,65 @@ func TestSuperviseAPIDecidesNothingWhileNobodyWatches(t *testing.T) {
 	}
 	_ = waitGate(t, result)
 }
+
+// TestSuperviseDecideReadsTheLeaseUnderTheLock: the decide guard reads the
+// last-contact clock while a person's polling writes it from another
+// goroutine. Run with -race, this fails if the read does not take the lock
+// the writer takes - a torn read is a lease verdict from no moment.
+func TestSuperviseDecideReadsTheLeaseUnderTheLock(t *testing.T) {
+	eg := &perJobEgress{}
+	p := newFakeProvider()
+	p.block = true
+	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 8, Egress: eg.factory,
+		ContactTimeout: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, a := range r.Approvals() {
+			_ = r.Decide(a.ID, true)
+		}
+		close(p.release)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	sup, agents, err := spec.ParseBundle([]byte(approveBundleDoc(true, 5)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	supID, err := r.SubmitBundle(sup, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, supID, StateRunning)
+	agentID, err := r.Submit(agents[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, agentID, StateRunning)
+	id, _ := gate(t, r, eg, agentID) // the cleanup answers it
+	// An over-long reason keeps the gate pending while the lease is read
+	// again and again, so the read overlaps the writer many times.
+	long := `{"approve":true,"reason":"` + strings.Repeat("x", maxSuperviseReason+1) + `"}`
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				r.Contact()
+			}
+		}
+	}()
+	for i := 0; i < 2000; i++ {
+		if rec := supervisePost(t, eg.handler(t, supID), "/hcc/v1/supervise/approvals/"+id, long); rec.Code != http.StatusBadRequest {
+			t.Fatalf("an over-long reason = %d, want 400: %s", rec.Code, rec.Body)
+		}
+	}
+	close(stop)
+	<-done
+}

@@ -1867,5 +1867,15 @@ if (!say(find(view.root, ".agent-panel")).includes("taken away")) {
   throw new Error("the panel does not say approving was taken away");
 }
 
+// A supervisor that was never granted approving is not offered a way to
+// lose a power it never had.
+view = await render("waiting", { session: true, supervise: { agents: ["worker"] } });
+if (button(view.root, "Take away approving")) {
+  throw new Error("a supervisor without approving is offered to lose approving");
+}
+if (say(find(view.root, ".agent-panel")).includes("Approved in the last day")) {
+  throw new Error("the panel counts approvals that cannot exist");
+}
+
 console.log("OK");
 `

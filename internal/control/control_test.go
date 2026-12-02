@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -1297,5 +1298,72 @@ func TestDecisionsFanOutToTheApprovalsPage(t *testing.T) {
 	}
 	if len(got.Errors) != 0 {
 		t.Errorf("the live runner answered with errors: %v", got.Errors)
+	}
+}
+
+// The explanation is where the person reads what supervision means for the
+// harness in front of them: a supervisor names the agents it takes, an
+// agent names the supervisor that may act on it. A supervisor that is not
+// in the library is not invented.
+func TestCheckExplainsTheSupervision(t *testing.T) {
+	ts := newTestServer(t)
+	saveSupLibrary(t, ts)
+	var chk Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: supHarness}, &chk); code != http.StatusOK {
+		t.Fatalf("check: %d", code)
+	}
+	joined := strings.Join(chk.Explain, "\n")
+	if !strings.Contains(joined, "Supervises 1 agents: worker.") {
+		t.Errorf("the supervisor's explanation does not name its agent:\n%s", joined)
+	}
+	var ag Check
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: supAgent}, &ag); code != http.StatusOK {
+		t.Fatalf("check agent: %d", code)
+	}
+	joined = strings.Join(ag.Explain, "\n")
+	if !strings.Contains(joined, "Supervised by boss:") {
+		t.Errorf("the agent's explanation does not name its supervisor:\n%s", joined)
+	}
+	var orph Check
+	doc := strings.Replace(supAgent, "supervisor: boss", "supervisor: ghost", 1)
+	doc = strings.Replace(doc, "name: worker", "name: orphan", 1)
+	if code := ts.do(http.MethodPost, "/api/check", yamlBody{YAML: doc}, &orph); code != http.StatusOK {
+		t.Fatalf("check orphan: %d", code)
+	}
+	for _, l := range orph.Explain {
+		if strings.Contains(l, "Supervised by ghost") {
+			t.Errorf("the explanation invents a supervisor the library does not hold: %q", l)
+		}
+	}
+}
+
+// The confirm dialog names the agents a supervisor takes. The run refuses
+// when the library no longer holds exactly those: what starts is what was
+// read, or nothing.
+func TestRunRefusesWhenTheSupervisorsAgentsChanged(t *testing.T) {
+	ts := newTestServer(t)
+	sock, _ := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "loc", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	saveSupLibrary(t, ts)
+	seen := []string{"worker"}
+	req := runRequest{Runner: "loc", YAML: supHarness, Confirmed: true, Supervises: &seen}
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", req, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	var out map[string]string
+	late := strings.Replace(supAgent, "name: worker", "name: late", 1)
+	if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: late}, &out); code != http.StatusOK {
+		t.Fatalf("save late: %d %v", code, out)
+	}
+	var fail map[string]any
+	if code := ts.do(http.MethodPost, "/api/runs", req, &fail); code != http.StatusConflict {
+		t.Fatalf("run after the library changed = %d, want 409: %v", code, fail)
+	}
+	if got := fmt.Sprint(fail["supervises"]); got != "[late worker]" {
+		t.Errorf("the refusal does not say what it would take now: %v", fail["supervises"])
 	}
 }

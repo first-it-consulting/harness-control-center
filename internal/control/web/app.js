@@ -531,6 +531,9 @@ async function runDialog(doc) {
     start.disabled = true;
     try {
       const body = { runner: select.value, yaml: doc, confirmed: true };
+      // A supervisor's run carries the agent list the person read: the run
+      // refuses when the library no longer holds exactly those.
+      if (c.supervising) body.supervises = (c.supervises || []).slice();
       if (!pwBox.hidden && pw.value !== "") body.sudoPassword = pw.value;
       pw.value = "";
       const r = await api("POST", "/api/runs", body);

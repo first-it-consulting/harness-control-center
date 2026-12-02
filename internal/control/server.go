@@ -645,8 +645,6 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// console returns the console log with control characters made visible:
-// it is the agent's output.
 // revokeApprove takes approving away from a supervisor job, for as long as
 // that job lives; the gate itself stays, because a person can still answer
 // it. That is the point of taking it away.
@@ -661,6 +659,8 @@ func (s *Server) revokeApprove(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// console returns the console log with control characters made visible:
+// it is the agent's output.
 func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	s.withRunner(w, r, func(ctx context.Context, c *runnerd.Client) (any, error) {
 		id, err := jobID(r)
@@ -959,6 +959,10 @@ type Check struct {
 	// dialog names them, because which agents a supervisor will watch is
 	// part of what the person approves.
 	Supervises []string `json:"supervises,omitempty"`
+	// Supervising is true when this harness is a supervisor: the dialog
+	// then sends the list it showed back with the run, so what starts is
+	// what was read.
+	Supervising bool `json:"supervising,omitempty"`
 }
 
 func checkHarness(yamlDoc string) (Check, *spec.Harness) {
@@ -991,20 +995,64 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	c, h := checkHarness(b.YAML)
-	if h != nil && h.Spec.Supervise != nil {
+	writeJSON(w, http.StatusOK, s.checkDoc(b.YAML))
+}
+
+// checkDoc checks a harness document knowing the library: a supervisor's
+// explanation names the agents it takes with it, and an agent's names the
+// supervisor that may read, message and start it. A library that will not
+// read, or a supervisor it does not hold, explains the harness alone - the
+// runner re-checks everything at submit either way.
+func (s *Server) checkDoc(yamlDoc string) Check {
+	c, h := checkHarness(yamlDoc)
+	if h == nil {
+		return c
+	}
+	if h.Spec.Supervise != nil {
+		c.Supervising = true
 		es, _ := s.supervisees(h) // a library that will not read says nothing here; run refuses it
 		for _, e := range es {
 			c.Supervises = append(c.Supervises, e.name)
 		}
+		if len(es) > 0 {
+			if eng, err := policy.New(h); err == nil {
+				agents := make([]*spec.Harness, 0, len(es))
+				for _, e := range es {
+					agents = append(agents, e.h)
+				}
+				c.Explain = eng.WithSupervised(agents).Explain()
+			}
+		}
+	} else if h.Spec.Supervisor != "" {
+		if sup := s.libraryHarness(h.Spec.Supervisor); sup != nil &&
+			sup.Spec.Supervise != nil && sup.Spec.Target == h.Spec.Target {
+			if eng, err := policy.New(h); err == nil {
+				c.Explain = eng.WithSupervisor(sup).Explain()
+			}
+		}
 	}
-	writeJSON(w, http.StatusOK, c)
+	return c
+}
+
+// libraryHarness parses a library harness by name: nil when the library
+// does not hold it or it stopped being valid.
+func (s *Server) libraryHarness(name string) *spec.Harness {
+	data, err := s.lib.Get(name)
+	if err != nil {
+		return nil
+	}
+	h, err := spec.Parse(data)
+	if err != nil {
+		return nil
+	}
+	return h
 }
 
 // supervisee is one library harness that travels with a supervisor.
 type supervisee struct {
 	name string
 	doc  string
+	h    *spec.Harness
 }
 
 // supervisees collects the agents of a supervisor from the library: the
@@ -1031,7 +1079,7 @@ func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
 		if err != nil || a.Spec.Supervisor != sup.Metadata.Name || a.Spec.Target != sup.Spec.Target {
 			continue
 		}
-		out = append(out, supervisee{name: a.Metadata.Name, doc: string(data)})
+		out = append(out, supervisee{name: a.Metadata.Name, doc: string(data), h: a})
 	}
 	return out, nil
 }
@@ -1045,6 +1093,11 @@ type runRequest struct {
 	// SudoPassword is for copying credentials to a runner over ssh whose
 	// sudo needs it.
 	SudoPassword *string `json:"sudoPassword,omitempty"`
+	// Supervises is the agent list the confirm dialog showed for a
+	// supervisor, as the person read it. Sent, the run refuses when the
+	// library no longer holds exactly those agents; nil (an older client)
+	// keeps the runner's own re-check as the only gate.
+	Supervises *[]string `json:"supervises,omitempty"`
 }
 
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
@@ -1111,6 +1164,22 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		actual := make([]string, 0, len(agents))
+		for _, a := range agents {
+			actual = append(actual, a.name)
+		}
+		slices.Sort(actual)
+		if req.Supervises != nil {
+			shown := slices.Clone(*req.Supervises)
+			slices.Sort(shown)
+			if !slices.Equal(shown, actual) {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error":      "the agents of this supervisor changed in the library since you confirmed: check it again",
+					"supervises": actual,
+				})
+				return
+			}
+		}
 		for _, a := range agents {
 			doc += "\n---\n" + a.doc
 		}
@@ -1152,14 +1221,7 @@ func (s *Server) harness(w http.ResponseWriter, r *http.Request) {
 		writeError(w, statusFor(err), err)
 		return
 	}
-	c, h := checkHarness(string(data))
-	if h != nil && h.Spec.Supervise != nil {
-		es, _ := s.supervisees(h)
-		for _, e := range es {
-			c.Supervises = append(c.Supervises, e.name)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"yaml": string(data), "check": c})
+	writeJSON(w, http.StatusOK, map[string]any{"yaml": string(data), "check": s.checkDoc(string(data))})
 }
 
 // saveBody is a harness to save. Replaces, when sent, names the harness

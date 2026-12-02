@@ -262,9 +262,9 @@ export function agentView(deps, opts) {
         j && j.parent ? h("p", { class: "muted" }, "Shared with the agent that started it.") : null),
       // A supervisor decides its agents' gates only while a person lets it.
       // The count is its own limit, written on the job when it started.
-      ...(j && j.supervise ? [section("Approving",
-        j.supervise.maxPerDay ? h("p", {}, "Approved in the last day: " + approvedToday(j.supervise) +
-          " of " + j.supervise.maxPerDay + ".") : null,
+      ...(j && j.supervise && j.supervise.maxPerDay ? [section("Approving",
+        h("p", {}, "Approved in the last day: " + approvedToday(j.supervise) +
+          " of " + j.supervise.maxPerDay + "."),
         j.supervise.approveRevoked
           ? h("p", {}, "Approving was taken away: only you can answer its agents' requests now.")
           : settled() ? null : h("p", {},
@@ -398,7 +398,12 @@ export function agentView(deps, opts) {
     const sup = (doc.check.supervises || []).length > 0 ? "\n\nIt will supervise: " + doc.check.supervises.join(", ") : "";
     if (!confirm("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup)) return;
     try {
-      const r = await api("POST", "/api/runs", { runner: where, yaml: doc.yaml, confirmed: true });
+      const body = { runner: where, yaml: doc.yaml, confirmed: true };
+      // What starts must be what the confirmation named: a supervisor's
+      // run carries that list, and the Control Center refuses if the
+      // library changed since.
+      if (doc.check.supervising) body.supervises = (doc.check.supervises || []).slice();
+      const r = await api("POST", "/api/runs", body);
       if (r.schedule) {
         say("Added schedule " + r.schedule + " on " + r.runner + ".");
         location.hash = "#/schedules";

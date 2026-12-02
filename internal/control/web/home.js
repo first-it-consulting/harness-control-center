@@ -446,7 +446,11 @@ export function homeView(deps, opts) {
       return;
     }
     try {
-      await api("POST", "/api/runs", { runner: picked.name, yaml, confirmed: true });
+      const body = { runner: picked.name, yaml, confirmed: true };
+      // The list the person read travels with the run; a changed library
+      // is refused, not silently taken along.
+      if (c.supervising) body.supervises = (c.supervises || []).slice();
+      await api("POST", "/api/runs", body);
       go("#/agent/" + encodeURIComponent(c.name));
     } catch (err) {
       if (err && err.data && err.data.needPassword) {
