@@ -85,6 +85,11 @@ gates, budgets, the kill switch.
   the conversation and taking approving away. Injection into the
   supervisor itself is not solved - it is documented and bounded, as
   injection into any agent is.
+- The lockdown has a shape consequence: a supervisor's model endpoint
+  must be reachable without private-network access, so a LAN model
+  server (http://nas.lan, a WireGuard address) cannot serve a supervisor
+  - the spec refuses the harness before anything starts. Supervising
+  agents needs a model endpoint at a public address.
 - Supervisor and agents must run on one runner: the catalog travels with
   the job and the proxy answers only its own guest. Cross-runner
   supervision is out of scope (and would need a channel the threat model
