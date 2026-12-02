@@ -117,9 +117,11 @@ export function sessionView(deps, jobPath, job) {
 
   function render() {
     const nearBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
-    log.replaceChildren(events.length === 0
-      ? h("p", { class: "muted" }, "Nothing said yet.")
-      : events.map(row));
+    // replaceChildren takes nodes, one per argument: an array thrown at it
+    // whole is a TypeError, and the conversation never appears.
+    log.replaceChildren(...(events.length === 0
+      ? [h("p", { class: "muted" }, "Nothing said yet.")]
+      : events.map(row)));
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
 
@@ -134,13 +136,25 @@ export function sessionView(deps, jobPath, job) {
         : "-"));
   }
 
+  // A poll that outlasts its interval (a runner reached over ssh answers in
+  // more than a second) must not start a second one: two requests with the
+  // same `last` would append the same events twice.
+  let polling = false;
+
   async function poll() {
-    const d = await api("GET", jobPath + "/session?after=" + last);
-    const got = (d && d.events) || [];
-    if (got.length === 0) return;
-    last = got[got.length - 1].seq;
-    events = events.concat(got);
-    render();
+    if (polling) return;
+    polling = true;
+    try {
+      const d = await api("GET", jobPath + "/session?after=" + last);
+      const got = (d && d.events) || [];
+      const fresh = got.filter((e) => e.seq > last);
+      if (fresh.length === 0) return;
+      last = fresh[fresh.length - 1].seq;
+      events = events.concat(fresh);
+      render();
+    } finally {
+      polling = false;
+    }
   }
 
   // The job's state decides what the viewer may do, so it is refreshed too.
