@@ -116,6 +116,7 @@ const answer = {
   ],
 };
 let asked = [];
+let jobState = "running"; // what the job reports when the view asks again
 const api = async (method, path) => {
   asked.push(method + " " + path);
   if (path.includes("/session")) {
@@ -123,10 +124,22 @@ const api = async (method, path) => {
     const after = m ? Number(m[1]) : 0;
     return { events: answer.events.filter((e) => e.seq > after) };
   }
-  return { state: "running", usage: null };
+  return { state: jobState, usage: null };
 };
 const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
   "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: null });
+
+// find walks the tree for the first element with a class.
+function find(el, cls) {
+  for (const c of el.childNodes || []) {
+    if (c.className && c.className.split(" ").includes(cls)) return c;
+    const deeper = c.childNodes && find(c, cls);
+    if (deeper) return deeper;
+  }
+  return null;
+}
+const findByText = (el, text) =>
+  (el.childNodes || []).find((c) => c.textContent === text);
 
 // The two poll loops are the first two intervals the view set.
 await timers[0]();
@@ -144,5 +157,18 @@ if (!rows[2].textContent.includes("you")) throw new Error("a message is not labe
 // A second poll with nothing new must not repeat anything.
 await timers[0]();
 if (log.childNodes.length !== 4) throw new Error("rows were duplicated: " + log.childNodes.length);
+
+// An ended session must stop offering to write to it: the runner refuses a
+// message with 409, and a button that does nothing but error is a lie.
+jobState = "succeeded";
+await timers[1]();
+const actions = find(root, "session-send-actions");
+const endBtn = findByText(actions, "End session");
+if (!endBtn) throw new Error("the End session button is missing altogether");
+if (endBtn.hidden !== true) throw new Error("End session is still offered after the session ended");
+if (findByText(actions, "Send").disabled !== true) throw new Error("Send is still enabled after the session ended");
+if (find(root, "session-send").childNodes[0].disabled !== true) {
+  throw new Error("the input is still enabled after the session ended");
+}
 console.log("OK");
 `

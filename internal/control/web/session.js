@@ -32,6 +32,7 @@ export function sessionView(deps, jobPath, job) {
     placeholder: done ? "This session has ended." : "Write to the agent. Enter sends, Shift+Enter starts a new line.",
   });
   const sendBtn = h("button", { class: "primary", type: "submit" }, "Send");
+  const endBtn = h("button", { class: "button", type: "button", onclick: endSession }, "End session");
 
   const root = h("div", { class: "session" },
     h("div", { class: "session-main" },
@@ -39,13 +40,20 @@ export function sessionView(deps, jobPath, job) {
       log,
       h("form", { class: "session-send", onsubmit: (e) => { e.preventDefault(); send(); } },
         input,
-        h("div", { class: "session-send-actions" }, sendBtn,
-          !done && h("button", { class: "button", type: "button", onclick: endSession }, "End session"))),
+        h("div", { class: "session-send-actions" }, sendBtn, endBtn)),
       errLine),
     h("div", { class: "session-side" }, h("h2", {}, "This session"), side));
 
-  input.disabled = done;
-  if (done) sendBtn.disabled = true;
+  // What an ended session offers: nothing to write with, and no button that
+  // would only come back with "this session is over".
+  function setControls() {
+    input.disabled = done;
+    input.placeholder = done ? "This session has ended."
+      : "Write to the agent. Enter sends, Shift+Enter starts a new line.";
+    sendBtn.disabled = done;
+    endBtn.hidden = done;
+  }
+  setControls();
   // Enter sends, Shift+Enter writes a new line.
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -86,6 +94,11 @@ export function sessionView(deps, jobPath, job) {
     if (!confirm("End this session? The agent is closed and the job finishes with its results.")) return;
     try {
       await api("POST", jobPath + "/end");
+      // The VM takes a moment to close, so the job still says "waiting" for
+      // a few seconds. The controls follow the click, not the poll.
+      done = true;
+      setControls();
+      renderSide();
     } catch (err) {
       fail(err);
     }
@@ -163,9 +176,7 @@ export function sessionView(deps, jobPath, job) {
     state = j.state;
     usage = j.usage;
     done = TERMINAL.has(j.state);
-    input.disabled = done;
-    input.placeholder = done ? "This session has ended." : "Write to the agent. Enter sends, Shift+Enter starts a new line.";
-    sendBtn.disabled = done;
+    setControls();
     renderSide();
   }
 
