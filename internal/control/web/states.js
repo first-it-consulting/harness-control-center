@@ -79,3 +79,14 @@ export function why(token) {
 export function whyKeys() {
   return PAIRS.map(([k]) => k);
 }
+
+// problemItems turns the reasons a harness file is not valid into list items:
+// the sentence a person acts on first, and under it, quietly, what the YAML
+// library said - which is what they paste into a bug report, not what they fix.
+export function problemItems(h, errors) {
+  return (errors || []).map((e) => {
+    const lines = String(e).split("\n");
+    const rest = lines.slice(1).map((l) => l.trim()).filter(Boolean);
+    return h("li", {}, lines[0].trim(), ...rest.map((l) => h("div", { class: "muted" }, l)));
+  });
+}

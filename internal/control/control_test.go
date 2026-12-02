@@ -376,6 +376,26 @@ func TestLibrary(t *testing.T) {
 	}
 }
 
+// TestCheckSaysWhatToFix covers what a person in the web UI actually reads:
+// the sentence about their own file comes first, and the library's own words
+// follow on a second line for anyone reporting a bug.
+func TestCheckSaysWhatToFix(t *testing.T) {
+	ts := newTestServer(t)
+	var c Check
+	bad := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  model:\n    name: m\n    endpoint: https://a.example\n    contextWindow: 256k", 1)
+	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": bad}, &c)
+	if c.Valid || len(c.Errors) != 1 {
+		t.Fatalf("check = %+v", c)
+	}
+	first, rest, _ := strings.Cut(c.Errors[0], "\n")
+	if !strings.Contains(first, "contextWindow") || !strings.Contains(first, "must be a whole number") {
+		t.Errorf("the UI is handed the library's words: %q", first)
+	}
+	if !strings.Contains(rest, "cannot construct") {
+		t.Errorf("the library's own words were dropped: %q", c.Errors[0])
+	}
+}
+
 func TestCheck(t *testing.T) {
 	ts := newTestServer(t)
 	var c Check

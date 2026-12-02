@@ -292,7 +292,7 @@ func TestModel(t *testing.T) {
 		"small window":     {"{name: m, endpoint: 'https://a.example', contextWindow: 8191}", "contextWindow"},
 		"large window":     {"{name: m, endpoint: 'https://a.example', contextWindow: 1000001}", "contextWindow"},
 		"negative window":  {"{name: m, endpoint: 'https://a.example', contextWindow: -1}", "contextWindow"},
-		"text window":      {"{name: m, endpoint: 'https://a.example', contextWindow: 256k}", "into int"},
+		"text window":      {"{name: m, endpoint: 'https://a.example', contextWindow: 256k}", "must be a whole number of tokens"},
 		"bad small model":  {"{name: m, endpoint: 'https://a.example', smallModel: 'a; rm -rf /'}", "smallModel"},
 		"few output":       {"{name: m, endpoint: 'https://a.example', maxOutputTokens: 1023}", "maxOutputTokens"},
 		"much output":      {"{name: m, endpoint: 'https://a.example', maxOutputTokens: 262145}", "maxOutputTokens"},

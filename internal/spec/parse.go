@@ -31,7 +31,7 @@ func Parse(data []byte) (*Harness, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("spec: empty document")
 		}
-		return nil, fmt.Errorf("spec: %w", err)
+		return nil, plainParseError(data, err)
 	}
 	// Exactly one document: a second one could otherwise smuggle in
 	// settings a reviewer of the first document never sees.

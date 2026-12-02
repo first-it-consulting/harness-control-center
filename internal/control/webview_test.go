@@ -113,6 +113,30 @@ if (!(home.className || "").includes("active")) throw new Error("the front page 
 console.log("OK");
 `
 
+// A problem with a harness file is two lines: the sentence a person acts on,
+// and under it what the library said, which must not shout in the same colour.
+func TestProblemLinesAreSplit(t *testing.T) {
+	runViewTest(t, `
+import { problemItems } from "__states__";
+const bad = "spec.model.contextWindow (line 10): must be a whole number of tokens.\n" +
+  "        (yaml: line 10: cannot construct !!str `+"`"+`256k`+"`"+` into int)";
+const items = problemItems(h, [bad, "spec.runtime: must be one of the runtimes that exist."]);
+if (items.length !== 2) throw new Error("one item per problem, got " + items.length);
+const first = items[0].childNodes;
+if (first.length !== 2) throw new Error("the library's line is not set apart: " + first.length);
+if (!first[0].textContent.includes("must be a whole number")) throw new Error("the sentence is wrong: " + first[0].textContent);
+if (first[0].textContent.includes("\n")) throw new Error("the sentence carries a raw newline");
+const detail = first[1];
+if (detail.className !== "muted") throw new Error("the library's line is not muted: " + detail.className);
+if (!detail.textContent.includes("cannot construct")) throw new Error("the library's words were dropped: " + detail.textContent);
+const second = items[1].childNodes;
+if (second.length !== 1) throw new Error("a one-line problem gained a detail: " + second.length);
+if (!items[1].textContent.includes("must be one of the runtimes")) throw new Error("the sentence is missing: " + items[1].textContent);
+if (problemItems(h, []).length !== 0) throw new Error("no problems became something");
+console.log("OK");
+`, map[string]string{"states": "states.js"})
+}
+
 func TestControlsExplained(t *testing.T) {
 	runViewTest(t, explainedBody, map[string]string{
 		"SHELL_JS": "shell.js", "STATES_JS": "states.js", "AGENTS_JS": "agents.js",
