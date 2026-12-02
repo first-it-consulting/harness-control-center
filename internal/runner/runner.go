@@ -469,6 +469,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		api     *agentAPI
 		mcpAPIs *mcpAPI
 		sessAPI *sessionAPI
+		supAPI  *superviseAPI
 	)
 	if needsNet {
 		if o.parent != nil {
@@ -493,7 +494,11 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			sessAPI = &sessionAPI{r: r}
 			local.Handle("/hcc/v1/session/", sessAPI)
 		}
-		if api != nil || mcpAPIs != nil || sessAPI != nil {
+		if h.Spec.Supervise != nil {
+			supAPI = &superviseAPI{r: r}
+			local.Handle("/hcc/v1/supervise/", supAPI)
+		}
+		if api != nil || mcpAPIs != nil || sessAPI != nil || supAPI != nil {
 			ej.Local = local
 		}
 		proxy, err := r.cfg.Egress(ej)
@@ -548,6 +553,9 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	}
 	if sessAPI != nil {
 		sessAPI.j = j // before the guest exists, under r.mu
+	}
+	if supAPI != nil {
+		supAPI.job = j // its catalog is the job's, so it is set with the job
 	}
 	r.jobs[id] = j
 	if p := o.parent; p != nil {
