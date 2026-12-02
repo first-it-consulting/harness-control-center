@@ -63,12 +63,21 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas
   padding: 0.6rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--text); text-decoration: none; }
-nav { display: flex; gap: 0.25rem; flex: 1; }
-nav a { padding: 0.35rem 0.75rem; border-radius: var(--radius); color: var(--muted); text-decoration: none; }
+/* The nav takes what it needs and wraps its own links, so the control at
+   the end of the header - the kill switch - is never what gets pushed off
+   the screen. A safety control that vanishes at a normal desktop width is
+   not a safety control. */
+nav { display: flex; flex-wrap: wrap; gap: 0.25rem; flex: 1 1 auto; min-width: 0; }
+nav a { padding: 0.35rem 0.75rem; border-radius: var(--radius); color: var(--muted); text-decoration: none; flex: none; }
+#stop-all { flex: none; }
 nav a:hover { color: var(--text); background: var(--badge-bg); }
 nav a.active { color: var(--text); background: var(--badge-bg); font-weight: 600; }
 
 main { max-width: 1200px; margin: 0 auto; padding: 1.25rem; outline: none; }
+/* A conversation needs width a form does not: the sessions page uses the
+   whole window it is given, and its own breakpoints below follow that
+   width, not the window's. */
+main:has(.sessions-split) { max-width: 1500px; container-type: inline-size; container-name: page; }
 #approvals { max-width: 1200px; margin: 0.75rem auto 0; padding: 0 1.25rem; display: grid; gap: 0.5rem; }
 .approval { border: 2px solid var(--warn); background: var(--surface); border-radius: var(--radius); padding: 0.75rem 1rem; }
 .approval h2 { margin: 0 0 0.25rem; font-size: 1rem; }
@@ -297,7 +306,11 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 
 /* --- live sessions (ADR-0022) --- */
 .sessions-split { display: grid; gap: 0.75rem; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); align-items: start; }
-@media (max-width: 60rem) { .sessions-split { grid-template-columns: 1fr; } }
+/* The list beside the conversation is a luxury of width: beside it the
+   conversation is a narrow column, so below this the list goes above it,
+   full width. These ask the page's own width, because a window can be wide
+   while the column it gives the page is not. */
+@container page (max-width: 56rem) { .sessions-split { grid-template-columns: 1fr; } }
 .session-list { display: grid; gap: 0.35rem; }
 .session-item { display: grid; gap: 0.15rem; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none; }
 .session-item:hover { background: var(--badge-bg); }
@@ -308,29 +321,34 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
    a long line from an agent is content: without min-width the conversation
    column pushed the side panel off the window and cut rows on the left. */
 .session-main, .session-side { min-width: 0; }
-/* Below this the panel would be a strip too narrow to read, so it goes
-   under the conversation instead. */
-@media (max-width: 56rem) { .session { grid-template-columns: 1fr; } }
+/* The facts panel is worth a column of its own only while the conversation
+   still has room to be read beside it: below this the panel, the list and
+   the gaps leave the conversation too narrow, so it goes under. */
+@container page (max-width: 75rem) { .session { grid-template-columns: 1fr; } }
 .session-side .facts { margin: 0; }
-.session-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; max-height: 60vh; overflow-y: auto; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.session-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; max-height: 60vh; overflow-y: auto; overflow-x: hidden; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }
 .session-row.message { border-left: 3px solid var(--ok); }
 .session-row.tool, .session-row.tool_result { background: transparent; border: 1px dashed var(--border); }
-.session-row > summary { cursor: pointer; display: flex; gap: 0.5rem; align-items: baseline; }
-.session-meta { display: flex; gap: 0.5rem; align-items: baseline; color: var(--muted); font-size: 0.8rem; }
+/* A row's own header wraps instead of pushing the column wider: the author
+   and the label each keep their line, and the timestamp drops below them
+   when there is no room beside. Nothing in the conversation scrolls
+   sideways - an agent's line is always allowed to be long, and it wraps. */
+.session-row > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 0.15rem 0.5rem; align-items: baseline; }
+.session-meta { display: flex; flex-wrap: wrap; gap: 0.15rem 0.5rem; align-items: baseline; color: var(--muted); font-size: 0.8rem; }
 .session-who { font-weight: 600; color: var(--text); }
 .session-kind, .session-at { color: var(--muted); font-size: 0.8rem; }
 /* A flex item shrinks below its words, and "used a tool" came out stacked
    one word per line. It is three words of label, not content: give it its
    own width and let the summary beside it take the squeeze. */
 .session-kind { flex: none; white-space: nowrap; }
-.session-brief { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-brief { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-at { margin-left: auto; flex: none; }
 .session-text, .session-full { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, monospace); font-size: 0.85rem; }
 .session-line { margin: 0; text-align: center; color: var(--muted); font-size: 0.85rem; }
 .session-send { display: grid; gap: 0.4rem; }
-'.session-send textarea { width: 100%; resize: vertical; }
+.session-send textarea { width: 100%; resize: vertical; }
 /* A field you cannot write in must look like one: a plain textarea keeps
    its ordinary look when disabled, so an ended session still invites a
    message. */
