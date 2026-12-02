@@ -1,0 +1,362 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
+)
+
+const sessionDoc = `  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  session: {idleTimeout: 5m}
+`
+
+const resultLine = `{"type":"result","subtype":"success"}` + "\n"
+
+// captureEgress stands in for the egress proxy and keeps the local API the
+// runner mounted for the job, which is what the guest talks to.
+type captureEgress struct {
+	mu    sync.Mutex
+	local http.Handler
+}
+
+func (c *captureEgress) factory(ej EgressJob) (sandbox.Proxy, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.local = ej.Local
+	return nopProxy{}, nil
+}
+
+func (c *captureEgress) handler(t *testing.T) http.Handler {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.local == nil {
+		t.Fatal("the runner mounted no local API for this job")
+	}
+	return c.local
+}
+
+// sessionRunner builds a runner whose jobs stay running (the fake provider
+// blocks) and whose guest API can be driven over HTTP. idle overrides the
+// harness's idle timeout for the idle-end test; 0 keeps the harness's.
+func sessionRunner(t *testing.T, idle time.Duration) (*Runner, *captureEgress, *fakeProvider) {
+	t.Helper()
+	p := newFakeProvider()
+	p.block = true
+	cap := &captureEgress{}
+	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 4,
+		Egress: cap.factory, sessionIdle: idle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(p.release)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	return r, cap, p
+}
+
+func post(t *testing.T, h http.Handler, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec
+}
+
+// startSession submits a session harness and waits until it runs.
+func startSession(t *testing.T, r *Runner) string {
+	t.Helper()
+	id, err := r.Submit(harness(t, sessionDoc))
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	waitState(t, r, id, StateRunning)
+	return id
+}
+
+// jobOf reaches the runner's internal job, to check what the API must not
+// leak into the public Job snapshot (the idle timer).
+func jobOf(t *testing.T, r *Runner, id string) *job {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j := r.jobs[id]
+	if j == nil {
+		t.Fatalf("job %s is gone", id)
+	}
+	return j
+}
+
+func findEvent(evs []SessionEvent, kind, author, text string) bool {
+	for _, e := range evs {
+		if e.Kind == kind && e.Author == author && e.Text == text {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSessionTaskTellsTheGuest(t *testing.T) {
+	r, _, p := sessionRunner(t, 0)
+	startSession(t, r)
+	specs := p.startedSpecs()
+	if len(specs) == 0 {
+		t.Fatal("the provider never saw a spec")
+	}
+	var task struct {
+		Session bool `json:"session"`
+	}
+	if err := json.Unmarshal(specs[0].Task, &task); err != nil {
+		t.Fatalf("task JSON: %v", err)
+	}
+	if !task.Session {
+		t.Errorf("task JSON has no session flag, so init would run the agent unattended: %s", specs[0].Task)
+	}
+}
+
+func TestSessionTurnAndMessage(t *testing.T) {
+	r, cap, _ := sessionRunner(t, 0)
+	id := startSession(t, r)
+	h := cap.handler(t)
+
+	if rec := post(t, h, "/hcc/v1/session/events", resultLine); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST events = %d, want 204 (%s)", rec.Code, rec.Body.String())
+	}
+	waitState(t, r, id, StateWaiting)
+
+	if err := r.SendMessage(id, "user", "hi"); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	evs, err := r.SessionEvents(id, 0)
+	if err != nil {
+		t.Fatalf("SessionEvents: %v", err)
+	}
+	if !findEvent(evs, EventMessage, "user", "hi") {
+		t.Errorf("the message is not in the events: %+v", evs)
+	}
+
+	rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET inbox = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Messages []string `json:"messages"`
+		End      bool     `json:"end"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("inbox body %q: %v", rec.Body.String(), err)
+	}
+	if out.End || len(out.Messages) != 1 || out.Messages[0] != "hi" {
+		t.Errorf("inbox = %+v, want the one message", out)
+	}
+	waitState(t, r, id, StateRunning)
+
+	// The same message must not be delivered twice.
+	if rec := get(t, h, "/hcc/v1/session/inbox?wait=1"); rec.Code != http.StatusNoContent {
+		t.Errorf("second inbox = %d (%s), want 204 (nothing left to deliver)", rec.Code, rec.Body.String())
+	}
+}
+
+// Review focus 5: a message written while the agent is mid-turn is queued,
+// not dropped, and the inbox gives both in order.
+func TestSessionMessageWhileRunning(t *testing.T) {
+	r, cap, _ := sessionRunner(t, 0)
+	id := startSession(t, r)
+	h := cap.handler(t)
+
+	for _, msg := range []string{"first", "second"} {
+		if err := r.SendMessage(id, "user", msg); err != nil {
+			t.Fatalf("SendMessage(%q): %v", msg, err)
+		}
+	}
+	rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+	var out struct {
+		Messages []string `json:"messages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("inbox body %q: %v", rec.Body.String(), err)
+	}
+	if len(out.Messages) != 2 || out.Messages[0] != "first" || out.Messages[1] != "second" {
+		t.Errorf("inbox = %v, want first then second", out.Messages)
+	}
+}
+
+func TestSessionIdleEnds(t *testing.T) {
+	r, cap, _ := sessionRunner(t, 50*time.Millisecond)
+	id := startSession(t, r)
+	h := cap.handler(t)
+
+	post(t, h, "/hcc/v1/session/events", resultLine)
+	waitState(t, r, id, StateWaiting)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+		if rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), `"end":true`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the idle timeout never ended the session (last inbox %d %s)", rec.Code, rec.Body.String())
+		}
+	}
+	// The job itself still ends the normal way: the relay closes the
+	// agent's stdin and init reports the result.
+	if j, ok := r.Get(id); !ok || j.State != StateWaiting {
+		t.Errorf("job state = %+v, want still waiting until the guest finishes", j)
+	}
+}
+
+func TestSessionEndSession(t *testing.T) {
+	r, cap, _ := sessionRunner(t, time.Hour)
+	id := startSession(t, r)
+	h := cap.handler(t)
+
+	post(t, h, "/hcc/v1/session/events", resultLine)
+	waitState(t, r, id, StateWaiting)
+	if err := r.EndSession(id); err != nil {
+		t.Fatalf("EndSession: %v", err)
+	}
+	rec := get(t, h, "/hcc/v1/session/inbox?wait=1")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"end":true`) {
+		t.Errorf("inbox after EndSession = %d %q, want {\"end\":true}", rec.Code, rec.Body.String())
+	}
+}
+
+// Review focus 4: cancelling a waiting session stops its idle timer and
+// leaves nothing behind.
+func TestSessionCancelWhileWaiting(t *testing.T) {
+	r, cap, _ := sessionRunner(t, time.Hour)
+	id := startSession(t, r)
+	h := cap.handler(t)
+
+	post(t, h, "/hcc/v1/session/events", resultLine)
+	waitState(t, r, id, StateWaiting)
+	if j := jobOf(t, r, id); j.idleTimer == nil {
+		t.Fatal("a waiting session must have an idle timer")
+	}
+
+	before := runtime.NumGoroutine()
+	if err := r.Cancel(id); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	waitState(t, r, id, StateCancelled)
+	if j := jobOf(t, r, id); j.idleTimer != nil {
+		if !j.idleTimer.Stop() {
+			t.Error("the idle timer of a cancelled session was not stopped")
+		}
+	}
+	// Give a leaked goroutine a chance to show up.
+	time.Sleep(50 * time.Millisecond)
+	if after := runtime.NumGoroutine(); after > before {
+		t.Errorf("goroutines went from %d to %d", before, after)
+	}
+	// A cancelled session takes no messages.
+	if err := r.SendMessage(id, "user", "too late"); err != ErrNotLive {
+		t.Errorf("SendMessage to a cancelled job = %v, want ErrNotLive", err)
+	}
+}
+
+// Review focus 3: clear errors, not a silent drop.
+func TestSessionErrors(t *testing.T) {
+	r, _, _ := sessionRunner(t, 0)
+	plain, err := r.Submit(harness(t, "  permissions: {network: {egress: [{host: gitlab.com}]}}\n"))
+	if err != nil {
+		t.Fatalf("Submit a plain harness: %v", err)
+	}
+	if err := r.SendMessage(plain, "user", "hi"); err != ErrNotSession {
+		t.Errorf("SendMessage to a non-session job = %v, want ErrNotSession", err)
+	}
+	if _, err := r.SessionEvents(plain, 0); err != ErrNotSession {
+		t.Errorf("SessionEvents of a non-session job = %v, want ErrNotSession", err)
+	}
+	if err := r.EndSession(plain); err != ErrNotSession {
+		t.Errorf("EndSession of a non-session job = %v, want ErrNotSession", err)
+	}
+	if err := r.SendMessage("job-unknown", "user", "hi"); err == nil {
+		t.Error("SendMessage to an unknown job = nil, want an error")
+	}
+
+	sid := startSession(t, r)
+	if err := r.SendMessage(sid, "user", strings.Repeat("x", MaxMessageBytes+1)); err == nil ||
+		!strings.Contains(err.Error(), "16 KiB") {
+		t.Errorf("an over-long message = %v, want an error naming the 16 KiB limit", err)
+	}
+}
+
+func TestSessionEventsTooLarge(t *testing.T) {
+	r, cap, _ := sessionRunner(t, 0)
+	startSession(t, r)
+	h := cap.handler(t)
+	if rec := post(t, h, "/hcc/v1/session/events", strings.Repeat("x", 2<<20)); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("POST 2 MiB = %d, want 413", rec.Code)
+	}
+}
+
+// A harness that did not opt in gets no session API at all.
+func TestNoSessionNoAPI(t *testing.T) {
+	p := newFakeProvider()
+	p.block = true
+	cap := &captureEgress{}
+	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 2, Egress: cap.factory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(p.release)
+		_ = r.Shutdown(context.Background())
+	})
+	// Subagents give this job a local API, so the mux exists but must not
+	// answer a session path.
+	id, err := r.Submit(harness(t, "  permissions: {network: {egress: [{host: gitlab.com}]}, subagents: {max: 1}}\n"))
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	waitState(t, r, id, StateRunning)
+	h := cap.handler(t)
+	if rec := get(t, h, "/hcc/v1/session/inbox?wait=1"); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /hcc/v1/session/inbox for a plain job = %d, want 404", rec.Code)
+	}
+	if rec := post(t, h, "/hcc/v1/session/events", resultLine); rec.Code != http.StatusNotFound {
+		t.Errorf("POST /hcc/v1/session/events for a plain job = %d, want 404", rec.Code)
+	}
+}
+
+// A line the parser cannot read is skipped and counted, never lost in
+// silence and never fatal for the session.
+func TestSessionBadLinesAreCounted(t *testing.T) {
+	r, cap, _ := sessionRunner(t, 0)
+	id := startSession(t, r)
+	h := cap.handler(t)
+	if rec := post(t, h, "/hcc/v1/session/events", "not json\n"+resultLine); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST events = %d (%s), want 204", rec.Code, rec.Body.String())
+	}
+	evs, err := r.SessionEvents(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !findEvent(evs, EventNotice, AuthorSystem, "1 unread line from the agent") {
+		t.Errorf("the unread line was not reported: %+v", evs)
+	}
+	if !findEvent(evs, EventTurnEnd, AuthorSystem, "success") {
+		t.Errorf("the good line after the bad one was dropped: %+v", evs)
+	}
+}
