@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -31,7 +30,11 @@ type remoteListener struct {
 
 func (rl *remoteListener) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /pair", rl.pairPage)
+	// The pairing page and the two files it links. Nothing else of the
+	// web directory travels over the remote listener.
+	mux.HandleFunc("GET /pair", rl.static("pair.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /style.css", rl.static("style.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /pair.js", rl.static("pair.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("POST /api/pair", rl.pair)
 	mux.HandleFunc("GET /ca.pem", rl.ca)
 	mux.HandleFunc("/", rl.device)
@@ -141,19 +144,23 @@ func (rl *remoteListener) ca(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(rl.caPEM)
 }
 
-func (rl *remoteListener) pairPage(w http.ResponseWriter, _ *http.Request) {
-	sub, err := fs.Sub(webFS, "web")
-	if err != nil {
-		http.Error(w, "the web files are missing", http.StatusInternalServerError)
-		return
+// static serves one embedded web file by a fixed name: never a path
+// from the request.
+func (rl *remoteListener) static(name, ctype string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		sub, err := fs.Sub(webFS, "web")
+		if err != nil {
+			http.Error(w, "the web files are missing", http.StatusInternalServerError)
+			return
+		}
+		data, err := fs.ReadFile(sub, name)
+		if err != nil {
+			http.Error(w, "the web files are missing", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", ctype)
+		_, _ = w.Write(data)
 	}
-	data, err := fs.ReadFile(sub, "pair.html")
-	if err != nil {
-		http.Error(w, "the web files are missing", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, string(data))
 }
 
 // withRemoteDevice tells the device API which paired device is asking.

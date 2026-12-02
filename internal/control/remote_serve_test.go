@@ -267,3 +267,19 @@ func FuzzPairRequest(f *testing.F) {
 		_ = got
 	})
 }
+
+func TestRemotePairPageAssets(t *testing.T) {
+	srv, _ := testRemote(t, nil)
+	// The pairing page links its stylesheet and script; without them
+	// the form is dead in a browser that passes the HTML check.
+	for _, p := range []string{"/style.css", "/pair.js"} {
+		rep := doRemote(t, srv, "GET", p, "", nil)
+		if rep.code != http.StatusOK {
+			t.Errorf("%s got %d: the pairing page cannot work without it", p, rep.code)
+		}
+	}
+	// But not the app's files or anything else.
+	if rep := doRemote(t, srv, "GET", "/app.js", "", nil); rep.code != http.StatusNotFound {
+		t.Error("the whole web directory is served")
+	}
+}
