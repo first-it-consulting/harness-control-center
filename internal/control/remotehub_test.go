@@ -210,3 +210,27 @@ func TestFailureEntriesExpireAway(t *testing.T) {
 		t.Errorf("%d failure entries an hour after everyone gave up", n)
 	}
 }
+
+// A device name goes into the CC log and the Settings list. Names with
+// newlines could forge log lines; invisible and format characters
+// (zero-width, bidi overrides) spoof what the list appears to say.
+func TestPairRefusesUnreadableNames(t *testing.T) {
+	h, _ := testHub()
+	next := func() string {
+		c, _, err := h.newPairCode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	bad := []string{"", "a\nb", "a\tb", "del\x7f", "bad‮name", "zero​width", strings.Repeat("x", 41)}
+	for i, name := range bad {
+		ip := fmt.Sprintf("10.0.0.%d", i+1) // one address each: the fifth failure would block it
+		if _, err := h.pair(ip, next(), name); err == nil {
+			t.Errorf("name %q was accepted", name)
+		}
+	}
+	if _, err := h.pair("10.0.9.9", next(), "Pixel 8 “Pro”"); err != nil {
+		t.Errorf("a plain name with a space and quotes was refused: %v", err)
+	}
+}

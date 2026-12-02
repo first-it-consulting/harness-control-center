@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -156,7 +157,7 @@ func (h *remoteHub) pair(ip, code, name string) (string, error) {
 		return "", err
 	}
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 40 || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	if name == "" || len(name) > 40 || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return fail(errors.New("the device name must be 1-40 readable characters"))
 	}
 	exp, ok := h.codes[code]
