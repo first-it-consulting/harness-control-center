@@ -155,7 +155,13 @@ func (r *Runner) recordSessionEvents(id string, evs []SessionEvent, bad int) {
 	j.session.append(evs...)
 	if turnEnd {
 		r.transitionLocked(j, StateWaiting, "its turn is over, waiting for a message")
-		r.armIdleLocked(j)
+		// Only a job that is really waiting has something to time out:
+		// events can arrive after it ended (the relay flushes its last
+		// batch during shutdown), and the transition above is then a
+		// no-op.
+		if j.State == StateWaiting {
+			r.armIdleLocked(j)
+		}
 	}
 }
 

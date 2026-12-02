@@ -360,3 +360,23 @@ func TestSessionBadLinesAreCounted(t *testing.T) {
 		t.Errorf("the good line after the bad one was dropped: %+v", evs)
 	}
 }
+
+// Events can arrive after the job is already over - the relay flushes its
+// last batch while the guest shuts down. They are still worth recording,
+// but they must not arm a timer for a job that will never wait again.
+func TestSessionLateEventsDoNotArmIdle(t *testing.T) {
+	r, sess, _ := sessionRunner(t, time.Hour)
+	id := startSession(t, r)
+	h := sess.handler(t)
+
+	if err := r.Cancel(id); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	waitState(t, r, id, StateCancelled)
+	if rec := post(t, h, "/hcc/v1/session/events", resultLine); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST events = %d, want 204", rec.Code)
+	}
+	if j := jobOf(t, r, id); j.idleTimer != nil {
+		t.Error("events that arrived after the job ended armed an idle timer")
+	}
+}
