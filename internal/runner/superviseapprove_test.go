@@ -424,3 +424,22 @@ func TestRevokeApproveDoesNotRewriteAJobUnderReaders(t *testing.T) {
 		t.Errorf("revoking lost the spent budget: %v -> %v", before.Supervise.ApprovalsAt, now.Supervise.ApprovalsAt)
 	}
 }
+
+// A gate whose agent's run ended went with the run. The supervisor is
+// not being doubted about ownership here - the truth is that the gate is
+// gone, and the answer should say so (seen live on a real runner).
+func TestSuperviseDecideGateGoneSaysGone(t *testing.T) {
+	r, eg, sup, agent := approveFixture(t, true, 5)
+	gateID, _ := gate(t, r, eg, agent)
+	if err := r.Cancel(agent); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, agent, StateCancelled)
+	rec := supervisePost(t, eg.handler(t, sup), "/hcc/v1/supervise/approvals/"+gateID, `{"approve":true,"reason":"late"}`)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("code %d body %s", rec.Code, rec.Body)
+	}
+	if b := rec.Body.String(); !strings.Contains(b, "gone") || strings.Contains(b, "not one of yours") {
+		t.Errorf("wording: %s", b)
+	}
+}

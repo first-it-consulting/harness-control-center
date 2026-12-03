@@ -42,3 +42,18 @@ func TestSuperviseAPIRefusesAJobItWasNotGiven(t *testing.T) {
 		t.Errorf("a supervisor could read a job it was not given: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// The supervise API lives behind the egress proxy's local handler. A
+// supervisor without network has no door to mount it behind; validation
+// makes that unbuildable today, and this guard keeps the invariant true
+// at the place that depends on it even if the validation three packages
+// away ever changes.
+func TestEnqueueRefusesSupervisorWithoutNetwork(t *testing.T) {
+	r := newRunner(t, newFakeProvider(), 1)
+	// A supervisor exactly as spec.Parse accepts it, minus the egress that
+	// policy would have pinned to its model's host.
+	h := harness(t, "  model: {name: m, endpoint: 'https://api.example'}\n  session: {}\n  supervise: {maxStarts: 2}\n")
+	if _, err := r.enqueue(h, enqueueOpts{}); err == nil || !strings.Contains(err.Error(), "supervise API") {
+		t.Errorf("enqueue of a networkless supervisor: %v", err)
+	}
+}

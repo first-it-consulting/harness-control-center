@@ -154,11 +154,11 @@ func (r *Runner) decideLocked(id string, approve bool, by, reason string, at tim
 	a, ok := r.approvals[id]
 	if !ok {
 		// A decided gate is dropped from the pending map the moment it is
-		// answered, so the answered list is what says "someone got here first".
-		for _, d := range r.decided {
-			if d.ID == id {
-				return ErrAlreadyDecided
-			}
+		// answered, so the owning job's record is what says "someone got
+		// here first"; the answered ring still answers for jobs the store
+		// has already let go.
+		if _, decided := r.decidedGateLocked(id); decided {
+			return ErrAlreadyDecided
 		}
 		return ErrNoApproval
 	}
@@ -166,6 +166,12 @@ func (r *Runner) decideLocked(id string, approve bool, by, reason string, at tim
 		return ErrAlreadyDecided
 	}
 	a.done = true
+	if j := r.jobs[a.JobID]; j != nil {
+		if j.decidedGates == nil {
+			j.decidedGates = map[string]bool{}
+		}
+		j.decidedGates[id] = true
+	}
 	r.decided = append(r.decided, ApprovalDecision{
 		Approval:  a.Approval,
 		Approved:  approve,
@@ -193,9 +199,24 @@ func (r *Runner) approvalOwner(id string) (jobID string, pending bool) {
 	if a, ok := r.approvals[id]; ok && !a.done {
 		return a.JobID, true
 	}
+	if jobID, decided := r.decidedGateLocked(id); decided {
+		return jobID, false
+	}
+	return "", false
+}
+
+// decidedGateLocked finds the job a gate was answered for, preferring the
+// job's own record (never evicted) over the shared answered ring (which
+// also covers jobs the store has let go). r.mu is held.
+func (r *Runner) decidedGateLocked(id string) (jobID string, decided bool) {
+	for jid, j := range r.jobs {
+		if j.decidedGates[id] {
+			return jid, true
+		}
+	}
 	for _, d := range r.decided {
 		if d.ID == id {
-			return d.JobID, false
+			return d.JobID, true
 		}
 	}
 	return "", false

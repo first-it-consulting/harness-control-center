@@ -7,6 +7,7 @@ import (
 	"flag"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,12 @@ import (
 )
 
 type cliProvider struct{}
+
+// cliNoProxy stands where the egress proxy would: the CLI tests never let
+// a guest actually reach anything.
+type cliNoProxy struct{}
+
+func (cliNoProxy) Serve(context.Context, net.Listener) error { return nil }
 
 func (cliProvider) Name() string { return "test" }
 
@@ -62,8 +69,11 @@ func startTestRunner(t *testing.T) string {
 	r, err := runner.New(runner.Config{
 		Provider: cliProvider{},
 		Images:   []string{"base"},
-		Console:  runnerd.ConsoleFunc(filepath.Join(dir, "state"), log),
-		Results:  runnerd.ResultsFunc(filepath.Join(dir, "state")),
+		Egress: func(runner.EgressJob) (sandbox.Proxy, error) {
+			return cliNoProxy{}, nil
+		},
+		Console: runnerd.ConsoleFunc(filepath.Join(dir, "state"), log),
+		Results: runnerd.ResultsFunc(filepath.Join(dir, "state")),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -328,5 +338,70 @@ func TestPrintApprovalsNeutralizesAgentText(t *testing.T) {
 	}}})
 	if strings.ContainsAny(b.String(), "\x1b\x07") || strings.Contains(b.String(), "\n  approved: yes") {
 		t.Errorf("agent text reached the terminal raw:\n%q", b.String())
+	}
+}
+
+// cliTestBundle is a supervisor and the one agent it watches, as a user
+// would keep them: one file, supervisor first.
+const cliTestBundle = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: boss}
+spec:
+  runtime: claude-code
+  prompt: watch over them
+  model: {name: m, endpoint: 'https://api.example'}
+  permissions: {network: {egress: [{host: api.example, ports: [443]}]}}
+  session: {}
+  supervise: {maxStarts: 4}
+---
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: worker}
+spec:
+  runtime: claude-code
+  prompt: work
+  model: {name: m, endpoint: 'https://api.example'}
+  permissions: {network: {egress: [{host: api.example, ports: [443]}]}}
+  supervisor: boss
+  session: {idleTimeout: 5m}
+`
+
+func writeBundle(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "boss.yaml")
+	if err := os.WriteFile(p, []byte(cliTestBundle), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A supervisor file is a bundle, and the CLI must not be the place that
+// cannot read it: validate and explain take it, and explain says which
+// agents the supervisor was given.
+func TestCheckSupervisorBundle(t *testing.T) {
+	path := writeBundle(t)
+	if code, out, errOut := runCLI("validate", path); code != exitOK || !strings.Contains(out, "is valid") {
+		t.Fatalf("validate: %d\n%s\n%s", code, out, errOut)
+	}
+	code, out, errOut := runCLI("explain", path)
+	if code != exitOK {
+		t.Fatalf("explain: %d\n%s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "Supervises 1 agents: worker.") {
+		t.Errorf("the catalog is missing from the explanation:\n%s", out)
+	}
+}
+
+// Run submits the bundle as it stands; the runner builds the catalog.
+func TestRunSupervisorBundle(t *testing.T) {
+	sock := startTestRunner(t)
+	code, out, errOut := runCLI("run", writeBundle(t), "--yes", "--socket", sock)
+	if code != exitOK {
+		t.Fatalf("run: %d\n%s\n%s", code, out, errOut)
+	}
+	for _, want := range []string{"Supervises 1 agents: worker.", "Started job job-", "succeeded"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
 	}
 }

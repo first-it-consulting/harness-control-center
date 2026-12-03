@@ -151,6 +151,14 @@ type job struct {
 	watch *resultWatcher
 	// masked are the secret values its console never shows.
 	masked []string
+	// decidedGates are the approval gates answered while this job lived.
+	// The shared answered-ring is kept "for whoever is watching" and the
+	// chattiest traffic evicts from it; the fact that one job's gate was
+	// answered must not be evictable by another job, or a second decider
+	// hears "no such gate" where "already decided" is the truth. It
+	// lives and dies with the job (and with the store entry), which is
+	// exactly the window a retry can reach. Guarded by r.mu.
+	decidedGates map[string]bool
 	// session is a live session's conversation (ADR-0022); nil unless the
 	// harness opted in. Everything below it is guarded by r.mu.
 	session *sessionLog
@@ -324,6 +332,12 @@ func (r *Runner) Submit(h *spec.Harness) (string, error) {
 		// A supervisor without its agents would run with nothing to watch and
 		// no way to get any, which is a different thing from what its harness
 		// promises. It has to come through SubmitBundle, with its catalog.
+		// The network entry points never bring a lone supervisor here: the
+		// runner API routes every supervising document - even a lone one -
+		// to SubmitBundle, and a schedule enqueues a stored supervisor with
+		// its catalog as it was saved. This guard therefore protects the
+		// in-process callers, and stays because "Submit a supervisor" must
+		// never be a way to start one blind, whoever calls it.
 		return "", errors.New("runner: a supervisor is started with the agents it watches: submit the whole bundle")
 	}
 	if err := r.check(h); err != nil {
@@ -416,6 +430,17 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	needsNet := needsNetwork(h)
 	if needsNet && r.cfg.Egress == nil { // check does this too; never call a missing factory
 		return "", errors.New("runner: network access is not configured on this runner")
+	}
+	if h.Spec.Supervise != nil && !needsNet {
+		// The supervise API is mounted behind the egress proxy's local
+		// handler; without network there is no door to mount it behind,
+		// and the supervisor would run with a power it cannot use.
+		// Validation makes this unreachable today (a supervisor is a live
+		// session, so it names a model, and policy pins its egress to that
+		// model's host) - an invariant spread over three packages. This
+		// guard keeps it true where it is actually needed, at the place
+		// that depends on it.
+		return "", errors.New("runner: a supervisor needs its model egress to reach its supervise API")
 	}
 	diskMiB := 0
 	if r.cfg.Results != nil {
