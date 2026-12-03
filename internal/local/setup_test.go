@@ -1,6 +1,7 @@
 package local
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -320,10 +321,23 @@ func TestUpNeedsAppleSilicon(t *testing.T) {
 	}
 }
 
-func TestPlist(t *testing.T) {
+// The plist builder lives in internal/launchd now; what the runner owns is
+// the program it names. Install writes the agent and we read back that it
+// runs "runner serve --config <cfg>" with the runner's label, hostile paths
+// and all.
+func TestServiceInstallNamesTheRunnerProgram(t *testing.T) {
+	dir := t.TempDir()
 	l := Layout{Dir: "/Users/a&b/Library/Application Support/hcc/local"}
-	p := plist("/opt/hcc <1>/hcc", l)
-	dec := xml.NewDecoder(strings.NewReader(string(p)))
+	fl := &fakeLaunchd{}
+	s := Service{Plist: filepath.Join(dir, "x.plist"), Launchctl: fl.run}
+	if _, err := s.Install(context.Background(), "/opt/hcc <1>/hcc", l, true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(s.Plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := xml.NewDecoder(bytes.NewReader(b))
 	dec.Strict = true
 	var strs []string
 	for {
@@ -332,7 +346,7 @@ func TestPlist(t *testing.T) {
 			break
 		}
 		if err != nil {
-			t.Fatalf("invalid XML: %v\n%s", err, p)
+			t.Fatalf("invalid XML: %v\n%s", err, b)
 		}
 		if cd, ok := tok.(xml.CharData); ok && strings.TrimSpace(string(cd)) != "" {
 			strs = append(strs, string(cd))

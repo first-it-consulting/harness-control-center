@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/first-it-consulting/harness-control-center/internal/launchd"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -293,7 +294,7 @@ func (l Layout) writeInstalled(in installed) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(l.installed(), data, 0o600)
+	return launchd.WriteFileAtomic(l.installed(), data, 0o600)
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
