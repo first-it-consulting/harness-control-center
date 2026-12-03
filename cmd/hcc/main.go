@@ -149,11 +149,24 @@ func load(path string) ([]byte, *policy.Engine, error) {
 		return nil, nil, err
 	}
 	h, err := spec.Parse(data)
+	if err == nil {
+		e, err := policy.New(h)
+		return data, e, err
+	}
+	// A supervisor file is a bundle: the supervisor first, then the agents
+	// it watches (ADR-0023). validate, explain and run all take it: the
+	// supervisor is what starts, its catalog is part of what it may do,
+	// and run submits the file as it stands - the runner builds the
+	// catalog from the very bytes a person just read.
+	sup, agents, berr := spec.ParseBundle(data)
+	if berr != nil {
+		return nil, nil, err // the single-document error is the friendlier one
+	}
+	e, err := policy.New(sup)
 	if err != nil {
 		return nil, nil, err
 	}
-	e, err := policy.New(h)
-	return data, e, err
+	return data, e.WithSupervised(agents), nil
 }
 
 func printInvalid(w io.Writer, path string, err error) {
