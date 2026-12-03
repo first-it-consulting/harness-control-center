@@ -155,7 +155,10 @@ export function mountShell(deps, mount) {
     // An empty route is "#/", which is the front page and nothing else.
     const tab = TABS[route] || route || "home";
     for (const a of links) a.className = "nav-item" + (a.getAttribute("data-nav") === tab ? " active" : "");
-    barTitle.textContent = BAR_TITLE[route] || BAR_TITLE[tab] || "Harness Control";
+    // A phone's front page is not "New agent" - it points at the agents;
+    // app.js says what the page is really called there.
+    barTitle.textContent = (tab === "home" && deps.homeTitle ? deps.homeTitle()
+      : BAR_TITLE[route] || BAR_TITLE[tab] || "Harness Control");
   }
 
   // The agents area: what waits for a person first, then what is running,

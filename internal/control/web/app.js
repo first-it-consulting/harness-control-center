@@ -22,7 +22,9 @@ import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 // The shell (sidebar, main area, kill switch) is built first: the pages
 // render into what it hands back, and the approvals banner and the notice
 // live above them.
-const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything() }, document.getElementById("shell"));
+const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
+  homeTitle: () => (deviceName !== null ? "Agents" : "New agent") },
+document.getElementById("shell"));
 
 const view = shell.view;
 const dialog = document.getElementById("dialog");

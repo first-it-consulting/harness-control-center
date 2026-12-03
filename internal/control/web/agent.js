@@ -74,6 +74,16 @@ export function agentView(deps, opts) {
   const sheetScrim = h("div", { class: "sheet-scrim", "aria-hidden": "true", hidden: true,
     onclick: () => setSheet(false) });
   let sheetOpen = false;
+  if (remote) {
+    // On a phone the panel is a dialog over the page: readers are told
+    // so, and Escape is the way back out.
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-label", "Agent details");
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && sheetOpen) setSheet(false);
+    });
+  }
   function setSheet(on) {
     sheetOpen = on;
     panel.className = "agent-panel" + (on ? " sheet-open" : "");
