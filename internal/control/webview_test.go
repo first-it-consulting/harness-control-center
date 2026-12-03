@@ -2300,7 +2300,8 @@ const calls = [];
 const api = async (method, path) => {
   calls.push(method + " " + path);
   if (path === "/api/remote") {
-    return { listen: "192.168.1.10:7443", hosts: ["hcc.home.arpa"], running: true, ownCA: false, fingerprint: "" };
+    return { listen: "127.0.0.1:0", hosts: [], running: true, ownCA: false, fingerprint: "",
+      effectiveHosts: ["127.0.0.1", "testmachine.local"] };
   }
   if (path === "/api/service") return { supported: true, installed: false };
   if (path === "/api/devices") return { devices: [] };
@@ -2335,6 +2336,21 @@ if (!button) throw new Error("the card offers no way to a code");
 button.click();
 await new Promise((r) => setTimeout(r, 0));
 if (!calls.includes("POST /api/remote/paircode")) throw new Error("the code was never asked for");
+// The names field is optional and says so: the address and
+// <hostname>.local answer without being typed.
+const namesLabel = walk(root).find((c) => c.tagName === "label"
+  && (c.textContent || "").includes("Other names"));
+if (!namesLabel) throw new Error("the names field does not say it is optional");
+if (!(namesLabel.getAttribute("title") || "").includes("always included")) {
+  throw new Error("the hover does not say what is included anyway: " + namesLabel.getAttribute("title"));
+}
+// Every name the listener answers to is shown - typed, address,
+// machine - so nothing answers unseen.
+const answersCard = walk(root).find((c) => (c.textContent || "").startsWith("This address answers to"));
+if (!answersCard) throw new Error("the page does not say what the address answers to");
+if (!answersCard.textContent.includes("testmachine.local")) {
+  throw new Error("the machine's own name is not shown: " + answersCard.textContent);
+}
 
 const canvases = byTag(root, "canvas");
 if (canvases.length !== 1) throw new Error("the card draws " + canvases.length + " canvases, want 1");

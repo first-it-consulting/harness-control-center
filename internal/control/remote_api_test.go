@@ -195,11 +195,27 @@ func TestRemoteBadSettings(t *testing.T) {
 	if code := ts.do("PUT", "/api/remote", map[string]any{"listen": "hcc:7443"}, nil); code != 400 {
 		t.Errorf("a hostname as listen address: %d, want 400", code)
 	}
-	if code := ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0"}, nil); code != 400 {
-		t.Errorf("listen without hosts: %d, want 400", code)
+	// A wildcard address answers to no name of its own, and the self-made
+	// certificate would have to name every address this machine has: it
+	// is refused, and the listener stays off.
+	if code := ts.do("PUT", "/api/remote", map[string]any{"listen": "0.0.0.0:7443", "hosts": []string{"hcc.test"}}, nil); code != 400 {
+		t.Errorf("a wildcard listen: %d, want 400", code)
 	}
+	// No names typed is fine: the address itself and this machine's
+	// <hostname>.local answer, and the certificate names them.
 	var out struct {
 		Running bool `json:"running"`
+	}
+	if code := ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0"}, nil); code != 200 {
+		t.Fatalf("listen without hosts: %d, want 200", code)
+	}
+	ts.do("GET", "/api/remote", nil, &out)
+	if !out.Running {
+		t.Error("the listener with only its own address did not start")
+	}
+	// Turning it off again.
+	if code := ts.do("PUT", "/api/remote", map[string]any{"listen": ""}, nil); code != 200 {
+		t.Fatalf("turning it off again: %d", code)
 	}
 	ts.do("GET", "/api/remote", nil, &out)
 	if out.Running {
@@ -302,8 +318,18 @@ func TestStartRemoteOverride(t *testing.T) {
 	}
 	t.Cleanup(func() { ts.s.remoteStop() })
 	url, fp := ts.s.RemoteInfo()
-	if !strings.HasPrefix(url, "https://127.0.0.1:") || !strings.HasSuffix(url, "/pair") || !strings.Contains(fp, ":") {
-		t.Errorf("RemoteInfo: %q %q", url, fp)
+	// With no name typed, the pairing line shows one of this machine's
+	// own names (they are on the certificate); the bare address is the
+	// fallback when the machine has no usable name.
+	// The pairing line shows the first name the listener answers to:
+	// with nothing typed, one of this machine's own names (they are on
+	// the certificate); the bare address only when there is no name.
+	wantPrefix := "https://127.0.0.1:"
+	if auto := localNames(); len(auto) > 0 {
+		wantPrefix = "https://" + auto[len(auto)-1] + ":"
+	}
+	if !strings.HasPrefix(url, wantPrefix) || !strings.HasSuffix(url, "/pair") || !strings.Contains(fp, ":") {
+		t.Errorf("RemoteInfo: %q %q, want the pair URL at %s", url, fp, wantPrefix)
 	}
 	// A flag run does not rewrite the config file.
 	data, _ := os.ReadFile(filepath.Join(ts.dir, "control.yaml"))
@@ -382,13 +408,13 @@ func TestDevicePersistHoldsNoServerLocks(t *testing.T) {
 func TestRemoteTLSPanicsOnCorruptKey(t *testing.T) {
 	dir := t.TempDir()
 	r := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.test"}}
-	if _, err := remoteTLS(dir, r); err != nil {
+	if _, err := remoteTLS(dir, r, mustNames(t, r)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "remote-ca.key"), []byte("not PEM"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remoteTLS(dir, r); err == nil {
+	if _, err := remoteTLS(dir, r, mustNames(t, r)); err == nil {
 		t.Error("a corrupt CA key was accepted")
 	}
 }
@@ -396,12 +422,12 @@ func TestRemoteTLSPanicsOnCorruptKey(t *testing.T) {
 func TestRemoteTLSCoversNewNames(t *testing.T) {
 	dir := t.TempDir()
 	r1 := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"one.test"}}
-	first, err := remoteTLS(dir, r1)
+	first, err := remoteTLS(dir, r1, mustNames(t, r1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r2 := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"one.test", "two.test"}}
-	second, err := remoteTLS(dir, r2)
+	second, err := remoteTLS(dir, r2, mustNames(t, r2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,6 +456,14 @@ func TestPairBaseIPv6(t *testing.T) {
 	}
 	t.Cleanup(func() { ts.s.remoteStop() })
 	url, _ := ts.s.RemoteInfo()
+	// A machine name is preferred over the address; with none, the
+	// IPv6 address must carry its brackets.
+	if auto := localNames(); len(auto) > 0 {
+		if !strings.HasPrefix(url, "https://"+auto[len(auto)-1]+":") {
+			t.Errorf("pair URL %q, want one of the machine's own names %v", url, auto)
+		}
+		return
+	}
 	if !strings.HasPrefix(url, "https://[::1]:") {
 		t.Errorf("pair URL %q: an IPv6 address needs brackets", url)
 	}

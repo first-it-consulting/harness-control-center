@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -62,15 +61,23 @@ func (s *Server) remoteApply(cfg Remote) error {
 		s.remoteStop()
 		return nil
 	}
-	m, err := remoteTLS(filepath.Dir(s.cfgPath), cfg)
+	// The listener answers to the configured names, its own address and
+	// this machine's own names; the certificate names the same set, so
+	// a phone that trusted the CA once keeps trusting it. An address
+	// that cannot become a name is refused, but only when the user
+	// brought their own certificate: then the certificate is theirs,
+	// its names are theirs, and answering to more Host values than it
+	// names adds no risk.
+	hosts, herr := effectiveHostsWith(cfg, localNamesOnMac)
+	if herr != nil {
+		if cfg.CertFile == "" {
+			return herr
+		}
+		hosts = append([]string(nil), cfg.Hosts...)
+	}
+	m, err := remoteTLS(filepath.Dir(s.cfgPath), cfg, hosts)
 	if err != nil {
 		return err
-	}
-	hosts := append([]string(nil), cfg.Hosts...)
-	if ap, err := netip.ParseAddrPort(cfg.Listen); err == nil {
-		if ip := ap.Addr().String(); !slices.Contains(hosts, ip) {
-			hosts = append(hosts, ip) // the address itself always answers
-		}
 	}
 	tlsConfig := &tls.Config{Certificates: []tls.Certificate{m.Cert}, MinVersion: tls.VersionTLS12}
 	// Bind the new one before the old one goes down, so a bad address
@@ -284,10 +291,15 @@ func (s *Server) remoteGet(w http.ResponseWriter, _ *http.Request) {
 	fp := s.remoteFP
 	own := len(s.remoteCAPEM) > 0
 	addr := s.remoteAddr
+	hosts := append([]string(nil), s.remoteHosts...)
 	s.remoteMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"listen": r0.Listen, "hosts": r0.Hosts, "certFile": r0.CertFile, "keyFile": r0.KeyFile,
 		"running": running, "fingerprint": fp, "ownCA": own, "addr": addr,
+		// What the listener actually answers to (and the self-made
+		// certificate names): typed names, the address, the machine's
+		// own names. The page shows it, so nothing answers unseen.
+		"effectiveHosts": hosts,
 	})
 }
 
@@ -432,6 +444,10 @@ func (s *Server) pairBaseLocked() string {
 		return "https://" + s.remoteAddr + "/pair?code="
 	}
 	host := ap.Addr().String()
+	// The first name the listener answers to; the bare address would
+	// work too, but a name is what the QR and the pairing line should
+	// show. effectiveHosts puts a typed name first and the machine's
+	// own names last, so this picks a typed name when there is one.
 	for _, h := range s.remoteHosts {
 		if _, aerr := netip.ParseAddr(h); aerr != nil {
 			host = h
