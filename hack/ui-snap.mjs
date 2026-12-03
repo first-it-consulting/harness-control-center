@@ -4,8 +4,11 @@
 // numbers rather than opinions about the screenshot.
 //
 //   1. bin/hcc control serve            (prints a login link with a token)
-//   2. node hack/ui-snap.mjs --login 'http://127.0.0.1:7878/login?token=…' \
-//        --path '#/settings' --widths 1770,976,400 --out /tmp/ui
+//   2. node hack/ui-snap.mjs --login - --path '#/settings' \
+//        --widths 1770,976,400 --out /tmp/ui
+//   3. --act 'a JS expression' runs once after the page loads (e.g.
+//        --act 'document.querySelector("button").click()' to open a card
+//        whose content only appears on a click - the pair card does).
 //
 // For every width it writes out/page-<width>.png and prints a line of
 // metrics. A page that scrolls sideways, or a kill switch pushed off
@@ -70,8 +73,39 @@ const metrics = `(() => {
   const killBar = document.getElementById("stop-all-compact");
   const visible = (el) => { if (!el) return false; const b = r(el); return b.width > 0 && b.height > 0 && b.right <= innerWidth + 0.5 && b.left >= -0.5; };
   const page = document.getElementById("view");
-  const wide = [...document.querySelectorAll("#view *")].filter((e) => e.scrollWidth - e.clientWidth > 1)
-    .map((e) => e.className).filter((c) => c).slice(0, 4);
+  // wide = any element whose box sticks out past the viewport: that is
+  // what pushes the whole page sideways, and a shifted page clips the
+  // sidebar's words on the left. #view scroll overflow is separate.
+  const wide = [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5)
+    .map((e) => (e.tagName + "." + (e.className || "")).toString().slice(0, 36)).slice(0, 4);
+  // clippedText names an element whose own words do not fit it: a label
+  // or nav row cut on the left is a bug a screenshot only shows if you
+  // happen to look. overflow:hidden/clip hides the words; a visible
+  // overflow is a deliberate badge overlap, not a clip.
+  const clipped = [];
+  for (const e of document.querySelectorAll("#view *, .sidebar *, .bar *")) {
+    const cs = getComputedStyle(e);
+    if (cs.overflowX !== "hidden" && cs.overflowX !== "clip") continue;
+    if (e.scrollWidth - e.clientWidth > 1 && (e.textContent || "").trim()) {
+      clipped.push((e.tagName + "." + (e.className || "")).slice(0, 40));
+      if (clipped.length >= 4) break;
+    }
+  }
+  // checkboxBesideLabel: a checkbox inside a label sits beside its words,
+  // not centred above them - the box's middle is left of the text's start.
+  let checkbox = "none";
+  for (const box of document.querySelectorAll("label input[type=checkbox]")) {
+    const lb = box.closest("label");
+    if (!lb || box.offsetParent === null) continue;
+    const bb = r(box);
+    const words = [...lb.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim())[0];
+    if (!words) continue;
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    const wb = range.getBoundingClientRect();
+    checkbox = bb.right <= wb.left + 2 ? "beside" : "not-beside";
+    break;
+  }
   return {
     innerWidth: innerWidth,
     hash: location.hash.slice(0, 60),
@@ -80,6 +114,8 @@ const metrics = `(() => {
     viewWidth: page ? Math.round(r(page).width) : null,
     killSwitch: visible(kill) ? "sidebar" : visible(killBar) ? "bar" : "MISSING",
     wideElements: wide,
+    clippedText: clipped,
+    checkbox: checkbox,
     text: (document.body.innerText || "").slice(0, 60).replace(/\\s+/g, " "),
   };
 })()`;
@@ -159,6 +195,10 @@ for (const width of widths) {
     await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 700 });
     await goto(loginURL, 2500);   // signs in, keeps the token in this tab
     await goto(pageURL, 4000);    // the page loads over a few fetches
+    if (args.act) {
+      await call("Runtime.evaluate", { expression: "(() => {" + args.act + "})()" });
+      await sleep(1200);          // whatever the act started (a fetch, a draw)
+    }
 
     const res = await call("Runtime.evaluate", { expression: metrics, returnByValue: true });
     const shot = await call("Page.captureScreenshot", { format: "png" });

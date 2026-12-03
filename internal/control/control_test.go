@@ -210,6 +210,52 @@ func TestWebNeverParsesHTML(t *testing.T) {
 	}
 }
 
+// A checkbox inside a label sits beside its words: the CSS that does it
+// is label.check, and a plain label stacks (the field below its name,
+// which is wrong for a checkbox - the box then floats above its words,
+// the bug the user reported on the "Start the Control Center with this
+// Mac" row). A view's checkbox is built with type: "checkbox"; the
+// label that wraps it must carry class "check".
+func TestWebCheckboxesUseTheCheckLabel(t *testing.T) {
+	entries, err := webFS.ReadDir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkbox := regexp.MustCompile(`type:\s*"checkbox"`)
+	// Every h("label", …, X pattern, with the class captured so the
+	// plain ones can be named. X is the identifier a view names its
+	// box with (box, ok, confirmBox, reads, requests, local, priv).
+	label := regexp.MustCompile(`h\("label",\s*\{([^}]*)\},\s*(ok|confirmBox|box|reads|requests|local|priv)`)
+	// A switch is a checkbox that is its own control: no label wraps it,
+	// so it is not a box that could float above words.
+	switchBox := regexp.MustCompile(`class:\s*"switch"`)
+	seen := 0
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		data, _ := webFS.ReadFile("web/" + e.Name())
+		text := string(data)
+		n := len(checkbox.FindAllString(text, -1)) - len(switchBox.FindAllString(text, -1))
+		seen += n
+		if n == 0 {
+			continue
+		}
+		for _, m := range label.FindAllStringSubmatch(text, -1) {
+			if !strings.Contains(m[1], "check") {
+				t.Errorf("%s: a checkbox goes into a plain label (%q); it needs class \"check\"", e.Name(), m[0])
+			}
+		}
+		if got := len(label.FindAllString(text, -1)); got < n {
+			t.Errorf("%s: %d checkboxes but only %d labels the test can see; a box the test cannot follow may float above its words",
+				e.Name(), n, got)
+		}
+	}
+	if seen < 5 {
+		t.Fatalf("only %d checkboxes found; the pattern is wrong", seen)
+	}
+}
+
 // A badge's colour class says how urgent something looks, not what it is, so
 // a caller that passes one has to say which meaning the badge carries. A key
 // that is not in the vocabulary would mean a badge with no sentence at all,

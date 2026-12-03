@@ -141,7 +141,7 @@ function keepUpCard(ui) {
       }
     });
     set(body,
-      h("label", {}, box, " Start the Control Center with this Mac"),
+      h("label", { class: "check" }, box, "Start the Control Center with this Mac"),
       h("p", { class: "muted" }, "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too."));
   };
   load();

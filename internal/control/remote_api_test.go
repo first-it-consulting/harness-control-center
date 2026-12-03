@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/control/qr"
 )
 
 // The desktop side of remote access, all of it behind the loopback
@@ -48,6 +50,18 @@ func TestRemoteOffByDefault(t *testing.T) {
 	if rec := ts.raw("GET", "/api/remote/qr.png", "", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("the removed qr.png route: %d, want 404", rec.Code)
 	}
+}
+
+// qrMustRows encodes the same bytes the server encodes for the
+// response, so the response can be compared against the encoder's own
+// matrix rather than only its drawing patterns.
+func qrMustRows(t *testing.T, url string) []string {
+	t.Helper()
+	m, err := qr.Encode([]byte(url))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Rows()
 }
 
 func TestRemoteOnOff(t *testing.T) {
@@ -111,6 +125,18 @@ func TestRemoteOnOff(t *testing.T) {
 		}
 		if strings.Trim(row, "01") != "" {
 			t.Fatalf("qr row %d: %q holds more than 0 and 1", i, row)
+		}
+	}
+	// The dark cells of the response are the dark cells of the encoder's
+	// own matrix, row-major - otherwise this test would only ever prove
+	// the drawing patterns of a matrix that is not the one drawn.
+	want := qrMustRows(t, pc.URL)
+	if len(want) != size {
+		t.Fatalf("the url encodes to %d modules, the response says %d", len(want), size)
+	}
+	for r := range want {
+		if want[r] != pc.QR[r] {
+			t.Fatalf("response row %d is not the encoder's row:\n got %s\nwant %s", r, pc.QR[r], want[r])
 		}
 	}
 	// The three finder patterns are the standard's 7x7 squares: a dark

@@ -57,6 +57,10 @@ h2 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; }
 p { margin: 0.25rem 0 0.75rem; }
 .muted { color: var(--muted); }
 code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+/* A code span holds one long word (a CA fingerprint, a hash): without
+   this it pushes the whole page sideways, and a shifted page clips the
+   sidebar's words on the left. */
+code { overflow-wrap: anywhere; }
 
 /* --- the shell: a sidebar that is always there, and the page beside it --- */
 #shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
@@ -286,6 +290,18 @@ input, select {
 }
 label.check { flex-direction: row; align-items: flex-start; gap: 0.5rem; color: var(--text); }
 label.check input { margin-top: 0.3rem; }
+
+/* The pairing page a phone opens (/pair): one card, no sidebar. Its
+   labels are name-over-field like every other label, so the page needs
+   no special CSS for them - and the page must look right even before
+   this file's variables resolve anywhere else. */
+.pair-page { margin: 0; background: var(--bg); color: var(--text); }
+.pair-card {
+  max-width: 26rem; margin: 3rem auto; padding: 1.5rem;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.pair-card h1 { margin-top: 0; }
+.pair-card form { display: grid; gap: 0.75rem; margin: 1rem 0; }
 
 dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.25rem; width: min(640px, 92vw); }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
