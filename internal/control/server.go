@@ -111,6 +111,13 @@ type Server struct {
 	// installs are remote runner installations started from the UI.
 	installs *runnerInstaller
 
+	// dir is the Control Center's own directory: config, library, log.
+	dir string
+	// stayUp is the "start this Mac with it" agent, on systems where hcc
+	// can install one (stayUpOK) and it is reachable (stayUp).
+	stayUpOK bool
+	stayUp   stayUpService
+
 	mu      sync.Mutex
 	cfg     *Config
 	clients map[RunnerRef]*runnerd.Client
@@ -145,12 +152,18 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfgPath: cfgPath, lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
+	s := &Server{cfgPath: cfgPath, dir: filepath.Dir(cfgPath), lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
 	s.installs.activeJobs = s.activeJobs
 	s.hub = newRemoteHub(time.Now, log, s.saveRemoteDevices, s.pairBase)
 	s.hub.load(cfg.Remote.Devices)
 	if home, err := os.UserHomeDir(); err == nil {
 		s.sshConfig = filepath.Join(home, ".ssh", "config")
+	}
+	s.stayUpOK = SupportsService()
+	if s.stayUpOK {
+		if svc, err := DefaultService(); err == nil {
+			s.stayUp = svc
+		}
 	}
 	mux := http.NewServeMux()
 	static, err := fs.Sub(webFS, "web")
@@ -218,6 +231,8 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/runners/{runner}/settings", s.settingsGet)
 	mux.HandleFunc("PUT /api/runners/{runner}/settings", s.settingsSet)
 	mux.HandleFunc("GET /api/local", s.localState)
+	mux.HandleFunc("GET /api/service", s.serviceState)
+	mux.HandleFunc("POST /api/service", s.serviceSet)
 	mux.HandleFunc("GET /api/remote", s.remoteGet)
 	mux.HandleFunc("PUT /api/remote", s.remotePut)
 	mux.HandleFunc("POST /api/remote/paircode", s.paircode)

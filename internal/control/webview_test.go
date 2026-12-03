@@ -1905,6 +1905,9 @@ const api = async (method, path) => {
   if (path === "/api/devices") {
     return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z" }] };
   }
+  if (path === "/api/service") {
+    return method === "GET" ? { supported: true, installed: false } : { supported: true, installed: true };
+  }
   if (method === "DELETE" && path === "/api/devices/Pixel") return { ok: "removed" };
   throw new Error("unexpected " + method + " " + path);
 };
@@ -1928,6 +1931,13 @@ const walk = (el, out = []) => {
 };
 if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
 if (!root.textContent.includes("AA:BB")) throw new Error("the CA fingerprint is missing");
+if (!root.textContent.includes("Start the Control Center with this Mac")) throw new Error("no stay-up switch");
+const cb = walk(root).find((e) => e.tagName === "input" && e.attrs.type === "checkbox");
+if (!cb) throw new Error("the switch has no checkbox");
+if (cb.checked) throw new Error("the switch shows installed while it is not");
+(cb.listeners.change || []).forEach((f) => f());
+await new Promise((r) => setTimeout(r, 0));
+if (!calls.includes("POST /api/service")) throw new Error("the switch did not POST");
 const remove = walk(root).find((e) => e.tagName === "button" && e.textContent === "Remove");
 if (!remove) throw new Error("no Remove button");
 remove.click();
@@ -1972,6 +1982,7 @@ const ui = {
 await devicesView(ui);
 await new Promise((r) => setTimeout(r, 0));
 if (calls.some((c) => c.includes("/api/remote"))) throw new Error("the phone asked for the desktop settings");
+if (calls.some((c) => c.includes("/api/service"))) throw new Error("the phone asked for the stay-up switch");
 const text = root.textContent;
 if (!text.includes("Pixel 8 (this device)")) throw new Error("this device is not marked: " + text);
 if (!text.includes("Office Mac")) throw new Error("the other device is missing");

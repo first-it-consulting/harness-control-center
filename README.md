@@ -108,7 +108,9 @@ configuration and host keys.
 hcc control serve
 ```
 
-It prints a link; open it in your browser. Add your server under
+Run `hcc control serve`, or install it with `hcc control install`, and
+open it with `hcc control open` - the login link lives in one 0600 file
+in the config dir, never in a log. Add your server under
 **Runners** (its ssh host); if it has no runner yet, its card offers
 **Install Runner**, and **Update runner** when a newer version is
 available. Write or paste a harness under **Harnesses**,
@@ -116,6 +118,20 @@ read what it may do, and start it. **Jobs** shows every run with its
 console, usage and results; **Stop everything** is the kill switch for all
 runners. The UI listens on this computer only; see
 [ADR-0007](docs/adr/0007-control-center-web-ui.md).
+
+## Use it from your phone
+
+Turn on **Settings > Reach from other devices** (your own network or
+VPN - never port-forwarded), pick a code, and open the pairing page on
+the phone - by QR or by typing the address. The phone shows the
+conversations, consoles and approvals of the runs on your runners: you
+can answer an approval, talk to a live session, start a saved harness,
+and stop everything - but settings, harnesses and pairing stay on the
+computer, so a lost phone cannot widen what anything may do. Add it to
+the home screen and it opens like an app. `hcc control install` (or the
+"Always within reach" switch) starts the Control Center at login so the
+phone finds it after a reboot - and keep the Mac awake. See
+[ADR-0024](docs/adr/0024-remote-access.md).
 
 ## Documentation
 

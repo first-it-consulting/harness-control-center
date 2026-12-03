@@ -11,6 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/first-it-consulting/harness-control-center/internal/launchd"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox/vz"
 )
@@ -293,7 +294,7 @@ func (l Layout) writeInstalled(in installed) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(l.installed(), data, 0o600)
+	return launchd.WriteFileAtomic(l.installed(), data, 0o600)
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
