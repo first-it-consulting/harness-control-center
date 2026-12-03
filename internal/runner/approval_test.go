@@ -149,3 +149,67 @@ func TestUnenforceableApprovalsAreRejected(t *testing.T) {
 		t.Errorf("Submit = %v", err)
 	}
 }
+
+// A chatty job must not be able to erase from the runner's memory that
+// another job's gate was decided: a supervisor retrying its own answered
+// gate must be told "already decided", not "no such gate", no matter how
+// much traffic passed through the audit ring since.
+func TestDecidedGatesSurviveOtherJobsTraffic(t *testing.T) {
+	got := make(chan Approver, 8)
+	p := newFakeProvider()
+	p.block = true
+	r, err := New(Config{
+		Provider: p, Images: []string{"base"}, ApprovalTimeout: time.Hour, MaxConcurrent: 2,
+		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
+			got <- ej.Approve
+			return nopProxy{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { close(p.release); _ = r.Shutdown(context.Background()) })
+	idA, err := r.Submit(harness(t, gatedHarness))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveA := <-got
+	waitState(t, r, idA, StateRunning)
+	idB, err := r.Submit(harness(t, gatedHarness))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveB := <-got
+	waitState(t, r, idB, StateRunning)
+
+	resB := make(chan error, 1)
+	go func() {
+		resB <- approveB(context.Background(), ApprovalRequest{Actions: []string{"http.delete"}, Method: "DELETE", Host: "example.com", Path: "/b"})
+	}()
+	gateB := waitPending(t, r, 1)[0].ID
+	if err := r.DecideAs(gateB, true, "supervisor", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-resB; err != nil {
+		t.Fatalf("B's gate: %v", err)
+	}
+	for i := 0; i < maxDecidedApprovals+5; i++ {
+		res := make(chan error, 1)
+		go func() {
+			res <- approveA(context.Background(), ApprovalRequest{Actions: []string{"git.push"}, Method: "POST", Host: "example.com", Path: "/a"})
+		}()
+		g := waitPending(t, r, 1)[0].ID
+		if err := r.Decide(g, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-res; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.DecideAs(gateB, true, "supervisor", ""); !errors.Is(err, ErrAlreadyDecided) {
+		t.Errorf("retry after eviction: %v, want ErrAlreadyDecided", err)
+	}
+	if owner, _ := r.approvalOwner(gateB); owner != idB {
+		t.Errorf("owner after eviction: %q, want %q", owner, idB)
+	}
+}

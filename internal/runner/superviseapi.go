@@ -322,6 +322,12 @@ func (a *superviseAPI) approvals(w http.ResponseWriter, _ *http.Request) {
 func (a *superviseAPI) decide(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	owner, pending := a.r.approvalOwner(id)
+	if owner == "" {
+		// No trace of the gate anywhere: its run ended with it unanswered
+		// (or it never was). That is not a doubt about whose it was.
+		apiError(w, http.StatusNotFound, errors.New("supervise: that gate is gone: the run it waited at has ended, or nothing ever waited there"))
+		return
+	}
 	if !a.inCatalog(owner) {
 		apiError(w, http.StatusNotFound, errors.New("supervise: that gate is not one of yours"))
 		return
