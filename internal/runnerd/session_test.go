@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -182,5 +183,48 @@ func TestSessionRouteErrors(t *testing.T) {
 	// Its conversation is still readable after it ended.
 	if _, err := c.Session(ctx, sid, 0); err != nil {
 		t.Errorf("Session of an ended job = %v, want its events", err)
+	}
+}
+
+// Ending a session takes nothing: whatever a client sends goes unread.
+// Reading up to 1 MiB of it just to throw it away imposed a limit nobody
+// asked for, and answered 413 for a body that was never wanted.
+func TestEndSessionIgnoresTheBody(t *testing.T) {
+	dir := shortTempDir(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r, err := runner.New(runner.Config{
+		Provider: testProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "r.sock")
+	l, err := Listen(sock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- NewServer(r, filepath.Join(dir, "state"), log).Serve(ctx, l) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	})
+	c := NewUnixClient(sock)
+	id, err := c.Submit(ctx, []byte(sessionHarnessDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRunning(t, c, id)
+	raw := newClient(func(ctx context.Context) (net.Conn, error) {
+		var dd net.Dialer
+		return dd.DialContext(ctx, "unix", sock)
+	})
+	body := io.MultiReader(strings.NewReader(strings.Repeat("a", 2<<20)))
+	if err := raw.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/end", body, nil); err != nil {
+		t.Fatalf("end with a 2 MiB body: %v", err)
 	}
 }

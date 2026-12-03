@@ -482,10 +482,15 @@ func (s *Server) sendMessage(w http.ResponseWriter, req *http.Request) {
 // endSession ends a live session cleanly: the guest closes the agent and
 // the job finishes with its results.
 func (s *Server) endSession(w http.ResponseWriter, req *http.Request) {
-	id, _, ok := s.sessionBody(w, req)
-	if !ok {
+	id := req.PathValue("id")
+	if err := sandbox.ValidateID(id); err != nil {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	// The body is not read: ending a session takes nothing, and reading
+	// up to 1 MiB of it just to throw it away imposed a limit no caller
+	// asked for. Whatever arrives goes unread.
+
 	switch err := s.r.EndSession(id); {
 	case errors.Is(err, runner.ErrNotSession), errors.Is(err, runner.ErrNotFound):
 		writeError(w, http.StatusNotFound, err)
