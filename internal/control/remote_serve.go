@@ -38,6 +38,7 @@ var appFiles = []struct{ path, name, ctype string }{
 	{"/app.js", "app.js", "text/javascript; charset=utf-8"},
 	{"/shell.js", "shell.js", "text/javascript; charset=utf-8"},
 	{"/states.js", "states.js", "text/javascript; charset=utf-8"},
+	{"/router.js", "router.js", "text/javascript; charset=utf-8"},
 	{"/dashboard.js", "dashboard.js", "text/javascript; charset=utf-8"},
 	{"/agents.js", "agents.js", "text/javascript; charset=utf-8"},
 	{"/home.js", "home.js", "text/javascript; charset=utf-8"},

@@ -257,6 +257,15 @@ func TestBadgeMeaningKeysExist(t *testing.T) {
 // opens, so the page it hands them has to be the front page. The session
 // bootstrap once dropped everyone on the agent list, from before there was a
 // front page at all.
+func mustReadWeb(t *testing.T, name string) string {
+	t.Helper()
+	b, err := webFS.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestLoginLandsOnTheFrontPage(t *testing.T) {
 	app, err := webFS.ReadFile("web/app.js")
 	if err != nil {
@@ -266,8 +275,14 @@ func TestLoginLandsOnTheFrontPage(t *testing.T) {
 	if !strings.Contains(text, `history.replaceState(null, "", "/#/")`) {
 		t.Error("after the login link the page must land on the front page")
 	}
-	if !regexp.MustCompile(`parts\[0\] === ""\)\s*homePage\(\)`).MatchString(text) {
+	// The bare hash reaches home through router.js: the table's empty-part
+	// branch there, and the app's binding of that entry to homePage here.
+	// TestRouterDispatch drives the decision itself.
+	if !regexp.MustCompile(`parts\[0\] === ""\)\s*return views\.home\(\)`).MatchString(mustReadWeb(t, "web/router.js")) {
 		t.Error(`"#/" must route to the home page`)
+	}
+	if !strings.Contains(text, `home: () => homePage()`) {
+		t.Error("the home entry must be the front page")
 	}
 }
 

@@ -226,12 +226,23 @@ export function mountShell(deps, mount) {
       return;
     }
     // Rebuilding the rows every five seconds throws away the keyboard focus
-    // of anyone standing on one, so an unchanged list is left alone.
-    const key = kids.flat().map((k) => k.textContent).join("|");
+    // of anyone standing on one, so an unchanged list is left alone. The
+    // key holds every fact a row shows: its text and its tooltips, at any
+    // depth - the state words live only in a tooltip, and the dot's colour
+    // follows them, so a change that lands in the tooltip alone (a failed
+    // agent that is now idle) must rebuild the row too.
+    const key = kids.flat().map((k) => k.textContent + "#" + tips(k)).join("|");
     if (key !== lastKey) {
       agents.replaceChildren(...kids.flat());
       lastKey = key;
     }
+  }
+
+  // tips collects every tooltip in a subtree, nested rows included.
+  function tips(k) {
+    let out = k.getAttribute ? (k.getAttribute("title") || "") : "";
+    for (const c of k.childNodes || []) out += tips(c);
+    return out;
   }
 
   // section is a heading and its rows; the heading says how many, and a
