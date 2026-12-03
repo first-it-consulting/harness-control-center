@@ -33,7 +33,12 @@ func TestControlInstallThenUninstallOnMac(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("launchd is macOS only")
 	}
-	dir := t.TempDir()
+	root := t.TempDir()
+	// A fresh, not-yet-created config dir, named relatively: the agent
+	// must get an absolute path (launchd starts it from /) and the dir
+	// must exist for its log.
+	dir := filepath.Join(root, "cc")
+	t.Chdir(root)
 	loaded := false
 	fake := func(_ context.Context, args ...string) error {
 		switch args[0] {
@@ -48,7 +53,7 @@ func TestControlInstallThenUninstallOnMac(t *testing.T) {
 		}
 		return nil
 	}
-	plist := filepath.Join(dir, "cc.plist")
+	plist := filepath.Join(root, "cc.plist")
 	old := controlService
 	controlService = func() (control.Service, error) {
 		return control.Service{Plist: plist, Launchctl: fake}, nil
@@ -56,14 +61,23 @@ func TestControlInstallThenUninstallOnMac(t *testing.T) {
 	t.Cleanup(func() { controlService = old })
 
 	var out, errOut strings.Builder
-	if code := cmdControl([]string{"install", "--dir", dir}, strings.NewReader(""), &out, &errOut); code != exitOK {
+	if code := cmdControl([]string{"install", "--dir", "cc"}, strings.NewReader(""), &out, &errOut); code != exitOK {
 		t.Fatalf("install exit %d: %s", code, errOut.String())
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		t.Fatalf("config dir for the log: %v", err)
 	}
 	if !loaded {
 		t.Error("agent not loaded")
 	}
-	if b, err := os.ReadFile(plist); err != nil || !strings.Contains(string(b), control.ServiceLabel) {
+	b, err := os.ReadFile(plist)
+	if err != nil || !strings.Contains(string(b), control.ServiceLabel) {
 		t.Fatalf("plist: %v", err)
+	}
+	// The plist must name the directory absolutely: at login the agent
+	// runs from /, and a relative --dir would serve another config.
+	if !strings.Contains(string(b), "<string>"+dir+"</string>") {
+		t.Errorf("plist does not name the dir absolutely: %s", b)
 	}
 	if !strings.Contains(out.String(), "starts with this Mac") || !strings.Contains(out.String(), "control.log") {
 		t.Errorf("install output: %q", out.String())

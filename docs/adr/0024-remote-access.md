@@ -74,6 +74,11 @@ has to be deliberate. What a paired device may do:
 | GET | `/api/devices` | names and times, this device marked |
 | DELETE | `/api/devices/{name}` | remove **this** device (by token hash, name is decoration) |
 
+Before this table there is one preamble: what an *unpaired* phone can
+reach is the pairing bootstrap and nothing else - the `/pair` page and
+its two files, the pairing call, and the CA download - each with its own
+tests. The table itself is what a *paired* device may do.
+
 Everything else stays on the computer, each with a deny-test of its own:
 harness create/update/delete, `POST /api/check` (it parses any document
 you hand it - no phone page needs it), credentials, variables, policies,

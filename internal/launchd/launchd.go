@@ -161,13 +161,18 @@ func (a Agent) Restart(ctx context.Context) error {
 	return a.Launchctl(ctx, "kickstart", "-k", a.target())
 }
 
-// Stop unloads the agent and removes its definition, so it does not come
-// back at the next login.
+// Stop removes the agent's definition first and then unloads it, so it
+// does not come back at the next login. The order matters for the agent
+// that stops itself: bootout kills the process running this call (the
+// Control Center uninstalling its own switch), so a definition removed
+// after the bootout might never be removed and the "uninstalled" agent
+// would resurrect at login.
 func (a Agent) Stop(ctx context.Context) error {
-	err := a.Launchctl(ctx, "bootout", a.target())
-	if rerr := os.Remove(a.Plist); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-		return errors.Join(err, rerr)
+	rerr := os.Remove(a.Plist)
+	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return rerr
 	}
+	err := a.Launchctl(ctx, "bootout", a.target())
 	if err != nil && a.Running(ctx) {
 		return err
 	}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/first-it-consulting/harness-control-center/internal/control"
@@ -118,6 +119,20 @@ func controlServiceCmd(args []string, stdout, stderr io.Writer) int {
 			return exitInvalid
 		}
 		*dir = d
+	}
+	// The plist is read at login from /, so the agent needs the absolute
+	// path, and its log lives in the dir: launchd does not create it.
+	a, err := filepath.Abs(*dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "hcc control:", err)
+		return exitInvalid
+	}
+	*dir = a
+	if args[0] == "install" {
+		if err := os.MkdirAll(*dir, 0o700); err != nil { //nolint:gosec // the user's own directory
+			fmt.Fprintln(stderr, "hcc control:", err)
+			return exitInvalid
+		}
 	}
 	ctx := context.Background()
 	if !control.SupportsService() {

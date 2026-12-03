@@ -179,3 +179,40 @@ func TestInstallGivesUpWhenLaunchdKeepsRefusing(t *testing.T) {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// A Control Center that is itself the agent must be able to uninstall
+// itself: bootout kills the process running the call, so the definition
+// has to be gone before launchd is asked to let go - otherwise the
+// "uninstalled" agent resurrects at the next login.
+func TestStopRemovesTheDefinitionBeforeBootout(t *testing.T) {
+	dir := t.TempDir()
+	plist := filepath.Join(dir, "x.plist")
+	goneAtBootout := false
+	var loaded bool
+	fl := func(_ context.Context, args ...string) error {
+		switch args[0] {
+		case "bootout":
+			_, err := os.Stat(plist)
+			goneAtBootout = errors.Is(err, os.ErrNotExist)
+			loaded = false
+		case "print":
+			if !loaded {
+				return errors.New("not loaded")
+			}
+		case "bootstrap":
+			loaded = true
+		}
+		return nil
+	}
+	a := Agent{Label: "io.example.app", Plist: plist,
+		Program: []string{"/bin/hcc"}, Log: filepath.Join(dir, "h.log"), Launchctl: fl}
+	if _, err := a.Install(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !goneAtBootout {
+		t.Error("bootout ran with the plist still on disk")
+	}
+}
