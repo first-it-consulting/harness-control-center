@@ -15,7 +15,7 @@ const JOB_MS = 5000; // the job's own state and usage
 // to answer and a button to end it. `job` is the job as the caller last saw
 // it; the view keeps its state and usage fresh by itself.
 export function sessionView(deps, jobPath, job) {
-  const { h, api, fail, badge, fmtTime } = deps;
+  const { h, api, fail, badge, fmtTime, remote } = deps;
 
   let events = [];
   let last = 0; // sequence number of the last event we show
@@ -40,7 +40,9 @@ export function sessionView(deps, jobPath, job) {
       log,
       h("form", { class: "session-send", onsubmit: (e) => { e.preventDefault(); send(); } },
         input,
-        h("div", { class: "session-send-actions" }, sendBtn, endBtn)),
+        // On a phone the reply row is just the reply; ending the session
+        // is not an emergency control, so it waits in the Details sheet.
+        h("div", { class: "session-send-actions" }, sendBtn, remote ? null : endBtn)),
       errLine),
     h("div", { class: "session-side" }, h("h2", {}, "This session"), side));
 

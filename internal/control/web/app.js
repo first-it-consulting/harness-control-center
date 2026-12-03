@@ -1164,8 +1164,46 @@ async function loadApprovals() {
   // The three most recent decisions ride along, so "who answered that,
   // and why" reads here too and not only on the agent's own page.
   const done = (dec.decisions || []).slice(-3).reverse();
+  if (deviceMode) {
+    set(approvalsBox, ...phoneApprovals(data.approvals, done));
+    return;
+  }
   set(approvalsBox, ...data.approvals.map(approvalCard), ...done.map(decidedLine));
   approvalsBox.hidden = data.approvals.length === 0;
+}
+
+// On a phone the full approval cards would eat half of every page and
+// repeat what the agent's own page shows. So the banner is one line that
+// opens the agent behind the oldest request, and a decision is what it
+// is: a notice. It shows for a few seconds and leaves; the agent's own
+// page keeps the record.
+const seenDecisions = new Set();
+let decisionsSeeded = false;
+
+function phoneApprovals(asks, done) {
+  const out = [];
+  if (asks.length > 0) {
+    const first = asks[0];
+    out.push(h("a", {
+      class: "approval-strip",
+      href: "#/job/" + encodeURIComponent(first.runner) + "/" + encodeURIComponent(first.jobId),
+    }, (asks.length === 1 ? "1 approval waits" : asks.length + " approvals wait") + " - Open"));
+  }
+  if (!decisionsSeeded) {
+    // Decisions made before this page opened are history, not news.
+    for (const d of done) seenDecisions.add(d.id);
+    decisionsSeeded = true;
+  }
+  for (const d of done) {
+    if (seenDecisions.has(d.id)) continue;
+    seenDecisions.add(d.id);
+    const n = decidedLine(d);
+    n.classList.add("notice");
+    out.push(n);
+    setTimeout(() => n.remove(), 5000);
+  }
+  approvalsBox.hidden = out.length === 0;
+  return out;
 }
 
 function decidedLine(d) {

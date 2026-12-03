@@ -1567,6 +1567,16 @@ let view = await render("waiting", { session: true, lastEvent: "2026-12-02T00:05
 if (!top(view) || !say(top(view)).includes("my agent")) throw new Error("the page does not say which agent it is");
 if (!say(top(view)).includes("waits for you")) throw new Error("a waiting session is not said in plain words: " + say(top(view)));
 if (!find(view.root, ".session-send")) throw new Error("a live session has no way to answer it");
+// The desktop keeps the old shape: the asks header above the run, and
+// End session in the reply row - the phone reshapes both, not this.
+if (!say(find(view.root, ".session-send-actions")).includes("End session")) {
+  throw new Error("the desktop reply row lost End session");
+}
+const dcol = find(view.root, ".agent-col");
+const dcls = (c) => (c.className || "").toString();
+const dAsk = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-asks"));
+const dMid = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-main"));
+if (!(dAsk >= 0 && dAsk < dMid)) throw new Error("the desktop moved the asks below the conversation");
 
 // The panel: what it runs on, what it may reach, what it may spend, and what
 // else this agent has run.
@@ -1997,7 +2007,7 @@ const api = async (method, path, body) => {
   // YAML travels to a phone, and starting by name must still work.
   if (path.startsWith("/api/harnesses/")) return { check: CHECK };
   if (path === "/api/jobs") return { jobs: [current], errors: {} };
-  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals") return { approvals: [ASK] };
   if (path === "/api/approvals/decisions") return { decisions: [] };
   if (path === "/api/schedules") return { schedules: [], errors: {} };
   if (path.endsWith("/console")) return { text: "" };
@@ -2005,6 +2015,8 @@ const api = async (method, path, body) => {
   if (path.endsWith("/jobs/job-1")) return current;
   return {};
 };
+const ASK = { id: "ap1", jobId: "job-1", runner: "r", harness: "my agent", actions: ["http.post"],
+  method: "POST", host: "api.github.com", path: "/x", details: [], expires: "2026-12-02T01:00:00Z" };
 const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
@@ -2024,6 +2036,25 @@ if (!panel || !(panel.className || "").toString().split(" ").includes("sheet-ope
 if (details.textContent !== "Close details") throw new Error("the button did not follow the sheet");
 details.click();
 if ((panel.className || "").toString().split(" ").includes("sheet-open")) throw new Error("the sheet did not close");
+// The conversation is the page: it comes first, and the pending approval
+// reads as the last thing in the column, not as a header over it.
+const col = el((c) => (c.className || "").toString().split(" ").includes("agent-col"));
+const cls = (c) => (c.className || "").toString();
+const midIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-main"));
+const askIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-asks"));
+if (!(midIdx >= 0 && askIdx > midIdx)) throw new Error("the phone put the approval above the conversation");
+// The reply row replies; it does not end sessions.
+const sendRow = el((c) => cls(c).includes("session-send-actions"));
+if (!sendRow) throw new Error("no reply row");
+if (walk(sendRow).some((c) => c.tagName === "button" && c.textContent === "End session")) {
+  throw new Error("End session sits in the phone reply row");
+}
+// Details carries it instead, and it works.
+const end = walk(panel).find((c) => c.tagName === "button" && c.textContent === "End session");
+if (!end) throw new Error("no End session in the phone Details sheet");
+end.click();
+await new Promise((r) => setTimeout(r, 0));
+if (!posted.includes("POST /api/runners/r/jobs/job-1/end")) throw new Error("End session posted nothing");
 const run = el((c) => c.tagName === "button" && c.textContent === "Run now");
 if (!run) throw new Error("no Run now on the phone agent page");
 run.click();

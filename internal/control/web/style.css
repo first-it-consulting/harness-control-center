@@ -738,12 +738,40 @@ a.agents-open {
   main { padding: 0.75rem 0.75rem 1rem; }
   #approvals, #notice { margin-left: 0.75rem; margin-right: 0.75rem; padding-left: 0.75rem; padding-right: 0.75rem; }
 
-  /* The reply box sticks to the bottom, clear of the home indicator. */
+  /* The reply box is the chat bar: always at the bottom of the screen,
+     clear of the home indicator, whatever scrolls above it. The page
+     leaves room so the last line of the story can scroll out from under
+     it. */
   .session-send {
-    position: sticky; bottom: 0; z-index: 3; background: var(--bg);
-    padding: 0.5rem 0 0.5rem; padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; background: var(--bg);
+    border-top: 1px solid var(--border);
+    padding: 0.5rem 0.75rem; padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
   }
-  .session-send textarea { resize: none; }
+  main:has(.session-send) { padding-bottom: 11rem; }
+  /* What the chat bar and the Details sheet already say is not repeated
+     under the conversation. */
+  .session-side { display: none; }
+  .session-send textarea {
+    resize: none;
+    /* The same card surface as everywhere else, not the browser's grey. */
+    background: var(--surface); color: var(--text);
+  }
+
+  /* One line says "something waits", and it opens what waits. */
+  .approval-strip {
+    display: block; margin: 0.5rem 0; padding: 0.6rem 0.8rem;
+    background: var(--surface); border: 1px solid var(--warning);
+    border-radius: var(--radius); color: var(--text);
+    font-weight: 600; text-decoration: none;
+  }
+  /* A decision is news for a moment, then it is gone from the banner. */
+  .approval-decided.notice {
+    margin: 0.5rem 0; padding: 0.5rem 0.8rem;
+    background: var(--surface); border-radius: var(--radius);
+  }
+
+  /* The row under the title is compact; the page below it is the point. */
+  .agent-top .actions button { padding: 0.45rem 0.8rem; }
 
   /* The right panel becomes a bottom sheet, opened by Details. */
   .details-button { display: inline-block; }

@@ -85,8 +85,12 @@ export function agentView(deps, opts) {
     class: "details-button", type: "button", "aria-expanded": "false",
     onclick: () => setSheet(!sheetOpen),
   }, "Details");
+  // On a phone the conversation is the page: the pending approval reads
+  // as the last message of the conversation, not as a header over it.
   root.replaceChildren(top,
-    h("div", { class: "agent-split" }, h("div", { class: "agent-col" }, asks, middle), panel), sheetScrim);
+    h("div", { class: "agent-split" },
+      h("div", { class: "agent-col" }, remote ? [middle, asks] : [asks, middle]), panel),
+    sheetScrim);
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
@@ -187,7 +191,7 @@ export function agentView(deps, opts) {
       const path = jobPath(j);
       if (sessionMounted !== path) {
         sessionMounted = path;
-        middle.replaceChildren(sessionView({ h, api, fail, badge, fmtTime }, path, j));
+        middle.replaceChildren(sessionView({ h, api, fail, badge, fmtTime, remote }, path, j));
       }
       return;
     }
@@ -236,6 +240,16 @@ export function agentView(deps, opts) {
         h("ul", {}, r.skipped.map((sk) => h("li", {}, h("code", {}, sk)))));
     }
     return out;
+  }
+
+  async function endFromSheet(j) {
+    if (!confirm("End this session? The agent is closed and the job finishes with its results.")) return;
+    try {
+      await api("POST", jobPath(j) + "/end");
+      say("The session is ending.");
+    } catch (err) {
+      fail(err);
+    }
   }
 
   function drawPanel(c, j, mine, scheds) {
@@ -291,6 +305,12 @@ export function agentView(deps, opts) {
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
           " " + sc.state + (sc.nextRun ? ", next " + fmtTime(sc.nextRun) : ""))))),
+      // A phone's reply row carries no End session; this is where it lives
+      // instead, with the rest of what the run is.
+      ...(remote && j && j.session && !TERMINAL.has(j.state) ? [section("Session",
+        h("p", {},
+          h("button", { class: "button", type: "button", onclick: () => endFromSheet(j) }, "End session"),
+          h("span", { class: "muted" }, " The agent is closed and the job finishes with its results.")))] : []),
       section("Runs", mine.length === 0 ? h("p", { class: "muted" }, "No runs to show.")
         : h("ul", { class: "agent-runs" }, mine.slice(0, MAX_RUNS).map((k) => h("li", { class: "agent-run" },
           h("a", { href: agentHash(k) }, k.id),
