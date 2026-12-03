@@ -208,6 +208,69 @@ func (s *Server) providersPut(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"providers": s.providerViews(&c)})
 }
 
+// sameEndpoint reports whether a harness's model endpoint is a
+// connection's address: the trimmed URL, like providerViews maps
+// "used by" - a trailing slash is the same server.
+func sameEndpoint(modelEndpoint, providerURL string) bool {
+	return strings.TrimSuffix(modelEndpoint, "/") == strings.TrimSuffix(providerURL, "/")
+}
+
+// offConnection returns the switched-off connection a harness's model
+// sits at, false when it sits at none: a harness stores its own copy of
+// the model (endpoint and credential), so a connection is recognised by
+// its address and its credential - exactly as the connection row's
+// "used by" does, and one step further: two connections at one address
+// with different keys must not blame each other. A model with no
+// credential matches a credential-less connection at its address. The
+// catalog not being readable is not a refusal: false lets the run go on
+// to the failure it would have had before the switch existed.
+func (s *Server) offConnection(m *spec.Model) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	scheme, host, port := m.EndpointHostPort()
+	credName := ""
+	if m.Credential != "" {
+		e, _, held, err := s.storedCredential(m.Credential)
+		if err != nil || !held {
+			return "", false
+		}
+		if e.Scheme != scheme || e.Port != port || !slices.Contains(e.Hosts, host) {
+			return "", false // not this connection's credential
+		}
+		credName = m.Credential
+	}
+	s.modelsMu.Lock()
+	c, err := LoadCatalog(s.modelsPath())
+	s.modelsMu.Unlock()
+	if err != nil {
+		return "", false
+	}
+	for _, p := range c.Providers {
+		if !p.Disabled || !sameEndpoint(m.Endpoint, p.URL) {
+			continue
+		}
+		if p.Credential != credName {
+			continue
+		}
+		return p.Name, true
+	}
+	return "", false
+}
+
+// offConnectionWhy is the sentence every start path gives: the same
+// words for a run, a schedule being added and a supervisor's member, so
+// one sentence teaches one fix. It is a person's sentence, not an error
+// string, so it starts with the agent's name and ends with a full stop.
+func offConnectionWhy(agent, conn string) string {
+	return fmt.Sprintf("%s uses the connection %s, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection.", agent, conn)
+}
+
+// offConnectionErr wraps that sentence as the refusal's error.
+func offConnectionErr(agent, conn string) error {
+	return errors.New(offConnectionWhy(agent, conn))
+}
+
 func (s *Server) providerViews(c *Catalog) []ProviderView {
 	out := make([]ProviderView, len(c.Providers))
 	for i, p := range c.Providers {
@@ -230,7 +293,7 @@ func (s *Server) providerViews(c *Catalog) []ProviderView {
 			continue
 		}
 		for i := range out {
-			if strings.TrimSuffix(h.Spec.Model.Endpoint, "/") == strings.TrimSuffix(out[i].URL, "/") {
+			if sameEndpoint(h.Spec.Model.Endpoint, out[i].URL) {
 				out[i].UsedBy = append(out[i].UsedBy, e.Name)
 			}
 		}

@@ -55,7 +55,19 @@ func fakeRunner(t *testing.T, jobs []runner.Job, scheds []runner.Schedule, appro
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/jobs", func(w http.ResponseWriter, _ *http.Request) { send(w, jobs) })
-	mux.HandleFunc("GET /v1/schedules", func(w http.ResponseWriter, _ *http.Request) { send(w, scheds) })
+	mux.HandleFunc("GET /v1/schedules", func(w http.ResponseWriter, _ *http.Request) {
+		// A schedule's document is a harness: prompt, model, secret
+		// names. It stays on the runner - the fake answers without it,
+		// as the real list endpoint does for anyone but the Control
+		// Center's own reading (which goes through Schedules, documents
+		// included, and stops there).
+		out := make([]runner.Schedule, len(scheds))
+		copy(out, scheds)
+		for i := range out {
+			out[i].Document = nil
+		}
+		send(w, out)
+	})
 	mux.HandleFunc("GET /v1/approvals", func(w http.ResponseWriter, _ *http.Request) { send(w, approvals) })
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ErrorLog: stdlog.New(io.Discard, "", 0)}
 	go func() { _ = srv.Serve(l) }()

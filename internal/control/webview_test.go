@@ -477,7 +477,8 @@ class El {
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
-  click() { for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
+  // A browser fires nothing on a disabled control.
+  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
   focus() { document.activeElement = this; }
   append(...kids) {
     for (const k of kids) {
@@ -1351,6 +1352,22 @@ if (!badStart) throw new Error("an invalid harness has no way out at all");
 if (badStart.getAttribute("disabled") === null) throw new Error("Start is offered for a harness that is not valid");
 if (!hasText(bad, "host looks internal")) throw new Error("the reason it is not valid is hidden");
 
+// A model at a switched-off connection: the dialog says the sentence
+// out loud (not in a hover a phone cannot read) and Start stays off.
+const offBody = confirmBody(deps, {
+  check: { ...CHECK, offConnection: "lab", offWhy: "check-the-backups uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection." },
+  facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {},
+});
+if (!hasText(offBody, "uses the connection lab, which is switched off")) {
+  throw new Error("the off connection is not said out loud: " + offBody.textContent.slice(0, 300));
+}
+const offStart = all(offBody, "home-start")[0];
+if (offStart.getAttribute("disabled") === null) throw new Error("Start is offered for a connection that is switched off");
+// An ordinary check shows neither the box nor a disabled Start.
+const plainOff = confirmBody(deps, { check: CHECK, facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {} });
+if (hasText(plainOff, "switched off")) throw new Error("an ordinary dialog warns about nothing");
+if (all(plainOff, "home-start")[0].getAttribute("disabled") !== null) throw new Error("an ordinary Start is disabled");
+
 // "Start" saves it, starts it, and opens its page.
 calls.length = 0;
 await confirmed.handlers.onStart();
@@ -1919,6 +1936,42 @@ const start = posted.find((x) => x.startsWith("POST /api/runs"));
 if (!start || !start.includes('"runner":"r"')) {
   throw new Error("Run now did not start it on the runner that runs it: " + start);
 }
+
+// Its connection switched off: Run now is off, the sentence stands on
+// the page (not in a hover), and clicking it starts nothing.
+posted.length = 0;
+const OFF_WHY = "my agent uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection.";
+const offApi = async (method, path, body) => {
+  posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
+  if (path.startsWith("/api/harnesses/")) {
+    return { yaml: "kind: Harness", check: { ...CHECK, offConnection: "lab", offWhy: OFF_WHY } };
+  }
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  return {};
+};
+view = agentView({ ...deps, api: offApi }, { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await view.load();
+const offBtn = button(view.root, "Run now");
+if (!offBtn) throw new Error("an off-connection page has no Run now at all");
+if (offBtn.getAttribute("disabled") === null) throw new Error("Run now is offered for a switched-off connection");
+if (!byClass(view.root, "warn-box").some((b) => say(b).includes("uses the connection lab"))) {
+  throw new Error("the page does not say the sentence out loud: " + say(view.root).slice(0, 300));
+}
+offBtn.click();
+await new Promise((r) => setTimeout(r, 0));
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("a switched-off connection was started anyway");
+// And a schedule that will fail says so on this page too.
+scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
+  nextRun: "2026-12-03T07:00:00Z", runs: 3, offConnection: "lab", offWhy: OFF_WHY }];
+view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await view.load();
+if (!byClass(view.root, "badge").some((b) => say(b).includes("will fail: connection switched off"))) {
+  throw new Error("the schedule row does not warn about the off connection");
+}
+scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
+  nextRun: "2026-12-03T07:00:00Z", runs: 3 }];
 
 // With no run to learn from and two plausible runners, it does not guess
 // where your agent will run.

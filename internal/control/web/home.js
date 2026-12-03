@@ -147,9 +147,14 @@ export function confirmBody(deps, o) {
     h("details", { class: "home-all" },
       h("summary", {}, "All details"),
       h("ul", { class: "explain" }, (c.explain || []).map((l) => h("li", {}, l)))),
+    // A model at a switched-off connection cannot answer: the box says
+    // it in the same words the run answers with, and the Start button
+    // stays off - the box carries the sentence, so no hover is needed.
+    c.offConnection && h("div", { class: "warn-box" }, c.offWhy),
     h("div", { class: "actions" },
       h("button", {
-        class: "primary home-start", type: "button", disabled: !c.valid, onclick: o.onStart,
+        class: "primary home-start", type: "button", disabled: !c.valid || Boolean(c.offConnection),
+        onclick: o.onStart,
       }, c.trigger ? "Add the schedule" : "Start"),
       h("button", { type: "button", onclick: o.onEdit }, "Edit details"),
       h("button", { type: "button", onclick: o.onBack }, "Back")));

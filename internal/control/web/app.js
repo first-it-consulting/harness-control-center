@@ -539,7 +539,10 @@ async function runDialog(doc) {
     h("option", { value: r.name, selected: r.status.target === c.target },
       r.name + " (" + r.status.target + (r.status.killed ? ", stopped" : "") + ")")));
   const ok = h("input", { type: "checkbox" });
-  const start = h("button", { class: "primary", disabled: true }, c.trigger ? "Add schedule" : "Start");
+  // A model at a switched-off connection cannot answer: the button
+  // stays off, and the sentence is on screen in a box below - a
+  // tooltip is lost on a phone.
+  const start = h("button", { class: "primary", disabled: true || Boolean(c.offConnection) }, c.trigger ? "Add schedule" : "Start");
   const mismatch = h("div");
   // Copying the harness's credentials to a server may need sudo there.
   const pw = h("input", { type: "password", autocomplete: "off" });
@@ -551,7 +554,8 @@ async function runDialog(doc) {
       : "");
   };
   select.addEventListener("change", updateMismatch);
-  ok.addEventListener("change", () => { start.disabled = !ok.checked || usable.length === 0; });
+  // The off-connection reason outlives every checkbox change.
+  ok.addEventListener("change", () => { start.disabled = !ok.checked || usable.length === 0 || Boolean(c.offConnection); });
   start.addEventListener("click", async () => {
     start.disabled = true;
     try {
@@ -586,6 +590,9 @@ async function runDialog(doc) {
       ? "This adds a schedule: the runner starts it again and again on its own, without asking you, until you pause or delete it."
       : "This adds a loop: the runner starts it several times in a row on its own, without asking you."),
     ...checkBlock(c),
+    // The sentence says it; the tooltip repeats it word for word, so
+    // only the box is built.
+    c.offConnection && h("div", { class: "warn-box" }, c.offWhy),
     usable.length === 0
       ? h("div", { class: "error-box" }, "No runner is reachable. ", h("a", { href: "#/runners", onclick: () => dialog.close() }, "Check your runners."))
       : h("label", {}, "Runner", select),
@@ -646,7 +653,12 @@ function scheduleRow(s) {
     : "loop, at most " + s.maxRuns + " runs" + (s.interval ? ", " + Math.round(s.interval / 6e10) + " min apart" : "");
   const kind = { active: "running", paused: "cancelled", finished: "queued" }[s.state] || s.state;
   return h("tr", {},
-    h("td", {}, badge(s.state, kind, s.state)),
+    h("td", {}, badge(s.state, kind, s.state),
+      // A schedule whose model sits at a switched-off connection fires
+      // into a failure; the row says it before the next run does.
+      // (the badge text itself says it; no tooltip - the column is small
+      // and a tooltip that needs a mouse is lost on a phone)
+      s.offConnection && badge("will fail: connection switched off", "failed", "off")),
     h("td", {}, s.harness),
     h("td", {}, s.runner),
     h("td", {}, when),
