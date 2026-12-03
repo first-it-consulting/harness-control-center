@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"runtime"
 	"syscall"
@@ -121,4 +122,50 @@ EOF
 func IsAddrInUse(err error) bool {
 	var errno syscall.Errno
 	return errors.As(err, &errno) && errno == syscall.EADDRINUSE
+}
+
+// stayUpService is what the Settings switch needs from the service;
+// ControlService is the real one, tests bring their own.
+type stayUpService interface {
+	Running(context.Context) bool
+	Install(ctx context.Context, exe, dir string) (bool, error)
+	Uninstall(context.Context) error
+}
+
+// serviceState answers what the "start with this Mac" switch shows.
+func (s *Server) serviceState(w http.ResponseWriter, r *http.Request) {
+	installed := s.stayUpOK && s.stayUp != nil && s.stayUp.Running(r.Context())
+	writeJSON(w, http.StatusOK, struct {
+		Supported bool `json:"supported"`
+		Installed bool `json:"installed"`
+	}{s.stayUpOK, installed})
+}
+
+// serviceSet flips it: install the agent, or undo the install.
+func (s *Server) serviceSet(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		On bool `json:"on"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if !s.stayUpOK || s.stayUp == nil {
+		writeError(w, http.StatusBadRequest, errors.New("this system keeps services differently; run hcc control install to see how"))
+		return
+	}
+	if req.On {
+		exe, err := os.Executable()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if _, err := s.stayUp.Install(r.Context(), exe, s.dir); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	} else if err := s.stayUp.Uninstall(r.Context()); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	s.serviceState(w, r)
 }

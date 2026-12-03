@@ -95,7 +95,7 @@ function render(ui, body, st) {
       h("button", { class: "primary", onclick: save }, "Save"),
       st.listen ? h("button", { onclick: async () => { listen.value = ""; await save(); } }, "Turn off") : null),
     problem);
-  const extra = [];
+  const extra = [keepUpCard(ui)];
   if (st.running) {
     if (st.ownCA) {
       extra.push(h("div", { class: "card" }, h("h2", {}, "The certificate a phone must trust"),
@@ -107,6 +107,45 @@ function render(ui, body, st) {
   }
   extra.push(devicesCard(ui));
   set(body, form, ...extra);
+}
+
+// The phone only finds the Control Center if it is running. On a Mac hcc
+// can install a login agent for that; elsewhere the switch says how that
+// system does it instead of pretending.
+function keepUpCard(ui) {
+  const { h, api, set, fail, say } = ui;
+  const body = h("p", { class: "muted" }, "Loading…");
+  const load = async () => {
+    let st;
+    try {
+      st = await api("GET", "/api/service");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    if (!st.supported) {
+      set(body, h("p", { class: "muted" }, "This system keeps services differently. Run \"hcc control install\" to see how."));
+      return;
+    }
+    const box = h("input", { type: "checkbox" });
+    box.checked = st.installed;
+    box.addEventListener("change", async () => {
+      try {
+        const next = await api("POST", "/api/service", { on: box.checked });
+        say(next.installed
+          ? "The Control Center now starts with this Mac."
+          : "It will no longer start by itself.");
+      } catch (err) {
+        box.checked = !box.checked;
+        fail(err);
+      }
+    });
+    set(body,
+      h("label", {}, box, " Start the Control Center with this Mac"),
+      h("p", { class: "muted" }, "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too."));
+  };
+  load();
+  return h("div", { class: "card" }, h("h2", {}, "Always within reach"), body);
 }
 
 function pairCard(ui) {

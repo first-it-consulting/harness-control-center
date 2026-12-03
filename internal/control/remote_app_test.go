@@ -175,6 +175,8 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 		{"POST", "/api/remote/paircode", `{}`},
 		{"GET", "/api/remote/qr.png", ""},
 		{"POST", "/api/logout", `{}`},
+		{"GET", "/api/service", ""},
+		{"POST", "/api/service", `{"on":true}`},
 		{"GET", "/api/ssh-hosts", ""},
 		{"GET", "/api/runner-version", ""},
 		{"POST", "/api/runners", `{"name":"x","ssh":"h"}`},
