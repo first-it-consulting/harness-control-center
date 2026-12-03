@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
@@ -436,5 +437,35 @@ func TestSessionLastEventOnTheJob(t *testing.T) {
 	}
 	if j, ok := r.Get(plain); !ok || !j.LastEvent.IsZero() {
 		t.Errorf("a plain job carries a last event time: %+v", j)
+	}
+}
+
+// A client that dropped the connection mid-batch is not a batch that is
+// too large; only MaxBytesReader may say "too big".
+func TestSessionEventsReadErrorIsNotTooLarge(t *testing.T) {
+	r, eg, _ := sessionRunner(t, 0)
+	startSession(t, r)
+	req := httptest.NewRequest(http.MethodPost, "/hcc/v1/session/events", iotest.TimeoutReader(strings.NewReader(`{"type":"assistant"}`)))
+	req.ContentLength = -1
+	rec := httptest.NewRecorder()
+	eg.handler(t).ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("read failure: %d %s, want 400", rec.Code, rec.Body)
+	}
+}
+
+// The long-poll wait is the guest's dial: bad input takes the default,
+// the bounds hold, and nothing below a second pretends to be a wait.
+func TestInboxWaitBounds(t *testing.T) {
+	for _, tc := range []struct {
+		q    string
+		want time.Duration
+	}{
+		{"", defInboxWait}, {"0", defInboxWait}, {"-3", defInboxWait}, {"abc", defInboxWait},
+		{"1", time.Second}, {"25", 25 * time.Second}, {"120", maxInboxWait},
+	} {
+		if got := inboxWait(tc.q); got != tc.want {
+			t.Errorf("inboxWait(%q) = %v, want %v", tc.q, got, tc.want)
+		}
 	}
 }

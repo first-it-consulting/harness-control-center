@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -414,5 +415,54 @@ func TestSessionRelayDoesNotRetryARejection(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("the relay spent %v retrying a rejection it could not fix", d.Round(time.Millisecond))
+	}
+}
+
+// discardWC stands for the agent's stdin when nothing listens.
+type discardWC struct{}
+
+func (discardWC) Write(p []byte) (int, error) { return len(p), nil }
+func (discardWC) Close() error                { return nil }
+
+// Garbage from the runner must not be hammered: an unreadable answer is a
+// failed request like any other, and the guest backs off exactly as it
+// does for those.
+func TestInboxLoopBacksOffOnGarbage(t *testing.T) {
+	var mu sync.Mutex
+	var hits []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits = append(hits, time.Now())
+		mu.Unlock()
+		fmt.Fprint(w, "this is not json")
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		inboxLoop(ctx, srv.Client(), srv.URL, &lineWriter{w: discardWC{}}, io.Discard)
+		close(done)
+	}()
+	deadline := time.After(5 * time.Second)
+	for {
+		mu.Lock()
+		n := len(hits)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the guest asked the inbox once and stopped")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if gap := hits[1].Sub(hits[0]); gap < 100*time.Millisecond {
+		t.Errorf("second request after %v: garbage is hammered without backoff", gap)
 	}
 }

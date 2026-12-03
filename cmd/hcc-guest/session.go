@@ -276,6 +276,15 @@ func postWithRetry(ctx context.Context, client *http.Client, url string, body []
 // the session should end.
 func inboxLoop(ctx context.Context, client *http.Client, base string, agent *lineWriter, stderr io.Writer) {
 	wait := 250 * time.Millisecond
+	pause := func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		if wait *= 2; wait > 5*time.Second {
+			wait = 5 * time.Second
+		}
+	}
 	for ctx.Err() == nil {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/inbox?wait=25", nil) //nolint:gosec // the sandbox's own proxy
 		if err != nil {
@@ -284,13 +293,7 @@ func inboxLoop(ctx context.Context, client *http.Client, base string, agent *lin
 		resp, err := client.Do(req) //nolint:gosec // as above
 		if err != nil {
 			if ctx.Err() == nil {
-				select {
-				case <-ctx.Done():
-				case <-time.After(wait):
-				}
-				if wait *= 2; wait > 5*time.Second {
-					wait = 5 * time.Second
-				}
+				pause()
 			}
 			continue
 		}
@@ -304,13 +307,7 @@ func inboxLoop(ctx context.Context, client *http.Client, base string, agent *lin
 			// A proxy that answers badly must not be hammered: wait like a
 			// failed request.
 			fmt.Fprintf(stderr, "hcc-guest session: the inbox answered %s\n", resp.Status)
-			select {
-			case <-ctx.Done():
-			case <-time.After(wait):
-			}
-			if wait *= 2; wait > 5*time.Second {
-				wait = 5 * time.Second
-			}
+			pause()
 			continue
 		}
 		wait = 250 * time.Millisecond
@@ -319,7 +316,10 @@ func inboxLoop(ctx context.Context, client *http.Client, base string, agent *lin
 			End      bool     `json:"end"`
 		}
 		if err := json.Unmarshal(body, &got); err != nil {
+			// A runner that answers garbage must not be hammered either:
+			// this is a failed request like any other.
 			fmt.Fprintln(stderr, "hcc-guest session: bad answer from the runner:", err)
+			pause()
 			continue
 		}
 		for _, m := range got.Messages {

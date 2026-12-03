@@ -93,6 +93,11 @@ in `hcc explain`.
 - The conversation is not durable: a runner restart loses it (the job's
   record and its console file survive). Persisting it is a later decision,
   not a given.
+- A message is stored the moment it is accepted, so if the guest's relay
+  is dead while its job is alive, the view can show a "you:" line the
+  agent never read. Accepted for step 1: the runner cannot tell a slow
+  relay from a dead one without a reply channel, and dropping the person's
+  words silently would be worse than showing them a little early.
 - Sessions are `claude-code` only for now; another runtime needs its own
   relay and its own message shapes.
 - A session's console shows Claude Code's stream JSON rather than the

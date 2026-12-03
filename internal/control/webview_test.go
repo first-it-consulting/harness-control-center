@@ -1994,6 +1994,34 @@ if (say(find(view.root, ".agent-panel")).includes("Approved in the last day")) {
 console.log("OK");
 `
 
+// A job cleared from the runner's list answers 404 for good. The view
+// must say so once, keep what it has, and stop asking - not freeze in
+// silence on a swallowed error.
+func TestSessionViewGoneSession(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+let asked = 0;
+const api = async (method, path) => {
+  asked++;
+  const err = new Error("no such job");
+  err.status = 404;
+  throw err;
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: null });
+await timers[0]();
+await timers[1]();
+if (!root.textContent.includes("no longer on the runner")) {
+  throw new Error("the freeze is silent: " + root.textContent);
+}
+const before = asked;
+await timers[0]();
+await timers[1]();
+if (asked !== before) throw new Error("keeps polling a session that is gone");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
 // TestDevicesPage checks the "Reach from other devices" page: the
 // listener state, the paired device with its Remove button, and that
 // Remove really deletes and says so.

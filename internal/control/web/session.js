@@ -163,6 +163,7 @@ export function sessionView(deps, jobPath, job) {
   // more than a second) must not start a second one: two requests with the
   // same `last` would append the same events twice.
   let polling = false;
+  let gone = false;
 
   async function poll() {
     if (polling) return;
@@ -200,15 +201,27 @@ export function sessionView(deps, jobPath, job) {
       clearInterval(timer);
       return;
     }
-    if (!done) poll().catch(() => {});
+    if (!done && !gone) poll().catch(lost);
   }, POLL_MS);
   let jobTimer = setInterval(() => {
     if (!root.isConnected) {
       clearInterval(jobTimer);
       return;
     }
-    if (!done) refreshJob().catch(() => {});
+    if (!done && !gone) refreshJob().catch(lost);
   }, JOB_MS);
+
+  // A job cleared from the runner's list answers 404 for good. Say so
+  // once, keep what is on screen, and stop asking; a blip (any other
+  // error) keeps the loops running.
+  function lost(err) {
+    if (!err || err.status !== 404 || gone) return;
+    gone = true;
+    clearInterval(timer);
+    clearInterval(jobTimer);
+    log.appendChild(h("p", { class: "muted" },
+      "This session is no longer on the runner - its job was cleared from the list. What is above is all that is left."));
+  }
 
   return root;
 }

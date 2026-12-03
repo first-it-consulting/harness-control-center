@@ -20,7 +20,6 @@ import (
 const (
 	maxSessionBody = 1 << 20 // one batch of stream lines
 	maxInboxWait   = 60 * time.Second
-	minInboxWait   = 1 * time.Second
 	defInboxWait   = 25 * time.Second
 )
 
@@ -60,7 +59,14 @@ func (a *sessionAPI) job() *job {
 func (a *sessionAPI) events(w http.ResponseWriter, req *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxSessionBody))
 	if err != nil {
-		apiError(w, http.StatusRequestEntityTooLarge, errors.New("session: batch too large (at most 1 MiB)"))
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			apiError(w, http.StatusRequestEntityTooLarge, errors.New("session: batch too large (at most 1 MiB)"))
+			return
+		}
+		// Everything else - a client that dropped mid-batch first - is a
+		// broken request, not a big one.
+		apiError(w, http.StatusBadRequest, errors.New("session: could not read the batch"))
 		return
 	}
 	var (
@@ -123,9 +129,6 @@ func inboxWait(s string) time.Duration {
 	}
 	if time.Duration(n)*time.Second > maxInboxWait {
 		return maxInboxWait
-	}
-	if n < int(minInboxWait/time.Second) {
-		return minInboxWait
 	}
 	return time.Duration(n) * time.Second
 }
