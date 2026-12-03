@@ -128,6 +128,10 @@ type Server struct {
 	credMu sync.Mutex
 	// providerClient asks model providers for their models.
 	providerClient *http.Client
+	// metaMu guards metaCache: the model metadata answers and the
+	// filtered listings, cached per connection for a few minutes.
+	metaMu    sync.Mutex
+	metaCache modelMetaCache
 
 	// hub is the remote listener's pairing and device bookkeeping
 	// (ADR-0024); remoteMu guards the running listener's state.
