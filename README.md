@@ -117,6 +117,20 @@ console, usage and results; **Stop everything** is the kill switch for all
 runners. The UI listens on this computer only; see
 [ADR-0007](docs/adr/0007-control-center-web-ui.md).
 
+## Use it from your phone
+
+Turn on **Settings > Reach from other devices** (your own network or
+VPN - never port-forwarded), pick a code, and open the pairing page on
+the phone - by QR or by typing the address. The phone shows the
+conversations, consoles and approvals of the runs on your runners: you
+can answer an approval, talk to a live session, start a saved harness,
+and stop everything - but settings, harnesses and pairing stay on the
+computer, so a lost phone cannot widen what anything may do. Add it to
+the home screen and it opens like an app. `hcc control install` (or the
+"Always within reach" switch) starts the Control Center at login so the
+phone finds it after a reboot - and keep the Mac awake. See
+[ADR-0024](docs/adr/0024-remote-access.md).
+
 ## Documentation
 
 - [Vision](docs/vision.md): what this is and who it is for
