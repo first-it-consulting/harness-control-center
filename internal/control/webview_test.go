@@ -461,7 +461,16 @@ class El {
     return "";
   }
   set value(v) { this._value = String(v); }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    // A browser reflects a few attributes onto the element: the views
+    // read type back after setting it, like the eye button does. For a
+    // button that attribute is also its default, and the views that
+    // build a button without a type mean the submit button a browser
+    // gives it - so the default is modelled, not forgotten.
+    if (k === "type") this.type = String(v);
+    else if (k === "hidden" && v !== "false") this.hidden = true;
+  }
   appendChild(c) {
     this.childNodes.push(c);
     return c;
@@ -2385,3 +2394,50 @@ if (!at(10, 10)) throw new Error("the lone mid-field module is not where the mat
 if (at(0, 7)) throw new Error("a light module was painted dark");
 console.log("OK");
 `
+
+// TestStoredKeyEye checks the key row of the connection editor: a
+// stored key never travels back to the browser (it stays a secret on
+// the runner), so while the box is empty the eye would toggle a type
+// over nothing - the user read that as a broken button ("in the
+// provider detail page the show/hide key button is not working"). The
+// eye appears with the first typed character and is gone again with
+// the last one.
+func TestStoredKeyEye(t *testing.T) {
+	runViewTest(t, `
+const { keyField } = await import(new URL("__MODELS_JS__"));
+const walk = (el, out = []) => {
+  for (const c of el.childNodes || []) { out.push(c); walk(c, out); }
+  return out;
+};
+const type = (el) => { for (const fn of el.listeners.input || []) fn({}); };
+
+// A stored key: empty box, a saying placeholder, no eye to click.
+const stored = keyField(h, true);
+if (!stored.key.hidden && stored.eye.hidden !== true) {
+  throw new Error("the eye glows at an empty box that holds nothing");
+}
+if (!(stored.key.getAttribute("placeholder") || "").includes("never shown again")) {
+  throw new Error("the placeholder does not say a stored key stays hidden: " + stored.key.getAttribute("placeholder"));
+}
+// Typing brings the eye; it toggles the type of what is typed.
+stored.key.value = "sk-test";
+type(stored.key);
+if (stored.eye.hidden !== false) throw new Error("the eye stayed hidden over a typed key");
+stored.eye.click();
+if (stored.key.type !== "text") throw new Error("the eye did not show the typed key: " + stored.key.type);
+stored.eye.click();
+if (stored.key.type !== "password") throw new Error("the eye did not hide it again");
+// Clearing the box takes the eye away again.
+stored.key.value = "";
+type(stored.key);
+if (stored.eye.hidden !== true) throw new Error("the eye stayed over an empty box");
+// A new connection (nothing stored): plain box, eye with the first key.
+const fresh = keyField(h, false);
+if (fresh.eye.hidden !== true) throw new Error("a fresh box starts with an eye over nothing");
+if (fresh.key.getAttribute("placeholder") !== "the key") throw new Error("fresh placeholder: " + fresh.key.getAttribute("placeholder"));
+fresh.key.value = "a";
+type(fresh.key);
+if (fresh.eye.hidden !== false) throw new Error("typing did not bring the eye on a fresh box");
+console.log("OK");
+`, map[string]string{"MODELS_JS": "models.js"})
+}
