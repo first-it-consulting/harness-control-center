@@ -235,11 +235,13 @@ td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
   line-height: 1.35;
   text-align: left;
   white-space: normal;
-  opacity: 0;
+  /* Not shown means not there: an invisible-but-laid-out bubble widens
+     the scrollable page, and on a narrow screen that pushes the whole
+     layout sideways. */
+  display: none;
   pointer-events: none;
 }
-.tip-host:hover > .tip, .tip-host:focus > .tip, .tip-host:focus-within > .tip { opacity: 1; }
-@media (prefers-reduced-motion: no-preference) { .tip { transition: opacity 0.12s ease-in; } }
+.tip-host:hover > .tip, .tip-host:focus > .tip, .tip-host:focus-within > .tip { display: block; }
 /* A tooltip that would run off the screen turns around instead. */
 @media (max-width: 640px) {
   .tip { left: 0; transform: none; max-width: min(18rem, 80vw); }
@@ -759,6 +761,13 @@ a.agents-open {
   /* Approvals are full-width cards with buttons a thumb can hit. */
   .approval .actions { display: flex; gap: 0.5rem; }
   .approval .actions button { flex: 1 1 0; padding: 0.8rem 1rem; font-size: 1rem; }
+  .approval code { overflow-wrap: anywhere; }
+
+  /* Nothing may widen the page past the screen: the bar and the sheets
+     are fixed to it. */
+  .agent-top .actions { flex-wrap: wrap; }
+  .chip-row { flex-wrap: wrap; }
+  .agents-tools { flex-wrap: wrap; }
 
   /* Lists are cards, never a sideways table. */
   .agents-table { display: none; }
