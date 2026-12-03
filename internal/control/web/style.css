@@ -265,6 +265,20 @@ dl.facts ul.explain { margin: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.15rem 0 0.35rem; padding: 0; list-style: none; }
 .chips li { padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.8rem; background: var(--badge-bg); white-space: nowrap; }
 
+/* The harness form's policy chips: a name and a × that takes it off. */
+.policy-chip { display: inline-flex; align-items: center; gap: 0.35rem; }
+.policy-chip button { border: none; background: none; color: inherit; cursor: pointer; padding: 0; font: inherit; line-height: 1; }
+
+/* The policy picker: a search box and a list that scrolls, so a
+hundred policies stay a hundred rows here and never a taller form. */
+.picker-host { margin-top: 0.4rem; }
+.picker { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 0.5rem; }
+.picker input[type="search"] { width: 100%; box-sizing: border-box; }
+.picker-list { max-height: 16rem; overflow-y: auto; margin-top: 0.35rem; }
+.picker-list h4 { margin: 0.4rem 0 0.15rem; font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.picker-row { display: block; width: 100%; text-align: left; border: none; background: none; color: inherit; padding: 0.3rem 0.4rem; border-radius: calc(var(--radius) / 2); cursor: pointer; font: inherit; }
+.picker-row:hover { background: var(--badge-bg); }
+
 pre.console {
   background: var(--code-bg); color: var(--code-text); padding: 1rem; border-radius: var(--radius);
   max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0;
@@ -376,6 +390,12 @@ details .table-wrap { margin-top: 0.5rem; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .card-head h2 { margin: 0; font-size: 1rem; }
 .form-stack .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+/* A select sizes itself to its longest option ("the name (the long
+   address)" does), and that width is its automatic minimum: inside a
+   flex column or a grid cell a narrow screen then scrolls sideways.
+   min-width:0 lets the cell shrink; the select still shows what is
+   chosen (ellipsis). */
+.form-stack select, .form-stack label, .harness-form, .editor > div { min-width: 0; }
 .form-stack .note { display: block; font-size: 0.85rem; font-weight: normal; }
 .notice-box { border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 td .badge { margin-left: 0.4rem; }

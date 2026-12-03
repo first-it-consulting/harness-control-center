@@ -67,7 +67,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await fs.mkdir(outDir, { recursive: true });
 
 // What "the layout is broken" means in numbers.
-const metrics = `(() => {
+// visibleWordsJS lists what the viewport really shows. It lives outside
+// the metrics template on purpose: an expression built by string
+// interpolation must not contain the sequence that closes a template
+// literal (slice(0, N) reads safer than [0,N)).
+// Leaf text nodes keep their own box, so the words the viewport really
+// shows are the leaf nodes whose box crosses the screen - no matter how
+// far the page was scrolled to get there.
+const visibleWordsJS = `
+  const visibleWords = (max) => [...document.body.querySelectorAll("*")]
+    .filter((e) => {
+      const b = e.getBoundingClientRect();
+      if (b.bottom <= 0 || b.top >= innerHeight || b.width === 0 || b.height === 0) return false;
+      return [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    })
+    .slice(0, max)
+    .map((e) => e.textContent.trim().replace(/\\s+/g, " ").slice(0, 40))
+    .join(" | ").slice(0, 400);`;
+
+const metrics = visibleWordsJS + `(() => {
   const r = (el) => (el ? el.getBoundingClientRect() : null);
   const kill = document.getElementById("stop-all");
   const killBar = document.getElementById("stop-all-compact");
@@ -116,7 +134,11 @@ const metrics = `(() => {
     wideElements: wide,
     clippedText: clipped,
     checkbox: checkbox,
-    text: (document.body.innerText || "").slice(0, 60).replace(/\\s+/g, " "),
+    // The words the viewport actually shows: a line read from the top of
+    // a long page says nothing about what an act opened at the bottom.
+    // (A scroll container inside #view can still show its own part; the
+    // screenshot is the authority for that.)
+    text: visibleWords(14),
   };
 })()`;
 
@@ -198,9 +220,24 @@ for (const width of widths) {
     if (args.act) {
       await call("Runtime.evaluate", { expression: "(() => {" + args.act + "})()" });
       await sleep(1200);          // whatever the act started (a fetch, a draw)
+      // Then look where the act lives: an act often opens something in
+      // a section far down a long page (a picker in a form), and a
+      // screenshot of the top of an un-scrolled page shows none of it.
+      await call("Runtime.evaluate", { expression: `(() => {
+        const host = document.querySelector("${args.focus || ".picker-host"}");
+        if (host) host.scrollIntoView({ block: "start" });
+      })()` });
+      await sleep(400);
     }
 
     const res = await call("Runtime.evaluate", { expression: metrics, returnByValue: true });
+    // Where an act stashed an answer (window.__probe), print it beside
+    // the metrics: a form page can scroll its own sections, and the
+    // metrics alone cannot say what is what.
+    if (args.act) {
+      const probe = await call("Runtime.evaluate", { expression: "window.__probe || ''", returnByValue: true });
+      if (probe.result?.result?.value) console.log("  probe: " + probe.result.result.value);
+    }
     const shot = await call("Page.captureScreenshot", { format: "png" });
     if (shot.result?.data) await fs.writeFile(`${outDir}/page-${width}.png`, Buffer.from(shot.result.data, "base64"));
     console.log(width + "px  " + JSON.stringify(res.result?.result?.value));

@@ -480,6 +480,7 @@ class El {
   // A browser fires nothing on a disabled control.
   click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
   focus() { document.activeElement = this; }
+  fire(k, ev) { for (const fn of this.listeners[k] || []) fn(ev || {}); }
   append(...kids) {
     for (const k of kids) {
       if (!k || !k.nodeType) throw new TypeError("append takes a Node, got " + JSON.stringify(k));
@@ -2493,4 +2494,93 @@ type(fresh.key);
 if (fresh.eye.hidden !== false) throw new Error("typing did not bring the eye on a fresh box");
 console.log("OK");
 `, map[string]string{"MODELS_JS": "models.js"})
+}
+
+// TestPolicyPicker checks the network-policy section of the harness
+// form: selected policies as chips, and an "Add access" picker whose
+// list scrolls instead of the page growing - a hundred policies must
+// not become a hundred checkboxes.
+func TestPolicyPicker(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const pol = (n, usedBy) => ({ name: "pol" + n, description: "allows thing " + n, hosts: [{ host: "h" + n + ".example", ports: [443] }], usedBy: usedBy || [] });
+const many = [];
+for (let i = 0; i < 100; i++) many.push(pol(i, i < 7 ? ["some-agent"] : []));
+many[0].name = "github"; many[0].description = "git and issues";
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: many };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+// The page's real set(): optional children as false/null/undefined and
+// arrays of nodes.
+const appendKids = (el, kids) => {
+  for (const c of kids.flat()) {
+    if (c === undefined || c === null || c === false) continue;
+    el.append(c);
+  }
+};
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const button = (text) => walk(root).find((c) => c.tagName === "button" && c.textContent === text) || null;
+
+// Nothing chosen: the quiet line, no grid of a hundred boxes.
+if (!root.textContent.includes("No network access beyond the model.")) throw new Error("an empty choice is not said quietly");
+if (walk(root).filter((c) => c.tagName === "input" && c.attrs.type === "checkbox").length > 20) {
+  throw new Error("a hundred policies became a hundred checkboxes");
+}
+// Open the picker: search box, recently used first, all by name.
+button("+ Add access").click();
+const search = byClass("picker").length ? walk(byClass("picker")[0]).find((c) => c.tagName === "input") : null;
+if (!search) throw new Error("the picker has no search box");
+if (!root.textContent.includes("Recently used")) throw new Error("recently used policies are not offered first");
+const rows = byClass("picker-row");
+if (rows.length !== 100) throw new Error("the picker shows " + rows.length + " of 100 policies");
+if (rows[0].textContent.includes("pol") && !root.textContent.slice(root.textContent.indexOf("Recently used")).includes("pol1 ")) {
+  throw new Error("the recent block did not come first");
+}
+// Search filters by name and description.
+search.value = "git";
+search.fire("input");
+const shown = byClass("picker-row");
+if (shown.length !== 1 || !shown[0].textContent.includes("github")) {
+  throw new Error("the search for git found " + shown.map((r) => r.textContent).join("|"));
+}
+// Escape closes the picker.
+fireKey("Escape");
+if (byClass("picker").length !== 0) throw new Error("Escape left the picker open");
+// Open again and choose by Enter: the first row becomes a chip.
+button("+ Add access").click();
+const s2 = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+s2.value = "thing 42";
+s2.fire("input");
+s2.fire("keydown", { key: "Enter", preventDefault: () => {} });
+const chips = byClass("policy-chip");
+if (chips.length !== 1 || !chips[0].textContent.includes("pol42")) throw new Error("Enter did not choose the first row: " + chips.map((c) => c.textContent).join("|"));
+// The picker closed with the choice (the form re-rendered).
+if (byClass("picker").length !== 0) throw new Error("the picker stayed open after a choice");
+// A chip's × takes it back off.
+const x = walk(chips[0]).find((c) => c.tagName === "button");
+x.click();
+if (byClass("policy-chip").length !== 0) throw new Error("the × did not remove the chip");
+if (!root.textContent.includes("No network access beyond the model.")) throw new Error("the quiet line did not come back");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

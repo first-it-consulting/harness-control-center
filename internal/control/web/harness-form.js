@@ -85,7 +85,14 @@ export async function harnessEditor(ui, name, template) {
     return;
   }
 
-  const ed = { ui, name, ctx, doc, yaml: yamlText, mode: "form", check: null, seq: 0, timer: null };
+  const ed = { ui, name, ctx, doc, yaml: yamlText, mode: "form", check: null, seq: 0, timer: null,
+    pickerOpen: false, pickerHost: null };
+  // One listener for whichever policy picker is mounted: Escape closes
+  // it. The editor is one page, so one listener is enough and a
+  // re-render can never orphan it.
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && ed.pickerOpen) closePicker(ed);
+  });
   ed.panel = h("div", { class: "card" });
   ed.formBox = h("div", { class: "harness-form" });
   ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Harness (YAML)", hidden: true });
@@ -589,27 +596,118 @@ function neededElsewhere(ed, r, except) {
   return ed.ctx.policies.some((p) => p.name !== except.name && covers(rules, p) && p.hosts.some((x) => x.host === r.host && sameList(r.ports, x.ports)));
 }
 
+// attachPolicy adds a policy's hosts to the egress list (and its private
+// flag); detachPolicy takes back the rules that only it needed.
+function attachPolicy(ed, p) {
+  const next = (get(ed.doc, "spec.permissions.network.egress") || []).slice();
+  for (const x of p.hosts) {
+    if (!next.some((r) => r.host === x.host && sameList(r.ports, x.ports))) next.push(x.ports && x.ports.length > 0 ? { host: x.host, ports: x.ports } : { host: x.host });
+  }
+  put(ed.doc, "spec.permissions.network.egress", next);
+  if (p.private) put(ed.doc, "spec.permissions.network.allowPrivateNetworks", true);
+}
+
+function detachPolicy(ed, p) {
+  let next = (get(ed.doc, "spec.permissions.network.egress") || []).slice();
+  next = next.filter((r) => !(p.hosts.some((x) => x.host === r.host && sameList(r.ports, x.ports)) && !neededElsewhere(ed, r, p)));
+  put(ed.doc, "spec.permissions.network.egress", next);
+}
+
+// policyPicker is the "Add access" popover: a search box over name and
+// description, the policies other harnesses already use first, then all
+// of the rest by name. A hundred policies stay a hundred rows in a
+// scrollable list - the form itself never grows with them. Choosing one
+// re-renders the whole form, so the picker keeps no listener of its own
+// that a re-render could orphan: Escape is handled by the one document
+// listener the editor keeps for as long as a picker is mounted.
+function policyPicker(ed) {
+  const { h, set } = ed.ui;
+  const rules = get(ed.doc, "spec.permissions.network.egress") || [];
+  const free = ed.ctx.policies.filter((p) => !covers(rules, p));
+  const query = h("input", { type: "search", placeholder: "Search by name or what it allows", "aria-label": "Search network policies", autocomplete: "off" });
+  const list = h("div", { class: "picker-list" });
+  const renderList = () => {
+    const q = query.value.trim().toLowerCase();
+    const hit = (p) => !q || p.name.toLowerCase().includes(q)
+      || (p.description || "").toLowerCase().includes(q);
+    // "Recently used": policies the library's other harnesses have,
+    // most-used first, at most five.
+    const recent = free.filter((p) => (p.usedBy || []).length > 0 && hit(p))
+      .sort((a, b) => b.usedBy.length - a.usedBy.length || a.name.localeCompare(b.name))
+      .slice(0, 5);
+    const rest = free.filter((p) => hit(p) && !recent.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
+    const row = (p) => h("button", { type: "button", class: "picker-row",
+      onclick: () => { attachPolicy(ed, p); changed(ed, true); } },
+    h("b", {}, p.name), p.description ? h("span", { class: "muted" }, " " + p.description) : null);
+    // set() skips false and null, and appends arrays one by one. The
+    // open/closed decision belongs to the section around the picker:
+    // a choice re-renders the form, and the section rebuilds this.
+    set(list,
+      recent.length > 0 && h("div", {}, h("h4", {}, "Recently used"), recent.map(row)),
+      h("div", {}, h("h4", {}, "All (" + (recent.length + rest.length) + ")"),
+        rest.length + recent.length === 0 ? h("p", { class: "muted" }, "Nothing matches.") : rest.map(row)));
+  };
+  query.addEventListener("input", renderList);
+  query.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    // Enter is a browser's submit inside a form; picking the first row
+    // is what this search box means by it.
+    e.preventDefault();
+    const first = walkAll(list).find((c) => c.classList && c.classList.contains("picker-row"));
+    if (first) first.click();
+  });
+  query.focus();
+  renderList();
+  return h("div", { class: "picker" }, query, list);
+}
+
+function walkAll(el, out = []) {
+  for (const c of el.childNodes || []) {
+    out.push(c);
+    walkAll(c, out);
+  }
+  return out;
+}
+
+// closePicker takes the picker down, wherever it stands.
+function closePicker(ed) {
+  ed.pickerOpen = false;
+  if (ed.pickerHost) ed.ui.set(ed.pickerHost);
+  ed.pickerHost = null;
+}
+
 function policies(ed) {
-  const { h } = ed.ui;
+  const { h, set } = ed.ui;
   const rules = get(ed.doc, "spec.permissions.network.egress") || [];
   if (ed.ctx.policies.length === 0) {
     return [help(h, "Network policies (named sets of hosts such as GitHub or Python packages) can be defined on the Network page and attached here.")];
   }
+  const chosen = ed.ctx.policies.filter((p) => covers(rules, p));
+  const host = h("div", { class: "picker-host" });
+  const open = () => {
+    if (ed.pickerOpen && ed.pickerHost === host) {
+      closePicker(ed);
+      return;
+    }
+    ed.pickerOpen = true;
+    ed.pickerHost = host;
+    set(host, policyPicker(ed));
+  };
+  if (ed.pickerOpen && ed.pickerHost === null) {
+    // Re-rendered while open: this section's host takes the picker back.
+    ed.pickerHost = host;
+    set(host, policyPicker(ed));
+  }
   return [
     h("p", {}, "Network policies"),
-    h("div", { class: "checks" }, ed.ctx.policies.map((p) => checkbox(ed, p.name + (p.description ? " — " + p.description : ""), covers(rules, p), (on) => {
-      let next = (get(ed.doc, "spec.permissions.network.egress") || []).slice();
-      if (on) {
-        for (const x of p.hosts) {
-          if (!next.some((r) => r.host === x.host && sameList(r.ports, x.ports))) next.push(x.ports && x.ports.length > 0 ? { host: x.host, ports: x.ports } : { host: x.host });
-        }
-        if (p.private) put(ed.doc, "spec.permissions.network.allowPrivateNetworks", true);
-      } else {
-        next = next.filter((r) => !(p.hosts.some((x) => x.host === r.host && sameList(r.ports, x.ports)) && !neededElsewhere(ed, r, p)));
-      }
-      put(ed.doc, "spec.permissions.network.egress", next);
-      changed(ed, true);
-    }))),
+    chosen.length === 0
+      ? h("p", { class: "muted" }, "No network access beyond the model.")
+      : h("ul", { class: "chips" }, chosen.map((p) => h("li", { class: "policy-chip", title: p.description || p.name },
+        p.name, " ",
+        h("button", { type: "button", "aria-label": "Remove " + p.name,
+          onclick: () => { detachPolicy(ed, p); changed(ed, true); } }, "×")))),
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: open }, "+ Add access")),
+    host,
   ];
 }
 
