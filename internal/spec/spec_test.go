@@ -209,6 +209,8 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(minimal))
 	f.Add([]byte(minimal + "  budget: {maxCostUSD: .nan}\n"))
 	f.Add([]byte(minimal + "  permissions: {network: {egress: [{host: '*.a.com'}]}}\n"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: m, url: \"https://m.example.com/mcp\", tools: [a, B_1, x.y-z]}]}\n" +
+		"  permissions: {network: {egress: [{host: m.example.com}]}}\n"))
 	f.Add([]byte("a: &a [*a, *a, *a]"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		h, err := Parse(data)

@@ -32,6 +32,7 @@ func CheckApprovalPatterns(s *spec.Spec) error {
 				p, strings.Join(ApprovalActions, ", ")))
 		}
 	}
+	errs = append(errs, checkMCPToolGates(s))
 	return errors.Join(errs...)
 }
 

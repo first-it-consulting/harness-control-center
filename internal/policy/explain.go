@@ -257,6 +257,13 @@ func (e *Engine) Explain() []string {
 			lines = append(lines, fmt.Sprintf("Can use the MCP server %s: the runner's plugin %s, started for this job in a sandbox "+
 				"of its own with its own permissions (see \"hcc plugins\"). It sees what the agent sends it.", m.Name, m.Plugin))
 		}
+		// The tool grant, said plainly: a list names what remains, its
+		// absence says the server's whole toolset is open.
+		if len(m.Tools) > 0 {
+			lines = append(lines, e.ExplainMCPTools(m.Name))
+		} else {
+			lines = append(lines, "It can call every tool of the MCP server "+m.Name+".")
+		}
 	}
 
 	for _, a := range s.A2A.Agents {

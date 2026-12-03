@@ -34,6 +34,8 @@ const (
 	MaxPromptBytes   = 256 * 1024
 	MaxEgressRules   = 64
 	MaxMCPServers    = 16
+	// MaxMCPTools bounds one server's tool allowlist (spec.mcp.servers[].tools).
+	MaxMCPTools = 100
 	// Bounds of spec.model.contextWindow, in tokens.
 	MinContextWindow = 8 * 1024
 	MaxContextWindow = 1_000_000
