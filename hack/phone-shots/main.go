@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,9 @@ func main() {
 	addr := "127.0.0.1:7899"
 	if len(os.Args) > 1 {
 		addr = os.Args[1]
+		if !strings.Contains(addr, ":") { // a bare port would bind every interface
+			addr = "127.0.0.1:" + addr
+		}
 	}
 	mux := http.NewServeMux()
 	web := os.DirFS("internal/control/web")
@@ -58,15 +62,14 @@ f.onload = () => setTimeout(() => {
 	})
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		p := r.URL.Path
-		switch {
-		case p == "/api/session":
+		switch r.URL.Path {
+		case "/api/session":
 			fmt.Fprint(w, `{"valid":true}`)
-		case p == "/api/me":
+		case "/api/me":
 			fmt.Fprint(w, `{"name":"Pixel 8"}`)
-		case p == "/api/devices":
+		case "/api/devices":
 			fmt.Fprint(w, `{"devices":[{"name":"Pixel 8","created":"2026-12-02T09:00:00Z","lastSeen":"`+now(-3*time.Minute)+`"},{"name":"Office Mac","created":"2026-11-20T09:00:00Z","lastSeen":"`+now(-2*time.Hour)+`"}]}`)
-		case p == "/api/agents":
+		case "/api/agents":
 			fmt.Fprint(w, `{"agents":[
 			 {"name":"review-bot","status":"needs_you","runner":"hcc-dev","description":"reads new pull requests and drafts a review","approvals":1,"lastEvent":"`+now(-2*time.Minute)+`"},
 			 {"name":"haiku","status":"running","runner":"hcc-dev","description":"writes a haiku about sandboxes","lastEvent":"`+now(-40*time.Second)+`"},
@@ -74,52 +77,57 @@ f.onload = () => setTimeout(() => {
 			 {"name":"link-check","status":"idle","runner":"hcc-dev","description":"checks the links in the docs","lastEvent":"`+now(-3*time.Hour)+`"},
 			 {"name":"old-import","status":"failed","runner":"hcc-dev","description":"imports the legacy notes","lastEvent":"`+now(-30*time.Hour)+`"}],
 			 "errors":{}}`)
-		case p == "/api/jobs":
+		case "/api/jobs":
 			fmt.Fprint(w, `{"jobs":[
 			 {"id":"j7","harness":"review-bot","runner":"hcc-dev","state":"waiting","created":"`+now(-6*time.Minute)+`","started":"`+now(-5*time.Minute)+`"},
 			 {"id":"j6","harness":"haiku","runner":"hcc-dev","state":"running","created":"`+now(-2*time.Minute)+`","started":"`+now(-90*time.Second)+`"},
 			 {"id":"j5","harness":"link-check","runner":"hcc-dev","state":"succeeded","created":"`+now(-3*time.Hour)+`","started":"`+now(-3*time.Hour)+`","finished":"`+now(-170*time.Minute)+`","usage":{"inputTokens":4200,"outputTokens":900,"costUSD":0.0412,"costKnown":true},"results":{"files":3}}],
 			 "errors":{}}`)
-		case p == "/api/approvals":
+		case "/api/approvals":
 			fmt.Fprint(w, `{"approvals":[{"id":"ap3","jobId":"j7","runner":"hcc-dev","harness":"review-bot","actions":["http.post"],
 			 "method":"POST","host":"api.github.com","path":"/repos/acme/tool/pulls/12/comments",
 			 "details":["the comment body, 240 words, drafted from the diff"],
 			 "expires":"`+now(4*time.Minute)+`"}]}`)
-		case p == "/api/approvals/decisions":
+		case "/api/approvals/decisions":
 			fmt.Fprint(w, `{"decisions":[{"id":"ap2","jobId":"j7","runner":"hcc-dev","harness":"review-bot","approved":false,
 			 "decidedBy":"you","reason":"too broad, ask for the file first","decided":"`+now(-3*time.Minute)+`",
 			 "method":"GET","host":"api.github.com","path":"/repos/acme/tool/pulls","actions":["http.get"]}]}`)
-		case p == "/api/schedules":
+		case "/api/schedules":
 			fmt.Fprint(w, `{"schedules":[{"id":"s1","runner":"hcc-dev","harness":"nightly-digest","cron":"30 4 * * *","state":"active",
 			 "runs":12,"nextRun":"`+now(9*time.Hour)+`","lastJob":"j4"}],"errors":{}}`)
-		case p == "/api/runners":
+		case "/api/runners":
 			fmt.Fprint(w, `[{"name":"hcc-dev","ssh":"hcc-dev","status":{"target":"server:hcc-dev","running":2,"maxConcurrent":4,
 			 "queued":0,"schedules":1,"version":"0.1.5","images":["claude-code"],"killed":false,"lastContact":"`+now(-time.Minute)+`"}}]`)
-		case p == "/api/harnesses":
+		case "/api/harnesses":
 			fmt.Fprint(w, `[{"name":"review-bot","risk":"medium","description":"reads new pull requests and drafts a review"},{"name":"haiku","risk":"low","description":"writes a haiku about sandboxes"}]`)
-		case p == "/api/harnesses/review-bot":
-			fmt.Fprint(w, `{"yaml":"apiVersion: hcc/v1alpha1\nkind: Harness\n","check":{"valid":true,"risk":"medium","target":"hcc-dev",
+		case "/api/harnesses/review-bot":
+			fmt.Fprint(w, `{"check":{"valid":true,"risk":"medium","target":"hcc-dev",
 			 "reach":{"hosts":[{"host":"api.github.com","ports":[443]}]},
 			 "maxCostUSD":2.5,"maxTokens":300000,
 			 "explain":["reads pull requests","may post a comment after your approval"],
 			 "supervises":[]}}`)
-		case p == "/api/runners/hcc-dev/jobs/j7":
+		case "/api/runners/hcc-dev/jobs/j7":
 			fmt.Fprint(w, `{"id":"j7","harness":"review-bot","runner":"hcc-dev","state":"waiting","session":true,
 			 "created":"`+now(-6*time.Minute)+`","started":"`+now(-5*time.Minute)+`","lastEvent":"`+now(-2*time.Minute)+`"}`)
-		case p == "/api/runners/hcc-dev/jobs/j7/session":
+		case "/api/runners/hcc-dev/jobs/j7/session":
 			fmt.Fprint(w, `{"events":[
 			 {"seq":1,"at":"`+now(-4*time.Minute)+`","kind":"text","author":"agent","text":"I read the diff. The change looks small and safe."},
 			 {"seq":2,"at":"`+now(-3*time.Minute)+`","kind":"tool","author":"agent","text":"https.post to api.github.com - waiting for approval"}]}`)
-		case p == "/api/runners/hcc-dev/jobs/j7/console":
+		case "/api/runners/hcc-dev/jobs/j7/console":
 			fmt.Fprint(w, `{"text":"HCC-GUEST-UP kernel=6.1.188 runtime=claude-code\nreading pull request #12\n"}`)
-		case p == "/api/local":
+		case "/api/local":
 			fmt.Fprint(w, `{"running":false,"state":"stopped"}`)
 		default:
 			fmt.Fprint(w, `{}`)
 		}
 	})
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 	fmt.Fprintln(os.Stderr, "phone-shots on http://"+addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

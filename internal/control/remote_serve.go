@@ -172,7 +172,7 @@ func (rl *remoteListener) device(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		rl.api.ServeHTTP(w, r.WithContext(withRemoteDevice(r.Context(), name)))
+		rl.api.ServeHTTP(w, r.WithContext(withRemoteDevice(r.Context(), name, hashToken(token))))
 		return
 	}
 	http.NotFound(w, r)
@@ -207,7 +207,13 @@ func (rl *remoteListener) static(name, ctype string) http.HandlerFunc {
 	}
 }
 
-// withRemoteDevice tells the device API which paired device is asking.
-func withRemoteDevice(ctx context.Context, name string) context.Context {
-	return context.WithValue(ctx, remoteDeviceKey{}, name)
+// withRemoteDevice tells the device API which paired device is asking:
+// its name for display, and its token hash so "remove this device" can
+// unpair exactly this one even when two phones carry the same name.
+func withRemoteDevice(ctx context.Context, name, hash string) context.Context {
+	ctx = context.WithValue(ctx, remoteDeviceKey{}, name)
+	return context.WithValue(ctx, remoteDeviceHashKey{}, hash)
 }
+
+// remoteDeviceHashKey carries the calling device's token hash.
+type remoteDeviceHashKey struct{}

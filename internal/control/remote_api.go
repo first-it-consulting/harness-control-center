@@ -157,7 +157,7 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("GET /api/approvals", s.approvals)
 	mux.HandleFunc("GET /api/approvals/decisions", s.decisions)
 	mux.HandleFunc("GET /api/harnesses", s.harnesses)
-	mux.HandleFunc("GET /api/harnesses/{name}", s.harness)
+	mux.HandleFunc("GET /api/harnesses/{name}", s.remoteHarnessGet)
 	mux.HandleFunc("GET /api/local", s.localState)
 	// Steering: messages, endings, cancels, approvals, schedules, kill.
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/messages", s.sendMessage)
@@ -171,7 +171,9 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("POST /api/runners/{runner}/kill", s.killRunner)
 	mux.HandleFunc("POST /api/runners/{runner}/resume", s.resumeRunner)
 	// Explaining is read-only; starting takes a name, never a document.
-	mux.HandleFunc("POST /api/check", s.check)
+	// POST /api/check is deliberately NOT registered: it would hand the
+	// Control Center any document the phone sends to parse, and no phone
+	// page needs it - GET /api/harnesses/{name} carries the check.
 	mux.HandleFunc("POST /api/runs", s.remoteRun)
 	// Devices: names and times, and each device's own removal.
 	mux.HandleFunc("GET /api/devices", s.remoteDevicesGet)
@@ -186,6 +188,20 @@ func (s *Server) remoteAPI() http.Handler {
 // remoteRun starts a saved harness by name: the Control Center loads the
 // stored file from the library itself, so a device can run exactly what
 // the library holds and cannot hand the server a document to parse.
+// remoteHarnessGet answers with the check only. The desktop editor gets
+// the stored YAML and edits it; a phone page shows what the harness
+// allows, never the document itself - the YAML carries the prompt, the
+// model and the names of the secrets, and none of that belongs on a
+// device that can be left on a train.
+func (s *Server) remoteHarnessGet(w http.ResponseWriter, r *http.Request) {
+	data, err := s.lib.Get(r.PathValue("name"))
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"check": s.checkDoc(string(data))})
+}
+
 func (s *Server) remoteRun(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name      string `json:"name"`
@@ -205,6 +221,18 @@ func (s *Server) remoteRun(w http.ResponseWriter, r *http.Request) {
 	data, err := s.lib.Get(in.Name)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no saved harness called " + in.Name})
+		return
+	}
+	// The phone UI refuses these two, and the server refuses them too:
+	// a stolen phone must not turn one watched run into an unattended
+	// schedule or a whole supervised agent list.
+	chk, h := checkHarness(string(data))
+	if chk.Trigger != "" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: a harness that runs on its own is started from a schedule you add there"})
+		return
+	}
+	if h != nil && h.Spec.Supervise != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: a supervisor starts its whole agent list, and you confirm that list there"})
 		return
 	}
 	body, err := json.Marshal(map[string]any{"runner": in.Runner, "yaml": string(data), "confirmed": true})
@@ -240,7 +268,8 @@ func (s *Server) remoteDeviceDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "a device can remove itself; removing others is done on your computer"})
 		return
 	}
-	if err := s.hub.remove(name); err != nil {
+	hash, _ := r.Context().Value(remoteDeviceHashKey{}).(string)
+	if err := s.hub.removeByHash(hash); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}

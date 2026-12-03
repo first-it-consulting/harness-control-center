@@ -1993,7 +1993,9 @@ const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting
 const posted = [];
 const api = async (method, path, body) => {
   posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
-  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  // The remote face answers the stored harness with the check only: no
+  // YAML travels to a phone, and starting by name must still work.
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK };
   if (path === "/api/jobs") return { jobs: [current], errors: {} };
   if (path === "/api/approvals") return { approvals: [] };
   if (path === "/api/approvals/decisions") return { decisions: [] };

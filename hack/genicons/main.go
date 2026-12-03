@@ -68,13 +68,15 @@ func main() {
 	}
 	for _, size := range []int{192, 512} {
 		path := fmt.Sprintf("%s/icon-%d.png", dir, size)
+		// #nosec -- a tool: the directory is the caller's own argument and
+		// the file names are fixed here; there is nothing to traverse to.
 		f, err := os.Create(path)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		if err := png.Encode(f, icon(size)); err != nil {
-			f.Close()
+			_ = f.Close()
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

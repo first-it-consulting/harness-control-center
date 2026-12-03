@@ -91,12 +91,42 @@ spec:
     image: claude-code
 `
 
-func saveHarness(t *testing.T, ts *testServer, name, yaml string) {
+func saveHarness(t *testing.T, ts *testServer, yaml string) {
 	t.Helper()
-	if code := ts.do("PUT", "/api/harnesses", map[string]string{"yaml": yaml}, nil); code != 200 {
-		t.Fatalf("saving %s: %d", name, code)
+	var out struct {
+		Error string `json:"error"`
+	}
+	ts.do("PUT", "/api/harnesses", map[string]string{"yaml": yaml}, &out)
+	if out.Error != "" {
+		t.Fatalf("saving: %s", out.Error)
 	}
 }
+
+// A harness that runs on its own, and one that brings others with it:
+// both add reach beyond one watched run, so neither starts from a phone.
+const scheduledHarness = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata:
+  name: nightly
+spec:
+  runtime: claude-code
+  prompt: Collect the digest.
+  sandbox:
+    image: claude-code
+  trigger: {schedule: '30 4 * * *'}
+`
+
+const supervisorHarness = `apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: boss}
+spec:
+  runtime: claude-code
+  prompt: watch over them
+  model: {name: m, endpoint: 'https://api.anthropic.com'}
+  permissions: {network: {egress: [{host: api.anthropic.com}]}}
+  session: {idleTimeout: 5m}
+  supervise: {maxStarts: 2}
+`
 
 // The app itself travels to paired devices: the page, its modules, its
 // styles, its icons - by fixed names only.
@@ -137,7 +167,7 @@ func TestRemoteServesTheApp(t *testing.T) {
 // even with a good token: reading and steering yes, widening no.
 func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 	ts := newTestServer(t)
-	saveHarness(t, ts, "haiku", savedHarness)
+	saveHarness(t, ts, savedHarness)
 	cli, base, token := remoteOn(t, ts, "Pixel")
 	denied := []struct{ method, path, body string }{
 		{"GET", "/api/remote", ""},
@@ -175,6 +205,9 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 		{"POST", "/api/local/stop", `{}`},
 		{"DELETE", "/api/runners/local/schedules/s1", ""},
 		{"POST", "/api/harnesses/../x", `{}`},
+		// Check is for the editor on the computer: a phone must never hand
+		// the Control Center an arbitrary document to parse.
+		{"POST", "/api/check", `{"yaml":` + quoteJSON(savedHarness) + `}`},
 	}
 	for _, d := range denied {
 		code, body := remoteCall(t, cli, d.method, base+d.path, token, d.body)
@@ -191,7 +224,7 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 // steering the person does from them.
 func TestRemoteAllowedRoutes(t *testing.T) {
 	ts := newTestServer(t)
-	saveHarness(t, ts, "haiku", savedHarness)
+	saveHarness(t, ts, savedHarness)
 	cli, base, token := remoteOn(t, ts, "Pixel")
 	reads := []string{
 		"/api/session", "/api/agents", "/api/jobs", "/api/runners", "/api/schedules",
@@ -207,7 +240,6 @@ func TestRemoteAllowedRoutes(t *testing.T) {
 	// A bad runner is a bad-runner answer, never a 403: the route is open.
 	steer := []struct{ method, path, body string }{
 		{"POST", "/api/kill", `{}`},
-		{"POST", "/api/check", `{"yaml":` + quoteJSON(savedHarness) + `}`},
 		{"POST", "/api/runs", `{"name":"haiku","runner":"gone","confirmed":true}`},
 		{"POST", "/api/runners/gone/jobs/j1/cancel", `{}`},
 		{"POST", "/api/runners/gone/jobs/j1/end", `{}`},
@@ -223,6 +255,11 @@ func TestRemoteAllowedRoutes(t *testing.T) {
 			t.Errorf("%s %s: %d (%s), want the route open", s.method, s.path, code, body)
 		}
 	}
+	// One runner's page is a read the phone may make: an unknown runner is
+	// a "no runner" answer, never a 403 - the route itself is open.
+	if code, body := remoteCall(t, cli, "GET", base+"/api/runners/gone", token, ""); code == http.StatusForbidden {
+		t.Errorf("GET one runner: %d (%s), want the route open", code, body)
+	}
 	// A schedule action that is not pause or resume stays refused.
 	if code, _ := remoteCall(t, cli, "POST", base+"/api/runners/gone/schedules/s1/delete", token, `{}`); code == 200 {
 		t.Error("delete of a schedule answered 200 from a phone")
@@ -235,13 +272,15 @@ func TestRemoteAllowedRoutes(t *testing.T) {
 // the server a document to parse.
 func TestRemoteRunNowByName(t *testing.T) {
 	ts := newTestServer(t)
-	saveHarness(t, ts, "haiku", savedHarness)
+	saveHarness(t, ts, savedHarness)
 	cli, base, token := remoteOn(t, ts, "Pixel")
-	// A body that carries YAML at all is refused.
+	// A body that carries YAML at all is refused by the shape check, before
+	// any run is considered: the answer names the shape it wanted, not a
+	// runner - proof the document never reached the run itself.
 	code, body := remoteCall(t, cli, "POST", base+"/api/runs", token,
 		`{"runner":"gone","yaml":`+quoteJSON(savedHarness)+`,"confirmed":true}`)
-	if code != http.StatusForbidden && code != http.StatusBadRequest {
-		t.Errorf("run-now with a YAML body: %d (%s), want a refusal", code, body)
+	if code != http.StatusBadRequest || !strings.Contains(string(body), "harness name") {
+		t.Errorf("run-now with a YAML body: %d (%s), want the shape refusal", code, body)
 	}
 	// A name the library does not hold is a 404 that says so.
 	code, body = remoteCall(t, cli, "POST", base+"/api/runs", token,
@@ -298,6 +337,78 @@ func TestRemoteDevicesAreNamesAndSelfOnly(t *testing.T) {
 	// And its own is its own.
 	if code, body := remoteCall(t, cli, "DELETE", base+"/api/devices/Pixel%208", token, ""); code != 200 {
 		t.Errorf("removing this device: %d (%s), want 200", code, body)
+	}
+}
+
+// The phone reads what a stored harness allows - the check - but the
+// stored document itself stays on the computer: its YAML carries the
+// prompt, the model and the names of the secrets the sandbox may use,
+// and a phone page never shows them. A stolen phone learns what an agent
+// may do, not what it was told to say.
+func TestRemoteHarnessGetCarriesNoYaml(t *testing.T) {
+	ts := newTestServer(t)
+	saveHarness(t, ts, savedHarness)
+	cli, base, token := remoteOn(t, ts, "Pixel")
+	code, body := remoteCall(t, cli, "GET", base+"/api/harnesses/haiku", token, "")
+	if code != 200 {
+		t.Fatalf("GET harness: %d (%s)", code, body)
+	}
+	text := string(body)
+	for _, leak := range []string{"apiVersion", "Write a haiku", `"yaml"`} {
+		if strings.Contains(text, leak) {
+			t.Errorf("the remote harness answer leaks %q: %s", leak, text)
+		}
+	}
+	var doc struct {
+		Check *struct {
+			Valid bool   `json:"valid"`
+			Risk  string `json:"risk"`
+		} `json:"check"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Check == nil || !doc.Check.Valid {
+		t.Errorf("the remote harness answer lost the check: %s (%v)", text, err)
+	}
+	// The desktop keeps the full document: the editor edits what is stored.
+	var raw json.RawMessage
+	if code := ts.do("GET", "/api/harnesses/haiku", nil, &raw); code != 200 || !strings.Contains(string(raw), "Write a haiku") {
+		t.Errorf("the desktop lost the YAML: %d", code)
+	}
+}
+
+// A scheduled or supervising stored harness cannot be started from a
+// phone even by name: a schedule adds unattended runs, and a supervisor
+// brings a whole agent list with it. The UI refuses both; the server
+// refuses them too, because the UI is the last thing a stolen phone has.
+func TestRemoteRunNowRefusesTriggeredAndSupervisor(t *testing.T) {
+	ts := newTestServer(t)
+	saveHarness(t, ts, scheduledHarness)
+	saveHarness(t, ts, supervisorHarness)
+	cli, base, token := remoteOn(t, ts, "Pixel")
+	for _, name := range []string{"nightly", "boss"} {
+		code, body := remoteCall(t, cli, "POST", base+"/api/runs", token,
+			`{"name":"`+name+`","runner":"gone","confirmed":true}`)
+		if code != http.StatusForbidden || !strings.Contains(string(body), "computer") {
+			t.Errorf("run-now of %s: %d (%s), want a 403 that says computer", name, code, body)
+		}
+	}
+}
+
+// "Remove this device" unpairs exactly the device asking - by its token,
+// not by name - and no other device is touched. (Two phones could not
+// carry the same name anyway: the device store refuses duplicate names,
+// but self-removal does not lean on that.)
+func TestRemoteSelfRemoveIsByIdentity(t *testing.T) {
+	ts := newTestServer(t)
+	cli, base, token := remoteOn(t, ts, "Pixel")
+	other := hubPairDevice(t, ts, "Office Mac")
+	if code, body := remoteCall(t, cli, "DELETE", base+"/api/devices/Pixel", token, ""); code != 200 {
+		t.Fatalf("self-remove: %d (%s)", code, body)
+	}
+	if code, _ := remoteCall(t, cli, "GET", base+"/api/devices", token, ""); code != http.StatusUnauthorized {
+		t.Errorf("the caller is still paired after removing itself: %d", code)
+	}
+	if code, body := remoteCall(t, cli, "GET", base+"/api/devices", other, ""); code != 200 {
+		t.Errorf("the other device lost its pairing: %d (%s)", code, body)
 	}
 }
 

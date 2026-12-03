@@ -402,7 +402,9 @@ export function agentView(deps, opts) {
     } catch {
       doc = null;
     }
-    if (!doc || !doc.yaml || !doc.check || !doc.check.valid) {
+    // The phone never receives the stored YAML (it starts by name), so it
+    // must not demand it here; the desktop confirms exactly the text it read.
+    if (!doc || !doc.check || !doc.check.valid || (!remote && !doc.yaml)) {
       say("The stored harness could not be read, or is not valid, so nothing was started.", true);
       return;
     }
@@ -412,8 +414,8 @@ export function agentView(deps, opts) {
     }
     const where = await pickRunner(doc.check);
     if (!where) return;
-    if (remote && (doc.check.supervises || []).length > 0) {
-      say("Supervised agents are started from your computer, where the whole agent list can be confirmed.", true);
+    if (remote && doc.check.supervising) {
+      say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
       return;
     }
     const sup = (doc.check.supervises || []).length > 0 ? "\n\nIt will supervise: " + doc.check.supervises.join(", ") : "";
