@@ -49,6 +49,110 @@ func runViewTest(t *testing.T, body string, files map[string]string) {
 // kill switch in the sidebar and - because a control hidden behind a menu
 // is not an emergency control - another one outside the menu on a narrow
 // screen.
+// TestRouterDispatch drives the router itself - the address-to-page
+// decision - end to end: deep links reach their page with their parts,
+// the moved front pages redirect, and a malformed or prototype-reaching
+// address lands on not-found. This is why the table lives in router.js:
+// app.js cannot be loaded here (it imports every page and touches the
+// document at import time).
+func TestRouterDispatch(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The tested router must be the one the app actually uses.
+	if !strings.Contains(string(app), `from "./router.js"`) || !strings.Contains(string(app), "resolveRoute(") {
+		t.Fatal("app.js does not route through router.js")
+	}
+	runViewTest(t, `
+const { resolveRoute } = await import(new URL("__ROUTER_JS__"));
+const calls = [];
+const views = {
+  go: (h) => calls.push("go " + h),
+  redirect: (h) => calls.push("redirect " + h),
+  home: () => calls.push("home"),
+  agents: () => calls.push("agents"),
+  runs: (f) => calls.push("runs " + f),
+  agent: (r, j, s) => calls.push("agent " + r + " " + j + " " + s),
+  job: (r, j) => calls.push("job " + r + " " + j),
+  harness: (n) => calls.push("harness " + n),
+  runner: (n) => calls.push("runner " + n),
+  sessions: (r, j) => calls.push("sessions " + r + " " + j),
+  notFound: () => calls.push("notFound"),
+};
+const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls.join(";"); };
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
+// The bare address is home.
+eq(at(""), "home", "the bare hash");
+eq(at("#/"), "home", "the empty path");
+eq(at("#/home"), "home", "#/home");
+// Deep links reach their page with their decoded parts.
+eq(at("#/agent/r1/j7/3"), "agent r1 j7 3", "a deep agent link");
+eq(at("#/agent/r%201/j%2F7"), "agent r 1 j/7 undefined", "encoded parts");
+eq(at("#/job/r/j"), "job r j", "the old job address");
+eq(at("#/runs"), "runs ", "runs without a filter");
+eq(at("#/runs/failed"), "runs failed", "runs with a filter");
+eq(at("#/new"), "harness ", "a new harness");
+eq(at("#/harness/abc"), "harness abc", "a named harness");
+eq(at("#/runner/local"), "runner local", "a runner");
+// The front pages that moved redirect instead of rendering.
+eq(at("#/dashboard"), "redirect #/agents", "the old dashboard");
+eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
+eq(at("#/sessions"), "redirect #/agents", "sessions without a job");
+eq(at("#/sessions/r/j"), "sessions r j", "a session of a job");
+// Malformed addresses reach not-found, and prototype members are not
+// pages: "#/toString" must not call Object.prototype.toString.
+eq(at("#/toString"), "notFound", "a prototype name");
+eq(at("#/hasOwnProperty"), "notFound", "another prototype name");
+eq(at("#/nope/deep/thing"), "notFound", "an unknown page");
+eq(at("#/%%/"), "notFound", "an undecodable part");
+console.log("OK");
+`, map[string]string{"ROUTER_JS": "router.js"})
+}
+
+// TestShellTooltipRefresh checks the fact behind the sidebar's rebuild
+// key: a row's tooltip carries the state words, so a change that lands
+// only in the tooltip (and in the dot's colour that follows them) must
+// rebuild the row - a stale tooltip or a stale red dot is a lie about
+// the agent.
+func TestShellTooltipRefresh(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+let status = "failed";
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents: [{ name: "watched", description: "", risk: "low", target: "server:h", status }], errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+await shell.refreshAgents();
+const rowOf = () => {
+  const walk = (el) => {
+    for (const c of el.childNodes || []) {
+      if (c.tagName === "a" && (c.className || "").includes("nav-agent")) return c;
+      const deeper = walk(c);
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+  return walk(mount);
+};
+const row1 = rowOf();
+if (!row1) throw new Error("the sidebar shows no row");
+if (!(row1.childNodes[0].className || "").includes(" r")) throw new Error("a failed agent's dot is not red: " + row1.childNodes[0].className);
+status = "idle";
+await shell.refreshAgents();
+const row2 = rowOf();
+if ((row2.childNodes[0].className || "").includes(" r")) {
+  throw new Error("the dot still says failed: the row was not rebuilt for a tooltip-only change");
+}
+if (!(row2.getAttribute("title") || "").includes("idle")) {
+  throw new Error("the tooltip still says failed: " + row2.getAttribute("title"));
+}
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
 // TestDrawerCloses checks that a drawer a person opened on a narrow screen
 // can be put down again without hunting for the button that opened it.
 func TestDrawerCloses(t *testing.T) {

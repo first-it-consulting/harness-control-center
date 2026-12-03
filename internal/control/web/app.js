@@ -14,6 +14,7 @@ import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
+import { resolveRoute } from "./router.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -256,36 +257,27 @@ function route() {
   const parts = hashParts(location.hash);
   shell.setActiveNav(parts[0]);
   shell.setOpen(false);
-  const routes = {
-    // The old front pages all lead to the one list of agents now. The runs
-    // table and the spend view did not lose their value, they just moved
-    // out of the way, and Settings reaches both.
+  resolveRoute(location.hash, {
+    redirect: (hash) => location.replace(hash),
     home: () => homePage(),
-    dashboard: () => location.replace("#/agents"),
-    jobs: () => location.replace("#/agents"),
     agents: () => agentsPage(),
-    runs: () => jobsView(parts[1] || ""),
+    runs: (f) => jobsView(f),
     usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
-    agent: () => agentPage(parts[1], parts[2], parts[3]),
-    job: () => redirectToAgent(parts[1], parts[2]),
+    agent: (r, j, s) => agentPage(r, j, s),
+    job: (r, j) => redirectToAgent(r, j),
     harnesses: () => harnessesView(),
-    harness: () => harnessView(parts[1]),
-    new: () => harnessView(""),
+    harness: (n) => harnessView(n),
     runners: () => runnersView(),
-    runner: () => runnerView(parts[1]),
-    credentials: () => credentialsView({ h, api, set, show, fail, say, badge }, parts[1]),
+    runner: (n) => runnerView(n),
+    credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
-    sessions: () => (parts[1] && parts[2] ? redirectToAgent(parts[1], parts[2]) : location.replace("#/agents")),
+    sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
-  };
-  // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
-  // Object.prototype through the table.
-  if (parts[0] === "") homePage();
-  else if (Object.hasOwn(routes, parts[0])) routes[parts[0]]();
-  else notFoundView();
+    notFound: notFoundView,
+  });
   view.focus();
 }
 
