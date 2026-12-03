@@ -50,8 +50,8 @@ func TestControlInstallThenUninstallOnMac(t *testing.T) {
 	}
 	plist := filepath.Join(dir, "cc.plist")
 	old := controlService
-	controlService = func(string) (control.ControlService, error) {
-		return control.ControlService{Plist: plist, Launchctl: fake}, nil
+	controlService = func() (control.Service, error) {
+		return control.Service{Plist: plist, Launchctl: fake}, nil
 	}
 	t.Cleanup(func() { controlService = old })
 
@@ -62,7 +62,7 @@ func TestControlInstallThenUninstallOnMac(t *testing.T) {
 	if !loaded {
 		t.Error("agent not loaded")
 	}
-	if b, err := os.ReadFile(plist); err != nil || !strings.Contains(string(b), control.ControlServiceLabel) {
+	if b, err := os.ReadFile(plist); err != nil || !strings.Contains(string(b), control.ServiceLabel) {
 		t.Fatalf("plist: %v", err)
 	}
 	if !strings.Contains(out.String(), "starts with this Mac") || !strings.Contains(out.String(), "control.log") {

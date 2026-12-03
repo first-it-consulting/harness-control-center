@@ -161,7 +161,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	}
 	s.stayUpOK = SupportsService()
 	if s.stayUpOK {
-		if svc, err := DefaultControlService(s.dir); err == nil {
+		if svc, err := DefaultService(); err == nil {
 			s.stayUp = svc
 		}
 	}

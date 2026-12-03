@@ -14,7 +14,7 @@ import (
 )
 
 // controlService builds the user's launchd agent; tests replace it.
-var controlService = control.DefaultControlService
+var controlService = control.DefaultService
 
 func cmdControl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -127,7 +127,7 @@ func controlServiceCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "\n%s\n", control.ServiceInstructions(*dir))
 		return exitOK
 	}
-	svc, err := controlService(*dir)
+	svc, err := controlService()
 	if err != nil {
 		fmt.Fprintln(stderr, "hcc control:", err)
 		return exitInvalid
@@ -149,7 +149,7 @@ func controlServiceCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "hcc control install:", err)
 		return exitInvalid
 	}
-	fmt.Fprintf(stdout, "The Control Center now starts with this Mac and comes back when it crashes.\nIts output goes to %s.\n", control.ControlLogPath(*dir))
+	fmt.Fprintf(stdout, "The Control Center now starts with this Mac and comes back when it crashes.\nIts output goes to %s.\n", control.LogPath(*dir))
 	fmt.Fprintln(stdout, "If \"hcc control serve\" is running in a terminal, stop it (Ctrl-C): the two cannot\nshare the port, and the installed one takes over at the next login - or run\n\"hcc control install\" again once the terminal one is stopped.")
 	fmt.Fprintln(stdout, "And keep the Mac awake: System Settings > Energy saves the phone's view of it.")
 	return exitOK

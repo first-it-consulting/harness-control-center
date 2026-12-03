@@ -13,18 +13,18 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/launchd"
 )
 
-// ControlServiceLabel names the Control Center's launchd agent. It is a
+// ServiceLabel names the Control Center's launchd agent. It is a
 // different service from the local runner's, so the two can run side by
 // side: one serves the web UI, the other runs the sandboxes.
-const ControlServiceLabel = "io.github.first-it-consulting.hcc.control"
+const ServiceLabel = "io.github.first-it-consulting.hcc.control"
 
-// ControlService is the Control Center as a launchd agent of the user's: it
+// Service is the Control Center as a launchd agent of the user's: it
 // starts at login and again if it crashes, as the user, never as root, so a
 // phone finds it after a reboot. The mechanics live in internal/launchd;
 // this names the Control Center's program. It is a macOS thing; on other
 // systems InstallService prints how to keep it up instead.
-type ControlService struct {
-	// Plist is ~/Library/LaunchAgents/<ControlServiceLabel>.plist.
+type Service struct {
+	// Plist is ~/Library/LaunchAgents/<ServiceLabel>.plist.
 	Plist string
 	// Launchctl runs launchctl (replaceable for tests).
 	Launchctl func(ctx context.Context, args ...string) error
@@ -32,22 +32,22 @@ type ControlService struct {
 	pause func(time.Duration)
 }
 
-// DefaultControlService is the user's own agent for the given config dir.
-func DefaultControlService(dir string) (ControlService, error) {
+// DefaultService is the user's own agent.
+func DefaultService() (Service, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return ControlService{}, err
+		return Service{}, err
 	}
-	return ControlService{
-		Plist:     launchd.PlistPath(home, ControlServiceLabel),
+	return Service{
+		Plist:     launchd.PlistPath(home, ServiceLabel),
 		Launchctl: launchd.LaunchctlPath,
 	}, nil
 }
 
 // agent is the launchd agent with the Control Center's identity.
-func (c ControlService) agent() launchd.Agent {
+func (c Service) agent() launchd.Agent {
 	return launchd.Agent{
-		Label:     ControlServiceLabel,
+		Label:     ServiceLabel,
 		Plist:     c.Plist,
 		Launchctl: c.Launchctl,
 		Pause:     c.pause,
@@ -57,26 +57,26 @@ func (c ControlService) agent() launchd.Agent {
 // Install writes the agent's definition (hcc control serve --dir <dir>,
 // restarted unless it exits cleanly) and starts it. The log goes beside the
 // config.
-func (c ControlService) Install(ctx context.Context, exe, dir string) (bool, error) {
+func (c Service) Install(ctx context.Context, exe, dir string) (bool, error) {
 	a := c.agent()
 	a.Program = []string{exe, "control", "serve", "--dir", dir}
-	a.Log = ControlLogPath(dir)
+	a.Log = LogPath(dir)
 	return a.Install(ctx, true)
 }
 
 // Running reports whether launchd has the agent loaded.
-func (c ControlService) Running(ctx context.Context) bool {
+func (c Service) Running(ctx context.Context) bool {
 	return c.agent().Running(ctx)
 }
 
 // Uninstall stops the agent and removes its definition, so it does not come
 // back at the next login.
-func (c ControlService) Uninstall(ctx context.Context) error {
+func (c Service) Uninstall(ctx context.Context) error {
 	return c.agent().Stop(ctx)
 }
 
-// ControlLogPath is where the launchd agent's output lands.
-func ControlLogPath(dir string) string { return dir + "/control.log" }
+// LogPath is where the launchd agent's output lands.
+func LogPath(dir string) string { return dir + "/control.log" }
 
 // SupportsService is true where hcc can install a service for the user; on
 // other systems it prints instructions instead.
@@ -125,7 +125,7 @@ func IsAddrInUse(err error) bool {
 }
 
 // stayUpService is what the Settings switch needs from the service;
-// ControlService is the real one, tests bring their own.
+// Service is the real one, tests bring their own.
 type stayUpService interface {
 	Running(context.Context) bool
 	Install(ctx context.Context, exe, dir string) (bool, error)

@@ -57,10 +57,10 @@ func (f *svcLaunchd) run(_ context.Context, args ...string) error {
 
 // The Control Center's agent must run the Control Center, not the runner,
 // and keep its log beside its own files.
-func TestControlServiceInstallNamesTheControlCenter(t *testing.T) {
+func TestServiceInstallNamesTheControlCenter(t *testing.T) {
 	dir := t.TempDir()
 	fl := &svcLaunchd{}
-	c := ControlService{Plist: filepath.Join(dir, "cc.plist"), Launchctl: fl.run}
+	c := Service{Plist: filepath.Join(dir, "cc.plist"), Launchctl: fl.run}
 	started, err := c.Install(context.Background(), "/opt/hcc/hcc", "/Users/a&b/.config/hcc")
 	if err != nil || !started || !fl.loaded {
 		t.Fatalf("started %v loaded %v err %v", started, fl.loaded, err)
@@ -70,12 +70,12 @@ func TestControlServiceInstallNamesTheControlCenter(t *testing.T) {
 		t.Fatal(err)
 	}
 	vals := plistValues(t, b)
-	want := []string{"Label", ControlServiceLabel, "ProgramArguments",
+	want := []string{"Label", ServiceLabel, "ProgramArguments",
 		"/opt/hcc/hcc", "control", "serve", "--dir", "/Users/a&b/.config/hcc"}
 	if len(vals) < len(want) || !slices.Equal(vals[:len(want)], want) {
 		t.Errorf("plist %q", vals)
 	}
-	if !slices.Contains(vals, ControlLogPath("/Users/a&b/.config/hcc")) {
+	if !slices.Contains(vals, LogPath("/Users/a&b/.config/hcc")) {
 		t.Errorf("no log path: %q", vals)
 	}
 	if !c.Running(context.Background()) {
@@ -83,10 +83,10 @@ func TestControlServiceInstallNamesTheControlCenter(t *testing.T) {
 	}
 }
 
-func TestControlServiceUninstall(t *testing.T) {
+func TestServiceUninstall(t *testing.T) {
 	dir := t.TempDir()
 	fl := &svcLaunchd{}
-	c := ControlService{Plist: filepath.Join(dir, "cc.plist"), Launchctl: fl.run}
+	c := Service{Plist: filepath.Join(dir, "cc.plist"), Launchctl: fl.run}
 	if _, err := c.Install(context.Background(), "/bin/hcc", dir); err != nil {
 		t.Fatal(err)
 	}
