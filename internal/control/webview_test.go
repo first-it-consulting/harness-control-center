@@ -1615,7 +1615,7 @@ if (!posted.some((p) => p.startsWith("POST /api/runners/r/approvals/ap1"))) {
 // The actions.
 if (!button(view.root, "Run now")) throw new Error("there is no Run now");
 if (!linkTo(view.root, "#/harness/")) throw new Error("there is no way to edit the agent");
-if (!button(view.root, "Stop")) throw new Error("a session that runs offers no Stop");
+if (!button(view.root, "Cancel run")) throw new Error("a session that runs offers no way to cancel it");
 
 // A running job that is not a session: its console, no input, Stop offered.
 view = await render("running");
@@ -1623,11 +1623,11 @@ if (find(view.root, ".session-send")) throw new Error("a job that is not a sessi
 if (!say(view.root).includes("Running Firecracker")) throw new Error("the console is not shown while it runs");
 if (find(view.root, ".agent-answer")) throw new Error("a run that has not finished shows an answer it has not given");
 if (byTag(view.root, "details").length !== 0) throw new Error("a running job's console is folded away before it is over");
-if (!button(view.root, "Stop")) throw new Error("a running job offers no Stop");
+if (!button(view.root, "Cancel run")) throw new Error("a running job offers no way to cancel it");
 
 // A finished job: no Stop, and what it handed back.
 view = await render("succeeded", { finished: "2026-12-02T00:10:00Z", results: { files: 2, bytes: 100 } });
-if (button(view.root, "Stop")) throw new Error("a finished job still offers Stop");
+if (button(view.root, "Cancel run")) throw new Error("a finished job still offers cancel");
 if (!say(top(view)).includes("finished")) throw new Error("a finished run is not said as finished: " + say(top(view)));
 // A finished run leads with what the agent said, not with the machine that
 // started it: the answer first, then the files, then the technical log.
@@ -2099,7 +2099,7 @@ const shell = mountShell(deps, mount);
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const bar = walk(mount).find((c) => (c.className || "").toString().split(" ").includes("bar"));
 if (!bar) throw new Error("no narrow bar");
-const stop = walk(bar).find((c) => c.tagName === "button" && c.textContent === "Stop");
+const stop = walk(bar).find((c) => c.tagName === "button" && c.textContent === "Stop all");
 if (!stop) throw new Error("the bar has no stop button");
 stop.click();
 if (killed !== 1) throw new Error("the bar's stop did not reach the kill switch");

@@ -180,7 +180,7 @@ export function agentView(deps, opts) {
     }
     if (!remote) acts.push(h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"));
     acts.push(detailsBtn);
-    if (!done && j) acts.push(h("button", { class: "danger", type: "button", onclick: () => stop(j) }, "Stop"));
+    if (!done && j) acts.push(h("button", { class: "danger", type: "button", onclick: () => stop(j) }, "Cancel run"));
     top.replaceChildren(
       h("div", {}, h("h1", {}, harness),
         h("p", { class: "muted" }, j

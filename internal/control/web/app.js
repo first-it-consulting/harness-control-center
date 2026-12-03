@@ -1179,17 +1179,32 @@ async function loadApprovals() {
 // opens the agent behind the oldest request, and a decision is what it
 // is: a notice. It shows for a few seconds and leaves; the agent's own
 // page keeps the record.
+function currentJob() {
+  const parts = (location.hash || "").replace(/^#\//, "").split("/");
+  if (parts[0] === "job" && parts.length >= 3) {
+    return { runner: decodeURIComponent(parts[1]), id: decodeURIComponent(parts[2]) };
+  }
+  if (parts[0] === "agent" && parts.length >= 4) {
+    return { runner: decodeURIComponent(parts[2]), id: decodeURIComponent(parts[3]) };
+  }
+  return null;
+}
+
 const seenDecisions = new Set();
 let decisionsSeeded = false;
 
 function phoneApprovals(asks, done) {
   const out = [];
-  if (asks.length > 0) {
-    const first = asks[0];
+  // The agent page of the waiting job shows its own card already; the
+  // strip is for what waits elsewhere, and it says whose it is.
+  const here = currentJob();
+  const away = asks.filter((a) => !(here && a.runner === here.runner && a.jobId === here.id));
+  if (away.length > 0) {
+    const first = away[0];
     out.push(h("a", {
       class: "approval-strip",
       href: "#/job/" + encodeURIComponent(first.runner) + "/" + encodeURIComponent(first.jobId),
-    }, (asks.length === 1 ? "1 approval waits" : asks.length + " approvals wait") + " - Open"));
+    }, first.harness + ": " + (away.length === 1 ? "1 approval waits" : away.length + " approvals wait") + " - Open"));
   }
   if (!decisionsSeeded) {
     // Decisions made before this page opened are history, not news.

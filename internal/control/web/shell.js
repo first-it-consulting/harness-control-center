@@ -81,7 +81,7 @@ export function mountShell(deps, mount) {
     class: "danger nav-stop", type: "button", id: "stop-all",
     title: "Kill switch: stop every job on every runner and refuse new ones",
     onclick: () => onKill(),
-  }, "Stop everything");
+  }, "Stop all");
 
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
     h("a", { class: "brand", href: "#/", title: "Start an agent, or see them all" },
@@ -101,7 +101,7 @@ export function mountShell(deps, mount) {
       class: "danger bar-stop", type: "button", id: "stop-all-compact",
       title: "Kill switch: stop every job on every runner and refuse new ones",
       onclick: () => onKill(),
-    }, "Stop"));
+    }, "Stop all"));
 
   const notices = h("div", { class: "stack" },
     h("section", { id: "approvals", "aria-live": "assertive", hidden: true }),

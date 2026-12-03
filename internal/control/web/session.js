@@ -28,7 +28,7 @@ export function sessionView(deps, jobPath, job) {
   const errLine = h("p", { class: "muted" });
   errLine.hidden = true;
   const input = h("textarea", {
-    rows: "3",
+    rows: remote ? "1" : "3",
     placeholder: done ? "This session has ended." : "Write to the agent. Enter sends, Shift+Enter starts a new line.",
   });
   const sendBtn = h("button", { class: "primary", type: "submit" }, "Send");
@@ -56,6 +56,14 @@ export function sessionView(deps, jobPath, job) {
     endBtn.hidden = done;
   }
   setControls();
+  // The phone bar is one chat row: the field grows as you write, up to a
+  // few lines, and the button rides beside it.
+  if (remote) {
+    input.addEventListener("input", () => {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 160) + "px";
+    });
+  }
   // Enter sends, Shift+Enter writes a new line.
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {

@@ -746,7 +746,12 @@ a.agents-open {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; background: var(--bg);
     border-top: 1px solid var(--border);
     padding: 0.5rem 0.75rem; padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+    /* one chat row: the field grows, Send rides beside it, errors below */
+    display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0.5rem;
   }
+  .session-send textarea { grid-column: 1; }
+  .session-send-actions { grid-column: 2; }
+  .session-send .muted { grid-column: 1 / -1; }
   main:has(.session-send) { padding-bottom: 11rem; }
   /* What the chat bar and the Details sheet already say is not repeated
      under the conversation. */
