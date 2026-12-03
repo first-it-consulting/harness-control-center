@@ -235,11 +235,13 @@ td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
   line-height: 1.35;
   text-align: left;
   white-space: normal;
-  opacity: 0;
+  /* Not shown means not there: an invisible-but-laid-out bubble widens
+     the scrollable page, and on a narrow screen that pushes the whole
+     layout sideways. */
+  display: none;
   pointer-events: none;
 }
-.tip-host:hover > .tip, .tip-host:focus > .tip, .tip-host:focus-within > .tip { opacity: 1; }
-@media (prefers-reduced-motion: no-preference) { .tip { transition: opacity 0.12s ease-in; } }
+.tip-host:hover > .tip, .tip-host:focus > .tip, .tip-host:focus-within > .tip { display: block; }
 /* A tooltip that would run off the screen turns around instead. */
 @media (max-width: 640px) {
   .tip { left: 0; transform: none; max-width: min(18rem, 80vw); }
@@ -723,4 +725,93 @@ a.agents-open {
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+/* --- the phone layout (plan call 7): below 700px the app is a chat app --- */
+
+.details-button { display: none; }
+.agents-cards { display: none; }
+.sheet-scrim { position: fixed; inset: 0; background: rgba(8, 10, 14, 0.4); z-index: 5; }
+.bar-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+@media (max-width: 700px) {
+  main { padding: 0.75rem 0.75rem 1rem; }
+  #approvals, #notice { margin-left: 0.75rem; margin-right: 0.75rem; padding-left: 0.75rem; padding-right: 0.75rem; }
+
+  /* The reply box is the chat bar: always at the bottom of the screen,
+     clear of the home indicator, whatever scrolls above it. The page
+     leaves room so the last line of the story can scroll out from under
+     it. */
+  .session-send {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; background: var(--bg);
+    border-top: 1px solid var(--border);
+    padding: 0.5rem 0.75rem; padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+    /* one chat row: the field grows, Send rides beside it, errors below */
+    display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0.5rem;
+  }
+  .session-send textarea { grid-column: 1; }
+  .session-send-actions { grid-column: 2; }
+  .session-send .muted { grid-column: 1 / -1; }
+  main:has(.session-send) { padding-bottom: 11rem; }
+  /* What the chat bar and the Details sheet already say is not repeated
+     under the conversation. */
+  .session-side { display: none; }
+  .session-send textarea {
+    resize: none;
+    /* The same card surface as everywhere else, not the browser's grey. */
+    background: var(--surface); color: var(--text);
+  }
+
+  /* One line says "something waits", and it opens what waits. */
+  .approval-strip {
+    display: block; margin: 0.5rem 0; padding: 0.6rem 0.8rem;
+    background: var(--surface); border: 1px solid var(--warning);
+    border-radius: var(--radius); color: var(--text);
+    font-weight: 600; text-decoration: none;
+  }
+  /* A decision is news for a moment, then it is gone from the banner. */
+  .approval-decided.notice {
+    margin: 0.5rem 0; padding: 0.5rem 0.8rem;
+    background: var(--surface); border-radius: var(--radius);
+  }
+
+  /* The row under the title is compact; the page below it is the point. */
+  .agent-top .actions button { padding: 0.45rem 0.8rem; }
+
+  /* The right panel becomes a bottom sheet, opened by Details. */
+  .details-button { display: inline-block; }
+  .agent-panel {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
+    max-height: 70vh; overflow-y: auto; background: var(--surface);
+    border-top: 1px solid var(--border);
+    border-top-left-radius: 14px; border-top-right-radius: 14px;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25);
+    padding: 0.9rem 0.9rem calc(0.9rem + env(safe-area-inset-bottom, 0px));
+    transform: translateY(105%); transition: transform 0.18s ease;
+  }
+  .agent-panel.sheet-open { transform: translateY(0); }
+
+  /* Approvals are full-width cards with buttons a thumb can hit. */
+  .approval .actions { display: flex; gap: 0.5rem; }
+  .approval .actions button { flex: 1 1 0; padding: 0.8rem 1rem; font-size: 1rem; }
+  .approval code { overflow-wrap: anywhere; }
+
+  /* Nothing may widen the page past the screen: the bar and the sheets
+     are fixed to it. */
+  .agent-top .actions { flex-wrap: wrap; }
+  .chip-row { flex-wrap: wrap; }
+  .agents-tools { flex-wrap: wrap; }
+
+  /* Lists are cards, never a sideways table. */
+  .agents-table { display: none; }
+  .agents-cards { display: grid; gap: 0.5rem; }
+  .agents-card { display: grid; gap: 0.25rem; }
+  .agents-card-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+
+  /* Home: the question box full width, choices stacked. */
+  .home-choices { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-panel { will-change: transform; }
 }

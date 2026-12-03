@@ -4,6 +4,10 @@
 // at /pair instead.
 
 export async function devicesView(ui) {
+  if (ui.deviceName) {
+    await phoneDevices(ui);
+    return;
+  }
   const { h, api, set, show, fail, say } = ui;
   const body = h("div", {}, h("p", { class: "muted" }, "Loading…"));
   show(h("div", {}, h("h1", {}, "Reach from other devices"),
@@ -17,6 +21,46 @@ export async function devicesView(ui) {
     return;
   }
   render(ui, body, st);
+}
+
+// From a phone this page is the list itself: names and times, this
+// device marked, and the one act a device may take - on itself. The
+// switch, the certificate and the pairing live on the computer.
+async function phoneDevices(ui) {
+  const { h, api, set, show, fail, say, deviceName } = ui;
+  const body = h("div", {}, h("p", { class: "muted" }, "Loading…"));
+  show(h("div", {},
+    h("h1", {}, "Devices"),
+    h("p", { class: "muted" }, "Pairing new devices and changing remote access is done on your computer."),
+    body));
+  let devs;
+  try {
+    devs = (await api("GET", "/api/devices")).devices;
+  } catch (err) {
+    fail(err);
+    return;
+  }
+  set(body, ...(devs.length === 0
+    ? [h("p", { class: "muted" }, "This is the only device, and you are reading this on it.")]
+    : devs.map((d) => {
+      const own = d.name === deviceName;
+      return h("div", { class: "card" },
+        h("b", {}, d.name, own ? " (this device)" : ""),
+        h("p", { class: "muted" }, "paired " + short(d.created) + (d.lastSeen ? ", last seen " + short(d.lastSeen) : "")),
+        own ? h("div", { class: "actions" }, h("button", {
+          onclick: async () => {
+            if (!confirm("Remove this device? It will have to pair again.")) return;
+            try {
+              await api("DELETE", "/api/devices/" + encodeURIComponent(d.name));
+              say("This device is unpaired.");
+              try { localStorage.removeItem("hcc-device-token"); } catch { /* private mode */ }
+              location.assign("/pair");
+            } catch (err) {
+              fail(err);
+            }
+          },
+        }, "Remove this device")) : null);
+    })));
 }
 
 function render(ui, body, st) {

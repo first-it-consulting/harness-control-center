@@ -1567,6 +1567,16 @@ let view = await render("waiting", { session: true, lastEvent: "2026-12-02T00:05
 if (!top(view) || !say(top(view)).includes("my agent")) throw new Error("the page does not say which agent it is");
 if (!say(top(view)).includes("waits for you")) throw new Error("a waiting session is not said in plain words: " + say(top(view)));
 if (!find(view.root, ".session-send")) throw new Error("a live session has no way to answer it");
+// The desktop keeps the old shape: the asks header above the run, and
+// End session in the reply row - the phone reshapes both, not this.
+if (!say(find(view.root, ".session-send-actions")).includes("End session")) {
+  throw new Error("the desktop reply row lost End session");
+}
+const dcol = find(view.root, ".agent-col");
+const dcls = (c) => (c.className || "").toString();
+const dAsk = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-asks"));
+const dMid = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-main"));
+if (!(dAsk >= 0 && dAsk < dMid)) throw new Error("the desktop moved the asks below the conversation");
 
 // The panel: what it runs on, what it may reach, what it may spend, and what
 // else this agent has run.
@@ -1605,7 +1615,7 @@ if (!posted.some((p) => p.startsWith("POST /api/runners/r/approvals/ap1"))) {
 // The actions.
 if (!button(view.root, "Run now")) throw new Error("there is no Run now");
 if (!linkTo(view.root, "#/harness/")) throw new Error("there is no way to edit the agent");
-if (!button(view.root, "Stop")) throw new Error("a session that runs offers no Stop");
+if (!button(view.root, "Cancel run")) throw new Error("a session that runs offers no way to cancel it");
 
 // A running job that is not a session: its console, no input, Stop offered.
 view = await render("running");
@@ -1613,11 +1623,11 @@ if (find(view.root, ".session-send")) throw new Error("a job that is not a sessi
 if (!say(view.root).includes("Running Firecracker")) throw new Error("the console is not shown while it runs");
 if (find(view.root, ".agent-answer")) throw new Error("a run that has not finished shows an answer it has not given");
 if (byTag(view.root, "details").length !== 0) throw new Error("a running job's console is folded away before it is over");
-if (!button(view.root, "Stop")) throw new Error("a running job offers no Stop");
+if (!button(view.root, "Cancel run")) throw new Error("a running job offers no way to cancel it");
 
 // A finished job: no Stop, and what it handed back.
 view = await render("succeeded", { finished: "2026-12-02T00:10:00Z", results: { files: 2, bytes: 100 } });
-if (button(view.root, "Stop")) throw new Error("a finished job still offers Stop");
+if (button(view.root, "Cancel run")) throw new Error("a finished job still offers cancel");
 if (!say(top(view)).includes("finished")) throw new Error("a finished run is not said as finished: " + say(top(view)));
 // A finished run leads with what the agent said, not with the machine that
 // started it: the answer first, then the files, then the technical log.
@@ -1926,4 +1936,179 @@ if (!calls.includes("DELETE /api/devices/Pixel")) throw new Error("Remove did no
 if (!said.includes("removed")) throw new Error("no word about the removal: " + said);
 console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// From a phone the devices page is the list only: this device marked,
+// no settings, and the only Remove is the one a device may do to itself.
+func TestDevicesPagePhone(t *testing.T) {
+	runViewTest(t, `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+const calls = [];
+globalThis.localStorage = { removeItem: () => {} };
+let assigned = "";
+globalThis.location = { hash: "", assign: (u) => { assigned = u; } };
+globalThis.confirm = () => true;
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/devices") {
+    return { devices: [
+      { name: "Office Mac", created: "2026-12-01T10:00:00Z" },
+      { name: "Pixel 8", created: "2026-12-02T10:00:00Z", lastSeen: "2026-12-02T12:00:00Z" },
+    ] };
+  }
+  if (method === "DELETE" && path === "/api/devices/Pixel%208") return { ok: "removed" };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+let said = "";
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: (m) => { said = m; },
+  deviceName: "Pixel 8",
+};
+await devicesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+if (calls.some((c) => c.includes("/api/remote"))) throw new Error("the phone asked for the desktop settings");
+const text = root.textContent;
+if (!text.includes("Pixel 8 (this device)")) throw new Error("this device is not marked: " + text);
+if (!text.includes("Office Mac")) throw new Error("the other device is missing");
+if (text.includes("10.0.0")) throw new Error("an address leaked into the list");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const removes = walk(root).filter((e) => e.tagName === "button" && e.textContent === "Remove this device");
+if (removes.length !== 1) throw new Error("expected exactly one self-removal, got " + removes.length);
+removes[0].click();
+await new Promise((r) => setTimeout(r, 0));
+if (!calls.includes("DELETE /api/devices/Pixel%208")) throw new Error("self-removal did not delete");
+if (!said.includes("unpaired")) throw new Error("no word about the removal: " + said);
+if (assigned !== "/pair") throw new Error("after removing itself the phone should go to /pair, got " + assigned);
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// On a phone the agent page: no Edit link, a Details button that opens the
+// panel as a bottom sheet, and a run-now that names the saved harness
+// instead of carrying YAML.
+func TestAgentPagePhone(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+globalThis.confirm = () => true;
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting", session: true,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", lastEvent: "2026-12-02T00:05:00Z" };
+const posted = [];
+const api = async (method, path, body) => {
+  posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
+  // The remote face answers the stored harness with the check only: no
+  // YAML travels to a phone, and starting by name must still work.
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK };
+  if (path === "/api/jobs") return { jobs: [current], errors: {} };
+  if (path === "/api/approvals") return { approvals: [ASK] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.endsWith("/session")) return { events: [] };
+  if (path.endsWith("/jobs/job-1")) return current;
+  return {};
+};
+const ASK = { id: "ap1", jobId: "job-1", runner: "r", harness: "my agent", actions: ["http.post"],
+  method: "POST", host: "api.github.com", path: "/x", details: [], expires: "2026-12-02T01:00:00Z" };
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+await view.load();
+const el = (pred) => walk(root).find(pred);
+if (el((c) => c.tagName === "a" && c.textContent === "Edit")) throw new Error("a phone offers to edit a harness");
+const details = el((c) => c.tagName === "button" && c.textContent === "Details");
+if (!details) throw new Error("no Details button on the phone agent page");
+details.click();
+const panel = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-panel"));
+if (!panel || !(panel.className || "").toString().split(" ").includes("sheet-open")) throw new Error("Details did not open the sheet");
+if (details.textContent !== "Close details") throw new Error("the button did not follow the sheet");
+details.click();
+if ((panel.className || "").toString().split(" ").includes("sheet-open")) throw new Error("the sheet did not close");
+// The conversation is the page: it comes first, and the pending approval
+// reads as the last thing in the column, not as a header over it.
+const col = el((c) => (c.className || "").toString().split(" ").includes("agent-col"));
+const cls = (c) => (c.className || "").toString();
+const midIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-main"));
+const askIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-asks"));
+if (!(midIdx >= 0 && askIdx > midIdx)) throw new Error("the phone put the approval above the conversation");
+// The reply row replies; it does not end sessions.
+const sendRow = el((c) => cls(c).includes("session-send-actions"));
+if (!sendRow) throw new Error("no reply row");
+if (walk(sendRow).some((c) => c.tagName === "button" && c.textContent === "End session")) {
+  throw new Error("End session sits in the phone reply row");
+}
+// Details carries it instead, and it works.
+const end = walk(panel).find((c) => c.tagName === "button" && c.textContent === "End session");
+if (!end) throw new Error("no End session in the phone Details sheet");
+end.click();
+await new Promise((r) => setTimeout(r, 0));
+if (!posted.includes("POST /api/runners/r/jobs/job-1/end")) throw new Error("End session posted nothing");
+const run = el((c) => c.tagName === "button" && c.textContent === "Run now");
+if (!run) throw new Error("no Run now on the phone agent page");
+run.click();
+await new Promise((r) => setTimeout(r, 0));
+const start = posted.find((p) => p.startsWith("POST /api/runs"));
+if (!start) throw new Error("run-now posted nothing");
+if (start.includes("yaml")) throw new Error("the phone sent YAML: " + start);
+if (!start.includes('"name":"my agent"') || !start.includes('"confirmed":true')) throw new Error("run-now body wrong: " + start);
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// The All agents list keeps a card-per-row shape for phones beside the
+// desktop table.
+func TestAgentsPageCards(t *testing.T) {
+	runViewTest(t, `
+const { agentsView } = await import(new URL("__AGENTS_JS__"));
+const api = async () => ({ agents: [], errors: {} });
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 19) };
+const root = document.createElement("div");
+const page = agentsView(deps, { root });
+page.set([{ name: "haiku", status: "running", runner: "r", lastEvent: "2026-12-02T10:00:00Z" }], {});
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const cards = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agents-cards"));
+if (!cards) throw new Error("no card list beside the table");
+if (!cards.textContent.includes("haiku")) throw new Error("the card does not name the agent");
+if (!cards.textContent.includes("running")) throw new Error("the card does not say the state");
+console.log("OK");
+`, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
+// The narrow bar carries the stop button outside the drawer: an emergency
+// control must not hide behind a menu at 390px.
+func TestBarStopAndTitle(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+let killed = 0;
+const api = async () => ({ agents: [], errors: {} });
+const deps = { h, api, fmtTime: (s) => String(s), onKill: () => { killed++; } };
+const mount = document.createElement("div");
+const shell = mountShell(deps, mount);
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const bar = walk(mount).find((c) => (c.className || "").toString().split(" ").includes("bar"));
+if (!bar) throw new Error("no narrow bar");
+const stop = walk(bar).find((c) => c.tagName === "button" && c.textContent === "Stop all");
+if (!stop) throw new Error("the bar has no stop button");
+stop.click();
+if (killed !== 1) throw new Error("the bar's stop did not reach the kill switch");
+const title = walk(bar).find((c) => (c.className || "").toString().split(" ").includes("bar-title"));
+if (!title) throw new Error("the bar has no page title");
+shell.setActiveNav("agents");
+if (title.textContent !== "Agents") throw new Error("title after agents: " + title.textContent);
+shell.setActiveNav("devices");
+if (title.textContent !== "Devices") throw new Error("title after devices: " + title.textContent);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
 }

@@ -208,6 +208,21 @@ func (h *remoteHub) check(token string) (name string, ok bool) {
 	return d.Name, true
 }
 
+// removeByHash unpair one exact device: two phones may carry the same
+// name, and "remove this device" means this one, not whichever entry the
+// list happens to look at first.
+func (h *remoteHub) removeByHash(hash string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	d, found := h.devices[hash]
+	if !found {
+		return fmt.Errorf("no paired device with that token")
+	}
+	delete(h.devices, hash)
+	h.log.Info("removed a paired device", "name", d.Name)
+	return h.persistLocked()
+}
+
 func (h *remoteHub) remove(name string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

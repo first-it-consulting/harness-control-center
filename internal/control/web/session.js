@@ -15,7 +15,7 @@ const JOB_MS = 5000; // the job's own state and usage
 // to answer and a button to end it. `job` is the job as the caller last saw
 // it; the view keeps its state and usage fresh by itself.
 export function sessionView(deps, jobPath, job) {
-  const { h, api, fail, badge, fmtTime } = deps;
+  const { h, api, fail, badge, fmtTime, remote } = deps;
 
   let events = [];
   let last = 0; // sequence number of the last event we show
@@ -28,7 +28,7 @@ export function sessionView(deps, jobPath, job) {
   const errLine = h("p", { class: "muted" });
   errLine.hidden = true;
   const input = h("textarea", {
-    rows: "3",
+    rows: remote ? "1" : "3",
     placeholder: done ? "This session has ended." : "Write to the agent. Enter sends, Shift+Enter starts a new line.",
   });
   const sendBtn = h("button", { class: "primary", type: "submit" }, "Send");
@@ -40,7 +40,9 @@ export function sessionView(deps, jobPath, job) {
       log,
       h("form", { class: "session-send", onsubmit: (e) => { e.preventDefault(); send(); } },
         input,
-        h("div", { class: "session-send-actions" }, sendBtn, endBtn)),
+        // On a phone the reply row is just the reply; ending the session
+        // is not an emergency control, so it waits in the Details sheet.
+        h("div", { class: "session-send-actions" }, sendBtn, remote ? null : endBtn)),
       errLine),
     h("div", { class: "session-side" }, h("h2", {}, "This session"), side));
 
@@ -54,6 +56,14 @@ export function sessionView(deps, jobPath, job) {
     endBtn.hidden = done;
   }
   setControls();
+  // The phone bar is one chat row: the field grows as you write, up to a
+  // few lines, and the button rides beside it.
+  if (remote) {
+    input.addEventListener("input", () => {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 160) + "px";
+    });
+  }
   // Enter sends, Shift+Enter writes a new line.
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {

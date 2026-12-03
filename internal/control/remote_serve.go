@@ -26,7 +26,36 @@ type remoteListener struct {
 	hosts []string // Host values answered to, without ports
 	caPEM []byte   // our own CA for download, nil when the user brought theirs
 	api   http.Handler
+	dl    http.Handler // GET /download/{ticket}: the ticket is the right
 	log   *slog.Logger
+}
+
+// appFiles are the app's own files, served to paired devices under fixed
+// names: the page and every module it imports. Never a path from the
+// request, and nothing else of the web directory travels.
+var appFiles = []struct{ path, name, ctype string }{
+	{"/", "index.html", "text/html; charset=utf-8"},
+	{"/app.js", "app.js", "text/javascript; charset=utf-8"},
+	{"/shell.js", "shell.js", "text/javascript; charset=utf-8"},
+	{"/states.js", "states.js", "text/javascript; charset=utf-8"},
+	{"/dashboard.js", "dashboard.js", "text/javascript; charset=utf-8"},
+	{"/agents.js", "agents.js", "text/javascript; charset=utf-8"},
+	{"/home.js", "home.js", "text/javascript; charset=utf-8"},
+	{"/local.js", "local.js", "text/javascript; charset=utf-8"},
+	{"/credentials.js", "credentials.js", "text/javascript; charset=utf-8"},
+	{"/settings.js", "settings.js", "text/javascript; charset=utf-8"},
+	{"/devices.js", "devices.js", "text/javascript; charset=utf-8"},
+	{"/models.js", "models.js", "text/javascript; charset=utf-8"},
+	{"/network.js", "network.js", "text/javascript; charset=utf-8"},
+	{"/session.js", "session.js", "text/javascript; charset=utf-8"},
+	{"/harness-form.js", "harness-form.js", "text/javascript; charset=utf-8"},
+	{"/agent.js", "agent.js", "text/javascript; charset=utf-8"},
+	{"/icon.svg", "icon.svg", "image/svg+xml"},
+	{"/eye.svg", "eye.svg", "image/svg+xml"},
+	{"/eye-off.svg", "eye-off.svg", "image/svg+xml"},
+	{"/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json"},
+	{"/icon-192.png", "icon-192.png", "image/png"},
+	{"/icon-512.png", "icon-512.png", "image/png"},
 }
 
 func (rl *remoteListener) handler() http.Handler {
@@ -38,6 +67,18 @@ func (rl *remoteListener) handler() http.Handler {
 	mux.HandleFunc("GET /pair.js", rl.static("pair.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("POST /api/pair", rl.pair)
 	mux.HandleFunc("GET /ca.pem", rl.ca)
+	for _, f := range appFiles {
+		pat := "GET " + f.path
+		if f.path == "/" {
+			pat = "GET /{$}" // only the root: "/api/anything" must not land on the page
+		}
+		mux.HandleFunc(pat, rl.static(f.name, f.ctype))
+	}
+	if rl.dl != nil {
+		// A download link cannot carry a header, so the single-use
+		// ticket in it is the whole right - exactly as on loopback.
+		mux.Handle("GET /download/{ticket}", rl.dl)
+	}
 	mux.HandleFunc("/", rl.device)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil {
@@ -131,7 +172,7 @@ func (rl *remoteListener) device(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		rl.api.ServeHTTP(w, r.WithContext(withRemoteDevice(r.Context(), name)))
+		rl.api.ServeHTTP(w, r.WithContext(withRemoteDevice(r.Context(), name, hashToken(token))))
 		return
 	}
 	http.NotFound(w, r)
@@ -166,7 +207,13 @@ func (rl *remoteListener) static(name, ctype string) http.HandlerFunc {
 	}
 }
 
-// withRemoteDevice tells the device API which paired device is asking.
-func withRemoteDevice(ctx context.Context, name string) context.Context {
-	return context.WithValue(ctx, remoteDeviceKey{}, name)
+// withRemoteDevice tells the device API which paired device is asking:
+// its name for display, and its token hash so "remove this device" can
+// unpair exactly this one even when two phones carry the same name.
+func withRemoteDevice(ctx context.Context, name, hash string) context.Context {
+	ctx = context.WithValue(ctx, remoteDeviceKey{}, name)
+	return context.WithValue(ctx, remoteDeviceHashKey{}, hash)
 }
+
+// remoteDeviceHashKey carries the calling device's token hash.
+type remoteDeviceHashKey struct{}

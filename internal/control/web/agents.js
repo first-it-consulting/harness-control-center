@@ -74,14 +74,17 @@ export function agentsView(deps, opts) {
     h("p", { class: "muted" }, "Every agent you have, and what each one is doing right now."));
   const note = h("p", { class: "agents-note muted" });
   const body = h("tbody", {});
-  const table = h("div", { class: "table-wrap" },
+  const table = h("div", { class: "table-wrap agents-table" },
     h("table", {},
       h("thead", {}, h("tr", {},
         h("th", {}, "Agent"), h("th", {}, "Status"), h("th", {}, "Runner"),
         h("th", {}, "Next / last run"))),
       body));
+  // On a phone the same list is a stack of cards: one row per agent, no
+  // sideways table. Both are in the page; the CSS shows one.
+  const cards = h("div", { class: "agents-cards" });
 
-  root.replaceChildren(head, tools, note, table);
+  root.replaceChildren(head, tools, note, table, cards);
 
   async function load() {
     const d = await api("GET", "/api/agents");
@@ -145,13 +148,31 @@ export function agentsView(deps, opts) {
       const why = agents.length === 0 ? "No agents yet. Start one with New agent."
         : "No agent matches this search.";
       body.replaceChildren(h("tr", {}, h("td", { colspan: "4" }, h("p", { class: "muted" }, why))));
+      cards.replaceChildren(h("p", { class: "muted" }, why));
       lastKey = "";
       return;
     }
     if (key !== lastKey) {
       body.replaceChildren(...list.map(row));
+      cards.replaceChildren(...list.map(cardRow));
       lastKey = key;
     }
+  }
+
+  function cardRow(a) {
+    const hint = a.approvals > 0 ? a.approvals + (a.approvals === 1 ? " approval" : " approvals")
+      : a.waiting > 0 ? "waits for you" : "";
+    const when = !a.nextRun ? (a.lastEvent || a.finished) : a.nextRun;
+    const href = "#/agent/" + encodeURIComponent(a.name);
+    return h("a", { class: "card agents-card", href },
+      h("div", { class: "agents-card-top" },
+        h("b", {}, a.name),
+        h("span", { class: "agents-state" },
+          h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
+          tip(h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status), why(a.status)))),
+      h("p", { class: "muted" }, a.error || a.description || ""),
+      h("p", { class: "muted" }, [a.runner ? a.runner + (a.runnerOffline ? " (offline)" : "") : "",
+        a.nextRun ? "next " + fmtTime(a.nextRun) : when ? "last " + fmtTime(when) : "", hint].filter(Boolean).join(" - ")));
   }
 
   function row(a) {

@@ -22,7 +22,9 @@ import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 // The shell (sidebar, main area, kill switch) is built first: the pages
 // render into what it hands back, and the approvals banner and the notice
 // live above them.
-const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything() }, document.getElementById("shell"));
+const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
+  homeTitle: () => (deviceName !== null ? "Agents" : "New agent") },
+document.getElementById("shell"));
 
 const view = shell.view;
 const dialog = document.getElementById("dialog");
@@ -50,7 +52,13 @@ spec:
 // to a server) and stays in sessionStorage, which only this origin (this
 // port) can read. It is sent in a header; there is no cookie.
 const SESSION_KEY = "hcc-session";
+// A paired device keeps its token in localStorage (pair.js put it there)
+// and sends it in the same header. Same header, different store: the
+// server tells the two apart by which book holds the value.
+const DEVICE_KEY = "hcc-device-token";
 let session = "";
+let deviceMode = false;
+let deviceName = null;
 
 function loadSession() {
   if (location.hash.startsWith("#session=")) {
@@ -67,6 +75,14 @@ function loadSession() {
     session = sessionStorage.getItem(SESSION_KEY) || "";
   } catch {
     session = "";
+  }
+  if (!session) {
+    try {
+      session = localStorage.getItem(DEVICE_KEY) || "";
+      deviceMode = session !== "";
+    } catch {
+      session = "";
+    }
   }
 }
 
@@ -178,6 +194,13 @@ function fail(err) {
       clearInterval(refresh);
       refresh = null;
     }
+    if (deviceMode) {
+      show(h("div", { class: "empty" },
+        h("h1", {}, "This device is not paired any more"),
+        h("p", {}, "Someone removed it from the paired list, or its thirty days have passed."),
+        h("a", { class: "button primary", href: "/pair" }, "Open the pairing page")));
+      return;
+    }
     show(h("div", { class: "empty" },
       h("h1", {}, "Not signed in"),
       h("p", {}, "Open the link that \"hcc control serve\" printed in your terminal.")));
@@ -255,7 +278,7 @@ function route() {
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     schedules: () => schedulesView(),
     sessions: () => (parts[1] && parts[2] ? redirectToAgent(parts[1], parts[2]) : location.replace("#/agents")),
-    devices: () => devicesView({ h, api, set, show, fail, say }),
+    devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
@@ -302,8 +325,16 @@ function homeConfirm(c, extra) {
   dialog.showModal();
 }
 
-// homePage is the front page: one question, one box.
+// homePage is the front page: one question, one box. A phone does not
+// get the question: creating and editing agents is a computer act.
 async function homePage() {
+  if (deviceName) {
+    show(h("div", { class: "empty" },
+      h("h1", {}, "Agents"),
+      h("p", {}, "Creating and editing agents is done on your computer. From here you watch and steer them."),
+      h("a", { class: "button primary", href: "#/agents" }, "All agents")));
+    return;
+  }
   const root = h("div", {});
   show(root);
   const page = homeView({
@@ -397,7 +428,7 @@ async function agentPage(harness, runner, id) {
   }
   const root = h("div", {});
   show(root);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView, remote: deviceName !== null },
     { harness, runner: runner || "", id: id || "", root });
   const tick = async () => {
     await page.load();
@@ -1135,8 +1166,61 @@ async function loadApprovals() {
   // The three most recent decisions ride along, so "who answered that,
   // and why" reads here too and not only on the agent's own page.
   const done = (dec.decisions || []).slice(-3).reverse();
+  if (deviceMode) {
+    set(approvalsBox, ...phoneApprovals(data.approvals, done));
+    return;
+  }
   set(approvalsBox, ...data.approvals.map(approvalCard), ...done.map(decidedLine));
   approvalsBox.hidden = data.approvals.length === 0;
+}
+
+// On a phone the full approval cards would eat half of every page and
+// repeat what the agent's own page shows. So the banner is one line that
+// opens the agent behind the oldest request, and a decision is what it
+// is: a notice. It shows for a few seconds and leaves; the agent's own
+// page keeps the record.
+function currentJob() {
+  const parts = (location.hash || "").replace(/^#\//, "").split("/");
+  if (parts[0] === "job" && parts.length >= 3) {
+    return { runner: decodeURIComponent(parts[1]), id: decodeURIComponent(parts[2]) };
+  }
+  if (parts[0] === "agent" && parts.length >= 4) {
+    return { runner: decodeURIComponent(parts[2]), id: decodeURIComponent(parts[3]) };
+  }
+  return null;
+}
+
+const seenDecisions = new Set();
+let decisionsSeeded = false;
+
+function phoneApprovals(asks, done) {
+  const out = [];
+  // The agent page of the waiting job shows its own card already; the
+  // strip is for what waits elsewhere, and it says whose it is.
+  const here = currentJob();
+  const away = asks.filter((a) => !(here && a.runner === here.runner && a.jobId === here.id));
+  if (away.length > 0) {
+    const first = away[0];
+    out.push(h("a", {
+      class: "approval-strip",
+      href: "#/job/" + encodeURIComponent(first.runner) + "/" + encodeURIComponent(first.jobId),
+    }, first.harness + ": " + (away.length === 1 ? "1 approval waits" : away.length + " approvals wait") + " - Open"));
+  }
+  if (!decisionsSeeded) {
+    // Decisions made before this page opened are history, not news.
+    for (const d of done) seenDecisions.add(d.id);
+    decisionsSeeded = true;
+  }
+  for (const d of done) {
+    if (seenDecisions.has(d.id)) continue;
+    seenDecisions.add(d.id);
+    const n = decidedLine(d);
+    n.classList.add("notice");
+    out.push(n);
+    setTimeout(() => n.remove(), 5000);
+  }
+  approvalsBox.hidden = out.length === 0;
+  return out;
 }
 
 function decidedLine(d) {
@@ -1205,6 +1289,15 @@ const SETTINGS_PAGE = [
 ];
 
 function settingsView() {
+  if (deviceName) {
+    const pages = SETTINGS_PAGE.filter(([route]) => ["devices", "runs", "usage"].includes(route));
+    show(h("div", {},
+      h("h1", {}, "Settings"),
+      h("p", { class: "muted" }, "Runners, connections, network, secrets and harness files are managed on your computer."),
+      h("div", { class: "cards" }, ...pages.map(([route, title, why]) =>
+        h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));
+    return;
+  }
   show(h("div", {},
     h("h1", {}, "Settings"),
     h("p", { class: "muted" }, "Everything advanced lives here. The pages above the sidebar are the everyday ones."),
@@ -1221,6 +1314,12 @@ async function start() {
   } catch (err) {
     fail(err);
     return;
+  }
+  if (deviceMode) {
+    // Only a paired device gets an answer here; the name also tells every
+    // page which side of the allowlist it is on.
+    const me = await api("GET", "/api/me").catch(() => null);
+    deviceName = (me && me.name) || "(this device)";
   }
   window.addEventListener("hashchange", route);
   route();
