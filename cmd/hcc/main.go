@@ -49,6 +49,8 @@ Plugins (each runs in a sandbox of its own on the runner):
 Control Center:
   control serve [--listen 127.0.0.1:7878]   the web UI, on this computer only
   control mcp              a read-only MCP server on stdin/stdout, for your own assistant
+  control install          keep it up on this Mac (starts at login; other systems: prints how)
+  control uninstall        undo control install
 
 Runner:
   runner serve --config <file>   run the runner daemon
