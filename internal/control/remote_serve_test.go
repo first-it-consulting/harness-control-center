@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -308,5 +309,32 @@ func TestRemoteBadTokensRateLimited(t *testing.T) {
 	rep = doRemote(t, srv, "GET", "/api/me", "", map[string]string{sessionHeader: out.Token})
 	if rep.code != http.StatusTooManyRequests {
 		t.Errorf("a good token from the blocked address got %d, want 429", rep.code)
+	}
+}
+
+// A module graph is only as good as the registry: app.js importing a new
+// file that appFiles does not serve breaks the whole app on every phone
+// at once (the browser fails the import chain, not one page). This reads
+// the served scripts' own imports, so a new web/*.js cannot be added to
+// the app without adding it to the remote listener too.
+func TestRemoteServesEveryImportedModule(t *testing.T) {
+	served := map[string]bool{}
+	for _, f := range appFiles {
+		served[f.name] = true
+	}
+	imports := regexp.MustCompile(`from "\./([A-Za-z0-9._-]+\.js)"`)
+	for _, f := range appFiles {
+		if !strings.HasSuffix(f.name, ".js") {
+			continue
+		}
+		src, err := webFS.ReadFile("web/" + f.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range imports.FindAllStringSubmatch(string(src), -1) {
+			if !served[m[1]] {
+				t.Errorf("%s imports ./%s, which the remote listener does not serve", f.name, m[1])
+			}
+		}
 	}
 }
