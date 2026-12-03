@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -98,7 +99,7 @@ func TestAgentInstallThenStop(t *testing.T) {
 	if err != nil || !started || !fl.loaded {
 		t.Fatalf("started %v loaded %v err %v", started, fl.loaded, err)
 	}
-	if fi, err := os.Stat(a.Plist); err != nil || fi.Mode().Perm() != 0o644 {
+	if fi, err := os.Stat(a.Plist); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644) {
 		t.Fatalf("plist mode: %v %v", fi, err)
 	}
 	if err := a.Stop(context.Background()); err != nil {

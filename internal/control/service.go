@@ -121,7 +121,7 @@ EOF
 // clean exit stopped until the next login.
 func IsAddrInUse(err error) bool {
 	var errno syscall.Errno
-	return errors.As(err, &errno) && errno == syscall.EADDRINUSE
+	return errors.As(err, &errno) && errnoInUse(errno)
 }
 
 // stayUpService is what the Settings switch needs from the service;
