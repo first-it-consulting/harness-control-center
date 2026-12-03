@@ -156,8 +156,8 @@ function pairCard(ui) {
     try {
       const pc = await api("POST", "/api/remote/paircode");
       if (timer) clearInterval(timer);
-      const code = h("b", { class: "pair-code" }, pc.code);
-      const img = h("img", { src: "/api/remote/qr.png", alt: "QR code for pairing", width: 220, height: 220 });
+      const code = h("b", {}, pc.code);
+      const canvas = drawQR(h, pc.qr);
       const msg = h("p", { class: "muted" }, "Works once, for five minutes.");
       const tick = () => {
         const left = Math.max(0, Math.round((new Date(pc.expiresAt) - Date.now()) / 1000));
@@ -166,7 +166,7 @@ function pairCard(ui) {
       };
       tick();
       timer = setInterval(tick, 1000);
-      out.replaceChildren(h("p", {}, "Code: ", code), img, msg);
+      out.replaceChildren(h("p", {}, "Code: ", code), canvas, msg);
     } catch (err) {
       fail(err);
     }
@@ -174,6 +174,33 @@ function pairCard(ui) {
   return h("div", { class: "card" }, h("h2", {}, "Add a device"), out,
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: make }, "Show a code")),
     h("p", { class: "muted" }, "On the phone, open the pairing address shown above (or scan the QR) and type this code."));
+}
+
+// drawQR paints the module matrix the paircode response carries - one
+// string per row, "1" dark - on a canvas. An <img> request carries no
+// session header, so the code travels as data and the page draws it:
+// black on white with the standard's four-module quiet zone.
+function drawQR(h, rows) {
+  const quiet = 4;
+  const scale = 6;
+  const size = (rows.length + 2 * quiet) * scale;
+  const canvas = h("canvas", { width: String(size), height: String(size) },
+    "A QR code for pairing. If it cannot be shown, open the pairing address and type this code.");
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#000000";
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      for (let c = 0; c < row.length; c++) {
+        if (row[c] === "1") {
+          ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+        }
+      }
+    }
+  }
+  return canvas;
 }
 
 function devicesCard(ui) {

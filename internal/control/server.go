@@ -134,15 +134,13 @@ type Server struct {
 	hub *remoteHub
 	// cfgMu serializes every read-modify-write of control.yaml. It is
 	// a leaf: nothing under it takes the hub's or the server's lock.
-	cfgMu         sync.Mutex
-	remoteMu      sync.Mutex
-	remoteSrv     *http.Server
-	remoteAddr    string // what the listener actually bound
-	remoteFP      string // our CA's fingerprint, "" with the user's certificate
-	remoteCAPEM   []byte
-	remoteHosts   []string
-	lastPairURL   string
-	lastPairUntil time.Time
+	cfgMu       sync.Mutex
+	remoteMu    sync.Mutex
+	remoteSrv   *http.Server
+	remoteAddr  string // what the listener actually bound
+	remoteFP    string // our CA's fingerprint, "" with the user's certificate
+	remoteCAPEM []byte
+	remoteHosts []string
 }
 
 // NewServer returns a Control Center using the config file at cfgPath and
@@ -236,7 +234,6 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/remote", s.remoteGet)
 	mux.HandleFunc("PUT /api/remote", s.remotePut)
 	mux.HandleFunc("POST /api/remote/paircode", s.paircode)
-	mux.HandleFunc("GET /api/remote/qr.png", s.pairQR)
 	mux.HandleFunc("GET /api/remote/ca.pem", s.remoteCA)
 	mux.HandleFunc("GET /api/devices", s.devicesGet)
 	mux.HandleFunc("DELETE /api/devices/{name}", s.deviceDelete)

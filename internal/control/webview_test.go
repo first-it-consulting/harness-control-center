@@ -2255,3 +2255,117 @@ if (title.textContent !== "Devices") throw new Error("title after devices: " + t
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
+
+// TestPairCardDrawsACanvas checks the pair card the user reported broken
+// ("qr code not working"): the code used to arrive as an <img> from
+// /api/remote/qr.png, and an image request carries no session header, so
+// the browser got a 401 and a broken picture. The paircode response now
+// carries the matrix and the page paints it on a canvas - and the card
+// must hold nothing that needs a header an <img> cannot send.
+func TestPairCardDrawsACanvas(t *testing.T) {
+	runViewTest(t, pairCardBody, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+const pairCardBody = `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+
+const walk = (el, out = []) => {
+  for (const c of el.childNodes || []) { out.push(c); walk(c, out); }
+  return out;
+};
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+
+// A 21x21 version-1 symbol: the three finder corners and one dark centre,
+// enough to check where the page paints a module.
+const row = (c) => {
+  const a = new Array(21).fill("0");
+  const set = (r, col) => { a[col] = "1"; };
+  for (let i = 0; i < 7; i++) { set(0, i); set(6, i); set(i, 0); set(i, 6); set(0, 14 + i); set(6, 14 + i); set(i, 20); set(i, 14); }
+  for (let i = 2; i <= 4; i++) { set(2, i); set(4, i); set(2, 20 - i); set(4, 20 - i); set(i, 2); set(i, 18); }
+  for (let i = 2; i <= 4; i++) for (let j = 2; j <= 4; j++) set(i, j);
+  for (let i = 2; i <= 4; i++) for (let j = 16; j <= 18; j++) set(i, j);
+  set(10, 10); // one lone dark module mid-field: an offset check
+  return a.join("");
+};
+// A row of the wrong length would be skipped in silence and blamed on
+// the canvas, so a builder bug says so here, once.
+const MATRIX = [];
+for (let r = 0; r < 21; r++) {
+  const s = row(r);
+  if (s.length !== 21) throw new Error("test matrix row is " + s.length + " modules: " + s);
+  MATRIX.push(s);
+}
+
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/remote") {
+    return { listen: "192.168.1.10:7443", hosts: ["hcc.home.arpa"], running: true, ownCA: false, fingerprint: "" };
+  }
+  if (path === "/api/service") return { supported: true, installed: false };
+  if (path === "/api/devices") return { devices: [] };
+  if (path === "/api/remote/paircode") {
+    return { code: "QFK4M7YD", url: "https://hcc.home.arpa:7443/pair?code=QFK4M7YD",
+      expiresAt: new Date(Date.now() + 300000).toISOString(), qr: MATRIX };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The canvas answers the way a browser's does; the recorder below is the
+// painting the test reads back.
+const painted = [];
+const ctx = {
+  fillStyle: "",
+  fillRect: (x, y, w, h) => { painted.push({ x, y, w, h, fill: ctx.fillStyle }); },
+};
+const root = document.createElement("div");
+const show = (el) => root.replaceChildren(el);
+const realCreate = document.createElement;
+document.createElement = (tag) => {
+  const el = realCreate.call(document, tag);
+  if (tag === "canvas") el.getContext = () => ctx;
+  return el;
+};
+const ui = { h, api, set: (el, ...kids) => el.replaceChildren(...kids), show, fail: (e) => { throw e; },
+  say: () => {}, deviceName: null };
+await devicesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+
+const button = walk(root).find((c) => c.tagName === "button" && c.textContent === "Show a code");
+if (!button) throw new Error("the card offers no way to a code");
+button.click();
+await new Promise((r) => setTimeout(r, 0));
+if (!calls.includes("POST /api/remote/paircode")) throw new Error("the code was never asked for");
+
+const canvases = byTag(root, "canvas");
+if (canvases.length !== 1) throw new Error("the card draws " + canvases.length + " canvases, want 1");
+const canvas = canvases[0];
+if (canvas.getAttribute("width") !== "174" || canvas.getAttribute("height") !== "174") {
+  throw new Error("canvas is " + canvas.getAttribute("width") + "x" + canvas.getAttribute("height") +
+    ", want (21+2*4)*6 = 174");
+}
+// A canvas paints nothing a reader can hear, so it carries fallback
+// words - and the code beside it is the way in without a camera.
+if (!canvas.textContent.includes("type this code")) {
+  throw new Error("the canvas says nothing to a reader: " + canvas.textContent);
+}
+// No image may fetch what only a session can read: an <img> carries no header.
+const imgs = byTag(root, "img");
+if (imgs.length !== 0) throw new Error("the card reaches for an image: " + imgs.map((i) => i.getAttribute("src")).join(","));
+
+// The painting: white first, then one black module per dark cell, at the
+// quiet-zone offset - (col+4)*6 across, (row+4)*6 down.
+if (painted.length === 0) throw new Error("nothing was painted");
+if (painted[0].fill !== "#ffffff" || painted[0].w !== 174) throw new Error("the canvas is not washed white first");
+const darks = painted.slice(1);
+if (darks.some((p) => p.fill !== "#000000" || p.w !== 6 || p.h !== 6)) {
+  throw new Error("a module was painted the wrong size or colour");
+}
+let wantDarks = 0;
+for (const r of MATRIX) wantDarks += (r.match(/1/g) || []).length;
+if (darks.length !== wantDarks) throw new Error("painted " + darks.length + " modules, the matrix has " + wantDarks);
+const at = (r, c) => darks.some((p) => p.x === (c + 4) * 6 && p.y === (r + 4) * 6);
+if (!at(0, 0) || !at(0, 6) || !at(6, 6)) throw new Error("the finder corner is not where the matrix says");
+if (!at(10, 10)) throw new Error("the lone mid-field module is not where the matrix says");
+if (at(0, 7)) throw new Error("a light module was painted dark");
+console.log("OK");
+`

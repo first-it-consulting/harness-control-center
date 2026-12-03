@@ -42,8 +42,11 @@ func TestRemoteOffByDefault(t *testing.T) {
 	if code := ts.do("POST", "/api/remote/paircode", nil, nil); code != 400 {
 		t.Errorf("a code while remote is off: %d, want 400", code)
 	}
-	if rec := ts.raw("GET", "/api/remote/qr.png", "", nil); rec.Code != 404 {
-		t.Errorf("qr.png with no code: %d", rec.Code)
+	// The QR image route is gone: an <img> request carries no session
+	// header, so the page gets the matrix from the paircode response
+	// instead. A request for the old route is a plain unknown path.
+	if rec := ts.raw("GET", "/api/remote/qr.png", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("the removed qr.png route: %d, want 404", rec.Code)
 	}
 }
 
@@ -74,10 +77,11 @@ func TestRemoteOnOff(t *testing.T) {
 	if !strings.Contains(string(data), "listen: 127.0.0.1:0") {
 		t.Errorf("control.yaml lost the remote block:\n%s", data)
 	}
-	// A code exists now, and the QR with it.
+	// A code exists now, and the QR matrix the page draws with it.
 	var pc struct {
-		Code string `json:"code"`
-		URL  string `json:"url"`
+		Code string   `json:"code"`
+		URL  string   `json:"url"`
+		QR   []string `json:"qr"`
 	}
 	if code := ts.do("POST", "/api/remote/paircode", nil, &pc); code != 200 {
 		t.Fatalf("paircode: %d", code)
@@ -85,9 +89,70 @@ func TestRemoteOnOff(t *testing.T) {
 	if len(pc.Code) != 8 || !strings.HasPrefix(pc.URL, "https://hcc.test:") {
 		t.Errorf("paircode: %+v", pc)
 	}
-	rec := ts.raw("GET", "/api/remote/qr.png", "", nil)
-	if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), "\x89PNG") {
-		t.Errorf("qr.png: %d, not a PNG", rec.Code)
+	// The matrix is a square of "0"/"1" rows - a QR version 1-10 is
+	// 21..57 modules wide - and carries no other character, because the
+	// page paints exactly what these rows say. And the pairing patterns
+	// sit where ISO/IEC 18004 puts them, so a camera reads the same
+	// symbol the qr package drew: a response that only looks like a
+	// matrix is worth nothing to a phone.
+	if len(pc.QR) < 21 || len(pc.QR) > 57 {
+		t.Fatalf("qr rows: %d, want a version 1-10 symbol", len(pc.QR))
+	}
+	size := len(pc.QR)
+	dark := func(r, c int) bool {
+		if r < 0 || c < 0 || r >= size || c >= size || pc.QR[r][c] != '1' {
+			return false
+		}
+		return true
+	}
+	for i, row := range pc.QR {
+		if len(row) != size {
+			t.Fatalf("qr row %d: %d modules, want %d", i, len(row), size)
+		}
+		if strings.Trim(row, "01") != "" {
+			t.Fatalf("qr row %d: %q holds more than 0 and 1", i, row)
+		}
+	}
+	// The three finder patterns are the standard's 7x7 squares: a dark
+	// ring, a light ring, a 3x3 dark centre.
+	for _, corner := range [][2]int{{0, 0}, {0, size - 7}, {size - 7, 0}} {
+		r0, c0 := corner[0], corner[1]
+		for i := 0; i < 7; i++ {
+			for j := 0; j < 7; j++ {
+				ring := i == 0 || i == 6 || j == 0 || j == 6
+				inner := i >= 2 && i <= 4 && j >= 2 && j <= 4
+				want := ring || inner
+				if got := dark(r0+i, c0+j); got != want {
+					t.Fatalf("finder at (%d,%d)+(row %d, col %d): %v, the standard says %v", r0, c0, i, j, got, want)
+				}
+			}
+		}
+	}
+	// The separators beside each finder stay light, and the timing
+	// patterns run alternating from the edge along rows and columns 6 -
+	// together they pin the axes, so a transposed matrix cannot pass.
+	for _, sep := range []struct{ r0, c0, dr, dc int }{
+		// Left finders: the column at 7, rows 0..7. Top finders: the
+		// row at 7, columns 0..7 and size-8..size-1. Bottom-left
+		// finder: the row at size-8, columns 0..7.
+		{0, 7, 1, 0}, {7, 0, 0, 1},
+		{0, size - 8, 1, 0}, {7, size - 8, 0, 1},
+		{size - 8, 0, 0, 1},
+	} {
+		for i := 0; i < 8; i++ {
+			r, c := sep.r0+sep.dr*i, sep.c0+sep.dc*i
+			if dark(r, c) {
+				t.Fatalf("the separator at (row %d, col %d) is not light", r, c)
+			}
+		}
+	}
+	for i := 8; i < size-8; i++ {
+		if dark(6, i) != (i%2 == 0) {
+			t.Fatalf("horizontal timing at column %d: %v, want %v", i, dark(6, i), i%2 == 0)
+		}
+		if dark(i, 6) != (i%2 == 0) {
+			t.Fatalf("vertical timing at row %d: %v, want %v", i, dark(i, 6), i%2 == 0)
+		}
 	}
 	// Off again.
 	if code := ts.do("PUT", "/api/remote", map[string]any{"listen": ""}, nil); code != 200 {

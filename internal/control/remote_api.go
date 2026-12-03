@@ -126,7 +126,6 @@ func (s *Server) remoteStop() {
 	s.remoteFP = ""
 	s.remoteCAPEM = nil
 	s.remoteHosts = nil
-	s.lastPairURL, s.lastPairUntil = "", time.Time{}
 	s.remoteMu.Unlock()
 	if srv != nil {
 		_ = srv.Close()
@@ -349,33 +348,17 @@ func (s *Server) paircode(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	exp := time.Now().Add(pairCodeTTL)
-	s.remoteMu.Lock()
-	s.lastPairURL, s.lastPairUntil = url, exp
-	s.remoteMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"code": code, "url": url, "expiresAt": exp})
-}
-
-func (s *Server) pairQR(w http.ResponseWriter, r *http.Request) {
-	s.remoteMu.Lock()
-	url, until := s.lastPairURL, s.lastPairUntil
-	s.remoteMu.Unlock()
-	if url == "" || time.Now().After(until) {
-		http.NotFound(w, r)
-		return
-	}
+	// The page draws the code itself: an <img> request carries no
+	// session header, so a PNG route would 401 in the browser. The
+	// matrix travels in this response, which the page fetches with its
+	// session header, and nothing leaves the loopback that could be
+	// fetched by a request that cannot prove the session.
 	m, err := qr.Encode([]byte(url))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	const scale, quiet = 8, 4
-	img, err := qr.PNG(m, scale, quiet)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	w.Header().Set("Content-Type", "image/png")
-	_, _ = w.Write(img)
+	writeJSON(w, http.StatusOK, map[string]any{"code": code, "url": url, "expiresAt": exp, "qr": m.Rows()})
 }
 
 func (s *Server) remoteCA(w http.ResponseWriter, r *http.Request) {

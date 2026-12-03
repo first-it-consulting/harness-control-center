@@ -173,7 +173,6 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 		{"GET", "/api/remote", ""},
 		{"PUT", "/api/remote", `{"listen":"","hosts":[]}`},
 		{"POST", "/api/remote/paircode", `{}`},
-		{"GET", "/api/remote/qr.png", ""},
 		{"POST", "/api/logout", `{}`},
 		{"GET", "/api/service", ""},
 		{"POST", "/api/service", `{"on":true}`},
