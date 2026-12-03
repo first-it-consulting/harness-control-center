@@ -25,7 +25,7 @@ Real-VM tests need a Linux/KVM runner host (the dev host is `hcc-dev`, reached o
 ```sh
 make deploy-runner HOST=hcc-dev TARGET=server:hcc-dev   # build linux binaries, install runner + images
 make e2e E2E_HOST=hcc-dev                                # e2e build tag, real Firecracker
-bin/hcc control serve                                    # the web UI on 127.0.0.1:7878 (prints a login link)
+bin/hcc control serve                                    # the web UI on 127.0.0.1:7878 (open it with hcc control open)
 bin/hcc run --ssh hcc-dev --yes <harness.yaml>           # run a harness on the runner and follow it
 ```
 

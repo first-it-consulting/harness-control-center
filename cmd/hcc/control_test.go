@@ -116,3 +116,69 @@ func TestControlServeStandsDownWhenThePortIsTaken(t *testing.T) {
 		t.Errorf("out: %q", out.String())
 	}
 }
+
+// hcc control open reads the running Control Center's link and opens it;
+// when nothing runs there it says so plainly.
+func TestControlOpenNotRunning(t *testing.T) {
+	var out, errOut strings.Builder
+	code := cmdControl([]string{"open", "--dir", t.TempDir()}, strings.NewReader(""), &out, &errOut)
+	if code != exitInvalid {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(out.String()+errOut.String(), "not running") {
+		t.Errorf("message: %q / %q", out.String(), errOut.String())
+	}
+}
+
+func TestControlOpenStaleLink(t *testing.T) {
+	dir := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close() // nothing behind it any more
+	if err := control.WriteLoginLink(dir, "http://"+addr+"/login?token=x"); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	code := cmdControl([]string{"open", "--dir", dir}, strings.NewReader(""), &out, &errOut)
+	if code != exitInvalid || !strings.Contains(out.String()+errOut.String(), "not running") {
+		t.Fatalf("exit %d out %q err %q", code, out.String(), errOut.String())
+	}
+}
+
+func TestControlOpenRuns(t *testing.T) {
+	dir := t.TempDir()
+	link := "http://127.0.0.1:1/login?token=x" // probe stubbed below
+	if err := control.WriteLoginLink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	oldOpen, oldProbe := openBrowser, linkAlive
+	opened := ""
+	alive := true
+	openBrowser = func(u string) error { opened = u; return nil }
+	linkAlive = func(string) bool { return alive }
+	t.Cleanup(func() { openBrowser, linkAlive = oldOpen, oldProbe })
+
+	var out, errOut strings.Builder
+	if code := cmdControl([]string{"open", "--dir", dir}, strings.NewReader(""), &out, &errOut); code != exitOK || opened != link {
+		t.Fatalf("exit %d opened %q err %q", code, opened, errOut.String())
+	}
+	opened = ""
+	out.Reset()
+	if code := cmdControl([]string{"open", "--print", "--dir", dir}, strings.NewReader(""), &out, &errOut); code != exitOK {
+		t.Fatalf("--print exit %d", code)
+	}
+	if opened != "" {
+		t.Error("--print opened a browser anyway")
+	}
+	if !strings.Contains(out.String(), link) {
+		t.Errorf("--print output: %q", out.String())
+	}
+	alive = false
+	out.Reset()
+	if code := cmdControl([]string{"open", "--dir", dir}, strings.NewReader(""), &out, &errOut); code != exitInvalid || opened != "" {
+		t.Errorf("dead link: exit %d opened %q", code, opened)
+	}
+}

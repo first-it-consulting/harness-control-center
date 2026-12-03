@@ -113,7 +113,10 @@ uninstall` undoes it. Where hcc cannot install a service, it prints the
 real instructions instead of pretending. The installed agent and a
 terminal `hcc control serve` will meet on the port: whoever holds it
 serves, the other stands down with a clean exit, which launchd does not
-restart - no crash-loop between the two.
+restart - no crash-loop between the two. The login link goes to one 0600
+file in the config dir and to no stream a service manager could log -
+`hcc control open` reads it back and opens the browser, `--print` for
+the link itself.
 
 ## Consequences
 

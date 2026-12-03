@@ -108,7 +108,9 @@ configuration and host keys.
 hcc control serve
 ```
 
-It prints a link; open it in your browser. Add your server under
+Run `hcc control serve`, or install it with `hcc control install`, and
+open it with `hcc control open` - the login link lives in one 0600 file
+in the config dir, never in a log. Add your server under
 **Runners** (its ssh host); if it has no runner yet, its card offers
 **Install Runner**, and **Update runner** when a newer version is
 available. Write or paste a harness under **Harnesses**,

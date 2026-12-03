@@ -51,6 +51,7 @@ Control Center:
   control mcp              a read-only MCP server on stdin/stdout, for your own assistant
   control install          keep it up on this Mac (starts at login; other systems: prints how)
   control uninstall        undo control install
+  control open [--print]   open the running Control Center (the link stays in its 0600 file)
 
 Runner:
   runner serve --config <file>   run the runner daemon
