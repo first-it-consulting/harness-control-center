@@ -19,8 +19,10 @@ import (
 // its plugin servers at http://<its proxy>/hcc/v1/mcp/<server> (MCP's
 // streamable HTTP transport, JSON responses only). The runner starts the
 // plugin, in a sandbox of its own, on first use, holds tool calls its
-// approval gates name, and relays everything else as is. The plugin
-// stops with the job.
+// approval gates name, refuses every tool a harness's tool list does not
+// name and filters that server's tools/list answer (the same rules the
+// egress proxy enforces for remote servers), and relays everything else
+// as is. The plugin stops with the job.
 
 // MCPPlugins runs mcp-server plugins for jobs.
 type MCPPlugins interface {
@@ -83,14 +85,41 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "message too large", http.StatusRequestEntityTooLarge)
 		return
 	}
+	a.r.mu.Lock()
+	j := a.job
+	a.r.mu.Unlock()
+	eng, err := policy.New(j.harness)
+	if err != nil {
+		writeRPC(w, mcp.ErrorResponse("", mcp.CodeNotApproved, err.Error()))
+		return
+	}
+	limited := eng.MCPToolLimited(name)
+	// A limited server's request is decided before anything touches the
+	// plugin: a forbidden call is answered here and never written to the
+	// server; a batch that holds one falls whole. The strict read also
+	// catches duplicate keys (a second "name" could hide the forbidden
+	// tool) and batches, which this relay (one message per request)
+	// cannot relay to a plugin anyway: all are refused, fail closed. An
+	// unlimited server's line keeps today's path (mcp.Parse and its
+	// -32700) exactly as before.
+	if limited {
+		refuse, refused, rerr := mcp.Refusal(body, func(tool string) bool {
+			return !eng.AllowsMCPTool(name, tool)
+		})
+		if rerr != nil {
+			writeRPC(w, mcp.ErrorResponse("", mcp.CodeToolNotAllowed, "this request cannot be approved: "+rerr.Error()))
+			return
+		}
+		if refused {
+			writeRPC(w, rpcBody(refuse))
+			return
+		}
+	}
 	msg, err := mcp.Parse(body)
 	if err != nil {
 		writeRPC(w, mcp.ErrorResponse("", -32700, err.Error()))
 		return
 	}
-	a.r.mu.Lock()
-	j := a.job
-	a.r.mu.Unlock()
 	if msg.Method == "tools/call" {
 		if resp := a.gate(req.Context(), j, name, msg, body); resp != nil {
 			writeRPC(w, resp)
@@ -117,7 +146,39 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		writeRPC(w, mcp.ErrorResponse(msg.ID, mcp.CodeUnavailable, err.Error()))
 		return
 	}
+	if limited {
+		// Tools the agent may not call must not even be seen: the answer
+		// is filtered, or refused as a JSON-RPC error when it cannot be
+		// read - never a passthrough. FilterToolsList passes everything
+		// that is not a tool list byte for byte.
+		filtered, ferr := mcp.FilterToolsList(resp, "application/json", func(tool string) bool {
+			return eng.AllowsMCPTool(name, tool)
+		})
+		if ferr != nil {
+			writeRPC(w, mcp.ErrorResponse(msg.ID, mcp.CodeToolNotAllowed,
+				"the tool list could not be checked against the harness: "+ferr.Error()))
+			return
+		}
+		resp = filtered
+	}
 	writeRPC(w, resp)
+}
+
+// rpcBody joins refusal answers (one message, or a batch when there are
+// several), so no waiting client hangs.
+func rpcBody(errs [][]byte) []byte {
+	if len(errs) == 1 {
+		return errs[0]
+	}
+	var b []byte
+	b = append(b, '[')
+	for i, e := range errs {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = append(b, e...)
+	}
+	return append(b, ']')
 }
 
 // gate holds a tool call its job's approval gates name until a person

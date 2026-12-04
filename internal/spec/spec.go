@@ -142,6 +142,10 @@ type MCPServer struct {
 	// Plugin is an installed mcp-server plugin, started for each job in a
 	// sandbox of its own, with its own permissions.
 	Plugin string `yaml:"plugin,omitempty"`
+	// Tools names the tools of this server the agent may call (1..100
+	// names, compared case-insensitively). Omitted: every tool the server
+	// offers, as before; an empty list is a spec error.
+	Tools []string `yaml:"tools,omitempty"`
 }
 
 // EndpointHostPort returns a remote server's host and port.

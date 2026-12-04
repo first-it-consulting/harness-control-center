@@ -426,6 +426,9 @@ class El {
     this.listeners = {};
     this.className = "";
     this._text = "";
+    // A details element starts closed, as in a browser: views set .open
+    // and a person's toggle moves it.
+    if (tag === "details") this.open = false;
     // A form control's value is a property, not an attribute: views read
     // what a person typed through it. A select with nothing chosen answers
     // with its first usable option, the way a browser does.
@@ -476,7 +479,11 @@ class El {
   get checked() { return this._checked ?? this.getAttribute("checked") !== null; }
   set checked(v) { this._checked = Boolean(v); }
   setAttribute(k, v) {
+    // A browser treats details.open as a property, not a stored
+    // attribute: the page (and this stub's harness) assigns it directly.
+    if (k === "open" && this.tagName === "details") { this.open = v !== false && v !== "false"; return; }
     this.attrs[k] = String(v);
+    // (kept for readability: the branch above returns early)
     // A browser reflects a few attributes onto the element: the views
     // read type back after setting it, like the eye button does. For a
     // button that attribute is also its default, and the views that
@@ -484,6 +491,9 @@ class El {
     // gives it - so the default is modelled, not forgotten.
     if (k === "type") this.type = String(v);
     else if (k === "hidden" && v !== "false") this.hidden = true;
+    // A browser reflects a form control's value attribute onto its value
+    // property (until the user types); the views read the value back.
+    else if (k === "value" && (this.tagName === "input" || this.tagName === "textarea" || this.tagName === "select")) this._value = String(v);
   }
   appendChild(c) {
     this.childNodes.push(c);
@@ -2928,4 +2938,92 @@ p = localParts(ui, v({ ready: false, answering: false }), () => {});
 if (p.ready || !text(p.body).includes("Start the runner")) throw new Error("stopped parts: " + text(p.body));
 console.log("OK");
 `, map[string]string{"LOCAL_JS": "local.js"})
+}
+
+// TestFormMCPTools checks the MCP server row's "Allowed tools" field:
+// an empty field says every tool (and keeps the key out of the data, so
+// the YAML stays what one would type by hand), a typed list lands in the
+// document as a list of names, and a server decoded with a list shows
+// the list back.
+func TestFormMCPTools(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+let doc = { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+  spec: { runtime: "claude-code", prompt: "hi", mcp: { servers: [{ name: "notes", url: "https://mcp.example.com/mcp" }] } } };
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; }, say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+// own: the label that directly contains the input (not an ancestor
+// whose text merely starts with it).
+const labels = () => walk(root).filter((c) => c.tagName === "label" && (c.textContent || "").startsWith("Allowed tools") &&
+  (c.childNodes || []).some((k) => k.tagName === "input"));
+const input = (label) => labels().find((c) => (c.textContent || "").startsWith(label))?.childNodes.find((c) => c.tagName === "input") || null;
+
+// The Advanced section opens by itself when the harness names an MCP
+// server, and the row shows the tools field, empty for every tool.
+const tools = input("Allowed tools");
+if (labels().length !== 1) throw new Error("the form has " + labels().length + " Allowed-tools inputs, want one");
+if (!tools) throw new Error("no Allowed tools field for the MCP server");
+if (tools.value !== "") throw new Error("an unlimited server shows: " + tools.value);
+if (!root.textContent.includes("Empty: every tool of the server.")) throw new Error("the empty case is not said plainly");
+if (tools.getAttribute("placeholder") !== "every tool") throw new Error("placeholder: " + tools.getAttribute("placeholder"));
+
+// Typing a list lands in the document as names, split on spaces and commas.
+tools.value = "search, read_file";
+tools.fire("input");
+if (JSON.stringify(doc.spec.mcp.servers[0].tools) !== JSON.stringify(["search", "read_file"])) {
+  throw new Error("typed list = " + JSON.stringify(doc.spec.mcp.servers[0].tools));
+}
+// Clearing it takes the key away (empty means every tool; the YAML must
+// not grow an empty list).
+tools.value = "  ";
+tools.fire("input");
+if ("tools" in doc.spec.mcp.servers[0]) throw new Error("clearing left the key: " + JSON.stringify(doc.spec.mcp.servers[0]));
+// A server decoded with a list shows the list back (re-render the form
+// the way a decode would: find the row and re-run its builder through a
+// fresh editor on the changed document).
+doc = { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+  spec: { runtime: "claude-code", prompt: "hi",
+    mcp: { servers: [{ name: "notes", url: "https://mcp.example.com/mcp", tools: ["search_memory"] }] } } };
+await harnessEditor(ui, "", "");
+await new Promise((r) => setTimeout(r, 0));
+const tools2 = input("Allowed tools");
+if (!tools2 || tools2.value !== "search_memory") {
+  throw new Error("a stored list shows: " + JSON.stringify(tools2 && tools2.value));
+}
+
+// The Advanced section: open by itself (the harness names a server), a
+// person closes it (a toggle, as a browser fires one), and a re-render
+// (typing elsewhere) must not reopen it over their head.
+const adv = () => walk(root).find((c) => c.tagName === "details" && (c.textContent || "").includes("Advanced"));
+if (adv().open !== true) throw new Error("a harness with an MCP server did not open the section");
+adv().open = false;
+adv().fire("toggle");
+const nameInput = walk(root).find((c) => c.tagName === "input" && c.getAttribute("name") === "metadata.name");
+if (!nameInput) throw new Error("no name input to trigger a re-render");
+nameInput.value = "t2";
+nameInput.fire("input");
+if (!adv() || adv().open) throw new Error("the section reopened after a person closed it");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

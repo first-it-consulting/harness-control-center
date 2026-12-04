@@ -20,6 +20,7 @@ var (
 	imageRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,128})?$`)
 	packageRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,127}(@[A-Za-z0-9._-]{1,64})?$`)
 	actionRe     = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*(\.\*)?$`)
+	mcpToolRe    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 	privateNames = []string{".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp", ".fritz.box"}
 )
 
@@ -350,6 +351,39 @@ func validateMCP(m *MCP, p *Permissions, add addFunc) {
 		default:
 			validateRemoteURL(path+".url", s.URL, p, add)
 		}
+		validateMCPTools(path+".tools", s.Name, s.Tools, add)
+	}
+}
+
+// validateMCPTools checks a server's tool allowlist: 1..MaxMCPTools
+// names, each of [A-Za-z0-9_.-] (up to 64), none equal to another after
+// lower-casing (calls are compared case-insensitively, so "Send" and
+// "send" would be one tool written twice). An empty list means the agent
+// may call nothing: such a server is asked for nothing, so the name is
+// refused and the person told to leave it out.
+func validateMCPTools(path, server string, tools []string, add addFunc) {
+	// An omitted field leaves tools nil; "tools: []" decodes to a
+	// non-nil empty slice. Only the written empty list is the error.
+	if tools == nil {
+		return
+	}
+	if len(tools) == 0 || (len(tools) == 1 && strings.TrimSpace(tools[0]) == "") {
+		add(path, "an empty list of tools allows nothing: leave the MCP server %s out instead", server)
+		return
+	}
+	if len(tools) > MaxMCPTools {
+		add(path, "at most %d tools per server", MaxMCPTools)
+	}
+	seen := make(map[string]bool, len(tools))
+	for i, t := range tools {
+		p := fmt.Sprintf("%s[%d]", path, i)
+		switch {
+		case !mcpToolRe.MatchString(t):
+			add(p, "%q is not a tool name (1-64 letters, digits, '_', '.' or '-')", t)
+		case seen[strings.ToLower(t)]:
+			add(p, "duplicate %q", t)
+		}
+		seen[strings.ToLower(t)] = true
 	}
 }
 

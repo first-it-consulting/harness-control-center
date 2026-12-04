@@ -46,7 +46,14 @@ type gatedTransport struct {
 	p    *Proxy
 	host string
 	port int
+	// plain marks the plain-HTTP broker's gate: a path that cannot
+	// carry an Upgrade, so the tunnel rule does not apply.
+	plain bool
 }
+
+// tunnel reports whether this transport guards a CONNECT tunnel (where a
+// bare Upgrade header could hide a whole protocol).
+func (t *gatedTransport) tunnel() bool { return !t.plain }
 
 func (t *gatedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Once the budget is exhausted the job is being stopped: nothing
@@ -59,10 +66,32 @@ func (t *gatedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.host == t.p.ModelHost && t.port == t.p.ModelPort {
 		return t.base.RoundTrip(req)
 	}
+	return t.gate(req)
+}
+
+// limitedEndpoint reports whether eps holds a tool-limited MCP server
+// answering on path (its own path, by the request side's rule).
+func (t *gatedTransport) limitedEndpoint(eps []gatedEndpoint, path string) bool {
+	for _, ep := range eps {
+		if ep.kind == kindMCP && t.p.Policy.MCPToolLimited(ep.Name) &&
+			canonicalPath(ep.Path) == canonicalPath(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// gate is the gate itself, shared by the CONNECT broker's transport and
+// the plain-HTTP broker's (which sets plain).
+func (t *gatedTransport) gate(req *http.Request) (*http.Response, error) {
 	// An upgraded connection (e.g. WebSocket) would carry requests no
-	// gate sees: none while gates are on.
-	if t.p.Inspect && req.Header.Get("Upgrade") != "" {
-		return plainResponse(req, http.StatusForbidden, "connection upgrades are not allowed for a job with approval gates"), nil
+	// gate and no tool list sees: none while anything is inspected (a
+	// tool allowlist makes every job inspected). A job without gates
+	// and without a tool list keeps its upgrades, as before; the plain
+	// path never sees an Upgrade (it is stripped as hop-by-hop), so the
+	// tunnel flag is belt-and-braces there.
+	if t.p.Inspect && t.tunnel() && req.Header.Get("Upgrade") != "" {
+		return plainResponse(req, http.StatusForbidden, "connection upgrades are not allowed for a job with approval gates or an MCP tool allowlist"), nil
 	}
 	actions := policy.HTTPActions(req.Method, req.URL.Path)
 	var details []string
@@ -71,6 +100,16 @@ func (t *gatedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// on paths or in forms the endpoint's URL does not name (A2A also has
 	// a REST binding). Without a body, only reading (GET, HEAD) passes.
 	eps := t.p.gatedEndpoints(t.host, t.port)
+	// Streamable HTTP lets a client open GET <endpoint> as a long-lived
+	// SSE stream for server-initiated messages. Such a stream cannot be
+	// filtered whole (it has no end to read to), so a limited server
+	// declines it the way the spec says a server that does not offer a
+	// stream does: 405, and clients fall back to POST-only. HEAD is a
+	// stream's sibling and refused alike.
+	if len(eps) > 0 && (req.Method == http.MethodGet || req.Method == http.MethodHead) && t.limitedEndpoint(eps, req.URL.Path) {
+		t.p.Log.Warn("egress: MCP stream refused", "job", t.p.JobID, "host", t.host, "method", req.Method, "path", req.URL.Path)
+		return plainResponse(req, http.StatusMethodNotAllowed, "this MCP server does not offer a stream for a job with a tool allowlist"), nil
+	}
 	if len(eps) > 0 && !hasBody(req) && req.Method != http.MethodGet && req.Method != http.MethodHead {
 		t.p.Log.Warn("egress: bodyless request to a gated MCP or A2A host refused", "job", t.p.JobID, "host", t.host, "method", req.Method, "path", req.URL.Path)
 		return plainResponse(req, http.StatusForbidden, "this request cannot be approved: on this host only JSON-RPC messages, and GET or HEAD, can be inspected"), nil
@@ -78,18 +117,37 @@ func (t *gatedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if len(eps) > 0 && hasBody(req) {
 		ep, err := pickEndpoint(eps, req.URL.Path)
 		ce := req.Header.Get("Content-Encoding")
+		var refuse [][]byte // JSON-RPC answers for a refused tool call
 		switch {
 		case err != nil:
 		case ce != "" && !strings.EqualFold(ce, "identity"):
 			err = fmt.Errorf("its body is encoded (%s)", ce)
 		case ep.kind == kindMCP:
-			req, actions, details, err = t.inspectMCP(req, ep.Endpoint, actions)
+			req, actions, details, refuse, err = t.inspectMCP(req, ep.Endpoint, actions)
 		default:
 			req, actions, details, err = t.inspectA2A(req, ep.Endpoint, actions, details)
 		}
+		// A limited server's refusal (a message that cannot be read) is
+		// answered as MCP must: a JSON-RPC error the agent's client can
+		// read. A gated server without a tool list keeps the gate's
+		// HTTP refusal, as before.
+		mcpLimited := ep.kind == kindMCP && t.p.Policy.MCPToolLimited(ep.Name)
 		if err != nil {
 			t.p.Log.Warn("egress: request to a gated MCP or A2A host refused", "job", t.p.JobID, "host", t.host, "path", req.URL.Path, "err", err)
+			if mcpLimited {
+				// A limited server's message that cannot be read is a
+				// refusal the agent must be able to read as MCP: an
+				// HTTP status a proxy may swallow is not enough.
+				return rpcResponses(req, [][]byte{mcp.ErrorResponse("", mcp.CodeToolNotAllowed,
+					"this request cannot be approved: "+sanitizeReason(err.Error()))}), nil
+			}
 			return plainResponse(req, http.StatusForbidden, "this request cannot be approved: "+err.Error()), nil
+		}
+		if len(refuse) > 0 {
+			// A tool the harness does not name: answered to the agent,
+			// the server is not contacted.
+			t.p.Log.Warn("egress: MCP tool refused by the harness's tool list", "job", t.p.JobID, "host", t.host, "path", req.URL.Path)
+			return rpcResponses(req, refuse), nil
 		}
 	}
 	if !t.p.Policy.RequiresApprovalAny(actions) {
@@ -214,31 +272,77 @@ func short(id string) string {
 	return id
 }
 
-// inspectMCP reads a request to an MCP server and adds the actions of its
-// tool calls (mcp.<server>.<tool>), each described in full.
-func (t *gatedTransport) inspectMCP(req *http.Request, ep Endpoint, actions []string) (*http.Request, []string, []string, error) {
+// inspectMCP reads a request to an MCP server. It adds the actions of
+// its tool calls (mcp.<server>.<tool>), each described in full, and
+// refuses every tools/call of a tool the harness's tool list does not
+// name: those answers (refuse) go to the agent and the request never
+// reaches the server.
+func (t *gatedTransport) inspectMCP(req *http.Request, ep Endpoint, actions []string) (*http.Request, []string, []string, [][]byte, error) {
 	if req.Body == nil || req.Body == http.NoBody {
-		return req, actions, nil, nil
+		return req, actions, nil, nil, nil
 	}
 	body, err := readMCPBody(req.Body)
 	if err != nil {
-		return req, nil, nil, err
+		return req, nil, nil, nil, err
 	}
 	req = req.Clone(req.Context())
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
+	limited := t.p.Policy.MCPToolLimited(ep.Name)
+	// A server may answer on paths its endpoint URL does not name; the
+	// response side filters only the endpoint's own path, so a limited
+	// server's request on any other path is refused here rather than
+	// forwarded unfiltered.
+	if limited && canonicalPath(ep.Path) != canonicalPath(req.URL.Path) {
+		return req, nil, nil, nil, errors.New("its path does not name the MCP server on this host, whose tools are limited")
+	}
+	// A limited server's answer is filtered whole (see filterToolsList),
+	// whatever its request asked; the flag is the only thing the
+	// response side still has once the transport consumed the body. It
+	// travels on the base request's context (the plain path builds its
+	// outbound request from the original, before this transport runs).
+	// The tool list decides calls even without a gate on them; the call
+	// details are only needed where a gate can ask about them.
+	refuse, refused, err := mcp.Refusal(body, func(tool string) bool {
+		return limited && !t.p.Policy.AllowsMCPTool(ep.Name, tool)
+	})
+	if err != nil {
+		return req, nil, nil, nil, err
+	}
+	if refused {
+		return req, nil, nil, refuse, nil
+	}
 	calls, err := mcp.ToolCalls(body)
 	if err != nil {
-		return req, nil, nil, err
+		return req, nil, nil, nil, err
 	}
 	var details []string
 	for _, c := range calls {
 		d, err := mcp.DescribeToolCall(c)
 		if err != nil {
-			return req, nil, nil, err
+			return req, nil, nil, nil, err
 		}
 		actions = append(actions, policy.MCPAction(ep.Name, c.Tool))
 		details = append(details, ep.Name+": "+d)
 	}
-	return req, actions, details, nil
+	return req, actions, details, nil, nil
+}
+
+// rpcResponses answers the agent with JSON-RPC errors (one message, or
+// a batch when there are several), so its MCP client reads a refusal
+// and not an HTTP status.
+func rpcResponses(req *http.Request, errs [][]byte) *http.Response {
+	body := bytes.Join(errs, []byte(","))
+	if len(errs) > 1 {
+		body = append(append([]byte{'['}, body...), ']')
+	}
+	body = append(body, '\n')
+	return &http.Response{
+		StatusCode: http.StatusOK, Status: "200 OK",
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header:        http.Header{"Content-Type": {"application/json"}},
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+		Request:       req,
+	}
 }

@@ -48,6 +48,39 @@ func TestMCPServers(t *testing.T) {
 	}
 }
 
+func TestMCPServerTools(t *testing.T) {
+	ok := strings.Replace(mcpDoc, "{name: docs, url:", "{name: docs, tools: [search_threads, get_thread, Send_Message], url:", 1)
+	h, err := Parse([]byte(ok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Spec.MCP.Servers[0].Tools; len(got) != 3 || got[2] != "Send_Message" {
+		t.Errorf("tools = %v", got)
+	}
+	// An omitted list stays nil: every tool, as before.
+	if h.Spec.MCP.Servers[1].Tools != nil {
+		t.Errorf("server without tools = %v, want nil", h.Spec.MCP.Servers[1].Tools)
+	}
+	for name, list := range map[string]string{
+		"empty":    "[]",
+		"blank":    "[\"\"]",
+		"bad name": "[send_message, \"send message\"]",
+		"too long": "[\"" + strings.Repeat("x", 65) + "\"]",
+		"dup":      "[send_message, Send_Message]",
+		"too many": "[" + strings.TrimSuffix(strings.Repeat("t, ", MaxMCPTools+1), ", ") + "]",
+	} {
+		doc := strings.Replace(mcpDoc, "{name: docs, url:", "{name: docs, tools: "+list+", url:", 1)
+		_, err := Parse([]byte(doc))
+		want := "tools"
+		if name == "empty" || name == "blank" {
+			want = "leave the MCP server docs out instead"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
+}
+
 func TestA2AAgents(t *testing.T) {
 	doc := `
 apiVersion: hcc/v1alpha1

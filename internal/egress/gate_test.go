@@ -37,6 +37,7 @@ spec:
 
 type gateEnv struct {
 	*brokerEnv
+	proxy0 *Proxy // the Proxy under test (for transport-level tests)
 	mu     sync.Mutex
 	asked  []GateRequest
 	answer error
@@ -97,6 +98,7 @@ func startGateFor(t *testing.T, gate bool, doc string, mutate func(*Proxy)) *gat
 			return env.answer
 		}
 	}
+	env.proxy0 = p
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
