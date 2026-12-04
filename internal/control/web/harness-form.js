@@ -86,7 +86,12 @@ export async function harnessEditor(ui, name, template) {
   }
 
   const ed = { ui, name, ctx, doc, yaml: yamlText, mode: "form", check: null, seq: 0, timer: null,
-    pickerOpen: false, pickerHost: null };
+    pickerOpen: false, pickerHost: null,
+    // Where a person left the "Advanced" section (advUser: they touched
+    // it at all). Until then it opens by itself when the harness names
+    // MCP servers or A2A agents: a chosen list of allowed tools must not
+    // hide behind a closed summary.
+    advOpen: false, advUser: false };
   // One listener for whichever policy picker is mounted: Escape closes
   // it. The editor is one page, so one listener is enough and a
   // re-render can never orphan it.
@@ -256,7 +261,17 @@ function render(ed) {
     section(ed, "Tools", tools(ed)),
     section(ed, "Ask me first", approvals(ed)),
     section(ed, "Supervising", supervising(ed)),
-    h("details", { class: "form-section card" }, h("summary", {}, "Advanced: helper agents, MCP servers, other agents"), ...advanced(ed)));
+    (() => {
+      const d = h("details", { class: "form-section card" },
+        h("summary", {}, "Advanced: helper agents, MCP servers, other agents"), ...advanced(ed));
+      // A person's own open/close wins from then on (advOpen is where
+      // they left it); until they touched it, a harness that names MCP
+      // servers or A2A agents opens it so its tools field is not hidden.
+      d.open = ed.advUser ? ed.advOpen : ((get(ed.doc, "spec.mcp.servers") || []).length > 0 ||
+        (get(ed.doc, "spec.a2a.agents") || []).length > 0);
+      d.addEventListener("toggle", () => { ed.advUser = true; ed.advOpen = d.open; });
+      return d;
+    })());
 }
 
 function section(ed, title, children) {
@@ -960,8 +975,13 @@ function advanced(ed) {
         // The same words the explanation uses, so the form and the summary
         // cannot drift apart.
         help(h, "0 means it works alone. A helper runs in its own sandbox, never with more than these permissions, and shares this budget."))],
-    rows(ed, "MCP servers", "spec.mcp.servers", [["name", "Name", "notes"], ["url", "Address (https://…)", "https://mcp.example.com/mcp"]],
-      "Tools the agent may call. Their host must be allowed under Internet and network."),
+    rows(ed, "MCP servers", "spec.mcp.servers", [
+      ["name", "Name", "notes"],
+      ["url", "Address (https://…)", "https://mcp.example.com/mcp"],
+      ["tools", "Allowed tools", "every tool", "list"]],
+      "Servers the agent may use; their host must be allowed under Internet and network. " +
+      "Allowed tools: names separated by commas; the agent can call only these and does " +
+      "not see the others. Empty: every tool of the server."),
     rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer"], ["url", "Address (https://…)", "https://agent.example.com/a2a"]],
       "Agents it may send messages to. Their host must be allowed under Internet and network."),
   ].map((x) => h("div", { class: "form-stack" }, ...x));
@@ -972,11 +992,19 @@ function rows(ed, title, path, fields, note) {
   const items = get(ed.doc, path) || [];
   const out = [h("h3", {}, title), help(h, note)];
   items.forEach((item, i) => {
-    const inputs = fields.map(([key, label, placeholder]) => {
-      const el = h("input", { value: item[key] || "", placeholder, autocomplete: "off" });
+    const inputs = fields.map(([key, label, placeholder, kind]) => {
+      const el = h("input", { value: kind === "list" ? (item[key] || []).join(", ") : item[key] || "", placeholder, autocomplete: "off" });
       el.addEventListener("input", () => {
         const next = (get(ed.doc, path) || []).map((x) => ({ ...x }));
-        next[i][key] = el.value.trim();
+        if (kind === "list") {
+          const names = el.value.split(/[\s,]+/).filter(Boolean);
+          // Empty means every tool: keep the key away entirely, so the
+          // YAML stays what one would type by hand.
+          if (names.length === 0) delete next[i][key];
+          else next[i][key] = names;
+        } else {
+          next[i][key] = el.value.trim();
+        }
         put(ed.doc, path, next);
         changed(ed);
       });
