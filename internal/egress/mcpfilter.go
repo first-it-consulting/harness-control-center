@@ -64,13 +64,11 @@ func filterPlainToolsList(p *Proxy, host string, port int, req *http.Request, re
 	return nil
 }
 
-// filterAnswer reports whether this answer must be filtered whole
-// a byte reaches the agent: a limited MCP server's answer, on the
+// filterAnswer reports whether this answer must be filtered before a
+// byte reaches the agent: a limited MCP server's answer, on the
 // endpoint's own path (the request side refuses that server's requests
-// on any other path), and only while the job is inspected - the runner
-// switches Inspect on for gates and for a tool allowlist alike. The
-// rule reads no body: transports consume the request's body before any
-// response hook runs.
+// on any other path). The rule reads no body: transports consume the
+// request's body before any response hook runs.
 func (p *Proxy) filterAnswer(ep Endpoint, ok bool) bool {
 	if !ok || !p.ToolListLimited() {
 		return false

@@ -1,0 +1,30 @@
+# An MCP server whose only usable tool is the one this harness names
+# (a remote server needs its host under egress; a runner's mcp-server
+# plugin would be reached with plugin: <name> instead of url).
+# tools: [read_file] means the agent cannot call write_file even if the
+# server offers it, and does not even see it: a call to anything else is
+# refused before it reaches the server, and the server's tools/list
+# answer is filtered to read_file. Leave tools out to allow every tool.
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata:
+  name: mcp-tools
+  description: Uses one tool of an MCP server; every other tool is invisible and unreachable.
+spec:
+  runtime: claude-code
+  prompt: |
+    Use the notes MCP server's read_file tool to read notes.md and reply
+    with its first line. Do not try any other tool.
+  target: server:my-runner
+  sandbox:
+    image: claude-code
+    timeout: 10m
+  mcp:
+    servers:
+      - name: notes
+        url: https://notes-mcp.example.com/mcp
+        tools: [read_file]
+  permissions:
+    network:
+      egress:
+        - host: notes-mcp.example.com
