@@ -447,16 +447,21 @@ function modelPicker(ed, path, conn, { label, required = false, empty = "", hint
       status.textContent = "Could not list " + conn.name + "'s models (" + r.error + "). Type the model's name.";
       return;
     }
+    // A model the connection hides on the Connections page is not in the
+    // list; a harness that uses one still works, so it stays, marked.
+    const hidden = (conn.hiddenModels || []).includes(cur);
     const ids = r.models.map((x) => x.id);
     const opts = [];
     if (!required || cur === "") opts.push(h("option", { value: "" }, required ? "Choose a model…" : empty));
-    if (cur !== "" && !ids.includes(cur)) opts.push(h("option", { value: cur }, cur + " (not offered by " + conn.name + ")"));
+    if (cur !== "" && !ids.includes(cur)) opts.push(h("option", { value: cur }, cur + (hidden ? " (hidden)" : " (not offered by " + conn.name + ")")));
     opts.push(...r.models.map((x) => h("option", { value: x.id }, x.label && x.label !== x.id ? x.label + " (" + x.id + ")" : x.id)));
     opts.push(h("option", { value: OTHER }, "Other model…"));
     sel.replaceChildren(...opts);
     sel.value = cur;
     sel.disabled = false;
-    if (cur !== "" && !ids.includes(cur)) {
+    if (hidden) {
+      status.textContent = cur + " is hidden on the Connections page. This harness keeps using it; show it there to pick it for others, or choose another model here.";
+    } else if (cur !== "" && !ids.includes(cur)) {
       status.textContent = conn.name + " does not offer " + cur + ". Pick one of its " + ids.length + " models.";
       status.classList.add("warn");
     } else {

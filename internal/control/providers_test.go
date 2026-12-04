@@ -18,6 +18,10 @@ func TestProviderModels(t *testing.T) {
 		"header": "Authorization", "prefix": "Bearer ", "secret": "sk-elsewhere-0123456789"})
 	providers := Catalog{Providers: []Provider{
 		{Name: "llm", Type: "litellm", URL: "http://llm.lan:8080", Credential: "llm"},
+		// A name and URL nothing else in this test uses: the cached
+		// listings of llm/wrong (same name+URL) must never answer for
+		// it - each new connection asks its provider again.
+		{Name: "solo", Type: "litellm", URL: "http://solo.lan:8080"},
 		{Name: "wrong", Type: "litellm", URL: "http://llm.lan:8080", Credential: "elsewhere"},
 		{Name: "ollama", Type: "ollama", URL: "http://llm.lan:8080"},
 	}}
@@ -33,6 +37,15 @@ func TestProviderModels(t *testing.T) {
 		auths = append(auths, r.Header.Get("Authorization"))
 		m := mode
 		mu.Unlock()
+		if r.URL.Path == "/model/info" {
+			// The first listing caches list and metadata together for
+			// the TTL, so no later ask under any mode may reach this
+			// path. One that does is a cache bug, answered like an
+			// unreachable server so it fails loudly instead of quietly
+			// reading the list.
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		switch {
 		case m == "redirect":
 			http.Redirect(w, r, "http://evil.example/collect", http.StatusFound)
@@ -76,13 +89,20 @@ func TestProviderModels(t *testing.T) {
 	if code, out := ask("ollama"); code != http.StatusOK || len(out["models"].([]any)) != 2 {
 		t.Errorf("ollama: %d %v", code, out)
 	}
-	// A redirect is not followed; a refusal says so.
+	// A redirect is not followed; a refusal says so. Both ask a fresh
+	// connection (solo): the list of llm is cached together with its
+	// metadata for the TTL, and a cached answer would hide what the
+	// server does now. (The catalog-change test in modelmeta_test.go
+	// covers a changed connection; a cache key that dropped the URL or
+	// the credential would answer solo from that cache and fail here.)
 	mode = "redirect"
-	if code, out := ask("llm"); code != http.StatusBadGateway || !strings.Contains(out["error"].(string), "302") {
+	if code, out := ask("solo"); code != http.StatusBadGateway || !strings.Contains(out["error"].(string), "302") {
 		t.Errorf("redirect: %d %v", code, out)
 	}
+	// solo has no credential, so a 401 reads as "it wants a
+	// credential"; llm (with one) is covered by the refusal above.
 	mode = "refuse"
-	if code, out := ask("llm"); code != http.StatusBadGateway || !strings.Contains(out["error"].(string), "refused the credential") {
+	if code, out := ask("solo"); code != http.StatusBadGateway || !strings.Contains(out["error"].(string), "wants a credential") {
 		t.Errorf("refused: %d %v", code, out)
 	}
 	if code, _ := ask("nope"); code != http.StatusNotFound {

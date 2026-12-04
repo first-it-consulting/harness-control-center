@@ -442,6 +442,16 @@ class El {
     this.childNodes = [];
     this._text = String(v);
   }
+  // firstChild/replaceWith, because views swap an icon's class or move a
+  // finished element where a browser lets them.
+  get firstChild() { return this.childNodes[0]; }
+  replaceWith(...kids) {
+    if (!this.parent) return;
+    const i = this.parent.childNodes.indexOf(this);
+    if (i < 0) return;
+    this.parent.childNodes.splice(i, 1, ...kids);
+    for (const k of kids) k.parent = this.parent;
+  }
   // classList, because tips mark their host element through it.
   classList = {
     add: (c) => {
@@ -461,6 +471,10 @@ class El {
     return "";
   }
   set value(v) { this._value = String(v); }
+  // A checkbox's checked: the attribute is the starting state, the
+  // property is what a click leaves (like a browser's dirty value).
+  get checked() { return this._checked ?? this.getAttribute("checked") !== null; }
+  set checked(v) { this._checked = Boolean(v); }
   setAttribute(k, v) {
     this.attrs[k] = String(v);
     // A browser reflects a few attributes onto the element: the views
@@ -481,28 +495,36 @@ class El {
   click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
   focus() { document.activeElement = this; }
   fire(k, ev) { for (const fn of this.listeners[k] || []) fn(ev || {}); }
+  // node: a browser's append and replaceChildren take Node or DOMString -
+  // a string becomes a text node - and throw on anything else (an Array,
+  // an object, a number). The stub coerces and rejects the same way, so a
+  // view that writes what a browser would write runs here unchanged.
+  static node(k) {
+    if (k && (k.nodeType === 1 || k.nodeType === 3)) return k;
+    if (typeof k === "string") return { nodeType: 3, textContent: k };
+    throw new TypeError("takes Node or DOMString, got " + (Array.isArray(k) ? "an Array" : JSON.stringify(k)));
+  }
   append(...kids) {
     for (const k of kids) {
-      if (!k || !k.nodeType) throw new TypeError("append takes a Node, got " + JSON.stringify(k));
-      k.parent = this;
-      this.childNodes.push(k);
+      const n = El.node(k);
+      n.parent = this;
+      this.childNodes.push(n);
     }
   }
   replaceChildren(...kids) {
-    for (const k of kids) {
-      if (!k || !k.nodeType) {
-        throw new TypeError("replaceChildren takes Node or DOMString, got " +
-          (Array.isArray(k) ? "an Array" : JSON.stringify(k)));
-      }
-    }
-    for (const k of kids) k.parent = this;
-    this.childNodes = kids;
+    const out = kids.map((k) => El.node(k));
+    for (const k of out) k.parent = this;
+    this.childNodes = out;
   }
   get isConnected() { return true; }
 }
 globalThis.document = {
   activeElement: null,
   listeners: {},
+  // The root and the dialog: views reach the dialog by id, and a page
+  // that mounts into a root finds one here.
+  body: new El("body"),
+  getElementById: () => null,
   createElement: (tag) => new El(tag),
   createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); },
@@ -1048,6 +1070,282 @@ await viewN.load();
 if (all(nasty, "agents-name")[0].childNodes.some((c) => c.tagName === "img")) {
   throw new Error("an agent name became an element");
 }
+console.log("OK");
+`
+
+// TestConnectionsHideModels checks the Connections dialog's "Models"
+// section: it fetches only when asked; the offered models come first,
+// each with an "In pickers" toggle that is ON while the model is not
+// hidden; the dropped ones follow in a closed fold "Not chat models
+// (n)", greyed with the server's word and without a toggle; saving
+// writes exactly the hidden ids - and a save that never fetched keeps
+// the connection's list as it was.
+func TestConnectionsHideModels(t *testing.T) {
+	runViewTest(t, modelsBody, map[string]string{"MODELS_JS": "models.js"})
+}
+
+// TestHarnessFormHiddenModel checks the harness form's model picker: a
+// model the connection hides is not in its list, and a harness that
+// already uses one keeps it, named with "(hidden)" and a note - not the
+// warning a model the server does not know gets.
+func TestHarnessFormHiddenModel(t *testing.T) {
+	runViewTest(t, harnessFormBody, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+const modelsBody = `
+const { modelsView } = await import(new URL("__MODELS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const has = (el, text) => (el.textContent || "").includes(text);
+// A model's row: the innermost element that names it - offered ones a
+// label (a toggle to click), dropped ones a greyed div (nothing to
+// click). Walking from the inside out keeps a big container (the whole
+// dialog) from standing in for the row.
+const rowFor = (root, id) => {
+  let best = null;
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (!c.childNodes) continue;
+      if ((c.tagName === "label" || c.tagName === "div") && has(c, id)) best = c;
+      w(c);
+    }
+  })(root);
+  return best;
+};
+
+// A macrotask: a rejected promise's catch handler runs after the
+// microtasks around it, so only this lets a settled reload be seen.
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+// The saved connection, as the API returns it: one model hidden, one of
+// them the server no longer lists at all.
+let saved = [{ name: "lab", type: "litellm", url: "http://litellm.home:4000", local: true, hiddenModels: ["gone-model"] }];
+const calls = [];
+let putBody = null;
+const api = async (method, path, body) => {
+  calls.push(method + " " + path);
+  if (path === "/api/providers" && method === "GET") return { providers: saved.map((p) => ({ ...p, private: true, usedBy: [], usedModels: [] })) };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/providers/lab/models?view=manage") {
+    // The server's answer comes sorted by id; an offered model sorts
+    // after a dropped one, so the order the view shows is its own work.
+    return { models: [
+      { id: "chat-a" },
+      { id: "gone-model", hidden: true },
+      { id: "image-x", reason: "image", dropped: true },
+    ] };
+  }
+  if (path === "/api/providers" && method === "PUT") {
+    putBody = body;
+    saved = body.providers;
+    return { providers: saved.map((p) => ({ ...p, private: true, usedBy: [], usedModels: [] })) };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+// append and set mirror app.js: nodes go in as they are, strings become
+// text nodes, and a null child (a row shown only sometimes) is skipped.
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+// Every element a view renders goes into a document-order list, so a
+// test can ask which of two came first (the offered models before the
+// dropped fold).
+const rendered = [];
+const ui = {
+  h, api,
+  // set mirrors app.js: replaceChildren(), then append - which skips
+  // null and false and turns a string into a text node.
+  set: (el, ...kids) => {
+    el.replaceChildren();
+    append(el, kids);
+    (function w(n) {
+      for (const c of n.childNodes || []) {
+        if (c.nodeType === 1 && !rendered.includes(c)) rendered.push(c);
+        w(c);
+      }
+    })(el);
+  },
+  // show() takes (primary, ...rest) like app.js; the view's live page
+  // is the section it renders into (the head is a static sibling).
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { throw err; },
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+// modelsView hands its page element to show(); that is the root to walk.
+await modelsView(ui);
+await settle(); // the page renders after its reload settles
+const pageRoot = globalThis.__page;
+if (!pageRoot) throw new Error("the view never showed its page");
+if (!byTag(pageRoot, "button").length) throw new Error("the page is still empty: " + pageRoot.textContent);
+const gear = byTag(pageRoot, "button").find((b) => (b.getAttribute("title") || "") === "Edit");
+if (!gear) throw new Error("the connection row has no gear");
+gear.click();
+await settle();
+
+// The Models section is there, and nothing was fetched yet: a dialog
+// must not wait on a connection that does not answer.
+if (!has(dialog, "Models")) throw new Error("the dialog has no Models section");
+if (calls.some((c) => c.includes("view=manage"))) throw new Error("the dialog fetched models before being asked");
+
+const showBtn = byTag(dialog, "button").find((b) => has(b, "Show models"));
+if (!showBtn) throw new Error("there is no Show models button");
+showBtn.click();
+await settle();
+
+// An offered model: a toggle, ON while it is not hidden - the column
+// says what it means ("In pickers").
+if (!has(dialog, "In pickers")) throw new Error("the toggle column does not say what it means");
+const aRow = rowFor(dialog, "chat-a");
+if (!aRow) throw new Error("chat-a has no row");
+const aCheck = byTag(aRow, "input")[0];
+if (!aCheck || aCheck.getAttribute("type") !== "checkbox") throw new Error("chat-a has no toggle");
+if (aCheck.checked !== true) throw new Error("an offered model's In-pickers toggle is not on");
+
+// The dropped models: in a closed fold that counts them, each greyed
+// with the server's word and without a toggle - and behind the offered
+// ones, never mixed in (image-x sorts before gone-model by id; the
+// offered list must still come first).
+const fold = byTag(dialog, "details")[0];
+if (!fold) throw new Error("the dropped models have no fold");
+if (!has(fold, "Not chat models (1)")) throw new Error("the fold does not count them: " + (byTag(fold, "summary")[0] || {}).textContent);
+if (fold.getAttribute("open") !== null) throw new Error("the dropped fold starts open");
+const xRow = rowFor(dialog, "image-x");
+if (!xRow) throw new Error("the dropped model has no row");
+if (!has(xRow, "the server says: image")) throw new Error("the dropped row does not give the reason: " + xRow.textContent);
+if (byTag(xRow, "input").length > 0) throw new Error("a dropped model can be toggled");
+if (!(xRow.className || "").split(" ").includes("muted")) throw new Error("the dropped row is not greyed: " + xRow.className);
+if (rendered.indexOf(aRow) > rendered.indexOf(fold)) throw new Error("the offered models do not come before the dropped fold");
+
+// The hidden leftover the server no longer lists: offered (it could
+// come back), its toggle OFF - still toggleable, so un-hiding works.
+const gRow = rowFor(dialog, "gone-model");
+const gCheck = byTag(gRow, "input")[0];
+if (!gCheck || gCheck.checked === true) throw new Error("the hidden leftover is not shown as hidden");
+
+// Toggle chat-a off, bring gone-model back, save: the PUT carries
+// exactly the hidden ids. A checkbox is checked through its property,
+// the way a click leaves it (the attribute is the starting state).
+aCheck.checked = false;
+for (const fn of aCheck.listeners.change || []) fn();
+gCheck.checked = true;
+for (const fn of gCheck.listeners.change || []) fn();
+for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
+await settle();
+if (!putBody) throw new Error("saving did not PUT the providers");
+const hidden = putBody.providers[0].hiddenModels;
+if (!hidden || hidden.length !== 1 || hidden[0] !== "chat-a") {
+  throw new Error("the round-trip lost the toggles: " + JSON.stringify(hidden));
+}
+
+// Re-opening and saving without fetching keeps the list as it stands.
+putBody = null;
+gear.click();
+await settle();
+for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
+await settle();
+if (!putBody) throw new Error("the second save did not PUT");
+const again = putBody.providers[0].hiddenModels;
+if (!again || again.length !== 1 || again[0] !== "chat-a") {
+  throw new Error("a save without a fetch lost the hidden models: " + JSON.stringify(again));
+}
+console.log("OK");
+`
+
+const harnessFormBody = `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const has = (el, text) => (el.textContent || "").includes(text);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const CHECK = {
+  valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [],
+  reach: { hosts: [] }, maxTokens: 100000, maxCostUSD: 1,
+};
+// The harness uses hidden-model at the lab connection; lab's picker list
+// (the default view) no longer contains it - the hide list does.
+const doc = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
+  spec: {
+    prompt: "hi",
+    model: { name: "hidden-model", endpoint: "http://lab.home:4000" },
+    permissions: { network: { egress: [{ host: "lab.home", ports: [4000] }] } },
+  },
+};
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
+  if (path === "/api/providers") return { providers: [{ name: "lab", type: "litellm", url: "http://lab.home:4000", local: true, private: true, usedBy: ["h"], usedModels: ["hidden-model"], hiddenModels: ["hidden-model"] }] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harness/decode") return { doc };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/runners/local/credentials") return { credentials: [] };
+  if (path === "/api/providers/lab/models") {
+    if (body === undefined && String(method) === "POST") return { models: [{ id: "chat-a" }] };
+  }
+  if (path === "/api/harness/encode") return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK };
+  throw new Error("unexpected call " + method + " " + path);
+};
+// append mirrors app.js: nodes go in as they are, strings become text
+// nodes, nothing else survives.
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: () => {},
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+await harnessEditor(ui, null, "");
+await settle();
+await settle();
+
+// The model picker: a select whose current entry carries "(hidden)".
+const selects = byTag(globalThis.__page, "select");
+const modelSel = selects.find((s) => byTag(s, "option").some((o) => (o.textContent || "").includes("hidden-model")));
+if (!modelSel) throw new Error("the form shows no model picker");
+const opt = byTag(modelSel, "option").find((o) => (o.textContent || "").includes("hidden-model"));
+if (!has(opt, "(hidden)")) throw new Error("the hidden model is not marked: " + opt.textContent);
+if (has(opt, "not offered")) throw new Error("a hidden model reads like an unknown one: " + opt.textContent);
+// The note under it explains, without the warning colour of an unknown model.
+const note = byTag(globalThis.__page, "span").find((s) => has(s, "hidden on the Connections page"));
+if (!note) throw new Error("there is no note about the hidden model");
+if ((note.className || "").includes("warn")) throw new Error("the hidden model warns like an unknown one: " + note.className);
 console.log("OK");
 `
 

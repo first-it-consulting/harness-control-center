@@ -92,6 +92,7 @@ const plain = (p) => {
   if (p.credential) out.credential = p.credential;
   if (p.local) out.local = true;
   if (p.disabled) out.disabled = true;
+  if (p.hiddenModels && p.hiddenModels.length > 0) out.hiddenModels = p.hiddenModels;
   return out;
 };
 
@@ -157,6 +158,12 @@ function editConnection(page, index) {
   const local = h("input", { type: "checkbox" });
   const problem = h("div", {});
   const keyRow = h("div", { class: "row tight auth" }, auth, key, eye);
+  // The Models section (editing an existing connection): what its rows
+  // know, once fetched. A connection's hidden models stay in the list
+  // when nothing was fetched (the connection round-trips them), so
+  // re-opening and saving again keeps them.
+  const hidden = new Set(existing && existing.hiddenModels || []);
+  const models = existing ? modelsSection(page, existing) : null;
   const sync = () => {
     key.hidden = auth.value === "none";
     // The eye only appears once there is something to show: a stored
@@ -219,6 +226,10 @@ function editConnection(page, index) {
     const c = current();
     const next = page.providers.map(plain);
     const p = { ...c.provider, credential: undefined, disabled: !enabled.checked || undefined };
+    // The hide list: what the fetched rows say once a list was fetched;
+    // otherwise the connection's list as it is (a model the server no
+    // longer lists stays hidden until the list is fetched again).
+    p.hiddenModels = models && models.state.fetched ? [...models.state.ids] : (hidden.size > 0 ? [...hidden] : undefined);
     // The key: kept as a secret that goes only to this address.
     if (auth.value !== "none") {
       const hp = hostPort(p.url);
@@ -264,6 +275,7 @@ function editConnection(page, index) {
     verifyOut,
     h("label", {}, "Auth", keyRow),
     h("span", { class: "muted note" }, "The key is kept as a secret and sent only to this address; agents never see it."),
+    models ? models.section : null,
     h("details", { open: !existing }, h("summary", {}, "Advanced"),
       h("div", { class: "form-stack" },
         h("label", {}, "Name", name, h("span", { class: "muted note" }, "How harnesses refer to this connection.")),
@@ -276,6 +288,80 @@ function editConnection(page, index) {
   set(dialog, form);
   sync();
   dialog.showModal();
+}
+
+// modelsSection is an existing connection's "Models" list: the models
+// its server offers for chat, each with an "In pickers" toggle - on
+// keeps the model in every picker (Home, harness form), off hides it.
+// Under them, in a closed fold, the models the server itself dropped
+// (it says they are images, embeddings, audio), each with the server's
+// word beside it and no toggle - they are not offerable at all, so
+// there is nothing to hide or show. The list is fetched when asked
+// for, not when the dialog opens: a connection that does not answer
+// should not make the dialog wait. Returns what the rows know:
+// {fetched: whether a list arrived, ids: the hidden ones}.
+function modelsSection(page, existing) {
+  const { h, api, set } = page.ui;
+  const state = { fetched: false, ids: new Set() };
+  const rows = h("div", { class: "form-stack" });
+  const status = h("span", { class: "muted note" });
+  const load = h("button", { type: "button", onclick: () => ask() }, "Show models");
+  const ask = async () => {
+    load.disabled = true;
+    status.textContent = "Asking " + existing.name + " for its models…";
+    try {
+      const r = await api("POST", "/api/providers/" + encodeURIComponent(existing.name) + "/models?view=manage");
+      const list = r.models || [];
+      state.fetched = true;
+      state.ids = new Set(list.filter((m) => m.hidden).map((m) => m.id));
+      const offered = list.filter((m) => !m.dropped);
+      const notChat = list.filter((m) => m.dropped);
+      set(rows,
+        offered.length > 0
+          ? h("div", { class: "models-head muted small" }, "In pickers")
+          : null,
+        ...offered.map((m) => modelRow(page, state, m)),
+        notChat.length > 0
+          ? h("details", {}, h("summary", {}, "Not chat models (" + notChat.length + ")"),
+            h("div", { class: "form-stack" }, ...notChat.map((m) => droppedRow(page, m))))
+          : null);
+      status.textContent = offered.length + " model" + (offered.length === 1 ? "" : "s") + " it offers" +
+        (notChat.length > 0 ? ", " + notChat.length + " it says are not chat models" : "") + ".";
+    } catch (err) {
+      status.textContent = "Could not list its models (" + err.message + ").";
+    } finally {
+      load.disabled = false;
+    }
+  };
+  const section = h("div", { class: "models-section form-stack" },
+    h("h3", {}, "Models"),
+    h("span", { class: "muted note" }, "Off means the model is hidden from the pickers. Saving the connection stores your choice."),
+    h("div", { class: "row tight" }, load, status),
+    rows);
+  return { section, state };
+}
+
+// modelRow is one offered model: its name and the "In pickers" toggle,
+// on while it is not hidden.
+function modelRow(page, state, m) {
+  const { h } = page.ui;
+  const name = h("span", { class: "mono" }, m.id);
+  const check = h("input", { type: "checkbox", class: "switch", checked: !state.ids.has(m.id), "aria-label": "In pickers: " + m.id });
+  check.addEventListener("change", () => {
+    if (check.checked) state.ids.delete(m.id);
+    else state.ids.add(m.id);
+  });
+  return h("label", { class: "check" }, check, name);
+}
+
+// droppedRow is one model the server says is not a chat model: greyed,
+// with its word beside it (under the name when the width asks), and no
+// toggle - hiding it changes nothing, and it cannot be brought back.
+function droppedRow(page, m) {
+  const { h } = page.ui;
+  const name = h("span", { class: "mono" }, m.id);
+  return h("div", { class: "model-dropped muted" }, name,
+    m.reason ? h("span", { class: "muted small" }, "the server says: " + m.reason) : null);
 }
 
 async function removeConnection(page, index) {
