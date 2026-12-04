@@ -110,14 +110,22 @@ hcc control serve
 
 Run `hcc control serve`, or install it with `hcc control install`, and
 open it with `hcc control open` - the login link lives in one 0600 file
-in the config dir, never in a log. Add your server under
+in the config dir, never in a log. The first thing the link asks for is
+a password (twice, at least 12 characters): from then on you sign in
+with it, and tick "Stay signed in for 30 days" to survive a restart.
+The link stays the escape hatch - forget the password, open the link,
+choose a new one; a local program cannot claim the Control Center,
+because only a link session may set the first password. Add your server under
 **Runners** (its ssh host); if it has no runner yet, its card offers
 **Install Runner**, and **Update runner** when a newer version is
 available. Write or paste a harness under **Harnesses**,
 read what it may do, and start it. **Jobs** shows every run with its
 console, usage and results; **Stop everything** is the kill switch for all
-runners. The UI listens on this computer only; see
-[ADR-0007](docs/adr/0007-control-center-web-ui.md).
+runners. **Log out** ends this browser; **Settings > Sign-in** changes
+the password and signs every browser out at once (your paired devices
+stay). The UI listens on this computer only; see
+[ADR-0007](docs/adr/0007-control-center-web-ui.md) and
+[ADR-0025](docs/adr/0025-password-sign-in.md).
 
 ## Use it from your phone
 

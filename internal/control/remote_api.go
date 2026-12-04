@@ -139,6 +139,13 @@ func (s *Server) remoteStop() {
 	}
 }
 
+// remoteRefused is the network listener's no: from a phone you watch
+// and steer, you do not change what is allowed - and you do not type
+// the Control Center's password.
+func remoteRefused(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: from a phone you watch and steer, you do not change what is allowed"})
+}
+
 // remoteAPI is what a paired device may call: the reads the phone pages
 // show and the steering a person does from them. Everything else answers
 // 403 - a stolen phone or token can stop and steer, but cannot widen
@@ -181,13 +188,18 @@ func (s *Server) remoteAPI() http.Handler {
 	// Control Center any document the phone sends to parse, and no phone
 	// page needs it - GET /api/harnesses/{name} carries the check.
 	mux.HandleFunc("POST /api/runs", s.remoteRun)
+	// Password sign-in is this computer's own door: a phone pairs, it
+	// never types a password. These three answer 403 here even though
+	// the loopback server serves them; naming them (rather than leaving
+	// it to the catch-all) keeps the decision on the record.
+	mux.HandleFunc("POST /api/signin", remoteRefused)
+	mux.HandleFunc("GET /api/signin/state", remoteRefused)
+	mux.HandleFunc("POST /api/password", remoteRefused)
 	// Devices: names and times, and each device's own removal.
 	mux.HandleFunc("GET /api/devices", s.remoteDevicesGet)
 	mux.HandleFunc("DELETE /api/devices/{name}", s.remoteDeviceDelete)
 	// Everything else stays on the computer that owns these decisions.
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: from a phone you watch and steer, you do not change what is allowed"})
-	})
+	mux.HandleFunc("/", remoteRefused)
 	return mux
 }
 

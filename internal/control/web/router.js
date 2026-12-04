@@ -31,6 +31,8 @@ export function resolveRoute(hash, views) {
     sessions: () => (parts[1] && parts[2] ? views.sessions(parts[1], parts[2]) : views.redirect("#/agents")),
     devices: () => views.devices(),
     settings: () => views.settings(),
+    // Settings > Sign-in: the password and signing every browser out.
+    "signin-settings": () => views.signinSettings(),
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
   // Object.prototype through the table.
