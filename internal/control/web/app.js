@@ -3,7 +3,7 @@
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
 import { homeView, confirmBody } from "./home.js";
-import { localPanel } from "./local.js";
+import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
 import { devicesView } from "./devices.js";
@@ -742,7 +742,6 @@ async function runnersView() {
   show(
     h("div", { class: "head" }, h("div", {}, h("h1", {}, "Runners"),
       h("p", { class: "muted" }, "Machines that run harnesses. Runners enforce every limit themselves; this list only says how to reach them."))),
-    localPanel({ h, api, set, fail, say }),
     list,
     h("h2", {}, "Add a runner"),
     h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its card can install the runner for you, and when a newer version is available, update it."),
@@ -751,6 +750,16 @@ async function runnersView() {
   // slow or unreachable runner holds up only its own card.
   const cards = new Map(); // runner name → its card, while shown
   const busy = new Set(); // runners being asked
+  // This Mac's runner (ADR-0016) is one card, always first: while it is
+  // not set up or not running, a setup card stands in its place; once it
+  // runs, its runner card carries the setup's own buttons.
+  let local = null; // GET /api/local, when this computer can run agents
+  let isLocal = () => false;
+  const extraFor = (r) => {
+    if (!isLocal(r)) return null;
+    const p = localParts({ h, api, fail, say }, local, load);
+    return p.ready ? p : null;
+  };
   const refresh = (ref) => {
     if (busy.has(ref.name)) return;
     busy.add(ref.name);
@@ -759,7 +768,7 @@ async function runnersView() {
       .then((v) => {
         const old = cards.get(ref.name);
         if (!old || old.dataset.ref !== key) return; // removed or changed meanwhile
-        const card = runnerCard(v);
+        const card = runnerCard(v, false, extraFor(v));
         card.dataset.ref = old.dataset.ref;
         old.replaceWith(card);
         cards.set(ref.name, card);
@@ -772,27 +781,36 @@ async function runnersView() {
     try {
       installable = await api("GET", "/api/runner-version").catch(() => null);
       runners = await api("GET", "/api/runners?status=false");
+      const l = await api("GET", "/api/local").catch(() => null);
+      local = l && !l.supported ? l : null;
     } catch (err) {
       fail(err);
       return;
     }
+    const parts = local && localParts({ h, api, fail, say }, local, load);
+    const arranged = arrangeRunners(runners, local, parts && parts.ready);
+    runners = arranged.runners;
+    isLocal = arranged.isLocal;
+    const setupCard = arranged.setup && h("div", { class: "card local" }, h("h3", {}, "This Mac"), ...parts.body);
+    // Follow a running setup step by step; stop when the page is gone.
+    if (parts && parts.running) setTimeout(() => list.isConnected && load(), 1000);
     if (runners.length === 0) {
       cards.clear();
-      set(list, h("div", { class: "empty" }, "No runners yet. Add one below."));
+      set(list, setupCard || h("div", { class: "empty" }, "No runners yet. Add one below."));
       return;
     }
     // Keep shown cards; add new runners as pending, drop removed ones.
     const next = runners.map((ref) => {
       const key = JSON.stringify(ref);
       const card = cards.get(ref.name);
-      return card && card.dataset.ref === key ? card : runnerCard(ref, true);
+      return card && card.dataset.ref === key ? card : runnerCard(ref, true, extraFor(ref));
     });
     cards.clear();
     runners.forEach((ref, i) => {
       next[i].dataset.ref = JSON.stringify(ref);
       cards.set(ref.name, next[i]);
     });
-    set(list, ...next);
+    set(list, setupCard, ...next);
     runners.forEach(refresh);
   };
   await load();
@@ -858,21 +876,24 @@ function runnerActions(r, pending, after) {
 
 // runnerCard is a runner on the overview: the essentials, the actions,
 // and a click away from its page.
-function runnerCard(r, pending) {
+// local: this Mac's setup parts (localParts) when r is this Mac's runner.
+function runnerCard(r, pending, local) {
   const st = r.status;
   const update = updateTo(r) || r.localUpdate || "";
   const href = "#/runner/" + encodeURIComponent(r.name);
   const card = h("div", { class: "card clickable" },
     h("h3", {}, h("a", { href }, r.name), " ", runnerBadge(r, pending)),
-    h("p", { class: "muted" }, r.ssh ? "ssh " + r.ssh : st && st.target === "local" ? "This Mac" : "On this computer"),
+    h("p", { class: "muted" }, r.ssh ? "ssh " + r.ssh : local || (st && st.target === "local") ? "This Mac" : "On this computer",
+      local && " · runs agents in VMs of Apple's Virtualization framework, starts at login"),
     installingNotice(r),
+    ...(local ? local.body : []),
     st && h("dl", { class: "facts" },
       h("dt", {}, "Target"), h("dd", {}, st.target),
       h("dt", {}, "Jobs"), h("dd", {}, st.running + " of " + st.maxConcurrent + " running" + (st.queued ? ", " + st.queued + " waiting" : "")),
       h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules)),
       h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && " ", update && badge("update available", "queued", "update-available"))),
     r.error && h("div", { class: "error-box" }, r.error),
-    h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), h("a", { class: "button", href }, "Open")));
+    h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), ...(local ? local.actions : []), h("a", { class: "button", href }, "Open")));
   // The whole card opens the runner's page, except its buttons and links.
   card.addEventListener("click", (ev) => {
     if (!ev.target.closest("button, a, input, select, textarea, summary")) location.hash = href;

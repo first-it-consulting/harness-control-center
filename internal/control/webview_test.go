@@ -2584,3 +2584,50 @@ if (!root.textContent.includes("No network access beyond the model.")) throw new
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
+
+// TestRunnersLocalFirst checks the runners page's order and the one card
+// for this Mac: its runner comes first and the others by name; while it
+// is not ready a setup card stands in its place; once ready, its card
+// carries the setup's own buttons.
+func TestRunnersLocalFirst(t *testing.T) {
+	runViewTest(t, `
+const { arrangeRunners, localParts } = await import(new URL("__LOCAL_JS__"));
+const sock = "/Users/x/Library/Application Support/hcc/local/runner.sock";
+const list = [
+  { name: "zeta", ssh: "zeta" },
+  { name: "local", socket: sock },
+  { name: "alpha", ssh: "alpha" },
+  { name: "hand-added", socket: "/elsewhere.sock" },
+];
+const names = (rs) => rs.map((r) => r.name).join(",");
+const v = (over) => Object.assign({ socket: sock, ready: true, registered: true, answering: true,
+  images: true, config: true, setup: { running: false, finished: false, steps: [] } }, over);
+
+// Ready: one card for this Mac, first; the rest by name.
+let a = arrangeRunners(list, v({}), true);
+if (names(a.runners) !== "local,alpha,hand-added,zeta" || a.setup) throw new Error("ready order: " + names(a.runners) + " setup=" + a.setup);
+// Not ready: the setup card takes the first place, the runner card goes.
+a = arrangeRunners(list, v({ ready: false }), false);
+if (names(a.runners) !== "alpha,hand-added,zeta" || !a.setup) throw new Error("setup order: " + names(a.runners));
+// A computer that cannot run local agents: plain order by name.
+a = arrangeRunners(list, null, false);
+if (names(a.runners) !== "alpha,hand-added,local,zeta" || a.setup) throw new Error("unsupported order: " + names(a.runners));
+// No runner at all yet: still the setup card.
+if (!arrangeRunners([], v({ ready: false, registered: false }), false).setup) throw new Error("no setup card on an empty list");
+
+const ui = { h, api: async () => ({}), fail: () => {}, say: () => {} };
+const text = (nodes) => nodes.filter(Boolean).map((n) => n.textContent).join(" ");
+// Ready: the card gets Check for updates and Stop the runner, no setup text.
+let p = localParts(ui, v({}), () => {});
+if (!p.ready || text(p.actions) !== "Check for updates Stop the runner" || text(p.body) !== "") {
+  throw new Error("ready parts: " + text(p.actions) + " | " + text(p.body));
+}
+// Never set up: the setup text and its button.
+p = localParts(ui, v({ ready: false, registered: false, answering: false, images: false, config: false }), () => {});
+if (p.ready || !text(p.body).includes("Set up this Mac")) throw new Error("setup parts: " + text(p.body));
+// Set up but stopped: Start the runner.
+p = localParts(ui, v({ ready: false, answering: false }), () => {});
+if (p.ready || !text(p.body).includes("Start the runner")) throw new Error("stopped parts: " + text(p.body));
+console.log("OK");
+`, map[string]string{"LOCAL_JS": "local.js"})
+}

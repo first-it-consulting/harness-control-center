@@ -10,12 +10,13 @@ const STATES = {
   failed: ["failed", "failed"],
 };
 
-// localPanel returns an element that fills itself in; ui has the app's
-// helpers. compact: only when something is to be done (the dashboard).
-export function localPanel(ui, compact) {
-  const { h, api, set, fail, say } = ui;
-  const box = h("div", {});
-  let timer = null;
+// localParts is what the local runner's state says, as parts both the
+// dashboard panel and the runners page use: ready (agents can run here),
+// body (the setup's text, steps and buttons while it is not ready), and
+// actions (the buttons of a ready runner). reload is called after a
+// button changed something. v is GET /api/local's answer.
+export function localParts(ui, v, reload) {
+  const { h, api, fail, say } = ui;
 
   const step = (s) => {
     const [label, kind] = STATES[s.state] || [s.state, "queued"];
@@ -30,7 +31,7 @@ export function localPanel(ui, compact) {
     } catch (err) {
       fail(err);
     }
-    load();
+    reload();
   };
 
   const stop = async () => {
@@ -41,53 +42,79 @@ export function localPanel(ui, compact) {
     } catch (err) {
       fail(err);
     }
-    load();
+    reload();
   };
+
+  const st = v.setup;
+  const ready = v.ready && v.registered && !st.running;
+  const steps = st.steps.length > 0 && h("ol", { class: "steps" }, st.steps.map(step));
+  const actions = [
+    h("button", { onclick: setup }, "Check for updates"),
+    h("button", { class: "danger", onclick: stop }, "Stop the runner"),
+  ];
+  let body;
+  if (st.running) {
+    body = [h("p", {}, "Setting up… This takes about a minute; the first time, it downloads about 210 MB."), steps];
+  } else if (ready) {
+    body = [st.finished && steps];
+  } else if (v.answering && !v.registered) {
+    body = [
+      h("p", {}, "The runner on this Mac is running, but this Control Center does not list it yet."),
+      h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, "Add it here")),
+    ];
+  } else {
+    const again = v.images && v.config;
+    body = [
+      h("p", {}, again
+        ? "The runner on this Mac is set up but not running."
+        : "Run agents right here, without a server. Each agent gets its own VM with no network of its own; it reaches only what its harness allows."),
+      !again && h("p", { class: "muted" }, "This downloads the VM images (about 210 MB) and Claude Code, and starts the runner in the background, as you. Nothing needs administrator rights."),
+      st.error && h("div", { class: "error-box" }, st.error),
+      steps,
+      h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, again ? "Start the runner" : st.error ? "Try again" : "Set up this Mac")),
+    ];
+  }
+  return { ready, running: st.running, body, actions };
+}
+
+// arrangeRunners is the runners page's order: this Mac's runner first,
+// the others by name. local is GET /api/local's answer when this
+// computer can run agents, else null. While this Mac's runner is not
+// ready, its card is left out (setup is true): a setup card stands in its
+// place.
+export function arrangeRunners(runners, local, ready) {
+  const isLocal = (r) => local !== null && r.socket !== undefined && r.socket === local.socket;
+  const setup = local !== null && !ready;
+  const out = runners.filter((r) => !(setup && isLocal(r)));
+  out.sort((a, b) => (isLocal(b) - isLocal(a)) || a.name.localeCompare(b.name));
+  return { runners: out, setup, isLocal };
+}
+
+// localPanel returns an element that fills itself in; ui has the app's
+// helpers. compact: only when something is to be done (the dashboard).
+export function localPanel(ui, compact) {
+  const { h, api, set, fail } = ui;
+  const box = h("div", {});
+  let timer = null;
 
   const render = (v) => {
     if (v.supported) {
       set(box);
       return;
     }
-    const st = v.setup;
-    const ready = v.ready && v.registered && !st.running;
-    if (compact && ready) {
+    const p = localParts(ui, v, load);
+    if (compact && p.ready) {
       set(box);
       return;
     }
-    const steps = st.steps.length > 0 && h("ol", { class: "steps" }, st.steps.map(step));
-    let body;
-    if (st.running) {
-      body = [h("p", {}, "Setting up… This takes about a minute; the first time, it downloads about 210 MB."), steps];
-    } else if (ready) {
-      body = [
-        h("p", {}, "Agents can run on this Mac: harnesses with ", h("code", {}, "target: local"), " run here, in VMs of Apple's own Virtualization framework."),
-        st.finished && steps,
-        h("div", { class: "actions" },
-          h("button", { onclick: setup }, "Check for updates"),
-          h("button", { class: "danger", onclick: stop }, "Stop the runner")),
-      ];
-    } else if (v.answering && !v.registered) {
-      body = [
-        h("p", {}, "The runner on this Mac is running, but this Control Center does not list it yet."),
-        h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, "Add it here")),
-      ];
-    } else {
-      const again = v.images && v.config;
-      body = [
-        h("p", {}, again
-          ? "The runner on this Mac is set up but not running."
-          : "Run agents right here, without a server. Each agent gets its own VM with no network of its own; it reaches only what its harness allows."),
-        !again && h("p", { class: "muted" }, "This downloads the VM images (about 210 MB) and Claude Code, and starts the runner in the background, as you. Nothing needs administrator rights."),
-        st.error && h("div", { class: "error-box" }, st.error),
-        steps,
-        h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, again ? "Start the runner" : st.error ? "Try again" : "Set up this Mac")),
-      ];
-    }
+    const body = p.ready
+      ? [h("p", {}, "Agents can run on this Mac: harnesses with ", h("code", {}, "target: local"), " run here, in VMs of Apple's own Virtualization framework."),
+        ...p.body, h("div", { class: "actions" }, ...p.actions)]
+      : p.body;
     set(box, h("div", { class: "card local" }, h("h2", {}, "This Mac"), ...body));
     // Follow a running setup; stop when the panel is gone.
     clearTimeout(timer);
-    if (st.running) timer = setTimeout(() => box.isConnected && load(), 1000);
+    if (p.running) timer = setTimeout(() => box.isConnected && load(), 1000);
   };
 
   const load = async () => {
