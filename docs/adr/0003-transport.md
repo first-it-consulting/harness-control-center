@@ -21,6 +21,16 @@ Some users prefer Tailscale, WireGuard or other networks.
 - Runners are autonomous: schedules, budgets and the kill switch work
   without a connection. Events are buffered and replayed on reconnect.
 
+## Update (2026-12-04)
+
+The control API was built as **HTTP/JSON over the same owner-only Unix
+socket**, not gRPC: `internal/runnerd` serves the routes (`/v1/...`) with
+`net/http` and JSON bodies, and the SSH tunnel carries that socket via
+`hcc runner stdio` relaying to the local socket. gRPC never entered the
+tree - no gRPC dependency was ever in `go.mod` - so nothing here was
+implemented differently than planned, only named differently. The
+decision above stands unchanged.
+
 ## Consequences
 
 No inbound ports on servers and no relay service. "Stop everything now"

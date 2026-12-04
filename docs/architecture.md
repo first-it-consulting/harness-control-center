@@ -8,8 +8,8 @@
  │  Control Center (hcc control)          │  SSH   │  Runner (hcc runner, unprivileged)   │
  │  ┌──────────┐  ┌─────────────────────┐ │ tunnel │  ┌──────────┐  ┌──────────────────┐  │
  │  │ Web UI   │──│ API · harness store │─┼────────┼─▶│ scheduler│  │ event/log buffer │  │
- │  └──────────┘  │ secrets vault       │ │ (gRPC) │  └────┬─────┘  └──────────────────┘  │
- │                └─────────────────────┘ │        │       │ policy engine (one per run) │
+ │  └──────────┘  │ secrets vault       │ │  HTTP  │  └────┬─────┘  └──────────────────┘  │
+ │                └─────────────────────┘ │  JSON  │       │ policy engine (one per run) │
  └────────────────────────────────────────┘        │  ┌────▼──────────────────────────┐   │
                                                    │  │ privileged helper (tiny)      │   │
                                                    │  │ tap devices · jailer · nft    │   │
