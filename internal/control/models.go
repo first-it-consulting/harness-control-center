@@ -212,6 +212,7 @@ func (s *Server) providersPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.modelsMu.Lock()
+	before, _ := LoadCatalog(s.modelsPath()) // unreadable: every switched-off one counts as new
 	err = writeFileAtomic(s.modelsPath(), data)
 	s.modelsMu.Unlock()
 	if err != nil {
@@ -219,7 +220,9 @@ func (s *Server) providersPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("model providers saved", "providers", len(c.Providers))
-	writeJSON(w, http.StatusOK, map[string]any{"providers": s.providerViews(&c)})
+	off, on := switchedConnections(before, &c)
+	sched := s.syncSchedules(r.Context(), off, on)
+	writeJSON(w, http.StatusOK, map[string]any{"providers": s.providerViews(&c), "schedules": sched})
 }
 
 // sameEndpoint reports whether a harness's model endpoint is a
