@@ -101,6 +101,7 @@ type Server struct {
 	cfgPath string
 	lib     *Library
 	auth    *auth
+	pwds    *passwordStore
 	log     *slog.Logger
 	handler http.Handler
 	// sshConfig is the user's ssh configuration, read for host suggestions.
@@ -121,6 +122,10 @@ type Server struct {
 	mu      sync.Mutex
 	cfg     *Config
 	clients map[RunnerRef]*runnerd.Client
+
+	// started guards the one-time load of the sign-in stores.
+	startMu sync.Mutex
+	started bool
 
 	// modelsMu serializes the model catalog's reads and writes.
 	modelsMu sync.Mutex
@@ -155,6 +160,10 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfgPath: cfgPath, dir: filepath.Dir(cfgPath), lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
+	s.pwds = newPasswordStore(s.dir, log)
+	// A session change is worth a disk write only when it signs someone
+	// in or out; the 30-day slide needs none.
+	s.auth.save = s.saveSessions
 	s.installs.activeJobs = s.activeJobs
 	s.hub = newRemoteHub(time.Now, log, s.saveRemoteDevices, s.pairBase)
 	s.hub.load(cfg.Remote.Devices)
@@ -173,9 +182,16 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 	mux.Handle("GET /", http.FileServerFS(static))
-	mux.HandleFunc("GET /login", s.login)
+	mux.HandleFunc("GET /login", s.linkLogin)
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("POST /api/logout", s.logout)
+	// Password sign-in. The sign-in page's two routes (/api/signin,
+	// /api/signin/state) live OUTSIDE the guard - a page without a
+	// session must reach them - and are composed in below. The rest of
+	// the sign-in API needs a session, as every call does.
+	mux.HandleFunc("POST /api/signout", s.signout)
+	mux.HandleFunc("POST /api/signout-all", s.signoutAll)
+	mux.HandleFunc("POST /api/password", s.setPassword)
 	mux.HandleFunc("GET /api/runners", s.runners)
 	mux.HandleFunc("POST /api/runners", s.addRunner)
 	mux.HandleFunc("GET /api/runners/{runner}", s.oneRunner)
@@ -243,7 +259,12 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("DELETE /api/devices/{name}", s.deviceDelete)
 	mux.HandleFunc("POST /api/local/setup", s.localSetup)
 	mux.HandleFunc("POST /api/local/stop", s.localStop)
-	s.handler = s.auth.guard(mux)
+	// The sign-in page's two routes live outside the guard; everything
+	// else behind it.
+	s.handler = s.auth.route(mux, map[string]http.Handler{
+		"POST /api/signin":      s.auth.public(s.signin),
+		"GET /api/signin/state": s.auth.public(s.signinState),
+	})
 	return s, nil
 }
 
@@ -276,6 +297,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	port := strconv.Itoa(int(ap.Port()))
 	hosts := []string{l.Addr().String(), "localhost:" + port}
 	s.auth.setHosts(hosts)
+	s.startOnce()
 	srv := &http.Server{
 		Handler:           s.handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -326,9 +348,37 @@ func (s *Server) heartbeat(ctx context.Context) {
 }
 
 // ServeHTTP implements http.Handler (for tests).
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+// ServeHTTP answers one request. The first one loads what the last
+// start left on disk (the password and the sessions), so a restart
+// keeps everyone signed in - and a server that is only built in a test
+// and served through this stays honest about the disk state too.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.startOnce()
+	s.handler.ServeHTTP(w, r)
+}
 
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+// startOnce loads the sign-in stores exactly once.
+func (s *Server) startOnce() {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if s.started {
+		return
+	}
+	s.started = true
+	if err := s.pwds.load(); err != nil {
+		s.log.Error("the sign-in store could not be read: fix or remove it", "error", err)
+	}
+	if err := s.loadSessions(); err != nil {
+		s.log.Error("the session store could not be read: fix or remove it", "error", err)
+	}
+}
+
+// linkLogin is the escape hatch: the printed link signs in without a
+// password. The session it makes is marked as coming from the link, so
+// it can set a first (or forgotten) password without the old one. It
+// leaves the other browsers' sessions alone - a link open is a plain
+// navigation, and "sign out everywhere" is the explicit tool.
+func (s *Server) linkLogin(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.auth.login(r.URL.Query().Get("token"))
 	if !ok {
 		http.Error(w, "invalid login link: use the one \"hcc control serve\" printed", http.StatusForbidden)

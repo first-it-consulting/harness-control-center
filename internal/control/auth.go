@@ -2,6 +2,7 @@ package control
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
@@ -13,11 +14,12 @@ import (
 
 // Session lifetime and limits.
 const (
-	SessionTTL    = 12 * time.Hour
-	maxSessions   = 64
-	sessionHeader = "X-HCC-Session"
-	ticketTTL     = time.Minute
-	maxTickets    = 256
+	SessionTTL     = 12 * time.Hour
+	StaySessionTTL = 30 * 24 * time.Hour // "stay signed in", sliding
+	maxSessions    = 64
+	sessionHeader  = "X-HCC-Session"
+	ticketTTL      = time.Minute
+	maxTickets     = 256
 )
 
 // auth guards the UI. The Control Center listens on loopback only, but
@@ -39,11 +41,32 @@ const (
 type auth struct {
 	loginToken string
 	now        func() time.Time
+	// save persists the session store after a change (nil: in memory
+	// only, as before sessions were persisted). It runs on the
+	// request's own goroutine: a save that raced a test's TempDir
+	// cleanup was enough to fail an unrelated test.
+	save func() error
 
 	mu       sync.Mutex
 	hosts    []string // allowed Host headers
-	sessions map[string]time.Time
+	sessions map[string]*session
 	tickets  map[string]ticket
+}
+
+// session is one signed-in browser. It is kept by the hash of its id
+// (like a paired device's token), so the store leaks nothing even from
+// memory. A 30-day ("stay") session slides on use; a 12-h one keeps its
+// fixed end. fromLink marks the session the login link made: it may
+// set a password without the old one, and only until it has.
+type session struct {
+	Expires  time.Time
+	Long     bool
+	FromLink bool
+}
+
+func hashSession(id string) string {
+	h := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(h[:])
 }
 
 type ticket struct {
@@ -60,7 +83,7 @@ func randomToken() string {
 }
 
 func newAuth() *auth {
-	return &auth{loginToken: randomToken(), now: time.Now, sessions: map[string]time.Time{}, tickets: map[string]ticket{}}
+	return &auth{loginToken: randomToken(), now: time.Now, sessions: map[string]*session{}, tickets: map[string]ticket{}}
 }
 
 func (a *auth) setHosts(hosts []string) {
@@ -75,48 +98,172 @@ func (a *auth) hostAllowed(host string) bool {
 	return slices.Contains(a.hosts, host)
 }
 
-// login exchanges the login token for a new session.
+// login exchanges the login token for a new session: a short one that
+// came from the link, so it may set a first (or forgotten) password.
+// It adds one session and signs nothing else out - a link open is a
+// navigation, it cannot carry a session header, and "sign out
+// everywhere" is the explicit tool for ending the others.
 func (a *auth) login(token string) (id string, ok bool) {
 	if subtle.ConstantTimeCompare([]byte(token), []byte(a.loginToken)) != 1 {
 		return "", false
 	}
 	a.mu.Lock()
+	id, ok = a.newLocked(false, true)
+	a.mu.Unlock()
+	if ok && a.save != nil {
+		// The link session survives a restart too. (Never save under
+		// a.mu: saveSessions reads through auth and would deadlock.)
+		_ = a.save()
+	}
+	return id, ok
+}
+
+// newSession makes a signed-in browser's session: 30 days sliding with
+// the box, 12 h without. It reports the id (shown once, to the page)
+// and when the session ends.
+func (a *auth) newSession(stay, fromLink bool) (id string, expires time.Time) {
+	a.mu.Lock()
 	defer a.mu.Unlock()
+	id, _ = a.newLocked(stay, fromLink)
+	return id, a.sessions[hashSession(id)].Expires
+}
+
+// newLocked adds one session and returns its id; callers hold a.mu.
+func (a *auth) newLocked(stay, fromLink bool) (string, bool) {
 	now := a.now()
-	for k, exp := range a.sessions {
-		if now.After(exp) {
+	for k, s := range a.sessions {
+		if now.After(s.Expires) {
 			delete(a.sessions, k)
 		}
 	}
-	if len(a.sessions) >= maxSessions { // drop the oldest
-		var oldest string
-		for k, exp := range a.sessions {
-			if oldest == "" || exp.Before(a.sessions[oldest]) {
+	if len(a.sessions) >= maxSessions { // drop the one that ends first
+		oldest := ""
+		for k, s := range a.sessions {
+			if oldest == "" || s.Expires.Before(a.sessions[oldest].Expires) {
 				oldest = k
 			}
 		}
 		delete(a.sessions, oldest)
 	}
-	id = randomToken()
-	a.sessions[id] = now.Add(SessionTTL)
+	id := randomToken()
+	ttl := SessionTTL
+	if stay {
+		ttl = StaySessionTTL
+	}
+	a.sessions[hashSession(id)] = &session{Expires: now.Add(ttl), Long: stay, FromLink: fromLink}
 	return id, true
 }
 
-// session reports whether the request carries a live session.
+// loadSessions adopts persisted sessions at startup (the store has
+// already dropped expired ones).
+func (a *auth) loadSessions(byHash map[string]*session) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k, s := range byHash {
+		a.sessions[k] = s
+	}
+}
+
+// snapshotSessions is a copy of the store for saving, oldest first
+// pruned by the caller.
+func (a *auth) snapshotSessions() map[string]*session {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make(map[string]*session, len(a.sessions))
+	for k, s := range a.sessions {
+		cp := *s
+		out[k] = &cp
+	}
+	return out
+}
+
+// session reports whether the request carries a live session, sliding a
+// 30-day one. A slide the check moved by more than a day is persisted
+// then (at most one write per session per day): the point of a
+// persisted slide is surviving a restart near the end, not tracing
+// every page view.
 func (a *auth) session(r *http.Request) bool {
+	id, slid := a.lookup(r)
+	if id == "" {
+		return false
+	}
+	if slid && a.save != nil {
+		_ = a.save()
+	}
+	return true
+}
+
+// lookup is session with the id the request carries and whether the
+// check slid it; a caller that wants to end or replace that exact
+// session holds the right one.
+func (a *auth) lookup(r *http.Request) (string, bool) {
+	id := r.Header.Get(sessionHeader)
+	if id == "" {
+		return "", false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.sessions[hashSession(id)]
+	if !ok || a.now().After(s.Expires) {
+		return "", false
+	}
+	slid := false
+	if s.Long {
+		if newEnd := a.now().Add(StaySessionTTL); newEnd.Sub(s.Expires) > 24*time.Hour {
+			s.Expires = newEnd
+			slid = true
+		}
+	}
+	return id, slid
+}
+
+// sessionFromLink reports whether the request's session came from the
+// login link (the forgot-the-password case).
+func (a *auth) sessionFromLink(r *http.Request) bool {
 	id := r.Header.Get(sessionHeader)
 	if id == "" {
 		return false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	exp, ok := a.sessions[id]
-	return ok && !a.now().After(exp)
+	s, ok := a.sessions[hashSession(id)]
+	return ok && !a.now().After(s.Expires) && s.FromLink
 }
 
-func (a *auth) logout(r *http.Request) {
+// endLinkRight spends a link session's right to set a password without
+// the old one: after a password was set through it, only the password
+// opens the door. The session itself stays usable - its id never left
+// the page that holds it.
+func (a *auth) endLinkRight(r *http.Request) {
+	id, slid := a.lookup(r)
+	if id == "" {
+		return
+	}
 	a.mu.Lock()
-	delete(a.sessions, r.Header.Get(sessionHeader))
+	if s, ok := a.sessions[hashSession(id)]; ok {
+		s.FromLink = false
+	}
+	a.mu.Unlock()
+	if slid && a.save != nil {
+		_ = a.save()
+	}
+}
+
+// logout ends the request's session, whatever id it actually carries.
+func (a *auth) logout(r *http.Request) {
+	id, slid := a.lookup(r)
+	a.mu.Lock()
+	delete(a.sessions, hashSession(id))
+	a.mu.Unlock()
+	if slid && a.save != nil {
+		_ = a.save() // the slide leaves with the session; the file stays true
+	}
+}
+
+// dropSessions signs every browser out (not the paired devices).
+func (a *auth) dropSessions() {
+	a.mu.Lock()
+	clear(a.sessions)
 	a.mu.Unlock()
 }
 
@@ -184,6 +331,41 @@ func (a *auth) guard(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// public wraps the sign-in routes, which a page without a session must
+// reach: the host check and the CSRF rules apply (sign-in is a POST
+// from a page on this origin), only the session rule is dropped.
+func (a *auth) public(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		securityHeaders(w.Header())
+		if !a.hostAllowed(r.Host) {
+			http.Error(w, "unexpected Host header", http.StatusMisdirectedRequest)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != "http://"+r.Host {
+			writeError(w, http.StatusForbidden, errString("cross-origin request refused"))
+			return
+		}
+		next(w, r)
+	})
+}
+
+// route composes the guarded API with routes that bypass the session
+// rule (the sign-in page's own two).
+func (a *auth) route(guarded http.Handler, public map[string]http.Handler) http.Handler {
+	px := http.NewServeMux()
+	for pattern, h := range public {
+		px.Handle(pattern, h)
+	}
+	g := a.guard(guarded)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := public[r.Method+" "+r.URL.Path]; ok {
+			px.ServeHTTP(w, r)
+			return
+		}
+		g.ServeHTTP(w, r)
 	})
 }
 
