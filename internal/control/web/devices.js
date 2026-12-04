@@ -107,14 +107,16 @@ function render(ui, body, st) {
         h("p", { class: "muted" }, "The pairing page offers the certificate for download. Check the fingerprint against this screen on the phone before trusting it."),
         h("div", { class: "actions" }, h("a", { class: "button", href: "/api/remote/ca.pem", download: "hcc-remote-ca.pem" }, "Download the certificate"))));
     }
-    extra.push(pairCard(ui));
+    extra.push(pairCard(ui, st));
   }
   // Every name the listener answers to - typed, the address itself,
   // this machine's own - so a person sees what their typed names plus
   // the automatic ones add up to, and what the certificate names.
+  // Comma-separated: glued together they read as one long word.
   if (st.running && (st.effectiveHosts || []).length > 0) {
+    const hosts = st.effectiveHosts || [];
     extra.push(h("div", { class: "card" }, h("h2", {}, "This address answers to"),
-      h("p", {}, (st.effectiveHosts || []).map((x) => h("code", {}, x))),
+      h("p", {}, hosts.flatMap((x, i) => (i ? [", ", h("code", {}, x)] : [h("code", {}, x)]))),
       h("p", { class: "muted" }, "Your names, the address itself, and this Mac's own name - the same list the certificate names.")));
   }
   extra.push(devicesCard(ui));
@@ -160,7 +162,15 @@ function keepUpCard(ui) {
   return h("div", { class: "card" }, h("h2", {}, "Always within reach"), body);
 }
 
-function pairCard(ui) {
+// isAddr says whether a host is an address rather than a name (the
+// page's own quick check: a colon means IPv6, all digits and dots
+// means IPv4). Names get the "if your phone knows this machine by
+// name" treatment; addresses are the QR's own.
+function isAddr(host) {
+  return host.includes(":") || /^[0-9.]+$/.test(host);
+}
+
+function pairCard(ui, st) {
   const { h, api, fail } = ui;
   const out = h("div", {});
   let timer = null;
@@ -178,14 +188,27 @@ function pairCard(ui) {
       };
       tick();
       timer = setInterval(tick, 1000);
-      out.replaceChildren(h("p", {}, "Code: ", code), canvas, msg);
+      // The address itself, as selectable text: the QR is the camera's
+      // way in, this is everyone else's - a phone that cannot scan, or
+      // a person who types it on the phone instead of the Mac.
+      const addr = h("p", { class: "pair-addr" }, h("code", {}, pc.url));
+      // The same code under the other names, for the phone that knows
+      // this machine by one of them (the certificate names them all).
+      const port = (pc.url.match(/:(\d+)\//) || [])[1] || "";
+      const names = (st.effectiveHosts || []).filter((x) => !isAddr(x)
+        && !pc.url.includes("//" + x + ":"));
+      const alt = names.length ? h("div", {},
+        h("p", { class: "muted" }, "Or, if your phone knows this machine by name:"),
+        ...names.map((n) => h("p", { class: "pair-addr" },
+          h("code", {}, "https://" + n + ":" + port + "/pair?code=" + pc.code)))) : null;
+      out.replaceChildren(h("p", {}, "Code: ", code), canvas, addr, alt, msg);
     } catch (err) {
       fail(err);
     }
   };
   return h("div", { class: "card" }, h("h2", {}, "Add a device"), out,
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: make }, "Show a code")),
-    h("p", { class: "muted" }, "On the phone, open the pairing address shown above (or scan the QR) and type this code."));
+    h("p", { class: "muted" }, "Scan the QR, or open the pairing address shown under it, and type this code."));
 }
 
 // drawQR paints the module matrix the paircode response carries - one

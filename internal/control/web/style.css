@@ -918,3 +918,8 @@ a.agents-open {
    (setBare) and is otherwise invisible: display:contents makes its
    children lay out as direct children of the mount. */
 .shell-parts { display: contents; }
+
+/* The pairing address as selectable text: a long URL must wrap inside
+   the card, not widen it. */
+.pair-addr { margin: 0.25rem 0; }
+.pair-addr code { overflow-wrap: anywhere; user-select: all; }

@@ -2760,6 +2760,12 @@ if (!answersCard) throw new Error("the page does not say what the address answer
 if (!answersCard.textContent.includes("testmachine.local")) {
   throw new Error("the machine's own name is not shown: " + answersCard.textContent);
 }
+// The names are separated, not glued: "a.local127.0.0.1b.local" is
+// one long word a person cannot read.
+const answerText = answersCard.textContent;
+if (!/127\.0\.0\.1, testmachine\.local/.test(answerText) && !/testmachine\.local, 127\.0\.0\.1/.test(answerText)) {
+  throw new Error("the answers are not comma-separated: " + answerText);
+}
 
 const canvases = byTag(root, "canvas");
 if (canvases.length !== 1) throw new Error("the card draws " + canvases.length + " canvases, want 1");
@@ -2772,6 +2778,23 @@ if (canvas.getAttribute("width") !== "174" || canvas.getAttribute("height") !== 
 // words - and the code beside it is the way in without a camera.
 if (!canvas.textContent.includes("type this code")) {
   throw new Error("the canvas says nothing to a reader: " + canvas.textContent);
+}
+// The pairing address is shown as selectable text under the QR (the
+// card used to say "shown above" with nothing above), and the names
+// the certificate also covers are offered for the phone that knows
+// this machine by one of them.
+if (!root.textContent.includes("https://hcc.home.arpa:7443/pair?code=QFK4M7YD")) {
+  throw new Error("the pairing address is not shown as text");
+}
+if (!root.textContent.includes("if your phone knows this machine by name")) {
+  throw new Error("the name alternatives are missing");
+}
+if (!root.textContent.includes("https://testmachine.local:7443/pair?code=QFK4M7YD")) {
+  throw new Error("the name alternative URL is missing or wrong: " + root.textContent);
+}
+// The address itself is not offered twice as a "name".
+if ((root.textContent.match(/https:\/\/127\.0\.0\.1:7443/g) || []).length > 1) {
+  throw new Error("the address appears as a name alternative too");
 }
 // No image may fetch what only a session can read: an <img> carries no header.
 const imgs = byTag(root, "img");
@@ -3325,6 +3348,53 @@ console.log("OK");
 			t.Errorf("app.js no longer contains %q", want)
 		}
 	}
+}
+
+// TestPairPagePrefill checks the pairing page takes the code from the
+// QR's URL (?code=XXXX): a phone that scanned it should not have to
+// type what it already holds. A code that is not eight characters of
+// the pairing alphabet stays out of the field, and the person types
+// it as before - the field is never filled with something the server
+// would refuse.
+func TestPairPagePrefill(t *testing.T) {
+	// The QR's code fills the field, and the focus moves to the name:
+	// the next thing a person types is what they call the device.
+	runViewTest(t, `
+globalThis.SEARCH = "?code=QFK4M7YD";
+const els = {};
+globalThis.document.getElementById = (id) => (els[id] = els[id] || document.createElement("input"));
+globalThis.location = { search: globalThis.SEARCH };
+await import(new URL("__PAIR_JS__") + "?v=1");
+const code = els["pair-code"], name = els["pair-name"];
+if (code.value !== "QFK4M7YD") throw new Error("the QR's code did not fill the field: " + JSON.stringify(code.value));
+if (document.activeElement !== name) throw new Error("the focus did not move to the name");
+console.log("OK");
+`, map[string]string{"PAIR_JS": "pair.js"})
+	// Lowercase and stray characters are the server's to normalize or
+	// refuse; the page fills what the alphabet allows and nothing more.
+	runViewTest(t, `
+globalThis.SEARCH = "?code=abcde123";
+const els = {};
+globalThis.document.getElementById = (id) => (els[id] = els[id] || document.createElement("input"));
+globalThis.location = { search: globalThis.SEARCH };
+await import(new URL("__PAIR_JS__") + "?v=2");
+if (els["pair-code"].value !== "") throw new Error("a lowercase code was typed into the field");
+if (document.activeElement !== els["pair-code"]) throw new Error("without a usable code the code field keeps the focus");
+console.log("OK");
+`, map[string]string{"PAIR_JS": "pair.js"})
+	// Not the alphabet at all, and the wrong length: both stay out.
+	runViewTest(t, `
+globalThis.SEARCH = "?code=HELLO%21WORLD&other=QFK4M7YD";
+const els = {};
+globalThis.document.getElementById = (id) => (els[id] = els[id] || document.createElement("input"));
+globalThis.location = { search: globalThis.SEARCH };
+await import(new URL("__PAIR_JS__") + "?v=3");
+if (els["pair-code"].value !== "") throw new Error("a foreign code was typed into the field");
+globalThis.location = { search: "?code=" };
+await import(new URL("__PAIR_JS__") + "?v=4");
+if (els["pair-code"].value !== "") throw new Error("an empty code was typed into the field");
+console.log("OK");
+`, map[string]string{"PAIR_JS": "pair.js"})
 }
 
 // TestSigninStorage checks the book a session lives in - the part
