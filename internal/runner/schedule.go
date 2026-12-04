@@ -62,6 +62,10 @@ type Schedule struct {
 	NextRun time.Time `json:"nextRun,omitzero"`
 	Runs    int       `json:"runs"`
 	LastJob string    `json:"lastJob,omitempty"`
+	// LastRunAt is when the last run started. Zero for a schedule that
+	// has not run yet, and for one saved before this field existed (the
+	// page then shows the job link without a time).
+	LastRunAt time.Time `json:"lastRunAt,omitzero"`
 	// Message says why the schedule is paused or finished, or what
 	// happened at the last due time.
 	Message string `json:"message,omitempty"`
@@ -426,6 +430,7 @@ func (r *Runner) recordRunLocked(s *schedule, id string, err error, now time.Tim
 	} else {
 		s.Runs++
 		s.LastJob, s.Message = id, ""
+		s.LastRunAt = now
 		// A quick run may have ended before it was recorded here; its end
 		// was not counted yet. That plans a loop's next run; a cron
 		// schedule's is planned below, as for any run.

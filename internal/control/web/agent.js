@@ -335,8 +335,11 @@ export function agentView(deps, opts) {
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
           " " + sc.state + (sc.nextRun ? ", next " + fmtTime(sc.nextRun) : ""),
-          // Same warning as the Schedules page: this one will fail.
-          sc.offConnection ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off")) : null)))),
+          // Same warning as the Schedules page: this one will fail. A
+          // finished schedule can not fire again, so it stays quiet.
+          sc.offConnection && sc.state !== "finished"
+            ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off"))
+            : null)))),
       // A phone's reply row carries no End session; this is where it lives
       // instead, with the rest of what the run is.
       ...(remote && j && j.session && !TERMINAL.has(j.state) ? [section("Session",

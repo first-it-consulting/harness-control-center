@@ -2647,6 +2647,47 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestScheduleRow checks the Schedules row: the last run shows when it
+// started (in the reader's time) beside the link to the job it made, an old
+// schedule (saved before the time was kept) shows the link alone, and a
+// schedule with no job shows a dash. The "will fail: connection switched
+// off" badge is for a schedule that can still fire - active or paused - and
+// a finished one stays quiet.
+func TestScheduleRow(t *testing.T) {
+	runViewTest(t, `
+const { scheduleRow } = await import(new URL("__SCHEDULES_JS__"));
+const badge = (text, kind) => h("span", { class: "badge " + (kind || "") }, text);
+const fmtTime = (s) => (s ? "T[" + s + "]" : "–");
+const ui = { h, api: async () => ({}), fail: (e) => { throw e; }, badge, fmtTime };
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+// textContent already aggregates the descendants, so take it from the root.
+const text = (el) => el.textContent || "";
+const cells = (row) => walk(row).filter((c) => c.tagName === "td");
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + ", want " + JSON.stringify(want)); };
+
+// A schedule that ran: the last-run cell (the 7th) holds the time and the link.
+const ran = cells(scheduleRow(ui, { id: "s1", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j1", lastRunAt: "2026-12-04T23:34:00Z" }));
+const lastRun = text(ran[6]);
+if (!lastRun.includes("T[2026-12-04T23:34:00Z]")) throw new Error("the last-run time is missing: " + lastRun);
+if (!lastRun.includes("open")) throw new Error("the job link is missing: " + lastRun);
+const link = walk(ran[6]).find((c) => c.tagName === "a");
+if (!link || !String(link.getAttribute("href")).includes("j1")) throw new Error("the link does not point at the job");
+
+// An old schedule (no lastRunAt): the link alone, no time, no stray dash.
+eq(text(cells(scheduleRow(ui, { id: "s2", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j2" }))[6]).trim(), "open", "an old schedule");
+
+// No job at all: a dash.
+eq(text(cells(scheduleRow(ui, { id: "s3", runner: "r", harness: "h", state: "active", runs: 0 }))[6]).trim(), "–", "a schedule that never ran");
+
+// The will-fail badge: active and paused carry it, finished does not.
+const off = (state) => text(scheduleRow(ui, { id: "s", runner: "r", harness: "h", state, runs: 0, offConnection: "conn" }));
+if (!off("active").includes("will fail")) throw new Error("an active schedule lost the warning");
+if (!off("paused").includes("will fail")) throw new Error("a paused schedule lost the warning");
+if (off("finished").includes("will fail")) throw new Error("a finished schedule kept the warning");
+console.log("OK");
+`, map[string]string{"SCHEDULES_JS": "schedules.js"})
+}
+
 // The All agents list keeps a card-per-row shape for phones beside the
 // desktop table.
 func TestAgentsPageCards(t *testing.T) {

@@ -7,6 +7,7 @@ import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
 import { devicesView } from "./devices.js";
+import { schedulesView } from "./schedules.js";
 import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
@@ -438,7 +439,7 @@ function route() {
     credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
-    schedules: () => schedulesView(),
+    schedules: () => schedulesView({ h, api, set, show, fail, badge, fmtTime, every }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
@@ -771,72 +772,6 @@ async function runDialog(doc) {
     h("div", { class: "actions" }, start, h("button", { onclick: () => dialog.close() }, "Cancel")));
   updateMismatch();
   dialog.showModal();
-}
-
-// --- schedules ---
-
-async function schedulesView() {
-  const body = h("tbody");
-  const errors = h("div");
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Schedules"),
-        h("p", { class: "muted" }, "Harnesses with a trigger run on their own. Times are UTC on the runner; shown here in your time.")),
-      h("div", { class: "actions" }, h("a", { class: "button primary", href: "#/harnesses", title: "Open a harness and set \"When it runs\" to a schedule" }, "Choose a harness to schedule"))),
-    errors,
-    h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["State", "Harness", "Runner", "When", "Runs", "Next run", "Last run", "Detail", ""].map((t) => h("th", {}, t)))),
-      body)));
-  const load = async () => {
-    try {
-      const data = await api("GET", "/api/schedules");
-      set(errors, ...Object.entries(data.errors).map(([r, e]) => h("div", { class: "error-box" }, "Runner " + r + " is unreachable: " + e)));
-      if (data.schedules.length === 0) {
-        set(body, h("tr", {}, h("td", { colspan: 9, class: "muted" }, "No schedules. A harness with spec.trigger becomes one when you start it.")));
-        return;
-      }
-      set(body, ...data.schedules.map(scheduleRow));
-    } catch (err) {
-      fail(err);
-    }
-  };
-  await load();
-  every(5000, load);
-}
-
-function scheduleRow(s) {
-  const path = "/api/runners/" + encodeURIComponent(s.runner) + "/schedules/" + encodeURIComponent(s.id);
-  const act = (method, what, question) => async () => {
-    if (question && !confirm(question)) return;
-    try {
-      await api(method, what ? path + "/" + what : path);
-      schedulesView();
-    } catch (err) {
-      fail(err);
-    }
-  };
-  const when = s.cron
-    ? h("span", {}, h("code", {}, s.cron), " UTC")
-    : "loop, at most " + s.maxRuns + " runs" + (s.interval ? ", " + Math.round(s.interval / 6e10) + " min apart" : "");
-  const kind = { active: "running", paused: "cancelled", finished: "queued" }[s.state] || s.state;
-  return h("tr", {},
-    h("td", {}, badge(s.state, kind, s.state),
-      // A schedule whose model sits at a switched-off connection fires
-      // into a failure; the row says it before the next run does.
-      // (the badge text itself says it; no tooltip - the column is small
-      // and a tooltip that needs a mouse is lost on a phone)
-      s.offConnection && badge("will fail: connection switched off", "failed", "off")),
-    h("td", {}, s.harness),
-    h("td", {}, s.runner),
-    h("td", {}, when),
-    h("td", {}, String(s.runs)),
-    h("td", {}, s.nextRun ? fmtTime(s.nextRun) : "–"),
-    h("td", {}, s.lastJob ? h("a", { href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob) }, "open") : "–"),
-    h("td", { class: "detail" }, s.message || ""),
-    h("td", {}, h("div", { class: "actions" },
-      s.state === "active" && h("button", { onclick: act("POST", "pause") }, "Pause"),
-      s.state === "paused" && h("button", { onclick: act("POST", "resume") }, "Resume"),
-      h("button", { onclick: act("DELETE", "", "Delete this schedule? Its past jobs are kept; a running one goes on.") }, "Delete"))));
 }
 
 // --- runners ---

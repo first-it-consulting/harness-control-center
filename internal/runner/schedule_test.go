@@ -201,6 +201,55 @@ func TestCronScheduleRunsAndNeverOverlaps(t *testing.T) {
 	}
 }
 
+// TestScheduleRecordsLastRunAt checks the schedule notes when its last run
+// started - the page shows that time beside the job link - and that the
+// field round-trips through the store's JSON: a set time survives, and a
+// schedule that never ran (or one saved before the field existed) leaves it
+// out, so the page shows the link alone.
+func TestScheduleRecordsLastRunAt(t *testing.T) {
+	e := defaultSchedEnv(t)
+	e.p.block = true
+	s, err := e.r.AddSchedule(scheduleDoc("{schedule: '0 * * * *'}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.LastRunAt.IsZero() {
+		t.Errorf("a schedule that never ran has LastRunAt = %v, want zero", s.LastRunAt)
+	}
+	e.at("2026-10-25 11:00")
+	if s = e.sched(s.ID); s.Runs != 1 {
+		t.Fatalf("after the run: %+v", s)
+	} else if want := time.Date(2026, 10, 25, 11, 0, 0, 0, time.UTC); !s.LastRunAt.Equal(want) {
+		t.Errorf("LastRunAt = %v, want %v", s.LastRunAt, want)
+	}
+
+	// The field round-trips through the store's JSON.
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"lastRunAt":"2026-10-25T11:00:00Z"`) {
+		t.Errorf("the marshalled schedule lacks lastRunAt: %s", data)
+	}
+	var back Schedule
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !back.LastRunAt.Equal(s.LastRunAt) {
+		t.Errorf("round-trip LastRunAt = %v, want %v", back.LastRunAt, s.LastRunAt)
+	}
+	// A schedule that never ran leaves the field out (omitzero), so a page
+	// reading an old schedule shows the link without a time.
+	never := Schedule{ID: "x", State: ScheduleActive}
+	data, err = json.Marshal(never)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "lastRunAt") {
+		t.Errorf("a zero LastRunAt was marshalled: %s", data)
+	}
+}
+
 func TestLoopRunsUntilMaxIterations(t *testing.T) {
 	e := defaultSchedEnv(t)
 	s, err := e.r.AddSchedule(scheduleDoc("{loop: {maxIterations: 3, interval: 10m}}"))
