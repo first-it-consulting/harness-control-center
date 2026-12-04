@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 )
 
 // Model metadata: which of a provider's listed models a chat agent could
@@ -83,6 +85,46 @@ func saysChat(caps []string) bool {
 	})
 }
 
+// serverWord makes one word the server chose into something safe to
+// show: lower-case, control sequences shown as text (safetext), and
+// nothing a browser could read as markup survives (the word is the
+// server's, not ours; the UI builds text nodes, but the answer is
+// JSON a caller could embed elsewhere). "" stays "".
+func serverWord(s string) string {
+	if s == "" {
+		return ""
+	}
+	return safetext.Line(strings.Map(func(r rune) rune {
+		switch r {
+		case '<', '>', '&', '"', '\'', '`', '=':
+			return -1
+		}
+		return r
+	}, strings.ToLower(s)))
+}
+
+// nonChatMode is the one word a whole-listing server (LiteLLM's mode)
+// says a model is, when that word is not chat or completion (a chat
+// mode keeps the model, so it is never a reason).
+func nonChatMode(mode string) string {
+	if saysChatMode(mode) {
+		return ""
+	}
+	return mode
+}
+
+// capsReason names, in one lower-case word, what a capabilities list
+// says a model is (image, transcription, embeddings …) - the first of
+// its words that is not chat or completion. "" when it has none.
+func capsReason(caps []string) string {
+	for _, c := range caps {
+		if !strings.EqualFold(c, "chat") && !strings.EqualFold(c, "completion") {
+			return c
+		}
+	}
+	return ""
+}
+
 // capsInList says whether any entry of a listing carries its own
 // "capabilities" array: then the list has answered for itself and no
 // metadata call is asked (a capabilities-only server like mlx-serve has
@@ -91,24 +133,30 @@ func capsInList(models []ProviderModel) bool {
 	return slices.ContainsFunc(models, func(m ProviderModel) bool { return len(m.Caps) > 0 })
 }
 
-// chatCaps are the listing's chat models: those whose entry says nothing
-// against them (no "capabilities" at all - a server like mlx-serve
-// reports them only for some models) or names chat/completion in one,
-// plus every model `keep` names (a harness already uses it - it keeps
-// working, so the picker shows it). A non-empty list without
-// chat/completion is the server's own words against the model: dropped.
-// Capabilities are dropped (they were the list's answer, not something
-// to pass on). An empty result is a fine answer, so it is never nil.
-func chatCaps(models []ProviderModel, keep func(ProviderModel) bool) []ProviderModel {
-	out := make([]ProviderModel, 0, len(models))
+// chatCaps splits a listing by its entries' own capabilities: the kept
+// models (those that say nothing against themselves - no
+// "capabilities" at all, a server like mlx-serve reports them only for
+// some models - or name chat/completion, plus every model `keep` names,
+// a harness already uses it and keeps working so the picker shows it)
+// and the dropped ones with, in one word, what the server says they
+// are. Capabilities never travel past this function. Both results are
+// never nil.
+func chatCaps(models []ProviderModel, keep func(ProviderModel) bool) (kept, dropped []ProviderModel) {
+	kept = make([]ProviderModel, 0, len(models))
+	dropped = []ProviderModel{}
 	for _, m := range models {
 		unknown := len(m.Caps) == 0 // it says nothing: keep
-		if unknown || saysChat(m.Caps) || (keep != nil && keep(m)) {
+		against := !unknown && !saysChat(m.Caps)
+		if against && (keep == nil || !keep(m)) {
+			m.Reason = serverWord(capsReason(m.Caps))
 			m.Caps = nil
-			out = append(out, m)
+			dropped = append(dropped, m)
+			continue
 		}
+		m.Caps = nil
+		kept = append(kept, m)
 	}
-	return out
+	return kept, dropped
 }
 
 type litellmEntry struct {
@@ -162,24 +210,27 @@ func saysChatMode(mode string) bool {
 }
 
 // notChat says, from one model's metadata answer, whether the server
-// says this is clearly not a chat/completion model. unknown is true
-// when the server told us nothing (then the model stays).
-func notChat(p Provider, id string, raw []byte) (drop, unknown bool) {
+// says this is clearly not a chat/completion model, and in one word
+// what the server says it is instead ("" when nothing was said; the
+// caller makes the word safe). unknown is true when the server told us
+// nothing (then the model stays and the reason is empty).
+func notChat(p Provider, id string, raw []byte) (drop bool, reason string, unknown bool) {
 	switch p.Type {
 	case "litellm", "omlx":
 		mode, ok := litellmMode(raw, id)
 		if !ok || mode == "" { // no entry, or a null mode: it says nothing
-			return false, true
+			return false, "", true
 		}
-		return !saysChatMode(mode), false
+		// A chat mode is kept, so its mode is never a reason.
+		return !saysChatMode(mode), nonChatMode(mode), false
 	case "ollama":
 		var doc struct {
 			Capabilities []string `json:"capabilities"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Capabilities) == 0 {
-			return false, true
+			return false, "", true
 		}
-		return !saysChat(doc.Capabilities), false
+		return !saysChat(doc.Capabilities), capsReason(doc.Capabilities), false
 	case "openrouter":
 		var doc struct {
 			Data []struct {
@@ -190,24 +241,31 @@ func notChat(p Provider, id string, raw []byte) (drop, unknown bool) {
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
-			return false, true
+			return false, "", true
 		}
 		for _, d := range doc.Data {
 			if d.ID != id {
 				continue
 			}
 			if len(d.Architecture.OutputModalities) == 0 {
-				return false, true
+				return false, "", true
 			}
-			return !slices.ContainsFunc(d.Architecture.OutputModalities, func(m string) bool {
+			isChat := slices.ContainsFunc(d.Architecture.OutputModalities, func(m string) bool {
 				return strings.EqualFold(m, "text")
-			}), false
+			})
+			// Its own words against it: the modalities it answers with
+			// besides text, or all of them when none is text.
+			r := ""
+			if !isChat {
+				r = capsReason(d.Architecture.OutputModalities)
+			}
+			return !isChat, r, false
 		}
-		return false, true
+		return false, "", true
 	default:
 		// anthropic, lmstudio, other: these servers tell us nothing
 		// about a model's type where we ask.
-		return false, true
+		return false, "", true
 	}
 }
 
@@ -275,25 +333,70 @@ func (s *Server) metaListKey(p Provider) modelMetaKey {
 	return modelMetaKey{provider: p.Name, typ: p.Type, path: "list|" + p.URL + "|" + p.Credential}
 }
 
-// filterByMetadata drops the models the server says are clearly not
-// chat models. Best effort: a failing metadata call (or a provider type
-// that reports nothing) keeps the plain list. A listing whose entries
-// carry their own "capabilities" array is decided by that alone - the
-// list's own words, no extra call. get fetches one metadata answer (POST
-// with the body when it is non-empty); listKey caches a complete
-// filtered listing under. The model a saved harness already uses is
-// never dropped: every rule that would hide it asks the caller instead
-// (used).
+// filteredChatModels is a connection's model list with the metadata
+// filter: the cached listing of the same catalog entry when fresh (TTL,
+// and the cache key changes with anything in the entry that changes the
+// answer; an incomplete listing lives only listRetryAfter, so it never
+// sits in place of a listing that could decide the models itself - see
+// cachedModelListing and storeList), else a fresh list fetch and fresh
+// metadata calls. It returns the kept chat models and the dropped ones
+// with what the server says they are; capabilities never travel past
+// it. A failing provider call is an error; a failing metadata call (or
+// a provider type that reports nothing) keeps the plain list. A listing
+// whose entries carry their own "capabilities" array is decided by that
+// alone - the list's own words, no extra call. The model a saved
+// harness already uses is never dropped: every rule that would hide it
+// asks the caller instead (used).
+func (s *Server) filteredChatModels(ctx context.Context, p Provider, used map[string]bool) (kept, dropped []ProviderModel, err error) {
+	return s.cachedOrFiltered(ctx, s.metaListKey(p), p, used)
+}
+
+// cachedOrFiltered answers a connection's filtered listing from the
+// fresh cache of exactly this catalog entry, or fetches and filters.
+func (s *Server) cachedOrFiltered(ctx context.Context, key modelMetaKey, p Provider, used map[string]bool) (kept, dropped []ProviderModel, err error) {
+	if cached, ok := s.cachedModelListing(key); ok {
+		return cached.kept, cached.dropped, nil
+	}
+	header, value, err := s.providerAuth(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	models, err := s.fetchModelsWith(ctx, p, header, value)
+	if err != nil {
+		return nil, nil, err // an unreachable provider is never answered from a stale listing
+	}
+	get := func(ctx context.Context, req metaRequest) ([]byte, error) {
+		return s.fetchMeta(ctx, p, header, value, req)
+	}
+	inUse := func(m ProviderModel) bool { return used[m.ID] }
+	kept, dropped = s.filterByMetadata(ctx, p, key, models, get, inUse)
+	return kept, dropped, nil
+}
+
+// filterByMetadata splits a plain list into kept and dropped (with the
+// server's one-word reason) models. Best effort: a failing metadata
+// call (or a type that reports nothing) keeps the plain list and drops
+// nothing. See filteredChatModels for the rules. A listing whose
+// entries carry their own "capabilities" array is decided by that
+// alone, without any metadata call - and for a connection test (the
+// zero listKey: not a catalog entry) no metadata is asked at all and
+// nothing is remembered.
 func (s *Server) filterByMetadata(ctx context.Context, p Provider, listKey modelMetaKey,
 	models []ProviderModel, get func(ctx context.Context, req metaRequest) ([]byte, error),
-	used func(ProviderModel) bool) []ProviderModel {
+	used func(ProviderModel) bool) (kept, dropped []ProviderModel) {
 	metaCtx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
 
 	if capsInList(models) { // the list answered for itself
-		out := chatCaps(models, used) // never nil: a chat-less list is an empty one
-		s.metaCache.storeList(listKey, out, true)
-		return out
+		kept, dropped = chatCaps(models, used)
+		if listKey.provider == "" { // a test: decided, and nothing remembered
+			return kept, dropped
+		}
+		s.metaCache.storeList(listKey, kept, dropped, true)
+		return kept, dropped
+	}
+	if listKey.provider == "" { // a test with nothing to decide it by
+		return stripCaps(models), []ProviderModel{}
 	}
 	models = stripCaps(models) // filtered below; caps never leave the CC
 
@@ -306,7 +409,7 @@ func (s *Server) filterByMetadata(ctx context.Context, p Provider, listKey model
 		// the next ask tries again.
 		raw, err := s.modelMeta(metaCtx, p, whole, get)
 		if err != nil {
-			return models // keep the plain list; nothing of it is certain
+			return models, []ProviderModel{} // keep the plain list; nothing of it is certain
 		}
 		// "complete" means a later listing could not learn more: the
 		// answer named every model, or the server has no metadata path
@@ -316,20 +419,23 @@ func (s *Server) filterByMetadata(ctx context.Context, p Provider, listKey model
 		// is remembered only briefly (see storeList), so a later
 		// listing asks again.
 		complete := (p.Type == "litellm" || p.Type == "omlx") && litellmNoAnswer(raw)
-		out := make([]ProviderModel, 0, len(models))
+		kept = make([]ProviderModel, 0, len(models))
+		dropped = []ProviderModel{}
 		for _, m := range models {
-			drop, unk := notChat(p, m.ID, raw)
+			drop, reason, unk := notChat(p, m.ID, raw)
 			complete = complete || !unk
 			// A model a harness uses here stays even when the server
 			// says it is not a chat model: the harness keeps working
 			// with its model, so the picker shows it too.
 			if drop && (used == nil || !used(m)) {
+				m.Reason = serverWord(reason)
+				dropped = append(dropped, m)
 				continue
 			}
-			out = append(out, m)
+			kept = append(kept, m)
 		}
-		s.metaCache.storeList(listKey, out, complete)
-		return out
+		s.metaCache.storeList(listKey, kept, dropped, complete)
+		return kept, dropped
 	}
 
 	// Per-model calls, for the one type that only answers per model
@@ -340,33 +446,35 @@ func (s *Server) filterByMetadata(ctx context.Context, p Provider, listKey model
 		metaModels = models[:maxOllamaShowModels]
 		complete = false
 	}
-	dropped := make([]bool, len(metaModels))
-	for i, m := range metaModels {
+	kept = make([]ProviderModel, 0, len(models))
+	dropped = []ProviderModel{}
+	for _, m := range metaModels {
 		req, ok := metaRequestFor(p, m.ID)
 		if !ok {
 			complete = false
+			kept = append(kept, m)
 			continue
 		}
 		raw, err := s.modelMeta(metaCtx, p, req, get)
 		if err != nil {
 			complete = false // a failing call keeps this model
+			kept = append(kept, m)
 			continue
 		}
-		drop, unk := notChat(p, m.ID, raw)
+		drop, reason, unk := notChat(p, m.ID, raw)
 		complete = complete && !unk
 		// A model a harness uses here stays even when the server says
 		// it is not a chat model (see the whole-listing branch).
-		dropped[i] = drop && (used == nil || !used(m))
-	}
-	out := make([]ProviderModel, 0, len(models))
-	for i, m := range metaModels {
-		if !dropped[i] {
-			out = append(out, m)
+		if drop && (used == nil || !used(m)) {
+			m.Reason = serverWord(reason)
+			dropped = append(dropped, m)
+			continue
 		}
+		kept = append(kept, m)
 	}
-	out = append(out, models[len(metaModels):]...) // beyond the cap: kept unseen
-	s.metaCache.storeList(listKey, out, complete)
-	return out
+	kept = append(kept, models[len(metaModels):]...) // beyond the cap: kept unseen
+	s.metaCache.storeList(listKey, kept, dropped, complete)
+	return kept, dropped
 }
 
 // modelMeta returns the raw metadata answer for one path of one
@@ -401,23 +509,27 @@ func (s *Server) modelMeta(ctx context.Context, p Provider, req metaRequest,
 	return raw, nil
 }
 
-// cachedModelMeta is the filtered model list a fresh listing of exactly
-// this catalog entry produced. An incomplete listing answers only
-// within listRetryAfter (it was kept to spare a quick refresh the
+// cachedModelListing is the filtered model listing a fresh listing of
+// exactly this catalog entry produced. An incomplete listing answers
+// only within listRetryAfter (it was kept to spare a quick refresh the
 // provider calls); a complete one lives for the full modelMetaTTL.
-func (s *Server) cachedModelMeta(key modelMetaKey) ([]ProviderModel, bool) {
+func (s *Server) cachedModelListing(key modelMetaKey) (modelMetaModels, bool) {
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
 	now := time.Now()
 	s.metaCache.lists = slices.DeleteFunc(s.metaCache.lists, func(e modelMetaModels) bool { return now.After(e.until) })
 	for _, e := range s.metaCache.lists {
 		if e.key == key {
-			out := make([]ProviderModel, len(e.models))
-			copy(out, e.models)
+			out := modelMetaModels{
+				kept:     append([]ProviderModel{}, e.kept...),
+				dropped:  append([]ProviderModel{}, e.dropped...),
+				complete: e.complete,
+				until:    e.until,
+			}
 			return out, true
 		}
 	}
-	return nil, false
+	return modelMetaModels{}, false
 }
 
 type modelMetaKey struct{ provider, typ, path string }
@@ -429,12 +541,14 @@ type modelMetaEntry struct {
 
 type modelMetaModels struct {
 	key modelMetaKey
-	// models is the filtered listing; complete says it decided every
-	// model. An incomplete one (a model the metadata did not name, a
-	// cap reached, a failing call) is kept only until listRetryAfter,
-	// so a quick refresh does not ask the provider again without
-	// letting a partial listing sit for the full TTL.
-	models   []ProviderModel
+	// kept and dropped are the filtered listing (dropped entries carry
+	// the server's reason, never their capabilities); complete says it
+	// decided every model. An incomplete one (a model the metadata did
+	// not name, a cap reached, a failing call) is kept only until
+	// listRetryAfter, so a quick refresh does not ask the provider
+	// again without letting a partial listing sit for the full TTL.
+	kept     []ProviderModel
+	dropped  []ProviderModel
 	complete bool
 	until    time.Time
 }
@@ -453,12 +567,12 @@ type modelMetaCache struct {
 // key). A complete listing lives for modelMetaTTL; an incomplete one
 // only for listRetryAfter, so it never becomes the silent answer of a
 // later listing that could have decided the models itself.
-func (c *modelMetaCache) storeList(key modelMetaKey, models []ProviderModel, complete bool) {
+func (c *modelMetaCache) storeList(key modelMetaKey, kept, dropped []ProviderModel, complete bool) {
 	until := time.Now().Add(listRetryAfter)
 	if complete {
 		until = time.Now().Add(modelMetaTTL)
 	}
-	c.lists = append(c.lists, modelMetaModels{key: key, models: models, complete: complete, until: until})
+	c.lists = append(c.lists, modelMetaModels{key: key, kept: kept, dropped: dropped, complete: complete, until: until})
 	for k := range c.entries {
 		if k.provider == key.provider && k.typ == key.typ {
 			delete(c.entries, k)

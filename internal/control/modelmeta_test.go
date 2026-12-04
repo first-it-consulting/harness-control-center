@@ -100,9 +100,15 @@ func (f *metaFake) handle(t *testing.T, w http.ResponseWriter, r *http.Request) 
 		} else if chat["null-mode"] {
 			chatMode = "null"
 		}
+		nonChat := `"image_generation"`
+		if mode == "evil" {
+			// A server word with markup and control characters in it:
+			// it must reach the browser as one safe line at most.
+			nonChat = `"<b>image</b>\u001b[31mgeneration"`
+		}
 		_, _ = w.Write([]byte(`{"data":[` +
 			`{"model_name":"chat-model","model_info":{"mode":` + chatMode + `}},` +
-			`{"model_name":"image-model","model_info":{"mode":"image_generation"}}]}`))
+			`{"model_name":"image-model","model_info":{"mode":` + nonChat + `}}]}`))
 	case "/api/tags":
 		_, _ = w.Write([]byte(`{"models":[{"name":"qwen3:8b"},{"name":"stable-diffusion:v1"},{"name":"plainmodel"}]}`))
 	case "/api/show":
@@ -300,7 +306,7 @@ func TestModelMetadataLiteLLMInfoNotFound(t *testing.T) {
 	for _, e := range ts.s.metaCache.lists {
 		remembered = true
 		if !e.complete {
-			t.Errorf("a server with no metadata path left an incomplete listing: %v", e.models)
+			t.Errorf("a server with no metadata path left an incomplete listing: %v", e.kept)
 		}
 	}
 	if !remembered {
@@ -327,25 +333,118 @@ func TestModelMetadataInfo404Bodies(t *testing.T) {
 	}
 }
 
-// A connection test (before the connection is saved) never asks
-// /model/info, and the capabilities a list carries never reach the
-// browser.
+// A connection test decides by the list's own capabilities (no
+// /model/info call), shows the dropped models with the server's word
+// for them, and the capabilities themselves never reach the browser.
 func TestProviderTestNeverAsksMetadata(t *testing.T) {
 	ts, f := metaTestSetup(t)
 	f.setMode("mlx")
 	body := map[string]any{"name": "mlx", "type": "litellm", "url": base(), "local": true}
-	var out map[string]any
+	var out struct {
+		Models  []map[string]any `json:"models"`
+		Dropped []struct {
+			ID     string `json:"id"`
+			Reason string `json:"reason"`
+		} `json:"dropped"`
+	}
 	if code := ts.do(http.MethodPost, "/api/providers/test", body, &out); code != http.StatusOK {
 		t.Fatalf("test: %d %v", code, out)
 	}
-	if ids := idsOf(t, out); len(ids) != 3 {
-		t.Errorf("the connection test filtered models: %v", ids)
+	if len(out.Models) != 2 { // chat-model and nocaps-model; image-model dropped
+		t.Errorf("kept models = %v, want the two that say nothing against them", out.Models)
+	}
+	if len(out.Dropped) != 1 || out.Dropped[0].ID != "image-model" || out.Dropped[0].Reason != "image" {
+		t.Errorf("dropped = %+v, want image-model with the reason image", out.Dropped)
 	}
 	if f.count("/model/info") != 0 {
 		t.Errorf("the connection test asked metadata: %v", f.calls)
 	}
 	if rec := ts.rawJSON(http.MethodPost, "/api/providers/test", body); strings.Contains(rec.Body.String(), "capabilities") {
 		t.Errorf("the capabilities reached the browser: %s", rec.Body.String())
+	}
+}
+
+// The manage view of a connection lists kept and dropped models alike,
+// marks the dropped ones with the server's word, and says which are
+// hidden - including a hide entry for a model the server no longer
+// lists.
+func TestModelMetadataManageView(t *testing.T) {
+	ts, f := metaTestSetup(t, Provider{Name: "mlx", Type: "litellm", URL: "http://llm.lan:8080",
+		HiddenModels: []string{"gone-model"}})
+	f.setMode("mlx")
+	var out struct {
+		Models []struct {
+			ID      string `json:"id"`
+			Reason  string `json:"reason"`
+			Dropped bool   `json:"dropped"`
+			Hidden  bool   `json:"hidden"`
+		} `json:"models"`
+	}
+	code := ts.do(http.MethodPost, "/api/providers/mlx/models?view=manage", nil, &out)
+	if code != http.StatusOK {
+		t.Fatalf("manage view: %d %v", code, out)
+	}
+	want := map[string]struct {
+		reason  string
+		dropped bool
+		hidden  bool
+	}{
+		"chat-model":   {"", false, false},
+		"nocaps-model": {"", false, false},
+		"image-model":  {"image", true, false},
+		"gone-model":   {"", false, true}, // hidden, though no longer listed
+	}
+	if len(out.Models) != len(want) {
+		t.Fatalf("manage list = %+v, want one entry per model", out.Models)
+	}
+	for _, m := range out.Models {
+		w, ok := want[m.ID]
+		if !ok {
+			t.Errorf("unexpected entry %q", m.ID)
+			continue
+		}
+		if m.Reason != w.reason || m.Dropped != w.dropped || m.Hidden != w.hidden {
+			t.Errorf("%q = reason %q dropped %v hidden %v, want reason %q dropped %v hidden %v",
+				m.ID, m.Reason, m.Dropped, m.Hidden, w.reason, w.dropped, w.hidden)
+		}
+	}
+	// The capabilities never reach the browser, in either view.
+	if rec := ts.rawJSON(http.MethodPost, "/api/providers/mlx/models?view=manage", nil); strings.Contains(rec.Body.String(), "capabilities") {
+		t.Errorf("the capabilities reached the browser: %s", rec.Body.String())
+	}
+	// The picker view never sees a dropped model or a hidden one.
+	var pick struct {
+		Models []map[string]any `json:"models"`
+	}
+	if code := ts.do(http.MethodPost, "/api/providers/mlx/models", nil, &pick); code != http.StatusOK {
+		t.Fatalf("picker view: %d", code)
+	}
+	if len(pick.Models) != 2 {
+		t.Errorf("picker view = %v, want only the two offerable models", pick.Models)
+	}
+}
+
+// A server's word for a model is the server's, not ours: it reaches the
+// browser as one safe line, never as markup or control characters.
+func TestModelMetadataReasonIsSafe(t *testing.T) {
+	ts, f := metaTestSetup(t, Provider{Name: "llm", Type: "litellm", URL: "http://llm.lan:8080"})
+	f.setMode("evil")
+	var out struct {
+		Models []struct {
+			ID      string `json:"id"`
+			Reason  string `json:"reason"`
+			Dropped bool   `json:"dropped"`
+		} `json:"models"`
+	}
+	if code := ts.do(http.MethodPost, "/api/providers/llm/models?view=manage", nil, &out); code != http.StatusOK {
+		t.Fatalf("manage view: %d", code)
+	}
+	for _, m := range out.Models {
+		if m.ID == "image-model" {
+			if !m.Dropped || strings.ContainsAny(m.Reason, "\x1b<") {
+				t.Errorf("the reason reached the browser unsafely: %q", m.Reason)
+			}
+		}
 	}
 }
 

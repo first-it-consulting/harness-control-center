@@ -322,6 +322,10 @@ func (s *Server) providerViews(c *Catalog) []ProviderView {
 type ProviderModel struct {
 	ID    string `json:"id"`
 	Label string `json:"label,omitempty"`
+	// Reason is the server's own word for what a dropped model is
+	// (image, transcription …), made safe. Only a dropped model has
+	// one; the pickers never see a dropped model at all.
+	Reason string `json:"reason,omitempty"`
 	// Caps are the server's own words about what the model does, from
 	// the list entry's "capabilities" array (mlx-serve answers
 	// ["chat","tool_use"], ["image"], ["transcription"] …). Empty when
@@ -339,7 +343,16 @@ func stripCaps(models []ProviderModel) []ProviderModel {
 	return models
 }
 
-// providerModels asks a provider which models it has.
+// providerModels asks a provider which models it has. The answer is
+// modeled by ?view=: "pickers" (the default) is what a harness can
+// pick - the kept chat models minus the connection's hide list;
+// "manage" is the Connections page's "Models" list - everything the
+// server answered, each entry saying whether it was dropped and
+// whether it is hidden, so the page can offer a Hide toggle for all of
+// them. The two views come from one listing (one ask of the provider),
+// so a dropped model is seen the same here and there. Capabilities
+// never leave the Control Center; a dropped model carries only the
+// server's one-word reason, made safe.
 func (s *Server) providerModels(w http.ResponseWriter, r *http.Request) {
 	s.modelsMu.Lock()
 	c, err := LoadCatalog(s.modelsPath())
@@ -365,18 +378,55 @@ func (s *Server) providerModels(w http.ResponseWriter, r *http.Request) {
 	// URL or credential - answers from the provider again (see
 	// metaListKey). The hide list is applied after the cache, so a
 	// change there takes effect at once.
-	out, err := s.listChatModels(ctx, p, used)
+	kept, dropped, err := s.filteredChatModels(ctx, p, used)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("asking %s for its models: %s", p.Name, safetext.Line(err.Error())))
 		return
 	}
-	out = slices.DeleteFunc(out, func(m ProviderModel) bool {
+	if r.URL.Query().Get("view") == "manage" {
+		writeJSON(w, http.StatusOK, map[string]any{"models": manageModels(kept, dropped, p.HiddenModels)})
+		return
+	}
+	kept = slices.DeleteFunc(kept, func(m ProviderModel) bool {
 		return slices.Contains(p.HiddenModels, m.ID)
 	})
 	// Whatever path produced the list, the capabilities do not travel:
 	// they never leave the Control Center.
-	out = stripCaps(out)
-	writeJSON(w, http.StatusOK, map[string]any{"models": out})
+	kept = stripCaps(kept)
+	writeJSON(w, http.StatusOK, map[string]any{"models": kept})
+}
+
+// manageEntry is one model of a connection as the "Models" list shows
+// it: what it is, and the two things a person can still do about it.
+type manageEntry struct {
+	ID      string `json:"id"`
+	Reason  string `json:"reason,omitempty"` // the server's word, "" for a chat model
+	Dropped bool   `json:"dropped"`
+	Hidden  bool   `json:"hidden"`
+}
+
+// manageModels merges a listing into the manage view: kept and dropped
+// models, each marked hidden when the hide list names it (also a
+// leftover hide entry for a model the server no longer lists, so
+// un-hiding stays possible). Sorted by id, never nil.
+func manageModels(kept, dropped []ProviderModel, hidden []string) []manageEntry {
+	seen := map[string]bool{}
+	out := make([]manageEntry, 0, len(kept)+len(dropped)+len(hidden))
+	for _, m := range kept {
+		seen[m.ID] = true
+		out = append(out, manageEntry{ID: m.ID, Hidden: slices.Contains(hidden, m.ID)})
+	}
+	for _, m := range dropped {
+		seen[m.ID] = true
+		out = append(out, manageEntry{ID: m.ID, Reason: m.Reason, Dropped: true, Hidden: slices.Contains(hidden, m.ID)})
+	}
+	for _, id := range hidden {
+		if !seen[id] {
+			out = append(out, manageEntry{ID: id, Hidden: true})
+		}
+	}
+	slices.SortFunc(out, func(a, b manageEntry) int { return strings.Compare(a.ID, b.ID) })
+	return out
 }
 
 // usedModels are the model names the saved harnesses use at this
@@ -404,35 +454,6 @@ func (s *Server) usedModels(p Provider) map[string]bool {
 		}
 	}
 	return used
-}
-
-// listChatModels is a connection's model list with the metadata filter:
-// the cached answer of the same catalog entry when fresh (TTL, and the
-// cache key changes with anything in the entry that changes the
-// answer), else a fresh fetch. An incomplete listing lives only
-// listRetryAfter, so it never sits in place of a listing that could
-// decide the models itself (see cachedModelMeta and storeList). used
-// names the models the saved harnesses use here - the filter never
-// drops one. An error is a failed provider call, not a failed metadata
-// call - those keep the plain list.
-func (s *Server) listChatModels(ctx context.Context, p Provider, used map[string]bool) ([]ProviderModel, error) {
-	key := s.metaListKey(p)
-	if models, ok := s.cachedModelMeta(key); ok {
-		return models, nil
-	}
-	header, value, err := s.providerAuth(p)
-	if err != nil {
-		return nil, err
-	}
-	models, err := s.fetchModelsWith(ctx, p, header, value)
-	if err != nil {
-		return nil, err // an unreachable provider is never answered from a stale listing
-	}
-	get := func(ctx context.Context, req metaRequest) ([]byte, error) {
-		return s.fetchMeta(ctx, p, header, value, req)
-	}
-	inUse := func(m ProviderModel) bool { return used[m.ID] }
-	return s.filterByMetadata(ctx, p, key, models, get, inUse), nil
 }
 
 // modelIDSane reports whether an answer's model name is one a harness
@@ -619,11 +640,22 @@ func (s *Server) providerTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, errors.New(safetext.Line(err.Error())))
 		return
 	}
-	// The capabilities the list carried are this server's words about
-	// its models, but a connection test shows what the server has -
-	// filtering is the saved listing's job - so they are dropped, not
-	// acted on. Capabilities never leave the Control Center.
-	writeJSON(w, http.StatusOK, map[string]any{"models": stripCaps(models)})
+	// The metadata rules apply to a test too, from the list's own
+	// capabilities: what the server says a model is, the person sees
+	// here already (dropped models with the server's word for them).
+	// A test asks no metadata path and remembers nothing: it shows the
+	// connection as typed, not a catalog entry (the zero listKey says
+	// so - a test's name is not a catalog entry's). A failing metadata
+	// call keeps the plain list. Capabilities never leave the Control
+	// Center.
+	kept, dropped := s.filterByMetadata(ctx, p, modelMetaKey{}, models,
+		func(ctx context.Context, req metaRequest) ([]byte, error) {
+			return s.fetchMeta(ctx, p, header, value, req)
+		}, nil)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":  kept,
+		"dropped": dropped,
+	})
 }
 
 // newProviderClient asks providers: bounded in time, and never following

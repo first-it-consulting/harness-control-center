@@ -459,10 +459,21 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
   -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 .icon-eye { --icon: url(eye.svg); }
 .icon-eye-off { --icon: url(eye-off.svg); }
-/* The auth row: a narrow choice, the key, its eye, on one line. */
-.row.tight.auth > select { flex: 0 0 9.5rem; width: 9.5rem; }
-.row.tight.auth > input { flex: 1 1 auto; min-width: 0; }
+/* The auth row: a narrow choice, the key, its eye, on one line - and
+   wrapping to two when the dialog is narrow (a phone), because nothing
+   may be cut off: 9.5rem + the key's own minimum width plus gaps can
+   exceed a 400px screen. */
+.row.tight.auth { flex-wrap: wrap; }
+.row.tight.auth > select { flex: 1 1 9.5rem; min-width: 0; }
+.row.tight.auth > input { flex: 10 1 6rem; min-width: 0; }
 .row.tight.auth > .icon-button { flex: 0 0 auto; }
+/* The Models list in the connection dialog: a long model id is content,
+   so it wraps; the server's word sits beside the name and under it on
+   a narrow width. */
+.models-head { text-align: right; margin-bottom: -0.4rem; }
+.model-dropped { display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; align-items: baseline; }
+.model-dropped .mono, label.check .mono { min-width: 0; overflow-wrap: anywhere; }
+dialog .form-stack > *, dialog .form-stack { min-width: 0; }
 
 /* A hint that needs attention (e.g. a model the connection does not offer). */
 .note.warn { color: var(--warn); }
