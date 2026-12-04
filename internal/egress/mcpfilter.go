@@ -18,10 +18,13 @@ import (
 // for the server: fail closed, never a passthrough of tools the agent
 // may not call. The request side refused every unreadable message and
 // every forbidden tool before forwarding, so an answer reaching here
-// was earned by a checked request.
+// was earned by a checked request. MCP's bodyless answers pass: 204 (no
+// body by protocol) and an answer whose bytes are none (202 Accepted) -
+// the decision is by bytes, not by a status or a content-type header
+// that a server may set on a body that does carry one.
 func (b *broker) filterToolsList(resp *http.Response) {
 	ep, ok := b.p.mcpEndpoint(b.host, b.port, resp.Request)
-	if !b.p.filterAnswer(ep, ok) || !filterResponse(resp) {
+	if !b.p.filterAnswer(ep, ok) || !filterResponse(resp) || resp.StatusCode == http.StatusNoContent {
 		return
 	}
 	body, why, err := readAnswer(resp)
@@ -29,6 +32,9 @@ func (b *broker) filterToolsList(resp *http.Response) {
 		b.p.Log.Warn("egress: MCP tool list refused: "+why, "job", b.p.JobID, "host", b.host)
 		b.replaceWithRPCError(resp, why)
 		return
+	}
+	if len(body) == 0 {
+		return // MCP's accepted-without-body answers (202): nothing to filter
 	}
 	allow := func(tool string) bool { return b.p.Policy.AllowsMCPTool(ep.Name, tool) }
 	filtered, err := mcp.FilterToolsList(body, resp.Header.Get("Content-Type"), allow)
@@ -48,12 +54,15 @@ func (b *broker) filterToolsList(resp *http.Response) {
 // port).
 func filterPlainToolsList(p *Proxy, host string, port int, req *http.Request, resp *http.Response) error {
 	ep, ok := p.mcpEndpoint(host, port, req)
-	if !p.filterAnswer(ep, ok) || !filterResponse(resp) {
+	if !p.filterAnswer(ep, ok) || !filterResponse(resp) || resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
 	body, why, err := readAnswer(resp)
 	if err != nil || why != "" {
 		return errors.New("the tool list answer " + why)
+	}
+	if len(body) == 0 {
+		return nil // MCP's accepted-without-body answers (202): nothing to filter
 	}
 	allow := func(tool string) bool { return p.Policy.AllowsMCPTool(ep.Name, tool) }
 	filtered, err := mcp.FilterToolsList(body, resp.Header.Get("Content-Type"), allow)

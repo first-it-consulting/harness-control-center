@@ -460,9 +460,18 @@ func filterSSETools(body []byte, allow func(string) bool) ([]byte, error) {
 			out = append(out, ev.raw...) // a comment, a keep-alive, an empty event
 			continue
 		}
+		if !ev.hasJSON {
+			// No data line is a JSON-RPC message (or batch): no event of
+			// this one can carry a tool list, so it passes byte for byte.
+			// A mixed event (one line JSON, one not) still goes to the
+			// strict read below, which fails closed.
+			out = append(out, ev.raw...)
+			continue
+		}
 		if d[0] != '{' && d[0] != '[' {
-			// A data field that is not JSON-RPC cannot be checked: it
-			// could hold tools in any form. Fail closed.
+			// The whole data joins to something that is not JSON-RPC
+			// (e.g. a JSON line and a text line): it could hold tools in
+			// any form. Fail closed.
 			return nil, errors.New("one of its events is not JSON-RPC")
 		}
 		// One data line carrying the whole message: rewrite that line in
@@ -504,6 +513,9 @@ type sseEvent struct {
 	lines   []byte
 	blank   string
 	hasData bool
+	// hasJSON says at least one data line starts with '{' or '[' (a
+	// JSON-RPC message or batch).
+	hasJSON bool
 	data    []byte
 	raw     []byte
 }
@@ -550,6 +562,10 @@ func makeSSEEvent(lines []byte, blankTerm string) sseEvent {
 			continue
 		}
 		ev.hasData = true
+		d := bytes.TrimLeft(v, " \t")
+		if len(d) > 0 && (d[0] == '{' || d[0] == '[') {
+			ev.hasJSON = true
+		}
 		if v == nil {
 			v = []byte{}
 		}

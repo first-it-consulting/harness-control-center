@@ -107,8 +107,12 @@ func TestFilterToolsListSSE(t *testing.T) {
 		strings.Contains(string(out), `"name":"b"`) {
 		t.Errorf("sse events = %q", out)
 	}
-	// An unparseable result event is an error, never a passthrough.
-	if _, err := FilterToolsList([]byte("data: not json\n\n"), "text/event-stream", allowOnly("a")); err == nil {
+	// An unparseable result event is an error, never a passthrough. A
+	// data line that starts as JSON but is not one (below) still goes to
+	// the strict read; a line that is plainly not JSON-RPC (no { or [)
+	// cannot carry a tool list and passes (see
+	// TestFilterSSEPassesNonJSONEvents).
+	if _, err := FilterToolsList([]byte("data: {\"jsonrpc\":oops}\n\n"), "text/event-stream", allowOnly("a")); err == nil {
 		t.Error("an unreadable SSE event accepted")
 	}
 }
@@ -273,4 +277,49 @@ func resultTools(msg []byte) ([]string, bool) {
 		names[i] = tl.Name
 	}
 	return names, true
+}
+
+// Real answers that are not a tool list pass untouched - the shapes
+// claude-memory (and MCP clients) actually send.
+
+func TestFilterToolsListPassesNonLists(t *testing.T) {
+	allow := func(name string) bool { return name == "search_memory" }
+	// (An empty body never reaches the filter: the egress side passes a
+	// declared-empty answer before reading it.)
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"claude-memory","version":"1.30.0"}}}`,
+		`{"jsonrpc":"2.0","id":2,"result":null}`,
+		`{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"hi"}}`,
+	} {
+		out, err := FilterToolsList([]byte(body), "application/json", allow)
+		if err != nil || string(out) != body {
+			t.Errorf("initialize-shaped %q: %s, %v", body, out, err)
+		}
+	}
+}
+
+func TestFilterSSEPassesNonJSONEvents(t *testing.T) {
+	allow := func(name string) bool { return name == "search_memory" }
+	// A real SSE initialize answer (data line + blank line), comments,
+	// keep-alives and a non-JSON data event pass byte for byte; a tool
+	// list in the same body is still filtered.
+	body := ": ok\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\"}}\n\n" +
+		"event: message\ndata: plain text, not json\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"search_memory\"},{\"name\":\"add_memory\"}]}}\n\n"
+	out, err := FilterToolsList([]byte(body), "text/event-stream", allow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "protocolVersion") || !strings.Contains(s, "plain text, not json") ||
+		!strings.Contains(s, ": ok") || strings.Contains(s, "add_memory") {
+		t.Errorf("SSE: %s", s)
+	}
+	if !strings.HasPrefix(s, ": ok\n\n") {
+		t.Errorf("the comment event lost bytes: %q", s)
+	}
+	// A mixed event (one JSON line, one not) is unreadable as one
+	// message: fail closed.
+	if _, err := FilterToolsList([]byte("data: {\"id\":1,\ndata: oops\n\n"), "text/event-stream", allow); err == nil {
+		t.Error("mixed event passed")
+	}
 }

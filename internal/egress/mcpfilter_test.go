@@ -547,3 +547,86 @@ func (b *countBase) RoundTrip(r *http.Request) (*http.Response, error) {
 		Header: http.Header{"Content-Type": {"text/plain"}}, Body: io.NopCloser(strings.NewReader("upstream ok")),
 	}, nil
 }
+
+// The real answers that are not a tool list reach the agent untouched:
+// MCP's accepted-without-body (202), a declared-empty body, and an
+// SSE initialize answer whose data line is a JSON-RPC result without
+// tools (what claude-memory sends). Before this fix all three were
+// refused with -32003.
+func TestEgressNonListAnswersPass(t *testing.T) {
+	initAnswer := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"claude-memory","version":"1.30.0"}}}`
+	for _, tc := range []struct {
+		name, ctype, answer string
+		status              int
+	}{
+		{"202 empty", "", "", http.StatusAccepted},
+		{"204", "", "", http.StatusNoContent},
+		{"declared empty", "application/json", "", http.StatusOK},
+		{"sse initialize", "text/event-stream", "data: " + initAnswer + "\n\n", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := startToolList(t, tc.ctype, tc.answer)
+			env.upstream.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				env.body <- b
+				if tc.ctype != "" {
+					w.Header().Set("Content-Type", tc.ctype)
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.answer)
+			})
+			code, body := postMCP(t, env, "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+			if code != tc.status || body != tc.answer {
+				t.Errorf("answer = %d %q, want %d %q", code, body, tc.status, tc.answer)
+			}
+		})
+	}
+}
+
+// The empty decision is by bytes, not by headers: a 202 with no content
+// type that does carry a tool list is filtered - never passed raw
+// because its status or missing header said "empty".
+func TestEgress202WithBodyFiltered(t *testing.T) {
+	env := startToolList(t, "", `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search"},{"name":"delete_page"}]}}`)
+	env.upstream.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		env.body <- b
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search"},{"name":"delete_page"}]}}`)
+	})
+	// The list is never passed raw: filtered when it can be read, a
+	// JSON-RPC error when it cannot (here: no declared content type to
+	// read it by). The server is not refused for that.
+	code, body := postMCP(t, env, "/mcp", toolListReq)
+	if code != http.StatusAccepted && code != http.StatusOK {
+		t.Errorf("202 with a list = %d", code)
+	}
+	if strings.Contains(body, "delete_page") {
+		t.Errorf("the list passed raw: %s", body)
+	}
+	if !strings.Contains(body, "-32003") {
+		t.Errorf("want the -32003 refusal for an unfilterable answer: %s", body)
+	}
+}
+
+// A forbidden call of an ungated, tool-limited job is refused whole:
+// JSON-RPC -32003 (200, so the agent's client reads it), the server is
+// never contacted, and a limited server's unreadable message is refused
+// the same way.
+func TestEgressToolRefusalShape(t *testing.T) {
+	env := startToolList(t, "application/json", `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search"}]}}`)
+	code, body := postMCP(t, env, "/mcp", mcpCall("9", "delete_page"))
+	if code != http.StatusOK || !strings.Contains(body, "-32003") || !strings.Contains(body, `"id":9`) ||
+		!strings.Contains(body, "delete_page is not allowed") {
+		t.Errorf("forbidden call = %d %s", code, body)
+	}
+	select {
+	case b := <-env.body:
+		t.Errorf("the server saw %q", b)
+	default:
+	}
+	code, body = postMCP(t, env, "/mcp", `not json`)
+	if code != http.StatusOK || !strings.Contains(body, "-32003") {
+		t.Errorf("unreadable message = %d %s", code, body)
+	}
+}
