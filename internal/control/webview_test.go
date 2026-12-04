@@ -3350,6 +3350,53 @@ console.log("OK");
 	}
 }
 
+// TestPairPagePrefill checks the pairing page takes the code from the
+// QR's URL (?code=XXXX): a phone that scanned it should not have to
+// type what it already holds. A code that is not eight characters of
+// the pairing alphabet stays out of the field, and the person types
+// it as before - the field is never filled with something the server
+// would refuse.
+func TestPairPagePrefill(t *testing.T) {
+	// The QR's code fills the field, and the focus moves to the name:
+	// the next thing a person types is what they call the device.
+	runViewTest(t, `
+globalThis.SEARCH = "?code=QFK4M7YD";
+const els = {};
+globalThis.document.getElementById = (id) => (els[id] = els[id] || document.createElement("input"));
+globalThis.location = { search: globalThis.SEARCH };
+await import(new URL("__PAIR_JS__") + "?v=1");
+const code = els["pair-code"], name = els["pair-name"];
+if (code.value !== "QFK4M7YD") throw new Error("the QR's code did not fill the field: " + JSON.stringify(code.value));
+if (document.activeElement !== name) throw new Error("the focus did not move to the name");
+console.log("OK");
+`, map[string]string{"PAIR_JS": "pair.js"})
+	// Lowercase and stray characters are the server's to normalize or
+	// refuse; the page fills what the alphabet allows and nothing more.
+	runViewTest(t, `
+globalThis.SEARCH = "?code=abcde123";
+const els = {};
+globalThis.document.getElementById = (id) => (els[id] = els[id] || document.createElement("input"));
+globalThis.location = { search: globalThis.SEARCH };
+await import(new URL("__PAIR_JS__") + "?v=2");
+if (els["pair-code"].value !== "") throw new Error("a lowercase code was typed into the field");
+if (document.activeElement !== els["pair-code"]) throw new Error("without a usable code the code field keeps the focus");
+console.log("OK");
+`, map[string]string{"PAIR_JS": "pair.js"})
+	// Not the alphabet at all, and the wrong length: both stay out.
+	runViewTest(t, `
+globalThis.SEARCH = "?code=HELLO%21WORLD&other=QFK4M7YD";
+const els = {};
+globalThis.document.getElementById = (id) => (els[id] = els[id] || document.createElement("input"));
+globalThis.location = { search: globalThis.SEARCH };
+await import(new URL("__PAIR_JS__") + "?v=3");
+if (els["pair-code"].value !== "") throw new Error("a foreign code was typed into the field");
+globalThis.location = { search: "?code=" };
+await import(new URL("__PAIR_JS__") + "?v=4");
+if (els["pair-code"].value !== "") throw new Error("an empty code was typed into the field");
+console.log("OK");
+`, map[string]string{"PAIR_JS": "pair.js"})
+}
+
 // TestSigninStorage checks the book a session lives in - the part
 // app.js owns: the staying book only for a stay session, the tab's book
 // for a link or a plain sign-in, and both wiped on logout. app.js

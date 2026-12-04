@@ -8,6 +8,21 @@ const nameInput = document.getElementById("pair-name");
 const msg = document.getElementById("pair-msg");
 const go = document.getElementById("pair-go");
 
+// The QR's URL carries the code (?code=XXXX); a phone that scanned it
+// should not have to type what it already holds. The code is eight
+// characters of the pairing alphabet (no O, 0, I or 1 - the same set
+// the server draws from); anything else stays out of the field, and
+// the person types the code as before.
+const PAIR_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
+const fromQR = (new URLSearchParams(location.search)).get("code") || "";
+if (PAIR_CODE.test(fromQR)) {
+  codeInput.value = fromQR;
+  // The code is filled: the next thing a person types is the name.
+  nameInput.focus();
+} else {
+  codeInput.focus();
+}
+
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   go.disabled = true;
@@ -35,4 +50,3 @@ form.addEventListener("submit", async (ev) => {
     go.disabled = false;
   }
 });
-codeInput.focus();
