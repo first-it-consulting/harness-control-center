@@ -3027,3 +3027,20 @@ if (!adv() || adv().open) throw new Error("the section reopened after a person c
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
+
+// TestScheduleNote checks what the Connections page says after a switch:
+// how many schedules were paused or resumed, and any runner it could not
+// reach - nothing when nothing changed.
+func TestScheduleNote(t *testing.T) {
+	runViewTest(t, `
+const { scheduleNote } = await import(new URL("__MODELS_JS__"));
+const eq = (got, want) => { if (got !== want) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(want)); };
+eq(scheduleNote(undefined), "");
+eq(scheduleNote({ paused: 0, resumed: 0 }), "");
+eq(scheduleNote({ paused: 1, resumed: 0 }), "Paused 1 schedule that uses a switched-off connection.");
+eq(scheduleNote({ paused: 2 }), "Paused 2 schedules that use a switched-off connection.");
+eq(scheduleNote({ resumed: 3 }), "Resumed 3 schedules paused when it was switched off.");
+eq(scheduleNote({ paused: 0, errors: { nas: "runner unreachable" } }), "Runner nas was not changed: runner unreachable");
+console.log("OK");
+`, map[string]string{"MODELS_JS": "models.js"})
+}

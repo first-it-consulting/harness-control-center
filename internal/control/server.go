@@ -915,6 +915,17 @@ func (s *Server) scheduleAction(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
+		if action == "resume" {
+			// A schedule at a switched-off connection would only fail
+			// when it fires: resuming it is a start, refused like one.
+			sc, err := c.GetSchedule(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if conn, off := s.scheduleOff(sc.Document); off {
+				return nil, &runnerd.APIError{Status: http.StatusConflict, Message: offConnectionWhy(sc.Harness, conn)}
+			}
+		}
 		s.log.Info("schedule "+action, "runner", r.PathValue("runner"), "schedule", id)
 		return map[string]string{}, c.ScheduleAction(ctx, id, action)
 	})

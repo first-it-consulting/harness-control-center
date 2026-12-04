@@ -96,11 +96,30 @@ const plain = (p) => {
   return out;
 };
 
+// scheduleNote says what switching a connection did to the schedules on
+// the runners: paused when it went off, resumed when it came back on
+// (only the ones it paused), and the runners it could not reach.
+// Exported for the view test.
+export function scheduleNote(sc) {
+  if (!sc) return "";
+  const n = (k, word) => k + " " + word + (k === 1 ? "" : "s");
+  const parts = [];
+  if (sc.paused) parts.push("Paused " + n(sc.paused, "schedule") + (sc.paused === 1 ? " that uses" : " that use") + " a switched-off connection.");
+  if (sc.resumed) parts.push("Resumed " + n(sc.resumed, "schedule") + " paused when it was switched off.");
+  for (const [runner, err] of Object.entries(sc.errors || {})) {
+    parts.push("Runner " + runner + " was not changed: " + err);
+  }
+  return parts.join(" ");
+}
+
 // save stores the connections; it returns an error, if any.
 async function save(page, next) {
   try {
-    page.providers = (await page.ui.api("PUT", "/api/providers", { providers: next })).providers;
+    const res = await page.ui.api("PUT", "/api/providers", { providers: next });
+    page.providers = res.providers;
     page.render();
+    const said = scheduleNote(res.schedules);
+    if (said) page.ui.say(said);
     return null;
   } catch (err) {
     const errs = (err.data && err.data.errors) || [err.message];
