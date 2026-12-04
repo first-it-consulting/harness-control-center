@@ -134,15 +134,13 @@ type Server struct {
 	hub *remoteHub
 	// cfgMu serializes every read-modify-write of control.yaml. It is
 	// a leaf: nothing under it takes the hub's or the server's lock.
-	cfgMu         sync.Mutex
-	remoteMu      sync.Mutex
-	remoteSrv     *http.Server
-	remoteAddr    string // what the listener actually bound
-	remoteFP      string // our CA's fingerprint, "" with the user's certificate
-	remoteCAPEM   []byte
-	remoteHosts   []string
-	lastPairURL   string
-	lastPairUntil time.Time
+	cfgMu       sync.Mutex
+	remoteMu    sync.Mutex
+	remoteSrv   *http.Server
+	remoteAddr  string // what the listener actually bound
+	remoteFP    string // our CA's fingerprint, "" with the user's certificate
+	remoteCAPEM []byte
+	remoteHosts []string
 }
 
 // NewServer returns a Control Center using the config file at cfgPath and
@@ -236,7 +234,6 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/remote", s.remoteGet)
 	mux.HandleFunc("PUT /api/remote", s.remotePut)
 	mux.HandleFunc("POST /api/remote/paircode", s.paircode)
-	mux.HandleFunc("GET /api/remote/qr.png", s.pairQR)
 	mux.HandleFunc("GET /api/remote/ca.pem", s.remoteCA)
 	mux.HandleFunc("GET /api/devices", s.devicesGet)
 	mux.HandleFunc("DELETE /api/devices/{name}", s.deviceDelete)
@@ -846,11 +843,31 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 
 // --- schedules ---
 
+// ScheduleOff names the switched-off connection a schedule's own model
+// sits at ("", off, or not a schedule I can read).
+func (s *Server) scheduleOff(doc []byte) (string, bool) {
+	if len(doc) == 0 {
+		return "", false
+	}
+	h, err := spec.Parse(doc)
+	if err != nil {
+		return "", false
+	}
+	return s.offConnection(h.Spec.Model)
+}
+
 // ScheduleView is a schedule and the runner it belongs to. The harness
-// document is left out of the list.
+// document is left out of the list (it is a harness: prompt, model,
+// secret names), but it is read here for the one thing its owner must
+// see: a schedule whose model sits at a switched-off connection will
+// fail when it fires, and the row says so.
 type ScheduleView struct {
 	Runner string `json:"runner"`
 	runner.Schedule
+	// OffConnection and OffWhy are set when the schedule's model sits at
+	// a switched-off connection: the same sentence a start gets.
+	OffConnection string `json:"offConnection,omitempty"`
+	OffWhy        string `json:"offWhy,omitempty"`
 }
 
 func (s *Server) schedules(w http.ResponseWriter, r *http.Request) {
@@ -860,8 +877,14 @@ func (s *Server) schedules(w http.ResponseWriter, r *http.Request) {
 		scheds, err := c.Schedules(ctx)
 		mu.Lock()
 		for _, sc := range scheds {
-			sc.Document = nil
-			list = append(list, ScheduleView{Runner: ref.Name, Schedule: sc})
+			v := ScheduleView{Runner: ref.Name, Schedule: sc}
+			if conn, off := s.scheduleOff(sc.Document); off {
+				v.OffConnection = conn
+				v.OffWhy = offConnectionWhy(sc.Harness, conn)
+			}
+			v.Schedule = sc
+			v.Document = nil // a harness document stays on the runner
+			list = append(list, v)
 		}
 		mu.Unlock()
 		return err
@@ -1004,6 +1027,15 @@ type Check struct {
 	// then sends the list it showed back with the run, so what starts is
 	// what was read.
 	Supervising bool `json:"supervising,omitempty"`
+	// OffConnection is the first switched-off connection a start of this
+	// harness would meet: its own model, or one of a supervisor's
+	// members (the whole bundle is refused - the supervisor's prompt
+	// names its agents). OffWhy says what it means in one sentence. Both
+	// are set only when a start would be refused, so the UI can disable
+	// its button and show the sentence instead of letting the person
+	// confirm a run that cannot work.
+	OffConnection string `json:"offConnection,omitempty"`
+	OffWhy        string `json:"offWhy,omitempty"`
 }
 
 func checkHarness(yamlDoc string) (Check, *spec.Harness) {
@@ -1064,12 +1096,32 @@ func (s *Server) checkDoc(yamlDoc string) Check {
 				c.Explain = eng.WithSupervised(agents).Explain()
 			}
 		}
+		// The bundle is refused as a whole, so the check names the first
+		// member that would meet a switched-off connection - the run
+		// refuses with the same member, in the same order.
+		for _, e := range es {
+			if conn, off := s.offConnection(e.h.Spec.Model); off {
+				c.OffConnection = conn
+				c.OffWhy = offConnectionWhy(e.name, conn)
+				break
+			}
+		}
 	} else if h.Spec.Supervisor != "" {
 		if sup := s.libraryHarness(h.Spec.Supervisor); sup != nil &&
 			sup.Spec.Supervise != nil && sup.Spec.Target == h.Spec.Target {
 			if eng, err := policy.New(h); err == nil {
 				c.Explain = eng.WithSupervisor(sup).Explain()
 			}
+		}
+	}
+	// A model at a switched-off connection cannot answer: the check says
+	// it, so every page that shows a check can say it too, and a run is
+	// refused before the person confirms rather than failing at the
+	// model. A supervisor's own model counts too, before its members.
+	if c.OffConnection == "" {
+		if conn, off := s.offConnection(h.Spec.Model); off {
+			c.OffConnection = conn
+			c.OffWhy = offConnectionWhy(c.Name, conn)
 		}
 	}
 	return c
@@ -1161,6 +1213,13 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the harness is not valid", "check": chk})
 		return
 	}
+	// A model at a switched-off connection cannot answer: refused here,
+	// before the runner sees the document, so a run and a schedule being
+	// added fail the same way and with the same sentence.
+	if conn, off := s.offConnection(h.Spec.Model); off {
+		writeError(w, http.StatusConflict, offConnectionErr(h.Metadata.Name, conn))
+		return
+	}
 	c, err := s.client(req.Runner)
 	if err != nil {
 		writeError(w, statusFor(err), err)
@@ -1210,6 +1269,16 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			actual = append(actual, a.name)
 		}
 		slices.Sort(actual)
+		// A member whose model sits at a switched-off connection stops
+		// the whole bundle: the supervisor's prompt names its agents, so
+		// quietly dropping one would start a different run than the one
+		// the person confirmed.
+		for _, a := range agents {
+			if conn, off := s.offConnection(a.h.Spec.Model); off {
+				writeError(w, http.StatusConflict, offConnectionErr(a.name, conn))
+				return
+			}
+		}
 		if req.Supervises != nil {
 			shown := slices.Clone(*req.Supervises)
 			slices.Sort(shown)

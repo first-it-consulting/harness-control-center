@@ -66,6 +66,8 @@ export function agentView(deps, opts) {
   let { runner, id } = opts;
 
   const top = h("div", { class: "agent-top" });
+  // The switched-off-connection sentence, once, under the actions.
+  const offWarn = h("div", {});
   const asks = h("div", { class: "agent-asks" });
   const middle = h("div", { class: "agent-main" });
   const panel = h("div", { class: "agent-panel" });
@@ -97,7 +99,7 @@ export function agentView(deps, opts) {
   }, "Details");
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
-  root.replaceChildren(top,
+  root.replaceChildren(top, offWarn,
     h("div", { class: "agent-split" },
       h("div", { class: "agent-col" }, remote ? [middle, asks] : [asks, middle]), panel),
     sheetScrim);
@@ -175,6 +177,15 @@ export function agentView(deps, opts) {
           ? "This harness runs several times in a row on its own. The harness page asks you to confirm that."
           : "This harness runs again and again on its own. The harness page asks you to confirm that.",
       }, c.trigger === "loop" ? "Add the loop" : "Add the schedule"));
+    } else if (c && c.valid && c.offConnection) {
+      // Its model's connection is switched off: the run would be
+      // refused, so the button is off and the sentence is said out
+      // loud below, not hidden in a hover.
+      acts.push(h("button", { class: "primary", type: "button", disabled: true }, "Run now"));
+    } else if (c && c.valid && c.offConnection) {
+      // The button stays off for the disabled click too; runNow re-reads
+      // and would refuse again, but nothing should even be asked.
+      acts.push(h("button", { class: "primary", type: "button", disabled: true }, "Run now"));
     } else {
       acts.push(h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now"));
     }
@@ -188,6 +199,13 @@ export function agentView(deps, opts) {
             (j.started ? ", started " + fmtTime(j.started) : "")
           : "Nothing has run yet, or no runner answered.")),
       h("div", { class: "actions" }, ...acts));
+    // Said out loud under the actions, where a phone reads it too.
+    // A disabled button's tooltip is shown by no browser and read by no
+    // phone - the sentence lives in this box, next to the button.
+    offWarn.replaceChildren(...(c && c.valid && c.offConnection
+      ? [h("div", { class: "warn-box" }, c.offWhy, " ",
+        h("a", { href: "#/models" }, "Switch it on in Settings > Connections"))]
+      : []));
 
     drawPanel(c, j, mine, scheds);
     if (!j) {
@@ -314,7 +332,9 @@ export function agentView(deps, opts) {
       section("Schedule", scheds.length === 0 ? h("p", { class: "muted" }, "It runs when you start it.")
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
-          " " + sc.state + (sc.nextRun ? ", next " + fmtTime(sc.nextRun) : ""))))),
+          " " + sc.state + (sc.nextRun ? ", next " + fmtTime(sc.nextRun) : ""),
+          // Same warning as the Schedules page: this one will fail.
+          sc.offConnection ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off")) : null)))),
       // A phone's reply row carries no End session; this is where it lives
       // instead, with the rest of what the run is.
       ...(remote && j && j.session && !TERMINAL.has(j.state) ? [section("Session",
@@ -440,6 +460,12 @@ export function agentView(deps, opts) {
     }
     if (doc.check.trigger) {
       say("This harness runs on its own; add its schedule from the harness page, where you confirm that.", true);
+      return;
+    }
+    // Read again means: the connection switch may have moved since the
+    // page was drawn. The run would refuse; say it instead of asking.
+    if (doc.check.offConnection) {
+      say(doc.check.offWhy, true);
       return;
     }
     const where = await pickRunner(doc.check);

@@ -9,6 +9,7 @@ package qr
 
 import (
 	"errors"
+	"strings"
 )
 
 // Matrix is a drawn symbol: Size by Size modules, On holds row-major
@@ -21,6 +22,28 @@ type Matrix struct {
 
 // At is the module at row and column: true means dark.
 func (m *Matrix) At(row, col int) bool { return m.on[row*m.Size+col] }
+
+// Rows is the symbol as one string per row: "1" for a dark module and
+// "0" for a light one. The Control Center sends it to its own web page,
+// which draws the code on a canvas - an <img> request carries no session
+// header, so a PNG route the page could not authenticate to.
+func (m *Matrix) Rows() []string {
+	rows := make([]string, m.Size)
+	for r := 0; r < m.Size; r++ {
+		var b strings.Builder
+		b.Grow(m.Size)
+		for c := 0; c < m.Size; c++ {
+			if m.At(r, c) {
+				b.WriteByte('1')
+			} else {
+				b.WriteByte('0')
+			}
+		}
+		rows[r] = b.String()
+	}
+	return rows
+}
+
 func (m *Matrix) set(row, col int, v bool) {
 	m.on[row*m.Size+col] = v
 }

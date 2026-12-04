@@ -461,15 +461,26 @@ class El {
     return "";
   }
   set value(v) { this._value = String(v); }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    // A browser reflects a few attributes onto the element: the views
+    // read type back after setting it, like the eye button does. For a
+    // button that attribute is also its default, and the views that
+    // build a button without a type mean the submit button a browser
+    // gives it - so the default is modelled, not forgotten.
+    if (k === "type") this.type = String(v);
+    else if (k === "hidden" && v !== "false") this.hidden = true;
+  }
   appendChild(c) {
     this.childNodes.push(c);
     return c;
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
-  click() { for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
+  // A browser fires nothing on a disabled control.
+  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
   focus() { document.activeElement = this; }
+  fire(k, ev) { for (const fn of this.listeners[k] || []) fn(ev || {}); }
   append(...kids) {
     for (const k of kids) {
       if (!k || !k.nodeType) throw new TypeError("append takes a Node, got " + JSON.stringify(k));
@@ -1342,6 +1353,22 @@ if (!badStart) throw new Error("an invalid harness has no way out at all");
 if (badStart.getAttribute("disabled") === null) throw new Error("Start is offered for a harness that is not valid");
 if (!hasText(bad, "host looks internal")) throw new Error("the reason it is not valid is hidden");
 
+// A model at a switched-off connection: the dialog says the sentence
+// out loud (not in a hover a phone cannot read) and Start stays off.
+const offBody = confirmBody(deps, {
+  check: { ...CHECK, offConnection: "lab", offWhy: "check-the-backups uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection." },
+  facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {},
+});
+if (!hasText(offBody, "uses the connection lab, which is switched off")) {
+  throw new Error("the off connection is not said out loud: " + offBody.textContent.slice(0, 300));
+}
+const offStart = all(offBody, "home-start")[0];
+if (offStart.getAttribute("disabled") === null) throw new Error("Start is offered for a connection that is switched off");
+// An ordinary check shows neither the box nor a disabled Start.
+const plainOff = confirmBody(deps, { check: CHECK, facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {} });
+if (hasText(plainOff, "switched off")) throw new Error("an ordinary dialog warns about nothing");
+if (all(plainOff, "home-start")[0].getAttribute("disabled") !== null) throw new Error("an ordinary Start is disabled");
+
 // "Start" saves it, starts it, and opens its page.
 calls.length = 0;
 await confirmed.handlers.onStart();
@@ -1911,6 +1938,42 @@ if (!start || !start.includes('"runner":"r"')) {
   throw new Error("Run now did not start it on the runner that runs it: " + start);
 }
 
+// Its connection switched off: Run now is off, the sentence stands on
+// the page (not in a hover), and clicking it starts nothing.
+posted.length = 0;
+const OFF_WHY = "my agent uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection.";
+const offApi = async (method, path, body) => {
+  posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
+  if (path.startsWith("/api/harnesses/")) {
+    return { yaml: "kind: Harness", check: { ...CHECK, offConnection: "lab", offWhy: OFF_WHY } };
+  }
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  return {};
+};
+view = agentView({ ...deps, api: offApi }, { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await view.load();
+const offBtn = button(view.root, "Run now");
+if (!offBtn) throw new Error("an off-connection page has no Run now at all");
+if (offBtn.getAttribute("disabled") === null) throw new Error("Run now is offered for a switched-off connection");
+if (!byClass(view.root, "warn-box").some((b) => say(b).includes("uses the connection lab"))) {
+  throw new Error("the page does not say the sentence out loud: " + say(view.root).slice(0, 300));
+}
+offBtn.click();
+await new Promise((r) => setTimeout(r, 0));
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("a switched-off connection was started anyway");
+// And a schedule that will fail says so on this page too.
+scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
+  nextRun: "2026-12-03T07:00:00Z", runs: 3, offConnection: "lab", offWhy: OFF_WHY }];
+view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
+await view.load();
+if (!byClass(view.root, "badge").some((b) => say(b).includes("will fail: connection switched off"))) {
+  throw new Error("the schedule row does not warn about the off connection");
+}
+scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
+  nextRun: "2026-12-03T07:00:00Z", runs: 3 }];
+
 // With no run to learn from and two plausible runners, it does not guess
 // where your agent will run.
 let told = "";
@@ -2254,4 +2317,317 @@ shell.setActiveNav("devices");
 if (title.textContent !== "Devices") throw new Error("title after devices: " + title.textContent);
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestPairCardDrawsACanvas checks the pair card the user reported broken
+// ("qr code not working"): the code used to arrive as an <img> from
+// /api/remote/qr.png, and an image request carries no session header, so
+// the browser got a 401 and a broken picture. The paircode response now
+// carries the matrix and the page paints it on a canvas - and the card
+// must hold nothing that needs a header an <img> cannot send.
+func TestPairCardDrawsACanvas(t *testing.T) {
+	runViewTest(t, pairCardBody, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+const pairCardBody = `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+
+const walk = (el, out = []) => {
+  for (const c of el.childNodes || []) { out.push(c); walk(c, out); }
+  return out;
+};
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+
+// A 21x21 version-1 symbol: the three finder corners and one dark centre,
+// enough to check where the page paints a module.
+const row = (c) => {
+  const a = new Array(21).fill("0");
+  const set = (r, col) => { a[col] = "1"; };
+  for (let i = 0; i < 7; i++) { set(0, i); set(6, i); set(i, 0); set(i, 6); set(0, 14 + i); set(6, 14 + i); set(i, 20); set(i, 14); }
+  for (let i = 2; i <= 4; i++) { set(2, i); set(4, i); set(2, 20 - i); set(4, 20 - i); set(i, 2); set(i, 18); }
+  for (let i = 2; i <= 4; i++) for (let j = 2; j <= 4; j++) set(i, j);
+  for (let i = 2; i <= 4; i++) for (let j = 16; j <= 18; j++) set(i, j);
+  set(10, 10); // one lone dark module mid-field: an offset check
+  return a.join("");
+};
+// A row of the wrong length would be skipped in silence and blamed on
+// the canvas, so a builder bug says so here, once.
+const MATRIX = [];
+for (let r = 0; r < 21; r++) {
+  const s = row(r);
+  if (s.length !== 21) throw new Error("test matrix row is " + s.length + " modules: " + s);
+  MATRIX.push(s);
+}
+
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/remote") {
+    return { listen: "127.0.0.1:0", hosts: [], running: true, ownCA: false, fingerprint: "",
+      effectiveHosts: ["127.0.0.1", "testmachine.local"] };
+  }
+  if (path === "/api/service") return { supported: true, installed: false };
+  if (path === "/api/devices") return { devices: [] };
+  if (path === "/api/remote/paircode") {
+    return { code: "QFK4M7YD", url: "https://hcc.home.arpa:7443/pair?code=QFK4M7YD",
+      expiresAt: new Date(Date.now() + 300000).toISOString(), qr: MATRIX };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The canvas answers the way a browser's does; the recorder below is the
+// painting the test reads back.
+const painted = [];
+const ctx = {
+  fillStyle: "",
+  fillRect: (x, y, w, h) => { painted.push({ x, y, w, h, fill: ctx.fillStyle }); },
+};
+const root = document.createElement("div");
+const show = (el) => root.replaceChildren(el);
+const realCreate = document.createElement;
+document.createElement = (tag) => {
+  const el = realCreate.call(document, tag);
+  if (tag === "canvas") el.getContext = () => ctx;
+  return el;
+};
+const ui = { h, api, set: (el, ...kids) => el.replaceChildren(...kids), show, fail: (e) => { throw e; },
+  say: () => {}, deviceName: null };
+await devicesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+
+const button = walk(root).find((c) => c.tagName === "button" && c.textContent === "Show a code");
+if (!button) throw new Error("the card offers no way to a code");
+button.click();
+await new Promise((r) => setTimeout(r, 0));
+if (!calls.includes("POST /api/remote/paircode")) throw new Error("the code was never asked for");
+// The names field is optional and says so: the address and
+// <hostname>.local answer without being typed.
+const namesLabel = walk(root).find((c) => c.tagName === "label"
+  && (c.textContent || "").includes("Other names"));
+if (!namesLabel) throw new Error("the names field does not say it is optional");
+if (!(namesLabel.getAttribute("title") || "").includes("always included")) {
+  throw new Error("the hover does not say what is included anyway: " + namesLabel.getAttribute("title"));
+}
+// Every name the listener answers to is shown - typed, address,
+// machine - so nothing answers unseen.
+const answersCard = walk(root).find((c) => (c.textContent || "").startsWith("This address answers to"));
+if (!answersCard) throw new Error("the page does not say what the address answers to");
+if (!answersCard.textContent.includes("testmachine.local")) {
+  throw new Error("the machine's own name is not shown: " + answersCard.textContent);
+}
+
+const canvases = byTag(root, "canvas");
+if (canvases.length !== 1) throw new Error("the card draws " + canvases.length + " canvases, want 1");
+const canvas = canvases[0];
+if (canvas.getAttribute("width") !== "174" || canvas.getAttribute("height") !== "174") {
+  throw new Error("canvas is " + canvas.getAttribute("width") + "x" + canvas.getAttribute("height") +
+    ", want (21+2*4)*6 = 174");
+}
+// A canvas paints nothing a reader can hear, so it carries fallback
+// words - and the code beside it is the way in without a camera.
+if (!canvas.textContent.includes("type this code")) {
+  throw new Error("the canvas says nothing to a reader: " + canvas.textContent);
+}
+// No image may fetch what only a session can read: an <img> carries no header.
+const imgs = byTag(root, "img");
+if (imgs.length !== 0) throw new Error("the card reaches for an image: " + imgs.map((i) => i.getAttribute("src")).join(","));
+
+// The painting: white first, then one black module per dark cell, at the
+// quiet-zone offset - (col+4)*6 across, (row+4)*6 down.
+if (painted.length === 0) throw new Error("nothing was painted");
+if (painted[0].fill !== "#ffffff" || painted[0].w !== 174) throw new Error("the canvas is not washed white first");
+const darks = painted.slice(1);
+if (darks.some((p) => p.fill !== "#000000" || p.w !== 6 || p.h !== 6)) {
+  throw new Error("a module was painted the wrong size or colour");
+}
+let wantDarks = 0;
+for (const r of MATRIX) wantDarks += (r.match(/1/g) || []).length;
+if (darks.length !== wantDarks) throw new Error("painted " + darks.length + " modules, the matrix has " + wantDarks);
+const at = (r, c) => darks.some((p) => p.x === (c + 4) * 6 && p.y === (r + 4) * 6);
+if (!at(0, 0) || !at(0, 6) || !at(6, 6)) throw new Error("the finder corner is not where the matrix says");
+if (!at(10, 10)) throw new Error("the lone mid-field module is not where the matrix says");
+if (at(0, 7)) throw new Error("a light module was painted dark");
+console.log("OK");
+`
+
+// TestStoredKeyEye checks the key row of the connection editor: a
+// stored key never travels back to the browser (it stays a secret on
+// the runner), so while the box is empty the eye would toggle a type
+// over nothing - the user read that as a broken button ("in the
+// provider detail page the show/hide key button is not working"). The
+// eye appears with the first typed character and is gone again with
+// the last one.
+func TestStoredKeyEye(t *testing.T) {
+	runViewTest(t, `
+const { keyField } = await import(new URL("__MODELS_JS__"));
+const walk = (el, out = []) => {
+  for (const c of el.childNodes || []) { out.push(c); walk(c, out); }
+  return out;
+};
+const type = (el) => { for (const fn of el.listeners.input || []) fn({}); };
+
+// A stored key: empty box, a saying placeholder, no eye to click.
+const stored = keyField(h, true);
+if (!stored.key.hidden && stored.eye.hidden !== true) {
+  throw new Error("the eye glows at an empty box that holds nothing");
+}
+if (!(stored.key.getAttribute("placeholder") || "").includes("never shown again")) {
+  throw new Error("the placeholder does not say a stored key stays hidden: " + stored.key.getAttribute("placeholder"));
+}
+// Typing brings the eye; it toggles the type of what is typed.
+stored.key.value = "sk-test";
+type(stored.key);
+if (stored.eye.hidden !== false) throw new Error("the eye stayed hidden over a typed key");
+stored.eye.click();
+if (stored.key.type !== "text") throw new Error("the eye did not show the typed key: " + stored.key.type);
+stored.eye.click();
+if (stored.key.type !== "password") throw new Error("the eye did not hide it again");
+// Clearing the box takes the eye away again.
+stored.key.value = "";
+type(stored.key);
+if (stored.eye.hidden !== true) throw new Error("the eye stayed over an empty box");
+// A new connection (nothing stored): plain box, eye with the first key.
+const fresh = keyField(h, false);
+if (fresh.eye.hidden !== true) throw new Error("a fresh box starts with an eye over nothing");
+if (fresh.key.getAttribute("placeholder") !== "the key") throw new Error("fresh placeholder: " + fresh.key.getAttribute("placeholder"));
+fresh.key.value = "a";
+type(fresh.key);
+if (fresh.eye.hidden !== false) throw new Error("typing did not bring the eye on a fresh box");
+console.log("OK");
+`, map[string]string{"MODELS_JS": "models.js"})
+}
+
+// TestPolicyPicker checks the network-policy section of the harness
+// form: selected policies as chips, and an "Add access" picker whose
+// list scrolls instead of the page growing - a hundred policies must
+// not become a hundred checkboxes.
+func TestPolicyPicker(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const pol = (n, usedBy) => ({ name: "pol" + n, description: "allows thing " + n, hosts: [{ host: "h" + n + ".example", ports: [443] }], usedBy: usedBy || [] });
+const many = [];
+for (let i = 0; i < 100; i++) many.push(pol(i, i < 7 ? ["some-agent"] : []));
+many[0].name = "github"; many[0].description = "git and issues";
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: many };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+// The page's real set(): optional children as false/null/undefined and
+// arrays of nodes.
+const appendKids = (el, kids) => {
+  for (const c of kids.flat()) {
+    if (c === undefined || c === null || c === false) continue;
+    el.append(c);
+  }
+};
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const button = (text) => walk(root).find((c) => c.tagName === "button" && c.textContent === text) || null;
+
+// Nothing chosen: the quiet line, no grid of a hundred boxes.
+if (!root.textContent.includes("No network access beyond the model.")) throw new Error("an empty choice is not said quietly");
+if (walk(root).filter((c) => c.tagName === "input" && c.attrs.type === "checkbox").length > 20) {
+  throw new Error("a hundred policies became a hundred checkboxes");
+}
+// Open the picker: search box, recently used first, all by name.
+button("+ Add access").click();
+const search = byClass("picker").length ? walk(byClass("picker")[0]).find((c) => c.tagName === "input") : null;
+if (!search) throw new Error("the picker has no search box");
+if (!root.textContent.includes("Recently used")) throw new Error("recently used policies are not offered first");
+const rows = byClass("picker-row");
+if (rows.length !== 100) throw new Error("the picker shows " + rows.length + " of 100 policies");
+if (rows[0].textContent.includes("pol") && !root.textContent.slice(root.textContent.indexOf("Recently used")).includes("pol1 ")) {
+  throw new Error("the recent block did not come first");
+}
+// Search filters by name and description.
+search.value = "git";
+search.fire("input");
+const shown = byClass("picker-row");
+if (shown.length !== 1 || !shown[0].textContent.includes("github")) {
+  throw new Error("the search for git found " + shown.map((r) => r.textContent).join("|"));
+}
+// Escape closes the picker.
+fireKey("Escape");
+if (byClass("picker").length !== 0) throw new Error("Escape left the picker open");
+// Open again and choose by Enter: the first row becomes a chip.
+button("+ Add access").click();
+const s2 = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+s2.value = "thing 42";
+s2.fire("input");
+s2.fire("keydown", { key: "Enter", preventDefault: () => {} });
+const chips = byClass("policy-chip");
+if (chips.length !== 1 || !chips[0].textContent.includes("pol42")) throw new Error("Enter did not choose the first row: " + chips.map((c) => c.textContent).join("|"));
+// The picker closed with the choice (the form re-rendered).
+if (byClass("picker").length !== 0) throw new Error("the picker stayed open after a choice");
+// A chip's × takes it back off.
+const x = walk(chips[0]).find((c) => c.tagName === "button");
+x.click();
+if (byClass("policy-chip").length !== 0) throw new Error("the × did not remove the chip");
+if (!root.textContent.includes("No network access beyond the model.")) throw new Error("the quiet line did not come back");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestRunnersLocalFirst checks the runners page's order and the one card
+// for this Mac: its runner comes first and the others by name; while it
+// is not ready a setup card stands in its place; once ready, its card
+// carries the setup's own buttons.
+func TestRunnersLocalFirst(t *testing.T) {
+	runViewTest(t, `
+const { arrangeRunners, localParts } = await import(new URL("__LOCAL_JS__"));
+const sock = "/Users/x/Library/Application Support/hcc/local/runner.sock";
+const list = [
+  { name: "zeta", ssh: "zeta" },
+  { name: "local", socket: sock },
+  { name: "alpha", ssh: "alpha" },
+  { name: "hand-added", socket: "/elsewhere.sock" },
+];
+const names = (rs) => rs.map((r) => r.name).join(",");
+const v = (over) => Object.assign({ socket: sock, ready: true, registered: true, answering: true,
+  images: true, config: true, setup: { running: false, finished: false, steps: [] } }, over);
+
+// Ready: one card for this Mac, first; the rest by name.
+let a = arrangeRunners(list, v({}), true);
+if (names(a.runners) !== "local,alpha,hand-added,zeta" || a.setup) throw new Error("ready order: " + names(a.runners) + " setup=" + a.setup);
+// Not ready: the setup card takes the first place, the runner card goes.
+a = arrangeRunners(list, v({ ready: false }), false);
+if (names(a.runners) !== "alpha,hand-added,zeta" || !a.setup) throw new Error("setup order: " + names(a.runners));
+// A computer that cannot run local agents: plain order by name.
+a = arrangeRunners(list, null, false);
+if (names(a.runners) !== "alpha,hand-added,local,zeta" || a.setup) throw new Error("unsupported order: " + names(a.runners));
+// No runner at all yet: still the setup card.
+if (!arrangeRunners([], v({ ready: false, registered: false }), false).setup) throw new Error("no setup card on an empty list");
+
+const ui = { h, api: async () => ({}), fail: () => {}, say: () => {} };
+const text = (nodes) => nodes.filter(Boolean).map((n) => n.textContent).join(" ");
+// Ready: the card gets Check for updates and Stop the runner, no setup text.
+let p = localParts(ui, v({}), () => {});
+if (!p.ready || text(p.actions) !== "Check for updates Stop the runner" || text(p.body) !== "") {
+  throw new Error("ready parts: " + text(p.actions) + " | " + text(p.body));
+}
+// Never set up: the setup text and its button.
+p = localParts(ui, v({ ready: false, registered: false, answering: false, images: false, config: false }), () => {});
+if (p.ready || !text(p.body).includes("Set up this Mac")) throw new Error("setup parts: " + text(p.body));
+// Set up but stopped: Start the runner.
+p = localParts(ui, v({ ready: false, answering: false }), () => {});
+if (p.ready || !text(p.body).includes("Start the runner")) throw new Error("stopped parts: " + text(p.body));
+console.log("OK");
+`, map[string]string{"LOCAL_JS": "local.js"})
 }

@@ -2,7 +2,6 @@ package qr
 
 import (
 	"bytes"
-	"image/png"
 	"testing"
 )
 
@@ -71,36 +70,55 @@ func TestVersionTableTotals(t *testing.T) {
 	}
 }
 
-// TestPNGOrientation checks the PNG the package draws against the
-// matrix the way a camera would read it: x across the columns, y down
-// the rows, quiet zone white.
-func TestPNGOrientation(t *testing.T) {
+// TestRowsShape checks what the page draws from: one string per row,
+// "1" dark and "0" light, row-major, so a canvas reading rows[r][c]
+// gets the module a camera would see at x=c, y=r - never transposed.
+func TestRowsShape(t *testing.T) {
 	m, err := Encode([]byte("https://hcc.home.arpa:7443/pair?code=ZR2T6BQX"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const scale, quiet = 8, 4
-	data, err := PNG(m, scale, quiet)
-	if err != nil {
-		t.Fatal(err)
+	rows := m.Rows()
+	if len(rows) != m.Size {
+		t.Fatalf("rows: %d, want %d", len(rows), m.Size)
 	}
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := (m.Size + 2*quiet) * scale; img.Bounds().Dx() != want || img.Bounds().Dy() != want {
-		t.Fatalf("image %dx%d, want %d", img.Bounds().Dx(), img.Bounds().Dy(), want)
-	}
-	for _, probe := range [][2]int{{0, 0}, {0, m.Size - 1}, {m.Size - 1, 0}, {m.Size - 1, m.Size - 1}, {m.Size / 2, m.Size / 2}, {3, m.Size / 2}} {
-		row, col := probe[0], probe[1]
-		c := img.At((quiet+col)*scale+scale/2, (quiet+row)*scale+scale/2)
-		r, _, b, _ := c.RGBA()
-		dark := r < 0x8000 && b < 0x8000
-		if dark != m.At(row, col) {
-			t.Errorf("pixel for module (row %d, col %d): dark=%v, matrix says %v - the image is transposed", row, col, dark, m.At(row, col))
+	for r, row := range rows {
+		if len(row) != m.Size {
+			t.Fatalf("row %d: %d modules, want %d", r, len(row), m.Size)
+		}
+		for c, ch := range row {
+			if ch != '0' && ch != '1' {
+				t.Fatalf("row %d column %d: %q, want 0 or 1", r, c, ch)
+			}
+			if (ch == '1') != m.At(r, c) {
+				t.Fatalf("row %d column %d: %q, matrix says %v", r, c, ch, m.At(r, c))
+			}
 		}
 	}
-	if c := img.At(quiet*scale/2, quiet*scale/2); func() bool { r, _, b, _ := c.RGBA(); return r < 0x8000 || b < 0x8000 }() {
-		t.Error("the quiet zone is not white")
+	// The three finder patterns are the standard's 7x7 squares: if the
+	// rows were transposed or mirrored, at least one corner would miss.
+	for _, corner := range [][2]int{{0, 0}, {0, m.Size - 7}, {m.Size - 7, 0}} {
+		r0, c0 := corner[0], corner[1]
+		for i := 0; i < 7; i++ {
+			for j := 0; j < 7; j++ {
+				edge := i == 0 || i == 6 || j == 0 || j == 6
+				middle := i >= 2 && i <= 4 && j >= 2 && j <= 4
+				want := edge || middle
+				if got := m.At(r0+i, c0+j); got != want {
+					t.Fatalf("finder at (%d,%d)+(row %d, col %d): %v, the standard says %v", r0, c0, i, j, got, want)
+				}
+			}
+		}
+	}
+	// The timing patterns run along rows and columns 6, alternating
+	// dark from the edge - another check the axes are not swapped.
+	for i := 8; i < m.Size-8; i++ {
+		want := i%2 == 0
+		if m.At(6, i) != want {
+			t.Errorf("horizontal timing at column %d: %v, want %v", i, m.At(6, i), want)
+		}
+		if m.At(i, 6) != want {
+			t.Errorf("vertical timing at row %d: %v, want %v", i, m.At(i, 6), want)
+		}
 	}
 }

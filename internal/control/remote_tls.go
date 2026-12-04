@@ -39,8 +39,11 @@ const (
 )
 
 // remoteTLS returns the material to serve r, creating the config dir's
-// CA and certificate on first use.
-func remoteTLS(dir string, r Remote) (*remoteMaterial, error) {
+// CA and certificate on first use. names is what the self-made
+// certificate will name - the caller's effectiveHostsWith result, the
+// same set the listener answers to; "" names for a certificate the
+// user brought are their business.
+func remoteTLS(dir string, r Remote, names []string) (*remoteMaterial, error) {
 	if r.CertFile != "" {
 		cert, err := tls.LoadX509KeyPair(r.CertFile, r.KeyFile)
 		if err != nil {
@@ -105,13 +108,16 @@ func remoteTLS(dir string, r Remote) (*remoteMaterial, error) {
 		// trusted stays, only the short server certificate turns over.
 		if cb, _ := pem.Decode(certPEM); cb != nil {
 			old, perr := x509.ParseCertificate(cb.Bytes)
-			needNew = perr != nil || time.Until(old.NotAfter) < certRenewAfter || !sameNames(old, r)
+			needNew = perr != nil || time.Until(old.NotAfter) < certRenewAfter || !sameNames(old, names)
 		} else {
 			needNew = true
 		}
 	}
+	if needNew && len(names) == 0 {
+		return nil, fmt.Errorf("remote access needs at least one name the listener answers to")
+	}
 	if needNew {
-		certPEM, keyPEM, err = newServerCert(ca, caKeyGo, r)
+		certPEM, keyPEM, err = newServerCert(ca, caKeyGo, names)
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +174,10 @@ func newCA() (certPEM, keyPEM []byte, err error) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), nil
 }
 
-func newServerCert(ca *x509.Certificate, caKey *ecdsa.PrivateKey, r Remote) (certPEM, keyPEM []byte, err error) {
+// newServerCert names exactly the hosts the listener answers to
+// (effectiveHosts): names become SAN DNS entries, addresses IP
+// entries.
+func newServerCert(ca *x509.Certificate, caKey *ecdsa.PrivateKey, names []string) (certPEM, keyPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -186,10 +195,7 @@ func newServerCert(ca *x509.Certificate, caKey *ecdsa.PrivateKey, r Remote) (cer
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:     []string{},
 	}
-	if ap, err := netip.ParseAddrPort(r.Listen); err == nil {
-		tmpl.IPAddresses = append(tmpl.IPAddresses, netipToIP(ap.Addr()))
-	}
-	for _, h := range r.Hosts {
+	for _, h := range names {
 		if a, err := netip.ParseAddr(h); err == nil {
 			ip := netipToIP(a)
 			if !slices.ContainsFunc(tmpl.IPAddresses, func(x net.IP) bool { return x.Equal(ip) }) {
@@ -217,13 +223,10 @@ func netipToIP(a netip.Addr) net.IP {
 
 // sameNames says whether a kept certificate already covers exactly the
 // addresses and names the listener will answer to.
-func sameNames(cert *x509.Certificate, r Remote) bool {
+func sameNames(cert *x509.Certificate, names []string) bool {
 	wantDNS := []string{}
 	wantIPs := []net.IP{}
-	if ap, err := netip.ParseAddrPort(r.Listen); err == nil {
-		wantIPs = append(wantIPs, netipToIP(ap.Addr()))
-	}
-	for _, h := range r.Hosts {
+	for _, h := range names {
 		if a, err := netip.ParseAddr(h); err == nil {
 			ip := netipToIP(a)
 			found := false

@@ -66,7 +66,7 @@ async function phoneDevices(ui) {
 function render(ui, body, st) {
   const { h, api, set, fail, say } = ui;
   const listen = h("input", { value: st.listen || "", placeholder: "192.168.1.10:7443", size: 24 });
-  const hosts = h("input", { value: (st.hosts || []).join(", "), placeholder: "hcc.home.arpa, 192.168.1.10", size: 32 });
+  const hosts = h("input", { value: (st.hosts || []).join(", "), placeholder: "hcc.fritz.box (optional)", size: 32 });
   const cert = h("input", { value: st.certFile || "", placeholder: "/path/to/fullchain.pem (optional)", size: 32 });
   const key = h("input", { value: st.keyFile || "", placeholder: "/path/to/privkey.pem (optional)", size: 32 });
   const problem = h("div", {});
@@ -88,7 +88,11 @@ function render(ui, body, st) {
   const form = h("div", { class: "card" },
     h("h2", {}, st.running ? "On" : "Off"),
     h("label", {}, "Address to serve https on ", listen),
-    h("label", {}, "Names this address answers to ", hosts),
+    // The listen address and this Mac's <hostname>.local answer and are
+    // named on the certificate without being typed, so this field is
+    // only for extra names.
+    h("label", { title: "Extra names you use to reach this Mac, e.g. a FritzBox or WireGuard name. Its address and <hostname>.local are always included." },
+      "Other names (optional) ", hosts),
     h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
     h("label", {}, "Its key ", key),
     h("div", { class: "actions" },
@@ -104,6 +108,14 @@ function render(ui, body, st) {
         h("div", { class: "actions" }, h("a", { class: "button", href: "/api/remote/ca.pem", download: "hcc-remote-ca.pem" }, "Download the certificate"))));
     }
     extra.push(pairCard(ui));
+  }
+  // Every name the listener answers to - typed, the address itself,
+  // this machine's own - so a person sees what their typed names plus
+  // the automatic ones add up to, and what the certificate names.
+  if (st.running && (st.effectiveHosts || []).length > 0) {
+    extra.push(h("div", { class: "card" }, h("h2", {}, "This address answers to"),
+      h("p", {}, (st.effectiveHosts || []).map((x) => h("code", {}, x))),
+      h("p", { class: "muted" }, "Your names, the address itself, and this Mac's own name - the same list the certificate names.")));
   }
   extra.push(devicesCard(ui));
   set(body, form, ...extra);
@@ -141,7 +153,7 @@ function keepUpCard(ui) {
       }
     });
     set(body,
-      h("label", {}, box, " Start the Control Center with this Mac"),
+      h("label", { class: "check" }, box, "Start the Control Center with this Mac"),
       h("p", { class: "muted" }, "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too."));
   };
   load();
@@ -156,8 +168,8 @@ function pairCard(ui) {
     try {
       const pc = await api("POST", "/api/remote/paircode");
       if (timer) clearInterval(timer);
-      const code = h("b", { class: "pair-code" }, pc.code);
-      const img = h("img", { src: "/api/remote/qr.png", alt: "QR code for pairing", width: 220, height: 220 });
+      const code = h("b", {}, pc.code);
+      const canvas = drawQR(h, pc.qr);
       const msg = h("p", { class: "muted" }, "Works once, for five minutes.");
       const tick = () => {
         const left = Math.max(0, Math.round((new Date(pc.expiresAt) - Date.now()) / 1000));
@@ -166,7 +178,7 @@ function pairCard(ui) {
       };
       tick();
       timer = setInterval(tick, 1000);
-      out.replaceChildren(h("p", {}, "Code: ", code), img, msg);
+      out.replaceChildren(h("p", {}, "Code: ", code), canvas, msg);
     } catch (err) {
       fail(err);
     }
@@ -174,6 +186,33 @@ function pairCard(ui) {
   return h("div", { class: "card" }, h("h2", {}, "Add a device"), out,
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: make }, "Show a code")),
     h("p", { class: "muted" }, "On the phone, open the pairing address shown above (or scan the QR) and type this code."));
+}
+
+// drawQR paints the module matrix the paircode response carries - one
+// string per row, "1" dark - on a canvas. An <img> request carries no
+// session header, so the code travels as data and the page draws it:
+// black on white with the standard's four-module quiet zone.
+function drawQR(h, rows) {
+  const quiet = 4;
+  const scale = 6;
+  const size = (rows.length + 2 * quiet) * scale;
+  const canvas = h("canvas", { width: String(size), height: String(size) },
+    "A QR code for pairing. If it cannot be shown, open the pairing address and type this code.");
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#000000";
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      for (let c = 0; c < row.length; c++) {
+        if (row[c] === "1") {
+          ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+        }
+      }
+    }
+  }
+  return canvas;
 }
 
 function devicesCard(ui) {

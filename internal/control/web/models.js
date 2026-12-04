@@ -116,6 +116,31 @@ function hostPort(url) {
   }
 }
 
+// keyField is the key box and its eye for one stored state: a stored
+// key never travels back to the browser, so the eye - which shows what
+// is typed - stays hidden while the box is empty. Exported for the
+// view test; editConnection uses it.
+export function keyField(h, stored) {
+  const placeholder = stored ? "Key stored — it is never shown again. Type a new one to replace it." : "the key";
+  const key = h("input", { autocomplete: "new-password", placeholder });
+  key.type = "password"; // a property, not an attribute: the eye switches it
+  // type="button": the row lives in a dialog form; a default submit
+  // button would close it on the first click.
+  const eye = h("button", { type: "button", class: "icon-button", title: "Show the key", "aria-label": "Show the key",
+    onclick: () => {
+      const shown = key.type === "password";
+      key.type = shown ? "text" : "password";
+      eye.title = shown ? "Hide the key" : "Show the key";
+      eye.setAttribute("aria-label", eye.title);
+      icon.className = "icon " + (shown ? "icon-eye-off" : "icon-eye");
+    } }, h("span", { class: "icon icon-eye" }));
+  const icon = eye.childNodes[0]; // the button's icon: a browser exposes it as firstChild, the stub as a list
+  const sync = () => { eye.hidden = key.value === ""; };
+  key.addEventListener("input", sync);
+  sync();
+  return { key, eye, sync };
+}
+
 function editConnection(page, index) {
   const { h, set, api, say } = page.ui;
   const dialog = document.getElementById("dialog");
@@ -126,23 +151,18 @@ function editConnection(page, index) {
   const enabled = toggle(page.ui, !existing || !existing.disabled, () => {}, "Enabled");
   const verifyOut = h("div", { class: "small" });
   const auth = h("select", {}, Object.entries(AUTH).map(([k, a]) => h("option", { value: k }, a.label)));
-  const key = h("input", { type: "password", autocomplete: "new-password",
-    placeholder: cred ? "•••••••• stored — leave empty to keep" : "the key" });
-  const eye = h("button", { type: "button", class: "icon-button", title: "Show the key", "aria-label": "Show the key",
-    onclick: () => {
-      const shown = key.type === "password";
-      key.type = shown ? "text" : "password";
-      eye.title = shown ? "Hide the key" : "Show the key";
-      eye.setAttribute("aria-label", eye.title);
-      eye.firstChild.className = "icon " + (shown ? "icon-eye-off" : "icon-eye");
-    } }, h("span", { class: "icon icon-eye" }));
+  const { key, eye } = keyField(h, !!cred);
   const customHeader = h("input", { autocomplete: "off", placeholder: "X-My-Key", pattern: "[A-Za-z0-9\\-]{1,64}" });
   const name = h("input", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", autocomplete: "off" });
   const local = h("input", { type: "checkbox" });
   const problem = h("div", {});
   const keyRow = h("div", { class: "row tight auth" }, auth, key, eye);
   const sync = () => {
-    key.hidden = eye.hidden = auth.value === "none";
+    key.hidden = auth.value === "none";
+    // The eye only appears once there is something to show: a stored
+    // key never travels back to the browser, so while the box is empty
+    // the button would do nothing.
+    if (key.hidden || key.value === "") eye.hidden = true;
     customHeader.closest && (customHeader.parentElement && (customHeader.parentElement.hidden = auth.value !== "custom"));
   };
   auth.addEventListener("change", sync);

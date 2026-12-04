@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -25,11 +26,11 @@ import (
 func TestRemoteTLSCreatesAndReuses(t *testing.T) {
 	dir := t.TempDir()
 	r := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.home.arpa", "192.168.1.10"}}
-	first, err := remoteTLS(dir, r)
+	first, err := remoteTLS(dir, r, mustNames(t, r))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := remoteTLS(dir, r)
+	second, err := remoteTLS(dir, r, mustNames(t, r))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +49,27 @@ func TestRemoteTLSCreatesAndReuses(t *testing.T) {
 	}
 	// The server certificate chains to the CA and names the listener.
 	leaf := first.Cert.Leaf
+	// The auto names are in too: the listen address itself and this
+	// machine's own names, without anyone typing them. (The certificate
+	// is built through effectiveHosts, which uses the plain rule; the
+	// extra Bonjour name from scutil is the listener's, not required
+	// here.)
+	// (The caller passes the machine's names; the certificate names
+	// exactly the set it was given.)
+	for _, n := range mustNames(t, r) {
+		if n == "hcc.home.arpa" {
+			continue // checked below by name
+		}
+		found := n == "192.168.1.10"
+		for _, d := range leaf.DNSNames {
+			if d == n {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the certificate does not name %s: %v", n, leaf.DNSNames)
+		}
+	}
 	if leaf.SignatureAlgorithm != x509.ECDSAWithSHA256 {
 		t.Errorf("server cert signature %v, want ECDSA-SHA256", leaf.SignatureAlgorithm)
 	}
@@ -94,11 +116,42 @@ func TestRemoteTLSCreatesAndReuses(t *testing.T) {
 	}
 }
 
+// A new extra name reissues the server certificate with the new SANs -
+// while the CA the phone trusted stays the same.
+func TestRemoteTLSReissuesForANewName(t *testing.T) {
+	dir := t.TempDir()
+	r1 := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.home.arpa"}}
+	first, err := remoteTLS(dir, r1, mustNames(t, r1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.home.arpa", "hcc.fritz.box"}}
+	second, err := remoteTLS(dir, r2, mustNames(t, r2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Fingerprint != second.Fingerprint {
+		t.Error("a new name replaced the CA; a paired phone would have to trust again")
+	}
+	found := false
+	for _, d := range second.Cert.Leaf.DNSNames {
+		if d == "hcc.fritz.box" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the reissued certificate does not name the new one: %v", second.Cert.Leaf.DNSNames)
+	}
+	if bytes.Equal(first.Cert.Leaf.Raw, second.Cert.Leaf.Raw) {
+		t.Error("the certificate was not reissued for the new name")
+	}
+}
+
 func TestRemoteTLSUsesTheUsersCertificate(t *testing.T) {
 	dir := t.TempDir()
 	cert, key := selfSignedPair(t)
 	r := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.home.arpa"}, CertFile: cert, KeyFile: key}
-	got, err := remoteTLS(dir, r)
+	got, err := remoteTLS(dir, r, mustNames(t, r))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +173,7 @@ func TestRemoteTLSBadMaterial(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := Remote{Listen: "192.168.1.10:7443", Hosts: []string{"hcc.home.arpa"}, CertFile: bad, KeyFile: bad}
-	if _, err := remoteTLS(dir, r); err == nil {
+	if _, err := remoteTLS(dir, r, mustNames(t, r)); err == nil {
 		t.Error("a garbage certificate was accepted")
 	}
 }
@@ -191,4 +244,16 @@ func TestWriteOwnerOnlyForcesMode(t *testing.T) {
 	if string(data) != "new" {
 		t.Errorf("content %q", data)
 	}
+}
+
+// mustNames gives a test the names remoteApply would compute: the
+// configured names and the listen address, without depending on this
+// machine's own name.
+func mustNames(t *testing.T, r Remote) []string {
+	t.Helper()
+	names, err := effectiveHostsWith(r, func() []string { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
 }

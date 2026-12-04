@@ -48,6 +48,7 @@ const PAIRS = [
   ["cancelled", "Someone stopped it."],
   ["needs_you", "It is waiting for you: a question, or an action to approve."],
   ["scheduled", "It is not running; it starts on its own at the time its schedule says."],
+  ["off", "Its model's connection is switched off, so its next run will fail at the model. Switch the connection on under Settings > Connections, or edit the agent to use another one."],
   ["idle", "It is not running and nothing waits for you."],
   ["unknown", "No runner that could run it answered, so nobody can say what it is doing."],
   ["low", "It can do very little: no network, no credentials, no secrets."],
