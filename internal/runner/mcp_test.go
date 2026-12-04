@@ -230,3 +230,137 @@ func TestMCPRelayRefusesAmbiguousCalls(t *testing.T) {
 		t.Errorf("the server got %v", fm.sent)
 	}
 }
+
+// answerMCP is a fake plugin that answers requests with a canned line.
+type answerMCP struct {
+	fakeMCP
+	answer string
+}
+
+func (f *answerMCP) StartMCP(ctx context.Context, jobID, plugin string) (MCPConn, error) {
+	if _, err := f.fakeMCP.StartMCP(ctx, jobID, plugin); err != nil {
+		return nil, err
+	}
+	// The wrapper, not the embedded fake: its Call answers with answer.
+	return f, nil
+}
+
+func (f *answerMCP) Call(_ context.Context, _ string, msg []byte) ([]byte, error) {
+	f.mu.Lock()
+	f.sent = append(f.sent, string(msg))
+	f.mu.Unlock()
+	return []byte(f.answer), nil
+}
+
+func startRelay(t *testing.T, doc string, fm MCPPlugins) func(body string) string {
+	t.Helper()
+	var mu sync.Mutex
+	ejs := map[string]EgressJob{}
+	r, err := New(Config{Provider: &scriptProvider{specs: map[string]sandbox.Spec{}}, Images: []string{"base"}, MCP: fm,
+		ApprovalTimeout: time.Minute,
+		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
+			mu.Lock()
+			ejs[ej.JobID] = ej
+			mu.Unlock()
+			return nopProxy{}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	h, err := spec.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.Submit(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, id, StateRunning)
+	mu.Lock()
+	local := ejs[id].Local
+	mu.Unlock()
+	return func(body string) string {
+		w := httptest.NewRecorder()
+		local.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/hcc/v1/mcp/gh", strings.NewReader(body)))
+		return w.Body.String()
+	}
+}
+
+// A plugin server with a tool list: a forbidden call is answered to the
+// agent and never written to the plugin; a tools/list answer is
+// filtered; case decides like the list says.
+func TestMCPRelayToolList(t *testing.T) {
+	fm := &answerMCP{answer: `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search"},{"name":"delete_repo"}],"nextCursor":"c"}}`}
+	// No gates here: the allowlist alone decides (a gate on a tool the
+	// list denies is a spec error, checked at Submit).
+	doc := strings.Replace(strings.Replace(mcpDoc, "{name: gh, plugin: gh-mcp}", "{name: gh, plugin: gh-mcp, tools: [search]}", 1),
+		"  approvals: {requireFor: [mcp.gh.delete_repo]}\n", "", 1)
+	post := startRelay(t, doc, fm)
+	// Forbidden: answered, plugin never sees it.
+	if got := post(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_repo"}}`); !strings.Contains(got, `"id":2`) ||
+		!strings.Contains(got, "-32003") || !strings.Contains(got, "delete_repo is not allowed") {
+		t.Errorf("forbidden call = %s", got)
+	}
+	// Allowed, in another case: relayed.
+	if got := post(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"SEARCH"}}`); !strings.Contains(got, `"result"`) {
+		t.Errorf("case-variant allowed call = %s", got)
+	}
+	// The list answer is filtered; the envelope and cursor stay.
+	if got := post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); !strings.Contains(got, `"name":"search"`) ||
+		strings.Contains(got, "delete_repo") || !strings.Contains(got, `"nextCursor":"c"`) {
+		t.Errorf("filtered list = %s", got)
+	}
+	// An answer that cannot be filtered: a JSON-RPC error, never the
+	// plugin's bytes.
+	fm.answer = `not json at all`
+	if got := post(`{"jsonrpc":"2.0","id":4,"method":"tools/list"}`); !strings.Contains(got, "-32003") ||
+		strings.Contains(got, "not json") {
+		t.Errorf("unfilterable answer = %s", got)
+	}
+	// A duplicate-keyed call is refused (a second "name" could hide a
+	// forbidden tool) and never reaches the plugin.
+	if got := post(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search","name":"delete_repo"}}`); !strings.Contains(got, "error") {
+		t.Errorf("duplicate keys = %s", got)
+	}
+	// A batch holding a forbidden call: refused whole.
+	if got := post(`[{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search"}},` +
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"delete_repo"}}]`); !strings.Contains(got, "whole batch") ||
+		!strings.Contains(got, `"id":6`) || !strings.Contains(got, `"id":7`) {
+		t.Errorf("batch refusal = %s", got)
+	}
+	fm.mu.Lock()
+	defer fm.mu.Unlock()
+	for _, s := range fm.sent {
+		if strings.Contains(s, "delete_repo") {
+			t.Errorf("the plugin saw %q", s)
+		}
+	}
+}
+
+// A plugin server WITHOUT a tool list behaves exactly as before the
+// allowlist existed: every tool passes, answers are relayed untouched
+// (even a non-JSON-RPC line), and a batch reaches mcp.Parse with its
+// -32700 as it always did.
+func TestMCPRelayNoToolListUnchanged(t *testing.T) {
+	fm := &answerMCP{answer: `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search"},{"name":"delete_repo"}]}}`}
+	// No tool list, and no gate either (the gate mcpDoc names would
+	// hold this very call): the relay path a plain plugin job takes.
+	doc := strings.Replace(mcpDoc, "  approvals: {requireFor: [mcp.gh.delete_repo]}\n", "", 1)
+	post := startRelay(t, doc, fm)
+	if got := post(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_repo"}}`); !strings.Contains(got, `"result"`) {
+		t.Errorf("any tool must pass without a list: %s", got)
+	}
+	if got := post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); !strings.Contains(got, "delete_repo") {
+		t.Errorf("an unlimited server's list passes untouched: %s", got)
+	}
+	fm.answer = `not json at all`
+	if got := post(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`); got != `not json at all` {
+		t.Errorf("an unlimited server's answer is relayed untouched: %s", got)
+	}
+	// A batch reaches mcp.Parse as before: one JSON-RPC message per
+	// request is this relay's transport, so it answers -32700.
+	if got := post(`[{"jsonrpc":"2.0","id":4,"method":"tools/list"}]`); !strings.Contains(got, "-32700") {
+		t.Errorf("a batch to an unlimited server = %s, want the -32700 as before", got)
+	}
+}
