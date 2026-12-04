@@ -323,3 +323,27 @@ func TestFilterSSEPassesNonJSONEvents(t *testing.T) {
 		t.Error("mixed event passed")
 	}
 }
+
+// A line that is no SSE field (data, event, id, retry) or comment is
+// not something the filter can check: a lenient client could read a
+// raw JSON tool list there. It fails closed (the fuzzer's find: a body
+// "[" under text/event-stream passed untouched).
+func TestFilterSSERefusesForeignLines(t *testing.T) {
+	allow := func(name string) bool { return name == "search_memory" }
+	for _, body := range []string{
+		"[",
+		`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"add_memory"}]}}`,
+		"[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"add_memory\"}]}}]\n\n",
+		": ok\n{\"id\":1}\n\n",
+		"dataX: {\"id\":1}\n\n",
+	} {
+		if out, err := FilterToolsList([]byte(body), "text/event-stream", allow); err == nil {
+			t.Errorf("%q passed as %q", body, out)
+		}
+	}
+	// The fields a server does send still pass.
+	ok := "id: 7\nretry: 1000\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"n\"}\n\n"
+	if out, err := FilterToolsList([]byte(ok), "text/event-stream", allow); err != nil || string(out) != ok {
+		t.Errorf("known fields: %q, %v", out, err)
+	}
+}

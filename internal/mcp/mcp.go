@@ -455,6 +455,12 @@ func keptTools(kept []json.RawMessage) json.RawMessage {
 func filterSSETools(body []byte, allow func(string) bool) ([]byte, error) {
 	out := make([]byte, 0, len(body)+16)
 	for _, ev := range splitSSE(body) {
+		if ev.foreign {
+			// A line that is no SSE field a server sends (data, event,
+			// id, retry) or a comment: a client reading leniently could
+			// take it for a message, so nothing in it can be checked.
+			return nil, errors.New("one of its lines is not a server-sent event field")
+		}
 		d := bytes.TrimSpace(ev.data)
 		if !ev.hasData || len(d) == 0 {
 			out = append(out, ev.raw...) // a comment, a keep-alive, an empty event
@@ -516,6 +522,9 @@ type sseEvent struct {
 	// hasJSON says at least one data line starts with '{' or '[' (a
 	// JSON-RPC message or batch).
 	hasJSON bool
+	// foreign says a line is neither a comment nor one of the fields
+	// data, event, id or retry.
+	foreign bool
 	data    []byte
 	raw     []byte
 }
@@ -557,6 +566,9 @@ func makeSSEEvent(lines []byte, blankTerm string) sseEvent {
 	}
 	ev := sseEvent{lines: lines, blank: blankTerm, raw: raw}
 	for _, ln := range splitLines(lines) {
+		if !sseKnownLine(ln) {
+			ev.foreign = true
+		}
 		v, ok := sseData(ln)
 		if !ok {
 			continue
@@ -610,12 +622,28 @@ func cutTerm(ln []byte) ([]byte, string) {
 	return ln, ""
 }
 
+// sseKnownLine reports whether an SSE line is empty, a comment, or one
+// of the fields data, event, id and retry (the field name runs up to
+// the first colon, or is the whole line).
+func sseKnownLine(ln []byte) bool {
+	body, _ := cutTerm(ln)
+	if len(body) == 0 || body[0] == ':' {
+		return true
+	}
+	name, _, _ := bytes.Cut(body, []byte(":"))
+	switch string(name) {
+	case "data", "event", "id", "retry":
+		return true
+	}
+	return false
+}
+
 // sseData returns an SSE line's data-field value, if it has one.
 func sseData(ln []byte) ([]byte, bool) {
 	body, _ := cutTerm(ln)
 	rest, ok := bytes.CutPrefix(body, []byte("data:"))
 	if !ok {
-		if _, ok := bytes.CutPrefix(body, []byte("data")); !ok {
+		if !bytes.Equal(body, []byte("data")) {
 			return nil, false
 		}
 		return nil, true // the bare "data" field: an empty value
