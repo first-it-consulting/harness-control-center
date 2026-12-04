@@ -390,8 +390,11 @@ func (s *Server) linkLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/#session="+id, http.StatusSeeOther)
 }
 
-func (s *Server) session(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"valid": true}) // the guard checked it
+// session answers the page: the guard checked the session, and
+// viaLink says whether it came from the login link - the page asks a
+// link session to choose a first password when none is set yet.
+func (s *Server) session(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"valid": true, "viaLink": s.auth.sessionFromLink(r)})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {

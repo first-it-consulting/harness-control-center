@@ -83,11 +83,21 @@ export function mountShell(deps, mount) {
     onclick: () => onKill(),
   }, "Stop all");
 
+  // Logout ends this browser's session (the sign-in page follows). A
+  // paired phone has no password session to end - pairing is removed on
+  // the computer - so the button only appears where it does something.
+  const logout = deps.onLogout
+    ? tip(h("button", {
+        class: "button nav-logout", type: "button", id: "logout",
+        onclick: () => deps.onLogout(),
+      }, "Log out"), "End this browser's session. The paired devices stay.")
+    : null;
+
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
     h("a", { class: "brand", href: "#/", title: "Start an agent, or see them all" },
       h("img", { src: "icon.svg", alt: "", width: "22", height: "22" }),
       h("span", {}, "Harness Control")),
-    nav, agents, allAgents, kill);
+    nav, agents, allAgents, logout, kill);
 
   // The narrow-screen header: a menu button, and the kill switch again,
   // outside the menu. Only one of the two is ever on screen, by CSS.
@@ -96,6 +106,8 @@ export function mountShell(deps, mount) {
     "aria-label": "Open the menu", onclick: () => setOpen(undefined, true),
   }, "Menu");
   const barTitle = h("span", { class: "bar-title" }, "Agents");
+  // On a phone the drawer holds Logout (above Stop all, as on the
+  // desktop); the bar itself keeps only the emergency control.
   const bar = h("header", { class: "bar" }, menu, barTitle,
     h("button", {
       class: "danger bar-stop", type: "button", id: "stop-all-compact",
@@ -113,7 +125,14 @@ export function mountShell(deps, mount) {
   const scrim = h("div", {
     class: "nav-scrim", "aria-hidden": "true", onclick: () => setOpen(false, true),
   });
-  mount.replaceChildren(sidebar, scrim, h("div", { class: "body" }, bar, notices, view));
+  // The whole shell lives in one wrapper: the sign-in page detaches it
+  // (a signed-out page shows the card and nothing else) and afterSignin
+  // re-attaches it - the same elements, the same subscriptions. The
+  // wrapper is display:contents, so it is invisible to layout and the
+  // sidebar and the body sit exactly where they did before.
+  const parts = h("div", { class: "shell-parts" }, sidebar, scrim,
+    h("div", { class: "body" }, bar, notices, view));
+  mount.append(parts);
   document.addEventListener("keydown", (e) => {
     // As with the button: the keyboard goes back to the button that opened
     // the drawer, because the drawer it stands in is about to be hidden.
@@ -291,7 +310,15 @@ export function mountShell(deps, mount) {
     return out;
   }
 
-  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow };
+  // setBare takes the whole shell away (sign-in, the no-password page:
+  // nothing behind them works, and a "Log out" while signed out is a
+  // lie) or gives it back.
+  function setBare(bare) {
+    if (bare) mount.replaceChildren();
+    else mount.append(parts);
+  }
+
+  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow, setBare };
 }
 
 // agentWords says an agent's state the way you would say it over someone's

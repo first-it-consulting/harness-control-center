@@ -84,7 +84,11 @@ code { overflow-wrap: anywhere; }
 .nav-count { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
 /* The kill switch is the last thing in the sidebar and stays at its
    bottom, whatever the list above it does. */
-.nav-stop { margin-top: auto; flex: none; }
+/* Logout sits directly above the kill switch: the auto margin belongs
+   to the pair, so it starts the footer block. */
+.nav-logout { margin-top: auto; flex: none; }
+.nav-stop { margin-top: 0.4rem; flex: none; }
+.sidebar > .nav-stop:only-of-type { margin-top: auto; }
 .nav-all { margin-top: 0.25rem; }
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
 .dot.g { background: var(--good); }
@@ -877,3 +881,40 @@ a.agents-open {
 @media (prefers-reduced-motion: no-preference) {
   .agent-panel { will-change: transform; }
 }
+
+/* --- sign-in --- */
+
+/* The card sits alone in the middle: nothing else is reachable before
+   the password. */
+.signin {
+  /* The app's root lays its children out as a grid (the sidebar's
+     track, then the page's). Signed out the sidebar is detached, but
+     its track is still there - the card would sit squished in it. So
+     the bare page spans both tracks and centers its card. The wide
+     main's 1200px measure is the page's, not the screen's: the card
+     centers on the whole window, not on the space a sidebar used to
+     take. */
+  grid-column: 1 / -1;
+  max-width: none;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+.signin-card {
+  width: min(100% - 2rem, 26rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.signin-card h1 { margin: 0; font-size: 1.25rem; }
+/* The stay hint is the words' second line, pulled back under them (the
+   form's own gap already spaces it). */
+.signin-card .stay-hint { margin-top: -0.55rem; padding-left: 1.5rem; }
+.signin-card form { display: flex; flex-direction: column; gap: 0.75rem; }
+.signin-card .mono { margin: 0; }
+
+/* The shell's wrapper holds the sidebar and the body for a detach
+   (setBare) and is otherwise invisible: display:contents makes its
+   children lay out as direct children of the mount. */
+.shell-parts { display: contents; }

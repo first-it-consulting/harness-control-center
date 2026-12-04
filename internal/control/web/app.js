@@ -12,6 +12,7 @@ import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
+import { signinPage, choosePassword, signinState } from "./signin.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 import { resolveRoute } from "./router.js";
@@ -22,10 +23,13 @@ import { resolveRoute } from "./router.js";
 
 // The shell (sidebar, main area, kill switch) is built first: the pages
 // render into what it hands back, and the approvals banner and the notice
-// live above them.
+// live above them. The app's root holds the shell - and, between signing
+// out and signing back in, the bare sign-in page.
+const appRoot = document.getElementById("shell");
 const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
+  onLogout: () => logout(),
   homeTitle: () => (deviceName !== null ? "Agents" : "New agent") },
-document.getElementById("shell"));
+appRoot);
 
 const view = shell.view;
 const dialog = document.getElementById("dialog");
@@ -50,40 +54,83 @@ spec:
 // --- API ---
 
 // The session comes in the URL fragment of the login redirect (never sent
-// to a server) and stays in sessionStorage, which only this origin (this
-// port) can read. It is sent in a header; there is no cookie.
-const SESSION_KEY = "hcc-session";
+// to a server). A link session and a plain sign-in live in
+// sessionStorage, which only this origin (this port) can read and which
+// dies with the tab; "stay signed in for 30 days" lives in localStorage
+// and survives a restart. It is sent in a header; there is no cookie.
+const SESSION_KEY = "hcc-session"; // sessionStorage: 12 h, and the link
+const STAY_KEY = "hcc-stay-session"; // localStorage: 30 days, sliding
 // A paired device keeps its token in localStorage (pair.js put it there)
 // and sends it in the same header. Same header, different store: the
 // server tells the two apart by which book holds the value.
 const DEVICE_KEY = "hcc-device-token";
 let session = "";
+let sessionBook = sessionStorage; // which book the current session lives in
 let deviceMode = false;
 let deviceName = null;
 
-function loadSession() {
-  if (location.hash.startsWith("#session=")) {
-    session = location.hash.slice("#session=".length);
-    history.replaceState(null, "", "/#/");
-    try {
-      sessionStorage.setItem(SESSION_KEY, session);
-    } catch {
-      // Private mode: the session lasts as long as this page.
+// storeSession remembers a fresh session in the book it belongs to and
+// forgets it from the other one.
+function storeSession(id, stay) {
+  session = id;
+  sessionBook = stay ? localStorage : sessionStorage;
+  try {
+    if (stay) {
+      localStorage.setItem(STAY_KEY, id);
+      sessionStorage.removeItem(SESSION_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_KEY, id);
+      localStorage.removeItem(STAY_KEY);
     }
-    return;
+  } catch {
+    // Private mode: the session lasts as long as this page.
+    sessionBook = { getItem: () => id, setItem: () => {}, removeItem: () => {} };
   }
+}
+
+// forgetSession ends this browser's session in both books.
+function forgetSession() {
+  session = "";
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(STAY_KEY);
+  } catch {
+    // Private mode: nothing was kept anyway.
+  }
+}
+
+function loadSession() {
+  // (The link's session arrives in the URL fragment; the page that
+  // reads it calls storeLinkSession itself, before starting.)
   try {
     session = sessionStorage.getItem(SESSION_KEY) || "";
+    if (session) {
+      sessionBook = sessionStorage;
+      return;
+    }
+    session = localStorage.getItem(STAY_KEY) || "";
+    if (session) {
+      sessionBook = localStorage;
+      return;
+    }
+    session = localStorage.getItem(DEVICE_KEY) || "";
+    deviceMode = session !== "";
+    if (deviceMode) sessionBook = localStorage;
   } catch {
     session = "";
   }
-  if (!session) {
-    try {
-      session = localStorage.getItem(DEVICE_KEY) || "";
-      deviceMode = session !== "";
-    } catch {
-      session = "";
-    }
+}
+
+// storeLinkSession keeps a link session in the tab's book under its own
+// key: the staying book is a deliberate choice, and re-opening the link
+// must not silently renew a 30-day session.
+function storeLinkSession(id) {
+  session = id;
+  sessionBook = sessionStorage;
+  try {
+    sessionStorage.setItem(SESSION_KEY, id);
+  } catch {
+    sessionBook = { getItem: () => id, setItem: () => {}, removeItem: () => {} };
   }
 }
 
@@ -152,7 +199,7 @@ function show(...children) {
   // Whatever the page being replaced was waiting for, it stops waiting.
   for (const off of pageLeave) off();
   pageLeave = [];
-  set(view, ...children);
+  set(bare ? bareView : view, ...children);
 }
 
 // onPageLeave takes the work that has to stop when this page is replaced -
@@ -195,19 +242,127 @@ function fail(err) {
       clearInterval(refresh);
       refresh = null;
     }
+    forgetSession();
     if (deviceMode) {
+      // The phone keeps its own page: it has no password to sign in with.
+      if (!bare) setBare(true);
       show(h("div", { class: "empty" },
         h("h1", {}, "This device is not paired any more"),
         h("p", {}, "Someone removed it from the paired list, or its thirty days have passed."),
         h("a", { class: "button primary", href: "/pair" }, "Open the pairing page")));
       return;
     }
-    show(h("div", { class: "empty" },
-      h("h1", {}, "Not signed in"),
-      h("p", {}, "Open the link that \"hcc control serve\" printed in your terminal.")));
+    // Back to the sign-in page: the password is the door now; the link
+    // stays the escape hatch.
+    showSignin();
     return;
   }
   say(err && err.message ? err.message : String(err), true);
+}
+
+// The sign-in page and the "open the link" page are BARE: no sidebar,
+// no top bar, no Stop all, no Log out - signed out, none of that works,
+// and every call behind the card would answer 401. The shell's parts
+// wait in the fragment; bareView is the centered card's own home.
+let bare = false;
+let bareView = null;
+
+function setBare(on) {
+  bare = on;
+  shell.setBare(on);
+  if (on) {
+    // The class is on the page itself: the app's root still lays its
+    // children out as a grid (sidebar track + page track), and a bare
+    // page must span both tracks instead of sitting squished in the
+    // sidebar's column.
+    bareView = h("main", { class: "signin", tabindex: "-1" });
+    // The app's root holds the bare page while the shell's parts wait:
+    // one root, no body surgery.
+    appRoot.append(bareView);
+    return;
+  }
+  // The card's page is gone; the real page gets the focus back.
+  if (bareView) {
+    if (bareView.remove) bareView.remove();
+    else if (bareView.parentNode) bareView.parentNode.removeChild(bareView);
+  }
+  bareView = null;
+  view.focus();
+}
+
+// showSignin puts the bare sign-in page up: the gate in route() renders
+// the card (or the "open the link" page) into bareView, and the shell's
+// parts wait in their fragment until a session comes back.
+function showSignin() {
+  // The hash may still name a page ("#/agents" behind the card): the
+  // gate in route() answers the bare card instead of that page.
+  if (bare) { route(); return; }
+  setBare(true);
+  route();
+}
+
+// afterSignin takes a fresh session (from the sign-in card) and starts
+// the app with it.
+function afterSignin(id, stay) {
+  storeSession(id, stay);
+  signedOut = false;
+  startApp();
+}
+
+// logout ends this browser's session on the server and in storage, and
+// puts the sign-in page back - no reload: the page is built from the
+// same modules that are already loaded.
+async function logout() {
+  try {
+    await api("POST", "/api/signout");
+  } catch {
+    // Even when the server does not hear, this browser lets go.
+  }
+  forgetSession();
+  signedOut = false;
+  showSignin();
+}
+
+// signinSettingsView is Settings > Sign-in: change the password (the
+// current one asked for, unless this session came through the link),
+// and sign every browser out - the paired devices stay.
+async function signinSettingsView() {
+  const body = h("div", { class: "muted" }, "Asking the Control Center…");
+  show(h("div", {}, h("h1", {}, "Sign-in"), body));
+  let st, me;
+  try {
+    [st, me] = await Promise.all([
+      signinState(api),
+      api("GET", "/api/session"),
+    ]);
+  } catch (err) {
+    fail(err);
+    return;
+  }
+  const mode = !st.passwordSet ? "choose" : me.viaLink ? "link-change" : "change";
+  set(body,
+    h("p", { class: "muted" }, st.passwordSet
+      ? "The password that signs you in, and a way to end every browser session at once."
+      : "No password is set yet: choose one, and this is how you sign in from now on."),
+    choosePassword({ h, api, mode, onDone: () => {} }),
+    h("h2", {}, "Sign out everywhere"),
+    h("p", { class: "muted" }, "Ends every browser session on this Control Center - your paired devices stay."),
+    h("div", { class: "actions" }, h("button", {
+      class: "button", type: "button",
+      onclick: async () => {
+        if (!confirm("Sign every browser out of the Control Center? Your paired devices stay.")) return;
+        try {
+          await api("POST", "/api/signout-all");
+        } catch (err) {
+          fail(err);
+          return;
+        }
+        // This browser was one of them: the sign-in page follows.
+        forgetSession();
+        signedOut = false;
+        showSignin();
+      },
+    }, "Sign out everywhere")));
 }
 
 function fmtTime(s) {
@@ -253,6 +408,17 @@ function route() {
     clearInterval(refresh);
     refresh = null;
   }
+  // Signed out (bare): no notice bar, no sidebar to light, and every
+  // address is the sign-in page - the card's own state (password set
+  // or not) decides which page it is.
+  if (bare) {
+    signinState(api).then((st) => {
+      if (!bare) return; // signed in while the answer was in flight
+      show(signinPage({ h, api, state: st, onReady: afterSignin }));
+      bareView.focus();
+    });
+    return;
+  }
   say("");
   const parts = hashParts(location.hash);
   shell.setActiveNav(parts[0]);
@@ -276,9 +442,10 @@ function route() {
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
+    signinSettings: () => signinSettingsView(),
     notFound: notFoundView,
   });
-  view.focus();
+  (bare ? bareView : view).focus();
 }
 
 function every(ms, fn) {
@@ -1326,25 +1493,83 @@ function settingsView() {
   show(h("div", {},
     h("h1", {}, "Settings"),
     h("p", { class: "muted" }, "Everything advanced lives here. The pages above the sidebar are the everyday ones."),
-    h("div", { class: "cards" }, ...SETTINGS_PAGE.map(([route, title, why]) =>
-      h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));
+    h("div", { class: "cards" },
+      h("a", { class: "card setting", href: "#/signin-settings" },
+        h("b", {}, "Sign-in"),
+        h("span", { class: "muted" }, "Your password, and signing out every browser.")),
+      ...SETTINGS_PAGE.map(([route, title, why]) =>
+        h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));
 }
 
 // --- start ---
 
+let started = false;
+let startedApp = false;
+
 async function start() {
-  loadSession();
+  if (!started) {
+    started = true;
+    if (location.hash.startsWith("#session=")) {
+      // The link's session: the tab's own, never the staying book.
+      storeLinkSession(location.hash.slice("#session=".length));
+      history.replaceState(null, "", "/#/");
+    } else {
+      loadSession();
+    }
+  }
+  if (!session && !deviceMode) {
+    // No session in any book: the sign-in page is the front door.
+    await showSignin();
+    return;
+  }
+  let me = {};
   try {
-    await api("GET", "/api/session");
+    me = await api("GET", "/api/session");
   } catch (err) {
     fail(err);
     return;
   }
+  // A link session with no password yet: the first thing it can do is
+  // choose one - that is why the link was followed. The shell stays
+  // detached until the choice is made.
+  if (!deviceMode && me && me.viaLink) {
+    const st = await signinState(api);
+    if (!st.passwordSet) {
+      if (!bare) setBare(true);
+      show(h("div", { class: "card signin-card" },
+        h("h1", {}, "Choose a password"),
+        h("p", { class: "muted" }, "You came through the link, so no current password is asked. From now on, this is how you sign in."),
+        choosePassword({ h, api, mode: "choose", onDone: () => startApp() })));
+      return;
+    }
+  }
+  await startApp();
+}
+
+// startApp mounts the real UI: the hash listener, the shared polls. The
+// "choose a password" step and the sign-in card come back here when
+// they are done - a signed-in browser that was waiting behind the card
+// starts then, once.
+async function startApp() {
+  if (startedApp) return;
+  // A sign-in can land while the first /api/session is still in
+  // flight; when that older answer returns, it must not mount twice.
+  if (!session) return;
+  startedApp = true;
+  // The shell comes back (it was detached for the bare sign-in page);
+  // route() then paints the page the address names.
+  if (bare) setBare(false);
   if (deviceMode) {
     // Only a paired device gets an answer here; the name also tells every
     // page which side of the allowlist it is on.
     const me = await api("GET", "/api/me").catch(() => null);
     deviceName = (me && me.name) || "(this device)";
+  }
+  // Signed out while a page listened (a 401, a logout): the listener
+  // goes with the shell, and comes back here.
+  if (bare) {
+    window.removeEventListener("hashchange", route);
+    setBare(false);
   }
   window.addEventListener("hashchange", route);
   route();

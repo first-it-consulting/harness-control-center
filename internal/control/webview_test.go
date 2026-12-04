@@ -4,9 +4,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// stripCSSComments removes CSS block comments (Go's regexp has no
+// lookahead, so this walks the comment pairs by hand).
+var stripCSSComments = regexp.MustCompile(`/\*(.|\n)*?\*/`)
 
 // These tests run the web views in node against a small DOM, because the Go
 // tests cannot see what a browser sees: a wrong argument to a DOM call, a
@@ -78,6 +83,7 @@ const views = {
   harness: (n) => calls.push("harness " + n),
   runner: (n) => calls.push("runner " + n),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
+  signinSettings: () => calls.push("signinSettings"),
   notFound: () => calls.push("notFound"),
 };
 const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls.join(";"); };
@@ -95,6 +101,7 @@ eq(at("#/runs/failed"), "runs failed", "runs with a filter");
 eq(at("#/new"), "harness ", "a new harness");
 eq(at("#/harness/abc"), "harness abc", "a named harness");
 eq(at("#/runner/local"), "runner local", "a runner");
+eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "redirect #/agents", "the old dashboard");
 eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
@@ -503,6 +510,13 @@ class El {
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   // A browser fires nothing on a disabled control.
   click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
+  removeChild(c) {
+    const i = this.childNodes.indexOf(c);
+    if (i < 0) return c;
+    this.childNodes.splice(i, 1);
+    c.parent = null;
+    return c;
+  }
   focus() { document.activeElement = this; }
   fire(k, ev) { for (const fn of this.listeners[k] || []) fn(ev || {}); }
   // node: a browser's append and replaceChildren take Node or DOMString -
@@ -549,6 +563,9 @@ const timers = [];
 globalThis.setInterval = (fn) => { timers.push(fn); return timers.length; };
 globalThis.clearInterval = () => {};
 globalThis.confirm = () => true;
+// A view may add a window listener (hashchange); the stub keeps them.
+globalThis.window = { _l: {}, addEventListener(k, fn) { (this._l[k] = this._l[k] || []).push(fn); },
+  removeEventListener(k, fn) { const a = this._l[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
 
 // h mirrors the page's own helper: elements, attributes and text only.
 function h(tag, attrs, ...children) {
@@ -557,6 +574,9 @@ function h(tag, attrs, ...children) {
     if (v === undefined || v === null || v === false) continue;
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else if (k === "class") el.className = v;
+    // id is a property in this stub (find("#x") reads c.id), and the
+    // browser's h() sets the attribute; both roads are kept here.
+    else if (k === "id") { el.id = String(v); el.setAttribute(k, v); }
     else el.setAttribute(k, v);
   }
   for (const c of children.flat()) {
@@ -721,6 +741,7 @@ const sectionRows = (area, title) => {
 };
 
 let killed = 0;
+let logouted = 0;
 // The agents the sidebar is built from: one waiting for a decision, one
 // running, one that went wrong, one on a schedule, one nobody could read,
 // and ten quiet ones, so the Recent list has to stay short.
@@ -748,7 +769,7 @@ const api = async (method, path) => {
   if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
   return { agents, errors: {} };
 };
-const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => { killed++; } };
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => { killed++; }, onLogout: () => { logouted++; } };
 
 const mount = document.createElement("body");
 const shell = mountShell(deps, mount);
@@ -930,6 +951,22 @@ shell.setActiveNav("runner"); // runners live under Settings now
 const lit2 = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
 if (lit2.length !== 1 || lit2[0].textContent !== "Settings") {
   throw new Error("a runner page lit " + lit2.map((c) => c.textContent).join("/"));
+}
+// Logout sits in the drawer, above the kill switch - and only where it
+// does something: a paired phone (no onLogout) has no password session
+// to end.
+const logout = find(mount, "#logout");
+if (!logout) throw new Error("no logout in the drawer");
+if (sidebar.childNodes.indexOf(logout) > sidebar.childNodes.indexOf(find(mount, "#stop-all"))) {
+  throw new Error("logout sits below Stop all");
+}
+logout.click();
+if (!logouted) throw new Error("the button did not reach onLogout");
+{
+  const m2 = document.createElement("body");
+  mountShell({ h, api, fmtTime: (s) => String(s), onKill: () => {}, homeTitle: () => "x" }, m2);
+  const has = (el, sel) => { const w = (e, o) => { o.push(e); for (const c of e.childNodes || []) w(c, o); return o; }; return w(el, []).some((c) => c.attrs && c.attrs.id === sel); };
+  if (has(m2, "logout")) throw new Error("a paired device was offered a logout");
 }
 console.log("OK");
 `
@@ -2606,8 +2643,9 @@ func TestBarStopAndTitle(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 let killed = 0;
+let logouted = 0;
 const api = async () => ({ agents: [], errors: {} });
-const deps = { h, api, fmtTime: (s) => String(s), onKill: () => { killed++; } };
+const deps = { h, api, fmtTime: (s) => String(s), onKill: () => { killed++; }, onLogout: () => { logouted++; } };
 const mount = document.createElement("div");
 const shell = mountShell(deps, mount);
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
@@ -3043,4 +3081,331 @@ eq(scheduleNote({ resumed: 3 }), "Resumed 3 schedules paused when it was switche
 eq(scheduleNote({ paused: 0, errors: { nas: "runner unreachable" } }), "Runner nas was not changed: runner unreachable");
 console.log("OK");
 `, map[string]string{"MODELS_JS": "models.js"})
+}
+
+// TestSigninPage checks the sign-in card in its three page states (no
+// password yet, the card, a wrong password and a blocked machine) and
+// the storage choice the answer drives: stay -> the staying book,
+// no stay -> the tab's book.
+func TestSigninPage(t *testing.T) {
+	runViewTest(t, `
+const { signinPage, choosePassword } = await import(new URL("__SIGNIN_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const fire = (el, type) => { for (const fn of el.listeners[type] || []) fn({ preventDefault: () => {} }); };
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + ", want " + JSON.stringify(want)); };
+
+let calls = [];
+const api = async (method, path, body) => {
+  calls.push([method, path, JSON.stringify(body || null)]);
+  if (path === "/api/signin") {
+    if (body.password === "good password here") return { session: "sid-1", expiresAt: "2027-01-03T00:00:00Z" };
+    if (body.password === "blocked") throw Object.assign(new Error("paused"), { status: 429 });
+    throw Object.assign(new Error("wrong password"), { status: 401 });
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+let ready = null;
+const deps = { h, api, say: () => {}, onReady: (id, stay) => { ready = [id, stay]; } };
+
+// State 1: no password yet - the link is the only door, and the card
+// says its name.
+const noPw = signinPage({ ...deps, state: { passwordSet: false } });
+if (!text(noPw).includes("hcc control open")) throw new Error("the link sentence is missing");
+if (byTag(noPw, "input").length !== 0) throw new Error("a password field before a password exists");
+
+// State 2: the card. One password field, the stay box, a submit.
+const card = signinPage({ ...deps, state: { passwordSet: true } });
+const pw = byTag(card, "input")[0];
+const stay = byTag(card, "input")[1];
+if (!pw || pw.getAttribute("type") !== "password") throw new Error("no password field");
+if (!stay || stay.getAttribute("type") !== "checkbox") throw new Error("no stay box");
+if (!text(card).includes("Stay signed in for 30 days")) throw new Error("the box has no words");
+const submit = byTag(card, "button")[0];
+
+// A wrong password: the error says what to do, and stays on the page.
+pw.value = "wrong password";
+fire(byTag(card, "form")[0], "submit");
+await new Promise((r) => setTimeout(r, 0));
+eq(ready, null, "a wrong password signed in");
+const errs = byTag(card, "p").filter((c) => (c.className || "").includes("error-box"));
+if (!errs.length || errs[0].hidden) throw new Error("no error after a wrong password");
+
+// Blocked: the pause is said plainly.
+pw.value = "blocked";
+fire(byTag(card, "form")[0], "submit");
+await new Promise((r) => setTimeout(r, 0));
+if (!errs[0].textContent.toLowerCase().includes("paused")) throw new Error("the block is not said: " + errs[0].textContent);
+
+// The stay hint is the words' own line under the box, not a fourth
+// line wrapped beside it.
+const stayWords = byTag(card, "label").find((l) => text(l).includes("Stay signed in"));
+if (!stayWords || byTag(stayWords, "span").length !== 0) throw new Error("the hint still sits inside the checkbox label");
+if (!text(card).includes("Unticked: until this tab closes, or 12 hours.")) throw new Error("the hint is gone");
+
+// The right password, with the box: the session and the choice travel.
+pw.value = "good password here";
+stay.checked = true;
+fire(byTag(card, "form")[0], "submit");
+await new Promise((r) => setTimeout(r, 0));
+if (!ready || ready[0] !== "sid-1" || ready[1] !== true) throw new Error("stay did not reach the caller: " + JSON.stringify(ready));
+const sent = calls.find((c) => c[1] === "/api/signin" && c[2].includes("good password"));
+if (!sent || !sent[2].includes("true")) throw new Error("the stay box did not travel");
+
+// choosePassword: two fields must agree; the current one appears only
+// in "change", the link line only in "link-change", and the words say
+// "Change password" once one is set.
+let done = false;
+const change = choosePassword({ h, api: async () => ({}), say: () => {}, mode: "change", onDone: () => { done = true; } });
+const fields = byTag(change, "input");
+if (fields.length !== 3) throw new Error("change asks for " + fields.length + " fields, want current + two");
+if (!text(change).includes("Change password")) throw new Error("change does not say Change password");
+const linkChange = choosePassword({ h, api: async () => ({}), say: () => {}, mode: "link-change", onDone: () => {} });
+if (byTag(linkChange, "input").length !== 2) throw new Error("link-change asked for a current password");
+if (!text(linkChange).includes("the current password is not asked")) throw new Error("link-change does not say why");
+if (!text(linkChange).includes("Change password")) throw new Error("link-change says Choose with a password set");
+const set = (vals) => vals.forEach((v, i) => { fields[i].value = v; });
+set(["cur", "short", "short"]);
+fire(byTag(change, "form")[0], "submit");
+await new Promise((r) => setTimeout(r, 0));
+if (done) throw new Error("a short password was accepted");
+set(["cur", "a good long pass", "a different good pass"]);
+fire(byTag(change, "form")[0], "submit");
+await new Promise((r) => setTimeout(r, 0));
+if (done) throw new Error("mismatched fields were accepted");
+set(["cur", "a good long pass", "a good long pass"]);
+fire(byTag(change, "form")[0], "submit");
+await new Promise((r) => setTimeout(r, 0));
+if (!done) throw new Error("the change did not go through");
+
+// No password yet: "Choose a password", two fields, no current one.
+const first = choosePassword({ h, api: async () => ({}), say: () => {}, mode: "choose", onDone: () => {} });
+if (byTag(first, "input").length !== 2) throw new Error("the first password asked for a current one");
+if (!text(first).includes("Choose a password")) throw new Error("the first password does not say Choose");
+console.log("OK");
+`, map[string]string{"SIGNIN_JS": "signin.js"})
+}
+
+// TestSigninIsBare checks the rule the screenshots caught: signed out,
+// the page is the card and nothing else. No sidebar, no top bar, no
+// Stop all, no Log out - none of it works without a session, and a
+// "Log out" on the sign-in page is a lie. app.js cannot be imported,
+// so its bare-mode helpers are taken verbatim and run against the real
+// shell, with a stand-in card.
+func TestSigninIsBare(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	cut := func(from, to string) string {
+		i := strings.Index(src, from)
+		j := strings.Index(src[i:], to)
+		if i < 0 || j < 0 {
+			t.Fatalf("app.js no longer holds %q", from)
+		}
+		return src[i : i+j]
+	}
+	helpers := cut("let bare = false;", "// showSignin puts the bare sign-in page up")
+	for _, name := range []string{"setBare", "bareView", "shell.setBare"} {
+		if !strings.Contains(helpers, name) {
+			t.Fatalf("the taken text lost %s - app.js changed shape", name)
+		}
+	}
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const api = async () => ({ agents: [], errors: {} });
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
+const appRoot = mount;
+const view = shell.view;
+`+helpers+`
+const has = (root, id) => {
+  const w = (e, o) => { o.push(e); for (const c of e.childNodes || []) w(c, o); return o; };
+  return w(root, []).some((c) => c.attrs && c.attrs.id === id);
+};
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
+
+// Mounted, the shell is there.
+eq(has(mount, "stop-all"), true, "the kill switch");
+eq(has(mount, "logout"), true, "the logout button");
+
+// Bare: the shell's parts are gone, and the card's page owns the root.
+setBare(true);
+eq(has(mount, "stop-all"), false, "Stop all on the sign-in page");
+eq(has(mount, "stop-all-compact"), false, "the phone Stop all");
+eq(has(mount, "logout"), false, "Log out on the sign-in page");
+eq(has(mount, "sidebar"), false, "the sidebar");
+eq(has(mount, "view"), false, "the page area behind the card");
+eq(bareView !== null && bareView.className === "signin", true, "the card's own page");
+eq(appRoot.childNodes.includes(bareView), true, "the card's page is not in the app's root");
+
+// Back: the same elements are there again - the shell was detached,
+// not rebuilt.
+setBare(false);
+eq(has(mount, "stop-all"), true, "the kill switch after signing in");
+eq(has(mount, "logout"), true, "the logout button after signing in");
+eq(bareView, null, "the card's page after signing in");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestSigninSettingsWording checks what the sign-in settings page says
+// once a password exists: "Change password" (never "Choose a password"
+// over an existing one), the current password asked in a normal
+// session, the link line instead in a link session, and "choose" only
+// when none is set. The wording lives in signin.js's modes; the tile
+// and the route are checked where they can be reached.
+func TestSigninSettingsWording(t *testing.T) {
+	runViewTest(t, `
+const { choosePassword } = await import(new URL("__SIGNIN_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + JSON.stringify(want)); };
+// The three shapes the Settings page can take.
+const change = choosePassword({ h, api: async () => ({}), mode: "change", onDone: () => {} });
+eq(byTag(change, "input").length, 3, "a normal session gets current + new twice");
+if (!text(change).includes("Change password")) throw new Error("a password exists but the form says otherwise");
+const link = choosePassword({ h, api: async () => ({}), mode: "link-change", onDone: () => {} });
+eq(byTag(link, "input").length, 2, "the link session is not asked for the current one");
+if (!text(link).includes("You came through the link, so the current password is not asked.")) {
+  throw new Error("the link session is not told why");
+}
+if (!text(link).includes("Change password")) throw new Error("the link session is not changing");
+const choose = choosePassword({ h, api: async () => ({}), mode: "choose", onDone: () => {} });
+eq(byTag(choose, "input").length, 2, "the first password: new twice");
+if (!text(choose).includes("Choose a password")) throw new Error("no password exists but the form does not say Choose");
+console.log("OK");
+`, map[string]string{"SIGNIN_JS": "signin.js"})
+	// The bare card spans the app root's grid (the sidebar's track is
+	// still there signed out) and centers its card.
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signin := string(css)
+	i := strings.Index(signin, ".signin {")
+	if i < 0 {
+		t.Fatal("style.css no longer has the .signin rule")
+	}
+	// The rule's own text, comments aside: the facts sit under it now.
+	rule := signin[i:]
+	if j := strings.Index(rule, "\n}"); j >= 0 {
+		rule = rule[:j]
+	}
+	rule = strings.Join(strings.Fields(stripCSSComments.ReplaceAllString(rule, " ")), " ")
+	for _, want := range []string{
+		"grid-column: 1 / -1", // over the sidebar's track
+		"max-width: none",     // out of the wide main's 1200px
+	} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the .signin rule no longer says %q", want)
+		}
+	}
+	if !strings.Contains(signin, "width: min(100% - 2rem, 26rem)") {
+		t.Error("the sign-in card no longer has its centered measure")
+	}
+	// The tile and the page: app.js holds both; a drift in either name
+	// fails here before the browser finds it.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	for _, want := range []string{
+		`href: "#/signin-settings"`,
+		"Your password, and signing out every browser.",
+		"signinSettings: () => signinSettingsView()",
+		`h("h1", {}, "Sign-in")`,
+		"Sign out everywhere",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("app.js no longer contains %q", want)
+		}
+	}
+}
+
+// TestSigninStorage checks the book a session lives in - the part
+// app.js owns: the staying book only for a stay session, the tab's book
+// for a link or a plain sign-in, and both wiped on logout. app.js
+// cannot be imported (it mounts the whole page), so its helpers are
+// taken out verbatim and run against two maps.
+func TestSigninStorage(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	cut := func(from, to string) string {
+		i := strings.Index(src, from)
+		j := strings.Index(src[i:], to)
+		if i < 0 || j < 0 {
+			t.Fatalf("app.js no longer holds %q", from)
+		}
+		return src[i : i+j]
+	}
+	// The keys, the state and the four helpers, verbatim from app.js:
+	// the same text the page runs.
+	helpers := cut("const SESSION_KEY", "function storeSession") + "\n" +
+		cut("function storeSession", "function forgetSession") + "\n" +
+		cut("function forgetSession", "function loadSession") + "\n" +
+		cut("function loadSession", "function storeLinkSession") + "\n" +
+		cut("function storeLinkSession", "\nasync function api")
+	// (the books themselves: the stub below replaces both)
+	for _, name := range []string{"storeSession", "forgetSession", "loadSession", "storeLinkSession", "STAY_KEY", "DEVICE_KEY"} {
+		if !strings.Contains(helpers, name) {
+			t.Fatalf("the taken text lost %s - app.js changed shape", name)
+		}
+	}
+	// The books are stubbed before the helpers run: Node 24 (CI) has no
+	// Web Storage globals at all, Node 25+ has them only behind a file.
+	runViewTest(t, `
+const mk = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
+globalThis.sessionStorage = mk();
+globalThis.localStorage = mk();
+`+helpers+`
+session = "";
+sessionBook = sessionStorage;
+deviceMode = false;
+
+// A stay session lives in the staying book and leaves the tab's.
+storeSession("sid-stay", true);
+if (localStorage.getItem("hcc-stay-session") !== "sid-stay") throw new Error("the stay book did not take it");
+if (sessionStorage.getItem("hcc-session") !== null) throw new Error("the tab's book kept an old one");
+
+// A plain sign-in lives in the tab's book and clears the staying one.
+storeSession("sid-plain", false);
+if (sessionStorage.getItem("hcc-session") !== "sid-plain") throw new Error("the tab's book did not take it");
+if (localStorage.getItem("hcc-stay-session") !== null) throw new Error("the stay book kept an old one");
+
+// A link open is the tab's own, never the staying book.
+storeLinkSession("sid-link");
+if (sessionStorage.getItem("hcc-session") !== "sid-link") throw new Error("the link session went elsewhere");
+if (localStorage.getItem("hcc-stay-session") !== null) throw new Error("a link open renewed the stay");
+
+// loadSession reads the books in order: the tab's, the stay, the device.
+session = "";
+loadSession();
+if (session !== "sid-link") throw new Error("loadSession missed the tab's book");
+session = "";
+sessionStorage.removeItem("hcc-session");
+localStorage.setItem("hcc-stay-session", "sid-stay");
+loadSession();
+if (session !== "sid-stay" || sessionBook !== localStorage) throw new Error("loadSession missed the stay book");
+session = "";
+localStorage.removeItem("hcc-stay-session");
+localStorage.setItem("hcc-device-token", "dev-token");
+deviceMode = false;
+loadSession();
+if (session !== "dev-token" || !deviceMode) throw new Error("loadSession missed the device token");
+
+// forgetSession ends it in both books.
+forgetSession();
+if (sessionStorage.getItem("hcc-session") !== null || localStorage.getItem("hcc-stay-session") !== null || session !== "") {
+  throw new Error("forgetSession left something behind");
+}
+console.log("OK");
+`, nil)
 }
