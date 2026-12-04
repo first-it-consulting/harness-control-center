@@ -115,6 +115,50 @@ func TestSanitizeDropsDangerousEntries(t *testing.T) {
 	}
 }
 
+// What makes a name escape is a path segment that IS "." or "..", not a
+// name that merely contains dots: "notes..txt" or "00000/..Pa" are
+// ordinary file names no path layer treats as the parent directory, and
+// dropping them would silently lose a real agent's result files. An
+// escape is a whole segment - with or without a leading "./", which is
+// stripped first - or a leading "/".
+func TestSanitizeRejectsDotSegments(t *testing.T) {
+	src := archive(t,
+		entry{name: "notes..txt", typ: tar.TypeReg, body: "a"},
+		// a composed longname: dots inside a segment, not a segment
+		entry{name: "00000/..Pa", typ: tar.TypeReg, body: "b"},
+		// path.Clean drops the "." segment; the name stays inside
+		entry{name: "a/./b", typ: tar.TypeReg, body: "c"},
+		// real escapes: a whole ".." segment
+		entry{name: "../x", typ: tar.TypeReg, body: "x"},
+		entry{name: "a/../b", typ: tar.TypeReg, body: "x"},
+		entry{name: "./a/../b", typ: tar.TypeReg, body: "x"},
+	)
+	var out bytes.Buffer
+	sum, err := Sanitize(&out, bytes.NewReader(src), Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := read(t, out.Bytes())
+	want := []string{"notes..txt", "00000/..Pa", "a/b"} // a/./b, cleaned
+	if len(got) != len(want) {
+		t.Errorf("kept %v, want the three safe names", got)
+	}
+	for _, name := range want {
+		if got[name] == nil {
+			t.Errorf("kept %v, want %q", got, name)
+		}
+	}
+	// "a/./b" is kept as the cleaned "a/b"; the three ".." entries are not.
+	if len(sum.Skipped) != 3 {
+		t.Errorf("skipped = %v, want the three escape names", sum.Skipped)
+	}
+	for _, why := range sum.Skipped {
+		if !strings.HasSuffix(why, ": unsafe name") {
+			t.Errorf("skipped entry %q, want an unsafe-name reason", why)
+		}
+	}
+}
+
 func TestSanitizeLimits(t *testing.T) {
 	big := archive(t, entry{name: "a", typ: tar.TypeReg, body: strings.Repeat("x", 100)})
 	if _, err := Sanitize(io.Discard, bytes.NewReader(big), Limits{MaxBytes: 50}); !errors.Is(err, ErrTooLarge) {
@@ -180,6 +224,16 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// dotSegment reports whether any path segment of name is "." or "..".
+func dotSegment(name string) bool {
+	for _, part := range strings.Split(strings.TrimSuffix(name, "/"), "/") {
+		if part == "." || part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func FuzzSanitize(f *testing.F) {
 	f.Add([]byte{})
 	f.Add(make([]byte, 1024))
@@ -206,7 +260,11 @@ func FuzzSanitize(f *testing.F) {
 			if err != nil {
 				return
 			}
-			if (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir) || strings.HasPrefix(h.Name, "/") || strings.Contains(h.Name, "..") || h.Uid != 0 || h.Mode&^0o755 != 0 {
+			// A name escapes through a path segment that IS "." or "..",
+			// not one that merely contains dots ("notes..txt" is a file).
+			// cleanName strips one leading "./" first, so the kept name is
+			// checked as it is stored.
+			if (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir) || strings.HasPrefix(h.Name, "/") || dotSegment(h.Name) || h.Uid != 0 || h.Mode&^0o755 != 0 {
 				t.Fatalf("unsafe entry passed: %+v", h)
 			}
 		}
