@@ -2760,6 +2760,12 @@ if (!answersCard) throw new Error("the page does not say what the address answer
 if (!answersCard.textContent.includes("testmachine.local")) {
   throw new Error("the machine's own name is not shown: " + answersCard.textContent);
 }
+// The names are separated, not glued: "a.local127.0.0.1b.local" is
+// one long word a person cannot read.
+const answerText = answersCard.textContent;
+if (!/127\.0\.0\.1, testmachine\.local/.test(answerText) && !/testmachine\.local, 127\.0\.0\.1/.test(answerText)) {
+  throw new Error("the answers are not comma-separated: " + answerText);
+}
 
 const canvases = byTag(root, "canvas");
 if (canvases.length !== 1) throw new Error("the card draws " + canvases.length + " canvases, want 1");
@@ -2772,6 +2778,23 @@ if (canvas.getAttribute("width") !== "174" || canvas.getAttribute("height") !== 
 // words - and the code beside it is the way in without a camera.
 if (!canvas.textContent.includes("type this code")) {
   throw new Error("the canvas says nothing to a reader: " + canvas.textContent);
+}
+// The pairing address is shown as selectable text under the QR (the
+// card used to say "shown above" with nothing above), and the names
+// the certificate also covers are offered for the phone that knows
+// this machine by one of them.
+if (!root.textContent.includes("https://hcc.home.arpa:7443/pair?code=QFK4M7YD")) {
+  throw new Error("the pairing address is not shown as text");
+}
+if (!root.textContent.includes("if your phone knows this machine by name")) {
+  throw new Error("the name alternatives are missing");
+}
+if (!root.textContent.includes("https://testmachine.local:7443/pair?code=QFK4M7YD")) {
+  throw new Error("the name alternative URL is missing or wrong: " + root.textContent);
+}
+// The address itself is not offered twice as a "name".
+if ((root.textContent.match(/https:\/\/127\.0\.0\.1:7443/g) || []).length > 1) {
+  throw new Error("the address appears as a name alternative too");
 }
 // No image may fetch what only a session can read: an <img> carries no header.
 const imgs = byTag(root, "img");

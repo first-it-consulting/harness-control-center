@@ -100,7 +100,9 @@ func TestRemoteOnOff(t *testing.T) {
 	if code := ts.do("POST", "/api/remote/paircode", nil, &pc); code != 200 {
 		t.Fatalf("paircode: %d", code)
 	}
-	if len(pc.Code) != 8 || !strings.HasPrefix(pc.URL, "https://hcc.test:") {
+	// The URL is the listener's address, never a name: the phone may
+	// not resolve any name (a real iPhone test found exactly that).
+	if len(pc.Code) != 8 || !strings.HasPrefix(pc.URL, "https://127.0.0.1:") {
 		t.Errorf("paircode: %+v", pc)
 	}
 	// The matrix is a square of "0"/"1" rows - a QR version 1-10 is
@@ -318,16 +320,12 @@ func TestStartRemoteOverride(t *testing.T) {
 	}
 	t.Cleanup(func() { ts.s.remoteStop() })
 	url, fp := ts.s.RemoteInfo()
-	// With no name typed, the pairing line shows one of this machine's
-	// own names (they are on the certificate); the bare address is the
-	// fallback when the machine has no usable name.
-	// The pairing line shows the first name the listener answers to:
-	// with nothing typed, one of this machine's own names (they are on
-	// the certificate); the bare address only when there is no name.
+	// The pairing line is the LISTENER'S ADDRESS, never a name: a
+	// typed name, a machine name - the phone may not be able to resolve
+	// any of them (a real iPhone could not resolve the Mac's .fritz.box
+	// name while the Mac itself could). The address is always on the
+	// certificate, so the QR works wherever a name would not.
 	wantPrefix := "https://127.0.0.1:"
-	if auto := localNames(); len(auto) > 0 {
-		wantPrefix = "https://" + auto[len(auto)-1] + ":"
-	}
 	if !strings.HasPrefix(url, wantPrefix) || !strings.HasSuffix(url, "/pair") || !strings.Contains(fp, ":") {
 		t.Errorf("RemoteInfo: %q %q, want the pair URL at %s", url, fp, wantPrefix)
 	}
@@ -456,15 +454,26 @@ func TestPairBaseIPv6(t *testing.T) {
 	}
 	t.Cleanup(func() { ts.s.remoteStop() })
 	url, _ := ts.s.RemoteInfo()
-	// A machine name is preferred over the address; with none, the
-	// IPv6 address must carry its brackets.
-	if auto := localNames(); len(auto) > 0 {
-		if !strings.HasPrefix(url, "https://"+auto[len(auto)-1]+":") {
-			t.Errorf("pair URL %q, want one of the machine's own names %v", url, auto)
-		}
-		return
-	}
+	// The address, never a name (a phone may not resolve any name):
+	// an IPv6 address carries its brackets.
 	if !strings.HasPrefix(url, "https://[::1]:") {
 		t.Errorf("pair URL %q: an IPv6 address needs brackets", url)
+	}
+}
+
+// TestPairBaseUsesAddressNotName is the regression a real iPhone test
+// found: the QR preferred the first typed name, and the phone could not
+// resolve it ("server can't be found") while the Mac itself could. The
+// pairing URL is the listener's address even when names are configured.
+func TestPairBaseUsesAddressNotName(t *testing.T) {
+	ts := newTestServer(t)
+	ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"helges-macbook-pro.fritz.box"}}, nil)
+	t.Cleanup(func() { ts.s.remoteStop() })
+	url, _ := ts.s.RemoteInfo()
+	if !strings.HasPrefix(url, "https://127.0.0.1:") {
+		t.Errorf("pair URL %q: a typed name must not replace the address", url)
+	}
+	if strings.Contains(url, "fritz.box") {
+		t.Errorf("pair URL %q still carries the name", url)
 	}
 }

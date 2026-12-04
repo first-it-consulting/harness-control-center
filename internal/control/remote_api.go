@@ -455,16 +455,13 @@ func (s *Server) pairBaseLocked() string {
 	if err != nil {
 		return "https://" + s.remoteAddr + "/pair?code="
 	}
-	host := ap.Addr().String()
-	// The first name the listener answers to; the bare address would
-	// work too, but a name is what the QR and the pairing line should
-	// show. effectiveHosts puts a typed name first and the machine's
-	// own names last, so this picks a typed name when there is one.
-	for _, h := range s.remoteHosts {
-		if _, aerr := netip.ParseAddr(h); aerr != nil {
-			host = h
-			break
-		}
-	}
-	return "https://" + net.JoinHostPort(host, strconv.Itoa(int(ap.Port()))) + "/pair?code="
+	// The LISTENER'S ADDRESS, never a name: the phone has to resolve
+	// the name itself, and a .fritz.box or mDNS name is exactly what
+	// many phones cannot (found by a real iPhone test: the Mac opened
+	// the QR's URL, the phone got "server can't be found"). The address
+	// is always on the certificate (effectiveHosts adds the listen
+	// address, newServerCert gives every address an IP SAN), so the QR
+	// works wherever a name would not. The names stay in the page as
+	// the "if your phone knows this machine by name" alternatives.
+	return "https://" + net.JoinHostPort(ap.Addr().String(), strconv.Itoa(int(ap.Port()))) + "/pair?code="
 }
