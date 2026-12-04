@@ -314,13 +314,19 @@ func egressFactory(blocked []netip.Prefix, credsPath string, log *slog.Logger) f
 				tlsHosts = append(tlsHosts, host)
 			}
 		}
-		if len(h.Spec.Approvals.RequireFor) > 0 {
+		// Gates need to see every request; a tool allowlist needs to see
+		// every MCP call and tool list. Both switch inspection on (the
+		// same CA rule); only gates get a decider.
+		inspect := len(h.Spec.Approvals.RequireFor) > 0 || p.ToolListLimited()
+		if inspect {
 			p.Inspect = true
 			for _, r := range h.Spec.Permissions.Network.Egress {
 				if host := spec.NormalizeHost(r.Host); !slices.Contains(tlsHosts, host) {
 					tlsHosts = append(tlsHosts, host)
 				}
 			}
+		}
+		if len(h.Spec.Approvals.RequireFor) > 0 {
 			p.Gate = func(ctx context.Context, g egress.GateRequest) error {
 				return ej.Approve(ctx, runner.ApprovalRequest{Actions: g.Actions, Method: g.Method, Host: g.Host, Path: g.Path, Details: g.Details})
 			}

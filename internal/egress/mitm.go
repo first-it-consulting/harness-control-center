@@ -27,14 +27,22 @@ import (
 // request with the credential's header set, to the address the proxy
 // checked, over TLS verified against the system (or UpstreamRoots).
 type broker struct {
-	p      *Proxy
-	host   string
-	port   int
-	target netip.Addr
-	cred   credentials.Credential
+	p    *Proxy
+	host string
+	port int
+	// noFlush holds each answer back to the filter instead of streaming
+	// it (a limited MCP server's tools/list must be filtered whole).
+	noFlush bool
+	target  netip.Addr
+	cred    credentials.Credential
 }
 
 func (b *broker) serve(ctx context.Context, conn net.Conn) {
+	// A limited MCP server's answers must be seen whole before a byte
+	// reaches the agent, so this brokered connection streams nothing:
+	// each answer is written once the filter ran on it (the ReverseProxy
+	// keeps the connection alive for that).
+	b.noFlush = b.p.ToolListLimited()
 	leaf, err := b.p.CA.Leaf(b.host)
 	if err != nil {
 		b.p.Log.Error("egress: broker certificate", "job", b.p.JobID, "host", b.host, "err", err)
@@ -81,7 +89,7 @@ func (b *broker) serve(ctx context.Context, conn net.Conn) {
 		},
 		Transport: &gatedTransport{p: b.p, host: b.host, port: b.port,
 			base: &meteredTransport{base: transport, meter: b.p.meterFor(b.host, b.port)}},
-		FlushInterval: -1, // stream (e.g. server-sent events) as it arrives
+		FlushInterval: b.flushInterval(), // stream, unless an answer must be filtered whole
 		ErrorLog:      log.New(io.Discard, "", 0),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			b.p.Log.Warn("egress: broker upstream error", "job", b.p.JobID, "host", b.host, "path", r.URL.Path, "err", err)
@@ -90,6 +98,7 @@ func (b *broker) serve(ctx context.Context, conn net.Conn) {
 		ModifyResponse: func(resp *http.Response) error {
 			b.p.Log.Info("egress: brokered request", "job", b.p.JobID, "credential", b.cred.Name,
 				"host", b.host, "method", resp.Request.Method, "path", resp.Request.URL.Path, "status", resp.StatusCode)
+			b.filterToolsList(resp)
 			return nil
 		},
 	}
@@ -111,6 +120,16 @@ func (b *broker) serve(ctx context.Context, conn net.Conn) {
 	_ = srv.Serve(l)
 	<-l.closed
 	_ = srv.Close()
+}
+
+// flushInterval streams answers as they arrive, except for a limited
+// MCP server's broker: there the filter must see each answer whole
+// before its first byte reaches the agent.
+func (b *broker) flushInterval() time.Duration {
+	if b.noFlush {
+		return 0 // flush only at the end of each answer
+	}
+	return -1 // stream (e.g. server-sent events) as it arrives
 }
 
 func (b *broker) transport() *http.Transport {
@@ -237,7 +256,11 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 		IdleConnTimeout:     90 * time.Second,
 	}
 	defer transport.CloseIdleConnections()
-	metered := &gatedTransport{p: p, host: host, port: port,
+	// The plain path's one gate (plain: a bare Upgrade header cannot
+	// ride a plain request, so the tunnel-only rule does not apply).
+	// A tool allowlist needs it like gates do: a forbidden call and an
+	// unfiltered tools/list must not ride through in the clear.
+	metered := &gatedTransport{p: p, host: host, port: port, plain: true,
 		base: &meteredTransport{base: transport, meter: p.meterFor(host, port)}}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -267,6 +290,13 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 		}
 		p.Log.Info("egress: brokered request", "job", p.JobID, "credential", cred.Name, "host", host, "port", port,
 			"scheme", "http", "method", req.Method, "path", req.URL.Path, "status", resp.StatusCode)
+		// A tool list must be read whole before a byte reaches the agent;
+		// this path writes the answer out below, so filter it here (the
+		// TLS broker's ReverseProxy has its own hook).
+		if err := filterPlainToolsList(p, host, port, out, resp); err != nil {
+			p.refuse(conn, http.StatusBadGateway, "this answer cannot be checked", host, port, err)
+			return
+		}
 		werr := resp.Write(conn)
 		_ = resp.Body.Close()
 		if werr != nil || resp.Close || req.Close {
