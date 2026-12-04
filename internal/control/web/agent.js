@@ -21,10 +21,12 @@ export function agentHash(job) {
 // agentAnswer picks the agent's own words out of the console. The guest
 // prints HCC-RESULT-BEGIN before the agent runs and HCC-RESULT-END after it,
 // so everything outside them is the virtual machine starting and stopping.
-// Our own marker lines are dropped from what is shown; the technical log
-// keeps every line, so nothing is lost - and an agent that prints a marker of
-// ours can only shorten what this block shows, never what the log holds.
-function agentAnswer(text) {
+// Our own marker lines are dropped from what is shown - including the
+// agent's stderr lines, which init streams between the markers prefixed
+// HCC-STDERR - ; the technical log keeps every line, so nothing is lost -
+// and an agent that prints a marker of ours can only shorten what this
+// block shows, never what the log holds. Exported for the test.
+export function agentAnswer(text) {
   const lines = String(text || "").split("\n");
   const begin = lines.findIndex((l) => l.includes("HCC-RESULT-BEGIN"));
   if (begin < 0) return "";

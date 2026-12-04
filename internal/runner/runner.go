@@ -29,6 +29,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/results"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 	"github.com/first-it-consulting/harness-control-center/internal/tools"
@@ -677,7 +678,20 @@ func (r *Runner) execute(j *job) {
 	case err != nil:
 		r.transition(j, StateFailed, err.Error())
 	case res.Outcome == sandbox.OutcomeExited && result.exitCode() > 0:
-		r.transition(j, StateFailed, fmt.Sprintf("agent exited with status %d", result.exitCode()))
+		// The agent's stdout is the answer; when it printed nothing and
+		// the run failed, the error (the agent's stderr, kept out of the
+		// answer) is what the person needs, so it goes into the message.
+		// The stderr is agent text: masked on the way in (the console's
+		// maskWriter) and safetext'd here - safetext.Line, the job-error
+		// path, the same Write core the answer's console text goes
+		// through (control/server.go's safetext.String).
+		msg := fmt.Sprintf("agent exited with status %d", result.exitCode())
+		if strings.TrimSpace(result.agentOutput()) == "" {
+			if se := strings.TrimSpace(result.stderrTail()); se != "" {
+				msg += ": " + safetext.Line(se)
+			}
+		}
+		r.transition(j, StateFailed, msg)
 	case res.Outcome == sandbox.OutcomeExited:
 		r.transition(j, StateSucceeded, "")
 	case res.Outcome == sandbox.OutcomeTimedOut:
@@ -1046,9 +1060,30 @@ const LoopDoneMarker = "HCC-LOOP-DONE"
 // own output.
 const resultBegin = "HCC-RESULT-BEGIN"
 
+// stderrPrefix marks the agent's stderr lines. An image's init streams the
+// agent's stderr live between the result markers, every line prefixed with
+// it, so the noise stays visible (the technical log) and out of the answer
+// (the marker readers drop these lines, as they do every HCC- line). The
+// runner keeps their end to explain a failed run whose agent printed
+// nothing to stdout, so the error still reaches the person.
+const stderrPrefix = "HCC-STDERR "
+
+// isStderrLine says whether a console line is one of the agent's stderr
+// lines: the prefix, or the bare marker (an empty stderr line trims to it).
+func isStderrLine(line string) bool {
+	if !strings.HasPrefix(line, stderrPrefix) {
+		return line == strings.TrimSuffix(stderrPrefix, " ")
+	}
+	return true
+}
+
 // maxOutput bounds the agent output kept for a parent agent (the end of
 // it, where the answer usually is).
 const maxOutput = 64 << 10
+
+// maxErrTail bounds the agent's stderr kept for a failed run's message
+// (the end of it, where the error usually is).
+const maxErrTail = 4 << 10
 
 // maxLine bounds a console line the watcher keeps.
 const maxLine = 4096
@@ -1067,6 +1102,9 @@ type resultWatcher struct {
 	// inOutput: between resultBegin and the end of the agent's output.
 	inOutput, outputEnded bool
 	output                []byte
+	// stderr holds the end of the agent's stderr lines (the HCC-STDERR
+	// ones, prefix stripped), for a failed run's message.
+	stderr []byte
 }
 
 func (w *resultWatcher) Write(p []byte) (int, error) {
@@ -1096,12 +1134,22 @@ func (w *resultWatcher) Write(p []byte) (int, error) {
 
 // captureLine keeps the agent's output lines (raw, cut at maxLine bytes).
 // The agent could print a marker to end it early; that only shortens its
-// own output.
+// own output. The agent's stderr lines (init prefixes them HCC-STDERR and
+// streams them live between the markers) are kept apart for a failed run's
+// message, not the answer; an agent printing such a line on its own stdout
+// only touches its own failure text, which is agent text anyway.
 func (w *resultWatcher) captureLine(line, raw string) {
 	switch {
 	case w.outputEnded:
 	case !w.inOutput:
 		w.inOutput = line == resultBegin
+	case isStderrLine(line):
+		content := strings.TrimPrefix(raw, stderrPrefix)
+		w.stderr = append(w.stderr, content...)
+		w.stderr = append(w.stderr, '\n')
+		if over := len(w.stderr) - maxErrTail; over > 0 {
+			w.stderr = append(w.stderr[:0], w.stderr[over:]...)
+		}
 	case strings.Contains(line, "HCC-RESULT") || strings.Contains(line, LoopDoneMarker):
 		w.outputEnded = true
 	default:
@@ -1118,6 +1166,16 @@ func (w *resultWatcher) agentOutput() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return string(w.output)
+}
+
+// stderrTail is the end of the agent's stderr lines (the HCC-STDERR ones
+// init streamed between the markers, prefix stripped), for a failed run's
+// message. "" when the agent printed no stderr. The bytes are the
+// console's, already masked.
+func (w *resultWatcher) stderrTail() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.stderr)
 }
 
 // loopDone reports whether init said the loop's task is done.

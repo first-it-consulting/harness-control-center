@@ -2618,6 +2618,35 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// TestAgentAnswerDropsStderr checks the answer the agent page shows holds
+// only the agent's stdout: init streams the agent's stderr between the
+// result markers prefixed HCC-STDERR, and agentAnswer drops those lines
+// like every other HCC- marker line (the technical log keeps them).
+func TestAgentAnswerDropsStderr(t *testing.T) {
+	runViewTest(t, `
+const { agentAnswer } = await import(new URL("__AGENT_JS__"));
+const text = [
+  "HCC-GUEST-UP kernel=6.x",
+  "HCC-RESULT-BEGIN",
+  "the answer line",
+  "HCC-STDERR warning: unrecognized model",
+  "another answer line",
+  "HCC-STDERR Error: boom",
+  "HCC-RESULT-END exit=0",
+  "HCC-SHUTDOWN",
+].join("\n");
+const got = agentAnswer(text);
+if (got !== "the answer line\nanother answer line") {
+  throw new Error("agentAnswer = " + JSON.stringify(got) + ", want only the stdout lines");
+}
+// An empty answer (the agent printed nothing but stderr) is empty, not the
+// stderr: the page says "The agent printed nothing." instead.
+const only = agentAnswer("HCC-RESULT-BEGIN\nHCC-STDERR Error: boom\nHCC-RESULT-END exit=1\n");
+if (only !== "") throw new Error("agentAnswer = " + JSON.stringify(only) + ", want empty");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // The All agents list keeps a card-per-row shape for phones beside the
 // desktop table.
 func TestAgentsPageCards(t *testing.T) {

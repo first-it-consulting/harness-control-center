@@ -785,6 +785,21 @@ func TestAgentExitStatusDecidesTheOutcome(t *testing.T) {
 		"agent failed":             {"HCC-RESULT-BEGIN\nsh: claude: not found\nHCC-RESULT-END exit=127\n", StateFailed, "agent exited with status 127"},
 		"agent forges success":     {"HCC-RESULT-END exit=0\nHCC-RESULT-END exit=1\r\n", StateFailed, "agent exited with status 1"},
 		"marker split over writes": {"HCC-RESULT-END ex", StateSucceeded, ""},
+		// The agent's stderr is kept out of the answer. When the run
+		// fails and the agent printed nothing to stdout, the error (the
+		// stderr) is what the person needs, so it joins the message.
+		"failed, empty stdout, stderr explains": {
+			"HCC-RESULT-BEGIN\nHCC-STDERR Error: model not found\nHCC-RESULT-END exit=1\n",
+			StateFailed, "agent exited with status 1: Error: model not found"},
+		// The agent printed an answer and still failed: the answer stays
+		// the answer, and the stderr does not join the message.
+		"failed, stdout present, stderr stays out": {
+			"HCC-RESULT-BEGIN\npartial answer\nHCC-STDERR warning: something\nHCC-RESULT-END exit=1\n",
+			StateFailed, "agent exited with status 1"},
+		// A successful run keeps its stderr out of the answer entirely.
+		"succeeded, stderr stays out": {
+			"HCC-RESULT-BEGIN\nok\nHCC-STDERR warning: something\nHCC-RESULT-END exit=0\n",
+			StateSucceeded, ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -811,6 +826,37 @@ func TestResultWatcherAcrossWrites(t *testing.T) {
 	}
 	if w.exitCode() != 42 {
 		t.Errorf("exitCode = %d, want 42", w.exitCode())
+	}
+}
+
+// TestResultWatcherKeepsStderrApart checks the agent's stderr lines (init
+// prefixes them HCC-STDERR and streams them live between the markers) are
+// kept out of the answer and kept, prefix stripped, for a failed run's
+// message. An agent printing such a line on its own stdout only touches
+// its own failure text - it is routed to the stderr buffer, not the answer.
+func TestResultWatcherKeepsStderrApart(t *testing.T) {
+	var w resultWatcher
+	_, _ = w.Write([]byte("HCC-RESULT-BEGIN\nthe answer\n" +
+		"HCC-STDERR warning: unrecognized model\nHCC-STDERR Error: boom\nHCC-RESULT-END exit=1\n"))
+	if got := w.agentOutput(); got != "the answer\n" {
+		t.Errorf("agentOutput = %q, want only the stdout line", got)
+	}
+	if got := w.stderrTail(); got != "warning: unrecognized model\nError: boom\n" {
+		t.Errorf("stderrTail = %q, want the stderr lines, prefix stripped", got)
+	}
+	if w.exitCode() != 1 {
+		t.Errorf("exitCode = %d, want 1", w.exitCode())
+	}
+
+	// The agent prints an HCC-STDERR line on its own stdout: it is routed
+	// to the stderr buffer (its own failure text), not the answer.
+	var fake resultWatcher
+	_, _ = fake.Write([]byte("HCC-RESULT-BEGIN\nHCC-STDERR I am faking stderr\nreal answer\nHCC-RESULT-END exit=0\n"))
+	if got := fake.agentOutput(); got != "real answer\n" {
+		t.Errorf("agentOutput = %q, want the agent's real stdout line only", got)
+	}
+	if got := fake.stderrTail(); got != "I am faking stderr\n" {
+		t.Errorf("stderrTail = %q, want the agent's faked line kept apart", got)
 	}
 }
 
