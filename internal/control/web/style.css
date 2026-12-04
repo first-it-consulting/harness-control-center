@@ -321,8 +321,14 @@ label.check input { margin-top: 0.3rem; }
 .pair-card h1 { margin-top: 0; }
 .pair-card form { display: grid; gap: 0.75rem; margin: 1rem 0; }
 
-dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.25rem; width: min(640px, 92vw); }
+/* A dialog taller than the window scrolls inside its frame instead of
+   running its buttons past the bottom border: the box is capped to the
+   window and the content scrolls within it. dvh tracks the phone's
+   visible window (the browser's own bars come and go). */
+dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.25rem; width: min(640px, 92vw); max-height: calc(100dvh - 2rem); overflow-y: auto; }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+/* The buttons sit clear of the field above them and of the frame's edge. */
+dialog .actions { margin-top: 1rem; }
 .empty { padding: 2rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
 .warn-box { border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }

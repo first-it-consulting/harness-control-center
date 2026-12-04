@@ -3467,6 +3467,35 @@ console.log("OK");
 `, map[string]string{"PAIR_JS": "pair.js"})
 }
 
+// TestDialogScrollsInside pins the dialog scroll fix: a dialog taller than
+// the window caps its box to the window and scrolls its content inside the
+// frame, so the buttons stay reachable instead of running past the bottom
+// border. The layout itself is measured in a headless browser (the DOM
+// stub computes no CSS); this keeps the rule from being dropped.
+func TestDialogScrollsInside(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	i := strings.Index(src, "dialog {")
+	if i < 0 {
+		t.Fatal("style.css no longer has the dialog rule")
+	}
+	rule := src[i:]
+	if j := strings.Index(rule, "}"); j >= 0 {
+		rule = rule[:j+1]
+	}
+	for _, want := range []string{"max-height:", "overflow-y: auto"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the dialog rule no longer says %q: %s", want, rule)
+		}
+	}
+	if !strings.Contains(src, "dialog .actions { margin-top:") {
+		t.Error("the dialog's buttons no longer have space above them")
+	}
+}
+
 // TestSigninStorage checks the book a session lives in - the part
 // app.js owns: the staying book only for a stay session, the tab's book
 // for a link or a plain sign-in, and both wiped on logout. app.js
