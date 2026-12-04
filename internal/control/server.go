@@ -77,6 +77,9 @@ var webFS embed.FS
 //	GET    /api/variables                        the variables (not secret) harnesses can be given
 //	PUT    /api/variables/{name}                 add or change one
 //	DELETE /api/variables/{name}
+//	GET    /api/sets                             sets of secrets and variables, a picking aid for harnesses
+//	PUT    /api/sets/{name}                      add or change one
+//	DELETE /api/sets/{name}
 //	GET    /api/policies                         the network policies and which harnesses have each
 //	PUT    /api/policies                         replace them (hosts checked like a harness's egress rules)
 //	GET    /api/providers                        the model providers and which harnesses use each
@@ -240,6 +243,9 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/variables", s.variablesGet)
 	mux.HandleFunc("PUT /api/variables/{name}", s.variablePut)
 	mux.HandleFunc("DELETE /api/variables/{name}", s.variableDelete)
+	mux.HandleFunc("GET /api/sets", s.setsGet)
+	mux.HandleFunc("PUT /api/sets/{name}", s.setPut)
+	mux.HandleFunc("DELETE /api/sets/{name}", s.setDelete)
 	mux.HandleFunc("GET /api/policies", s.policiesGet)
 	mux.HandleFunc("PUT /api/policies", s.policiesPut)
 	mux.HandleFunc("GET /api/providers", s.providersGet)

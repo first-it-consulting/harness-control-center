@@ -929,3 +929,12 @@ a.agents-open {
    the card, not widen it. */
 .pair-addr { margin: 0.25rem 0; }
 .pair-addr code { overflow-wrap: anywhere; user-select: all; }
+
+/* Secrets, credentials and variables a harness has: one row each with
+   its Remove button, and the "Add…" list of the rest under them. */
+.granted { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; margin: 0.4rem 0; min-width: 0; }
+.granted-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
+.granted-head > span { min-width: 0; overflow-wrap: anywhere; }
+.granted .row.rule { margin-top: 0.5rem; }
+.add-pick { margin: 0.4rem 0 0.75rem; }
+.add-pick select { max-width: 100%; }

@@ -3631,3 +3631,100 @@ if (sessionStorage.getItem("hcc-session") !== null || localStorage.getItem("hcc-
 console.log("OK");
 `, nil)
 }
+
+// TestFormSecretPickers checks the Secrets and variables section of the
+// harness form: it lists only what the harness has, offers the rest in one
+// "Add…" list each, and a set adds all its members at once, through the
+// same grants as a single pick (a credential brings its hosts' egress),
+// naming the members it could not find.
+func TestFormSecretPickers(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+let doc = { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+  spec: { runtime: "claude-code", prompt: "hi", permissions: { credentials: ["gh"] } } };
+const store = [
+  { name: "gh", hosts: ["api.github.com"], port: 443 },
+  { name: "mlx", hosts: ["mac.lan"], port: 11234 },
+  { name: "db-password", kind: "secret", hosts: [] },
+  { name: "vault", kind: "secret", hosts: [] },
+];
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/credentials") return { credentials: store };
+  if (path === "/api/variables") return { variables: [{ name: "REGION", value: "eu" }, { name: "DB_HOST", value: "db.lan" }] };
+  if (path === "/api/sets") return { sets: [{ name: "homelab", secrets: ["mlx", "db-password", "gone"], variables: ["REGION"] }] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  return {};
+};
+const said = [];
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; }, say: (m) => said.push(m), runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const picker = (label) => walk(root).find((c) => c.tagName === "select" && c.getAttribute("aria-label") === label);
+const options = (sel) => walk(sel).filter((c) => c.tagName === "option").map((o) => o.getAttribute("value")).filter(Boolean);
+const rows = () => walk(root).filter((c) => c.tagName === "button" && (c.getAttribute("aria-label") || "").startsWith("Remove ")).map((c) => c.getAttribute("aria-label").slice(7));
+
+// Only the granted credential is a row; the others wait in the Add list.
+if (rows().length !== 1 || !rows()[0].startsWith("gh — sent to api.github.com")) throw new Error("rows: " + JSON.stringify(rows()));
+if (JSON.stringify(options(picker("Add a credential…"))) !== JSON.stringify(["mlx"])) throw new Error("credential list: " + options(picker("Add a credential…")));
+if (JSON.stringify(options(picker("Add a secret…"))) !== JSON.stringify(["db-password", "vault"])) throw new Error("secret list");
+if (JSON.stringify(options(picker("Add a variable…"))) !== JSON.stringify(["DB_HOST", "REGION"])) throw new Error("variable list");
+if (walk(root).some((c) => c.tagName === "input" && c.getAttribute("type") === "checkbox" && /vault|db-password|mlx|REGION/.test(c.parentNode?.textContent || ""))) {
+  throw new Error("a stored secret is still a checkbox");
+}
+
+// Picking a secret gives it under its default variable name.
+let sel = picker("Add a secret…");
+sel.value = "vault";
+sel.fire("change");
+if (JSON.stringify(doc.spec.permissions.secrets) !== JSON.stringify([{ name: "vault", env: "VAULT" }])) throw new Error("secret pick: " + JSON.stringify(doc.spec.permissions.secrets));
+
+// The set adds every member it finds and names the one it does not.
+sel = picker("Add a set");
+sel.value = "homelab";
+sel.fire("change");
+const p = doc.spec.permissions;
+if (JSON.stringify(p.credentials) !== JSON.stringify(["gh", "mlx"])) throw new Error("credentials after the set: " + JSON.stringify(p.credentials));
+if (!p.network.egress.some((r) => r.host === "mac.lan" && JSON.stringify(r.ports) === "[11234]")) throw new Error("the set's credential brought no egress: " + JSON.stringify(p.network));
+if (JSON.stringify(p.secrets.map((s) => s.name).sort()) !== JSON.stringify(["db-password", "vault"])) throw new Error("secrets after the set: " + JSON.stringify(p.secrets));
+if (JSON.stringify(doc.spec.env) !== JSON.stringify({ REGION: "eu" })) throw new Error("env after the set: " + JSON.stringify(doc.spec.env));
+if (!said.some((m) => m.includes("not added: gone"))) throw new Error("the missing member is not named: " + JSON.stringify(said));
+// Adding the set again changes nothing.
+const before = JSON.stringify(doc);
+picker("Add a set").value = "homelab";
+picker("Add a set").fire("change");
+if (JSON.stringify(doc) !== before) throw new Error("the set added twice");
+
+// Remove takes a credential back with its egress.
+const rm = walk(root).find((c) => c.tagName === "button" && c.getAttribute("aria-label") === "Remove mlx — sent to mac.lan");
+if (!rm) throw new Error("no Remove for mlx");
+rm.fire("click");
+if (p.credentials === undefined || doc.spec.permissions.credentials.includes("mlx")) throw new Error("mlx not removed");
+if ((doc.spec.permissions.network.egress || []).some((r) => r.host === "mac.lan")) throw new Error("mlx's egress stayed");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestSetSummary says a set's members in one line.
+func TestSetSummary(t *testing.T) {
+	runViewTest(t, `
+const { setSummary } = await import(new URL("__CREDENTIALS_JS__"));
+const s = setSummary({ secrets: ["a", "b"], variables: ["REGION"] });
+if (s !== "Secrets: a, b · Variable: REGION") throw new Error(s);
+if (setSummary({ secrets: ["a"], variables: [] }) !== "Secret: a") throw new Error("one secret");
+console.log("OK");
+`, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}
