@@ -30,6 +30,13 @@ Sandboxes, agent runtimes, transports, credential providers, protocols
   host virtualization. Kept as a future option for untrusted, pure-logic
   plugins (for example policy extensions).
 
+## Update (2026-12-04)
+
+The gRPC interface was never implemented: hashicorp/go-plugin never
+entered `go.mod`. ADR-0013 superseded this ADR before any code existed,
+and plugins became sandboxes of their own. (The runner API named in
+ADR-0003 likewise shipped as HTTP/JSON; see its update note.)
+
 ## Consequences
 
 Plugins are easy to write in any gRPC language. The cost is
