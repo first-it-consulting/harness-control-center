@@ -684,20 +684,34 @@ a.agents-open {
   outline: none;
 }
 
+/* A fixed grid, not selects sized by their text: row 1 Runs on | Model
+   connection | Model (Model takes what is left), row 2 When on the left and
+   Create agent on the right. A long model name is cut inside its select
+   and never moves another choice. */
 .home-choices {
-  display: flex;
-  flex-wrap: wrap;
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-areas:
+    "runner provider model"
+    "when . create";
   gap: 0.9rem;
-  align-items: flex-end;
+  align-items: end;
   margin-bottom: 1.5rem;
 }
 
+.home-choice.runner { grid-area: runner; }
+.home-choice.provider { grid-area: provider; }
+.home-choice.model { grid-area: model; }
+.home-choice.when { grid-area: when; }
+
 /* One choice: its name above the control, so the row lines up and each one
-   still reads on its own when the page wraps. */
+   still reads on its own. */
 .home-choice {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  min-width: 0;
 }
 
 .home-label {
@@ -708,24 +722,25 @@ a.agents-open {
 }
 
 .home-control {
-  min-width: 9rem;
+  min-width: 0;
 }
 
 .home-choice select,
 .home-choice input {
   width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .home-choice .home-cron {
-  min-width: 0;
-  width: 100%;
   margin-top: 0.25rem;
 }
 
-/* Create agent closes the row: it is what the row is for. */
+/* Create agent closes the grid: it is what the grid is for. */
 .home-choices .primary {
+  grid-area: create;
+  justify-self: end;
   height: 2.15rem;
-  margin-left: auto;
 }
 
 .home-hint {
@@ -733,19 +748,19 @@ a.agents-open {
   max-width: 24rem;
 }
 
-/* On a phone each choice gets its own line and the full width of it. */
-@media (max-width: 640px) {
-  .home-choice {
-    flex: 1 1 100%;
-  }
-
-  .home-control {
-    min-width: 0;
+/* A narrow page (a phone, a slim window): every choice on its own row. */
+@container (max-width: 40rem) {
+  .home-choice.runner,
+  .home-choice.provider,
+  .home-choice.model,
+  .home-choice.when,
+  .home-choices .primary {
+    grid-column: 1 / -1;
+    grid-row: auto;
   }
 
   .home-choices .primary {
-    margin-left: 0;
-    width: 100%;
+    justify-self: stretch;
   }
 }
 

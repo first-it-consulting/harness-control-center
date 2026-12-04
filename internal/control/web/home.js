@@ -196,10 +196,15 @@ export function homeView(deps, opts) {
 
   whenSel.addEventListener("change", () => { cronBox.hidden = whenSel.value !== "cron"; });
   provSel.addEventListener("change", () => fillModels());
+  // A long model name is cut by the select; its full name is the hover.
+  const titleModel = () => { modelSel.title = modelSel.value; };
+  modelSel.addEventListener("change", titleModel);
 
   // Each choice is a block: its name above the control, so the row lines up
   // and each one is still readable when the page wraps.
-  const choice = (label, ...controls) => h("div", { class: "home-choice" },
+  // where names its cell in the fixed grid (style.css), so a long model
+  // name never moves another choice.
+  const choice = (where, label, ...controls) => h("div", { class: "home-choice " + where },
     h("span", { class: "home-label" }, label),
     h("div", { class: "home-control" }, ...controls));
 
@@ -279,6 +284,7 @@ export function homeView(deps, opts) {
       }
     }
     modelSel.replaceChildren(...models.map((m) => h("option", { value: m }, m)));
+    titleModel();
     drawChoices();
   }
 
@@ -288,17 +294,17 @@ export function homeView(deps, opts) {
   function drawChoices() {
     const blocks = [
       runnersFailed
-        ? h("div", { class: "home-choice" },
+        ? h("div", { class: "home-choice runner" },
           h("span", { class: "home-label" }, "Runs on"),
           h("p", { class: "muted home-hint" }, "The runners could not be read."))
-        : choice("Runs on", runnerSel),
-      choice("Model connection", provSel),
+        : choice("runner", "Runs on", runnerSel),
+      choice("provider", "Model connection", provSel),
       models.length > 0
-        ? choice("Model", modelSel, ...modelExtras())
-        : h("div", { class: "home-choice" },
+        ? choice("model", "Model", modelSel, ...modelExtras())
+        : h("div", { class: "home-choice model" },
           h("span", { class: "home-label" }, "Model"),
           h("p", { class: "muted home-hint" }, ...modelHint())),
-      choice("When", whenSel, cronBox),
+      choice("when", "When", whenSel, cronBox),
     ];
     if (models.length > 0) blocks.push(create);
     choices.replaceChildren(...blocks);
