@@ -746,12 +746,12 @@ export const isPrivateHost = (host) => {
 function connectSources(ed) {
   const { h } = ed.ui;
   const rules = get(ed.doc, "spec.permissions.network.egress") || [];
+  // The model's own address is in the document: its endpoint, not a
+  // provider's fetched model list, which a runner may never have seen.
   const modelHost = (() => {
-    const m = ed.ctx.models && get(ed.doc, "spec.model");
-    const name = typeof m === "string" ? m : (m && m.name) || "";
-    const prov = ed.ctx.providers.find((p) => (p.models || []).some((x) => x.name === name));
-    if (!prov) return "";
-    return endpointOf(prov.url).host;
+    const m = get(ed.doc, "spec.model");
+    const endpoint = (m && m.endpoint) || "";
+    return endpoint ? endpointOf(endpoint).host : "";
   })();
   // A host may arrive as a name or as { host, ports }.
   const hostOf = (x) => (typeof x === "string" ? x : (x && x.host) || "");
