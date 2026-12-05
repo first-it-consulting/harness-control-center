@@ -3397,6 +3397,25 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
+// TestShellBarTitles checks the narrow-screen header names each page the
+// way the page names itself: the usage page's own heading is Dashboard,
+// so the bar must not call it Spending.
+func TestShellBarTitles(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const mount = document.createElement("div");
+const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {}, homeTitle: () => "Agents" }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const bar = walk(mount).find((c) => c.className === "bar-title");
+if (!bar) throw new Error("no bar title in the shell");
+shell.setActiveNav("usage");
+if (bar.textContent !== "Dashboard") throw new Error("the usage bar says " + bar.textContent + ", the page says Dashboard");
+shell.setActiveNav("agents");
+if (bar.textContent !== "Agents") throw new Error("the agents bar says " + bar.textContent);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
 // TestFormMCPTools checks the MCP server row's "Allowed tools" field:
 // an empty field says every tool (and keeps the key out of the data, so
 // the YAML stays what one would type by hand), a typed list lands in the

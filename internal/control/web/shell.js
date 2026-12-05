@@ -183,7 +183,7 @@ export function mountShell(deps, mount) {
   // words that fit beside the menu button and the stop button.
   const BAR_TITLE = {
     home: "New agent", agents: "Agents", agent: "Agent", schedules: "Schedules",
-    settings: "Settings", runs: "Runs", usage: "Spending", devices: "Devices",
+    settings: "Settings", runs: "Runs", usage: "Dashboard", devices: "Devices",
     runners: "Runners", runner: "Runner", models: "Connections", network: "Network",
     credentials: "Secrets", harness: "Harness", harnesses: "Harness files", new: "New harness",
   };
