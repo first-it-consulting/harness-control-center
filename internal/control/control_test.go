@@ -175,13 +175,14 @@ func TestSessionsExpire(t *testing.T) {
 
 func TestStaticFilesAndHeaders(t *testing.T) {
 	ts := newTestServer(t)
-	for path, ctype := range map[string]string{"/": "text/html", "/app.js": "javascript", "/dashboard.js": "javascript", "/local.js": "javascript", "/credentials.js": "javascript", "/settings.js": "javascript", "/models.js": "javascript", "/harness-form.js": "javascript", "/network.js": "javascript", "/shell.js": "javascript", "/states.js": "javascript", "/agents.js": "javascript", "/agent.js": "javascript", "/session.js": "javascript", "/home.js": "javascript", "/eye.svg": "image/svg+xml", "/eye-off.svg": "image/svg+xml", "/style.css": "text/css", "/icon.svg": "image/svg+xml"} {
+	for path, ctype := range map[string]string{"/": "text/html", "/app.js": "javascript", "/dashboard.js": "javascript", "/local.js": "javascript", "/credentials.js": "javascript", "/settings.js": "javascript", "/models.js": "javascript", "/harness-form.js": "javascript", "/network.js": "javascript", "/shell.js": "javascript", "/states.js": "javascript", "/agents.js": "javascript", "/agent.js": "javascript", "/session.js": "javascript", "/home.js": "javascript", "/eye.svg": "image/svg+xml", "/eye-off.svg": "image/svg+xml", "/style.css": "text/css", "/icon.svg": "image/svg+xml", "/manifest.webmanifest": "manifest+json"} {
 		rec := ts.raw(http.MethodGet, path, "", nil)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), ctype) {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Header().Get("Content-Type"))
 		}
 		csp := rec.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe") {
+		if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "manifest-src 'self'") ||
+			!strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe") {
 			t.Errorf("%s: CSP %q", path, csp)
 		}
 		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {

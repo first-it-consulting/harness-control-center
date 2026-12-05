@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -30,6 +31,13 @@ import (
 
 //go:embed web
 var webFS embed.FS
+
+// Go's mime table does not know the web manifest extension, so the file
+// server would hand the manifest over as text/plain; the type the
+// manifest asks for is what a browser reads its name and icon from.
+func init() {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
 
 // API routes (JSON unless noted; all need a session, see auth):
 //
