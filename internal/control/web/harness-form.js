@@ -104,8 +104,8 @@ export async function harnessEditor(ui, name, template) {
     if (e.key === "Escape" && ed.pickerOpen) closePicker(ed);
   });
   ed.panel = h("div", { class: "card" });
-  ed.formBox = h("div", { class: "harness-form" });
-  ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Harness (YAML)", hidden: true });
+  ed.formBox = h("div", { class: "agent-form" });
+  ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Agent (YAML)", hidden: true });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
   const tabForm = h("button", { type: "button", class: "tab active", onclick: () => switchMode(ed, "form") }, "Form");
@@ -118,11 +118,11 @@ export async function harnessEditor(ui, name, template) {
 
   show(
     h("div", { class: "head" },
-      h("div", {}, h("h1", {}, name || "New harness"),
+      h("div", {}, h("h1", {}, name || "New agent"),
         h("p", { class: "muted" }, "Say what the agent should do and what it may use. Everything you do not allow is denied; the right side says in plain words what it may do.")),
       h("div", { class: "actions" }, ed.saveBtn, ed.runBtn,
         name && h("button", { onclick: () => remove(ed) }, "Delete"),
-        h("a", { class: "button", href: "#/harnesses" }, "Back"))),
+        h("a", { class: "button", href: "#/agents" }, "Back"))),
     h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
     h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
 
@@ -210,7 +210,7 @@ async function save(ed) {
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: ed.name || "" });
     } catch (err) {
       if (err.status !== 409 || !err.data || !err.data.exists) throw err;
-      if (!(await ask("A harness named " + err.data.exists + " already exists. Replace it with this one?"))) return;
+      if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return;
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
     say("Saved " + r.name + ".");
@@ -221,10 +221,10 @@ async function save(ed) {
 }
 
 async function remove(ed) {
-  if (!(await ask("Delete the harness " + ed.name + "? Jobs that already ran are kept."))) return;
+  if (!(await ask("Delete the agent " + ed.name + "? Jobs that already ran are kept."))) return;
   try {
     await ed.ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(ed.name));
-    location.hash = "#/harnesses";
+    location.hash = "#/agents";
   } catch (err) {
     ed.ui.fail(err);
   }
@@ -340,7 +340,7 @@ function basics(ed) {
     put(ed.doc, "spec.sandbox.image", "claude-code");
   }
   return [
-    h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-harness" }),
+    h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-agent" }),
       help(h, "Lowercase letters, digits and '-'. Saving under a new name makes a copy.")),
     h("label", {}, "Description", text(ed, "metadata.description", { placeholder: "What this agent is for (optional)" })),
     h("div", { class: "row" },
@@ -366,7 +366,7 @@ function imageWarning(ed) {
   const image = get(ed.doc, "spec.sandbox.image") || "";
   const runtime = get(ed.doc, "spec.runtime") || "";
   if (image !== "base" || !runtime) return null;
-  return h("div", { class: "warn-box" }, "base has no agent inside; this harness cannot run its agent.");
+  return h("div", { class: "warn-box" }, "base has no agent inside; this agent cannot run its agent.");
 }
 
 function runnerNames(ed, target) {
@@ -437,7 +437,7 @@ function model(ed) {
   const e = endpointOf(m.endpoint);
   const granted = [e && "network access to " + e.host + ":" + e.port, m.credential && "the credential " + m.credential,
     get(ed.doc, "spec.permissions.network.allowPrivateNetworks") && "your own network"].filter(Boolean);
-  out.push(h("div", { class: "notice-box" }, h("p", {}, "To reach it, this harness may use " + granted.join(", ") + ".")));
+  out.push(h("div", { class: "notice-box" }, h("p", {}, "To reach it, this agent may use " + granted.join(", ") + ".")));
   if (m.endpoint.startsWith("http://")) {
     out.push(h("div", { class: "error-box" }, "Unencrypted: prompts and code" + (m.credential ? ", and the credential," : "") + " cross the network in clear text."));
   }
@@ -505,7 +505,7 @@ function modelPicker(ed, path, conn, { label, required = false, empty = "", hint
     sel.value = cur;
     sel.disabled = false;
     if (hidden) {
-      status.textContent = cur + " is hidden on the Connections page. This harness keeps using it; show it there to pick it for others, or choose another model here.";
+      status.textContent = cur + " is hidden on the Connections page. This agent keeps using it; show it there to pick it for others, or choose another model here.";
     } else if (cur !== "" && !ids.includes(cur)) {
       status.textContent = conn.name + " does not offer " + cur + ". Pick one of its " + ids.length + " models.";
       status.classList.add("warn");
@@ -998,7 +998,7 @@ function credentials(ed) {
     changed(ed, true);
   };
   return [
-    help(h, "Attached credentials are copied to the runner when the harness starts. The runner adds each one only to requests to its hosts; the agent never sees them. Their hosts must also be allowed under Internet and network."),
+    help(h, "Attached credentials are copied to the runner when the agent starts. The runner adds each one only to requests to its hosts; the agent never sees them. Their hosts must also be allowed under Internet and network."),
     ...granted.slice().sort().map((n) => grantedRow(ed, n + (n === modelCred ? " (for the model)" : "") + where(n), () => take(n, false))),
     granted.length === 0 && h("p", { class: "muted small" }, "None attached."),
     addPicker(ed, "Add a credential…", all.filter((n) => !granted.includes(n)), (n) => take(n, true)),
@@ -1073,10 +1073,10 @@ function variablesPart(ed) {
   };
   const given = names.filter(has);
   return [
-    help(h, "Set as environment variables for the agent. Not secret: their values become part of this harness."),
+    help(h, "Set as environment variables for the agent. Not secret: their values become part of this agent."),
     ...given.map((n) => {
       const differs = kept.has(n) && kept.get(n) !== env[n];
-      return grantedRow(ed, n + " = " + env[n] + (differs ? " (the page now says " + kept.get(n) + ")" : "") + (!kept.has(n) ? " (only in this harness)" : ""), () => take(n, false));
+      return grantedRow(ed, n + " = " + env[n] + (differs ? " (the page now says " + kept.get(n) + ")" : "") + (!kept.has(n) ? " (only in this agent)" : ""), () => take(n, false));
     }),
     given.length === 0 && h("p", { class: "muted small" }, "None given."),
     addPicker(ed, "Add a variable…", names.filter((n) => !has(n) && kept.has(n)), (n) => take(n, true)),
@@ -1136,13 +1136,13 @@ function supervising(ed) {
   const approveOn = Boolean(get(ed.doc, "spec.supervise.approve.enabled"));
   return [
     h("h3", {}, "Being supervised"),
-    help(h, "A supervisor is another harness that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
+    help(h, "A supervisor is another agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
     supervisorSelect(ed),
     h("h3", {}, "Watching over others"),
     watchesLine(ed),
-    help(h, "Leave this empty unless this harness is meant to watch over other agents. The agents it watches are the saved harnesses that name it as their supervisor and fit the same runner; they start with it."),
+    help(h, "Leave this empty unless this agent is meant to watch over other agents. The agents it watches are the saved agents that name it as their supervisor and fit the same runner; they start with it."),
     h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "0", max: "50", step: "1", placeholder: "0 (it starts nothing)" }),
-      help(h, "How many runs of the agents it supervises one run of this harness may start in total.")),
+      help(h, "How many runs of the agents it supervises one run of this agent may start in total.")),
     checkbox(ed, "It may answer its agents' approvals", approveOn, (on) => {
       put(ed.doc, "spec.supervise.approve.enabled", on || undefined);
       changed(ed, true);
@@ -1175,9 +1175,9 @@ function supervisorSelect(ed) {
   if (current && !found) opts.push([current, current + " (not found)"]);
   return h("div", {},
     h("label", {}, "Supervised by", select(ed, "spec.supervisor", opts.map(([v, l, a]) => [v, l, a || {}]), {}, false),
-      help(h, "The harness that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
+      help(h, "The agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
     current && !found && h("div", { class: "warn-box" },
-      "The harness named here is not in the library any more: pick another, or it stays a name nothing answers to."));
+      "The agent named here is not in the library any more: pick another, or it stays a name nothing answers to."));
 }
 
 // watchesLine lists, read-only, the saved harnesses that name this one as
@@ -1198,7 +1198,7 @@ function advanced(ed) {
   const l = ed.ctx.limits;
   return [
     [h("h3", {}, "Helper agents"),
-      help(h, "The agent can split a big task and start helper agents for parts of it by itself; you do not talk to them. Each helper runs in its own sandbox with at most this harness's permissions and shares its limits. Leave it at 0 unless the task is large."),
+      help(h, "The agent can split a big task and start helper agents for parts of it by itself; you do not talk to them. Each helper runs in its own sandbox with at most this agent's permissions and shares its limits. Leave it at 0 unless the task is large."),
       h("label", {}, "Helper agents it may start", number(ed, "spec.permissions.subagents.max", { min: "0", max: String(l.maxSubagents), step: "1", placeholder: "0 (it works alone)" }),
         // The same words the explanation uses, so the form and the summary
         // cannot drift apart.

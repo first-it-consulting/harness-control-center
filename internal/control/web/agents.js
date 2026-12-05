@@ -77,7 +77,7 @@ export function agentsView(deps, opts) {
   const table = h("div", { class: "table-wrap agents-table" },
     h("table", {},
       h("thead", {}, h("tr", {},
-        h("th", {}, "Agent"), h("th", {}, "Status"), h("th", {}, "Runner"),
+        h("th", {}, "Agent"), h("th", {}, "Risk"), h("th", {}, "Status"), h("th", {}, "Runner"),
         h("th", {}, "Next / last run"))),
       body));
   // On a phone the same list is a stack of cards: one row per agent, no
@@ -147,7 +147,7 @@ export function agentsView(deps, opts) {
       // Home does not exist yet (PR 4); point at what does.
       const why = agents.length === 0 ? "No agents yet. Start one with New agent."
         : "No agent matches this search.";
-      body.replaceChildren(h("tr", {}, h("td", { colspan: "4" }, h("p", { class: "muted" }, why))));
+      body.replaceChildren(h("tr", {}, h("td", { colspan: "5" }, h("p", { class: "muted" }, why))));
       cards.replaceChildren(h("p", { class: "muted" }, why));
       lastKey = "";
       return;
@@ -167,6 +167,7 @@ export function agentsView(deps, opts) {
     return h("a", { class: "card agents-card", href },
       h("div", { class: "agents-card-top" },
         h("b", {}, a.name),
+        a.risk ? tip(h("span", { class: "badge " + a.risk }, a.risk), why(a.risk)) : null,
         h("span", { class: "agents-state" },
           h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
           tip(h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status), why(a.status)))),
@@ -195,6 +196,7 @@ export function agentsView(deps, opts) {
     h("td", {},
       h("a", { class: "agents-open", href }, h("span", { class: "agents-name" }, a.name)),
       h("div", { class: "muted" }, a.error || a.description || "")),
+    h("td", {}, a.risk ? tip(h("span", { class: "badge " + a.risk }, a.risk), why(a.risk)) : h("span", { class: "muted" }, "-")),
     h("td", {},
       // The dot repeats the word next to it, so it stays out of the way of
       // anyone reading aloud; the word is the one that carries the sentence.

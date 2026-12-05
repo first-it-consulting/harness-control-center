@@ -19,7 +19,7 @@ export function resolveRoute(hash, views) {
     usage: () => views.usage(),
     agent: () => views.agent(parts[1], parts[2], parts[3]),
     job: () => views.job(parts[1], parts[2]),
-    harnesses: () => views.harnesses(),
+    harnesses: () => views.redirect("#/agents"),
     harness: () => views.harness(parts[1]),
     new: () => views.harness(""),
     runners: () => views.runners(),

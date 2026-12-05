@@ -1093,7 +1093,8 @@ if (!chip("Needs you").textContent.includes("1")) {
 
 // The state is a dot and a soft badge, so it can be read at a glance.
 const askRow2 = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
-if (!all(askRow2, "badge")[0] || !(all(askRow2, "badge")[0].className || "").includes("b-needs_you")) {
+const statusBadge = all(askRow2, "badge").find((b) => (b.className || "").includes("b-"));
+if (!statusBadge || !(statusBadge.className || "").includes("b-needs_you")) {
   throw new Error("no status badge on the row that needs you");
 }
 if (!all(askRow2, "dot")[0]) throw new Error("no status dot on the row");
@@ -4491,7 +4492,7 @@ if (walk(sel).some((o) => o.tagName === "option" && (o.textContent || "").starts
 if (sel.value !== "claude-code") throw new Error("the default does not follow the agent: " + sel.value);
 sel.value = "base";
 for (const fn of sel.listeners.change || []) fn({});
-if (!text(root).includes("base has no agent inside; this harness cannot run its agent.")) throw new Error("no warning for an agent on the empty image");
+if (!text(root).includes("base has no agent inside; this agent cannot run its agent.")) throw new Error("no warning for an agent on the empty image");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

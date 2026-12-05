@@ -491,7 +491,6 @@ function route() {
     usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel, remote: deviceName !== null }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
-    harnesses: () => harnessesView(),
     harness: (n) => harnessView(n),
     runners: () => runnersView(),
     runner: (n) => runnerView(n),
@@ -656,29 +655,6 @@ async function download(jobPath) {
 
 // --- harnesses ---
 
-async function harnessesView() {
-  const list = h("div", { class: "grid" });
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Harnesses"),
-        h("p", { class: "muted" }, "A harness is a task plus exactly what the agent may do. Saved on this computer.")),
-      h("div", { class: "actions" }, h("a", { class: "button primary", href: "#/new" }, "New harness"))),
-    list);
-  try {
-    const entries = await api("GET", "/api/harnesses");
-    if (entries.length === 0) {
-      list.replaceWith(h("div", { class: "empty" }, "No harnesses yet. ", h("a", { href: "#/new" }, "Create your first one.")));
-      return;
-    }
-    set(list, ...entries.map((e) =>
-      h("a", { class: "card", href: "#/harness/" + encodeURIComponent(e.name) },
-        h("h3", {}, e.name, " ", e.risk ? badge(e.risk + " risk", e.risk, e.risk) : badge("invalid", "failed", "invalid")),
-        h("p", { class: "muted" }, e.error || e.description || ""),
-        h("p", { class: "muted" }, [e.runtime, e.target].filter(Boolean).join(" · ")))));
-  } catch (err) {
-    fail(err);
-  }
-}
 
 async function harnessView(name) {
   if (deviceName) {
@@ -692,8 +668,8 @@ async function harnessView(name) {
   if (!name) {
     // A name no harness has yet, so saving the template never replaces one.
     const taken = new Set(await api("GET", "/api/harnesses").then((l) => l.map((e) => e.name)).catch(() => []));
-    let n = "new-harness";
-    for (let i = 2; taken.has(n); i++) n = "new-harness-" + i;
+    let n = "new-agent";
+    for (let i = 2; taken.has(n); i++) n = "new-agent-" + i;
     template = TEMPLATE.replace("name: NAME", "name: " + n);
   }
   return harnessEditor({ h, api, set, show, fail, say, runDialog, checkBlock }, name, template);
@@ -724,7 +700,7 @@ async function runDialog(doc) {
     return;
   }
   if (!c.valid) {
-    say("Fix the harness first.", true);
+    say("Fix the agent first.", true);
     return;
   }
   const usable = runners.filter((r) => r.status);
@@ -775,7 +751,7 @@ async function runDialog(doc) {
     // is checked and started, saved or not.
     note: "Runs the version in this form, saved or not.",
     noRunner: matched ? null : {
-      text: "No reachable runner is the one this harness names (\"" + c.target + "\").",
+      text: "No reachable runner is the one this agent names (\"" + c.target + "\").",
       linkText: "Fix it in the form",
       href: "#/harness/" + encodeURIComponent(c.name),
     },
@@ -874,7 +850,7 @@ async function runnersView() {
   show(
     h("div", { class: "head" },
       h("div", {}, h("h1", {}, "Runners"),
-        h("p", { class: "muted" }, "Machines that run harnesses. Runners enforce every limit themselves; this list only says how to reach them.")),
+        h("p", { class: "muted" }, "Machines that run agents. Runners enforce every limit themselves; this list only says how to reach them.")),
       h("div", { class: "actions" }, h("button", { class: "primary", onclick: openAdd }, "Add a runner"))),
     list);
   // Every card shows at once and fills in when its runner answers, so a
@@ -1104,7 +1080,7 @@ async function runnerView(name) {
     set(status, h("h2", {}, "Status"), installingNotice(r),
       r.error && h("div", { class: "error-box" }, r.error),
       st ? h("dl", { class: "facts" },
-        h("dt", {}, "Runs harnesses for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Harnesses choose this runner with this target.")),
+        h("dt", {}, "Runs agents for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Agents choose this runner with this target.")),
         h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting (at most " + st.maxConcurrent + " at once)"),
         h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules), st.contactTimeout && h("span", { class: "muted note" },
           "Paused if nobody contacts this runner for " + st.contactTimeout + "; this Control Center does every 5 minutes while it runs.")),
@@ -1114,7 +1090,7 @@ async function runnerView(name) {
           r.localUpdate ? "This Control Center is " + update + "; the runner still runs the older one until it is updated." : "Version " + update + " is available.")))
         : h("p", { class: "muted" }, "The runner does not answer."));
     set(tools, h("h2", {}, "Tools"),
-      h("p", { class: "muted" }, "Packages a harness may install into its sandbox, per image. They come from the runner's checked package list."),
+      h("p", { class: "muted" }, "Packages an agent may install into its sandbox, per image. They come from the runner's checked package list."),
       r.ssh && st && !r.installing && h("div", { class: "actions" }, h("button", { onclick: () => changeTools(r, reload) }, "Change the tools")),
       !r.ssh && h("p", { class: "muted" }, "On this Mac the tools come with the downloaded images; choosing others is not possible here yet."),
       !st || Object.keys(st.tools || {}).length === 0 ? h("p", { class: "muted" }, "none") : Object.entries(st.tools).map(([img, list]) =>
@@ -1146,7 +1122,7 @@ async function runnerView(name) {
     }
   } },
   h("h2", {}, "Connection"),
-  h("p", { class: "muted" }, "How this Control Center reaches the runner. Harnesses address a runner by its target (" +
+  h("p", { class: "muted" }, "How this Control Center reaches the runner. Agents address a runner by its target (" +
     (r.status ? r.status.target : "set when it was installed") + "), which stays the same."),
   h("div", { class: "form-stack" }, ...fields.labels),
   problem,
@@ -1259,7 +1235,7 @@ function installRunner(r, version, after = runnersView, tools) {
     "Jobs are running or queued there. Restarting would end them, so the update waits until they are done (or stopped)."),
   h("p", { class: "muted" }, "Your ssh keys are used. The sudo password, if needed, is sent once over that ssh connection and is not stored. This first installer needs the Control Center to be the bin/hcc of an hcc source checkout (or HCC_SOURCE_DIR set to one)."),
   h("div", { class: "form-stack" },
-    h("label", {}, "Target name used by harnesses", target),
+    h("label", {}, "Target name used by agents", target),
     h("label", {}, "Sudo password on " + r.ssh, password),
     h("label", { class: "check" }, confirmBox, "I want to " + verb.toLowerCase() + " the runner and make these system changes on " + r.ssh + ".")),
   problem,
@@ -1297,8 +1273,8 @@ function changeTools(r, after) {
     installRunner(r, st.version || "its version", after, tools);
   } },
   h("h1", {}, "Tools on " + r.name),
-  h("p", {}, "Alpine Linux packages a harness may install into its sandbox, one per line (e.g. git, jq, postgresql-client, openssh-client). Find names at pkgs.alpinelinux.org."),
-  h("p", { class: "muted" }, "Saving updates the runner: it builds a new claude-code image with them and restarts, so it waits until no job runs there. A harness still installs only the tools it lists."),
+  h("p", {}, "Alpine Linux packages an agent may install into its sandbox, one per line (e.g. git, jq, postgresql-client, openssh-client). Find names at pkgs.alpinelinux.org."),
+  h("p", { class: "muted" }, "Saving updates the runner: it builds a new claude-code image with them and restarts, so it waits until no job runs there. An agent still installs only the tools it lists."),
   h("label", {}, "Packages", list),
   problem,
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Next"), h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
@@ -1440,7 +1416,7 @@ const SETTINGS_PAGE = [
   ["models", "Connections", "The model services your agents may talk to, and the keys they use."],
   ["network", "Network", "Which addresses a sandbox may reach, and what needs your approval first."],
   ["credentials", "Secrets & variables", "Names and secrets that only the runner holds; a sandbox asks for them by name."],
-  ["harnesses", "Harness files", "The saved definitions of your agents: prompt, model, permissions, budget."],
+  ["agents", "Agent files", "The saved definitions of your agents: prompt, model, permissions, budget."],
   ["runs", "All runs", "Every run on every runner, newest first - the plain table, for when something is odd."],
   ["usage", "Spending", "What the runs cost over time, and this Mac's own runner."],
   ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
@@ -1451,7 +1427,7 @@ function settingsView() {
     const pages = SETTINGS_PAGE.filter(([route]) => ["devices", "runs", "usage"].includes(route));
     show(h("div", {},
       h("h1", {}, "Settings"),
-      h("p", { class: "muted" }, "Runners, connections, network, secrets and harness files are managed on your computer."),
+      h("p", { class: "muted" }, "Runners, connections, network, secrets and agent files are managed on your computer."),
       h("div", { class: "cards" }, ...pages.map(([route, title, why]) =>
         h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));
     return;
