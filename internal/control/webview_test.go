@@ -4216,3 +4216,43 @@ func TestRunConfirmCSS(t *testing.T) {
 		t.Errorf(".run-confirm scrolls sideways: %s", body)
 	}
 }
+
+// TestSetPickers checks the sets dialog scales: chosen members are rows
+// with a Remove, one picker per kind offers only what is not chosen yet,
+// a list of dozens carries a filter box, and the Name input tells password
+// managers to leave it alone.
+func TestSetPickers(t *testing.T) {
+	runViewTest(t, `
+const { editSet } = await import(new URL("__CREDENTIALS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const names = Array.from({ length: 25 }, (_, i) => "secret-" + String(i).padStart(2, "0"));
+const put = [];
+const ui = { h, set: (el, ...kids) => el.replaceChildren(...kids), api: async (method, path, body) => { put.push([method, path, body]); return {}; }, say: () => {} };
+const page = { ui, secrets: names.map((n) => ({ name: n, kind: "secret" })), variables: [{ name: "REGION" }], reload: () => {} };
+// The form fills the page's shared #dialog element.
+const holder = document.createElement("dialog");
+holder.showModal = () => {};
+globalThis.document.getElementById = (id) => (id === "dialog" ? holder : null);
+editSet(page, null);
+const picker = byTag(holder, "select").find((c) => c.getAttribute("aria-label") === "Add a secret…");
+if (!picker) throw new Error("no Add a secret picker");
+eq(byTag(picker, "option").length, 26, "the picker offers the label plus every secret");
+const filter = byTag(holder, "input").find((c) => c.getAttribute("type") === "search");
+if (!filter) throw new Error("a list of 25 has no filter box");
+// Picking adds a row; Remove takes it back.
+picker.value = "secret-07";
+for (const fn of picker.listeners.change || []) fn({});
+const rows = () => byTag(holder, "button").filter((b) => (b.textContent || "") === "Remove");
+if (rows().length !== 1) throw new Error("picking did not add a row: " + rows().length);
+rows()[0].click();
+if (rows().length !== 0) throw new Error("Remove did not take the row back");
+// The Name input tells password managers to leave it alone.
+const name = byTag(holder, "input").find((c) => c.getAttribute("placeholder") === "homelab");
+if (!name || name.getAttribute("data-1p-ignore") === null || name.getAttribute("data-lpignore") === null) {
+  throw new Error("the Name input does not opt out of password managers");
+}
+console.log("OK");
+`, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}

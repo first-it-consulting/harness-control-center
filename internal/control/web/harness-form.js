@@ -1,4 +1,5 @@
 import { ask } from "./ask.js";
+import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -784,25 +785,14 @@ function network(ed) {
 // its members at once, through the same grant functions as a single pick.
 
 // addPicker is the "Add…" list of the names not given yet.
+// The picker and the granted row live in pickers.js, shared with the
+// credentials page's sets; these wrappers keep the call sites' shape.
 function addPicker(ed, label, names, onPick) {
-  const { h } = ed.ui;
-  if (names.length === 0) return null;
-  const el = h("select", { "aria-label": label },
-    h("option", { value: "" }, label),
-    names.map((n) => h("option", { value: n }, n)));
-  el.addEventListener("change", () => {
-    if (el.value !== "") onPick(el.value);
-  });
-  return h("div", { class: "row add-pick" }, el);
+  return addPickerUI(ed.ui, label, names, onPick);
 }
 
-// granted is one row of a thing the harness has, with its Remove button.
 function grantedRow(ed, label, onRemove, ...extra) {
-  const { h } = ed.ui;
-  return h("div", { class: "granted" },
-    h("div", { class: "granted-head" }, h("span", {}, label),
-      h("button", { type: "button", class: "link-button", "aria-label": "Remove " + label, onclick: onRemove }, "Remove")),
-    ...extra);
+  return grantedRowUI(ed.ui, label, onRemove, ...extra);
 }
 
 // grantCredential gives or takes a credential, with its hosts' egress.

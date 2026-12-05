@@ -983,3 +983,7 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   position: sticky; bottom: 0; background: var(--surface);
   padding-top: 0.5rem; margin-top: 0.75rem;
 }
+
+/* The sets dialog's filter box: above its picker, full width. */
+.add-pick-filter { display: block; }
+.add-pick-filter input { width: 100%; box-sizing: border-box; margin-bottom: 0.25rem; }

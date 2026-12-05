@@ -5,6 +5,8 @@
 // sees them because the runner adds them to its requests. Variables are
 // not secret and shown as plain text.
 
+import { addPicker, grantedRow } from "./pickers.js";
+
 // Presets for secrets the runner adds to web requests.
 const PRESETS = [
   { id: "anthropic", label: "Anthropic API key", hosts: "api.anthropic.com", scheme: "https", port: 443, header: "x-api-key", prefix: "" },
@@ -373,32 +375,67 @@ export function setSummary(st) {
   return parts.join(" · ");
 }
 
-function editSet(page, existing) {
+export function editSet(page, existing) {
   const { ui } = page;
   const { h, api, say } = ui;
-  const name = h("input", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "homelab", autocomplete: "off" });
+  const name = h("input", {
+    required: true,
+    pattern: "[a-z0-9]([a-z0-9\\-]{0,61})?",
+    placeholder: "homelab",
+    autocomplete: "off",
+    // Password managers offer to fill a set name; it is not a password.
+    "data-1p-ignore": "",
+    "data-lpignore": "",
+  });
   if (existing) {
     name.value = existing.name;
     name.disabled = true;
   }
-  const chosen = (list, n) => !!existing && list.includes(n);
-  const box = (n, on) => h("input", { type: "checkbox", value: n, checked: on });
   // Members that are gone from this page stay offered, so saving keeps them.
   const secretNames = [...new Set([...page.secrets.map((c) => c.name), ...(existing ? existing.secrets : [])])].sort();
   const variableNames = [...new Set([...page.variables.map((v) => v.name), ...(existing ? existing.variables : [])])].sort();
   const kindOf = new Map(page.secrets.map((c) => [c.name, c.kind === "secret" ? "the agent reads it" : "added to web requests"]));
-  const secretBoxes = secretNames.map((n) => [n, box(n, chosen(existing ? existing.secrets : [], n))]);
-  const variableBoxes = variableNames.map((n) => [n, box(n, chosen(existing ? existing.variables : [], n))]);
+  const secrets = existing ? [...existing.secrets] : [];
+  const variables = existing ? [...existing.variables] : [];
+  const secretBlock = h("fieldset", { class: "choice" });
+  const variableBlock = h("fieldset", { class: "choice" });
+  // Chosen members are rows with a Remove, and one picker per kind offers
+  // only what is not chosen yet: a checkbox per secret did not scale past
+  // a handful.
+  const renderBlock = (block, legend, names, chosen, kind, addLabel) => {
+    const kids = [h("legend", {}, legend)];
+    if (names.length === 0) {
+      kids.push(help(h, "No " + legend.toLowerCase() + " yet."));
+    } else {
+      for (const n of chosen) {
+        const kindText = kind ? kind(n) : "";
+        kids.push(grantedRow(ui, kindText ? n + " — " + kindText : n, () => {
+          chosen.splice(chosen.indexOf(n), 1);
+          renderSecrets();
+          renderVariables();
+        }));
+      }
+      const picker = addPicker(ui, addLabel, names.filter((x) => !chosen.includes(x)), (picked) => {
+        chosen.push(picked);
+        renderSecrets();
+        renderVariables();
+      }, addLabel === "Add a secret…" ? "Filter secrets…" : "Filter variables…");
+      if (picker) kids.push(picker);
+    }
+    block.replaceChildren(...kids);
+  };
+  const renderSecrets = () => renderBlock(secretBlock, "Secrets", secretNames, secrets,
+    (n) => kindOf.get(n) || "not on this page", "Add a secret…");
+  const renderVariables = () => renderBlock(variableBlock, "Variables", variableNames, variables,
+    null, "Add a variable…");
+  renderSecrets();
+  renderVariables();
   dialogForm(ui, existing ? "Update set " + existing.name : "New set", [
     h("label", {}, "Name", name, help(h, "Lowercase letters, digits and '-', e.g. homelab.")),
-    h("fieldset", { class: "choice" }, h("legend", {}, "Secrets"),
-      secretBoxes.length === 0 ? help(h, "No secrets yet.") : secretBoxes.map(([n, b]) =>
-        h("label", { class: "check" }, b, n, h("span", { class: "muted" }, " — " + (kindOf.get(n) || "not on this page"))))),
-    h("fieldset", { class: "choice" }, h("legend", {}, "Variables"),
-      variableBoxes.length === 0 ? help(h, "No variables yet.") : variableBoxes.map(([n, b]) => h("label", { class: "check" }, b, n))),
+    secretBlock,
+    variableBlock,
   ], async () => {
-    const pick = (boxes) => boxes.filter(([, b]) => b.checked).map(([n]) => n);
-    const body = { secrets: pick(secretBoxes), variables: pick(variableBoxes) };
+    const body = { secrets: secrets.slice(), variables: variables.slice() };
     if (body.secrets.length + body.variables.length === 0) throw new Error("Choose at least one secret or variable.");
     await api("PUT", "/api/sets/" + encodeURIComponent(name.value), body);
     say((existing ? "Updated " : "Added ") + "the set " + name.value + ".");
