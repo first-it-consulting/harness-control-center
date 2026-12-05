@@ -2,7 +2,7 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
-import { homeView, confirmBody } from "./home.js";
+import { homeView, confirmBody, computerActCard } from "./home.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -489,10 +489,7 @@ function homeConfirm(c, extra) {
 // get the question: creating and editing agents is a computer act.
 async function homePage() {
   if (deviceName) {
-    show(h("div", { class: "empty" },
-      h("h1", {}, "Agents"),
-      h("p", {}, "Creating and editing agents is done on your computer. From here you watch and steer them."),
-      h("a", { class: "button primary", href: "#/agents" }, "All agents")));
+    show(computerActCard({ h }));
     return;
   }
   const root = h("div", {});
@@ -618,6 +615,13 @@ async function harnessesView() {
 }
 
 async function harnessView(name) {
+  if (deviceName) {
+    // The editor is a computer act: on the phone this address - typed or
+    // reached from a harness card - says so instead of offering a form
+    // whose every write the remote listener refuses.
+    show(computerActCard({ h }));
+    return;
+  }
   let template = "";
   if (!name) {
     // A name no harness has yet, so saving the template never replaces one.

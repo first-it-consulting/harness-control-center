@@ -2413,6 +2413,42 @@ console.log("OK");
 // A job cleared from the runner's list answers 404 for good. The view
 // must say so once, keep what it has, and stop asking - not freeze in
 // silence on a swallowed error.
+// TestComputerActCard checks the card the phone face shows instead of
+// the editor: it says the act happens on the computer and points back
+// at the agents, with no form in it - and both gates (the home page and
+// the harness editor) show it on the phone face.
+func TestComputerActCard(t *testing.T) {
+	runViewTest(t, `
+const { computerActCard } = await import(new URL("__HOME_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const card = computerActCard({ h });
+if (byTag(card, "input").length !== 0 || byTag(card, "form").length !== 0) throw new Error("the phone card offers a form");
+if (!text(card).includes("done on your computer")) throw new Error("the card does not say where the act happens: " + text(card));
+const link = byTag(card, "a")[0];
+if (!link || link.getAttribute("href") !== "#/agents") throw new Error("the card does not point back at the agents");
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+	// The gates: homePage and harnessView show this card on the phone
+	// face instead of the form or the dead editor.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	for _, fn := range []string{"async function homePage()", "async function harnessView(name)"} {
+		i := strings.Index(src, fn)
+		if i < 0 {
+			t.Fatalf("app.js no longer has %s", fn)
+		}
+		body := src[i : i+500]
+		if !strings.Contains(body, "deviceName") || !strings.Contains(body, "computerActCard") {
+			t.Errorf("%s does not gate on the phone face through computerActCard", fn)
+		}
+	}
+}
+
 func TestSessionViewGoneSession(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));
