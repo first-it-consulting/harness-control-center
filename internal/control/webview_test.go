@@ -82,6 +82,7 @@ const views = {
   job: (r, j) => calls.push("job " + r + " " + j),
   harness: (n) => calls.push("harness " + n),
   runner: (n) => calls.push("runner " + n),
+  usage: () => calls.push("usage"),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
   signinSettings: () => calls.push("signinSettings"),
   notFound: () => calls.push("notFound"),
@@ -90,6 +91,9 @@ const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls
 const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
 // The bare address is home.
 eq(at(""), "home", "the bare hash");
+// Dashboard has its own route; the old address redirects to it.
+eq(at("#/dashboard"), "usage", "#/dashboard");
+eq(at("#/usage"), "redirect #/dashboard", "#/usage");
 eq(at("#/"), "home", "the empty path");
 eq(at("#/home"), "home", "#/home");
 // Deep links reach their page with their decoded parts.
@@ -103,7 +107,8 @@ eq(at("#/harness/abc"), "harness abc", "a named harness");
 eq(at("#/runner/local"), "runner local", "a runner");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
 // The front pages that moved redirect instead of rendering.
-eq(at("#/dashboard"), "redirect #/agents", "the old dashboard");
+eq(at("#/dashboard"), "usage", "the dashboard route");
+eq(at("#/usage"), "redirect #/dashboard", "the old address redirects");
 eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
 eq(at("#/sessions"), "redirect #/agents", "sessions without a job");
 eq(at("#/sessions/r/j"), "sessions r j", "a session of a job");

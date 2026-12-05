@@ -1424,13 +1424,12 @@ const SETTINGS_PAGE = [
   ["credentials", "Secrets & variables", "Names and secrets that only the runner holds; a sandbox asks for them by name."],
   ["agents", "Agent files", "The saved definitions of your agents: prompt, model, permissions, budget."],
   ["runs", "All runs", "Every run on every runner, newest first - the plain table, for when something is odd."],
-  ["usage", "Spending", "What the runs cost over time, and this Mac's own runner."],
   ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
 ];
 
 function settingsView() {
   if (deviceName) {
-    const pages = SETTINGS_PAGE.filter(([route]) => ["devices", "runs", "usage"].includes(route));
+    const pages = SETTINGS_PAGE.filter(([route]) => ["devices", "runs"].includes(route));
     show(h("div", {},
       h("h1", {}, "Settings"),
       h("p", { class: "muted" }, "Runners, connections, network, secrets and agent files are managed on your computer."),
