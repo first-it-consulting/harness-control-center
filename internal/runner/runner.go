@@ -429,10 +429,7 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 		}
 	}
 	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
-	if pkgs, files, fetched, _, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
-		return nil, nil, nil, nil, err
-	}
-	if resolved, err = r.resolveToolVersions(h.Spec.Sandbox.Image, cat, grants); err != nil {
+	if pkgs, files, resolved, fetched, _, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	return pkgs, files, resolved, fetched, nil
@@ -442,42 +439,48 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 // what the catalog does not offer, against the mirror - fetched into the
 // cache, verified, and reported as staged so the job build can say plainly
 // what it cannot do with them yet.
-func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files, fetched []string, staged bool, err error) {
+func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files, resolved, fetched []string, staged bool, err error) {
 	for _, g := range grants {
 		name, _, _ := strings.Cut(g, "@")
 		if cat != nil {
 			if p2, f2, err := cat.Resolve([]string{g}); err == nil {
 				pkgs = append(pkgs, p2...)
 				files = append(files, f2...)
+				rv, err := cat.Resolved([]string{g})
+				if err != nil {
+					return nil, nil, nil, nil, false, err
+				}
+				resolved = append(resolved, rv...)
 				continue
 			}
 		}
 		src := r.cfg.ToolSources[image]
 		if src.Mirror == "" {
-			return nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
+			return nil, nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
 		}
 		mirror, err := tools.NewMirror(src.Mirror)
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, nil, nil, false, err
 		}
 		keys, err := tools.LoadKeys(src.Keys)
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, nil, nil, false, err
 		}
 		ix, err := tools.FetchIndex(context.Background(), mirror, keys, tools.FetchOpts{})
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, nil, nil, false, err
 		}
 		p, ok := ix.Lookup(name, "")
 		if !ok {
-			return nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
+			return nil, nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
 		}
 		f2, err := tools.Fetch(context.Background(), mirror, ix, r.cfg.ToolCache, name, p.Version, nil, tools.FetchOpts{})
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, nil, nil, false, err
 		}
 		files = append(files, f2...)
 		fetched = append(fetched, f2...)
+		resolved = append(resolved, p.Name+"@"+p.Version)
 		staged = true
 	}
 	// The catalog's own order was sorted and deduplicated; keep it, so
@@ -486,44 +489,9 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 	pkgs = slices.Compact(pkgs)
 	slices.Sort(files)
 	files = slices.Compact(files)
-	return pkgs, files, fetched, staged, nil
+	return pkgs, files, resolved, fetched, staged, nil
 }
 
-// resolveToolVersions lists the grants as name@version: the catalog's
-// version for what it offers, the mirror's for what it fetched.
-func (r *Runner) resolveToolVersions(_ string, cat *tools.Catalog, grants []string) ([]string, error) {
-	if cat != nil {
-		if _, err := cat.Resolved(grants); err == nil {
-			return cat.Resolved(grants)
-		}
-	}
-	out := make([]string, 0, len(grants))
-	for _, g := range grants {
-		name, version, _ := strings.Cut(g, "@")
-		if cat != nil {
-			if p2, _, err := cat.Resolve([]string{g}); err == nil {
-				_ = p2
-				out = append(out, r.resolvedFromCatalog(cat, name, version))
-				continue
-			}
-		}
-		out = append(out, name+"@fetched")
-	}
-	return out, nil
-}
-
-func (r *Runner) resolvedFromCatalog(cat *tools.Catalog, name, version string) string {
-	for _, p := range cat.Packages() {
-		n, v, _ := strings.Cut(p, "@")
-		if n == name {
-			return name + "@" + v
-		}
-	}
-	return name + "@" + version
-}
-
-// needsNetwork: credentials only ever travel through the egress proxy,
-// and the subagent API is served by it.
 func needsNetwork(h *spec.Harness) bool {
 	p := h.Spec.Permissions
 	return len(p.Network.Egress) > 0 || len(p.Credentials) > 0 || p.Subagents.Max > 0 || len(h.Spec.MCP.Servers) > 0 || len(h.Spec.A2A.Agents) > 0
