@@ -131,6 +131,26 @@ func TestRemotePairThenMe(t *testing.T) {
 	if !strings.Contains(rep.header.Get("Content-Security-Policy"), "default-src 'none'") {
 		t.Errorf("CSP %q", rep.header.Get("Content-Security-Policy"))
 	}
+	if !strings.Contains(rep.header.Get("Content-Security-Policy"), "manifest-src 'self'") {
+		t.Errorf("CSP %q", rep.header.Get("Content-Security-Policy"))
+	}
+}
+
+// TestRemoteServesManifest checks the phone face serves the PWA manifest
+// (the name and icon Add to Home Screen reads) and its CSP lets the
+// browser read it: without manifest-src the default-src 'none' refuses.
+func TestRemoteServesManifest(t *testing.T) {
+	srv, _ := testRemote(t, nil)
+	rep := doRemote(t, srv, "GET", "/manifest.webmanifest", "", nil)
+	if rep.code != http.StatusOK {
+		t.Fatalf("manifest got %d", rep.code)
+	}
+	if !strings.Contains(rep.header.Get("Content-Type"), "manifest+json") {
+		t.Errorf("manifest content type %q", rep.header.Get("Content-Type"))
+	}
+	if !strings.Contains(rep.header.Get("Content-Security-Policy"), "manifest-src 'self'") {
+		t.Errorf("CSP %q", rep.header.Get("Content-Security-Policy"))
+	}
 }
 
 func TestRemoteRemovedDeviceIs401(t *testing.T) {

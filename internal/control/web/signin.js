@@ -1,6 +1,8 @@
 // The sign-in page (docs/superpowers/specs/2026-12-03-password-login-design.md):
-// one password field, a box to stay signed in, and the two states before
-// a password exists at all - "open the link first" and "choose one".
+// one password field, a box to stay signed in, the two states before
+// a password exists at all - "open the link first" and "choose one" -
+// and, on the phone face (the remote listener, which refuses the
+// password door outright), the pairing card instead of any of them.
 //
 // The answer never says more than this page needs; a wrong password and
 // a blocked machine both just say what to do next.
@@ -16,6 +18,16 @@ const MIN_LEN = 12; // the server checks it again; this is the early word
 // state, onReady }. state is what GET /api/signin/state answered.
 export function signinPage(deps) {
   const { h, api, state, onReady } = deps;
+
+  if (state.remote) {
+    // The phone face: this address answers only to paired devices, so
+    // a password form here could never be answered. Pairing is the door.
+    return h("div", { class: "card signin-card" },
+      h("h1", {}, "Pair this device"),
+      h("p", {}, "This address is the phone face of the Control Center: it answers only to paired devices, and there is no password to sign in with here."),
+      h("p", {}, "On your computer, open the Control Center, choose Add a device, and type the code the pairing page asks for."),
+      h("a", { class: "button primary", href: "/pair" }, "Open the pairing page"));
+  }
 
   if (!state.passwordSet) {
     // Nobody has claimed this Control Center yet. A local program must
@@ -133,7 +145,11 @@ export async function signinState(api) {
   try {
     const d = await api("GET", "/api/signin/state");
     return { passwordSet: !!(d && d.passwordSet) };
-  } catch {
+  } catch (err) {
+    // The phone face (the remote listener) refuses the state read and
+    // marks the refusal: there is no password door here at all, the
+    // device pairs instead.
+    if (err && err.data && err.data.remote === true) return { remote: true };
     // Unreachable state endpoint (an old server): treat as set, the
     // password form is the honest guess.
     return { passwordSet: true };

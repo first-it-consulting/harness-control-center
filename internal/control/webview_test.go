@@ -444,6 +444,13 @@ class El {
     this.clientHeight = 100;
     this.scrollHeight = 100;
   }
+  // A dialog opens and closes; a test answers the app's own question
+  // (ask.js) through onShowModal, as a person would by clicking.
+  showModal() {
+    this.open = true;
+    if (globalThis.onShowModal) globalThis.onShowModal(this);
+  }
+  close() { this.open = false; }
   get textContent() {
     if (this.childNodes.length === 0) return this._text;
     return this.childNodes.map((c) => c.textContent).join("");
@@ -562,7 +569,7 @@ const fireKey = (key) => {
 const timers = [];
 globalThis.setInterval = (fn) => { timers.push(fn); return timers.length; };
 globalThis.clearInterval = () => {};
-globalThis.confirm = () => true;
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
 // A view may add a window listener (hashchange); the stub keeps them.
 globalThis.window = { _l: {}, addEventListener(k, fn) { (this._l[k] = this._l[k] || []).push(fn); },
   removeEventListener(k, fn) { const a = this._l[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
@@ -2380,6 +2387,7 @@ const take = button(view.root, "Take away approving");
 if (!take) throw new Error("a supervisor is not offered the way to lose its approving");
 posted.length = 0;
 take.click();
+await new Promise((r) => setTimeout(r, 0)); // the question is answered asynchronously
 if (!posted.some((p) => p === "POST /api/runners/r/jobs/job-1/revoke-approve")) {
   throw new Error("taking approving away did not reach the runner: " + posted.join(" | "));
 }
@@ -2405,6 +2413,42 @@ console.log("OK");
 // A job cleared from the runner's list answers 404 for good. The view
 // must say so once, keep what it has, and stop asking - not freeze in
 // silence on a swallowed error.
+// TestComputerActCard checks the card the phone face shows instead of
+// the editor: it says the act happens on the computer and points back
+// at the agents, with no form in it - and both gates (the home page and
+// the harness editor) show it on the phone face.
+func TestComputerActCard(t *testing.T) {
+	runViewTest(t, `
+const { computerActCard } = await import(new URL("__HOME_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const card = computerActCard({ h });
+if (byTag(card, "input").length !== 0 || byTag(card, "form").length !== 0) throw new Error("the phone card offers a form");
+if (!text(card).includes("done on your computer")) throw new Error("the card does not say where the act happens: " + text(card));
+const link = byTag(card, "a")[0];
+if (!link || link.getAttribute("href") !== "#/agents") throw new Error("the card does not point back at the agents");
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+	// The gates: homePage and harnessView show this card on the phone
+	// face instead of the form or the dead editor.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	for _, fn := range []string{"async function homePage()", "async function harnessView(name)"} {
+		i := strings.Index(src, fn)
+		if i < 0 {
+			t.Fatalf("app.js no longer has %s", fn)
+		}
+		body := src[i : i+500]
+		if !strings.Contains(body, "deviceName") || !strings.Contains(body, "computerActCard") {
+			t.Errorf("%s does not gate on the phone face through computerActCard", fn)
+		}
+	}
+}
+
 func TestSessionViewGoneSession(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));
@@ -2497,7 +2541,7 @@ const calls = [];
 globalThis.localStorage = { removeItem: () => {} };
 let assigned = "";
 globalThis.location = { hash: "", assign: (u) => { assigned = u; } };
-globalThis.confirm = () => true;
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
 const api = async (method, path) => {
   calls.push(method + " " + path);
   if (path === "/api/devices") {
@@ -2547,7 +2591,7 @@ func TestAgentPagePhone(t *testing.T) {
 const { agentView } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 globalThis.location = { hash: "", assign: () => {} };
-globalThis.confirm = () => true;
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
 const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
 const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting", session: true,
   created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", lastEvent: "2026-12-02T00:05:00Z" };
@@ -2616,6 +2660,326 @@ if (start.includes("yaml")) throw new Error("the phone sent YAML: " + start);
 if (!start.includes('"name":"my agent"') || !start.includes('"confirmed":true')) throw new Error("run-now body wrong: " + start);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestAgentAnswerDropsStderr checks the answer the agent page shows holds
+// only the agent's stdout: init streams the agent's stderr between the
+// result markers prefixed HCC-STDERR, and agentAnswer drops those lines
+// like every other HCC- marker line (the technical log keeps them).
+func TestAgentAnswerDropsStderr(t *testing.T) {
+	runViewTest(t, `
+const { agentAnswer } = await import(new URL("__AGENT_JS__"));
+const text = [
+  "HCC-GUEST-UP kernel=6.x",
+  "HCC-RESULT-BEGIN",
+  "the answer line",
+  "HCC-STDERR warning: unrecognized model",
+  "another answer line",
+  "HCC-STDERR Error: boom",
+  "HCC-RESULT-END exit=0",
+  "HCC-SHUTDOWN",
+].join("\n");
+const got = agentAnswer(text);
+if (got !== "the answer line\nanother answer line") {
+  throw new Error("agentAnswer = " + JSON.stringify(got) + ", want only the stdout lines");
+}
+// An empty answer (the agent printed nothing but stderr) is empty, not the
+// stderr: the page says "The agent printed nothing." instead.
+const only = agentAnswer("HCC-RESULT-BEGIN\nHCC-STDERR Error: boom\nHCC-RESULT-END exit=1\n");
+if (only !== "") throw new Error("agentAnswer = " + JSON.stringify(only) + ", want empty");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestScheduleRow checks the Schedules row: the last run shows when it
+// started (in the reader's time) beside the link to the job it made, an old
+// schedule (saved before the time was kept) shows the link alone, and a
+// schedule with no job shows a dash. The "will fail: connection switched
+// off" badge is for a schedule that can still fire - active or paused - and
+// a finished one stays quiet.
+func TestScheduleRow(t *testing.T) {
+	runViewTest(t, `
+const { scheduleRow } = await import(new URL("__SCHEDULES_JS__"));
+const badge = (text, kind) => h("span", { class: "badge " + (kind || "") }, text);
+const fmtTime = (s) => (s ? "T[" + s + "]" : "–");
+const ui = { h, api: async () => ({}), fail: (e) => { throw e; }, badge, fmtTime };
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+// textContent already aggregates the descendants, so take it from the root.
+const text = (el) => el.textContent || "";
+const cells = (row) => walk(row).filter((c) => c.tagName === "td");
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + ", want " + JSON.stringify(want)); };
+
+// A schedule that ran: the last-run cell (the 7th) holds the time and the link.
+const ran = cells(scheduleRow(ui, { id: "s1", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j1", lastRunAt: "2026-12-04T23:34:00Z" }));
+const lastRun = text(ran[6]);
+if (!lastRun.includes("T[2026-12-04T23:34:00Z]")) throw new Error("the last-run time is missing: " + lastRun);
+if (!lastRun.includes("open")) throw new Error("the job link is missing: " + lastRun);
+const link = walk(ran[6]).find((c) => c.tagName === "a");
+if (!link || !String(link.getAttribute("href")).includes("j1")) throw new Error("the link does not point at the job");
+
+// An old schedule (no lastRunAt): the link alone, no time, no stray dash.
+eq(text(cells(scheduleRow(ui, { id: "s2", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j2" }))[6]).trim(), "open", "an old schedule");
+
+// No job at all: a dash.
+eq(text(cells(scheduleRow(ui, { id: "s3", runner: "r", harness: "h", state: "active", runs: 0 }))[6]).trim(), "–", "a schedule that never ran");
+
+// The will-fail badge: active and paused carry it, finished does not.
+const off = (state) => text(scheduleRow(ui, { id: "s", runner: "r", harness: "h", state, runs: 0, offConnection: "conn" }));
+if (!off("active").includes("will fail")) throw new Error("an active schedule lost the warning");
+if (!off("paused").includes("will fail")) throw new Error("a paused schedule lost the warning");
+if (off("finished").includes("will fail")) throw new Error("a finished schedule kept the warning");
+
+// A narrow screen stacks the row as a card: the labelled cells carry
+// their column's names, the actions cell carries none.
+const labels = ran.map((c) => c.getAttribute("data-label"));
+eq(labels.slice(0, 8).join(","), "State,Harness,Runner,When,Runs,Next run,Last run,Detail", "a schedule row's column names");
+eq(labels[8], null, "the actions cell carries no column name");
+console.log("OK");
+`, map[string]string{"SCHEDULES_JS": "schedules.js"})
+}
+
+// TestAskDialog checks the app's own question (ask.js), which stands in
+// for window.confirm: yes answers true, Cancel and Escape answer false,
+// a second question answers the first with false, and the question is
+// shown as text - line breaks kept, markup never parsed.
+func TestAskDialog(t *testing.T) {
+	runViewTest(t, `
+const { ask, approvalQuestion, cancelQuestion } = await import(new URL("__ASK_JS__"));
+// The dialogs are kept, not answered on show, so the test presses the
+// buttons itself, as a person would.
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+const last = () => dialogs[dialogs.length - 1];
+// The dialog holds the question and a row of buttons: yes, then no.
+const btns = (d) => d.childNodes[1].childNodes;
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+
+// Yes answers true and closes the dialog.
+const p1 = ask("Run it?");
+const d1 = last();
+eq(d1.tagName, "dialog", "the question is a dialog");
+eq(d1.parent === document.body, true, "the dialog joins the page");
+eq(d1.open, true, "the dialog is open while it waits");
+eq(btns(d1)[0].textContent, "Yes", "the first button");
+eq(btns(d1)[1].textContent, "Cancel", "the second button");
+eq(d1.childNodes[0].textContent, "Run it?", "the question is shown");
+btns(d1)[0].click();
+eq(await p1, true, "Yes");
+eq(d1.open, false, "the dialog closed after the answer");
+
+// The labels can be replaced, focus starts on the safe button, and
+// Cancel answers false.
+const p2 = ask("Delete it?", "Delete", "Keep");
+const d2 = last();
+eq(btns(d2)[1].textContent, "Keep", "the labels can be replaced");
+eq(document.activeElement === btns(d2)[1], true, "focus starts on the safe button");
+btns(d2)[1].click();
+eq(await p2, false, "Cancel");
+
+// Escape answers false.
+const p3 = ask("Sign out?");
+last().fire("cancel");
+eq(await p3, false, "Escape");
+
+// A second question takes its place and answers the first with false;
+// the second still answers on its own.
+const p4 = ask("First?");
+const p5 = ask("Second?");
+eq(await p4, false, "the first question when a second takes its place");
+btns(last())[0].click();
+eq(await p5, true, "the second question still answers");
+
+// The question is text: line breaks stay, and markup is never parsed.
+const q = "Let the agent do this?\n\nPOST example.com/x\n<b>not html</b>";
+const p6 = ask(q);
+eq(last().childNodes[0].textContent, q, "the question keeps its line breaks as text");
+btns(last())[1].click();
+await p6;
+
+// The two decisions that used to act on a single tap carry their own
+// questions: letting an agent through, and denying it; cancelling a run.
+const A = { method: "POST", host: "api.github.com", path: "/x" };
+eq(approvalQuestion(A, true), "Let the agent do this?\n\nPOST api.github.com/x", "the approve question");
+eq(approvalQuestion(A, false), "Deny this request?\n\nThe agent gets a refusal and moves on.", "the deny question");
+if (!cancelQuestion.startsWith("Cancel this run?")) throw new Error("the cancel question does not say cancel");
+console.log("OK");
+`, map[string]string{"ASK_JS": "ask.js"})
+}
+
+// TestCancelAndDenyAsk checks the two decisions that used to act on a
+// single tap: cancelling a run and denying a request. Both ask first;
+// answering no changes nothing, answering yes reaches the runner.
+func TestCancelAndDenyAsk(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+// The dialogs are kept, not answered on show: the test presses the
+// buttons itself, as a person would.
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+const last = () => dialogs[dialogs.length - 1];
+const btns = (d) => d.childNodes[1].childNodes;
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: [], trigger: "" };
+const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting", session: true,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", lastEvent: "2026-12-02T00:05:00Z" };
+const ASK = { id: "ap1", jobId: "job-1", runner: "r", harness: "my agent", actions: ["http.post"],
+  method: "POST", host: "api.github.com", path: "/x", details: [], expires: "2026-12-02T01:00:00Z" };
+const posted = [];
+const api = async (method, path, body) => {
+  posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK };
+  if (path === "/api/jobs") return { jobs: [current], errors: {} };
+  if (path === "/api/approvals") return { approvals: [ASK] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path.endsWith("/jobs/job-1")) return current;
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.endsWith("/session")) return { events: [] };
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+await view.load();
+const el = (pred) => walk(root).find(pred);
+
+// Cancel run asks first: no answer, no cancel; no, no cancel; yes, cancel.
+el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+await tick();
+if (!last() || !last().textContent.includes("Cancel this run")) throw new Error("cancel run did not ask: " + (last() && last().textContent));
+if (posted.some((p) => p.includes("/cancel"))) throw new Error("cancel ran before an answer");
+btns(last())[1].click();
+await tick();
+if (posted.some((p) => p.includes("/cancel"))) throw new Error("answering no still cancelled");
+el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+await tick();
+btns(last())[0].click();
+await tick();
+if (!posted.some((p) => p.includes("POST /api/runners/r/jobs/job-1/cancel"))) throw new Error("answering yes did not cancel: " + posted.join(" | "));
+
+// Deny asks first too, and a yes reaches the runner as a denial.
+posted.length = 0;
+el((c) => c.tagName === "button" && c.textContent === "Deny").click();
+await tick();
+if (!last() || !last().textContent.includes("Deny this request")) throw new Error("deny did not ask: " + (last() && last().textContent));
+if (posted.some((p) => p.includes("/approvals/"))) throw new Error("deny reached the runner before an answer");
+btns(last())[1].click();
+await tick();
+if (posted.some((p) => p.includes("/approvals/"))) throw new Error("answering no still denied");
+el((c) => c.tagName === "button" && c.textContent === "Deny").click();
+await tick();
+btns(last())[0].click();
+await tick();
+if (!posted.some((p) => p.includes("POST /api/runners/r/approvals/ap1") && p.includes("\"approve\":false"))) {
+  throw new Error("answering yes did not deny: " + posted.join(" | "));
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+	// The desktop approvals card asks the same question through the same
+	// builder: app.js holds it, so a drift fails here.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(app), "approvalQuestion(a, approve)") {
+		t.Error("app.js's approval card no longer asks through approvalQuestion")
+	}
+}
+
+// TestRunsPageRunnerFilter checks the runs page filters by runner: the
+// address's runner preselects the runner select and narrows the table, and
+// an address naming a runner that is not here shows every run with a note.
+func TestRunsPageRunnerFilter(t *testing.T) {
+	runViewTest(t, `
+const { jobsView, runsSplit, runsURL } = await import(new URL("__RUNS_JS__"));
+const eq = (g, w, what) => { if (JSON.stringify(g) !== JSON.stringify(w)) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+eq(runsSplit("failed", ""), { state: "failed", runner: "" }, "a state view");
+eq(runsSplit("build-box", ""), { state: "", runner: "build-box" }, "a runner view");
+eq(runsSplit("failed", "build-box"), { state: "failed", runner: "build-box" }, "state and runner");
+eq(runsSplit("", ""), { state: "", runner: "" }, "everything");
+eq(runsURL("", "build-box"), "#/runs/build-box", "the runner address");
+eq(runsURL("failed", "build-box"), "#/runs/failed/build-box", "state and runner address");
+eq(runsURL("failed", ""), "#/runs/failed", "the state address");
+eq(runsURL("", ""), "#/runs", "the bare address");
+
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => el.textContent || "";
+const JOBS = [
+  { id: "j1", runner: "build-box", harness: "alpha", state: "succeeded" },
+  { id: "j2", runner: "other", harness: "beta", state: "failed" },
+];
+const api = async (method, path) => {
+  if (path === "/api/jobs") return { jobs: JOBS, errors: {} };
+  if (path.startsWith("/api/runners")) return [{ name: "build-box" }, { name: "other" }];
+  throw new Error("unexpected " + path);
+};
+const render = async (runner) => {
+  const root = document.createElement("div");
+  const ui = { h, api, set: (el, ...k) => el.replaceChildren(...k), show: (...els) => root.replaceChildren(...els),
+    fail: (e) => { throw e; }, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), fmtDuration: () => "1 min",
+    fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w, every: () => {} };
+  await jobsView(ui, runner, "");
+  return root;
+};
+const bodyRows = (root) => walk(root).find((c) => c.tagName === "tbody").childNodes.filter((c) => c.tagName === "tr");
+
+// The address's runner narrows the table and preselects the select.
+const one = await render("build-box");
+eq(bodyRows(one).length, 1, "only build-box's run");
+if (!text(bodyRows(one)[0]).includes("build-box")) throw new Error("the shown run is not build-box's");
+const sel = walk(one).find((c) => c.tagName === "select" && c.getAttribute("name") === "jobs-runner");
+const chosen = sel.childNodes.find((c) => c.getAttribute && c.getAttribute("selected") != null);
+eq(chosen && chosen.getAttribute("value"), "build-box", "the runner select is preselected");
+
+// A runner that is not here shows every run, with a note saying so.
+const unk = await render("nosuch");
+if (!text(unk).includes("nosuch is not a runner here")) throw new Error("no unknown-runner note");
+eq(bodyRows(unk).length, 2, "an unknown runner shows every run");
+
+// The table stacks its rows as cards on a narrow screen: it wears the
+// stacking class, and every cell carries its column's name.
+const table = walk(one).find((c) => c.tagName === "table");
+eq(table.className, "stack-table", "the runs table stacks on a narrow screen");
+eq(bodyRows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
+  "State,Harness,Runner,Started,Duration,Usage,Results,Detail", "a run row's column names");
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
+// TestStackedTables checks the narrow-screen swap is real: the runs and
+// schedules tables wear the class the stylesheet stacks, and the
+// stylesheet stacks it only under the phone width, where the row's own
+// buttons would otherwise sit off to the right of a sideways scroll.
+func TestStackedTables(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	mq := strings.Index(src, "@media (max-width: 700px)")
+	rule := strings.Index(src, ".stack-table thead { display: none; }")
+	if mq < 0 || rule < 0 || rule < mq {
+		t.Fatal("style.css does not stack .stack-table under the phone width")
+	}
+	if !strings.Contains(src[rule:], ".stack-table td[data-label]::before { content: attr(data-label);") {
+		t.Error("the stacked cells do not carry their column's name")
+	}
+	for _, f := range []string{"web/schedules.js", "web/runs.js"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `class: "stack-table"`) {
+			t.Errorf("%s does not wear the stacking class", f)
+		}
+	}
 }
 
 // The All agents list keeps a card-per-row shape for phones beside the
@@ -2997,8 +3361,101 @@ if (p.ready || !text(p.body).includes("Set up this Mac")) throw new Error("setup
 // Set up but stopped: Start the runner.
 p = localParts(ui, v({ ready: false, answering: false }), () => {});
 if (p.ready || !text(p.body).includes("Start the runner")) throw new Error("stopped parts: " + text(p.body));
+// The phone face offers no button at all - the remote listener refuses
+// those writes - only the plain line saying where the act happens.
+const pui = { h, api: async () => ({}), fail: () => {}, say: () => {}, remote: true };
+p = localParts(pui, v({ ready: false, answering: false }), () => {});
+if (p.ready || text(p.body).includes("Start the runner") || text(p.actions) !== "") {
+  throw new Error("the phone still offers a button: " + text(p.body) + " | " + text(p.actions));
+}
+if (!text(p.body).includes("started from your computer")) throw new Error("the phone does not say where the runner is started: " + text(p.body));
+p = localParts(pui, v({}), () => {});
+if (text(p.actions) !== "") throw new Error("the phone still offers the ready-state buttons");
 console.log("OK");
 `, map[string]string{"LOCAL_JS": "local.js"})
+}
+
+// TestRemoveOwnDevice checks the unpairing act the phone's menu and the
+// Devices page share: it asks first, and only a yes revokes the token
+// on the server, clears the local copy and lands the page.
+func TestRemoveOwnDevice(t *testing.T) {
+	runViewTest(t, `
+const { removeOwnDevice } = await import(new URL("__DEVICES_JS__"));
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+const last = () => dialogs[dialogs.length - 1];
+const btns = (d) => d.childNodes[1].childNodes;
+const removed = [];
+globalThis.localStorage = { removeItem: (k) => removed.push(k) };
+const posted = [];
+const api = async (method, path) => { posted.push(method + " " + path); return {}; };
+const ui = { h, api, say: () => {}, fail: () => {} };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+let landed = 0;
+
+// No: nothing happens at all.
+let p = removeOwnDevice(ui, "phone", () => { landed++; });
+await tick();
+if (!last() || !last().textContent.includes("Remove this device")) throw new Error("unpairing did not ask");
+btns(last())[1].click();
+await p;
+if (posted.length || removed.length || landed) throw new Error("answering no still unpairs: " + posted.join(" | "));
+
+// Yes: the token goes on the server, the local copy with it, and the page lands.
+p = removeOwnDevice(ui, "phone", () => { landed++; });
+await tick();
+btns(last())[0].click();
+await p;
+if (!posted.includes("DELETE /api/devices/phone")) throw new Error("the token was not revoked: " + posted.join(" | "));
+if (!removed.includes("hcc-device-token")) throw new Error("the local token stayed");
+if (landed !== 1) throw new Error("the page did not land");
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestShellAccountLabel checks the shell's account button wears the
+// phone face's word once the app knows which face it is on: "Remove
+// this device" with its own sentence, and back to "Log out" for a
+// browser - with one tip bubble throughout.
+func TestShellAccountLabel(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const mount = document.createElement("div");
+const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {}, homeTitle: () => "Agents" }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const btn = walk(mount).find((c) => c.id === "logout");
+if (!btn) throw new Error("no account button in the shell");
+const bubbles = () => walk(btn).filter((c) => c.className === "tip");
+if (btn.childNodes[0].textContent !== "Log out") throw new Error("the shell starts with the wrong word: " + btn.childNodes[0].textContent);
+if (bubbles().length !== 1) throw new Error("the tip bubble is missing");
+shell.setAccountLabel(true);
+if (btn.childNodes[0].textContent !== "Remove this device") throw new Error("the phone word did not arrive: " + btn.childNodes[0].textContent);
+if (btn.getAttribute("title") !== "Unpair this device: it will have to pair again.") throw new Error("the phone sentence did not arrive: " + btn.getAttribute("title"));
+if (bubbles().length !== 1 || bubbles()[0].textContent !== "Unpair this device: it will have to pair again.") throw new Error("the tip bubble did not follow");
+shell.setAccountLabel(false);
+if (btn.childNodes[0].textContent !== "Log out") throw new Error("the browser word did not come back");
+if (bubbles().length !== 1) throw new Error("a second bubble stacked up");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestShellBarTitles checks the narrow-screen header names each page the
+// way the page names itself: the usage page's own heading is Dashboard,
+// so the bar must not call it Spending.
+func TestShellBarTitles(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const mount = document.createElement("div");
+const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {}, homeTitle: () => "Agents" }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const bar = walk(mount).find((c) => c.className === "bar-title");
+if (!bar) throw new Error("no bar title in the shell");
+shell.setActiveNav("usage");
+if (bar.textContent !== "Dashboard") throw new Error("the usage bar says " + bar.textContent + ", the page says Dashboard");
+shell.setActiveNav("agents");
+if (bar.textContent !== "Agents") throw new Error("the agents bar says " + bar.textContent);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
 }
 
 // TestFormMCPTools checks the MCP server row's "Allowed tools" field:
@@ -3112,7 +3569,7 @@ console.log("OK");
 // no stay -> the tab's book.
 func TestSigninPage(t *testing.T) {
 	runViewTest(t, `
-const { signinPage, choosePassword } = await import(new URL("__SIGNIN_JS__"));
+const { signinPage, choosePassword, signinState } = await import(new URL("__SIGNIN_JS__"));
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
 const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
@@ -3137,6 +3594,15 @@ const deps = { h, api, say: () => {}, onReady: (id, stay) => { ready = [id, stay
 const noPw = signinPage({ ...deps, state: { passwordSet: false } });
 if (!text(noPw).includes("hcc control open")) throw new Error("the link sentence is missing");
 if (byTag(noPw, "input").length !== 0) throw new Error("a password field before a password exists");
+
+// The phone face (state.remote): no password form at all - the pairing
+// card, with the way to it, and nothing that could be submitted.
+const pair = signinPage({ ...deps, state: { remote: true } });
+if (byTag(pair, "input").length !== 0) throw new Error("the phone face offered a password field");
+if (byTag(pair, "button").length !== 0) throw new Error("the phone face offered a button");
+if (!text(pair).includes("Pair this device")) throw new Error("the phone face does not say Pair this device");
+const pairLink = byTag(pair, "a")[0];
+if (!pairLink || pairLink.getAttribute("href") !== "/pair") throw new Error("the pairing page link is missing");
 
 // State 2: the card. One password field, the stay box, a submit.
 const card = signinPage({ ...deps, state: { passwordSet: true } });
@@ -3206,6 +3672,15 @@ if (!done) throw new Error("the change did not go through");
 const first = choosePassword({ h, api: async () => ({}), say: () => {}, mode: "choose", onDone: () => {} });
 if (byTag(first, "input").length !== 2) throw new Error("the first password asked for a current one");
 if (!text(first).includes("Choose a password")) throw new Error("the first password does not say Choose");
+
+// signinState reads the phone face's marked refusal as "pair instead",
+// and an unreachable endpoint as "a password is set" (the old guess).
+const stPhone = await signinState(async () => { throw Object.assign(new Error("no"), { status: 403, data: { remote: true } }); });
+if (stPhone.remote !== true || stPhone.passwordSet) throw new Error("the marked refusal was not read as the phone face");
+const stOld = await signinState(async () => { throw Object.assign(new Error("gone"), { status: 404 }); });
+if (stOld.passwordSet !== true || stOld.remote) throw new Error("an unreachable state endpoint lost the password guess");
+const stSet = await signinState(async () => ({ passwordSet: true }));
+if (stSet.passwordSet !== true || stSet.remote) throw new Error("the state answer was lost");
 console.log("OK");
 `, map[string]string{"SIGNIN_JS": "signin.js"})
 }
@@ -3397,6 +3872,35 @@ console.log("OK");
 `, map[string]string{"PAIR_JS": "pair.js"})
 }
 
+// TestDialogScrollsInside pins the dialog scroll fix: a dialog taller than
+// the window caps its box to the window and scrolls its content inside the
+// frame, so the buttons stay reachable instead of running past the bottom
+// border. The layout itself is measured in a headless browser (the DOM
+// stub computes no CSS); this keeps the rule from being dropped.
+func TestDialogScrollsInside(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	i := strings.Index(src, "dialog {")
+	if i < 0 {
+		t.Fatal("style.css no longer has the dialog rule")
+	}
+	rule := src[i:]
+	if j := strings.Index(rule, "}"); j >= 0 {
+		rule = rule[:j+1]
+	}
+	for _, want := range []string{"max-height:", "overflow-y: auto"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the dialog rule no longer says %q: %s", want, rule)
+		}
+	}
+	if !strings.Contains(src, "dialog .actions { margin-top:") {
+		t.Error("the dialog's buttons no longer have space above them")
+	}
+}
+
 // TestSigninStorage checks the book a session lives in - the part
 // app.js owns: the staying book only for a stay session, the tab's book
 // for a link or a plain sign-in, and both wiped on logout. app.js
@@ -3478,4 +3982,101 @@ if (sessionStorage.getItem("hcc-session") !== null || localStorage.getItem("hcc-
 }
 console.log("OK");
 `, nil)
+}
+
+// TestFormSecretPickers checks the Secrets and variables section of the
+// harness form: it lists only what the harness has, offers the rest in one
+// "Add…" list each, and a set adds all its members at once, through the
+// same grants as a single pick (a credential brings its hosts' egress),
+// naming the members it could not find.
+func TestFormSecretPickers(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+let doc = { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+  spec: { runtime: "claude-code", prompt: "hi", permissions: { credentials: ["gh"] } } };
+const store = [
+  { name: "gh", hosts: ["api.github.com"], port: 443 },
+  { name: "mlx", hosts: ["mac.lan"], port: 11234 },
+  { name: "db-password", kind: "secret", hosts: [] },
+  { name: "vault", kind: "secret", hosts: [] },
+];
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/credentials") return { credentials: store };
+  if (path === "/api/variables") return { variables: [{ name: "REGION", value: "eu" }, { name: "DB_HOST", value: "db.lan" }] };
+  if (path === "/api/sets") return { sets: [{ name: "homelab", secrets: ["mlx", "db-password", "gone"], variables: ["REGION"] }] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  return {};
+};
+const said = [];
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; }, say: (m) => said.push(m), runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const picker = (label) => walk(root).find((c) => c.tagName === "select" && c.getAttribute("aria-label") === label);
+const options = (sel) => walk(sel).filter((c) => c.tagName === "option").map((o) => o.getAttribute("value")).filter(Boolean);
+const rows = () => walk(root).filter((c) => c.tagName === "button" && (c.getAttribute("aria-label") || "").startsWith("Remove ")).map((c) => c.getAttribute("aria-label").slice(7));
+
+// Only the granted credential is a row; the others wait in the Add list.
+if (rows().length !== 1 || !rows()[0].startsWith("gh — sent to api.github.com")) throw new Error("rows: " + JSON.stringify(rows()));
+if (JSON.stringify(options(picker("Add a credential…"))) !== JSON.stringify(["mlx"])) throw new Error("credential list: " + options(picker("Add a credential…")));
+if (JSON.stringify(options(picker("Add a secret…"))) !== JSON.stringify(["db-password", "vault"])) throw new Error("secret list");
+if (JSON.stringify(options(picker("Add a variable…"))) !== JSON.stringify(["DB_HOST", "REGION"])) throw new Error("variable list");
+if (walk(root).some((c) => c.tagName === "input" && c.getAttribute("type") === "checkbox" && /vault|db-password|mlx|REGION/.test(c.parentNode?.textContent || ""))) {
+  throw new Error("a stored secret is still a checkbox");
+}
+
+// Picking a secret gives it under its default variable name.
+let sel = picker("Add a secret…");
+sel.value = "vault";
+sel.fire("change");
+if (JSON.stringify(doc.spec.permissions.secrets) !== JSON.stringify([{ name: "vault", env: "VAULT" }])) throw new Error("secret pick: " + JSON.stringify(doc.spec.permissions.secrets));
+
+// The set adds every member it finds and names the one it does not.
+sel = picker("Add a set");
+sel.value = "homelab";
+sel.fire("change");
+const p = doc.spec.permissions;
+if (JSON.stringify(p.credentials) !== JSON.stringify(["gh", "mlx"])) throw new Error("credentials after the set: " + JSON.stringify(p.credentials));
+if (!p.network.egress.some((r) => r.host === "mac.lan" && JSON.stringify(r.ports) === "[11234]")) throw new Error("the set's credential brought no egress: " + JSON.stringify(p.network));
+if (JSON.stringify(p.secrets.map((s) => s.name).sort()) !== JSON.stringify(["db-password", "vault"])) throw new Error("secrets after the set: " + JSON.stringify(p.secrets));
+if (JSON.stringify(doc.spec.env) !== JSON.stringify({ REGION: "eu" })) throw new Error("env after the set: " + JSON.stringify(doc.spec.env));
+if (!said.some((m) => m.includes("not added: gone"))) throw new Error("the missing member is not named: " + JSON.stringify(said));
+// Adding the set again changes nothing.
+const before = JSON.stringify(doc);
+picker("Add a set").value = "homelab";
+picker("Add a set").fire("change");
+if (JSON.stringify(doc) !== before) throw new Error("the set added twice");
+
+// Remove takes a credential back with its egress.
+const rm = walk(root).find((c) => c.tagName === "button" && c.getAttribute("aria-label") === "Remove mlx — sent to mac.lan");
+if (!rm) throw new Error("no Remove for mlx");
+rm.fire("click");
+if (p.credentials === undefined || doc.spec.permissions.credentials.includes("mlx")) throw new Error("mlx not removed");
+if ((doc.spec.permissions.network.egress || []).some((r) => r.host === "mac.lan")) throw new Error("mlx's egress stayed");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestSetSummary says a set's members in one line.
+func TestSetSummary(t *testing.T) {
+	runViewTest(t, `
+const { setSummary } = await import(new URL("__CREDENTIALS_JS__"));
+const s = setSummary({ secrets: ["a", "b"], variables: ["REGION"] });
+if (s !== "Secrets: a, b · Variable: REGION") throw new Error(s);
+if (setSummary({ secrets: ["a"], variables: [] }) !== "Secret: a") throw new Error("one secret");
+console.log("OK");
+`, map[string]string{"CREDENTIALS_JS": "credentials.js"})
 }

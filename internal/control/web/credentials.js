@@ -29,25 +29,28 @@ function ago(t) {
   return "just now";
 }
 
+const TABS = ["secrets", "variables", "sets"];
+
 export async function credentialsView(ui, tab) {
   const { h, set, show } = ui;
-  const page = { ui, tab: tab === "variables" ? "variables" : "secrets", secrets: [], variables: [] };
+  const page = { ui, tab: TABS.includes(tab) ? tab : "secrets", secrets: [], variables: [], sets: [] };
   const body = h("div", {}, h("p", { class: "muted" }, "Loading…"));
   const tabs = h("div", { class: "tabs", role: "tablist" });
   show(
     h("div", { class: "head" }, h("div", {}, h("h1", {}, "Secrets and variables"),
-      h("p", { class: "muted" }, "Secrets and variables keep reusable configuration in one place for your harnesses. Secrets are for sensitive data: once saved they cannot be seen again here, they are kept readable only by you on this computer, and a runner gets one only when a harness that uses it starts there. Variables are shown as plain text and are for data that is not sensitive."))),
+      h("p", { class: "muted" }, "Secrets and variables keep reusable configuration in one place for your harnesses. Secrets are for sensitive data: once saved they cannot be seen again here, they are kept readable only by you on this computer, and a runner gets one only when a harness that uses it starts there. Variables are shown as plain text and are for data that is not sensitive. Sets group secrets and variables you often give together, so a harness gets them in one step."))),
     tabs, body);
   page.render = () => {
-    set(tabs, ...["secrets", "variables"].map((t) => h("button", { type: "button", class: "tab" + (page.tab === t ? " active" : ""),
-      onclick: () => { page.tab = t; history.replaceState(null, "", "#/credentials/" + t); page.render(); } }, t === "secrets" ? "Secrets" : "Variables")));
-    set(body, page.tab === "secrets" ? secretsTab(page) : variablesTab(page));
+    set(tabs, ...TABS.map((t) => h("button", { type: "button", class: "tab" + (page.tab === t ? " active" : ""),
+      onclick: () => { page.tab = t; history.replaceState(null, "", "#/credentials/" + t); page.render(); } }, t[0].toUpperCase() + t.slice(1))));
+    set(body, page.tab === "secrets" ? secretsTab(page) : page.tab === "variables" ? variablesTab(page) : setsTab(page));
   };
   page.reload = async () => {
     try {
-      const [c, v] = await Promise.all([ui.api("GET", "/api/credentials"), ui.api("GET", "/api/variables")]);
+      const [c, v, st] = await Promise.all([ui.api("GET", "/api/credentials"), ui.api("GET", "/api/variables"), ui.api("GET", "/api/sets")]);
       page.secrets = c.credentials;
       page.variables = v.variables;
+      page.sets = st.sets;
     } catch (err) {
       set(body, h("div", { class: "error-box" }, err.message));
       return;
@@ -340,6 +343,77 @@ function removeVariable(page, v) {
   ], async () => {
     await api("DELETE", "/api/variables/" + encodeURIComponent(v.name));
     say("Removed " + v.name + ".");
+    page.reload();
+  }, "Remove");
+}
+
+// --- sets: a picking aid for harnesses ---
+
+function setsTab(page) {
+  const { ui } = page;
+  const { h } = ui;
+  const rows = page.sets.map((st) => h("div", { class: "list-row" },
+    h("div", { class: "list-main" },
+      h("strong", {}, st.name),
+      h("div", { class: "muted small" }, setSummary(st))),
+    h("div", { class: "muted small" }, "Updated " + ago(st.updated)),
+    h("div", { class: "actions" },
+      h("button", { onclick: () => editSet(page, st) }, "Edit"),
+      h("button", { onclick: () => removeSet(page, st) }, "Remove"))));
+  return h("div", { class: "stack" },
+    h("p", { class: "muted" }, "Choosing a set in a harness adds each of its secrets and variables to that harness, one by one, as if chosen singly. The harness lists every one of them, and changing a set later does not change harnesses that already have its members."),
+    listBox(ui, "Sets", "New set", () => editSet(page, null), rows, "There are no sets yet."));
+}
+
+// setSummary lists a set's members in one line.
+export function setSummary(st) {
+  const parts = [];
+  if (st.secrets.length > 0) parts.push((st.secrets.length === 1 ? "Secret: " : "Secrets: ") + st.secrets.join(", "));
+  if (st.variables.length > 0) parts.push((st.variables.length === 1 ? "Variable: " : "Variables: ") + st.variables.join(", "));
+  return parts.join(" · ");
+}
+
+function editSet(page, existing) {
+  const { ui } = page;
+  const { h, api, say } = ui;
+  const name = h("input", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "homelab", autocomplete: "off" });
+  if (existing) {
+    name.value = existing.name;
+    name.disabled = true;
+  }
+  const chosen = (list, n) => !!existing && list.includes(n);
+  const box = (n, on) => h("input", { type: "checkbox", value: n, checked: on });
+  // Members that are gone from this page stay offered, so saving keeps them.
+  const secretNames = [...new Set([...page.secrets.map((c) => c.name), ...(existing ? existing.secrets : [])])].sort();
+  const variableNames = [...new Set([...page.variables.map((v) => v.name), ...(existing ? existing.variables : [])])].sort();
+  const kindOf = new Map(page.secrets.map((c) => [c.name, c.kind === "secret" ? "the agent reads it" : "added to web requests"]));
+  const secretBoxes = secretNames.map((n) => [n, box(n, chosen(existing ? existing.secrets : [], n))]);
+  const variableBoxes = variableNames.map((n) => [n, box(n, chosen(existing ? existing.variables : [], n))]);
+  dialogForm(ui, existing ? "Update set " + existing.name : "New set", [
+    h("label", {}, "Name", name, help(h, "Lowercase letters, digits and '-', e.g. homelab.")),
+    h("fieldset", { class: "choice" }, h("legend", {}, "Secrets"),
+      secretBoxes.length === 0 ? help(h, "No secrets yet.") : secretBoxes.map(([n, b]) =>
+        h("label", { class: "check" }, b, n, h("span", { class: "muted" }, " — " + (kindOf.get(n) || "not on this page"))))),
+    h("fieldset", { class: "choice" }, h("legend", {}, "Variables"),
+      variableBoxes.length === 0 ? help(h, "No variables yet.") : variableBoxes.map(([n, b]) => h("label", { class: "check" }, b, n))),
+  ], async () => {
+    const pick = (boxes) => boxes.filter(([, b]) => b.checked).map(([n]) => n);
+    const body = { secrets: pick(secretBoxes), variables: pick(variableBoxes) };
+    if (body.secrets.length + body.variables.length === 0) throw new Error("Choose at least one secret or variable.");
+    await api("PUT", "/api/sets/" + encodeURIComponent(name.value), body);
+    say((existing ? "Updated " : "Added ") + "the set " + name.value + ".");
+    page.reload();
+  }, existing ? "Update set" : "Add set");
+}
+
+function removeSet(page, st) {
+  const { ui } = page;
+  const { h, api, say } = ui;
+  dialogForm(ui, "Remove set " + st.name + "?", [
+    h("p", {}, "Its secrets and variables stay, and so do harnesses that were given them."),
+  ], async () => {
+    await api("DELETE", "/api/sets/" + encodeURIComponent(st.name));
+    say("Removed the set " + st.name + ".");
     page.reload();
   }, "Remove");
 }

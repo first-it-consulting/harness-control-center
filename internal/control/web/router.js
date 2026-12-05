@@ -15,7 +15,7 @@ export function resolveRoute(hash, views) {
     dashboard: () => views.redirect("#/agents"),
     jobs: () => views.redirect("#/agents"),
     agents: () => views.agents(),
-    runs: () => views.runs(parts[1] || ""),
+    runs: () => views.runs(parts[1] || "", parts[2] || ""),
     usage: () => views.usage(),
     agent: () => views.agent(parts[1], parts[2], parts[3]),
     job: () => views.job(parts[1], parts[2]),

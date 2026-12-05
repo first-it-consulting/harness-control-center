@@ -8,6 +8,7 @@
 
 import { TERMINAL, plainState } from "./states.js";
 import { tip } from "./shell.js";
+import { ask, approvalQuestion, cancelQuestion } from "./ask.js";
 
 const MAX_RUNS = 10;
 
@@ -21,10 +22,12 @@ export function agentHash(job) {
 // agentAnswer picks the agent's own words out of the console. The guest
 // prints HCC-RESULT-BEGIN before the agent runs and HCC-RESULT-END after it,
 // so everything outside them is the virtual machine starting and stopping.
-// Our own marker lines are dropped from what is shown; the technical log
-// keeps every line, so nothing is lost - and an agent that prints a marker of
-// ours can only shorten what this block shows, never what the log holds.
-function agentAnswer(text) {
+// Our own marker lines are dropped from what is shown - including the
+// agent's stderr lines, which init streams between the markers prefixed
+// HCC-STDERR - ; the technical log keeps every line, so nothing is lost -
+// and an agent that prints a marker of ours can only shorten what this
+// block shows, never what the log holds. Exported for the test.
+export function agentAnswer(text) {
   const lines = String(text || "").split("\n");
   const begin = lines.findIndex((l) => l.includes("HCC-RESULT-BEGIN"));
   if (begin < 0) return "";
@@ -271,7 +274,7 @@ export function agentView(deps, opts) {
   }
 
   async function endFromSheet(j) {
-    if (!confirm("End this session? The agent is closed and the job finishes with its results.")) return;
+    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
     try {
       await api("POST", jobPath(j) + "/end");
       say("The session is ending.");
@@ -333,8 +336,11 @@ export function agentView(deps, opts) {
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
           " " + sc.state + (sc.nextRun ? ", next " + fmtTime(sc.nextRun) : ""),
-          // Same warning as the Schedules page: this one will fail.
-          sc.offConnection ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off")) : null)))),
+          // Same warning as the Schedules page: this one will fail. A
+          // finished schedule can not fire again, so it stays quiet.
+          sc.offConnection && sc.state !== "finished"
+            ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off"))
+            : null)))),
       // A phone's reply row carries no End session; this is where it lives
       // instead, with the rest of what the run is.
       ...(remote && j && j.session && !TERMINAL.has(j.state) ? [section("Session",
@@ -391,7 +397,7 @@ export function agentView(deps, opts) {
 
   function askCard(a) {
     const decide = (approve) => async () => {
-      if (approve && !confirm("Let the agent do this?\n\n" + a.method + " " + a.host + a.path)) return;
+      if (!(await ask(approvalQuestion(a, approve)))) return;
       try {
         await api("POST", "/api/runners/" + encodeURIComponent(a.runner) + "/approvals/" + encodeURIComponent(a.id),
           { approve: approve });
@@ -429,8 +435,8 @@ export function agentView(deps, opts) {
   }
 
   async function takeAway(j) {
-    if (!confirm("Take approving away from this supervisor?\n\n" +
-      "It cannot decide its agents' requests any more - only you can answer them, until this run ends.")) return;
+    if (!(await ask("Take approving away from this supervisor?\n\n" +
+      "It cannot decide its agents' requests any more - only you can answer them, until this run ends."))) return;
     try {
       await api("POST", jobPath(j) + "/revoke-approve");
       say("Approving taken away: only you can answer its agents now.");
@@ -475,7 +481,7 @@ export function agentView(deps, opts) {
       return;
     }
     const sup = (doc.check.supervises || []).length > 0 ? "\n\nIt will supervise: " + doc.check.supervises.join(", ") : "";
-    if (!confirm("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup)) return;
+    if (!(await ask("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup))) return;
     try {
       // From a phone the run names the saved harness and the Control
       // Center loads the file itself; from the desktop the confirmed
@@ -525,6 +531,7 @@ export function agentView(deps, opts) {
   }
 
   async function stop(j) {
+    if (!(await ask(cancelQuestion))) return;
     try {
       await api("POST", jobPath(j) + "/cancel");
       say("Stopping...");

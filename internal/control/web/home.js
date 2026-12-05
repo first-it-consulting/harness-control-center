@@ -112,6 +112,18 @@ export function buildDoc(o) {
   };
 }
 
+// computerActCard is the phone face's answer to a computer act: creating
+// and editing harnesses happens on the computer, so the phone says so
+// and points the way back, instead of offering a form whose every write
+// the remote listener refuses.
+export function computerActCard(deps) {
+  const { h } = deps;
+  return h("div", { class: "empty" },
+    h("h1", {}, "Agents"),
+    h("p", {}, "Creating and editing agents is done on your computer. From here you watch and steer them."),
+    h("a", { class: "button primary", href: "#/agents" }, "All agents"));
+}
+
 // confirmBody is the gate between a sentence and an agent that runs. What it
 // may do comes from the policy engine's own check, in the engine's own words,
 // and nothing that is not valid can be started from here.

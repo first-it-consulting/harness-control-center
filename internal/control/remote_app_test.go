@@ -194,6 +194,8 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 		{"DELETE", "/api/credentials/secret", ""},
 		{"POST", "/api/credentials/secret/copy", `{}`},
 		{"GET", "/api/variables", ""},
+		{"GET", "/api/sets", ""},
+		{"PUT", "/api/sets/homelab", `{"secrets":["a"]}`},
 		{"PUT", "/api/variables/V", `{"value":"x"}`},
 		{"DELETE", "/api/variables/V", ""},
 		{"GET", "/api/policies", ""},

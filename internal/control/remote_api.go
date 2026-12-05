@@ -141,9 +141,15 @@ func (s *Server) remoteStop() {
 
 // remoteRefused is the network listener's no: from a phone you watch
 // and steer, you do not change what is allowed - and you do not type
-// the Control Center's password.
+// the Control Center's password. The refusal carries a marker the bare
+// page reads: a 403 from here means the phone face, so an unpaired
+// visitor is offered pairing, never a password form that could not be
+// answered on this listener.
 func remoteRefused(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: from a phone you watch and steer, you do not change what is allowed"})
+	writeJSON(w, http.StatusForbidden, map[string]any{
+		"error":  "that is a job for your computer: from a phone you watch and steer, you do not change what is allowed",
+		"remote": true,
+	})
 }
 
 // remoteAPI is what a paired device may call: the reads the phone pages

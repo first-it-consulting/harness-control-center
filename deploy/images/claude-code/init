@@ -219,8 +219,30 @@ if [ "$(echo "$TASK" | jq -r '.session // empty')" = "true" ] && [ -n "$HCC_PROX
 	export NO_PROXY="${HCC_PROXY%:*}" no_proxy="${HCC_PROXY%:*}"
 fi
 echo "HCC-RESULT-BEGIN"
-su -s /bin/sh agent -c "cd /tmp/workspace && $AGENT_CMD </tmp/prompt.txt" 2>&1
+# The agent's stdout is the answer and streams live between the markers.
+# Its stderr is the machine's noise (Claude Code's "unrecognized model"
+# warning and the like): a background line prefixes every stderr line with
+# HCC-STDERR and streams it to the console too, live, so it stays visible
+# even if the run is killed before it ends - and stays out of the answer,
+# which the marker readers drop. A fifo and a read loop work in busybox sh,
+# where sed -u may not exist.
+mkfifo /tmp/hcc-agent-stderr
+( while IFS= read -r line || [ -n "$line" ]; do printf 'HCC-STDERR %s\n' "$line"; done </tmp/hcc-agent-stderr ) &
+prefixer=$!
+su -s /bin/sh agent -c "cd /tmp/workspace && $AGENT_CMD </tmp/prompt.txt" 2>/tmp/hcc-agent-stderr
 rc=$?
+# The agent has exited. Its end of the fifo is closed unless it left a
+# process running that inherited it (a server it started with &), and then
+# the prefixer never sees EOF and would block the result line: give it a
+# short grace to flush what is there, then end it - SIGKILL, so it dies
+# even blocked in read - and carry on. Checked locally: an agent running
+# `sleep 300 &` still ends in ~2s, and a clean agent ends at once.
+( sleep 2; kill -9 "$prefixer" 2>/dev/null ) &
+watchdog=$!
+wait "$prefixer" 2>/dev/null
+kill -9 "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+rm -f /tmp/hcc-agent-stderr
 hcc_save_results /tmp/workspace
 # Printed by init, right before the result line, after the agent exited:
 # the runner counts the loop as done only then.

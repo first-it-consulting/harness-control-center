@@ -300,7 +300,10 @@ func (a *auth) redeem(id string) (string, bool) {
 // securityHeaders are sent with every response. The UI loads nothing
 // from elsewhere and runs no inline script.
 func securityHeaders(h http.Header) {
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "+
+	// manifest-src: the page links its PWA manifest, and without this
+	// directive default-src 'none' refuses to read it - so Add to Home
+	// Screen would get no name and no icon.
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; "+
 		"base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")

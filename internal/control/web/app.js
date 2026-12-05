@@ -2,11 +2,13 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
-import { homeView, confirmBody } from "./home.js";
+import { homeView, confirmBody, computerActCard } from "./home.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
-import { devicesView } from "./devices.js";
+import { devicesView, removeOwnDevice } from "./devices.js";
+import { schedulesView } from "./schedules.js";
+import { jobsView } from "./runs.js";
 import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
@@ -16,6 +18,7 @@ import { signinPage, choosePassword, signinState } from "./signin.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 import { resolveRoute } from "./router.js";
+import { ask, approvalQuestion } from "./ask.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -27,7 +30,7 @@ import { resolveRoute } from "./router.js";
 // out and signing back in, the bare sign-in page.
 const appRoot = document.getElementById("shell");
 const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
-  onLogout: () => logout(),
+  onLogout: () => (deviceName !== null ? removeDevice() : logout()),
   homeTitle: () => (deviceName !== null ? "Agents" : "New agent") },
 appRoot);
 
@@ -323,6 +326,20 @@ async function logout() {
   showSignin();
 }
 
+// removeDevice is the phone face's "Log out": a paired device does not
+// end a session, it unpairs itself - the act the Devices page offers -
+// and lands on the pairing card, which is the door back in.
+async function removeDevice() {
+  await removeOwnDevice({ h, api, say, fail }, deviceName, () => {
+    session = "";
+    deviceMode = false;
+    deviceName = null;
+    signedOut = true;
+    setBare(true);
+    show(signinPage({ h, api, state: { remote: true }, onReady: () => {} }));
+  });
+}
+
 // signinSettingsView is Settings > Sign-in: change the password (the
 // current one asked for, unless this session came through the link),
 // and sign every browser out - the paired devices stay.
@@ -339,6 +356,13 @@ async function signinSettingsView() {
     fail(err);
     return;
   }
+  if (st.remote) {
+    // The phone face has no password door of its own: say so, rather
+    // than offer a form the listener refuses.
+    set(body, h("p", { class: "muted" },
+      "The password is this computer's own: a phone pairs with the Control Center instead (Devices, on this computer)."));
+    return;
+  }
   const mode = !st.passwordSet ? "choose" : me.viaLink ? "link-change" : "change";
   set(body,
     h("p", { class: "muted" }, st.passwordSet
@@ -350,7 +374,7 @@ async function signinSettingsView() {
     h("div", { class: "actions" }, h("button", {
       class: "button", type: "button",
       onclick: async () => {
-        if (!confirm("Sign every browser out of the Control Center? Your paired devices stay.")) return;
+        if (!(await ask("Sign every browser out of the Control Center? Your paired devices stay."))) return;
         try {
           await api("POST", "/api/signout-all");
         } catch (err) {
@@ -427,8 +451,8 @@ function route() {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
     agents: () => agentsPage(),
-    runs: (f) => jobsView(f),
-    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
+    runs: (f, r) => jobsView({ h, api, set, show, fail, badge, fmtTime, fmtDuration, fmtUsage, plural, every }, f, r),
+    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel, remote: deviceName !== null }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
     harnesses: () => harnessesView(),
@@ -438,7 +462,7 @@ function route() {
     credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
-    schedules: () => schedulesView(),
+    schedules: () => schedulesView({ h, api, set, show, fail, badge, fmtTime, every }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
@@ -461,15 +485,6 @@ function notFoundView() {
     h("p", { class: "muted" }, "There is no page at this address."), h("a", { class: "button primary", href: "#/agents" }, "All agents")));
 }
 
-// JOB_FILTERS are the runs table's views (#/runs/<filter>).
-const JOB_FILTERS = [
-  ["", "All jobs", () => true],
-  ["failed", "Failed", (j) => j.state === "failed"],
-  ["stopped", "Stopped (time, budget, cancelled)", (j) => ["timed_out", "over_budget", "cancelled"].includes(j.state)],
-  ["active", "Running or waiting", (j) => !TERMINAL.has(j.state)],
-  ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
-];
-
 // homeConfirm puts the gate in the shared dialog. The content is built in
 // home.js, where it can be tested: risk and reasons first, the facts a
 // person needs next, and the engine's remaining lines folded away.
@@ -488,10 +503,7 @@ function homeConfirm(c, extra) {
 // get the question: creating and editing agents is a computer act.
 async function homePage() {
   if (deviceName) {
-    show(h("div", { class: "empty" },
-      h("h1", {}, "Agents"),
-      h("p", {}, "Creating and editing agents is done on your computer. From here you watch and steer them."),
-      h("a", { class: "button primary", href: "#/agents" }, "All agents")));
+    show(computerActCard({ h }));
     return;
   }
   const root = h("div", {});
@@ -533,51 +545,6 @@ async function agentsPage() {
     fail(err);
   }
 }
-
-async function jobsView(filter) {
-  const chosen = JOB_FILTERS.find(([id]) => id === filter) || JOB_FILTERS[0];
-  const show_ = h("select", { name: "jobs-filter", "aria-label": "Show", onchange: (e) => { location.hash = "#/runs" + (e.target.value ? "/" + e.target.value : ""); } },
-    JOB_FILTERS.map(([id, label]) => h("option", { value: id, selected: id === chosen[0] }, label)));
-  const body = h("tbody");
-  const errors = h("div");
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Runs"), h("p", { class: "muted" }, "Every run on every runner, newest first.")),
-      h("div", { class: "actions" }, h("label", { class: "inline" }, "Show ", show_), h("a", { class: "button primary", href: "#/harnesses" }, "Start a harness"))),
-    errors,
-    h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["State", "Harness", "Runner", "Started", "Duration", "Usage", "Results", "Detail"].map((t) => h("th", {}, t)))),
-      body)));
-  const load = async () => {
-    try {
-      const data = await api("GET", "/api/jobs");
-      set(errors, ...Object.entries(data.errors).map(([r, e]) =>
-        h("div", { class: "error-box" }, "Runner " + r + " is unreachable: " + e)));
-      const jobs = data.jobs.filter(chosen[2]);
-      if (jobs.length === 0) {
-        set(body, h("tr", {}, h("td", { colspan: 8, class: "muted" }, data.jobs.length === 0 ? "No jobs yet." : "No jobs to show here.")));
-        return;
-      }
-      set(body, ...jobs.map((j) => {
-        const href = "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
-        return h("tr", { class: "link", onclick: () => { location.hash = href; } },
-          h("td", {}, badge(j.state)),
-          h("td", {}, h("a", { href }, j.harness), j.parent && h("div", { class: "muted" }, "helper of " + j.parent)),
-          h("td", {}, j.runner),
-          h("td", {}, fmtTime(j.started || j.created)),
-          h("td", {}, fmtDuration(j.started, j.finished)),
-          h("td", { title: j.usage ? undefined : "No usage recorded: the job used no model, or the runner no longer has its details" }, fmtUsage(j.usage)),
-          h("td", { title: j.results && j.results.files > 0 ? undefined : "No files handed back" }, j.results && j.results.files > 0 ? plural(j.results.files, "file") : "–"),
-          h("td", { class: "detail" }, j.error || ""));
-      }));
-    } catch (err) {
-      fail(err);
-    }
-  };
-  await load();
-  every(3000, load);
-}
-
 
 // agentPage is one agent's page: its newest run, or one run you linked to.
 async function agentPage(harness, runner, id) {
@@ -662,6 +629,13 @@ async function harnessesView() {
 }
 
 async function harnessView(name) {
+  if (deviceName) {
+    // The editor is a computer act: on the phone this address - typed or
+    // reached from a harness card - says so instead of offering a form
+    // whose every write the remote listener refuses.
+    show(computerActCard({ h }));
+    return;
+  }
   let template = "";
   if (!name) {
     // A name no harness has yet, so saving the template never replaces one.
@@ -773,72 +747,6 @@ async function runDialog(doc) {
   dialog.showModal();
 }
 
-// --- schedules ---
-
-async function schedulesView() {
-  const body = h("tbody");
-  const errors = h("div");
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Schedules"),
-        h("p", { class: "muted" }, "Harnesses with a trigger run on their own. Times are UTC on the runner; shown here in your time.")),
-      h("div", { class: "actions" }, h("a", { class: "button primary", href: "#/harnesses", title: "Open a harness and set \"When it runs\" to a schedule" }, "Choose a harness to schedule"))),
-    errors,
-    h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["State", "Harness", "Runner", "When", "Runs", "Next run", "Last run", "Detail", ""].map((t) => h("th", {}, t)))),
-      body)));
-  const load = async () => {
-    try {
-      const data = await api("GET", "/api/schedules");
-      set(errors, ...Object.entries(data.errors).map(([r, e]) => h("div", { class: "error-box" }, "Runner " + r + " is unreachable: " + e)));
-      if (data.schedules.length === 0) {
-        set(body, h("tr", {}, h("td", { colspan: 9, class: "muted" }, "No schedules. A harness with spec.trigger becomes one when you start it.")));
-        return;
-      }
-      set(body, ...data.schedules.map(scheduleRow));
-    } catch (err) {
-      fail(err);
-    }
-  };
-  await load();
-  every(5000, load);
-}
-
-function scheduleRow(s) {
-  const path = "/api/runners/" + encodeURIComponent(s.runner) + "/schedules/" + encodeURIComponent(s.id);
-  const act = (method, what, question) => async () => {
-    if (question && !confirm(question)) return;
-    try {
-      await api(method, what ? path + "/" + what : path);
-      schedulesView();
-    } catch (err) {
-      fail(err);
-    }
-  };
-  const when = s.cron
-    ? h("span", {}, h("code", {}, s.cron), " UTC")
-    : "loop, at most " + s.maxRuns + " runs" + (s.interval ? ", " + Math.round(s.interval / 6e10) + " min apart" : "");
-  const kind = { active: "running", paused: "cancelled", finished: "queued" }[s.state] || s.state;
-  return h("tr", {},
-    h("td", {}, badge(s.state, kind, s.state),
-      // A schedule whose model sits at a switched-off connection fires
-      // into a failure; the row says it before the next run does.
-      // (the badge text itself says it; no tooltip - the column is small
-      // and a tooltip that needs a mouse is lost on a phone)
-      s.offConnection && badge("will fail: connection switched off", "failed", "off")),
-    h("td", {}, s.harness),
-    h("td", {}, s.runner),
-    h("td", {}, when),
-    h("td", {}, String(s.runs)),
-    h("td", {}, s.nextRun ? fmtTime(s.nextRun) : "–"),
-    h("td", {}, s.lastJob ? h("a", { href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob) }, "open") : "–"),
-    h("td", { class: "detail" }, s.message || ""),
-    h("td", {}, h("div", { class: "actions" },
-      s.state === "active" && h("button", { onclick: act("POST", "pause") }, "Pause"),
-      s.state === "paused" && h("button", { onclick: act("POST", "resume") }, "Resume"),
-      h("button", { onclick: act("DELETE", "", "Delete this schedule? Its past jobs are kept; a running one goes on.") }, "Delete"))));
-}
-
 // --- runners ---
 
 // runnerFields returns the inputs for a runner entry, filled from ref, and
@@ -881,7 +789,7 @@ function runnerFields(ref) {
     if (kind.value === "ssh" && ref && ref.remoteSocket) out.remoteSocket = ref.remoteSocket;
     return out;
   };
-  return { labels: [h("label", {}, "Name", name), h("label", {}, "Reached", kind), h("label", {}, "Where", host, where)], read };
+  return { labels: [h("label", {}, "Name", name), h("label", {}, "Reached", kind), h("label", {}, "Address", host, where)], read };
 }
 
 // Host aliases from ~/.ssh/config, loaded with the runners page.
@@ -894,25 +802,38 @@ async function runnersView() {
     sshHosts = []; // only suggestions
   }
   const list = h("div", { class: "grid" });
-  const fields = runnerFields();
-  const form = h("form", { class: "inline", onsubmit: async (ev) => {
-    ev.preventDefault();
-    const ref = fields.read();
-    try {
-      await api("POST", "/api/runners", ref);
-      say("Added runner " + ref.name + ".");
-      runnersView();
-    } catch (err) {
-      fail(err);
-    }
-  } }, ...fields.labels, h("button", { class: "primary" }, "Add runner"));
+  // The form lives in the shared dialog, opened from the top-right button:
+  // with many runners the list would otherwise push it far down. Stacked
+  // (form-stack), not the old inline row, so the address field's select and
+  // its input line up under one label instead of lifting it above the rest.
+  const openAdd = () => {
+    const fields = runnerFields();
+    const form = h("form", { class: "form-stack", onsubmit: async (ev) => {
+      ev.preventDefault();
+      const ref = fields.read();
+      try {
+        await api("POST", "/api/runners", ref);
+        say("Added runner " + ref.name + ".");
+        dialog.close();
+        runnersView();
+      } catch (err) {
+        fail(err);
+      }
+    } },
+      h("h2", {}, "Add a runner"),
+      h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its card can install the runner for you, and when a newer version is available, update it."),
+      ...fields.labels,
+      h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner"),
+        h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
+    set(dialog, form);
+    dialog.showModal();
+  };
   show(
-    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Runners"),
-      h("p", { class: "muted" }, "Machines that run harnesses. Runners enforce every limit themselves; this list only says how to reach them."))),
-    list,
-    h("h2", {}, "Add a runner"),
-    h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its card can install the runner for you, and when a newer version is available, update it."),
-    form);
+    h("div", { class: "head" },
+      h("div", {}, h("h1", {}, "Runners"),
+        h("p", { class: "muted" }, "Machines that run harnesses. Runners enforce every limit themselves; this list only says how to reach them.")),
+      h("div", { class: "actions" }, h("button", { class: "primary", onclick: openAdd }, "Add a runner"))),
+    list);
   // Every card shows at once and fills in when its runner answers, so a
   // slow or unreachable runner holds up only its own card.
   const cards = new Map(); // runner name → its card, while shown
@@ -924,7 +845,7 @@ async function runnersView() {
   let isLocal = () => false;
   const extraFor = (r) => {
     if (!isLocal(r)) return null;
-    const p = localParts({ h, api, fail, say }, local, load);
+    const p = localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
     return p.ready ? p : null;
   };
   const refresh = (ref) => {
@@ -954,7 +875,7 @@ async function runnersView() {
       fail(err);
       return;
     }
-    const parts = local && localParts({ h, api, fail, say }, local, load);
+    const parts = local && localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
     const arranged = arrangeRunners(runners, local, parts && parts.ready);
     runners = arranged.runners;
     isLocal = arranged.isLocal;
@@ -1060,7 +981,7 @@ function runnerCard(r, pending, local) {
       h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules)),
       h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && " ", update && badge("update available", "queued", "update-available"))),
     r.error && h("div", { class: "error-box" }, r.error),
-    h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), ...(local ? local.actions : []), h("a", { class: "button", href }, "Open")));
+    h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), ...(local ? local.actions : []), h("a", { class: "button", href }, "Edit")));
   // The whole card opens the runner's page, except its buttons and links.
   card.addEventListener("click", (ev) => {
     if (!ev.target.closest("button, a, input, select, textarea, summary")) location.hash = href;
@@ -1108,16 +1029,18 @@ async function runnerView(name) {
     } catch {
       return;
     }
-    const mine = data.jobs.filter((j) => j.runner === name).slice(0, 8);
+    // A compact line, not the table: this page is about the runner, and the
+    // runs list lives on the runs page.
+    const mine = data.jobs.filter((j) => j.runner === name);
+    const last = mine[0];
     set(jobs, h("h2", {}, "Recent jobs"),
-      mine.length === 0 ? h("p", { class: "muted" }, "No jobs on " + name + " yet.") : h("div", { class: "table-wrap" }, h("table", {},
-        h("tbody", {}, mine.map((j) => {
-          const href = "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
-          return h("tr", { class: "link", onclick: () => { location.hash = href; } },
-            h("td", {}, badge(j.state)), h("td", {}, h("a", { href }, j.harness)), h("td", {}, fmtTime(j.started || j.created)),
-            h("td", {}, fmtDuration(j.started, j.finished)));
-        })))),
-      mine.length > 0 && h("p", {}, h("a", { href: "#/runs" }, "All runs")));
+      last
+        ? h("p", {}, badge(last.state), " ",
+            h("a", { href: "#/job/" + encodeURIComponent(last.runner) + "/" + encodeURIComponent(last.id) }, last.harness),
+            h("span", { class: "muted" }, " · " + fmtTime(last.started || last.created)))
+        : h("p", { class: "muted" }, "No runs on " + name + " yet."),
+      h("p", { class: "muted" }, mine.length + (mine.length === 1 ? " run" : " runs") + " on this runner — ",
+        h("a", { href: "#/runs/" + encodeURIComponent(name) }, "All runs on this runner")));
   };
   const paint = () => {
     const st = r.status;
@@ -1126,7 +1049,7 @@ async function runnerView(name) {
       h("div", {}, h("h1", {}, r.name, " ", runnerBadge(r, false)), h("p", { class: "muted" }, r.ssh ? "Reached over ssh: " + r.ssh : "On this computer: " + r.socket)),
       h("div", { class: "actions" }, ...runnerActions(r, false, reload),
         h("button", { onclick: async () => {
-          if (!confirm("Remove " + r.name + " from this list? The runner itself keeps running.")) return;
+          if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
           try {
             await api("DELETE", path);
             location.hash = "#/runners";
@@ -1186,7 +1109,7 @@ async function runnerView(name) {
   problem,
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Save")));
 
-  show(head, h("div", { class: "detail-grid" }, h("div", { class: "stack" }, status, jobs, settings), h("div", { class: "stack" }, connection, tools, plugins)));
+  show(head, h("div", { class: "detail-grid" }, h("div", { class: "stack" }, status, jobs), h("div", { class: "stack" }, connection, tools, plugins, settings)));
   every(5000, reload);
 }
 
@@ -1198,7 +1121,7 @@ async function updateLocal(r, after = runnersView) {
     fail(new Error("Jobs are running or queued on " + r.name + ". Updating restarts it and would end them: wait until they finish, or stop them first."));
     return;
   }
-  if (!confirm("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay.")) return;
+  if (!(await ask("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay."))) return;
   try {
     await api("POST", "/api/local/setup");
     say("Updating the runner on this Mac…");
@@ -1424,7 +1347,7 @@ function decidedLine(d) {
 function approvalCard(a) {
   const path = "/api/runners/" + encodeURIComponent(a.runner) + "/approvals/" + encodeURIComponent(a.id);
   const decide = (approve) => async () => {
-    if (approve && !confirm("Let the agent do this?\n\n" + a.method + " " + a.host + a.path)) return;
+    if (!(await ask(approvalQuestion(a, approve)))) return;
     try {
       await api("POST", path, { approve });
       say(approve ? "Approved." : "Denied: the agent gets a refusal.");
@@ -1450,7 +1373,7 @@ function approvalCard(a) {
 // killEverything is the kill switch: the sidebar's button and the narrow
 // screen's button both come here.
 async function killEverything() {
-  if (!confirm("Stop every job on every runner, pause every schedule, and refuse new jobs until you resume each runner?")) return;
+  if (!(await ask("Stop every job on every runner, pause every schedule, and refuse new jobs until you resume each runner?"))) return;
   try {
     const res = await api("POST", "/api/kill");
     const failed = res.filter((r) => r.error);
@@ -1564,6 +1487,9 @@ async function startApp() {
     // page which side of the allowlist it is on.
     const me = await api("GET", "/api/me").catch(() => null);
     deviceName = (me && me.name) || "(this device)";
+    // The shell's account button becomes the device's own word now that
+    // we know which face this is.
+    shell.setAccountLabel(true);
   }
   // Signed out while a page listened (a 401, a logout): the listener
   // goes with the shell, and comes back here.

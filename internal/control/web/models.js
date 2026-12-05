@@ -1,3 +1,4 @@
+import { ask } from "./ask.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
 // connection and then one of its models (harness form); here they are
@@ -386,7 +387,7 @@ function droppedRow(page, m) {
 async function removeConnection(page, index) {
   const { say, fail } = page.ui;
   const p = page.providers[index];
-  if (!confirm("Delete the connection " + p.name + "?" + (p.usedBy.length > 0 ? " The harnesses that use it (" + p.usedBy.join(", ") + ") keep working: they have their own copy of the model." : ""))) return;
+  if (!(await ask("Delete the connection " + p.name + "?" + (p.usedBy.length > 0 ? " The harnesses that use it (" + p.usedBy.join(", ") + ") keep working: they have their own copy of the model." : "")))) return;
   const err = await save(page, page.providers.filter((_, i) => i !== index).map(plain));
   if (err) {
     fail(err);

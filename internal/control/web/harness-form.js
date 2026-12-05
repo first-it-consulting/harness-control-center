@@ -1,3 +1,4 @@
+import { ask } from "./ask.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -78,7 +79,8 @@ export async function harnessEditor(ui, name, template) {
     ]);
     const store = await api("GET", "/api/credentials").then((r) => r.credentials).catch(() => []);
     const variables = await api("GET", "/api/variables").then((r) => r.variables).catch(() => []);
-    ctx = { runners, providers, policies, limits, store, variables, credentials: new Map(), models: new Map() };
+    const sets = await api("GET", "/api/sets").then((r) => r.sets).catch(() => []);
+    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map() };
     doc = decoded.doc;
   } catch (err) {
     fail(err);
@@ -205,7 +207,7 @@ async function save(ed) {
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: ed.name || "" });
     } catch (err) {
       if (err.status !== 409 || !err.data || !err.data.exists) throw err;
-      if (!confirm("A harness named " + err.data.exists + " already exists. Replace it with this one?")) return;
+      if (!(await ask("A harness named " + err.data.exists + " already exists. Replace it with this one?"))) return;
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
     say("Saved " + r.name + ".");
@@ -216,7 +218,7 @@ async function save(ed) {
 }
 
 async function remove(ed) {
-  if (!confirm("Delete the harness " + ed.name + "? Jobs that already ran are kept.")) return;
+  if (!(await ask("Delete the harness " + ed.name + "? Jobs that already ran are kept."))) return;
   try {
     await ed.ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(ed.name));
     location.hash = "#/harnesses";
@@ -255,6 +257,7 @@ function render(ed) {
     section(ed, "Safety limits", limits(ed)),
     section(ed, "Internet and network", network(ed)),
     section(ed, "Secrets and variables", [
+      ...setsPart(ed),
       h("h3", {}, "Secrets the agent reads"), ...secrets(ed),
       h("h3", {}, "Secrets added to web requests"), ...credentials(ed),
       h("h3", {}, "Variables"), ...variablesPart(ed)]),
@@ -773,7 +776,112 @@ function network(ed) {
   ];
 }
 
-// --- credentials ---
+// --- secrets, credentials and variables ---
+//
+// Each part lists only what the harness has, with a Remove button, and
+// offers the rest in one "Add…" list, so the page stays short however
+// many secrets are stored. A set (Secrets and variables → Sets) adds all
+// its members at once, through the same grant functions as a single pick.
+
+// addPicker is the "Add…" list of the names not given yet.
+function addPicker(ed, label, names, onPick) {
+  const { h } = ed.ui;
+  if (names.length === 0) return null;
+  const el = h("select", { "aria-label": label },
+    h("option", { value: "" }, label),
+    names.map((n) => h("option", { value: n }, n)));
+  el.addEventListener("change", () => {
+    if (el.value !== "") onPick(el.value);
+  });
+  return h("div", { class: "row add-pick" }, el);
+}
+
+// granted is one row of a thing the harness has, with its Remove button.
+function grantedRow(ed, label, onRemove, ...extra) {
+  const { h } = ed.ui;
+  return h("div", { class: "granted" },
+    h("div", { class: "granted-head" }, h("span", {}, label),
+      h("button", { type: "button", class: "link-button", "aria-label": "Remove " + label, onclick: onRemove }, "Remove")),
+    ...extra);
+}
+
+// grantCredential gives or takes a credential, with its hosts' egress.
+function grantCredential(ed, n, on) {
+  const granted = get(ed.doc, "spec.permissions.credentials") || [];
+  if (on === granted.includes(n)) return;
+  put(ed.doc, "spec.permissions.credentials", on ? [...granted, n] : granted.filter((x) => x !== n));
+  // Its hosts must be reachable for it to be any use: allowed with it,
+  // and taken back with it (unless something else needs them).
+  const c = ed.ctx.store.find((x) => x.name === n && x.kind !== "secret");
+  if (!c) return;
+  const rules = get(ed.doc, "spec.permissions.network.egress") || [];
+  if (on) {
+    const add = c.hosts.filter((host) => !rules.some((r) => r.host === host && samePorts(r.ports, c.port)))
+      .map((host) => (c.port === 443 ? { host } : { host, ports: [c.port] }));
+    put(ed.doc, "spec.permissions.network.egress", [...rules, ...add]);
+  } else {
+    const model = endpointOf(get(ed.doc, "spec.model.endpoint") || "");
+    put(ed.doc, "spec.permissions.network.egress", rules.filter((r) => !(c.hosts.includes(r.host) && samePorts(r.ports, c.port) &&
+      !(model && model.host === r.host && model.port === c.port))));
+  }
+}
+
+// grantSecret gives or takes a secret the agent reads (ADR-0020).
+function grantSecret(ed, name, on) {
+  const granted = get(ed.doc, "spec.permissions.secrets") || [];
+  if (on === granted.some((s) => s.name === name)) return;
+  put(ed.doc, "spec.permissions.secrets", on ? [...granted, { name, env: defaultEnv(name) }] : granted.filter((s) => s.name !== name));
+}
+
+// grantVariable gives or takes a variable of the Secrets and variables page.
+function grantVariable(ed, n, on) {
+  const next = { ...(get(ed.doc, "spec.env") || {}) };
+  if (on) {
+    if (Object.prototype.hasOwnProperty.call(next, n)) return;
+    const v = ed.ctx.variables.find((x) => x.name === n);
+    if (!v) return;
+    next[n] = v.value;
+  } else {
+    delete next[n];
+  }
+  put(ed.doc, "spec.env", Object.keys(next).length > 0 ? next : undefined);
+}
+
+// applySet adds a set's members; it returns the ones it could not find.
+export function applySet(ed, st) {
+  const missing = [];
+  for (const n of st.secrets) {
+    const c = ed.ctx.store.find((x) => x.name === n);
+    if (!c) missing.push(n);
+    else if (c.kind === "secret") grantSecret(ed, n, true);
+    else grantCredential(ed, n, true);
+  }
+  for (const n of st.variables) {
+    if (ed.ctx.variables.some((v) => v.name === n)) grantVariable(ed, n, true);
+    else missing.push(n);
+  }
+  return missing;
+}
+
+function setsPart(ed) {
+  const { h } = ed.ui;
+  const sets = ed.ctx.sets || [];
+  if (sets.length === 0) {
+    return [help(h, "Give several at once with a set: make one under Secrets and variables → Sets.")];
+  }
+  const el = h("select", { "aria-label": "Add a set" },
+    h("option", { value: "" }, "Add a set…"),
+    sets.map((st) => h("option", { value: st.name }, st.name + " (" + (st.secrets.length + st.variables.length) + ")")));
+  el.addEventListener("change", () => {
+    const st = sets.find((x) => x.name === el.value);
+    if (!st) return;
+    const missing = applySet(ed, st);
+    changed(ed, true);
+    if (missing.length > 0) ed.ui.say("Added the set " + st.name + "; not found, so not added: " + missing.join(", ") + ".");
+    else ed.ui.say("Added the set " + st.name + ": every item is listed below.");
+  });
+  return [help(h, "A set adds each of its secrets and variables below, as if chosen one by one."), h("div", { class: "row add-pick" }, el)];
+}
 
 function credentials(ed) {
   const { h } = ed.ui;
@@ -792,32 +900,17 @@ function credentials(ed) {
     if (onRunners.includes(n)) return " — only on the runner";
     return " — not found: add it on the Credentials page";
   };
+  const take = (n, on) => {
+    grantCredential(ed, n, on);
+    changed(ed, true);
+  };
   return [
     help(h, "Attached credentials are copied to the runner when the harness starts. The runner adds each one only to requests to its hosts; the agent never sees them. Their hosts must also be allowed under Internet and network."),
-    ...all.map((n) => checkbox(ed, n + (n === modelCred ? " (for the model)" : "") + where(n), granted.includes(n), (on) => {
-      const next = on ? [...granted, n] : granted.filter((x) => x !== n);
-      put(ed.doc, "spec.permissions.credentials", next);
-      // Its hosts must be reachable for it to be any use: allowed with
-      // it, and taken back with it (unless something else needs them).
-      const c = stored.get(n);
-      if (c) {
-        const rules = get(ed.doc, "spec.permissions.network.egress") || [];
-        if (on) {
-          const add = c.hosts.filter((host) => !rules.some((r) => r.host === host && samePorts(r.ports, c.port)))
-            .map((host) => (c.port === 443 ? { host } : { host, ports: [c.port] }));
-          put(ed.doc, "spec.permissions.network.egress", [...rules, ...add]);
-        } else {
-          const model = endpointOf(get(ed.doc, "spec.model.endpoint") || "");
-          put(ed.doc, "spec.permissions.network.egress", rules.filter((r) => !(c.hosts.includes(r.host) && samePorts(r.ports, c.port) &&
-            !(model && model.host === r.host && model.port === c.port))));
-        }
-      }
-      changed(ed, true);
-    })),
+    ...granted.slice().sort().map((n) => grantedRow(ed, n + (n === modelCred ? " (for the model)" : "") + where(n), () => take(n, false))),
+    granted.length === 0 && h("p", { class: "muted small" }, "None attached."),
+    addPicker(ed, "Add a credential…", all.filter((n) => !granted.includes(n)), (n) => take(n, true)),
   ];
 }
-
-// --- secrets for the agent (ADR-0020) ---
 
 // defaultEnv suggests a variable name for a secret: DB_PASSWORD for
 // db-password.
@@ -835,32 +928,30 @@ function secrets(ed) {
     put(ed.doc, "spec.permissions.secrets", next);
     changed(ed, true);
   };
-  const rows = all.map((name) => {
-    const g = granted.find((s) => s.name === name);
-    const box = h("input", { type: "checkbox", checked: !!g });
-    box.addEventListener("change", () => set_(box.checked
-      ? [...granted, { name, env: defaultEnv(name) }]
-      : granted.filter((s) => s.name !== name)));
-    const out = [h("label", { class: "check" }, box, name, !available.includes(name) && " (not on the Credentials page)")];
-    if (g) {
-      const as = h("select", {}, h("option", { value: "env", selected: !g.file }, "as the environment variable"), h("option", { value: "file", selected: !!g.file }, "as the file ~/"));
-      const where = h("input", { autocomplete: "off", value: g.file || g.env || "", placeholder: g.file ? ".kube/config" : defaultEnv(name) });
-      const update = () => {
-        const v = where.value.trim();
-        set_(granted.map((s) => (s.name === name ? (as.value === "file" ? { name, file: v } : { name, env: v }) : s)));
-      };
-      as.addEventListener("change", () => {
-        where.value = as.value === "file" ? (name.includes("kube") ? ".kube/config" : name) : defaultEnv(name);
-        update();
-      });
-      where.addEventListener("change", update);
-      out.push(h("div", { class: "row rule" }, h("label", {}, "Given", as), h("label", {}, as.value === "file" ? "File" : "Variable", where)));
-    }
-    return h("div", { class: "form-stack" }, ...out);
+  const rows = granted.slice().sort((a, b) => a.name.localeCompare(b.name)).map((g) => {
+    const name = g.name;
+    const as = h("select", {}, h("option", { value: "env", selected: !g.file }, "as the environment variable"), h("option", { value: "file", selected: !!g.file }, "as the file ~/"));
+    const where = h("input", { autocomplete: "off", value: g.file || g.env || "", placeholder: g.file ? ".kube/config" : defaultEnv(name) });
+    const update = () => {
+      const v = where.value.trim();
+      set_(granted.map((s) => (s.name === name ? (as.value === "file" ? { name, file: v } : { name, env: v }) : s)));
+    };
+    as.addEventListener("change", () => {
+      where.value = as.value === "file" ? (name.includes("kube") ? ".kube/config" : name) : defaultEnv(name);
+      update();
+    });
+    where.addEventListener("change", update);
+    return grantedRow(ed, name + (available.includes(name) ? "" : " (not on the Credentials page)"), () => set_(granted.filter((s) => s.name !== name)),
+      h("div", { class: "row rule" }, h("label", {}, "Given", as), h("label", {}, as.value === "file" ? "File" : "Variable", where)));
   });
   return [
     help(h, "Handed to the agent when it starts. The agent can read them, unlike credentials; the console shows them as ***."),
     ...rows,
+    granted.length === 0 && h("p", { class: "muted small" }, "None given."),
+    addPicker(ed, "Add a secret…", all.filter((n) => !granted.some((s) => s.name === n)), (n) => {
+      grantSecret(ed, n, true);
+      changed(ed, true);
+    }),
     granted.length > 0 && h("div", { class: "error-box" }, "The agent can read " + (granted.length === 1 ? "this secret" : "these secrets") +
       ". A misled agent could send " + (granted.length === 1 ? "it" : "them") + " to any host it may reach, so allow only the hosts it needs."),
   ];
@@ -876,20 +967,26 @@ function variablesPart(ed) {
   if (names.length === 0) {
     return [help(h, "Values that are not secret (a region, a host name) for the agent's environment. Add them under Secrets & variables, then choose them here.")];
   }
+  const has = (n) => Object.prototype.hasOwnProperty.call(env, n);
+  const take = (n, on) => {
+    if (on) {
+      grantVariable(ed, n, true);
+    } else {
+      const next = { ...env };
+      delete next[n];
+      put(ed.doc, "spec.env", Object.keys(next).length > 0 ? next : undefined);
+    }
+    changed(ed, true);
+  };
+  const given = names.filter(has);
   return [
     help(h, "Set as environment variables for the agent. Not secret: their values become part of this harness."),
-    h("div", { class: "checks" }, names.map((n) => {
-      const has = Object.prototype.hasOwnProperty.call(env, n);
-      const value = has ? env[n] : kept.get(n);
-      const differs = has && kept.has(n) && kept.get(n) !== env[n];
-      return checkbox(ed, n + " = " + value + (differs ? " (the page now says " + kept.get(n) + ")" : "") + (!kept.has(n) ? " (only in this harness)" : ""), has, (on) => {
-        const next = { ...(get(ed.doc, "spec.env") || {}) };
-        if (on) next[n] = kept.has(n) ? kept.get(n) : value;
-        else delete next[n];
-        put(ed.doc, "spec.env", Object.keys(next).length > 0 ? next : undefined);
-        changed(ed, true);
-      });
-    })),
+    ...given.map((n) => {
+      const differs = kept.has(n) && kept.get(n) !== env[n];
+      return grantedRow(ed, n + " = " + env[n] + (differs ? " (the page now says " + kept.get(n) + ")" : "") + (!kept.has(n) ? " (only in this harness)" : ""), () => take(n, false));
+    }),
+    given.length === 0 && h("p", { class: "muted small" }, "None given."),
+    addPicker(ed, "Add a variable…", names.filter((n) => !has(n) && kept.has(n)), (n) => take(n, true)),
   ];
 }
 
