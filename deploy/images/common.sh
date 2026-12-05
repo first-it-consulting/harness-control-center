@@ -143,6 +143,17 @@ hcc_tools() {
 		echo "HCC-TOOLS-ERROR apk failed: $(tail -n 3 /tmp/hcc-apk.log | tr -d '\000-\037')"
 		return 1
 	fi
+	# apk said yes; ask the database whether each granted package is
+	# really there: a skipped package, a missing file or a wrong device
+	# must fail the job, naming what is missing.
+	missing=
+	for p in $(echo "$task" | jq -r '.tools.packages[]? // empty' | sed 's/@.*//'); do
+		if ! apk info -e "$p" >/dev/null 2>&1; then missing="$missing $p"; fi
+	done
+	if [ -n "$missing" ]; then
+		echo "HCC-TOOLS-ERROR not installed:$missing"
+		return 1
+	fi
 	echo "HCC-TOOLS installed: $(echo "$task" | jq -r '.tools.packages | join(" ")')"
 }
 
