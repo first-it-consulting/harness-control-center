@@ -241,6 +241,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("PUT /api/harnesses", s.saveHarness)
 	mux.HandleFunc("DELETE /api/harnesses/{name}", s.deleteHarness)
 	mux.HandleFunc("GET /api/runners/{runner}/credentials", s.credentialList)
+	mux.HandleFunc("GET /api/runners/{runner}/tools/available", s.toolsAvailable)
 	mux.HandleFunc("PUT /api/runners/{runner}/credentials/{name}", s.credentialSet)
 	mux.HandleFunc("DELETE /api/runners/{runner}/credentials/{name}", s.credentialRemove)
 	mux.HandleFunc("GET /api/credentials", s.credentialsList)

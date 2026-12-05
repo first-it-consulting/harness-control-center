@@ -3281,6 +3281,10 @@ const ui = { h, api,
 await harnessEditor(ui, "", "");
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+// The policy picker is the one that opens and closes; the tools picker is
+// on the page all the time, so "is the policy picker open" means the one
+// inside its host, not any box that happens to look like one.
+const openPicker = () => byClass("picker").filter((c) => c.parent && (c.parent.className || "").toString().split(" ").includes("picker-host"));
 const button = (text) => walk(root).find((c) => c.tagName === "button" && c.textContent === text) || null;
 
 // Nothing chosen: the quiet line, no grid of a hundred boxes.
@@ -3290,7 +3294,7 @@ if (walk(root).filter((c) => c.tagName === "input" && c.attrs.type === "checkbox
 }
 // Open the picker: search box, recently used first, all by name.
 button("Add a saved policy").click();
-const search = byClass("picker").length ? walk(byClass("picker")[0]).find((c) => c.tagName === "input") : null;
+const search = openPicker().length ? walk(openPicker()[0]).find((c) => c.tagName === "input") : null;
 if (!search) throw new Error("the picker has no search box");
 if (!root.textContent.includes("Recently used")) throw new Error("recently used policies are not offered first");
 const rows = byClass("picker-row");
@@ -3307,10 +3311,10 @@ if (shown.length !== 1 || !shown[0].textContent.includes("github")) {
 }
 // Escape closes the picker.
 fireKey("Escape");
-if (byClass("picker").length !== 0) throw new Error("Escape left the picker open");
+if (openPicker().length !== 0) throw new Error("Escape left the picker open");
 // Open again and choose by Enter: the first row becomes a chip.
 button("Add a saved policy").click();
-const s2 = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+const s2 = walk(openPicker()[0]).find((c) => c.tagName === "input");
 s2.value = "thing 42";
 s2.fire("input");
 s2.fire("keydown", { key: "Enter", preventDefault: () => {} });
@@ -3319,11 +3323,163 @@ if (!chosenRow) throw new Error("Enter did not choose the first row");
 if (!walk(chosenRow).map((c) => c.textContent || "").join("").includes("from policy pol42")) throw new Error("the chosen policy is not named as the source");
 if (walk(chosenRow).some((c) => c.tagName === "button" && c.textContent === "Remove")) throw new Error("a policy's host offers a Remove");
 // The picker closed with the choice (the form re-rendered).
-if (byClass("picker").length !== 0) throw new Error("the picker stayed open after a choice");
+if (openPicker().length !== 0) throw new Error("the picker stayed open after a choice");
 // Taking a policy back off is the Network page's job, and the row says
 // so rather than offering a Remove it cannot honour.
 const src = walk(chosenRow).find((c) => ((c.getAttribute && c.getAttribute("title")) || "").includes("Network page"));
 if (!src) throw new Error("the policy row does not say where to change it");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestToolsPicker checks the tools section of the harness form (ADR-0026):
+// the chosen tools as removable chips, the search asking the runner rather
+// than filtering a list the page already has, and the one plain line the
+// form shows when the runner's mirror is not answering.
+func TestToolsPicker(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+// What the runner offers. The picker must ask for it; it has no list here.
+const asked = [];
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: { "claude-code": ["git@2.47-r0"] } } }];
+  if (path.startsWith("/api/runners/local/tools/available")) {
+    asked.push(path);
+    const q = new URL("http://x" + path).searchParams.get("q") || "";
+    const all = ["git", "make", "ripgrep"];
+    return { names: all.filter((n) => n.startsWith(q)), mirror: "ok" };
+  }
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const text = () => root.textContent || "";
+
+// The search asks the runner, and the answer becomes rows.
+await settle(); await settle();
+if (asked.length === 0) throw new Error("the picker never asked the runner what it can offer");
+// Two kinds of row share a class: a name the runner offered, and the one
+// row that adds whatever was typed. Counting them together would hide
+// whether the suggestion list is right, so each is counted on its own.
+const rows = () => byClass("picker-row").filter((r) => !byClass("picker-free").includes(r));
+const freeRows = () => byClass("picker-free");
+if (rows().length !== 3) throw new Error("the picker shows " + rows().length + " rows, want the 3 the runner offered");
+if (!text().includes("No tools chosen.")) throw new Error("an empty choice is not said");
+
+// Choosing one makes a chip that can be taken back off.
+rows().find((r) => (r.textContent || "").includes("make")).click();
+if (!text().includes("make")) throw new Error("the chosen tool is not shown");
+const chip = byClass("policy-chip").find((c) => (c.textContent || "").includes("make"));
+if (!chip) throw new Error("the chosen tool is not a chip");
+if (!text().includes("git (2.47)")) throw new Error("the version the runner reported is not shown");
+// A tool already chosen is not offered again.
+if (rows().some((r) => (r.textContent || "").includes("make"))) throw new Error("a chosen tool is still offered");
+
+// Taking it off puts it back in the list.
+walk(chip).find((c) => c.tagName === "button").click();
+if (text().includes("No tools chosen.") === false) throw new Error("taking the tool off did not empty the choice");
+if (!rows().some((r) => (r.textContent || "").includes("make"))) throw new Error("taking a tool off did not offer it again");
+
+// Typing asks the runner again, with the prefix, and waits before it does.
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "rip";
+search.fire("input");
+if (asked.length !== 1) throw new Error("typing asked the runner " + (asked.length - 1) + " more times at once");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (asked.length !== 2) throw new Error("the typed prefix was never searched for");
+if (!asked[1].includes("q=rip")) throw new Error("the search did not carry the prefix: " + asked[1]);
+if (rows().length !== 1) throw new Error("the search for rip shows " + rows().length + " rows");
+if (!rows()[0].textContent.includes("ripgrep")) throw new Error("the search for rip did not offer ripgrep");
+// "rip" is a prefix, not a name, so it is offered as something to add too.
+if (freeRows().length !== 1) throw new Error("a prefix shows " + freeRows().length + " free rows, want 1");
+
+// But a typed name that the runner did offer is not offered twice.
+search.value = "ripgrep";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (rows().length !== 1 || freeRows().length !== 0) {
+  throw new Error("a name the runner listed is offered " + rows().length + " times as a match and " + freeRows().length + " times as a typed name");
+}
+
+// A name the runner does not list can still be added: it is checked when
+// the run starts, and hiding the field would hide that failure instead.
+search.value = "nosuchtool";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+const free = freeRows()[0];
+if (!free || !free.textContent.includes("Add nosuchtool")) throw new Error("a typed name offers no way to add it");
+if (rows().length !== 0) throw new Error("a name the runner does not list still shows " + rows().length + " matches");
+free.click();
+if (!text().includes("nosuchtool")) throw new Error("the typed name was not added");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestToolsPickerWhenTheMirrorIsDown: a runner whose mirror is not
+// answering still lists its own tools, and says so in one plain line
+// rather than failing the whole section.
+func TestToolsPickerWhenTheMirrorIsDown(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: { "claude-code": ["git@2.47-r0"] } } }];
+  if (path.startsWith("/api/runners/local/tools/available")) return { names: ["git"], mirror: "unreachable" };
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+await settle(); await settle();
+const text = root.textContent || "";
+// The tools it does have are still offered...
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a mirror that is down took the runner's own tools away");
+}
+// ...and the page says in one line that they are all there is.
+if (!text.includes("Only the tools this runner's own image carries are listed")) {
+  throw new Error("the page does not say the mirror is not answering: " + text.slice(0, 400));
+}
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

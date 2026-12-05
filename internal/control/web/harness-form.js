@@ -1085,25 +1085,135 @@ function variablesPart(ed) {
 
 // --- tools ---
 
+// TOOLS_SEARCH_WAIT is how long a typed prefix waits before the runner is
+// asked. "curl" is five keystrokes and one question, not five.
+const TOOLS_SEARCH_WAIT = 250;
+
+// tools is the picker for spec.permissions.tools.install (ADR-0026).
+//
+// The names come from the runner as the owner types, because the runner is
+// the only place that knows both the image's own catalog and whether its
+// package mirror is answering; the Control Center relays and keeps no list
+// of its own. A name may still be typed that the runner does not list: it
+// is checked when the run starts, which is the check that decides, and a
+// picker that hid the field would hide the failure instead.
 function tools(ed) {
-  const { h } = ed.ui;
+  const { h, set } = ed.ui;
   const image = get(ed.doc, "spec.sandbox.image") || ed.ctx.limits.defaults.image;
+  const runners = runnersFor(ed, targetOf(ed.doc));
+  // One runner answers for the search. They usually agree, and asking each
+  // of them per keystroke would multiply the one thing the wait exists to
+  // keep down.
+  const source = runners[0] || null;
+  // What a runner reported in its own status costs no round trip, so it is
+  // the floor the search builds on - and it carries the versions the picker
+  // can show beside a name.
   const offered = new Map();
-  for (const r of runnersFor(ed, targetOf(ed.doc))) {
+  for (const r of runners) {
     for (const t of (r.status.tools || {})[image] || []) offered.set(t.split("@")[0], t);
   }
-  const chosen = get(ed.doc, "spec.permissions.tools.install") || [];
-  const names = [...new Set([...offered.keys(), ...chosen.map((t) => t.split("@")[0])])].sort();
-  const more = help(h, "Need another tool? Add it on the runner's page (Runners → the runner → Tools).");
-  if (names.length === 0) return [h("p", { class: "muted" }, "The image " + image + " offers no tools to install here."), more];
+
+  const chips = h("div", {});
+  const query = h("input", { type: "search", placeholder: "Search tools to add", "aria-label": "Search tools", autocomplete: "off" });
+  const list = h("div", { class: "picker-list" });
+  let typed = "";
+  let seq = 0; // which search is the newest; an older answer is dropped
+  let timer = null;
+  let answer = { names: null, mirror: "", failed: "" };
+
+  const chosenNames = () => (get(ed.doc, "spec.permissions.tools.install") || []).map((t) => t.split("@")[0]);
+
+  const add = (name) => {
+    const n = String(name || "").trim();
+    if (n === "" || chosenNames().includes(n)) return;
+    put(ed.doc, "spec.permissions.tools.install", [...chosenNames(), n]);
+    changed(ed);
+    typed = "";
+    query.value = "";
+    render();
+  };
+  const drop = (name) => {
+    put(ed.doc, "spec.permissions.tools.install", chosenNames().filter((n) => n !== name));
+    changed(ed);
+    render();
+  };
+
+  const render = () => {
+    const chosen = chosenNames();
+    set(chips, chosen.length === 0
+      ? h("p", { class: "muted" }, "No tools chosen.")
+      : h("ul", { class: "chips" }, chosen.map((n) => h("li", { class: "policy-chip" },
+          toolLabel(offered.get(n) || n),
+          h("button", { type: "button", "aria-label": "Remove " + n, onclick: () => drop(n) }, "×")))));
+
+    const rows = (answer.names || []).filter((n) => !chosen.includes(n));
+    const wanted = typed.trim();
+    // A name the runner did not list can still be added.
+    const free = wanted !== "" && !rows.includes(wanted) && !chosen.includes(wanted)
+      ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
+          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " - checked when the run starts"))
+      : null;
+    set(list,
+      answer.failed
+        ? h("p", { class: "muted" }, answer.failed + " You can still type a name; it is checked when the run starts.")
+        : null,
+      answer.mirror !== "" && answer.mirror !== "ok"
+        ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: its package mirror is not answering.")
+        : null,
+      answer.names !== null && answer.names.length === 0 && answer.mirror === "none"
+        ? h("p", { class: "muted" }, "The image " + image + " carries no tools, and this runner has no package mirror configured.")
+        : null,
+      rows.length === 0 && free === null && answer.failed === "" && answer.names === null
+        ? h("p", { class: "muted" }, "Looking for tools...")
+        : null,
+      rows.length === 0 && free === null && answer.names !== null && answer.names.length > 0
+        ? h("p", { class: "muted" }, "Every tool matching is already chosen.")
+        : null,
+      rows.map((n) => h("button", { type: "button", class: "picker-row", onclick: () => add(n) },
+        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - Add"))),
+      free);
+  };
+
+  const search = async () => {
+    const mine = ++seq;
+    if (source === null) {
+      answer = { names: null, mirror: "", failed: "No runner answers for this target." };
+      render();
+      return;
+    }
+    try {
+      const out = await ed.ui.api("GET", "/api/runners/" + encodeURIComponent(source.name)
+        + "/tools/available?image=" + encodeURIComponent(image) + "&q=" + encodeURIComponent(typed.trim()));
+      if (mine !== seq || !query.isConnected) return;
+      answer = { names: out.names || [], mirror: out.mirror || "", failed: "" };
+    } catch (err) {
+      if (mine !== seq || !query.isConnected) return;
+      answer = { names: null, mirror: "", failed: err.message || "The runner could not be reached." };
+    }
+    render();
+  };
+
+  query.addEventListener("input", () => {
+    typed = query.value;
+    clearTimeout(timer);
+    timer = setTimeout(search, TOOLS_SEARCH_WAIT);
+  });
+  query.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    // Enter is a browser's submit inside a form; adding what is typed is
+    // what this search box means by it.
+    e.preventDefault();
+    const first = walkAll(list).find((c) => c.classList && c.classList.contains("picker-row"));
+    if (first) first.click();
+    else if (typed.trim() !== "") add(typed);
+  });
+
+  render();
+  search();
   return [
-    help(h, "Installed into the sandbox before the agent starts, from the runner's checked package list. The agent cannot install anything else."),
-    h("div", { class: "checks" }, names.map((n) => checkbox(ed, toolLabel(offered.get(n) || n), chosen.some((t) => t.split("@")[0] === n), (on) => {
-      const next = on ? [...chosen, n] : chosen.filter((t) => t.split("@")[0] !== n);
-      put(ed.doc, "spec.permissions.tools.install", next);
-      changed(ed);
-    }))),
-    more,
+    help(h, "Installed into the sandbox before the agent starts. The agent cannot install anything else."),
+    chips,
+    h("div", { class: "picker" }, query, list),
   ];
 }
 
