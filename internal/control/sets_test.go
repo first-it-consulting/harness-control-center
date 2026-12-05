@@ -3,6 +3,7 @@ package control
 import (
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +30,8 @@ func TestSetsThroughTheUI(t *testing.T) {
 	if len(out.Sets) != 2 || out.Sets[0].Name != "cloud" || out.Sets[0].Variables == nil {
 		t.Errorf("list = %+v", out.Sets)
 	}
-	if fi, err := os.Stat(ts.s.setsPath()); err != nil || fi.Mode().Perm()&0o077 != 0 {
+	// File modes mean nothing on Windows; the file only has to exist there.
+	if fi, err := os.Stat(ts.s.setsPath()); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0) {
 		t.Errorf("sets file: %v %v", fi, err)
 	}
 
