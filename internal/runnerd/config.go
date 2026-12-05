@@ -161,6 +161,9 @@ func (c *Config) NetworkConfig() (*firecracker.NetworkConfig, error) {
 
 // FirecrackerConfig configures the Firecracker sandbox provider.
 type FirecrackerConfig struct {
+	// ToolsMaxBytes caps the per-job tools.ext4 the runner stages (ADR-0026);
+	// the helper's own root-owned configuration, never the caller's.
+	ToolsMaxBytes int64 `yaml:"toolsMaxBytes,omitempty"`
 	// Helper is the root-owned hcc-helper the runner calls through sudo.
 	Helper      string `yaml:"helper"`
 	Jailer      string `yaml:"jailer"`

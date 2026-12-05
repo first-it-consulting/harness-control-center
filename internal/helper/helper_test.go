@@ -690,6 +690,11 @@ func TestStartLinksTheToolCatalog(t *testing.T) {
 	_ = os.Chmod(img.Tools, 0o644) //nolint:gosec // as above
 	e.cfg.Images["base"] = img
 	e.stageJob1(t)
+	// Without a staged per-job tools.ext4 the image's catalog is linked,
+	// as it always was.
+	if err := os.Remove(filepath.Join(e.stage, "job-1", "tools.ext4")); err != nil {
+		t.Fatal(err)
+	}
 	if code, stderr := e.call(append(e.start, "--tools")...); code != 0 {
 		t.Fatalf("start: %s", stderr)
 	}
@@ -699,13 +704,94 @@ func TestStartLinksTheToolCatalog(t *testing.T) {
 	}
 }
 
+// TestStagedToolsWinsOverTheImage pins the precedence: a per-job
+// tools.ext4 the runner staged is what the guest installs from, even
+// when the image carries a catalog.
+func TestStagedToolsWinsOverTheImage(t *testing.T) {
+	e := newEnv(t)
+	img := e.cfg.Images["base"]
+	img.Tools = filepath.Join(filepath.Dir(img.RootFS), "tools.ext4")
+	if err := os.WriteFile(img.Tools, []byte("catalog"), 0o644); err != nil { //nolint:gosec // images are world-readable, root-writable
+		t.Fatal(err)
+	}
+	_ = os.Chmod(img.Tools, 0o644) //nolint:gosec // as above
+	e.cfg.Images["base"] = img
+	e.stageJob1(t)
+	if code, stderr := e.call(append(e.start, "--tools")...); code != 0 {
+		t.Fatalf("start: %s", stderr)
+	}
+	got, err := os.ReadFile(filepath.Join(firecracker.JailDir(e.base, "job-1"), "root", "tools.ext4"))
+	if err != nil || string(got) != "content of tools.ext4" {
+		t.Errorf("tools.ext4 = %q, %v", got, err)
+	}
+}
+
+// TestStagedToolsRefusals pins what the helper refuses in a staged
+// per-job tools.ext4: a symlink, a group- or world-writable file, and one
+// over the cap from its own root-owned configuration.
+func TestStagedToolsRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prep func(t *testing.T, e *env, dir string)
+	}{
+		{"symlink", func(t *testing.T, _ *env, dir string) {
+			target := filepath.Join(dir, "real")
+			if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, "tools.ext4")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"writable", func(t *testing.T, _ *env, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "tools.ext4"), []byte("x"), 0o666); err != nil { //nolint:gosec // the unsafe mode is the point
+				t.Fatal(err)
+			}
+			_ = os.Chmod(filepath.Join(dir, "tools.ext4"), 0o666) //nolint:gosec // the unsafe mode is the point
+		}},
+		{"too big", func(t *testing.T, e *env, dir string) {
+			e.cfg.ToolsMaxBytes = 4
+			if err := os.WriteFile(filepath.Join(dir, "tools.ext4"), []byte("too long"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			img := e.cfg.Images["base"]
+			img.Tools = filepath.Join(filepath.Dir(img.RootFS), "tools.ext4")
+			if err := os.WriteFile(img.Tools, []byte("catalog"), 0o644); err != nil { //nolint:gosec // as above
+				t.Fatal(err)
+			}
+			_ = os.Chmod(img.Tools, 0o644) //nolint:gosec // as above
+			e.cfg.Images["base"] = img
+			dir := e.stageJob1(t)
+			if err := os.Remove(filepath.Join(dir, "tools.ext4")); err != nil {
+				t.Fatal(err)
+			}
+			tc.prep(t, e, dir)
+			if code, _ := e.call(append(e.start, "--tools")...); code == 0 {
+				t.Error("start accepted a bad staged tools.ext4")
+			}
+			if _, err := os.Stat(firecracker.JailDir(e.base, "job-1")); err == nil {
+				t.Error("a jail was left behind")
+				_ = os.RemoveAll(firecracker.JailDir(e.base, "job-1"))
+			}
+		})
+	}
+}
+
 func TestToolsNeedACatalog(t *testing.T) {
 	e := newEnv(t)
 	e.stageJob1(t)
 	if code, stderr := e.call(append(e.start, "--tools")...); code == 0 || !strings.Contains(stderr, "no tool catalog") {
 		t.Fatalf("start with --tools and no catalog: %d %s", code, stderr)
 	}
-	// Not root's: refused, like an image.
+	// Not root's: refused, like an image. Without a staged per-job file,
+	// so the image's own catalog is what gets validated.
+	if err := os.Remove(filepath.Join(e.stage, "job-1", "tools.ext4")); err != nil {
+		t.Fatal(err)
+	}
 	img := e.cfg.Images["base"]
 	img.Tools = filepath.Join(filepath.Dir(img.RootFS), "tools.ext4")
 	if err := os.WriteFile(img.Tools, []byte("catalog"), 0o666); err != nil { //nolint:gosec // the unsafe mode is the point
