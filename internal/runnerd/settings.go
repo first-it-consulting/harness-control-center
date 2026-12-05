@@ -219,6 +219,14 @@ func withSettings(data []byte, s Settings) ([]byte, error) {
 	if err := enc.Close(); err != nil {
 		return nil, err
 	}
+	// The YAML encoder does not always write back what it read: odd keys
+	// (a mapping or a comment as a key) can come out as a document that no
+	// longer parses. Refuse to write such a file rather than break the
+	// runner's configuration.
+	var check map[string]any
+	if err := yaml.Unmarshal(buf.Bytes(), &check); err != nil {
+		return nil, errors.New("runnerd: the configuration cannot be rewritten safely; edit the file by hand")
+	}
 	return buf.Bytes(), nil
 }
 

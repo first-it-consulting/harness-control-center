@@ -43,6 +43,10 @@ func (r Risk) String() string {
 //	+1 controls other agents  +3 decides approvals for them by its prompt
 //
 // 0 is low, 1-2 medium, 3+ high.
+//
+// A reason may also be said without scoring: some things are worth telling
+// the person deciding whether to start a harness even though they add no
+// risk of their own. Those are marked where they are added.
 func (e *Engine) Risk() (Risk, []string) {
 	p := e.h.Spec.Permissions
 	score := 0
@@ -51,6 +55,8 @@ func (e *Engine) Risk() (Risk, []string) {
 		score += n
 		why = append(why, reason)
 	}
+	// say is bump without the score.
+	say := func(reason string) { why = append(why, reason) }
 	if len(p.Network.Egress) > 0 {
 		// One pass decides whether anything is wildcarded: a host like
 		// "*.example.com" opens every name under it, which is a different
@@ -93,6 +99,15 @@ func (e *Engine) Risk() (Risk, []string) {
 	}
 	if p.Network.AllowPrivateNetworks {
 		bump(2, "can reach your private network")
+	}
+	if len(p.Tools.Install) > 0 {
+		// Said, but not scored (ADR-0026): the runner host reaches its mirror
+		// at job time to fetch what the image's catalog does not carry, which
+		// is worth telling someone deciding whether to start this. It is not
+		// a risk the agent gains - it cannot install packages itself, and
+		// every package is checked before it is installed - so it adds no
+		// score and cannot raise the rating on its own.
+		say("may make the runner fetch packages from its mirror")
 	}
 	if m := e.h.Spec.Model; m != nil {
 		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
@@ -234,8 +249,11 @@ func (e *Engine) Explain() []string {
 	}
 
 	if len(p.Tools.Install) > 0 {
+		// Both sources are named because the policy cannot know which runner
+		// will run this, and so cannot know whether a pick is already in the
+		// image's catalog or has to be fetched (ADR-0026).
 		lines = append(lines, "Gets these tools installed before it starts: "+strings.Join(p.Tools.Install, ", ")+
-			". They come from the runner's own catalog of signed packages. The agent cannot install system packages itself; what it can download is limited by its network access.")
+			". They come from the runner's image catalog, or the runner fetches them from its pinned Alpine mirror and checks them against that mirror's signed index. Either way apk inside the sandbox verifies each package's own signature before it installs it. The agent cannot install system packages itself; what it can download is limited by its network access.")
 	}
 
 	if p.Subagents.Max == 0 {

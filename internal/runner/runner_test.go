@@ -1281,3 +1281,39 @@ func TestForwardsForExactHosts(t *testing.T) {
 		t.Errorf("no network, forwards %+v", f)
 	}
 }
+
+// TestToolsDenyList pins the admin's brake: a name in HCC_TOOLS is
+// refused even when the harness asks for it and the image offers it.
+func TestToolsDenyList(t *testing.T) {
+	p := newFakeProvider()
+	r := toolsRunner(t, p)
+	t.Setenv("HCC_TOOLS", "python3")
+	_, err := r.Submit(harness(t, "  permissions: {tools: {install: [python3]}}\n"))
+	if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+		t.Fatalf("Submit = %v, want the admin's refusal", err)
+	}
+	if len(p.startedSpecs()) != 0 {
+		t.Error("a denied tool still started a job")
+	}
+}
+
+// TestTaskForRefusesToolsWithoutBothHalves pins the guarantee: a task that
+// grants tools must name both the packages and the files, and either half
+// missing is refused at construction, so the guest is never booted without
+// a granted tool. Files without packages is the half that used to slip
+// through: the guest verifies by package name, so such a task would check
+// nothing and report an empty install.
+func TestTaskForRefusesToolsWithoutBothHalves(t *testing.T) {
+	h := &spec.Harness{Spec: spec.Spec{Runtime: "claude-code"}}
+	for name, tt := range map[string]*TaskTools{
+		"packages, no files": {Packages: []string{"jq@1.8.2-r0"}},
+		"files, no packages": {Files: []string{"jq-1.8.2-r0.apk"}},
+	} {
+		if _, err := taskFor(h, nil, tt, nil, nil); err == nil || !strings.Contains(err.Error(), "without both package names and package files") {
+			t.Errorf("%s: taskFor = %v, want the refusal", name, err)
+		}
+	}
+	if _, err := taskFor(h, nil, &TaskTools{Packages: []string{"jq@1.8.2-r0"}, Files: []string{"jq-1.8.2-r0.apk"}}, nil, nil); err != nil {
+		t.Fatalf("taskFor with both halves: %v", err)
+	}
+}

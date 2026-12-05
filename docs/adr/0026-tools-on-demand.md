@@ -1,0 +1,76 @@
+# ADR-0026: Tools are fetched on demand from a signed mirror
+
+- Status: accepted
+- Date: 2026-12-05
+- Amends: ADR-0010
+
+## Context
+
+ADR-0010 gives each image a static catalog: the packages the image offers
+are fetched at runner install time, signed, and shipped in a read-only
+drive that init mounts and installs from, offline. The catalog is only as
+current as the last runner install, every offered package costs install
+and boot time whether or not a job uses it, and a harness naming a package
+outside the catalog is refused outright.
+
+## Decision
+
+- **The harness picks, pinned.** `spec.permissions.tools.install` keeps
+  picking packages, by name or by `name@version`. A pinned version the
+  mirror no longer offers is refused with a plain message; there is no
+  silent upgrade. A pick without a version is resolved at run time: the
+  runner takes the latest version the mirror's index carries when the job
+  starts, records the resolved version on the job (the run shows it), and
+  the explanation says "latest at run time" for it. The explanation shows
+  the exact versions chosen.
+- **One mirror, pinned keys.** Each image names one https mirror in the
+  runner config (`images.<name>.tools.mirror`) and a directory of public
+  keys pinned at install time (`images.<name>.tools.keys`). The runner
+  never speaks http and never follows a redirect to another host. The
+  default mirror is `https://dl-cdn.alpinelinux.org`; the runner's
+  Settings card will show and edit it (a follow-up, not this change), so
+  the setting stays one the UI can change.
+- **Verify before trusting.** The mirror's APKINDEX is fetched and its
+  own signature verified against the pinned keys: the signature member
+  sits first in the index's first gzip member and covers the raw bytes of
+  the gzip members that follow it. Every `.apk` is bound to that signed
+  index by the index's `C:` checksum - SHA-1 of the raw bytes of the
+  package's control gzip member, carried as "Q1" plus base64 - checked
+  before anything is written. A mismatch is refused and never cached.
+  Each package's own signature and data hash are verified by `apk` in
+  the guest at install time (the ADR-0010 init contract is unchanged);
+  the runner does not re-implement apk's streaming signature scheme -
+  the authoritative verifier stays apk. `C:` being SHA-1 is Alpine's
+  design: accepted, and documented as such.
+- **The cache is content-addressed.** Fetched files land in a runner-side
+  cache keyed by checksum, written atomically with a lock per package; a
+  corrupt or partial entry is detected on read and refetched. The
+  install-time `tools.ext4` seeds the cache, so the defaults cost nothing
+  at job time and an offline install keeps working. The cached index is
+  refreshed at most every 6 hours (`tools.indexTTL`, configurable), so a
+  stale cache cannot keep an old index forever.
+- **Staging is per job.** A job whose tools are not all in the static
+  catalog stages exactly the files it needs into a fresh read-only ext4
+  (`mke2fs -d`), attached as the catalog device; init is unchanged. A
+  runner without `mke2fs` refuses such a job with a plain message.
+- **The admin's brake.** `HCC_TOOLS` becomes an optional deny list, read
+  at runner start (the environment, else `/etc/hcc/tools`). Deny wins over
+  any pick and over any dependency the closure pulls in: a denied
+  dependency refuses the whole job, naming it, because a job without a
+  tool it asked for is not the job the user saw explained.
+- **Bounded.** Byte caps per file, per job and for the whole cache, and a
+  fetch timeout; each limit is tested.
+
+## Consequences
+
+- The runner host gains egress to the mirror at job time; the risk rating
+  and the explanation say so.
+- The first run of a tool pays the fetch; later runs are cache hits.
+- The cache grows under the total cap; pruning is out of scope, the cap
+  bounds it.
+- Tools are as current as the mirror's index at fetch time; a pinned
+  version refuses rather than drifts.
+- Mac runners: static catalog only until staging works without `mke2fs`.
+  Open point for the user: a Go ext4 writer (a new dependency, needing the
+  user's OK) or a simpler read-only image format init can mount. No
+  dependency is added now; the static catalog keeps working on a Mac.

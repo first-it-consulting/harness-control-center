@@ -26,6 +26,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox/firecracker"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox/vz"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/tools"
 	"github.com/first-it-consulting/harness-control-center/internal/version"
 )
 
@@ -95,11 +96,17 @@ func serve(configPath string, log *slog.Logger) error {
 		return err
 	}
 	store := runnerd.NewFileStore(cfg.StateDir, log)
+	toolCache, err := tools.Open(filepath.Join(cfg.StateDir, "tools-cache"))
+	if err != nil {
+		return err
+	}
 	rcfg := runner.Config{
 		Provider:            provider,
 		Target:              cfg.Target,
 		Images:              images,
 		Tools:               catalogs,
+		ToolSources:         cfg.ToolSources(),
+		ToolCache:           toolCache,
 		MaxConcurrent:       cfg.MaxConcurrent,
 		Console:             runnerd.ConsoleFunc(cfg.StateDir, log),
 		Pricing:             cfg.Pricing,

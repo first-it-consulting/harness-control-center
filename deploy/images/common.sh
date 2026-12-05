@@ -106,6 +106,19 @@ hcc_forward() {
 hcc_tools() {
 	task=$1
 	files=$(echo "$task" | jq -r '.tools.files[]? // empty') || return 1
+	packages=$(echo "$task" | jq -r '.tools.packages[]? // empty') || return 1
+	# A task that grants tools must name both halves: the packages checked
+	# after the install and the files installed from. Either missing would
+	# run the agent without a tool the harness asked for, and the check
+	# below reads the package list, so files without packages would verify
+	# nothing and report an empty install. The runner guarantees both; this
+	# is the guest's backstop.
+	if [ -n "$files" ] || [ -n "$packages" ]; then
+		if [ -z "$files" ] || [ -z "$packages" ]; then
+			echo "HCC-TOOLS-ERROR the task grants tools but names not both package names and package files"
+			return 1
+		fi
+	fi
 	[ -n "$files" ] || return 0
 	dev=$(hcc_arg hcc.tools)
 	case "$dev" in
@@ -133,6 +146,17 @@ hcc_tools() {
 	umount /tmp/hcc-tools && rmdir /tmp/hcc-tools || { echo "HCC-TOOLS-ERROR cannot unmount the catalog"; return 1; }
 	if [ "$rc" -ne 0 ]; then
 		echo "HCC-TOOLS-ERROR apk failed: $(tail -n 3 /tmp/hcc-apk.log | tr -d '\000-\037')"
+		return 1
+	fi
+	# apk said yes; ask the database whether each granted package is
+	# really there: a skipped package, a missing file or a wrong device
+	# must fail the job, naming what is missing.
+	missing=
+	for p in $(echo "$task" | jq -r '.tools.packages[]? // empty' | sed 's/@.*//'); do
+		if ! apk info -e "$p" >/dev/null 2>&1; then missing="$missing $p"; fi
+	done
+	if [ -n "$missing" ]; then
+		echo "HCC-TOOLS-ERROR not installed:$missing"
 		return 1
 	fi
 	echo "HCC-TOOLS installed: $(echo "$task" | jq -r '.tools.packages | join(" ")')"

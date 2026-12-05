@@ -37,6 +37,10 @@ const (
 var (
 	nameRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,127}$`)
 	versionRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	// indexNameRe is nameRe for a mirror's index: real Alpine indexes
+	// carry uppercase names (freeswitch-sounds-ru-RU-elena), and a name
+	// is refused for being path-shaped, never for its case.
+	indexNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
 	// fileRe: a plain file name in the catalog's top directory, nothing
 	// an installer or a shell could read as an option or a path.
 	fileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,250}\.apk$`)
@@ -119,6 +123,31 @@ func (c *Catalog) Packages() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// Resolved lists the grants as name@version, an unpinned name taking the
+// image's version: what the job's record carries, so a run can be read
+// back against the packages it actually got.
+func (c *Catalog) Resolved(grants []string) ([]string, error) {
+	var errs []error
+	out := make([]string, 0, len(grants))
+	for _, g := range grants {
+		if !spec.ValidPackage(g) {
+			errs = append(errs, fmt.Errorf("invalid package reference %q", g))
+			continue
+		}
+		name, version, _ := strings.Cut(g, "@")
+		p, ok := c.pkgs[name]
+		switch {
+		case !ok:
+			errs = append(errs, fmt.Errorf("tool %s is not offered by this runner's image", name))
+		case version != "" && version != p.Version:
+			errs = append(errs, fmt.Errorf("tool %s is offered in version %s, not %s", name, p.Version, version))
+		default:
+			out = append(out, name+"@"+p.Version)
+		}
+	}
+	return out, errors.Join(errs...)
 }
 
 // Resolve returns the packages that grants (spec.permissions.tools.install

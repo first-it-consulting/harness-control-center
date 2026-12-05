@@ -57,7 +57,10 @@ type Config struct {
 	// StagingBase is the runner's directory of prepared VM files:
 	// StagingBase/<id>/{vmlinux,rootfs.ext4,config.json}.
 	StagingBase string
-	CgroupRoot  string
+	// ToolsMaxBytes caps a per-job tools.ext4 the runner stages (ADR-0026),
+	// from this root-owned configuration and never from the caller.
+	ToolsMaxBytes int64
+	CgroupRoot    string
 	// RunnerUID is the only user allowed to call the helper and the
 	// required owner of staged files.
 	RunnerUID int
@@ -91,6 +94,10 @@ const (
 	MaxConfigBytes = 1 << 20
 	MaxTaskBytes   = sandbox.MaxTaskBytes + 512 // padded to whole sectors
 	MaxBundleBytes = sandbox.MaxBundleBytes + 512
+	// MaxToolsBytes caps a per-job tools.ext4 the runner stages (ADR-0026);
+	// the helper's own root-owned configuration may lower it, never the
+	// caller's say so.
+	MaxToolsBytes = 512 << 20
 )
 
 // Deps are the side effects, replaceable in tests.
@@ -129,6 +136,9 @@ func run(cfg Config, args []string, callerUID int, d Deps, stdout io.Writer) err
 	}
 	if err := cfg.Jailer.Validate(); err != nil {
 		return err
+	}
+	if cfg.ToolsMaxBytes <= 0 {
+		cfg.ToolsMaxBytes = MaxToolsBytes
 	}
 	if !cleanAbs(cfg.StagingBase) || !cleanAbs(cfg.CgroupRoot) {
 		return errors.New("staging base and cgroup root must be clean absolute paths")
@@ -254,6 +264,7 @@ var stagedFiles = []struct {
 	{"config.json", MaxConfigBytes, false},
 	{"task.img", MaxTaskBytes, true},
 	{"bundle.img", MaxBundleBytes, true},
+	{"tools.ext4", MaxToolsBytes, true},
 }
 
 // MinFreeBytes must remain free on the jail filesystem after a jail is
@@ -318,7 +329,11 @@ func buildJail(cfg Config, d Deps, base string, req firecracker.StartRequest, im
 	}()
 	var total int64
 	for _, sf := range stagedFiles {
-		f, err := openStaged(staging, sf.name, cfg.RunnerUID, sf.limit)
+		limit := sf.limit
+		if sf.name == "tools.ext4" && cfg.ToolsMaxBytes < limit {
+			limit = cfg.ToolsMaxBytes
+		}
+		f, err := openStaged(staging, sf.name, cfg.RunnerUID, limit)
 		if errors.Is(err, unix.ENOENT) && sf.optional {
 			continue
 		}
@@ -331,7 +346,11 @@ func buildJail(cfg Config, d Deps, base string, req firecracker.StartRequest, im
 	// The image must be root's all the way up: the runner chooses only
 	// its name.
 	images := map[string]string{"vmlinux": img.Kernel, "rootfs.ext4": img.RootFS}
-	if req.Tools {
+	// A per-job tools.ext4 the runner staged wins over the image's
+	// catalog: the copy loop has already put it in the jail root, and the
+	// guest's init installs from whichever device it finds there. Without
+	// one, the image's catalog is linked as it always was.
+	if req.Tools && files["tools.ext4"] == nil {
 		images["tools.ext4"] = img.Tools
 	}
 	for _, p := range images {
@@ -553,6 +572,10 @@ func openStaged(staging *os.File, name string, runnerUID int, limit int64) (*sta
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || int(st.Uid) != runnerUID || st.Nlink != 1 {
 		_ = f.Close()
 		return nil, fmt.Errorf("staged %s must be a regular, singly linked file owned by the runner", name)
+	}
+	if st.Mode&0o022 != 0 {
+		_ = f.Close()
+		return nil, fmt.Errorf("staged %s must not be group- or world-writable", name)
 	}
 	if st.Size > limit {
 		_ = f.Close()

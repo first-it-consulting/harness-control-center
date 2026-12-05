@@ -161,6 +161,9 @@ func (c *Config) NetworkConfig() (*firecracker.NetworkConfig, error) {
 
 // FirecrackerConfig configures the Firecracker sandbox provider.
 type FirecrackerConfig struct {
+	// ToolsMaxBytes caps the per-job tools.ext4 the runner stages (ADR-0026);
+	// the helper's own root-owned configuration, never the caller's.
+	ToolsMaxBytes int64 `yaml:"toolsMaxBytes,omitempty"`
 	// Helper is the root-owned hcc-helper the runner calls through sudo.
 	Helper      string `yaml:"helper"`
 	Jailer      string `yaml:"jailer"`
@@ -212,7 +215,22 @@ func (c *Config) ProxyPort() int {
 	return c.Network.ProxyPort
 }
 
+// ToolSources maps each image to its on-demand source, for the images
+// that name one.
+func (c *Config) ToolSources() map[string]tools.Source {
+	out := map[string]tools.Source{}
+	for name, img := range c.Images {
+		if img.Tools == nil || img.Tools.Mirror == "" {
+			continue
+		}
+		out[name] = tools.Source{Mirror: img.Tools.Mirror, Keys: img.Tools.Keys}
+	}
+	return out
+}
+
 // Catalogs loads the images' tool catalogs, by image name.
+
+// Catalogs parses each image's package list into a catalog (ADR-0010).
 func (c *Config) Catalogs() (map[string]*tools.Catalog, error) {
 	out := map[string]*tools.Catalog{}
 	for name, img := range c.Images {
@@ -247,6 +265,12 @@ type ToolsConfig struct {
 	Drive string `yaml:"drive"`
 	// Packages is the package list (see internal/tools).
 	Packages string `yaml:"packages"`
+	// Mirror is the https address on-demand packages are fetched from,
+	// and Keys the directory holding the public keys its index
+	// signatures are checked against. Both optional: without them a
+	// harness may only install what the catalog offers.
+	Mirror string `yaml:"mirror,omitempty"`
+	Keys   string `yaml:"keys,omitempty"`
 }
 
 var (

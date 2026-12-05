@@ -25,7 +25,9 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -190,6 +192,9 @@ func (p *Provider) Run(ctx context.Context, spec sandbox.Spec, console io.Writer
 		res.Duration = time.Since(start)
 	}()
 
+	if err := p.stageTools(staging, &spec); err != nil {
+		return res, err
+	}
 	if err := p.stage(staging, &spec, link); err != nil {
 		return res, err
 	}
@@ -504,4 +509,38 @@ func taskImage(task []byte) []byte {
 	out := make([]byte, n)
 	copy(out, task)
 	return out
+}
+
+// stageTools builds the job's tools.ext4 from the package files its
+// harness needs on demand: the files into a temp directory, mke2fs -d
+// around them, and the result into the staging directory the helper
+// already validates and links. The provider's cleanup removes the
+// staging directory on every exit path, so nothing is left behind.
+func (p *Provider) stageTools(staging string, spec *sandbox.Spec) error {
+	if len(spec.ToolPackages) == 0 {
+		return nil
+	}
+	mke2fs, err := exec.LookPath("mke2fs")
+	if err != nil {
+		return fmt.Errorf("firecracker: cannot stage tools on demand: mke2fs is not installed")
+	}
+	dir, err := os.MkdirTemp("", "hcc-tools")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	var total int64
+	for _, tp := range spec.ToolPackages {
+		if err := os.WriteFile(filepath.Join(dir, tp.Name), tp.Data, 0o600); err != nil {
+			return err
+		}
+		total += int64(len(tp.Data))
+	}
+	blocks := total/4096 + 512 + total/4096/4
+	img := filepath.Join(staging, "tools.ext4")
+	cmd := exec.Command(mke2fs, "-t", "ext4", "-q", "-b", "4096", "-d", dir, img, strconv.FormatInt(blocks, 10)) //nolint:gosec // mke2fs comes from LookPath under a fixed name
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("firecracker: stage tools: %w: %s", err, string(out))
+	}
+	return nil
 }

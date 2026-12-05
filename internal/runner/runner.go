@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,6 +59,12 @@ type Config struct {
 	// Tools are the tool catalogs by image name (ADR-0010). A harness may
 	// only install tools its image's catalog offers.
 	Tools map[string]*tools.Catalog
+	// ToolSources are the on-demand sources by image name (ADR-0026):
+	// the https mirror and the pinned keys a package not in the catalog
+	// is fetched and verified from. ToolCache is where fetched packages
+	// live between jobs.
+	ToolSources map[string]tools.Source
+	ToolCache   *tools.Cache
 	// MaxConcurrent bounds running jobs (default 1).
 	MaxConcurrent int
 	// Console returns where a job's console output goes (default:
@@ -379,7 +386,7 @@ func (r *Runner) check(h *spec.Harness) error {
 	if !slices.Contains(r.cfg.Images, h.Spec.Sandbox.Image) {
 		return fmt.Errorf("runner: unknown image %q", h.Spec.Sandbox.Image)
 	}
-	if _, _, err := r.resolveTools(h); err != nil {
+	if _, _, _, _, err := r.resolveTools(h); err != nil {
 		return err
 	}
 	if err := r.checkMCP(h); err != nil {
@@ -392,23 +399,102 @@ func (r *Runner) check(h *spec.Harness) error {
 }
 
 // resolveTools returns the packages h installs and their files.
-func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files []string, err error) {
-	grants := h.Spec.Permissions.Tools.Install
-	if len(grants) == 0 {
-		return nil, nil, nil
+// denyList is the admin's brake: the names in HCC_TOOLS, or in the file it
+// names when the environment does not carry it, are refused even when a
+// harness asks for them.
+func (r *Runner) denyList() map[string]bool {
+	src := os.Getenv("HCC_TOOLS")
+	if src == "" {
+		if b, err := os.ReadFile("/etc/hcc/tools"); err == nil {
+			src = string(b)
+		}
 	}
-	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
-	if cat == nil {
-		return nil, nil, fmt.Errorf("runner: image %q offers no tools on this runner", h.Spec.Sandbox.Image)
+	out := map[string]bool{}
+	for _, f := range strings.Fields(src) {
+		out[strings.TrimSuffix(f, "@")] = true
 	}
-	if pkgs, files, err = cat.Resolve(grants); err != nil {
-		return nil, nil, fmt.Errorf("runner: %w", err)
-	}
-	return pkgs, files, nil
+	return out
 }
 
-// needsNetwork: credentials only ever travel through the egress proxy,
-// and the subagent API is served by it.
+func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched []string, err error) {
+	grants := h.Spec.Permissions.Tools.Install
+	if len(grants) == 0 {
+		return nil, nil, nil, nil, nil
+	}
+	deny := r.denyList()
+	for _, g := range grants {
+		name, _, _ := strings.Cut(g, "@")
+		if deny[name] {
+			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is refused by this runner's admin", name)
+		}
+	}
+	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
+	if pkgs, files, resolved, fetched, _, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return pkgs, files, resolved, fetched, nil
+}
+
+// resolveToolSet resolves the grants against the image's catalog and, for
+// what the catalog does not offer, against the mirror - fetched into the
+// cache, verified, and reported as staged so the job build can say plainly
+// what it cannot do with them yet.
+func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files, resolved, fetched []string, staged bool, err error) {
+	for _, g := range grants {
+		name, _, _ := strings.Cut(g, "@")
+		if cat != nil {
+			if p2, f2, err := cat.Resolve([]string{g}); err == nil {
+				pkgs = append(pkgs, p2...)
+				files = append(files, f2...)
+				rv, err := cat.Resolved([]string{g})
+				if err != nil {
+					return nil, nil, nil, nil, false, err
+				}
+				resolved = append(resolved, rv...)
+				continue
+			}
+		}
+		src := r.cfg.ToolSources[image]
+		if src.Mirror == "" {
+			return nil, nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
+		}
+		mirror, err := tools.NewMirrorWith(src.Mirror, src.Client)
+		if err != nil {
+			return nil, nil, nil, nil, false, err
+		}
+		keys, err := tools.LoadKeys(src.Keys)
+		if err != nil {
+			return nil, nil, nil, nil, false, err
+		}
+		ix, err := tools.FetchIndex(context.Background(), mirror, keys, tools.FetchOpts{})
+		if err != nil {
+			return nil, nil, nil, nil, false, err
+		}
+		p, ok := ix.Lookup(name, "")
+		if !ok {
+			return nil, nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
+		}
+		f2, err := tools.Fetch(context.Background(), mirror, ix, r.cfg.ToolCache, name, p.Version, nil, tools.FetchOpts{})
+		if err != nil {
+			return nil, nil, nil, nil, false, err
+		}
+		// The pick is named; the files it needs are the closure Fetch
+		// returned, dependencies included, and apk resolves those.
+		pkgs = append(pkgs, p.Name)
+		files = append(files, f2...)
+		fetched = append(fetched, f2...)
+		resolved = append(resolved, p.Name+"@"+p.Version)
+		staged = true
+	}
+	// The catalog's own order was sorted and deduplicated; keep it, so
+	// the task and its record read the same way whoever resolved them.
+	slices.Sort(pkgs)
+	pkgs = slices.Compact(pkgs)
+	slices.Sort(files)
+	files = slices.Compact(files)
+	return pkgs, files, resolved, fetched, staged, nil
+}
+
 func needsNetwork(h *spec.Harness) bool {
 	p := h.Spec.Permissions
 	return len(p.Network.Egress) > 0 || len(p.Credentials) > 0 || p.Subagents.Max > 0 || len(h.Spec.MCP.Servers) > 0 || len(h.Spec.A2A.Agents) > 0
@@ -447,9 +533,20 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	if r.cfg.Results != nil {
 		diskMiB = h.Spec.Sandbox.DiskMiB
 	}
-	pkgs, files, err := r.resolveTools(h)
+	pkgs, files, resolved, fetched, err := r.resolveTools(h)
 	if err != nil {
 		return "", err
+	}
+	// The fetched packages travel with the job: the provider builds them
+	// into the staging directory as tools.ext4, and the helper links that
+	// into the jail (ADR-0026).
+	var toolPackages []sandbox.ToolPackage
+	for _, name := range fetched {
+		data, ok := r.cfg.ToolCache.GetByName(name)
+		if !ok {
+			return "", fmt.Errorf("runner: fetched tool %q is no longer in the cache", name)
+		}
+		toolPackages = append(toolPackages, sandbox.ToolPackage{Name: name, Data: data})
 	}
 	var taskTools *TaskTools
 	if len(files) > 0 {
@@ -552,22 +649,24 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	j = &job{
 		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
 			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil,
-			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog)},
+			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog),
+			Tools: resolved},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,
 		parent:  o.parent,
 		catalog: o.catalog,
 		spec: sandbox.Spec{
-			ID:        id,
-			Image:     h.Spec.Sandbox.Image,
-			Task:      task,
-			CPUs:      h.Spec.Sandbox.CPUs,
-			MemoryMiB: h.Spec.Sandbox.MemoryMiB,
-			Timeout:   h.Spec.Sandbox.Timeout.Duration,
-			Network:   network,
-			DiskMiB:   diskMiB,
-			Tools:     taskTools != nil,
+			ID:           id,
+			ToolPackages: toolPackages,
+			Image:        h.Spec.Sandbox.Image,
+			Task:         task,
+			CPUs:         h.Spec.Sandbox.CPUs,
+			MemoryMiB:    h.Spec.Sandbox.MemoryMiB,
+			Timeout:      h.Spec.Sandbox.Timeout.Duration,
+			Network:      network,
+			DiskMiB:      diskMiB,
+			Tools:        taskTools != nil,
 		},
 		meter:  meter,
 		masked: masked,
@@ -1360,6 +1459,15 @@ func initialSupervise(h *spec.Harness, catalog map[string]*spec.Harness) *Superv
 }
 
 func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSecret, catalog map[string]*spec.Harness) ([]byte, error) {
+	// A task that grants tools must name both halves: the packages the
+	// guest checks afterwards, and the files it installs from. Either one
+	// missing would boot the guest without a tool the harness asked for,
+	// and the guest's own check reads the package list, so a task with
+	// files but no packages would verify nothing. The guest refuses
+	// loudly too; this refuses first.
+	if tools != nil && (len(tools.Packages) == 0 || len(tools.Files) == 0) {
+		return nil, errors.New("runner: tools granted without both package names and package files")
+	}
 	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env,
 		Session: h.Spec.Session != nil}
 	if h.Spec.Supervise != nil {

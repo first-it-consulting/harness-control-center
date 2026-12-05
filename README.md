@@ -43,6 +43,7 @@ Risk: high
   because it can connect to 2 named hosts
   because it can act with your credentials
   because it combines network access with credentials
+  because it may make the runner fetch packages from its mirror
   because it runs again and again without anyone watching
 
 • Runs the claude-code agent on server homelab-01.
@@ -51,7 +52,7 @@ Risk: high
 • Starts automatically on the cron schedule "0 2 * * *" (times in UTC), without anyone watching, until you pause or delete the schedule. A run is skipped while the previous one is still going. Every run has the limits above. If nobody contacts its runner for a while (72 hours unless the runner is set otherwise), the schedule pauses.
 • Can connect only to: gitlab.com, registry.npmjs.org.
 • Can act as you using: gitlab-my-team. The agent never sees these secrets.
-• Gets these tools installed before it starts: nodejs, npm. They come from the runner's own catalog of signed packages. The agent cannot install system packages itself; what it can download is limited by its network access.
+• Gets these tools installed before it starts: nodejs, npm. They come from the runner's image catalog, or the runner fetches them from its pinned Alpine mirror and checks them against that mirror's signed index. Either way apk inside the sandbox verifies each package's own signature before it installs it. The agent cannot install system packages itself; what it can download is limited by its network access.
 • Cannot start other agents.
 • Asks you before: git.push, http.delete. To catch these, every connection it makes is inspected (only HTTPS works then). While it waits, the job pauses but its time limit keeps running; if nobody decides in time (30 minutes by default), the action is refused.
 ```

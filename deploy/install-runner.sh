@@ -52,6 +52,9 @@ FC_SHA256="06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558"
 KERNEL_URL="https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/20261023-dd7c24b0d165-0/x86_64/vmlinux-6.1.188"
 KERNEL_SHA256="fc7a33d23a629d64db61ddf12789c737c12edb1702a5ce9d5546b95ca21dc6ca"
 ALPINE_VERSION="3.24.3"
+# The mirror on-demand packages come from: the image's own Alpine release,
+# its main repository for this architecture (ADR-0026).
+MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}/main/x86_64"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-minirootfs-${ALPINE_VERSION}-x86_64.tar.gz"
 ALPINE_SHA256="f8e1cafba9b1b283b5d30d06f9885c8d2bc161ffe9083ade8e2e157813a53407"
 
@@ -70,6 +73,18 @@ fetch_asset() { # url sha256 dest
 for tool in curl sha256sum tar; do
 	command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 1; }
 done
+# The tool catalogs and the per-job staging drive are ext4 images: mkfs.ext4
+# (e2fsprogs) is not optional, and a host may not have it yet (ADR-0026).
+if ! command -v mkfs.ext4 >/dev/null; then
+	echo "== installing e2fsprogs (mkfs.ext4)"
+	if command -v apt-get >/dev/null; then sudo apt-get install -y e2fsprogs
+	elif command -v apk >/dev/null; then sudo apk add e2fsprogs
+	elif command -v dnf >/dev/null; then sudo dnf install -y e2fsprogs
+	elif command -v yum >/dev/null; then sudo yum install -y e2fsprogs
+	else echo "missing mkfs.ext4 and no known package manager" >&2; exit 1
+	fi
+	command -v mkfs.ext4 >/dev/null || { echo "missing mkfs.ext4" >&2; exit 1; }
+fi
 mkdir -p "$ASSETS"
 if [[ ! -x $ASSETS/firecracker || ! -x $ASSETS/jailer ]]; then
 	fetch_asset "https://github.com/firecracker-microvm/firecracker/releases/download/${FC_VERSION}/firecracker-${FC_VERSION}-x86_64.tgz" \
@@ -253,6 +268,12 @@ else
 	sudo chroot "$tree" /usr/local/bin/claude --version
 	if [[ -n $TOOLS ]]; then
 		build_catalog "$tree" "$build/catalog"
+		# The release's signing keys, pinned next to the runner: the
+		# on-demand index is verified against them (ADR-0026).
+		sudo mkdir -p /etc/hcc/tools-keys
+		sudo cp "$tree"/etc/apk/keys/*.pub /etc/hcc/tools-keys/
+		sudo chmod 0644 /etc/hcc/tools-keys/*.pub
+		sudo chown -R root:root /etc/hcc/tools-keys
 	fi
 	sudo umount "$tree/proc" "$tree/dev"
 	sudo rm -f "$tree/etc/resolv.conf"
@@ -310,7 +331,7 @@ images:
   claude-code:
     kernel: $IMAGES/claude-code/vmlinux
     rootfs: $IMAGES/claude-code/rootfs.ext4
-$(if sudo test -f "$IMAGES/claude-code/tools.txt"; then printf '    tools:\n      drive: %s\n      packages: %s\n' "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt"; fi)
+$(if sudo test -f "$IMAGES/claude-code/tools.txt"; then printf '    tools:\n      drive: %s\n      packages: %s\n      mirror: %s\n      keys: /etc/hcc/tools-keys\n' "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt" "$MIRROR"; fi)
 # Credential broker store (root:$RUN_USER 0640).
 credentials: /etc/hcc/credentials.yaml
 # Sandbox links: one /30 per VM; must not overlap any real network.
