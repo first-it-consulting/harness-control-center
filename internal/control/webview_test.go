@@ -4427,3 +4427,22 @@ if (!walk(root).find((c) => c.tagName === "button" && c.textContent === "Allow")
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
+
+// TestKeepsPrivatePermission pins the review's logic check: the
+// permission decision counts EVERY private row left in the egress list -
+// the model's own host, a credential's, a policy's, or an added one - so
+// removing an added private host never cuts the agent off from its own
+// model, and removing the last private row turns the permission off.
+func TestKeepsPrivatePermission(t *testing.T) {
+	runViewTest(t, `
+const { keepsPrivatePermission, isPrivateHost } = await import(new URL("__HARNESS_FORM_JS__"));
+const model = "helges-macbook-pro.fritz.box";
+if (!isPrivateHost(model) || !isPrivateHost("nas.lan") || !isPrivateHost("router") || isPrivateHost("github.com")) {
+  throw new Error("private classification is wrong");
+}
+if (!keepsPrivatePermission([{ host: model }, { host: "github.com" }])) throw new Error("a private model row must keep the permission on");
+if (keepsPrivatePermission([{ host: "github.com" }])) throw new Error("no private row left must turn it off");
+if (!keepsPrivatePermission([{ host: "nas.lan" }, { host: "github.com" }])) throw new Error("an added private row keeps it on");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}

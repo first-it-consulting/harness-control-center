@@ -703,7 +703,13 @@ function closePicker(ed) {
 // PRIVATE_SUFFIXES are the name endings that only exist at home, as the
 // engine itself classifies them; a single label is private too.
 const PRIVATE_SUFFIXES = [".lan", ".local", ".home", ".fritz.box", ".internal"];
-const isPrivateHost = (host) => {
+// keepsPrivatePermission counts EVERY private row left in the egress
+// list - the model's own host, a credential's, a policy's, or an added
+// one - so removing an added private host never cuts the agent off from
+// its own model or its policies.
+export const keepsPrivatePermission = (rules) => (rules || []).some((r) => isPrivateHost(r.host));
+
+export const isPrivateHost = (host) => {
   const h = (host || "").trim().toLowerCase();
   if (!h) return false;
   if (!h.includes(".")) return true;
@@ -764,6 +770,14 @@ function connectSources(ed) {
 // may reach, with where each comes from, and the two ways to add more.
 function network(ed) {
   const { h, set } = ed.ui;
+  // A model on a private host is the harness's own endpoint: without the
+  // permission the agent could not reach its own model, so the form keeps
+  // the permission on while such a model is chosen, and the model row
+  // says so. Arbitrary private hosts still ask, once, inline.
+  const modelRow = connectSources(ed).find((r) => r.source === "for the model");
+  if (modelRow && isPrivateHost(modelRow.host) && get(ed.doc, "spec.permissions.network.allowPrivateNetworks") !== true) {
+    put(ed.doc, "spec.permissions.network.allowPrivateNetworks", true);
+  }
   const rows = connectSources(ed);
   const list = h("div", { class: "form-stack" });
   const render = () => {
@@ -771,14 +785,14 @@ function network(ed) {
     set(list, ...current.map((row) => h("div", { class: "row rule" },
       h("span", { class: "connect-host" }, row.host,
         (row.rule.ports || []).length > 0 && h("span", { class: "muted" }, " :" + row.rule.ports.join(",")),
-        isPrivateHost(row.host) && h("span", { class: "badge medium" }, "home network")),
+        isPrivateHost(row.host) && h("span", { class: "badge medium" },
+          row.source === "for the model" ? "home network, allowed for the model" : "home network")),
       h("span", { class: "muted connect-source", title: row.where }, row.source),
       row.added && h("button", { type: "button", onclick: () => {
         const next = (get(ed.doc, "spec.permissions.network.egress") || []).filter((_, j) => j !== row.i);
         put(ed.doc, "spec.permissions.network.egress", next);
         // Removing the last private host turns the permission off again.
-        const left = next.some((r) => isPrivateHost(r.host));
-        if (!left) put(ed.doc, "spec.permissions.network.allowPrivateNetworks", undefined);
+        if (!keepsPrivatePermission(next)) put(ed.doc, "spec.permissions.network.allowPrivateNetworks", undefined);
         changed(ed, true);
         render();
       } }, "Remove"))));
