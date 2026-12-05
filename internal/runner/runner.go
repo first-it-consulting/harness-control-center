@@ -416,33 +416,33 @@ func (r *Runner) denyList() map[string]bool {
 	return out
 }
 
-func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved []string, staged bool, err error) {
+func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched []string, err error) {
 	grants := h.Spec.Permissions.Tools.Install
 	if len(grants) == 0 {
-		return nil, nil, nil, false, nil
+		return nil, nil, nil, nil, nil
 	}
 	deny := r.denyList()
 	for _, g := range grants {
 		name, _, _ := strings.Cut(g, "@")
 		if deny[name] {
-			return nil, nil, nil, false, fmt.Errorf("runner: tool %q is refused by this runner's admin", name)
+			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is refused by this runner's admin", name)
 		}
 	}
 	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
-	if pkgs, files, staged, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
-		return nil, nil, nil, false, err
+	if pkgs, files, fetched, _, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
+		return nil, nil, nil, nil, err
 	}
 	if resolved, err = r.resolveToolVersions(h.Spec.Sandbox.Image, cat, grants); err != nil {
-		return nil, nil, nil, false, err
+		return nil, nil, nil, nil, err
 	}
-	return pkgs, files, resolved, staged, nil
+	return pkgs, files, resolved, fetched, nil
 }
 
 // resolveToolSet resolves the grants against the image's catalog and, for
 // what the catalog does not offer, against the mirror - fetched into the
 // cache, verified, and reported as staged so the job build can say plainly
 // what it cannot do with them yet.
-func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files []string, staged bool, err error) {
+func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files, fetched []string, staged bool, err error) {
 	for _, g := range grants {
 		name, _, _ := strings.Cut(g, "@")
 		if cat != nil {
@@ -454,29 +454,30 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 		}
 		src := r.cfg.ToolSources[image]
 		if src.Mirror == "" {
-			return nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
+			return nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
 		}
 		mirror, err := tools.NewMirror(src.Mirror)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		keys, err := tools.LoadKeys(src.Keys)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		ix, err := tools.FetchIndex(context.Background(), mirror, keys, tools.FetchOpts{})
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		p, ok := ix.Lookup(name, "")
 		if !ok {
-			return nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
+			return nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
 		}
 		f2, err := tools.Fetch(context.Background(), mirror, ix, r.cfg.ToolCache, name, p.Version, nil, tools.FetchOpts{})
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		files = append(files, f2...)
+		fetched = append(fetched, f2...)
 		staged = true
 	}
 	// The catalog's own order was sorted and deduplicated; keep it, so
@@ -485,7 +486,7 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 	pkgs = slices.Compact(pkgs)
 	slices.Sort(files)
 	files = slices.Compact(files)
-	return pkgs, files, staged, nil
+	return pkgs, files, fetched, staged, nil
 }
 
 // resolveToolVersions lists the grants as name@version: the catalog's
@@ -561,16 +562,20 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	if r.cfg.Results != nil {
 		diskMiB = h.Spec.Sandbox.DiskMiB
 	}
-	pkgs, files, resolved, staged, err := r.resolveTools(h)
+	pkgs, files, resolved, fetched, err := r.resolveTools(h)
 	if err != nil {
 		return "", err
 	}
-	if staged {
-		// The packages are fetched and cached, verified; what is missing
-		// is the per-job drive that carries them into the guest, which
-		// the Firecracker provider cannot do without the helper linking
-		// it. Say so plainly rather than boot a job without its tools.
-		return "", errors.New("runner: on-demand tools are fetched and cached, but staging them into a job is not wired on this runner yet")
+	// The fetched packages travel with the job: the provider builds them
+	// into the staging directory as tools.ext4, and the helper links that
+	// into the jail (ADR-0026).
+	var toolPackages []sandbox.ToolPackage
+	for _, name := range fetched {
+		data, ok := r.cfg.ToolCache.GetByName(name)
+		if !ok {
+			return "", fmt.Errorf("runner: fetched tool %q is no longer in the cache", name)
+		}
+		toolPackages = append(toolPackages, sandbox.ToolPackage{Name: name, Data: data})
 	}
 	var taskTools *TaskTools
 	if len(files) > 0 {
@@ -681,15 +686,16 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		parent:  o.parent,
 		catalog: o.catalog,
 		spec: sandbox.Spec{
-			ID:        id,
-			Image:     h.Spec.Sandbox.Image,
-			Task:      task,
-			CPUs:      h.Spec.Sandbox.CPUs,
-			MemoryMiB: h.Spec.Sandbox.MemoryMiB,
-			Timeout:   h.Spec.Sandbox.Timeout.Duration,
-			Network:   network,
-			DiskMiB:   diskMiB,
-			Tools:     taskTools != nil,
+			ID:           id,
+			ToolPackages: toolPackages,
+			Image:        h.Spec.Sandbox.Image,
+			Task:         task,
+			CPUs:         h.Spec.Sandbox.CPUs,
+			MemoryMiB:    h.Spec.Sandbox.MemoryMiB,
+			Timeout:      h.Spec.Sandbox.Timeout.Duration,
+			Network:      network,
+			DiskMiB:      diskMiB,
+			Tools:        taskTools != nil,
 		},
 		meter:  meter,
 		masked: masked,

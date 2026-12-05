@@ -221,6 +221,28 @@ func packageChecksum(apk []byte) (string, error) {
 	return "", errors.New("tools: package holds no control member")
 }
 
+// GetByName returns a cached package file by its name, for the job that
+// needs it staged. The path comes from the manifest, validated.
+func (c *Cache) GetByName(name string) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, l := range c.manifest() {
+		if l.name+"-"+l.version+".apk" == name {
+			path, err := c.filePath(l)
+			if err != nil {
+				return nil, false
+			}
+			data, err := os.ReadFile(path) //nolint:gosec // filePath validated every piece of the path
+			if err != nil {
+				return nil, false
+			}
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+// Stats reports what the cache holds: packages, files and bytes.
 // Stats reports what the cache holds: packages, files and bytes.
 func (c *Cache) Stats() (packages, files, bytes int) {
 	c.mu.Lock()

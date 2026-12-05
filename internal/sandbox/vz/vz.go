@@ -59,6 +59,7 @@ type Image struct {
 	Kernel string
 	RootFS string
 	// Tools is the image's tool catalog drive (ADR-0010), if it has one.
+	// On-demand packages are not staged on this provider yet (ADR-0026).
 	Tools string
 }
 
@@ -191,6 +192,9 @@ func (p *Provider) release() {
 
 // Run implements sandbox.Provider.
 func (p *Provider) Run(ctx context.Context, spec sandbox.Spec, console io.Writer) (res sandbox.Result, err error) {
+	if len(spec.ToolPackages) > 0 {
+		return res, fmt.Errorf("vz: on-demand tools are not staged on this provider yet (ADR-0026)")
+	}
 	start := time.Now()
 	res.Outcome = sandbox.OutcomeFailed
 	if err := spec.Validate(); err != nil {

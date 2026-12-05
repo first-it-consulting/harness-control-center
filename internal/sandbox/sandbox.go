@@ -60,6 +60,11 @@ type Spec struct {
 	// guest's init to install from before the agent starts (ADR-0010).
 	// The provider fails the run if the image has none.
 	Tools bool
+	// ToolPackages are the package files an on-demand job needs that the
+	// image's catalog does not carry (ADR-0026): the provider builds them
+	// into the job's staging directory as tools.ext4, and the helper links
+	// that into the jail.
+	ToolPackages []ToolPackage
 	// Collect, if set, gets the disk's raw contents after the guest shut
 	// itself down (not after a timeout or kill: a half-written disk is
 	// not worth reading). The guest wrote them, so they are hostile input.
@@ -196,4 +201,10 @@ func (o Outcome) String() string {
 type Result struct {
 	Outcome  Outcome
 	Duration time.Duration
+}
+
+// ToolPackage is one package file a job needs, by name and bytes.
+type ToolPackage struct {
+	Name string
+	Data []byte
 }
