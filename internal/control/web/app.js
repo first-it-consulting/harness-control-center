@@ -816,7 +816,7 @@ function runnerFields(ref) {
     if (kind.value === "ssh" && ref && ref.remoteSocket) out.remoteSocket = ref.remoteSocket;
     return out;
   };
-  return { labels: [h("label", {}, "Name", name), h("label", {}, "Reached", kind), h("label", {}, "Where", host, where)], read };
+  return { labels: [h("label", {}, "Name", name), h("label", {}, "Reached", kind), h("label", {}, "Address", host, where)], read };
 }
 
 // Host aliases from ~/.ssh/config, loaded with the runners page.
@@ -829,25 +829,37 @@ async function runnersView() {
     sshHosts = []; // only suggestions
   }
   const list = h("div", { class: "grid" });
-  const fields = runnerFields();
-  const form = h("form", { class: "inline", onsubmit: async (ev) => {
-    ev.preventDefault();
-    const ref = fields.read();
-    try {
-      await api("POST", "/api/runners", ref);
-      say("Added runner " + ref.name + ".");
-      runnersView();
-    } catch (err) {
-      fail(err);
-    }
-  } }, ...fields.labels, h("button", { class: "primary" }, "Add runner"));
+  // The form lives in the shared dialog, opened from the top-right button:
+  // with many runners the list would otherwise push it far down. Stacked
+  // (form-stack), not the old inline row, so the address field's select and
+  // its input line up under one label instead of lifting it above the rest.
+  const openAdd = () => {
+    const fields = runnerFields();
+    const form = h("form", { class: "form-stack", onsubmit: async (ev) => {
+      ev.preventDefault();
+      const ref = fields.read();
+      try {
+        await api("POST", "/api/runners", ref);
+        say("Added runner " + ref.name + ".");
+        dialog.close();
+        runnersView();
+      } catch (err) {
+        fail(err);
+      }
+    } },
+      h("h2", {}, "Add a runner"),
+      h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its card can install the runner for you, and when a newer version is available, update it."),
+      ...fields.labels,
+      h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner")));
+    set(dialog, form);
+    dialog.showModal();
+  };
   show(
-    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Runners"),
-      h("p", { class: "muted" }, "Machines that run harnesses. Runners enforce every limit themselves; this list only says how to reach them."))),
-    list,
-    h("h2", {}, "Add a runner"),
-    h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its card can install the runner for you, and when a newer version is available, update it."),
-    form);
+    h("div", { class: "head" },
+      h("div", {}, h("h1", {}, "Runners"),
+        h("p", { class: "muted" }, "Machines that run harnesses. Runners enforce every limit themselves; this list only says how to reach them.")),
+      h("div", { class: "actions" }, h("button", { class: "primary", onclick: openAdd }, "Add a runner"))),
+    list);
   // Every card shows at once and fills in when its runner answers, so a
   // slow or unreachable runner holds up only its own card.
   const cards = new Map(); // runner name → its card, while shown
@@ -995,7 +1007,7 @@ function runnerCard(r, pending, local) {
       h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules)),
       h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && " ", update && badge("update available", "queued", "update-available"))),
     r.error && h("div", { class: "error-box" }, r.error),
-    h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), ...(local ? local.actions : []), h("a", { class: "button", href }, "Open")));
+    h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), ...(local ? local.actions : []), h("a", { class: "button", href }, "Edit")));
   // The whole card opens the runner's page, except its buttons and links.
   card.addEventListener("click", (ev) => {
     if (!ev.target.closest("button, a, input, select, textarea, summary")) location.hash = href;
@@ -1043,16 +1055,18 @@ async function runnerView(name) {
     } catch {
       return;
     }
-    const mine = data.jobs.filter((j) => j.runner === name).slice(0, 8);
+    // A compact line, not the table: this page is about the runner, and the
+    // runs list lives on the runs page.
+    const mine = data.jobs.filter((j) => j.runner === name);
+    const last = mine[0];
     set(jobs, h("h2", {}, "Recent jobs"),
-      mine.length === 0 ? h("p", { class: "muted" }, "No jobs on " + name + " yet.") : h("div", { class: "table-wrap" }, h("table", {},
-        h("tbody", {}, mine.map((j) => {
-          const href = "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
-          return h("tr", { class: "link", onclick: () => { location.hash = href; } },
-            h("td", {}, badge(j.state)), h("td", {}, h("a", { href }, j.harness)), h("td", {}, fmtTime(j.started || j.created)),
-            h("td", {}, fmtDuration(j.started, j.finished)));
-        })))),
-      mine.length > 0 && h("p", {}, h("a", { href: "#/runs" }, "All runs")));
+      last
+        ? h("p", {}, badge(last.state), " ",
+            h("a", { href: "#/job/" + encodeURIComponent(last.runner) + "/" + encodeURIComponent(last.id) }, last.harness),
+            h("span", { class: "muted" }, " · " + fmtTime(last.started || last.created)))
+        : h("p", { class: "muted" }, "No runs on " + name + " yet."),
+      h("p", { class: "muted" }, mine.length + (mine.length === 1 ? " run" : " runs") + " on this runner — ",
+        h("a", { href: "#/runs" }, "see all runs")));
   };
   const paint = () => {
     const st = r.status;
@@ -1121,7 +1135,7 @@ async function runnerView(name) {
   problem,
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Save")));
 
-  show(head, h("div", { class: "detail-grid" }, h("div", { class: "stack" }, status, jobs, settings), h("div", { class: "stack" }, connection, tools, plugins)));
+  show(head, h("div", { class: "detail-grid" }, h("div", { class: "stack" }, status, jobs), h("div", { class: "stack" }, connection, tools, plugins, settings)));
   every(5000, reload);
 }
 
