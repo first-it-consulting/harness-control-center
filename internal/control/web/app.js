@@ -797,7 +797,8 @@ async function runnersView() {
       h("h2", {}, "Add a runner"),
       h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its card can install the runner for you, and when a newer version is available, update it."),
       ...fields.labels,
-      h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner")));
+      h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner"),
+        h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
     set(dialog, form);
     dialog.showModal();
   };
