@@ -1054,3 +1054,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 @media (max-width: 600px) {
   .connect-row .connect-host { flex-basis: 100%; }
 }
+
+/* The runner page's read-only column: sticky beside the editable cards,
+   and first on a phone, where the status is what a person wants. */
+.runner-side { position: sticky; top: 1rem; align-self: start; max-height: calc(100vh - 2rem); overflow-y: auto; }
+@media (max-width: 900px) {
+  .runner-side { order: -1; position: static; max-height: none; overflow-y: visible; }
+}

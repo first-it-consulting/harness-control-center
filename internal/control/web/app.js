@@ -1128,7 +1128,13 @@ async function runnerView(name) {
   problem,
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Save")));
 
-  show(head, h("div", { class: "detail-grid" }, h("div", { class: "stack" }, status, jobs), h("div", { class: "stack" }, connection, tools, plugins, settings)));
+  // The agent form's shape: the editable cards in the wide left column,
+  // the read-only status and recent jobs in the narrow right one, sticky
+  // the way the agent page's side column is. On a phone the status comes
+  // first and the cards follow.
+  show(head, h("div", { class: "agent-split" },
+    h("div", { class: "stack" }, connection, tools, plugins, settings),
+    h("div", { class: "stack runner-side" }, status, jobs)));
   every(5000, reload);
 }
 
