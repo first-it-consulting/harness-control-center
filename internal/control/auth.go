@@ -94,6 +94,10 @@ func parseBrowser(ua string) string {
 		browser = "Firefox"
 	case strings.Contains(ua, "Edg/"):
 		browser = "Edge"
+	case strings.Contains(ua, "HeadlessChrome/"):
+		// Headless Chrome is Chrome; the word "Headless" says how it
+		// runs, not what it is.
+		browser = "Chrome"
 	case strings.Contains(ua, "Chrome/"):
 		browser = "Chrome"
 	case strings.Contains(ua, "Safari/"):
@@ -103,12 +107,14 @@ func parseBrowser(ua string) string {
 	switch {
 	case strings.Contains(ua, "Windows"):
 		system = "Windows"
-	case strings.Contains(ua, "Macintosh") || strings.Contains(ua, "Mac OS"):
+	case strings.Contains(ua, "Macintosh"): // "like Mac OS X" also rides in iPhone agents
 		system = "macOS"
 	case strings.Contains(ua, "Android"):
 		system = "Android"
-	case strings.Contains(ua, "iPhone") || strings.Contains(ua, "iPad"):
-		system = "iOS"
+	case strings.Contains(ua, "iPhone"):
+		system = "iPhone"
+	case strings.Contains(ua, "iPad"):
+		system = "iPad"
 	case strings.Contains(ua, "Linux"):
 		system = "Linux"
 	}
@@ -205,7 +211,7 @@ func (a *auth) login(token string) (id string, ok bool) {
 		return "", false
 	}
 	a.mu.Lock()
-	id, ok = a.newLocked(false, true, "")
+	id, ok = a.newLocked(false, true, "", "local")
 	a.mu.Unlock()
 	if ok && a.save != nil {
 		// The link session survives a restart too. (Never save under
@@ -218,15 +224,15 @@ func (a *auth) login(token string) (id string, ok bool) {
 // newSession makes a signed-in browser's session: 30 days sliding with
 // the box, 12 h without. It reports the id (shown once, to the page)
 // and when the session ends.
-func (a *auth) newSession(stay, fromLink bool, ua string) (id string, expires time.Time) {
+func (a *auth) newSession(stay, fromLink bool, ua, listener string) (id string, expires time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	id, _ = a.newLocked(stay, fromLink, ua)
+	id, _ = a.newLocked(stay, fromLink, ua, listener)
 	return id, a.sessions[hashSession(id)].Expires
 }
 
 // newLocked adds one session and returns its id; callers hold a.mu.
-func (a *auth) newLocked(stay, fromLink bool, ua string) (string, bool) {
+func (a *auth) newLocked(stay, fromLink bool, ua, listener string) (string, bool) {
 	now := a.now()
 	for k, s := range a.sessions {
 		if now.After(s.Expires) {
@@ -249,7 +255,7 @@ func (a *auth) newLocked(stay, fromLink bool, ua string) (string, bool) {
 	}
 	a.sessions[hashSession(id)] = &session{
 		Expires: now.Add(ttl), Long: stay, FromLink: fromLink,
-		ID: randomToken(), Browser: parseBrowser(ua), Listener: "local",
+		ID: randomToken(), Browser: parseBrowser(ua), Listener: listener,
 		Created: now, LastSeen: now,
 	}
 	return id, true

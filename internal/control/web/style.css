@@ -1027,3 +1027,19 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 @media (max-width: 480px) {
   .agent-sec:has(.agent-row) { grid-template-columns: 1fr; }
 }
+
+/* The signed-in list: a small table, and cards under a phone width. */
+.signed-table { width: 100%; border-collapse: collapse; }
+.signed-table th, .signed-table td { text-align: left; padding: 0.25rem 0.5rem 0.25rem 0; }
+.signed-table th { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+.signed-table .signed-act { white-space: nowrap; }
+@media (max-width: 600px) {
+  .signed-table thead { display: none; }
+  .signed-table, .signed-table tbody, .signed-table tr, .signed-table td { display: block; }
+  .signed-table tr {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); margin-bottom: 0.5rem; padding: 0.4rem 0.6rem;
+  }
+  .signed-table td { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.15rem 0; }
+  .signed-table td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); }
+}

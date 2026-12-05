@@ -4296,9 +4296,10 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
-// TestSignedInBlock checks the signed-in-now list: one row per session
-// with its browser and stamps, the current one marked and buttonless,
-// every other one offering a Sign out that carries its opaque id.
+// TestSignedInBlock checks the signed-in-now table: one row per session
+// with its browser, where, stamps and act; the current one marked and
+// buttonless; every other one offering a Sign out that carries its opaque
+// id; "Sign out all others" above the list; unknown stamps in words.
 func TestSignedInBlock(t *testing.T) {
 	runViewTest(t, `
 const { signedInBlock, pairedBlock } = await import(new URL("__SESSIONS_JS__"));
@@ -4307,26 +4308,31 @@ const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
 const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
 const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
 const gone = [];
+let others = 0;
 const block = signedInBlock({ h }, {
   current: "opaque-2",
   sessions: [
     { id: "opaque-1", browser: "Chrome on macOS", listener: "local", createdAt: "2026-12-01T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" },
-    { id: "opaque-2", browser: "", listener: "local", createdAt: "2026-12-05T09:30:00Z", lastSeen: "2026-12-05T09:40:00Z" },
+    { id: "opaque-2", browser: "", listener: "local", createdAt: "0001-01-01T00:00:00Z", lastSeen: "0001-01-01T00:00:00Z" },
   ],
-}, (id) => { gone.push(id); });
-const rows = byTag(block, "div").filter((c) => (c.className || "").includes("signed-in-row"));
-eq(rows.length, 2, "the rows");
+}, (id) => { gone.push(id); }, () => { others++; });
+const rows = byTag(block, "tr");
+eq(rows.length, 3, "the rows plus the header");
 if (!text(block).includes("Chrome on macOS")) throw new Error("no browser named");
 if (!text(block).includes("Unknown browser")) throw new Error("an unnamed browser is not said so");
 if (!text(block).includes("2026-12-01 10:00")) throw new Error("no signed-in stamp");
+if (!text(block).includes("before this list existed")) throw new Error("an unknown stamp is not said in words");
 const marked = rows.filter((c) => text(c).includes("This browser"));
 eq(marked.length, 1, "exactly one marked row");
-if (!text(marked[0]).includes("opaque") === false && !byTag(marked[0], "button").length) { /* marked row has no button */ }
 if (byTag(marked[0], "button").length !== 0) throw new Error("the current browser offers a Sign out");
-const buttons = byTag(block, "button");
+const buttons = byTag(block, "button").filter((b) => (b.textContent || "") === "Sign out");
 eq(buttons.length, 1, "one Sign out button");
 buttons[0].click();
 eq(gone.join(","), "opaque-1", "the Sign out carries the other row's opaque id");
+const all = byTag(block, "button").find((b) => (b.textContent || "") === "Sign out all others");
+if (!all) throw new Error("no Sign out all others");
+all.click();
+eq(others, 1, "Sign out all others did not reach the caller");
 const paired = pairedBlock({ h }, ["Mac", "Pixel"]);
 if (!text(paired).includes("Mac, Pixel.")) throw new Error("the paired names are missing");
 if (!byTag(paired, "a")[0].getAttribute("href").includes("/devices")) throw new Error("no way to the Devices page");
@@ -4334,10 +4340,6 @@ console.log("OK");
 `, map[string]string{"SESSIONS_JS": "sessions.js"})
 }
 
-// TestNoPlusOnlyButtons pins the consistency rule: a page header never
-// offers a bare "+" where every other page offers words. An icon-only
-// control with words behind it (the eye, the check) is a different thing
-// and stays; a header button whose whole label is "+" is not.
 func TestNoPlusOnlyButtons(t *testing.T) {
 	entries, err := os.ReadDir("web")
 	if err != nil {

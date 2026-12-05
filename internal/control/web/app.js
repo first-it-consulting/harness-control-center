@@ -379,6 +379,18 @@ async function signinSettingsView() {
         return;
       }
       loadSigned();
+    }, async () => {
+      if (!(await ask("Sign out every other browser? This one stays signed in."))) return;
+      for (const row of data.sessions || []) {
+        if (row.id === data.current) continue;
+        try {
+          await api("DELETE", "/api/sessions/" + encodeURIComponent(row.id));
+        } catch (err) {
+          fail(err);
+          return;
+        }
+      }
+      loadSigned();
     }));
   }).catch((err) => set(signed, h("div", { class: "error-box" }, err.message)));
   loadSigned();

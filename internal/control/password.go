@@ -305,7 +305,10 @@ func (s *Server) signin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, errString("wrong password"))
 		return
 	}
-	id, exp := s.auth.newSession(req.Stay, false, r.UserAgent())
+	// The loopback mux is the only door that makes sessions: the remote
+	// listener refuses the password routes, so every session it records is
+	// this computer's own.
+	id, exp := s.auth.newSession(req.Stay, false, r.UserAgent(), "local")
 	if err := s.saveSessions(); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return

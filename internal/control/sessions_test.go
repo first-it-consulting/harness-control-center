@@ -94,3 +94,44 @@ func TestSessionsMetadata(t *testing.T) {
 		t.Errorf("remote sessions: %d, want 404", rep.code)
 	}
 }
+
+// TestParseBrowser names the browsers and systems a real User-Agent
+// announces, including the headless one a test browser sends.
+func TestParseBrowser(t *testing.T) {
+	for ua, want := range map[string]string{
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15":                      "Safari on macOS",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/605.1.15": "Safari on iPhone",
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36":                      "Chrome on macOS",
+		"Mozilla/5.0 (X11; Linux x86_64; rv:122.0) Gecko/20100101 Firefox/122.0":                                                                     "Firefox on Linux",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0":              "Edge on Windows",
+		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36":                              "Chrome on Linux",
+		"": "Unknown browser",
+	} {
+		if got := parseBrowser(ua); got != want {
+			t.Errorf("parseBrowser(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}
+
+// TestSessionsListener records which listener made a session: the
+// loopback door is the only one today, and the field says so; a session
+// made elsewhere would carry that place.
+func TestSessionsListener(t *testing.T) {
+	ts := newTestServer(t)
+	ts.s.auth.newSession(true, false, "Mozilla/5.0 (X11; Linux x86_64) Firefox/122.0", "remote")
+	var list struct {
+		Sessions []sessionView `json:"sessions"`
+	}
+	if code := ts.do(http.MethodGet, "/api/sessions", nil, &list); code != http.StatusOK {
+		t.Fatalf("list: %d", code)
+	}
+	found := false
+	for _, sv := range list.Sessions {
+		if sv.Listener == "remote" && sv.Browser == "Firefox on Linux" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a session made on the remote listener is not recorded as such: %+v", list.Sessions)
+	}
+}
