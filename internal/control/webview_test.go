@@ -4405,7 +4405,11 @@ if (!all.includes("home network")) throw new Error("the private host wears no ba
 const addHostInput = () => walk(root).find((c) => c.tagName === "input" && c.getAttribute("aria-label") === "Host to add");
 if (!addHostInput()) throw new Error("no add-a-host input");
 const typeHost = (v) => {
-  const input = addHostInput();
+  let input = addHostInput();
+  if (!input) {
+    walk(root).find((c) => c.tagName === "button" && c.textContent === "Add a host").click();
+    input = addHostInput();
+  }
   input.value = v;
   for (const fn of input.listeners.change || []) fn({});
 };

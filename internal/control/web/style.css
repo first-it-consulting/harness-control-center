@@ -1043,3 +1043,14 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .signed-table td { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.15rem 0; }
   .signed-table td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); }
 }
+
+/* The connect rows: host, badge, source and the act on one baseline,
+   the act right-aligned; under a phone width the host takes the first
+   line and the rest the second. */
+.connect-row { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.75rem; row-gap: 0.25rem; }
+.connect-row .connect-source { flex: 1 1 8rem; }
+.connect-row .connect-remove { margin-left: auto; }
+.connect-add { align-items: center; }
+@media (max-width: 600px) {
+  .connect-row .connect-host { flex-basis: 100%; }
+}

@@ -808,13 +808,12 @@ function network(ed) {
   const list = h("div", { class: "form-stack" });
   const render = () => {
     const current = connectSources(ed);
-    set(list, ...current.map((row) => h("div", { class: "row rule" },
+    set(list, ...current.map((row) => h("div", { class: "row rule connect-row" },
       h("span", { class: "connect-host" }, row.host,
-        (row.rule.ports || []).length > 0 && h("span", { class: "muted" }, " :" + row.rule.ports.join(",")),
-        isPrivateHost(row.host) && h("span", { class: "badge medium" },
-          row.source === "for the model" ? "home network, allowed for the model" : "home network")),
+        (row.rule.ports || []).length > 0 && h("span", { class: "muted" }, " :" + row.rule.ports.join(","))),
+      isPrivateHost(row.host) && h("span", { class: "badge medium" }, "home network"),
       h("span", { class: "muted connect-source", title: row.where }, row.source),
-      row.added && h("button", { type: "button", onclick: () => {
+      row.added && h("button", { type: "button", class: "connect-remove", onclick: () => {
         const next = (get(ed.doc, "spec.permissions.network.egress") || []).filter((_, j) => j !== row.i);
         put(ed.doc, "spec.permissions.network.egress", next);
         // Removing the last private host turns the permission off again.
@@ -829,12 +828,6 @@ function network(ed) {
     }
   };
   render();
-  const addHost = () => {
-    const rules = get(ed.doc, "spec.permissions.network.egress") || [];
-    put(ed.doc, "spec.permissions.network.egress", [...rules, { host: "" }]);
-    changed(ed, true);
-    render();
-  };
   // Adding a home-network host asks, once, inline: the permission is the
   // spec's own field, so deny by default stays and explain does not move.
   const prompt = h("div", { class: "warn-box", hidden: true });
@@ -852,8 +845,19 @@ function network(ed) {
         h("button", { type: "button", onclick: () => set(prompt) }, "Cancel"))));
     prompt.hidden = false;
   };
+  // "Add a host" reveals the input with its Add and Cancel: one way to
+  // add, not two.
   const hostInput = h("input", { placeholder: "github.com", autocomplete: "off", "aria-label": "Host to add" });
   hostInput.addEventListener("change", () => askPrivate(hostInput.value));
+  const addHost = () => {
+    const host = hostInput.value.trim().toLowerCase();
+    if (!host) return;
+    askPrivate(host);
+    const rules = get(ed.doc, "spec.permissions.network.egress") || [];
+    put(ed.doc, "spec.permissions.network.egress", [...rules, { host }]);
+    changed(ed, true);
+    render();
+  };
   const policyHost = h("div", { class: "picker-host" });
   const openPolicies = () => {
     ed.pickerOpen = true;
@@ -864,10 +868,10 @@ function network(ed) {
     h("h2", {}, "Where it may connect"),
     list,
     prompt,
-    h("div", { class: "actions" },
+    h("div", { class: "actions connect-actions" },
+      hostInput,
       h("button", { type: "button", onclick: addHost }, "Add a host"),
       h("button", { type: "button", onclick: openPolicies }, "Add a saved policy")),
-    hostInput,
     policyHost,
     help(h, "Nothing else. Host names only, no IPs; *.example.com = all subdomains (web tools only)."),
     h("details", { class: "more" },
