@@ -1249,8 +1249,8 @@ await settle(); // the page renders after its reload settles
 const pageRoot = globalThis.__page;
 if (!pageRoot) throw new Error("the view never showed its page");
 if (!byTag(pageRoot, "button").length) throw new Error("the page is still empty: " + pageRoot.textContent);
-const gear = byTag(pageRoot, "button").find((b) => (b.getAttribute("title") || "") === "Edit");
-if (!gear) throw new Error("the connection row has no gear");
+const gear = byTag(pageRoot, "button").find((b) => (b.textContent || "").trim() === "Edit");
+if (!gear) throw new Error("the connection row has no Edit button");
 gear.click();
 await settle();
 
@@ -4332,4 +4332,27 @@ if (!text(paired).includes("Mac, Pixel.")) throw new Error("the paired names are
 if (!byTag(paired, "a")[0].getAttribute("href").includes("/devices")) throw new Error("no way to the Devices page");
 console.log("OK");
 `, map[string]string{"SESSIONS_JS": "sessions.js"})
+}
+
+// TestNoPlusOnlyButtons pins the consistency rule: a page header never
+// offers a bare "+" where every other page offers words. An icon-only
+// control with words behind it (the eye, the check) is a different thing
+// and stays; a header button whose whole label is "+" is not.
+func TestNoPlusOnlyButtons(t *testing.T) {
+	entries, err := os.ReadDir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join("web", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if re := regexp.MustCompile(`h\("button"[^)]*\},\s*"\+"\)`); re.Match(src) {
+			t.Errorf("%s offers a button whose whole label is "+"", e.Name())
+		}
+	}
 }
