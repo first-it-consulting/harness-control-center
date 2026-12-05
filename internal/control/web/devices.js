@@ -49,19 +49,28 @@ async function phoneDevices(ui) {
         h("b", {}, d.name, own ? " (this device)" : ""),
         h("p", { class: "muted" }, "paired " + short(d.created) + (d.lastSeen ? ", last seen " + short(d.lastSeen) : "")),
         own ? h("div", { class: "actions" }, h("button", {
-          onclick: async () => {
-            if (!(await ask("Remove this device? It will have to pair again."))) return;
-            try {
-              await api("DELETE", "/api/devices/" + encodeURIComponent(d.name));
-              say("This device is unpaired.");
-              try { localStorage.removeItem("hcc-device-token"); } catch { /* private mode */ }
-              location.assign("/pair");
-            } catch (err) {
-              fail(err);
-            }
-          },
+          onclick: () => removeOwnDevice(ui, d.name, () => {
+            say("This device is unpaired.");
+            location.assign("/pair");
+          }),
         }, "Remove this device")) : null);
     })));
+}
+
+// removeOwnDevice unpairs the device that is reading this page: it asks
+// first, revokes the token on the server, and clears the local copy.
+// after() lands the page wherever the caller wants - the pairing page
+// from the Devices list, the pairing card from the menu.
+export async function removeOwnDevice(ui, name, after) {
+  const { api, fail } = ui;
+  if (!(await ask("Remove this device? It will have to pair again."))) return;
+  try {
+    await api("DELETE", "/api/devices/" + encodeURIComponent(name));
+    try { localStorage.removeItem("hcc-device-token"); } catch { /* private mode */ }
+    after();
+  } catch (err) {
+    fail(err);
+  }
 }
 
 function render(ui, body, st) {

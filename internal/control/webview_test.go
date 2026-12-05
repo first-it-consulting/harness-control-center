@@ -3333,6 +3333,70 @@ console.log("OK");
 `, map[string]string{"LOCAL_JS": "local.js"})
 }
 
+// TestRemoveOwnDevice checks the unpairing act the phone's menu and the
+// Devices page share: it asks first, and only a yes revokes the token
+// on the server, clears the local copy and lands the page.
+func TestRemoveOwnDevice(t *testing.T) {
+	runViewTest(t, `
+const { removeOwnDevice } = await import(new URL("__DEVICES_JS__"));
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+const last = () => dialogs[dialogs.length - 1];
+const btns = (d) => d.childNodes[1].childNodes;
+const removed = [];
+globalThis.localStorage = { removeItem: (k) => removed.push(k) };
+const posted = [];
+const api = async (method, path) => { posted.push(method + " " + path); return {}; };
+const ui = { h, api, say: () => {}, fail: () => {} };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+let landed = 0;
+
+// No: nothing happens at all.
+let p = removeOwnDevice(ui, "phone", () => { landed++; });
+await tick();
+if (!last() || !last().textContent.includes("Remove this device")) throw new Error("unpairing did not ask");
+btns(last())[1].click();
+await p;
+if (posted.length || removed.length || landed) throw new Error("answering no still unpairs: " + posted.join(" | "));
+
+// Yes: the token goes on the server, the local copy with it, and the page lands.
+p = removeOwnDevice(ui, "phone", () => { landed++; });
+await tick();
+btns(last())[0].click();
+await p;
+if (!posted.includes("DELETE /api/devices/phone")) throw new Error("the token was not revoked: " + posted.join(" | "));
+if (!removed.includes("hcc-device-token")) throw new Error("the local token stayed");
+if (landed !== 1) throw new Error("the page did not land");
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestShellAccountLabel checks the shell's account button wears the
+// phone face's word once the app knows which face it is on: "Remove
+// this device" with its own sentence, and back to "Log out" for a
+// browser - with one tip bubble throughout.
+func TestShellAccountLabel(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const mount = document.createElement("div");
+const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {}, homeTitle: () => "Agents" }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const btn = walk(mount).find((c) => c.id === "logout");
+if (!btn) throw new Error("no account button in the shell");
+const bubbles = () => walk(btn).filter((c) => c.className === "tip");
+if (btn.childNodes[0].textContent !== "Log out") throw new Error("the shell starts with the wrong word: " + btn.childNodes[0].textContent);
+if (bubbles().length !== 1) throw new Error("the tip bubble is missing");
+shell.setAccountLabel(true);
+if (btn.childNodes[0].textContent !== "Remove this device") throw new Error("the phone word did not arrive: " + btn.childNodes[0].textContent);
+if (btn.getAttribute("title") !== "Unpair this device: it will have to pair again.") throw new Error("the phone sentence did not arrive: " + btn.getAttribute("title"));
+if (bubbles().length !== 1 || bubbles()[0].textContent !== "Unpair this device: it will have to pair again.") throw new Error("the tip bubble did not follow");
+shell.setAccountLabel(false);
+if (btn.childNodes[0].textContent !== "Log out") throw new Error("the browser word did not come back");
+if (bubbles().length !== 1) throw new Error("a second bubble stacked up");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
 // TestFormMCPTools checks the MCP server row's "Allowed tools" field:
 // an empty field says every tool (and keeps the key out of the data, so
 // the YAML stays what one would type by hand), a typed list lands in the

@@ -84,14 +84,32 @@ export function mountShell(deps, mount) {
   }, "Stop all");
 
   // Logout ends this browser's session (the sign-in page follows). A
-  // paired phone has no password session to end - pairing is removed on
-  // the computer - so the button only appears where it does something.
+  // paired phone has no password session to end: there the same button
+  // removes the device itself (setAccountLabel gives it its own word),
+  // and where neither applies the button is not shown at all.
   const logout = deps.onLogout
     ? tip(h("button", {
         class: "button nav-logout", type: "button", id: "logout",
         onclick: () => deps.onLogout(),
       }, "Log out"), "End this browser's session. The paired devices stay.")
     : null;
+
+  // setAccountLabel gives the button the phone face's word: a paired
+  // device removes itself, it does not log out of a session the shell
+  // never had. The tip bubble holds the words again, so its text is
+  // swapped rather than a second bubble stacked on it.
+  const setAccountLabel = (phone) => {
+    if (!logout) return;
+    const label = phone ? "Remove this device" : "Log out";
+    const why = phone
+      ? "Unpair this device: it will have to pair again."
+      : "End this browser's session. The paired devices stay.";
+    if (logout.childNodes[0]) logout.childNodes[0].textContent = label;
+    else logout.textContent = label;
+    logout.setAttribute("title", why);
+    const bubble = logout.childNodes.find((c) => c.className === "tip");
+    if (bubble) bubble.textContent = why;
+  };
 
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
     h("a", { class: "brand", href: "#/", title: "Start an agent, or see them all" },
@@ -318,7 +336,7 @@ export function mountShell(deps, mount) {
     else mount.append(parts);
   }
 
-  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow, setBare };
+  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow, setBare, setAccountLabel };
 }
 
 // agentWords says an agent's state the way you would say it over someone's

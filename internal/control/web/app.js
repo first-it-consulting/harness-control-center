@@ -6,7 +6,7 @@ import { homeView, confirmBody, computerActCard } from "./home.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
-import { devicesView } from "./devices.js";
+import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
 import { modelsView } from "./models.js";
@@ -30,7 +30,7 @@ import { ask, approvalQuestion } from "./ask.js";
 // out and signing back in, the bare sign-in page.
 const appRoot = document.getElementById("shell");
 const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
-  onLogout: () => logout(),
+  onLogout: () => (deviceName !== null ? removeDevice() : logout()),
   homeTitle: () => (deviceName !== null ? "Agents" : "New agent") },
 appRoot);
 
@@ -324,6 +324,20 @@ async function logout() {
   forgetSession();
   signedOut = false;
   showSignin();
+}
+
+// removeDevice is the phone face's "Log out": a paired device does not
+// end a session, it unpairs itself - the act the Devices page offers -
+// and lands on the pairing card, which is the door back in.
+async function removeDevice() {
+  await removeOwnDevice({ h, api, say, fail }, deviceName, () => {
+    session = "";
+    deviceMode = false;
+    deviceName = null;
+    signedOut = true;
+    setBare(true);
+    show(signinPage({ h, api, state: { remote: true }, onReady: () => {} }));
+  });
 }
 
 // signinSettingsView is Settings > Sign-in: change the password (the
@@ -1473,6 +1487,9 @@ async function startApp() {
     // page which side of the allowlist it is on.
     const me = await api("GET", "/api/me").catch(() => null);
     deviceName = (me && me.name) || "(this device)";
+    // The shell's account button becomes the device's own word now that
+    // we know which face this is.
+    shell.setAccountLabel(true);
   }
   // Signed out while a page listened (a 401, a logout): the listener
   // goes with the shell, and comes back here.
