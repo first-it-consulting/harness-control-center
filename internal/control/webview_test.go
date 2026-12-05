@@ -2696,6 +2696,67 @@ console.log("OK");
 `, map[string]string{"SCHEDULES_JS": "schedules.js"})
 }
 
+// TestAskDialog checks the app's own question (ask.js), which stands in
+// for window.confirm: yes answers true, Cancel and Escape answer false,
+// a second question answers the first with false, and the question is
+// shown as text - line breaks kept, markup never parsed.
+func TestAskDialog(t *testing.T) {
+	runViewTest(t, `
+const { ask } = await import(new URL("__ASK_JS__"));
+// The dialogs are kept, not answered on show, so the test presses the
+// buttons itself, as a person would.
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+const last = () => dialogs[dialogs.length - 1];
+// The dialog holds the question and a row of buttons: yes, then no.
+const btns = (d) => d.childNodes[1].childNodes;
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+
+// Yes answers true and closes the dialog.
+const p1 = ask("Run it?");
+const d1 = last();
+eq(d1.tagName, "dialog", "the question is a dialog");
+eq(d1.parent === document.body, true, "the dialog joins the page");
+eq(d1.open, true, "the dialog is open while it waits");
+eq(btns(d1)[0].textContent, "Yes", "the first button");
+eq(btns(d1)[1].textContent, "Cancel", "the second button");
+eq(d1.childNodes[0].textContent, "Run it?", "the question is shown");
+btns(d1)[0].click();
+eq(await p1, true, "Yes");
+eq(d1.open, false, "the dialog closed after the answer");
+
+// The labels can be replaced, focus starts on the safe button, and
+// Cancel answers false.
+const p2 = ask("Delete it?", "Delete", "Keep");
+const d2 = last();
+eq(btns(d2)[1].textContent, "Keep", "the labels can be replaced");
+eq(document.activeElement === btns(d2)[1], true, "focus starts on the safe button");
+btns(d2)[1].click();
+eq(await p2, false, "Cancel");
+
+// Escape answers false.
+const p3 = ask("Sign out?");
+last().fire("cancel");
+eq(await p3, false, "Escape");
+
+// A second question takes its place and answers the first with false;
+// the second still answers on its own.
+const p4 = ask("First?");
+const p5 = ask("Second?");
+eq(await p4, false, "the first question when a second takes its place");
+btns(last())[0].click();
+eq(await p5, true, "the second question still answers");
+
+// The question is text: line breaks stay, and markup is never parsed.
+const q = "Let the agent do this?\n\nPOST example.com/x\n<b>not html</b>";
+const p6 = ask(q);
+eq(last().childNodes[0].textContent, q, "the question keeps its line breaks as text");
+btns(last())[1].click();
+await p6;
+console.log("OK");
+`, map[string]string{"ASK_JS": "ask.js"})
+}
+
 // TestRunsPageRunnerFilter checks the runs page filters by runner: the
 // address's runner preselects the runner select and narrows the table, and
 // an address naming a runner that is not here shows every run with a note.
