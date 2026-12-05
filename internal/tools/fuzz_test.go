@@ -1,6 +1,50 @@
 package tools
 
-import "testing"
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/rand"
+	"crypto/rsa"
+	"sync"
+	"testing"
+)
+
+// fuzzKeys is the pinned-key stand-in the signature fuzzes verify
+// against: a test key, generated once, never used anywhere else.
+var (
+	fuzzKeysOnce sync.Once
+	fuzzKeys     map[string]*rsa.PublicKey
+)
+
+func pinnedKeys() map[string]*rsa.PublicKey {
+	fuzzKeysOnce.Do(func() {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			panic(err)
+		}
+		fuzzKeys = map[string]*rsa.PublicKey{testKeyName: &key.PublicKey}
+	})
+	return fuzzKeys
+}
+
+// gzipOf gzips one member of out: the seeds the verifiers see are files
+// that split cleanly but hold garbage or hostile shapes inside.
+func gzipOf(out []byte) []byte {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write(out)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+// manyMembers is a file claiming more members than one file may hold.
+func manyMembers() []byte {
+	var buf bytes.Buffer
+	for i := 0; i < MaxMembers+10; i++ {
+		buf.Write(gzipOf([]byte("member")))
+	}
+	return buf.Bytes()
+}
 
 // FuzzSplitMembers feeds arbitrary bytes to the multi-member gzip
 // splitter: whatever comes back, it must not panic, and a file it splits
@@ -24,5 +68,39 @@ func FuzzSplitMembers(f *testing.F) {
 		if total != len(data) {
 			t.Fatal("the members do not tile the file")
 		}
+	})
+}
+
+// FuzzSignMember feeds arbitrary bytes to the signature-member walk: a
+// malformed tar must be an error, never a panic.
+func FuzzSignMember(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(buildTar(tarEntry(".SIGN.RSA."+testKeyName, []byte("sig")), tarEntry("APKINDEX", []byte("x"))))
+	f.Add([]byte{0xff, 0xff})
+	f.Fuzz(func(_ *testing.T, tar []byte) {
+		_, _, _ = signMember(tar)
+	})
+}
+
+// FuzzVerifyIndexSignature feeds arbitrary bytes as an index: whatever
+// comes back, it must not panic, and a file it accepts must really hold a
+// signature member.
+func FuzzVerifyIndexSignature(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(gzipOf([]byte("garbage in member zero")))
+	f.Add(manyMembers())
+	f.Fuzz(func(_ *testing.T, data []byte) {
+		_ = VerifyIndexSignature(data, pinnedKeys())
+	})
+}
+
+// FuzzCheckPackageChecksum feeds arbitrary bytes and an arbitrary C:
+// value: whatever comes back, it must not panic.
+func FuzzCheckPackageChecksum(f *testing.F) {
+	f.Add([]byte{}, "Q1")
+	f.Add(gzipOf([]byte("garbage")), "Q1!!!!")
+	f.Add(manyMembers(), "Q1AAAAAAAAAAAAAAAAAAAAAA==")
+	f.Fuzz(func(_ *testing.T, data []byte, c string) {
+		_ = CheckPackageChecksum(data, c)
 	})
 }

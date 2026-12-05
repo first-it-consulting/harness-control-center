@@ -205,4 +205,13 @@ func TestSplitMembers(t *testing.T) {
 	if _, err := splitMembers([]byte("not gzip at all")); err == nil {
 		t.Error("a non-gzip file was accepted")
 	}
+	// A file claiming more members than one file may hold: refused, not
+	// read into memory member by member.
+	var many []byte
+	for i := 0; i < MaxMembers+10; i++ {
+		many = append(many, gzipMember(t, []byte("member"))...)
+	}
+	if _, err := splitMembers(many); err == nil {
+		t.Error("a file with too many members was accepted")
+	}
 }

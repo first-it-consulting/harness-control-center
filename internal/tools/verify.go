@@ -40,6 +40,10 @@ import (
 const (
 	MaxMemberBytes = 64 << 20
 	MaxFileBytes   = 256 << 20
+	// MaxMembers bounds how many gzip members one file may hold: the
+	// index and a package hold a handful, so a file claiming hundreds
+	// is not one of ours and must not cost memory to read.
+	MaxMembers = 64
 )
 
 var (
@@ -69,6 +73,9 @@ func splitMembers(data []byte) ([]Member, error) {
 	var out []Member
 	off := 0
 	for off < len(data) {
+		if len(out) >= MaxMembers {
+			return nil, fmt.Errorf("tools: file holds more than %d gzip members", MaxMembers)
+		}
 		hdr, err := gzipHeaderLen(data[off:])
 		if err != nil {
 			return nil, fmt.Errorf("tools: gzip member at %d: %w", off, err)
