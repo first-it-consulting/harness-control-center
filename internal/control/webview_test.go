@@ -4256,3 +4256,42 @@ if (!name || name.getAttribute("data-1p-ignore") === null || name.getAttribute("
 console.log("OK");
 `, map[string]string{"CREDENTIALS_JS": "credentials.js"})
 }
+
+// TestRiskBadgeLevels pins the risk badge the environment card lost in
+// #74: the row carries a coloured badge per level, not plain text.
+func TestRiskBadgeLevels(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const JOB = { id: "j1", harness: "my agent", runner: "r", state: "succeeded", created: "2026-12-01T00:00:00Z" };
+let CHECK = {};
+const deps = {
+  h, api: async (method, path) => {
+    if (path.startsWith("/api/harnesses/")) return { check: CHECK };
+    if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+    if (path.endsWith("/console")) return { text: "" };
+    if (path.endsWith("/session")) return { events: [] };
+    if (path === "/api/approvals") return { approvals: [], errors: {} };
+    if (path === "/api/schedules") return { schedules: [], errors: {} };
+    return {};
+  },
+  fail: () => {}, badge: (t, k) => h("span", { class: "badge " + (k || t) }, t), say: () => {},
+  fmtTime: (s) => String(s), fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w, sessionView, remote: false,
+  confirmRun: async () => true,
+};
+for (const [risk, cls] of [["low", "badge low"], ["medium", "badge medium"], ["high", "badge high"]]) {
+  CHECK = { valid: true, name: "my agent", target: "server:r", risk, reasons: [], explain: ["Runs the agent on r."] };
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "j1", root });
+  if (view.load) await view.load();
+  const row = walk(root).find((c) => c.className === "agent-row" && (c.childNodes[0].textContent || "").startsWith("Risk:"));
+  if (!row) throw new Error("no Risk row for " + risk);
+  const span = walk(row).find((c) => c.tagName === "span");
+  if (!span || span.className !== cls) throw new Error(risk + " badge class: " + (span && span.className));
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}

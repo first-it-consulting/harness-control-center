@@ -301,7 +301,7 @@ export function agentView(deps, opts) {
         hasCheck && c.target && c.target !== (j && j.runner) ? row("Meant for", c.target) : null,
         row("Model", (j && j.model) || "not known until a run reports it"),
         j && j.supervisor ? row("Supervised by", j.supervisor) : null,
-        hasCheck && c.risk ? row("Risk", c.risk) : null),
+        hasCheck && c.risk ? row("Risk", badge(c.risk, c.risk, c.risk)) : null),
       section("May reach",
         !hasCheck ? unknown
           : hosts.length === 0 ? h("p", { class: "muted" }, "It has no network.")
@@ -357,7 +357,9 @@ export function agentView(deps, opts) {
     return h("section", { class: "agent-sec" }, h("h2", {}, title), ...kids.filter(Boolean));
   }
   function row(k, v) {
-    return h("p", {}, h("b", {}, k + ": "), String(v));
+    // The value may be a node (the risk badge); only plain values are
+    // stringified, or a badge would arrive as "[object Object]".
+    return h("p", { class: "agent-row" }, h("b", {}, k + ": "), v && v.nodeType ? v : String(v));
   }
 
   function jobPath(j) {

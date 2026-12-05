@@ -987,3 +987,19 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The sets dialog's filter box: above its picker, full width. */
 .add-pick-filter { display: block; }
 .add-pick-filter input { width: 100%; box-sizing: border-box; margin-bottom: 0.25rem; }
+
+/* The environment card: label and value in two aligned columns - the
+   label as wide as its longest word needs, no more - and a long value
+   wrapping under its own column at the ":" and "-" it can break at. In
+   the narrow side panel a fixed label column left the value too little
+   room, so under a phone width the label sits above its value. */
+.agent-panel .agent-row {
+  display: grid; grid-template-columns: max-content 1fr;
+  column-gap: 0.75rem; row-gap: 0.1rem;
+  margin: 0.2rem 0; overflow-wrap: break-word;
+}
+.agent-panel .agent-row b { font-weight: 600; }
+.agent-panel .agent-row > .badge, .agent-panel .agent-row > span { justify-self: start; }
+@media (max-width: 480px) {
+  .agent-panel .agent-row { grid-template-columns: 1fr; }
+}
