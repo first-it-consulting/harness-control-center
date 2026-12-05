@@ -1030,7 +1030,7 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 
 /* The signed-in list: a small table, and cards under a phone width. */
 .signed-table { width: 100%; border-collapse: collapse; }
-.signed-table th, .signed-table td { text-align: left; padding: 0.25rem 0.5rem 0.25rem 0; }
+.signed-table th, .signed-table td { text-align: left; padding: 0.5rem 0.75rem; vertical-align: middle; }
 .signed-table th { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
 .signed-table .signed-act { white-space: nowrap; }
 @media (max-width: 600px) {

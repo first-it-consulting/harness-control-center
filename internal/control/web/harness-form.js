@@ -700,80 +700,139 @@ function closePicker(ed) {
   ed.pickerHost = null;
 }
 
-function policies(ed) {
-  const { h, set } = ed.ui;
-  const rules = get(ed.doc, "spec.permissions.network.egress") || [];
-  if (ed.ctx.policies.length === 0) {
-    return [help(h, "Network policies (named sets of hosts such as GitHub or Python packages) can be defined on the Network page and attached here.")];
-  }
-  const chosen = ed.ctx.policies.filter((p) => covers(rules, p));
-  const host = h("div", { class: "picker-host" });
-  const open = () => {
-    if (ed.pickerOpen && ed.pickerHost === host) {
-      closePicker(ed);
-      return;
-    }
-    ed.pickerOpen = true;
-    ed.pickerHost = host;
-    set(host, policyPicker(ed));
-  };
-  if (ed.pickerOpen && ed.pickerHost === null) {
-    // Re-rendered while open: this section's host takes the picker back.
-    ed.pickerHost = host;
-    set(host, policyPicker(ed));
-  }
-  return [
-    h("p", {}, "Network policies"),
-    chosen.length === 0
-      ? h("p", { class: "muted" }, "No network access beyond the model.")
-      : h("ul", { class: "chips" }, chosen.map((p) => h("li", { class: "policy-chip", title: p.description || p.name },
-        p.name, " ",
-        h("button", { type: "button", "aria-label": "Remove " + p.name,
-          onclick: () => { detachPolicy(ed, p); changed(ed, true); } }, "×")))),
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: open }, "+ Add access")),
-    host,
-  ];
-}
+// PRIVATE_SUFFIXES are the name endings that only exist at home, as the
+// engine itself classifies them; a single label is private too.
+const PRIVATE_SUFFIXES = [".lan", ".local", ".home", ".fritz.box", ".internal"];
+const isPrivateHost = (host) => {
+  const h = (host || "").trim().toLowerCase();
+  if (!h) return false;
+  if (!h.includes(".")) return true;
+  return PRIVATE_SUFFIXES.some((s) => h.endsWith(s));
+};
 
-function network(ed) {
+// connectSources says where each egress rule comes from: the model, a
+// credential, an attached policy, or the person who added it. Only the
+// last kind may be removed here; the others say where to change them.
+function connectSources(ed) {
   const { h } = ed.ui;
   const rules = get(ed.doc, "spec.permissions.network.egress") || [];
-  const list = h("div", { class: "form-stack" });
-  rules.forEach((r, i) => {
-    const host = h("input", { value: r.host, placeholder: "github.com", autocomplete: "off", required: true });
-    const ports = h("input", { value: (r.ports || []).join(", "), placeholder: "443", autocomplete: "off", class: "ports" });
-    const update = () => {
-      const next = (get(ed.doc, "spec.permissions.network.egress") || []).slice();
-      const p = ports.value.split(/[\s,]+/).filter(Boolean).map(Number);
-      next[i] = p.length > 0 ? { host: host.value.trim().toLowerCase(), ports: p } : { host: host.value.trim().toLowerCase() };
-      put(ed.doc, "spec.permissions.network.egress", next);
-      changed(ed);
-    };
-    host.addEventListener("input", update);
-    ports.addEventListener("input", update);
-    list.append(h("div", { class: "row rule" }, h("label", {}, "Host", host), h("label", {}, "Ports", ports),
-      h("button", { type: "button", onclick: () => {
-        const next = (get(ed.doc, "spec.permissions.network.egress") || []).filter((_, j) => j !== i);
-        put(ed.doc, "spec.permissions.network.egress", next);
-        changed(ed, true);
-      } }, "Remove")));
+  const modelHost = (() => {
+    const m = ed.ctx.models && get(ed.doc, "spec.model");
+    const name = typeof m === "string" ? m : (m && m.name) || "";
+    const prov = ed.ctx.providers.find((p) => (p.models || []).some((x) => x.name === name));
+    if (!prov) return "";
+    return endpointOf(prov.url).host;
+  })();
+  // A host may arrive as a name or as { host, ports }.
+  const hostOf = (x) => (typeof x === "string" ? x : (x && x.host) || "");
+  const credHosts = new Map();
+  for (const n of get(ed.doc, "spec.permissions.credentials") || []) {
+    const c = ed.ctx.store.find((x) => x.name === n && x.kind !== "secret");
+    credHosts.set(n, ((c && c.hosts) || []).map(hostOf));
+  }
+  const chosenPolicies = (ed.ctx.policies || []).filter((p) => covers(rules, p));
+  return rules.map((r, i) => {
+    const host = (r.host || "").toLowerCase();
+    let source = "added by you";
+    let where = "";
+    if (modelHost && host === modelHost.toLowerCase()) {
+      source = "for the model";
+      where = "The model's own address; change it with the model.";
+    } else {
+      for (const [n, hosts] of credHosts) {
+        if (hosts.some((x) => x.toLowerCase() === host)) {
+          source = "for credential " + n;
+          where = "The credential needs it; change it with the credential.";
+          break;
+        }
+      }
+    }
+    if (source === "added by you") {
+      for (const p of chosenPolicies) {
+        if ((p.hosts || []).some((x) => hostOf(x).toLowerCase() === host)) {
+          source = "from policy " + p.name;
+          where = "The policy carries it; change it on the Network page.";
+          break;
+        }
+      }
+    }
+    return { rule: r, i, host, source, where, added: source === "added by you" };
   });
-  const private_ = get(ed.doc, "spec.permissions.network.allowPrivateNetworks") === true;
+}
+
+// network is the one list of where the agent may connect: every host it
+// may reach, with where each comes from, and the two ways to add more.
+function network(ed) {
+  const { h, set } = ed.ui;
+  const rows = connectSources(ed);
+  const list = h("div", { class: "form-stack" });
+  const render = () => {
+    const current = connectSources(ed);
+    set(list, ...current.map((row) => h("div", { class: "row rule" },
+      h("span", { class: "connect-host" }, row.host,
+        (row.rule.ports || []).length > 0 && h("span", { class: "muted" }, " :" + row.rule.ports.join(",")),
+        isPrivateHost(row.host) && h("span", { class: "badge medium" }, "home network")),
+      h("span", { class: "muted connect-source", title: row.where }, row.source),
+      row.added && h("button", { type: "button", onclick: () => {
+        const next = (get(ed.doc, "spec.permissions.network.egress") || []).filter((_, j) => j !== row.i);
+        put(ed.doc, "spec.permissions.network.egress", next);
+        // Removing the last private host turns the permission off again.
+        const left = next.some((r) => isPrivateHost(r.host));
+        if (!left) put(ed.doc, "spec.permissions.network.allowPrivateNetworks", undefined);
+        changed(ed, true);
+        render();
+      } }, "Remove"))));
+    if (current.filter((r) => r.source !== "for the model").length === 0) {
+      set(list, h("p", { class: "muted" }, current.length === 0
+        ? "Nothing else: the agent cannot reach anything."
+        : "Only the model: nothing else."));
+    }
+  };
+  render();
+  const addHost = () => {
+    const rules = get(ed.doc, "spec.permissions.network.egress") || [];
+    put(ed.doc, "spec.permissions.network.egress", [...rules, { host: "" }]);
+    changed(ed, true);
+    render();
+  };
+  // Adding a home-network host asks, once, inline: the permission is the
+  // spec's own field, so deny by default stays and explain does not move.
+  const prompt = h("div", { class: "warn-box", hidden: true });
+  const askPrivate = (host) => {
+    if (!isPrivateHost(host)) return;
+    if (get(ed.doc, "spec.permissions.network.allowPrivateNetworks") === true) return;
+    set(prompt, h("div", {},
+      h("p", {}, "This host is in your home network. Allow the agent to reach it?"),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "primary", onclick: () => {
+          put(ed.doc, "spec.permissions.network.allowPrivateNetworks", true);
+          changed(ed, true);
+          set(prompt);
+        } }, "Allow"),
+        h("button", { type: "button", onclick: () => set(prompt) }, "Cancel"))));
+    prompt.hidden = false;
+  };
+  const hostInput = h("input", { placeholder: "github.com", autocomplete: "off", "aria-label": "Host to add" });
+  hostInput.addEventListener("change", () => askPrivate(hostInput.value));
+  const policyHost = h("div", { class: "picker-host" });
+  const openPolicies = () => {
+    ed.pickerOpen = true;
+    ed.pickerHost = policyHost;
+    set(policyHost, policyPicker(ed));
+  };
   return [
-    ...policies(ed),
-    h("p", {}, "All hosts it may reach"),
-    rules.length === 0 ? h("p", { class: "muted" }, "None: the agent cannot reach anything.") : help(h, "From the policies, the model, the credentials, and any you add. Only these hosts, on these ports (443, the usual one for https, if none). *.example.com means all of example.com's subdomains (for web tools only). Database clients and ssh reach the exact hosts listed, on their ports."),
+    h("h2", {}, "Where it may connect"),
     list,
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => {
-      put(ed.doc, "spec.permissions.network.egress", [...rules, { host: "" }]);
-      changed(ed, true);
-    } }, "Allow a host")),
-    checkbox(ed, "Some of these hosts are in my own network (e.g. nas.lan, a model server at home)", private_, (on) => {
-      put(ed.doc, "spec.permissions.network.allowPrivateNetworks", on || undefined);
-      changed(ed, true);
-    }),
-    help(h, "Needed for names that only exist at home. Without it, the agent can only reach public internet hosts."),
-    private_ && h("div", { class: "error-box" }, "Hosts in your own network (a NAS, a router, other computers) can be reached if they are listed above. List only what the agent needs."),
+    prompt,
+    h("div", { class: "actions" },
+      h("button", { type: "button", onclick: addHost }, "Add a host"),
+      h("button", { type: "button", onclick: openPolicies }, "Add a saved policy")),
+    hostInput,
+    policyHost,
+    help(h, "Nothing else. Host names only, no IPs; *.example.com = all subdomains (web tools only)."),
+    h("details", { class: "more" },
+      h("summary", {}, "More"),
+      help(h, "Only these hosts, on these ports (443, the usual one for https, if none). Database clients and ssh reach the exact hosts listed, on their ports. A host in your own network needs the home-network permission, asked for when you add it.")),
   ];
 }
 

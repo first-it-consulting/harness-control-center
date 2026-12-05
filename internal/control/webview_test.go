@@ -3278,12 +3278,12 @@ const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString()
 const button = (text) => walk(root).find((c) => c.tagName === "button" && c.textContent === text) || null;
 
 // Nothing chosen: the quiet line, no grid of a hundred boxes.
-if (!root.textContent.includes("No network access beyond the model.")) throw new Error("an empty choice is not said quietly");
+if (!root.textContent.includes("Nothing else: the agent cannot reach anything.")) throw new Error("an empty choice is not said quietly");
 if (walk(root).filter((c) => c.tagName === "input" && c.attrs.type === "checkbox").length > 20) {
   throw new Error("a hundred policies became a hundred checkboxes");
 }
 // Open the picker: search box, recently used first, all by name.
-button("+ Add access").click();
+button("Add a saved policy").click();
 const search = byClass("picker").length ? walk(byClass("picker")[0]).find((c) => c.tagName === "input") : null;
 if (!search) throw new Error("the picker has no search box");
 if (!root.textContent.includes("Recently used")) throw new Error("recently used policies are not offered first");
@@ -3303,20 +3303,21 @@ if (shown.length !== 1 || !shown[0].textContent.includes("github")) {
 fireKey("Escape");
 if (byClass("picker").length !== 0) throw new Error("Escape left the picker open");
 // Open again and choose by Enter: the first row becomes a chip.
-button("+ Add access").click();
+button("Add a saved policy").click();
 const s2 = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
 s2.value = "thing 42";
 s2.fire("input");
 s2.fire("keydown", { key: "Enter", preventDefault: () => {} });
-const chips = byClass("policy-chip");
-if (chips.length !== 1 || !chips[0].textContent.includes("pol42")) throw new Error("Enter did not choose the first row: " + chips.map((c) => c.textContent).join("|"));
+const chosenRow = walk(root).find((c) => c.className && String(c.className).includes("row rule") && walk(c).map((x) => x.textContent || "").join("").includes("h42.example"));
+if (!chosenRow) throw new Error("Enter did not choose the first row");
+if (!walk(chosenRow).map((c) => c.textContent || "").join("").includes("from policy pol42")) throw new Error("the chosen policy is not named as the source");
+if (walk(chosenRow).some((c) => c.tagName === "button" && c.textContent === "Remove")) throw new Error("a policy's host offers a Remove");
 // The picker closed with the choice (the form re-rendered).
 if (byClass("picker").length !== 0) throw new Error("the picker stayed open after a choice");
-// A chip's × takes it back off.
-const x = walk(chips[0]).find((c) => c.tagName === "button");
-x.click();
-if (byClass("policy-chip").length !== 0) throw new Error("the × did not remove the chip");
-if (!root.textContent.includes("No network access beyond the model.")) throw new Error("the quiet line did not come back");
+// Taking a policy back off is the Network page's job, and the row says
+// so rather than offering a Remove it cannot honour.
+const src = walk(chosenRow).find((c) => ((c.getAttribute && c.getAttribute("title")) || "").includes("Network page"));
+if (!src) throw new Error("the policy row does not say where to change it");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -4357,4 +4358,72 @@ func TestNoPlusOnlyButtons(t *testing.T) {
 			t.Errorf("%s offers a button whose whole label is "+"", e.Name())
 		}
 	}
+}
+
+// TestConnectSources checks the one "Where it may connect" list: every
+// host says where it comes from, only an added row may be removed, a
+// private host wears the home-network badge and asks once inline, and the
+// empty state only speaks when nothing but the model remains.
+func TestConnectSources(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [{ name: "github", description: "git", hosts: [{ host: "h0.example", ports: [443] }], usedBy: [] }] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+    spec: { runtime: "claude-code", prompt: "hi", permissions: { network: { egress: [
+      { host: "github.com", ports: [443] }, { host: "nas.lan" }, { host: "h0.example", ports: [443] } ] } } } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const all = text(root);
+if (!all.includes("Where it may connect")) throw new Error("no heading");
+if (!all.includes("added by you") || !all.includes("from policy github")) throw new Error("sources missing: " + all.slice(0, 400));
+if (all.includes("Nothing else: the agent cannot reach anything.") || all.includes("Only the model: nothing else.")) throw new Error("the empty state spoke over a full list");
+const removes = walk(root).filter((c) => c.tagName === "button" && c.textContent === "Remove");
+if (removes.length !== 2) throw new Error("Remove on " + removes.length + " rows, want the two added ones");
+if (!all.includes("home network")) throw new Error("the private host wears no badge");
+// Adding a private host asks once, inline; Cancel leaves it alone.
+const addHostInput = () => walk(root).find((c) => c.tagName === "input" && c.getAttribute("aria-label") === "Host to add");
+if (!addHostInput()) throw new Error("no add-a-host input");
+const typeHost = (v) => {
+  const input = addHostInput();
+  input.value = v;
+  for (const fn of input.listeners.change || []) fn({});
+};
+typeHost("router.lan");
+const allow = walk(root).find((c) => c.tagName === "button" && c.textContent === "Allow");
+if (!allow) throw new Error("adding a home host did not ask");
+walk(root).find((c) => c.tagName === "button" && c.textContent === "Cancel").click();
+// Allow sets the permission; removing the last private host clears it,
+// which shows because the next private add asks again.
+typeHost("nas.lan");
+walk(root).find((c) => c.tagName === "button" && c.textContent === "Allow").click();
+const nasRow = walk(root).find((c) => c.className && String(c.className).includes("row rule") && text(c).includes("nas.lan"));
+if (!nasRow) throw new Error("nas.lan row gone");
+walk(nasRow).find((c) => c.tagName === "button" && c.textContent === "Remove").click();
+typeHost("printer.lan");
+if (!walk(root).find((c) => c.tagName === "button" && c.textContent === "Allow")) {
+  throw new Error("removing the last private host did not clear the permission");
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

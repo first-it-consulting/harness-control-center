@@ -287,7 +287,7 @@ function editConnection(page, index) {
     page.reload();
   } },
   h("div", { class: "card-head" }, h("h1", {}, existing ? "Edit connection" : "Add connection"),
-    h("button", { type: "button", class: "icon-button", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
+    h("button", { type: "button", class: "icon-button", title: "Close", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
   h("div", { class: "form-stack" },
     h("label", {}, "Connection type", type),
     h("label", {}, "URL", h("div", { class: "row tight" }, url,
