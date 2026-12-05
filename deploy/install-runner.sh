@@ -54,7 +54,7 @@ KERNEL_SHA256="fc7a33d23a629d64db61ddf12789c737c12edb1702a5ce9d5546b95ca21dc6ca"
 ALPINE_VERSION="3.24.3"
 # The mirror on-demand packages come from: the image's own Alpine release,
 # its main repository for this architecture (ADR-0026).
-MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%%.*}/main/x86_64"
+MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}/main/x86_64"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-minirootfs-${ALPINE_VERSION}-x86_64.tar.gz"
 ALPINE_SHA256="f8e1cafba9b1b283b5d30d06f9885c8d2bc161ffe9083ade8e2e157813a53407"
 
