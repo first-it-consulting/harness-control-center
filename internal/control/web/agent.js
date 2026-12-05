@@ -8,7 +8,7 @@
 
 import { TERMINAL, plainState } from "./states.js";
 import { tip } from "./shell.js";
-import { ask } from "./ask.js";
+import { ask, approvalQuestion, cancelQuestion } from "./ask.js";
 
 const MAX_RUNS = 10;
 
@@ -397,7 +397,7 @@ export function agentView(deps, opts) {
 
   function askCard(a) {
     const decide = (approve) => async () => {
-      if (approve && !(await ask("Let the agent do this?\n\n" + a.method + " " + a.host + a.path))) return;
+      if (!(await ask(approvalQuestion(a, approve)))) return;
       try {
         await api("POST", "/api/runners/" + encodeURIComponent(a.runner) + "/approvals/" + encodeURIComponent(a.id),
           { approve: approve });
@@ -531,6 +531,7 @@ export function agentView(deps, opts) {
   }
 
   async function stop(j) {
+    if (!(await ask(cancelQuestion))) return;
     try {
       await api("POST", jobPath(j) + "/cancel");
       say("Stopping...");

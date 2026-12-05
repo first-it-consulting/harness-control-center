@@ -18,7 +18,7 @@ import { signinPage, choosePassword, signinState } from "./signin.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 import { resolveRoute } from "./router.js";
-import { ask } from "./ask.js";
+import { ask, approvalQuestion } from "./ask.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -1329,7 +1329,7 @@ function decidedLine(d) {
 function approvalCard(a) {
   const path = "/api/runners/" + encodeURIComponent(a.runner) + "/approvals/" + encodeURIComponent(a.id);
   const decide = (approve) => async () => {
-    if (approve && !(await ask("Let the agent do this?\n\n" + a.method + " " + a.host + a.path))) return;
+    if (!(await ask(approvalQuestion(a, approve)))) return;
     try {
       await api("POST", path, { approve });
       say(approve ? "Approved." : "Denied: the agent gets a refusal.");

@@ -2702,7 +2702,7 @@ console.log("OK");
 // shown as text - line breaks kept, markup never parsed.
 func TestAskDialog(t *testing.T) {
 	runViewTest(t, `
-const { ask } = await import(new URL("__ASK_JS__"));
+const { ask, approvalQuestion, cancelQuestion } = await import(new URL("__ASK_JS__"));
 // The dialogs are kept, not answered on show, so the test presses the
 // buttons itself, as a person would.
 const dialogs = [];
@@ -2753,8 +2753,102 @@ const p6 = ask(q);
 eq(last().childNodes[0].textContent, q, "the question keeps its line breaks as text");
 btns(last())[1].click();
 await p6;
+
+// The two decisions that used to act on a single tap carry their own
+// questions: letting an agent through, and denying it; cancelling a run.
+const A = { method: "POST", host: "api.github.com", path: "/x" };
+eq(approvalQuestion(A, true), "Let the agent do this?\n\nPOST api.github.com/x", "the approve question");
+eq(approvalQuestion(A, false), "Deny this request?\n\nThe agent gets a refusal and moves on.", "the deny question");
+if (!cancelQuestion.startsWith("Cancel this run?")) throw new Error("the cancel question does not say cancel");
 console.log("OK");
 `, map[string]string{"ASK_JS": "ask.js"})
+}
+
+// TestCancelAndDenyAsk checks the two decisions that used to act on a
+// single tap: cancelling a run and denying a request. Both ask first;
+// answering no changes nothing, answering yes reaches the runner.
+func TestCancelAndDenyAsk(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+// The dialogs are kept, not answered on show: the test presses the
+// buttons itself, as a person would.
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+const last = () => dialogs[dialogs.length - 1];
+const btns = (d) => d.childNodes[1].childNodes;
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: [], trigger: "" };
+const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting", session: true,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", lastEvent: "2026-12-02T00:05:00Z" };
+const ASK = { id: "ap1", jobId: "job-1", runner: "r", harness: "my agent", actions: ["http.post"],
+  method: "POST", host: "api.github.com", path: "/x", details: [], expires: "2026-12-02T01:00:00Z" };
+const posted = [];
+const api = async (method, path, body) => {
+  posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK };
+  if (path === "/api/jobs") return { jobs: [current], errors: {} };
+  if (path === "/api/approvals") return { approvals: [ASK] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path.endsWith("/jobs/job-1")) return current;
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.endsWith("/session")) return { events: [] };
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+await view.load();
+const el = (pred) => walk(root).find(pred);
+
+// Cancel run asks first: no answer, no cancel; no, no cancel; yes, cancel.
+el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+await tick();
+if (!last() || !last().textContent.includes("Cancel this run")) throw new Error("cancel run did not ask: " + (last() && last().textContent));
+if (posted.some((p) => p.includes("/cancel"))) throw new Error("cancel ran before an answer");
+btns(last())[1].click();
+await tick();
+if (posted.some((p) => p.includes("/cancel"))) throw new Error("answering no still cancelled");
+el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+await tick();
+btns(last())[0].click();
+await tick();
+if (!posted.some((p) => p.includes("POST /api/runners/r/jobs/job-1/cancel"))) throw new Error("answering yes did not cancel: " + posted.join(" | "));
+
+// Deny asks first too, and a yes reaches the runner as a denial.
+posted.length = 0;
+el((c) => c.tagName === "button" && c.textContent === "Deny").click();
+await tick();
+if (!last() || !last().textContent.includes("Deny this request")) throw new Error("deny did not ask: " + (last() && last().textContent));
+if (posted.some((p) => p.includes("/approvals/"))) throw new Error("deny reached the runner before an answer");
+btns(last())[1].click();
+await tick();
+if (posted.some((p) => p.includes("/approvals/"))) throw new Error("answering no still denied");
+el((c) => c.tagName === "button" && c.textContent === "Deny").click();
+await tick();
+btns(last())[0].click();
+await tick();
+if (!posted.some((p) => p.includes("POST /api/runners/r/approvals/ap1") && p.includes("\"approve\":false"))) {
+  throw new Error("answering yes did not deny: " + posted.join(" | "));
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+	// The desktop approvals card asks the same question through the same
+	// builder: app.js holds it, so a drift fails here.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(app), "approvalQuestion(a, approve)") {
+		t.Error("app.js's approval card no longer asks through approvalQuestion")
+	}
 }
 
 // TestRunsPageRunnerFilter checks the runs page filters by runner: the

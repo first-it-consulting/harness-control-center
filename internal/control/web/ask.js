@@ -9,6 +9,19 @@
 
 let open = null;
 
+// approvalQuestion is the yes/no question an approval card asks before
+// it answers: letting the agent through is the bigger act, and a denial
+// is a decision too, so both get their word.
+export function approvalQuestion(a, approve) {
+  return approve
+    ? "Let the agent do this?\n\n" + a.method + " " + a.host + a.path
+    : "Deny this request?\n\nThe agent gets a refusal and moves on.";
+}
+
+// cancelQuestion asks before a run is cancelled: the agent stops at
+// once, so the tap deserves a word first.
+export const cancelQuestion = "Cancel this run? The agent stops at once; the job keeps what it has.";
+
 // ask shows the question and resolves to true for yes, false otherwise
 // (No, Escape, or another question taking its place).
 export function ask(question, yes = "Yes", no = "Cancel") {
