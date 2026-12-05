@@ -458,7 +458,7 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 		if src.Mirror == "" {
 			return nil, nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
 		}
-		mirror, err := tools.NewMirror(src.Mirror)
+		mirror, err := tools.NewMirrorWith(src.Mirror, src.Client)
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}

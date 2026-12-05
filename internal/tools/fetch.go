@@ -72,6 +72,14 @@ type Mirror struct {
 // userinfo, no path games. A redirect away from this host is refused at
 // fetch time, not here.
 func NewMirror(base string) (Mirror, error) {
+	return NewMirrorWith(base, nil)
+}
+
+// NewMirrorWith is NewMirror with an http client to fetch through: a nil
+// client keeps the default, which verifies against the system roots. Only
+// a test passes one, to reach a mirror whose certificate authority is its
+// own; the https-only rule is unchanged either way.
+func NewMirrorWith(base string, client *http.Client) (Mirror, error) {
 	u, err := url.Parse(base)
 	if err != nil {
 		return Mirror{}, fmt.Errorf("tools: mirror %q: %w", base, err)
@@ -79,7 +87,7 @@ func NewMirror(base string) (Mirror, error) {
 	if u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return Mirror{}, fmt.Errorf("tools: mirror must be an https URL without userinfo: %q", base)
 	}
-	return Mirror{Base: strings.TrimSuffix(u.String(), "/")}, nil
+	return Mirror{Base: strings.TrimSuffix(u.String(), "/"), HTTP: client}, nil
 }
 
 // client is the mirror's http client: it refuses to follow a redirect to
@@ -325,9 +333,17 @@ func (ix *Index) Closure(name, version string, have map[string]bool) ([]IndexPkg
 // Source is where one image's on-demand packages come from: the https
 // mirror and the directory holding the keys its index signatures are
 // checked against.
+//
+// Client is the http client the mirror is fetched with, and is never set
+// from a config file (the tags keep it out of both): a runner trusts only
+// the system roots, and only a test hands in a client that trusts a
+// certificate authority of its own.
 type Source struct {
 	Mirror string
 	Keys   string
+	// Client is set by tests only; nil means the default client, which
+	// verifies against the system roots.
+	Client *http.Client `yaml:"-" json:"-"`
 }
 
 // FetchIndex downloads the mirror's index tarball and returns the index
