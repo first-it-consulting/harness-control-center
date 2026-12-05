@@ -444,6 +444,13 @@ class El {
     this.clientHeight = 100;
     this.scrollHeight = 100;
   }
+  // A dialog opens and closes; a test answers the app's own question
+  // (ask.js) through onShowModal, as a person would by clicking.
+  showModal() {
+    this.open = true;
+    if (globalThis.onShowModal) globalThis.onShowModal(this);
+  }
+  close() { this.open = false; }
   get textContent() {
     if (this.childNodes.length === 0) return this._text;
     return this.childNodes.map((c) => c.textContent).join("");
@@ -562,7 +569,7 @@ const fireKey = (key) => {
 const timers = [];
 globalThis.setInterval = (fn) => { timers.push(fn); return timers.length; };
 globalThis.clearInterval = () => {};
-globalThis.confirm = () => true;
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
 // A view may add a window listener (hashchange); the stub keeps them.
 globalThis.window = { _l: {}, addEventListener(k, fn) { (this._l[k] = this._l[k] || []).push(fn); },
   removeEventListener(k, fn) { const a = this._l[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
@@ -2380,6 +2387,7 @@ const take = button(view.root, "Take away approving");
 if (!take) throw new Error("a supervisor is not offered the way to lose its approving");
 posted.length = 0;
 take.click();
+await new Promise((r) => setTimeout(r, 0)); // the question is answered asynchronously
 if (!posted.some((p) => p === "POST /api/runners/r/jobs/job-1/revoke-approve")) {
   throw new Error("taking approving away did not reach the runner: " + posted.join(" | "));
 }
@@ -2497,7 +2505,7 @@ const calls = [];
 globalThis.localStorage = { removeItem: () => {} };
 let assigned = "";
 globalThis.location = { hash: "", assign: (u) => { assigned = u; } };
-globalThis.confirm = () => true;
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
 const api = async (method, path) => {
   calls.push(method + " " + path);
   if (path === "/api/devices") {
@@ -2547,7 +2555,7 @@ func TestAgentPagePhone(t *testing.T) {
 const { agentView } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 globalThis.location = { hash: "", assign: () => {} };
-globalThis.confirm = () => true;
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
 const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
 const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting", session: true,
   created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", lastEvent: "2026-12-02T00:05:00Z" };

@@ -1,3 +1,4 @@
+import { ask } from "./ask.js";
 // "Run agents on this Mac": the local runner (ADR-0016), set up from the
 // Control Center with one button. The server does the work (GET and POST
 // /api/local); this panel shows its state and follows the setup step by
@@ -35,7 +36,7 @@ export function localParts(ui, v, reload) {
   };
 
   const stop = async () => {
-    if (!confirm("Stop the runner on this Mac? Its jobs stop, and it no longer starts at login. Setting it up again starts it.")) return;
+    if (!(await ask("Stop the runner on this Mac? Its jobs stop, and it no longer starts at login. Setting it up again starts it."))) return;
     try {
       await api("POST", "/api/local/stop");
       say("The runner on this Mac is stopped.");

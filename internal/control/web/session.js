@@ -7,6 +7,7 @@
 const WHO = { agent: "agent", user: "you", system: "system", supervisor: "supervisor" };
 
 import { TERMINAL } from "./states.js";
+import { ask } from "./ask.js";
 
 const POLL_MS = 1000; // new lines from the agent
 const JOB_MS = 5000; // the job's own state and usage
@@ -101,7 +102,7 @@ export function sessionView(deps, jobPath, job) {
   }
 
   async function endSession() {
-    if (!confirm("End this session? The agent is closed and the job finishes with its results.")) return;
+    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
     try {
       await api("POST", jobPath + "/end");
       // The VM takes a moment to close, so the job still says "waiting" for

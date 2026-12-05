@@ -18,6 +18,7 @@ import { signinPage, choosePassword, signinState } from "./signin.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 import { resolveRoute } from "./router.js";
+import { ask } from "./ask.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -352,7 +353,7 @@ async function signinSettingsView() {
     h("div", { class: "actions" }, h("button", {
       class: "button", type: "button",
       onclick: async () => {
-        if (!confirm("Sign every browser out of the Control Center? Your paired devices stay.")) return;
+        if (!(await ask("Sign every browser out of the Control Center? Your paired devices stay."))) return;
         try {
           await api("POST", "/api/signout-all");
         } catch (err) {
@@ -1023,7 +1024,7 @@ async function runnerView(name) {
       h("div", {}, h("h1", {}, r.name, " ", runnerBadge(r, false)), h("p", { class: "muted" }, r.ssh ? "Reached over ssh: " + r.ssh : "On this computer: " + r.socket)),
       h("div", { class: "actions" }, ...runnerActions(r, false, reload),
         h("button", { onclick: async () => {
-          if (!confirm("Remove " + r.name + " from this list? The runner itself keeps running.")) return;
+          if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
           try {
             await api("DELETE", path);
             location.hash = "#/runners";
@@ -1095,7 +1096,7 @@ async function updateLocal(r, after = runnersView) {
     fail(new Error("Jobs are running or queued on " + r.name + ". Updating restarts it and would end them: wait until they finish, or stop them first."));
     return;
   }
-  if (!confirm("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay.")) return;
+  if (!(await ask("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay."))) return;
   try {
     await api("POST", "/api/local/setup");
     say("Updating the runner on this Mac…");
@@ -1321,7 +1322,7 @@ function decidedLine(d) {
 function approvalCard(a) {
   const path = "/api/runners/" + encodeURIComponent(a.runner) + "/approvals/" + encodeURIComponent(a.id);
   const decide = (approve) => async () => {
-    if (approve && !confirm("Let the agent do this?\n\n" + a.method + " " + a.host + a.path)) return;
+    if (approve && !(await ask("Let the agent do this?\n\n" + a.method + " " + a.host + a.path))) return;
     try {
       await api("POST", path, { approve });
       say(approve ? "Approved." : "Denied: the agent gets a refusal.");
@@ -1347,7 +1348,7 @@ function approvalCard(a) {
 // killEverything is the kill switch: the sidebar's button and the narrow
 // screen's button both come here.
 async function killEverything() {
-  if (!confirm("Stop every job on every runner, pause every schedule, and refuse new jobs until you resume each runner?")) return;
+  if (!(await ask("Stop every job on every runner, pause every schedule, and refuse new jobs until you resume each runner?"))) return;
   try {
     const res = await api("POST", "/api/kill");
     const failed = res.filter((r) => r.error);

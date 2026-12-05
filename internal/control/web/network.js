@@ -1,3 +1,4 @@
+import { ask } from "./ask.js";
 // Network policies: named sets of hosts an agent may reach, defined once
 // and attached to harnesses. Attaching copies a policy's hosts into the
 // harness, so every runner enforces exactly what the harness says.
@@ -129,10 +130,10 @@ function editPolicy(page, index) {
   dialog.showModal();
 }
 
-function removePolicy(page, index) {
+async function removePolicy(page, index) {
   const { h, say, fail } = page.ui;
   const p = page.policies[index];
-  if (!confirm("Remove the policy " + p.name + "?" + (p.usedBy.length > 0 ? " The harnesses that have it (" + p.usedBy.join(", ") + ") keep its hosts." : ""))) return;
+  if (!(await ask("Remove the policy " + p.name + "?" + (p.usedBy.length > 0 ? " The harnesses that have it (" + p.usedBy.join(", ") + ") keep its hosts." : "")))) return;
   const problem = h("div", {});
   save(page, page.policies.filter((_, i) => i !== index).map(plain), problem)
     .then((ok) => (ok ? say("Removed " + p.name + ".") : fail(new Error(problem.textContent))));

@@ -1,3 +1,4 @@
+import { ask } from "./ask.js";
 // The Schedules page: the harnesses with a trigger, their state, when the
 // next run is due and when the last one ran. Times are UTC on the runner;
 // they are shown here in the reader's time.
@@ -43,7 +44,7 @@ export function scheduleRow(ui, s) {
   const { h, api, fail, badge, fmtTime } = ui;
   const path = "/api/runners/" + encodeURIComponent(s.runner) + "/schedules/" + encodeURIComponent(s.id);
   const act = (method, what, question) => async () => {
-    if (question && !confirm(question)) return;
+    if (question && !(await ask(question))) return;
     try {
       await api(method, what ? path + "/" + what : path);
       schedulesView(ui);

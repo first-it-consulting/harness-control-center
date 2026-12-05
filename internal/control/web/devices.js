@@ -1,3 +1,4 @@
+import { ask } from "./ask.js";
 // "Reach from other devices" (ADR-0024): the remote listener switch,
 // the pairing code with its QR, and the list of paired devices. Only
 // the loopback page ever shows this; the phone reaches the pairing page
@@ -49,7 +50,7 @@ async function phoneDevices(ui) {
         h("p", { class: "muted" }, "paired " + short(d.created) + (d.lastSeen ? ", last seen " + short(d.lastSeen) : "")),
         own ? h("div", { class: "actions" }, h("button", {
           onclick: async () => {
-            if (!confirm("Remove this device? It will have to pair again.")) return;
+            if (!(await ask("Remove this device? It will have to pair again."))) return;
             try {
               await api("DELETE", "/api/devices/" + encodeURIComponent(d.name));
               say("This device is unpaired.");
@@ -256,7 +257,7 @@ function devicesCard(ui) {
         h("p", { class: "muted" }, "paired " + short(d.created) + (d.lastSeen ? ", last seen " + short(d.lastSeen) : "") + (d.lastIP ? " from " + d.lastIP : "")),
         h("div", { class: "actions" }, h("button", {
           onclick: async () => {
-            if (!confirm(`Remove ${d.name}? It stops working at once and has to pair again.`)) return;
+            if (!(await ask(`Remove ${d.name}? It stops working at once and has to pair again.`))) return;
             try {
               await api("DELETE", "/api/devices/" + encodeURIComponent(d.name));
               say(d.name + " removed.");

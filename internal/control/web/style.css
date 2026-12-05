@@ -938,3 +938,8 @@ a.agents-open {
 .granted .row.rule { margin-top: 0.5rem; }
 .add-pick { margin: 0.4rem 0 0.75rem; }
 .add-pick select { max-width: 100%; }
+
+/* The app's own yes/no question (ask.js): line breaks in the question
+   are kept, so a harness's list of what it may do reads as a list. */
+dialog#ask { width: min(520px, 92vw); }
+.ask-text { white-space: pre-line; overflow-wrap: anywhere; margin-top: 0; }

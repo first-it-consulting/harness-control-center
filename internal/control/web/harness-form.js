@@ -1,3 +1,4 @@
+import { ask } from "./ask.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -206,7 +207,7 @@ async function save(ed) {
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: ed.name || "" });
     } catch (err) {
       if (err.status !== 409 || !err.data || !err.data.exists) throw err;
-      if (!confirm("A harness named " + err.data.exists + " already exists. Replace it with this one?")) return;
+      if (!(await ask("A harness named " + err.data.exists + " already exists. Replace it with this one?"))) return;
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
     say("Saved " + r.name + ".");
@@ -217,7 +218,7 @@ async function save(ed) {
 }
 
 async function remove(ed) {
-  if (!confirm("Delete the harness " + ed.name + "? Jobs that already ran are kept.")) return;
+  if (!(await ask("Delete the harness " + ed.name + "? Jobs that already ran are kept."))) return;
   try {
     await ed.ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(ed.name));
     location.hash = "#/harnesses";

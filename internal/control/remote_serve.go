@@ -36,6 +36,7 @@ type remoteListener struct {
 var appFiles = []struct{ path, name, ctype string }{
 	{"/", "index.html", "text/html; charset=utf-8"},
 	{"/app.js", "app.js", "text/javascript; charset=utf-8"},
+	{"/ask.js", "ask.js", "text/javascript; charset=utf-8"},
 	{"/shell.js", "shell.js", "text/javascript; charset=utf-8"},
 	{"/signin.js", "signin.js", "text/javascript; charset=utf-8"},
 	{"/states.js", "states.js", "text/javascript; charset=utf-8"},

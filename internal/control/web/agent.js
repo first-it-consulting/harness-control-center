@@ -8,6 +8,7 @@
 
 import { TERMINAL, plainState } from "./states.js";
 import { tip } from "./shell.js";
+import { ask } from "./ask.js";
 
 const MAX_RUNS = 10;
 
@@ -273,7 +274,7 @@ export function agentView(deps, opts) {
   }
 
   async function endFromSheet(j) {
-    if (!confirm("End this session? The agent is closed and the job finishes with its results.")) return;
+    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
     try {
       await api("POST", jobPath(j) + "/end");
       say("The session is ending.");
@@ -396,7 +397,7 @@ export function agentView(deps, opts) {
 
   function askCard(a) {
     const decide = (approve) => async () => {
-      if (approve && !confirm("Let the agent do this?\n\n" + a.method + " " + a.host + a.path)) return;
+      if (approve && !(await ask("Let the agent do this?\n\n" + a.method + " " + a.host + a.path))) return;
       try {
         await api("POST", "/api/runners/" + encodeURIComponent(a.runner) + "/approvals/" + encodeURIComponent(a.id),
           { approve: approve });
@@ -434,8 +435,8 @@ export function agentView(deps, opts) {
   }
 
   async function takeAway(j) {
-    if (!confirm("Take approving away from this supervisor?\n\n" +
-      "It cannot decide its agents' requests any more - only you can answer them, until this run ends.")) return;
+    if (!(await ask("Take approving away from this supervisor?\n\n" +
+      "It cannot decide its agents' requests any more - only you can answer them, until this run ends."))) return;
     try {
       await api("POST", jobPath(j) + "/revoke-approve");
       say("Approving taken away: only you can answer its agents now.");
@@ -480,7 +481,7 @@ export function agentView(deps, opts) {
       return;
     }
     const sup = (doc.check.supervises || []).length > 0 ? "\n\nIt will supervise: " + doc.check.supervises.join(", ") : "";
-    if (!confirm("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup)) return;
+    if (!(await ask("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup))) return;
     try {
       // From a phone the run names the saved harness and the Control
       // Center loads the file itself; from the desktop the confirmed
