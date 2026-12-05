@@ -359,12 +359,17 @@ func Fetch(ctx context.Context, m Mirror, ix *Index, cache *Cache, name, version
 	var jobBytes int64
 	for _, p := range pkgs {
 		if data, fname, ok := cache.Get(p.Checksum); ok {
-			files = append(files, fname)
-			jobBytes += int64(len(data))
-			if jobBytes > opts.PerJob {
-				return nil, fmt.Errorf("tools: %s needs more than the per-job byte cap", name)
+			// A cache entry is trusted only as far as the signed index
+			// says it is: re-check the binding before using it, and
+			// fall through to a fetch when it does not hold.
+			if err := CheckPackageChecksum(data, p.Checksum, p.Size); err == nil {
+				files = append(files, fname)
+				jobBytes += int64(len(data))
+				if jobBytes > opts.PerJob {
+					return nil, fmt.Errorf("tools: %s needs more than the per-job byte cap", name)
+				}
+				continue
 			}
-			continue
 		}
 		data, err := m.get(ctx, p.File(), opts.PerFile)
 		if err != nil {

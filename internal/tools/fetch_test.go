@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"crypto/sha1" // #nosec G505 -- the fixtures carry the C: checksum the way Alpine does (ADR-0026)
@@ -231,5 +232,38 @@ func TestRedirectGuard(t *testing.T) {
 func TestIndexRejectsBadNames(t *testing.T) {
 	if _, err := parseIndex(strings.NewReader("C:Q1x\nP:../evil\nV:1.0-r0\n\n")); err == nil {
 		t.Error("an index with a path-shaped name was accepted")
+	}
+}
+
+// TestFetchRefetchesTamperedCache pins the tampered-cache case: an entry
+// whose binding does not hold is refetched from the mirror, not used.
+func TestFetchRefetchesTamperedCache(t *testing.T) {
+	dataA, cA := apkFixture(t, "alpha", "1.0-r0")
+	bad := append([]byte{}, dataA...)
+	bad[len(bad)-1] ^= 0xff
+	ix := mustIndex(t, indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: cA, Size: int64(len(dataA))}))
+	cache, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Add(ix.pkgs["alpha"], bad); err != nil {
+		t.Fatal(err)
+	}
+	hits := 0
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		_, _ = w.Write(dataA)
+	}))
+	defer srv2.Close()
+	mirror2 := Mirror{Base: srv2.URL, HTTP: srv2.Client()}
+	got, err := Fetch(context.Background(), mirror2, ix, cache, "alpha", "1.0-r0", nil, FetchOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits != 1 || len(got) != 1 {
+		t.Errorf("tampered cache entry: hits=%d files=%v", hits, got)
+	}
+	if data, _, ok := cache.Get(cA); !ok || !bytes.Equal(data, dataA) {
+		t.Error("the cache still holds the tampered entry")
 	}
 }
