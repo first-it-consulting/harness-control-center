@@ -4491,3 +4491,64 @@ if (!text(root).includes("base has no agent inside; this harness cannot run its 
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
+
+// TestSupervisingSelect checks the supervisor picker: nobody, the saved
+// harnesses that could watch this one (never itself, never one that would
+// close a cycle, another runner's offered but disabled), a saved name that
+// no longer exists marked and warned, and the read-only watches line.
+func TestSupervisingSelect(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const LIB = [
+  { name: "t", target: "local" },
+  { name: "b", target: "local" },
+  { name: "c", target: "server:other" },
+  { name: "loop", target: "local", supervisor: "t" },
+  { name: "w", target: "local", supervisor: "t" },
+];
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"] } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harnesses") return LIB;
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+    spec: { runtime: "claude-code", prompt: "hi", target: "local", supervisor: "gone" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join("");
+const sel = walk(root).find((c) => c.tagName === "select" && c.getAttribute("name") === "spec.supervisor");
+if (!sel) throw new Error("no supervisor select");
+const opts = walk(sel).filter((c) => c.tagName === "option");
+const byValue = (v) => opts.find((o) => o.getAttribute("value") === v);
+if (!byValue("")) throw new Error("no \"nobody\" option");
+if (!byValue("b")) throw new Error("a same-runner harness is missing");
+const other = byValue("c");
+if (!other || !other.getAttribute("disabled")) throw new Error("another runner's harness is not offered disabled");
+if (byValue("t")) throw new Error("the picker offers this harness as its own supervisor");
+if (byValue("loop")) throw new Error("the picker offers a harness that would close a cycle");
+if (byValue("w")) throw new Error("the picker offers an agent of this one as its supervisor");
+if (!byValue("gone") || !byValue("gone").textContent.includes("(not found)")) throw new Error("the deleted supervisor is not marked");
+const selectedOpt = opts.find((o) => o.getAttribute("selected") !== null);
+if (!selectedOpt || selectedOpt.getAttribute("value") !== "gone") throw new Error("the deleted supervisor is not kept selected");
+if (!text(root).includes("is not in the library any more")) throw new Error("no warning for the deleted supervisor");
+if (!text(root).includes("Watches: loop, w.")) throw new Error("the watches line is missing");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}

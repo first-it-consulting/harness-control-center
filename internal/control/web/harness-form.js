@@ -81,7 +81,9 @@ export async function harnessEditor(ui, name, template) {
     const store = await api("GET", "/api/credentials").then((r) => r.credentials).catch(() => []);
     const variables = await api("GET", "/api/variables").then((r) => r.variables).catch(() => []);
     const sets = await api("GET", "/api/sets").then((r) => r.sets).catch(() => []);
-    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map() };
+    const harnessList = await api("GET", "/api/harnesses").catch(() => []);
+    const harnesses = Array.isArray(harnessList) ? harnessList : [];
+    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses };
     doc = decoded.doc;
   } catch (err) {
     fail(err);
@@ -304,7 +306,7 @@ function select(ed, path, options, attrs = {}, rerender = false) {
   const current = get(ed.doc, path) ?? "";
   const opts = options.slice();
   if (current !== "" && !opts.some(([v]) => String(v) === String(current))) opts.push([current, String(current)]);
-  const el = h("select", { name: path, ...attrs }, opts.map(([v, label]) => h("option", { value: String(v), selected: String(v) === String(current) }, label)));
+  const el = h("select", { name: path, ...attrs }, opts.map(([v, label, a]) => h("option", { value: String(v), selected: String(v) === String(current), ...(a || {}) }, label)));
   el.addEventListener("change", () => {
     put(ed.doc, path, el.value === "" ? undefined : el.value);
     changed(ed, rerender);
@@ -1131,9 +1133,9 @@ function supervising(ed) {
   return [
     h("h3", {}, "Being supervised"),
     help(h, "A supervisor is another harness that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
-    h("label", {}, "Supervised by", text(ed, "spec.supervisor", { placeholder: "(nobody: this agent answers to itself)" }),
-      help(h, "The harness name of the supervisor. This agent then starts together with it and shows under it in the sidebar.")),
+    supervisorSelect(ed),
     h("h3", {}, "Watching over others"),
+    watchesLine(ed),
     help(h, "Leave this empty unless this harness is meant to watch over other agents. The agents it watches are the saved harnesses that name it as their supervisor and fit the same runner; they start with it."),
     h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "0", max: "50", step: "1", placeholder: "0 (it starts nothing)" }),
       help(h, "How many runs of the agents it supervises one run of this harness may start in total.")),
@@ -1145,6 +1147,44 @@ function supervising(ed) {
       help(h, "A rolling day: an approval counts for 24 hours after it was given. Refusals cost nothing.")),
     approveOn && help(h, "Answering approvals means acting on traffic it only read. Keep the number small, read the conversation, and take it away on the agent's page at any time."),
   ].filter(Boolean);
+}
+
+// supervisorSelect offers the saved harnesses that could watch this one:
+// never itself, never a harness that would close a cycle (it names this
+// one back), and - preferred - one on the same runner; another runner's
+// harness is offered but disabled, with the reason. A saved name that no
+// longer exists stays selected, marked, and warned about.
+function supervisorSelect(ed) {
+  const { h } = ed.ui;
+  const self = get(ed.doc, "metadata.name") || "";
+  const selfTarget = get(ed.doc, "spec.target") || "";
+  const current = get(ed.doc, "spec.supervisor") || "";
+  const opts = [["", "Nobody (answers to itself)"]];
+  let found = current === "";
+  for (const e of ed.ctx.harnesses || []) {
+    if (e.name === self || e.error) continue;
+    if (e.supervisor === self) continue; // naming this one back closes a cycle
+    const same = !e.target || e.target === selfTarget;
+    if (e.name === current) found = true;
+    opts.push([e.name, same ? e.name : e.name + " (other runner)", same ? {} : { disabled: true }]);
+  }
+  if (current && !found) opts.push([current, current + " (not found)"]);
+  return h("div", {},
+    h("label", {}, "Supervised by", select(ed, "spec.supervisor", opts.map(([v, l, a]) => [v, l, a || {}]), {}, false),
+      help(h, "The harness that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
+    current && !found && h("div", { class: "warn-box" },
+      "The harness named here is not in the library any more: pick another, or it stays a name nothing answers to."));
+}
+
+// watchesLine lists, read-only, the saved harnesses that name this one as
+// their supervisor.
+function watchesLine(ed) {
+  const { h } = ed.ui;
+  const self = get(ed.doc, "metadata.name") || "";
+  const watches = (ed.ctx.harnesses || []).filter((e) => e.supervisor && e.supervisor === self).map((e) => e.name);
+  return watches.length === 0
+    ? h("p", { class: "muted" }, "No agent names this one yet.")
+    : h("p", {}, "Watches: ", watches.join(", "), ".");
 }
 
 // --- MCP servers and A2A agents ---
