@@ -3,6 +3,7 @@
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
 import { homeView, confirmBody, computerActCard } from "./home.js";
+import { runConfirmBody } from "./runconfirm.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -499,6 +500,22 @@ function homeConfirm(c, extra) {
   dialog.showModal();
 }
 
+// confirmRun is the run gate the agent page asks through: the shared
+// dialog holds the structured confirmation (runconfirm.js), and the
+// promise answers with what the person pressed - true only for Start.
+function confirmRun(check, o) {
+  return new Promise((resolve) => {
+    set(dialog, runConfirmBody({ h, badge }, {
+      name: check.name,
+      runner: o.runner,
+      check,
+      onYes: () => { dialog.close(); resolve(true); },
+      onNo: () => { dialog.close(); resolve(false); },
+    }));
+    dialog.showModal();
+  });
+}
+
 // homePage is the front page: one question, one box. A phone does not
 // get the question: creating and editing agents is a computer act.
 async function homePage() {
@@ -554,7 +571,7 @@ async function agentPage(harness, runner, id) {
   }
   const root = h("div", {});
   show(root);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView, remote: deviceName !== null },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
     { harness, runner: runner || "", id: id || "", root });
   const tick = async () => {
     await page.load();
@@ -676,31 +693,19 @@ async function runDialog(doc) {
     return;
   }
   const usable = runners.filter((r) => r.status);
-  const select = h("select", { "aria-label": "Runner" }, usable.map((r) =>
-    h("option", { value: r.name, selected: r.status.target === c.target },
-      r.name + " (" + r.status.target + (r.status.killed ? ", stopped" : "") + ")")));
-  const ok = h("input", { type: "checkbox" });
-  // A model at a switched-off connection cannot answer: the button
-  // stays off, and the sentence is on screen in a box below - a
-  // tooltip is lost on a phone.
-  const start = h("button", { class: "primary", disabled: true || Boolean(c.offConnection) }, c.trigger ? "Add schedule" : "Start");
-  const mismatch = h("div");
+  // The form's "Runs on" already says where this goes: the dialog names
+  // that runner instead of asking again, and when no reachable runner is
+  // the one the form names, it says so and points back at the form instead
+  // of offering a picker.
+  const matched = usable.find((r) => r.status.target === c.target);
   // Copying the harness's credentials to a server may need sudo there.
   const pw = h("input", { type: "password", autocomplete: "off" });
   const pwBox = h("div", { class: "notice-box", hidden: true }, h("p", {}, ""), h("label", {}, "Your password on the runner's server", pw));
-  const updateMismatch = () => {
-    const r = usable.find((x) => x.name === select.value);
-    set(mismatch, r && r.status.target !== c.target
-      ? h("div", { class: "warn-box" }, "This harness is meant for \"" + c.target + "\", but this runner is \"" + r.status.target + "\". It will refuse it.")
-      : "");
-  };
-  select.addEventListener("change", updateMismatch);
-  // The off-connection reason outlives every checkbox change.
-  ok.addEventListener("change", () => { start.disabled = !ok.checked || usable.length === 0 || Boolean(c.offConnection); });
-  start.addEventListener("click", async () => {
-    start.disabled = true;
+  const onYes = async () => {
+    const btn = dialog.querySelector(".run-actions button.primary");
+    if (btn) btn.disabled = true;
     try {
-      const body = { runner: select.value, yaml: doc, confirmed: true };
+      const body = { runner: matched.name, yaml: doc, confirmed: true };
       // A supervisor's run carries the agent list the person read: the run
       // refuses when the library no longer holds exactly those.
       if (c.supervising) body.supervises = (c.supervises || []).slice();
@@ -715,35 +720,38 @@ async function runDialog(doc) {
         location.hash = "#/job/" + encodeURIComponent(r.runner) + "/" + encodeURIComponent(r.id);
       }
     } catch (err) {
-      start.disabled = false;
+      if (btn) btn.disabled = false;
       if (err.data && err.data.needPassword) {
         pwBox.hidden = false;
         pwBox.querySelector("p").textContent = "Its credentials are copied to the runner first: " + err.message + ". It is used for this copy only and is not stored.";
         pw.focus();
         return;
       }
-      set(mismatch, h("div", { class: "error-box" }, err.message));
+      say(err.message, true);
+      dialog.close();
     }
-  });
-  set(dialog,
-    h("h1", {}, (c.trigger ? "Schedule " : "Start ") + c.name + "?"),
-    c.trigger && h("div", { class: "warn-box" }, c.trigger === "schedule"
-      ? "This adds a schedule: the runner starts it again and again on its own, without asking you, until you pause or delete it."
-      : "This adds a loop: the runner starts it several times in a row on its own, without asking you."),
-    ...checkBlock(c),
-    // The sentence says it; the tooltip repeats it word for word, so
-    // only the box is built.
-    c.offConnection && h("div", { class: "warn-box" }, c.offWhy),
-    usable.length === 0
-      ? h("div", { class: "error-box" }, "No runner is reachable. ", h("a", { href: "#/runners", onclick: () => dialog.close() }, "Check your runners."))
-      : h("label", {}, "Runner", select),
-    mismatch,
-    pwBox,
-    h("label", { class: "check" }, ok, c.trigger
-      ? "I have read what this harness may do, and I want it to run unattended."
-      : "I have read what this harness may do, and I want to start it."),
-    h("div", { class: "actions" }, start, h("button", { onclick: () => dialog.close() }, "Cancel")));
-  updateMismatch();
+  };
+  set(dialog, runConfirmBody({ h, badge }, {
+    name: c.name,
+    runner: matched ? matched.name : c.target,
+    check: c,
+    yesLabel: c.trigger ? "Add schedule" : "Start",
+    // What the code does today, stated plainly: the form's version is what
+    // is checked and started, saved or not.
+    note: "Runs the version in this form, saved or not.",
+    noRunner: matched ? null : {
+      text: "No reachable runner is the one this harness names (\"" + c.target + "\").",
+      linkText: "Fix it in the form",
+      href: "#/harness/" + encodeURIComponent(c.name),
+    },
+    extra: h("div", {},
+      c.trigger && h("div", { class: "warn-box" }, c.trigger === "schedule"
+        ? "This adds a schedule: the runner starts it again and again on its own, without asking you, until you pause or delete it."
+        : "This adds a loop: the runner starts it several times in a row on its own, without asking you."),
+      pwBox),
+    onYes,
+    onNo: () => dialog.close(),
+  }));
   dialog.showModal();
 }
 

@@ -2023,6 +2023,7 @@ const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
+  confirmRun: async () => true,
 };
 
 const say = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim();
@@ -2616,6 +2617,7 @@ const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
+  confirmRun: async () => true,
 };
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const root = document.createElement("div");
@@ -2842,6 +2844,7 @@ const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
+  confirmRun: async () => true,
 };
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -4079,4 +4082,137 @@ if (s !== "Secrets: a, b · Variable: REGION") throw new Error(s);
 if (setSummary({ secrets: ["a"], variables: [] }) !== "Secret: a") throw new Error("one secret");
 console.log("OK");
 `, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}
+
+// TestRunConfirmBody checks the structured run confirmation (hcc-lbk1):
+// heading and subtitle, the engine's lines grouped into labelled sections,
+// warnings lifted into one callout, the risk badge by the title, and the
+// two buttons - Start only when the harness is valid.
+func TestRunConfirmBody(t *testing.T) {
+	runViewTest(t, `
+const { runConfirmBody, classifyRun } = await import(new URL("__RUNCONFIRM_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const EXPLAIN = [
+  "Runs the claude-code agent on build-box.",
+  "Stops after 30m per run, or once its model has used 100000 tokens (or cost $2.50).",
+  "Uses the model Ornith at https://llm.example:4000.",
+  "UNENCRYPTED: prompts, code and the credential cross the network in clear text.",
+  "Can connect only to: api.github.com.",
+  "Can reach machines on your private network.",
+  "Can act as you using: github. The agent never sees these secrets.",
+  "Starts only when you start it.",
+  "Cannot start other agents.",
+  "A line a future engine adds that nothing knows yet.",
+];
+// classify: the first line is the subtitle, warnings leave, the rest group.
+const parts = classifyRun(EXPLAIN);
+eq(parts.subtitle, EXPLAIN[0], "the subtitle");
+if (parts.warnings.length !== 2) throw new Error("warnings: " + JSON.stringify(parts.warnings));
+eq(parts.sections["Limits"].length, 1, "Limits");
+eq(parts.sections["Model"].length, 1, "Model");
+eq(parts.sections["Network"].length, 1, "Network keeps the connects-to line");
+eq(parts.sections["Credentials"].length, 1, "Credentials");
+if (parts.sections["Network"].includes(EXPLAIN[5])) throw new Error("the private-network line stayed in Network");
+for (const i of [7, 8, 9]) {
+  if (!parts.other.includes(EXPLAIN[i])) throw new Error("Other lost a line: " + JSON.stringify(parts.other));
+}
+// A model line carrying UNENCRYPTED leaves for the callout too.
+const parts2 = classifyRun(["Runs the agent on r.", "Uses the model M at http://x UNENCRYPTED: clear."]);
+eq(parts2.sections["Model"].length, 1, "the model line stays under Model");
+eq(parts2.warnings.length, 1, "the callout carries the short unencrypted sentence");
+if (!parts2.warnings[0].includes("Talks to its model unencrypted (http)")) throw new Error("the short sentence is wrong: " + parts2.warnings[0]);
+// The body: heading, badge, subtitle, callout, sections, buttons.
+let yes = 0, no = 0;
+const badge = (t, k) => h("span", { class: "badge " + (k || "") }, t);
+const body = runConfirmBody({ h, badge }, {
+  name: "my agent", runner: "build-box",
+  check: { name: "my agent", risk: "high", valid: true, explain: EXPLAIN, reasons: ["reach out"] },
+  onYes: () => { yes++; }, onNo: () => { no++; },
+});
+const all = text(body);
+if (!all.includes("Start my agent on build-box?")) throw new Error("no heading: " + all.slice(0, 120));
+if (!all.includes(EXPLAIN[0])) throw new Error("no subtitle");
+const warn = walk(body).find((c) => (c.className || "").includes("run-warnings"));
+if (!warn) throw new Error("no warnings callout");
+for (const want of ["UNENCRYPTED", "private network", "Why this is high risk:"]) {
+  if (!text(warn).includes(want)) throw new Error("the callout misses " + want);
+}
+const heads = byTag(body, "h2").map((c) => c.textContent);
+eq(heads.join(","), "Limits,Model,Network,Credentials,Other", "the sections in order");
+const buttons = byTag(body, "button");
+eq(buttons.length, 2, "the buttons");
+eq(buttons[0].textContent, "Start", "the yes button");
+eq(buttons[1].textContent, "Cancel", "the no button");
+buttons[0].click();
+buttons[1].click();
+eq(yes, 1, "Start did not reach the caller");
+eq(no, 1, "Cancel did not reach the caller");
+// An invalid harness: Start stays off.
+const bad = runConfirmBody({ h, badge }, {
+  name: "x", runner: "r",
+  check: { name: "x", risk: "low", valid: false, explain: ["Runs the claude-code agent on r."], errors: ["bad"] },
+  onYes: () => {}, onNo: () => {},
+});
+if (byTag(bad, "button")[0].getAttribute("disabled") === null) throw new Error("an invalid harness offered an enabled Start");
+// The reasons sit in the callout, not as a second list over the lines.
+const withReasons = runConfirmBody({ h, badge }, {
+  name: "x", runner: "r",
+  check: { name: "x", risk: "medium", valid: true, explain: ["Runs the agent on r."], reasons: ["can reach the internet"] },
+  onYes: () => {}, onNo: () => {},
+});
+const warn2 = walk(withReasons).find((c) => (c.className || "").includes("run-warnings"));
+if (!warn2 || !text(warn2).includes("Because it can reach the internet")) throw new Error("the reasons are not in the callout");
+if (text(warn2).includes("Rated")) throw new Error("the callout repeats the badge");
+// A missing runner is a sentence with a way back to the form, not a
+// picker, and Start stays off while it stands.
+const noRunner = runConfirmBody({ h, badge }, {
+  name: "x", runner: "server:gone",
+  check: { name: "x", risk: "low", valid: true, explain: ["Runs the agent on r."] },
+  noRunner: { text: "No reachable runner is the one this harness names.", linkText: "Fix it in the form", href: "#/harness/x" },
+  note: "Runs the version in this form, saved or not.",
+  onYes: () => {}, onNo: () => {},
+});
+const all2 = text(noRunner);
+if (!all2.includes("No reachable runner") || !all2.includes("Fix it in the form") || !all2.includes("Runs the version in this form")) {
+  throw new Error("the missing-runner sentence, link or note is missing: " + all2.slice(0, 200));
+}
+const links = byTag(noRunner, "a");
+if (links.length !== 1 || links[0].getAttribute("href") !== "#/harness/x") throw new Error("the fix link is wrong");
+if (byTag(noRunner, "select").length !== 0) throw new Error("the dialog still offers a picker");
+if (byTag(noRunner, "button")[0].getAttribute("disabled") === null) throw new Error("Start was offered with no runner");
+console.log("OK");
+`, map[string]string{"RUNCONFIRM_JS": "runconfirm.js"})
+}
+
+// TestRunConfirmCSS pins the two layout rules the phone shots caught: the
+// callout carries no fixed width (it fills the dialog), and the body wraps
+// its long URLs instead of scrolling sideways.
+func TestRunConfirmCSS(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	i := strings.Index(src, ".run-confirm .run-warnings {")
+	if i < 0 {
+		t.Fatal("style.css has no .run-warnings rule")
+	}
+	rule := src[i : i+strings.Index(src[i:], "}")]
+	if strings.Contains(rule, "width:") {
+		t.Errorf(".run-warnings carries a fixed width: %s", rule)
+	}
+	j := strings.Index(src, ".run-confirm {")
+	if j < 0 {
+		t.Fatal("style.css has no .run-confirm rule")
+	}
+	body := src[j : j+strings.Index(src[j:], "}")]
+	if !strings.Contains(body, "overflow-wrap: anywhere") || !strings.Contains(body, "overflow-y: auto") {
+		t.Errorf(".run-confirm does not wrap and scroll vertically only: %s", body)
+	}
+	if strings.Contains(body, "overflow-x: auto") || strings.Contains(body, "overflow: auto") {
+		t.Errorf(".run-confirm scrolls sideways: %s", body)
+	}
 }

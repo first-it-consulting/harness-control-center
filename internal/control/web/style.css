@@ -957,3 +957,29 @@ a.agents-open {
    are kept, so a harness's list of what it may do reads as a list. */
 dialog#ask { width: min(520px, 92vw); }
 .ask-text { white-space: pre-line; overflow-wrap: anywhere; margin-top: 0; }
+
+/* The run confirmation (hcc-lbk1): about 560px wide, scrolling inside on
+   small screens, with its buttons pinned to the bottom of the dialog so
+   they stay in reach however long the engine's list is. */
+dialog:has(.run-confirm) { width: min(600px, 92vw); }
+.run-confirm {
+  max-height: 85vh; overflow-y: auto; overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+.run-confirm .run-lead { margin: 0 0 0.25rem; font-weight: 600; }
+.run-confirm .run-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.run-confirm .run-head h1 { flex: 1 1 auto; min-width: 0; }
+.run-confirm .run-head h1 { margin: 0; }
+.run-confirm .run-subtitle { margin: 0.25rem 0 0; }
+.run-confirm .run-warnings { margin: 0.5rem 0; box-sizing: border-box; }
+.run-confirm .run-section { margin: 0.5rem 0; }
+.run-confirm .run-section h2 {
+  font-size: 0.85rem; margin: 0 0 0.2rem; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--muted);
+}
+.run-confirm .run-list { margin: 0; padding-left: 1.1rem; }
+.run-confirm .run-list li { margin: 0.15rem 0; }
+.run-confirm .run-actions {
+  position: sticky; bottom: 0; background: var(--surface);
+  padding-top: 0.5rem; margin-top: 0.75rem;
+}

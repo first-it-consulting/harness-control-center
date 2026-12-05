@@ -64,7 +64,7 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtBytes, plural, sessionView, remote } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
 
@@ -480,8 +480,10 @@ export function agentView(deps, opts) {
       say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
       return;
     }
-    const sup = (doc.check.supervises || []).length > 0 ? "\n\nIt will supervise: " + doc.check.supervises.join(", ") : "";
-    if (!(await ask("Start " + harness + " on " + where + "?\n\n" + (doc.check.explain || []).join("\n") + sup))) return;
+    // The confirmation is the structured dialog (runconfirm.js), not one
+    // plain block of the engine's lines: what the person reads is what
+    // the engine said, grouped and with its warnings at the top.
+    if (!(await confirmRun(doc.check, { runner: where, supervises: (doc.check.supervises || []).slice() }))) return;
     try {
       // From a phone the run names the saved harness and the Control
       // Center loads the file itself; from the desktop the confirmed
