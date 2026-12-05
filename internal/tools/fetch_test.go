@@ -182,8 +182,9 @@ func TestIndexFromTarball(t *testing.T) {
 	_, cA := apkFixture(t, "alpha", "1.0-r0")
 	text := indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: cA})
 	key := testKey(t)
-	sig := signSHA1(t, key, nil)
-	tarball := gzipMember(t, buildTar(tarEntry(".SIGN.RSA."+testKeyName, sig), tarEntry("APKINDEX", []byte(text))))
+	signed := gzipMember(t, buildTar(tarEntry("APKINDEX", []byte(text))))
+	sig := signSHA1(t, key, signed)
+	tarball := append(gzipMember(t, buildTar(tarEntry(".SIGN.RSA."+testKeyName, sig))), signed...)
 	ix, err := IndexFromTarball(tarball, map[string]*rsa.PublicKey{testKeyName: &key.PublicKey})
 	if err != nil {
 		t.Fatal(err)
@@ -265,5 +266,48 @@ func TestFetchRefetchesTamperedCache(t *testing.T) {
 	}
 	if data, _, ok := cache.Get(cA); !ok || !bytes.Equal(data, dataA) {
 		t.Error("the cache still holds the tampered entry")
+	}
+}
+
+// An APKINDEX smuggled into the signature member is not covered by the
+// signature, so a genuine signature over the real index must not carry it.
+func TestIndexFromTarballRefusesAnIndexInTheSignatureMember(t *testing.T) {
+	key := testKey(t)
+	keys := map[string]*rsa.PublicKey{testKeyName: &key.PublicKey}
+	genuine := indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: "Q1real"})
+	forged := indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: "Q1forged"})
+	signed := gzipMember(t, buildTar(tarEntry("APKINDEX", []byte(genuine))))
+	sig := signSHA1(t, key, signed)
+	for name, first := range map[string][]byte{
+		"index before the signature": buildTar(tarEntry("APKINDEX", []byte(forged)), tarEntry(".SIGN.RSA."+testKeyName, sig)),
+		"index after the signature":  buildTar(tarEntry(".SIGN.RSA."+testKeyName, sig), tarEntry("APKINDEX", []byte(forged))),
+	} {
+		tarball := append(gzipMember(t, first), signed...)
+		if ix, err := IndexFromTarball(tarball, keys); err == nil {
+			p, _ := ix.Lookup("alpha", "")
+			t.Errorf("%s: accepted, alpha's checksum %q", name, p.Checksum)
+		}
+	}
+	// The same signature member alone still verifies the real index.
+	tarball := append(gzipMember(t, buildTar(tarEntry(".SIGN.RSA."+testKeyName, sig))), signed...)
+	ix, err := IndexFromTarball(tarball, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := ix.Lookup("alpha", ""); p.Checksum != "Q1real" {
+		t.Errorf("checksum = %q, want the signed one", p.Checksum)
+	}
+}
+
+// Alpine's index writes a PAX header record before the signature entry;
+// that is the one thing allowed beside it.
+func TestIndexFromTarballAcceptsAPaxHeaderBeforeTheSignature(t *testing.T) {
+	key := testKey(t)
+	signed := gzipMember(t, buildTar(tarEntry("APKINDEX", []byte(indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: "Q1x"})))))
+	pax := tarEntry("./PaxHeaders/.SIGN.RSA."+testKeyName, []byte("30 mtime=1700000000.000000000\n"))
+	pax[156] = 'x'
+	first := buildTar(pax, tarEntry(".SIGN.RSA."+testKeyName, signSHA1(t, key, signed)))
+	if _, err := IndexFromTarball(append(gzipMember(t, first), signed...), map[string]*rsa.PublicKey{testKeyName: &key.PublicKey}); err != nil {
+		t.Fatalf("Alpine's layout was refused: %v", err)
 	}
 }

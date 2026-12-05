@@ -169,21 +169,31 @@ func memberEnd(data []byte, start int, body []byte) (int, error) {
 // signMember finds the first .SIGN.* member of a tar stream and returns
 // its name and payload.
 func signMember(tar []byte) (name string, payload []byte, err error) {
-	for off := 0; off+512 <= len(tar); {
+	// The signature member must hold the signature and nothing else: an
+	// entry beside it is not covered by the signature (it signs the
+	// members after this one), so it is refused rather than skipped. Only
+	// PAX header records (typeflag x or g) may precede it; Alpine's own
+	// tooling writes one.
+	off := 0
+	for off+512 <= len(tar) && tar[off] != 0 {
 		hdr := tar[off : off+512]
-		if hdr[0] == 0 {
-			break
+		size := parseOctal(hdr[124:136])
+		next := off + 512 + ((size+511)/512)*512
+		if hdr[156] == 'x' || hdr[156] == 'g' {
+			off = next
+			continue
 		}
 		name = strings.TrimRight(string(hdr[0:100]), "\x00")
-		size := parseOctal(hdr[124:136])
-		if strings.HasPrefix(name, ".SIGN.") {
-			end := off + 512 + size
-			if end > len(tar) {
-				return "", nil, errors.New("tools: signature member runs past the tar")
-			}
-			return name, tar[off+512 : end], nil
+		if !strings.HasPrefix(name, ".SIGN.") {
+			return "", nil, errors.New("tools: the signature member holds something other than the signature")
 		}
-		off += 512 + ((size+511)/512)*512
+		if off+512+size > len(tar) {
+			return "", nil, errors.New("tools: signature member runs past the tar")
+		}
+		if next < len(tar) && tar[next] != 0 {
+			return "", nil, errors.New("tools: the signature member holds more than the signature")
+		}
+		return name, tar[off+512 : off+512+size], nil
 	}
 	return "", nil, errors.New("tools: no signature member in the tar")
 }
