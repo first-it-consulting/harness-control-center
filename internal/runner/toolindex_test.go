@@ -238,6 +238,93 @@ func TestToolIndexCacheFetchesOnceForConcurrentCallers(t *testing.T) {
 	}
 }
 
+// TestAvailableTools: what the harness form's picker suggests. The image's
+// own catalog comes first - those packages are baked in and are there
+// whatever the network is doing - then the mirror's, with a name the two
+// share listed once.
+func TestAvailableTools(t *testing.T) {
+	mirror := newMirrorFixture(t, map[string]string{
+		"golang": "1.23-r0", "make": "4.4-r0", "ripgrep": "14.1-r0",
+	})
+	cat, err := tools.Parse(strings.NewReader("git 2.47-r0 git-2.47-r0.apk\nmake 4.4-r2 make-4.4-r2.apk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := tools.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Config{
+		Provider:    newFakeProvider(),
+		Images:      []string{"base", "plain"},
+		Tools:       map[string]*tools.Catalog{"base": cat},
+		ToolSources: map[string]tools.Source{"base": {Mirror: mirror.URL, Keys: mirror.Keys, Client: mirror.Client}},
+		ToolCache:   cache,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(t.Context()) })
+
+	// An empty image means every image this runner has: "plain" carries
+	// neither a catalog nor a mirror, so it adds nothing.
+	if names, state := r.AvailableTools(t.Context(), "", "", 20); state != MirrorOK ||
+		!slices.Equal(names, []string{"git", "make", "golang", "ripgrep"}) {
+		t.Errorf("AvailableTools = %v %q, want the catalog then the mirror, mirror ok", names, state)
+	}
+	// The prefix narrows both halves.
+	if names, _ := r.AvailableTools(t.Context(), "", "g", 20); !slices.Equal(names, []string{"git", "golang"}) {
+		t.Errorf("prefix \"g\" = %v, want git and golang", names)
+	}
+	if names, _ := r.AvailableTools(t.Context(), "", "zz", 20); len(names) != 0 {
+		t.Errorf("prefix \"zz\" = %v, want none", names)
+	}
+	// The limit bounds the whole answer, catalog included.
+	if names, _ := r.AvailableTools(t.Context(), "", "", 2); !slices.Equal(names, []string{"git", "make"}) {
+		t.Errorf("limit 2 = %v, want the two catalog names", names)
+	}
+	// One image only.
+	if names, state := r.AvailableTools(t.Context(), "plain", "", 20); state != MirrorNone || len(names) != 0 {
+		t.Errorf("image plain = %v %q, want nothing and no mirror", names, state)
+	}
+	// The mirror was asked once for all of the above: the cache is on this
+	// path too, so typing in the harness form does not download an index
+	// per keystroke.
+	if got := mirror.IndexHit.Load(); got != 1 {
+		t.Errorf("the mirror's index was fetched %d times, want 1", got)
+	}
+}
+
+// TestAvailableToolsWhenTheMirrorIsDown: a mirror that does not answer is
+// not a failure. The runner still offers its own catalog, and says which of
+// the two the list came from instead of returning an error.
+func TestAvailableToolsWhenTheMirrorIsDown(t *testing.T) {
+	cat, err := tools.Parse(strings.NewReader("git 2.47-r0 git-2.47-r0.apk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A mirror address whose keys are not there: the fetch fails, which is
+	// the same outcome as a mirror that never answers. The states themselves
+	// are exercised against a real signed index in TestAvailableTools.
+	r, err := New(Config{
+		Provider:    newFakeProvider(),
+		Images:      []string{"base"},
+		Tools:       map[string]*tools.Catalog{"base": cat},
+		ToolSources: map[string]tools.Source{"base": {Mirror: "https://mirror.invalid/alpine", Keys: t.TempDir()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(t.Context()) })
+	names, state := r.AvailableTools(t.Context(), "", "", 20)
+	if state != MirrorUnreachable {
+		t.Errorf("mirror state = %q, want %q", state, MirrorUnreachable)
+	}
+	if !slices.Equal(names, []string{"git"}) {
+		t.Errorf("names = %v, want the catalog's own", names)
+	}
+}
+
 // TestOnDemandToolUsesTheCachedIndex: the cache is on the path that
 // resolves a job, not only on the search's. Two jobs asking for the same
 // on-demand tool read the mirror's index once.

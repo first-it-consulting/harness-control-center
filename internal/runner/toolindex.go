@@ -9,6 +9,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,6 +96,77 @@ func (c *toolIndexes) get(ctx context.Context, key string, fetch func(context.Co
 	res <- toolIndexResult{ix: ix, err: err}
 	close(res)
 	return ix, err
+}
+
+// The states of the mirror a runner fetches from, said plainly for the
+// harness form: whether the names it can suggest came from the mirror at
+// all, or only from what the image already carries.
+const (
+	MirrorOK          = "ok"
+	MirrorUnreachable = "unreachable"
+	MirrorNone        = "none"
+)
+
+// AvailableTools lists the tool names this runner can offer, for the harness
+// form to suggest as its owner types. The image's own catalog comes first -
+// those packages are baked into the image and are there whatever the network
+// is doing - then what the mirror carries under prefix, up to limit names
+// between them.
+//
+// A mirror that is down or not configured is not a failure. The runner can
+// still offer its catalog, and a picker that can say "your runner's mirror
+// is not answering, so only its own tools are listed" is more use than one
+// that returned an error and nothing. The state comes back as a word for
+// the caller to show.
+//
+// Names are bare package names, which is what a harness stores; the versions
+// the catalog carries are dropped, because a pick is a name and the runner
+// resolves the version at run time. An empty image means every image this
+// runner has.
+func (r *Runner) AvailableTools(ctx context.Context, image, prefix string, limit int) (names []string, mirror string) {
+	images := r.cfg.Images
+	if image != "" {
+		images = []string{image}
+	}
+	seen := map[string]bool{}
+	add := func(name string) {
+		if !seen[name] && len(names) < limit {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	configured, answered := 0, 0
+	for _, img := range images {
+		if cat := r.cfg.Tools[img]; cat != nil {
+			for _, p := range cat.Packages() {
+				n, _, _ := strings.Cut(p, "@")
+				if strings.HasPrefix(n, prefix) {
+					add(n)
+				}
+			}
+		}
+		if r.cfg.ToolSources[img].Mirror == "" {
+			continue
+		}
+		configured++
+		ix, err := r.mirrorIndex(ctx, img)
+		if err != nil {
+			continue // said by the state below, not by an error
+		}
+		answered++
+		for _, n := range ix.Names(prefix, limit) {
+			add(n)
+		}
+	}
+	switch {
+	case configured == 0:
+		mirror = MirrorNone
+	case answered > 0:
+		mirror = MirrorOK
+	default:
+		mirror = MirrorUnreachable
+	}
+	return names, mirror
 }
 
 // mirrorIndex returns the image's mirror index, from the cache while it is

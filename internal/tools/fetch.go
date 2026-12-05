@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -281,6 +282,24 @@ func (ix *Index) Lookup(name, version string) (IndexPkg, bool) {
 		return IndexPkg{}, false
 	}
 	return p, true
+}
+
+// Names returns the package names in the index that begin with prefix,
+// sorted, and at most limit of them. It exists so a picker can suggest
+// names; nothing here decides what may be installed, and an empty prefix
+// with no limit is the whole index, which is why callers bound both.
+func (ix *Index) Names(prefix string, limit int) []string {
+	if limit <= 0 {
+		return nil
+	}
+	var out []string
+	for n := range ix.pkgs {
+		if strings.HasPrefix(n, prefix) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out[:min(len(out), limit)]
 }
 
 // depName strips a dependency's version constraint and drops the
