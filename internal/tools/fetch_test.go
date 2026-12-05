@@ -191,3 +191,39 @@ func TestIndexFromTarball(t *testing.T) {
 		t.Error("a tarball without APKINDEX was accepted")
 	}
 }
+
+func TestRedirectGuard(t *testing.T) {
+	g := redirectGuard("mirror.example", "")
+	mk := func(raw string) *http.Request {
+		r, err := http.NewRequest(http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if err := g(mk("https://mirror.example/x"), nil); err != nil {
+		t.Errorf("the same host was refused: %v", err)
+	}
+	if err := g(mk("http://mirror.example/x"), nil); err == nil {
+		t.Error("an http redirect was accepted")
+	}
+	if err := g(mk("https://other.example/x"), nil); err == nil {
+		t.Error("another host was accepted")
+	}
+	if err := g(mk("https://user@mirror.example/x"), nil); err == nil {
+		t.Error("a redirect with userinfo was accepted")
+	}
+	gp := redirectGuard("mirror.example", "8443")
+	if err := gp(mk("https://mirror.example:8443/x"), nil); err != nil {
+		t.Errorf("the same host and port was refused: %v", err)
+	}
+	if err := gp(mk("https://mirror.example/x"), nil); err == nil {
+		t.Error("a port-less redirect was accepted")
+	}
+}
+
+func TestIndexRejectsBadNames(t *testing.T) {
+	if _, err := ParseIndex(strings.NewReader("C:Q1x\nP:../evil\nV:1.0-r0\n\n")); err == nil {
+		t.Error("an index with a path-shaped name was accepted")
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,8 +65,23 @@ func (c *Cache) lock(checksum string) *sync.Mutex {
 
 func (c *Cache) manifestPath() string { return filepath.Join(c.dir, "manifest.txt") }
 
-func (c *Cache) filePath(m manifestLine) string {
-	return filepath.Join(c.dir, "by-checksum", m.checksum, m.name+"-"+m.version+".apk")
+// hexRe is the cache directory's name for a checksum: the hex of the
+// SHA-1 a C: value carries.
+var hexRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// filePath is where a manifest line's file lives, or an error: a name,
+// version or checksum that is not a plain path piece would steer the write
+// out of the cache, so it is refused at the sink as well as at the parse.
+func (c *Cache) filePath(m manifestLine) (string, error) {
+	if !hexRe.MatchString(m.checksum) || !nameRe.MatchString(m.name) || !versionRe.MatchString(m.version) {
+		return "", errors.New("tools: cache entry has an unusable name")
+	}
+	dir := filepath.Join(c.dir, "by-checksum", m.checksum)
+	path := filepath.Join(dir, m.name+"-"+m.version+".apk")
+	if filepath.Dir(path) != dir {
+		return "", errors.New("tools: cache entry escapes its directory")
+	}
+	return path, nil
 }
 
 // manifest reads the cache's manifest; a manifest that cannot be read is
@@ -85,7 +101,11 @@ func (c *Cache) manifest() []manifestLine {
 		if err != nil {
 			continue
 		}
-		out = append(out, manifestLine{checksum: f[0], name: f[1], version: f[2], size: size})
+		line := manifestLine{checksum: f[0], name: f[1], version: f[2], size: size}
+		if _, err := c.filePath(line); err != nil {
+			continue
+		}
+		out = append(out, line)
 	}
 	return out
 }
@@ -116,7 +136,11 @@ func (c *Cache) Get(cValue string) (data []byte, name string, ok bool) {
 		if l.checksum != hexKey {
 			continue
 		}
-		data, err := os.ReadFile(c.filePath(l))
+		path, err := c.filePath(l)
+		if err != nil {
+			return nil, "", false
+		}
+		data, err := os.ReadFile(path) // #nosec G304 -- filePath validated every piece of the path
 		if err != nil || int64(len(data)) != l.size {
 			return nil, "", false
 		}
@@ -135,11 +159,15 @@ func (c *Cache) Add(p IndexPkg, data []byte) error {
 	lock := c.lock(hexKey)
 	lock.Lock()
 	defer lock.Unlock()
+	line := manifestLine{checksum: hexKey, name: p.Name, version: p.Version}
+	file, err := c.filePath(line)
+	if err != nil {
+		return err
+	}
 	dir := filepath.Join(c.dir, "by-checksum", hexKey)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	file := filepath.Join(dir, p.File())
 	tmp := file + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err

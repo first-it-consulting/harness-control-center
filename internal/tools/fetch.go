@@ -82,20 +82,30 @@ func (m Mirror) client() *http.Client {
 	if m.HTTP != nil {
 		return m.HTTP
 	}
-	host := m.Base[len("https://"):]
-	if i := strings.IndexByte(host, '/'); i >= 0 {
-		host = host[:i]
+	u, err := url.Parse(m.Base)
+	if err != nil {
+		return &http.Client{}
 	}
-	return &http.Client{
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("too many redirects")
-			}
-			if req.URL.Host != host {
-				return fmt.Errorf("tools: the mirror redirected to another host (%s)", req.URL.Host)
-			}
-			return nil
-		},
+	host, port := u.Hostname(), u.Port()
+	return &http.Client{CheckRedirect: redirectGuard(host, port)}
+}
+
+// redirectGuard is the mirror's redirect rule: a redirect may only stay on
+// this mirror - https, no userinfo reintroduced, and the same host and
+// port, compared without case, which a host name does not mind and a guard
+// must not.
+func redirectGuard(host, port string) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if req.URL.Scheme != "https" || req.URL.User != nil {
+			return fmt.Errorf("tools: the mirror redirected to %q, which this runner will not follow", req.URL.String())
+		}
+		if !strings.EqualFold(req.URL.Hostname(), host) || req.URL.Port() != port {
+			return fmt.Errorf("tools: the mirror redirected to another host (%s)", req.URL.Host)
+		}
+		return nil
 	}
 }
 
@@ -153,7 +163,9 @@ func ParseIndex(r io.Reader) (*Index, error) {
 		line = strings.TrimRight(line, "\r")
 		if line == "" {
 			if started {
-				ix.add(cur)
+				if err := ix.add(cur); err != nil {
+					return nil, err
+				}
 				cur, started = IndexPkg{}, false
 			}
 			continue
@@ -165,7 +177,9 @@ func ParseIndex(r io.Reader) (*Index, error) {
 		switch field {
 		case "C":
 			if started {
-				ix.add(cur)
+				if err := ix.add(cur); err != nil {
+					return nil, err
+				}
 			}
 			cur, started = IndexPkg{Checksum: value}, true
 		case "P":
@@ -177,7 +191,9 @@ func ParseIndex(r io.Reader) (*Index, error) {
 		}
 	}
 	if started {
-		ix.add(cur)
+		if err := ix.add(cur); err != nil {
+			return nil, err
+		}
 	}
 	if len(ix.pkgs) == 0 {
 		return nil, errors.New("tools: index holds no packages")
@@ -185,11 +201,17 @@ func ParseIndex(r io.Reader) (*Index, error) {
 	return ix, nil
 }
 
-func (ix *Index) add(p IndexPkg) {
+func (ix *Index) add(p IndexPkg) error {
 	if p.Name == "" || p.Version == "" || p.Checksum == "" {
-		return
+		return nil
+	}
+	// A name or version that is not a plain file-name piece is not a
+	// package this runner could ever fetch or cache: refuse the index.
+	if !nameRe.MatchString(p.Name) || !versionRe.MatchString(p.Version) {
+		return fmt.Errorf("tools: index carries an unusable package name or version %q@%q", p.Name, p.Version)
 	}
 	ix.pkgs[p.Name] = p
+	return nil
 }
 
 // IndexFromTarball reads the APKINDEX file out of a mirror's index
