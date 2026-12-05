@@ -1061,3 +1061,7 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 @media (max-width: 900px) {
   .runner-side { order: -1; position: static; max-height: none; overflow-y: visible; }
 }
+
+/* The runner page's title row: the actions sit under the title, the way
+   the agent form carries them. */
+.runner-head { flex-direction: column; align-items: flex-start; }

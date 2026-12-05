@@ -496,7 +496,7 @@ func (s *Server) eachRunner(ctx context.Context, fn func(ctx context.Context, c 
 				cancel()
 			}
 			if err != nil {
-				out[i].Error = err.Error()
+				out[i].Error = safetext.String(err.Error())
 			}
 		})
 	}
@@ -552,7 +552,7 @@ func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 		v.Status, v.Plugins = st.Status, st.Plugins
 	}
 	if err != nil {
-		v.Error = err.Error()
+		v.Error = safetext.String(err.Error())
 	}
 	s.fillLocal(&v)
 	writeJSON(w, http.StatusOK, v)

@@ -1025,7 +1025,7 @@ async function runnerView(name) {
     fail(err);
     return;
   }
-  const head = h("div", { class: "head" });
+  const head = h("div", { class: "head runner-head" });
   const status = h("div", { class: "card" });
   const tools = h("div", { class: "card" });
   const plugins = h("div", { class: "card" });
@@ -1078,7 +1078,10 @@ async function runnerView(name) {
         } }, "Remove"),
         h("a", { class: "button", href: "#/runners" }, "Back")));
     set(status, h("h2", {}, "Status"), installingNotice(r),
-      r.error && h("div", { class: "error-box" }, r.error),
+      r.error && h("div", {},
+        h("p", { class: "muted" }, "The runner does not answer."),
+        h("details", {}, h("summary", {}, "Details"),
+          h("div", { class: "error-box" }, r.error))),
       st ? h("dl", { class: "facts" },
         h("dt", {}, "Runs agents for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Agents choose this runner with this target.")),
         h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting (at most " + st.maxConcurrent + " at once)"),
