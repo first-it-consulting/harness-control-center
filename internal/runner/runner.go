@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -379,7 +380,7 @@ func (r *Runner) check(h *spec.Harness) error {
 	if !slices.Contains(r.cfg.Images, h.Spec.Sandbox.Image) {
 		return fmt.Errorf("runner: unknown image %q", h.Spec.Sandbox.Image)
 	}
-	if _, _, err := r.resolveTools(h); err != nil {
+	if _, _, _, err := r.resolveTools(h); err != nil {
 		return err
 	}
 	if err := r.checkMCP(h); err != nil {
@@ -392,19 +393,46 @@ func (r *Runner) check(h *spec.Harness) error {
 }
 
 // resolveTools returns the packages h installs and their files.
-func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files []string, err error) {
+// denyList is the admin's brake: the names in HCC_TOOLS, or in the file it
+// names when the environment does not carry it, are refused even when a
+// harness asks for them.
+func (r *Runner) denyList() map[string]bool {
+	src := os.Getenv("HCC_TOOLS")
+	if src == "" {
+		if b, err := os.ReadFile("/etc/hcc/tools"); err == nil {
+			src = string(b)
+		}
+	}
+	out := map[string]bool{}
+	for _, f := range strings.Fields(src) {
+		out[strings.TrimSuffix(f, "@")] = true
+	}
+	return out
+}
+
+func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved []string, err error) {
 	grants := h.Spec.Permissions.Tools.Install
 	if len(grants) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
+	}
+	deny := r.denyList()
+	for _, g := range grants {
+		name, _, _ := strings.Cut(g, "@")
+		if deny[name] {
+			return nil, nil, nil, fmt.Errorf("runner: tool %q is refused by this runner's admin", name)
+		}
 	}
 	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
 	if cat == nil {
-		return nil, nil, fmt.Errorf("runner: image %q offers no tools on this runner", h.Spec.Sandbox.Image)
+		return nil, nil, nil, fmt.Errorf("runner: image %q offers no tools on this runner", h.Spec.Sandbox.Image)
 	}
 	if pkgs, files, err = cat.Resolve(grants); err != nil {
-		return nil, nil, fmt.Errorf("runner: %w", err)
+		return nil, nil, nil, fmt.Errorf("runner: %w", err)
 	}
-	return pkgs, files, nil
+	if resolved, err = cat.Resolved(grants); err != nil {
+		return nil, nil, nil, fmt.Errorf("runner: %w", err)
+	}
+	return pkgs, files, resolved, nil
 }
 
 // needsNetwork: credentials only ever travel through the egress proxy,
@@ -447,7 +475,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	if r.cfg.Results != nil {
 		diskMiB = h.Spec.Sandbox.DiskMiB
 	}
-	pkgs, files, err := r.resolveTools(h)
+	pkgs, files, resolved, err := r.resolveTools(h)
 	if err != nil {
 		return "", err
 	}
@@ -552,7 +580,8 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	j = &job{
 		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
 			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil,
-			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog)},
+			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog),
+			Tools: resolved},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,

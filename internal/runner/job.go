@@ -76,6 +76,9 @@ type Job struct {
 	// started: the UI says "Supervised by" from the job, not from a harness
 	// that may have been edited since.
 	Supervisor string `json:"supervisor,omitempty"`
+	// Tools are the packages this job's agent installs, as
+	// name@version, resolved when the job was built.
+	Tools []string `json:"tools,omitempty"`
 	// LastEvent is when a live session last said anything, so a list of
 	// sessions can be ordered and dated without reading every conversation.
 	LastEvent time.Time `json:"lastEvent,omitzero"`

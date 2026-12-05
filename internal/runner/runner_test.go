@@ -1281,3 +1281,18 @@ func TestForwardsForExactHosts(t *testing.T) {
 		t.Errorf("no network, forwards %+v", f)
 	}
 }
+
+// TestToolsDenyList pins the admin's brake: a name in HCC_TOOLS is
+// refused even when the harness asks for it and the image offers it.
+func TestToolsDenyList(t *testing.T) {
+	p := newFakeProvider()
+	r := toolsRunner(t, p)
+	t.Setenv("HCC_TOOLS", "python3")
+	_, err := r.Submit(harness(t, "  permissions: {tools: {install: [python3]}}\n"))
+	if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+		t.Fatalf("Submit = %v, want the admin's refusal", err)
+	}
+	if len(p.startedSpecs()) != 0 {
+		t.Error("a denied tool still started a job")
+	}
+}

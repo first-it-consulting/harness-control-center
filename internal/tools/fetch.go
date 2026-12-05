@@ -11,6 +11,7 @@ package tools
 import (
 	"bytes"
 	"context"
+	"crypto/rsa"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -148,7 +149,7 @@ type Index struct{ pkgs map[string]IndexPkg }
 
 // ParseIndex reads an APKINDEX file: records start at their C: line and
 // run to the next blank line.
-func ParseIndex(r io.Reader) (*Index, error) {
+func parseIndex(r io.Reader) (*Index, error) {
 	body, err := io.ReadAll(io.LimitReader(r, MaxFileBytes+1))
 	if err != nil {
 		return nil, err
@@ -216,7 +217,13 @@ func (ix *Index) add(p IndexPkg) error {
 
 // IndexFromTarball reads the APKINDEX file out of a mirror's index
 // tarball (the multi-member gzip whose first member holds the signature).
-func IndexFromTarball(data []byte) (*Index, error) {
+func IndexFromTarball(data []byte, keys map[string]*rsa.PublicKey) (*Index, error) {
+	// Nothing parses an index whose signature did not hold: the keys are
+	// the ones pinned at install, and an unverified tarball is an error
+	// here, not a parse.
+	if err := VerifyIndexSignature(data, keys); err != nil {
+		return nil, err
+	}
 	members, err := splitMembers(data)
 	if err != nil {
 		return nil, err
@@ -234,7 +241,7 @@ func IndexFromTarball(data []byte) (*Index, error) {
 				if end > len(m.Out) {
 					return nil, errors.New("tools: APKINDEX runs past the tar")
 				}
-				return ParseIndex(bytes.NewReader(m.Out[off+512 : end]))
+				return parseIndex(bytes.NewReader(m.Out[off+512 : end]))
 			}
 			off += 512 + ((size+511)/512)*512
 		}

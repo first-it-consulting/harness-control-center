@@ -100,7 +100,7 @@ func FuzzParseIndex(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("C:Q1x\nP:alpha\nV:1.0-r0\n\n"))
 	f.Fuzz(func(_ *testing.T, data []byte) {
-		_, _ = ParseIndex(bytes.NewReader(data))
+		_, _ = parseIndex(bytes.NewReader(data))
 	})
 }
 

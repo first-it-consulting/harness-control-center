@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/rsa"
 	"crypto/sha1" // #nosec G505 -- the fixtures carry the C: checksum the way Alpine does (ADR-0026)
 	"encoding/base64"
 	"net/http"
@@ -41,7 +42,7 @@ func indexText(pkgs ...IndexPkg) string {
 
 func mustIndex(t *testing.T, text string) *Index {
 	t.Helper()
-	ix, err := ParseIndex(strings.NewReader(text))
+	ix, err := parseIndex(strings.NewReader(text))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,16 +180,21 @@ func TestMirrorRefusesWhatItMust(t *testing.T) {
 func TestIndexFromTarball(t *testing.T) {
 	_, cA := apkFixture(t, "alpha", "1.0-r0")
 	text := indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: cA})
-	tarball := gzipMember(t, buildTar(tarEntry("APKINDEX", []byte(text))))
-	ix, err := IndexFromTarball(tarball)
+	key := testKey(t)
+	sig := signSHA1(t, key, nil)
+	tarball := gzipMember(t, buildTar(tarEntry(".SIGN.RSA."+testKeyName, sig), tarEntry("APKINDEX", []byte(text))))
+	ix, err := IndexFromTarball(tarball, map[string]*rsa.PublicKey{testKeyName: &key.PublicKey})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p, ok := ix.Lookup("alpha", "1.0-r0"); !ok || p.Checksum != cA {
 		t.Errorf("index from tarball: %+v %v", p, ok)
 	}
-	if _, err := IndexFromTarball(gzipMember(t, buildTar(tarEntry("other", []byte("x"))))); err == nil {
+	if _, err := IndexFromTarball(gzipMember(t, buildTar(tarEntry("other", []byte("x")))), map[string]*rsa.PublicKey{testKeyName: &key.PublicKey}); err == nil {
 		t.Error("a tarball without APKINDEX was accepted")
+	}
+	if _, err := IndexFromTarball(tarball, map[string]*rsa.PublicKey{}); err == nil {
+		t.Error("an unsigned tarball was parsed")
 	}
 }
 
@@ -223,7 +229,7 @@ func TestRedirectGuard(t *testing.T) {
 }
 
 func TestIndexRejectsBadNames(t *testing.T) {
-	if _, err := ParseIndex(strings.NewReader("C:Q1x\nP:../evil\nV:1.0-r0\n\n")); err == nil {
+	if _, err := parseIndex(strings.NewReader("C:Q1x\nP:../evil\nV:1.0-r0\n\n")); err == nil {
 		t.Error("an index with a path-shaped name was accepted")
 	}
 }
