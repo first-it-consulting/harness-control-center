@@ -3304,7 +3304,7 @@ console.log("OK");
 // no stay -> the tab's book.
 func TestSigninPage(t *testing.T) {
 	runViewTest(t, `
-const { signinPage, choosePassword } = await import(new URL("__SIGNIN_JS__"));
+const { signinPage, choosePassword, signinState } = await import(new URL("__SIGNIN_JS__"));
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
 const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
@@ -3329,6 +3329,15 @@ const deps = { h, api, say: () => {}, onReady: (id, stay) => { ready = [id, stay
 const noPw = signinPage({ ...deps, state: { passwordSet: false } });
 if (!text(noPw).includes("hcc control open")) throw new Error("the link sentence is missing");
 if (byTag(noPw, "input").length !== 0) throw new Error("a password field before a password exists");
+
+// The phone face (state.remote): no password form at all - the pairing
+// card, with the way to it, and nothing that could be submitted.
+const pair = signinPage({ ...deps, state: { remote: true } });
+if (byTag(pair, "input").length !== 0) throw new Error("the phone face offered a password field");
+if (byTag(pair, "button").length !== 0) throw new Error("the phone face offered a button");
+if (!text(pair).includes("Pair this device")) throw new Error("the phone face does not say Pair this device");
+const pairLink = byTag(pair, "a")[0];
+if (!pairLink || pairLink.getAttribute("href") !== "/pair") throw new Error("the pairing page link is missing");
 
 // State 2: the card. One password field, the stay box, a submit.
 const card = signinPage({ ...deps, state: { passwordSet: true } });
@@ -3398,6 +3407,15 @@ if (!done) throw new Error("the change did not go through");
 const first = choosePassword({ h, api: async () => ({}), say: () => {}, mode: "choose", onDone: () => {} });
 if (byTag(first, "input").length !== 2) throw new Error("the first password asked for a current one");
 if (!text(first).includes("Choose a password")) throw new Error("the first password does not say Choose");
+
+// signinState reads the phone face's marked refusal as "pair instead",
+// and an unreachable endpoint as "a password is set" (the old guess).
+const stPhone = await signinState(async () => { throw Object.assign(new Error("no"), { status: 403, data: { remote: true } }); });
+if (stPhone.remote !== true || stPhone.passwordSet) throw new Error("the marked refusal was not read as the phone face");
+const stOld = await signinState(async () => { throw Object.assign(new Error("gone"), { status: 404 }); });
+if (stOld.passwordSet !== true || stOld.remote) throw new Error("an unreachable state endpoint lost the password guess");
+const stSet = await signinState(async () => ({ passwordSet: true }));
+if (stSet.passwordSet !== true || stSet.remote) throw new Error("the state answer was lost");
 console.log("OK");
 `, map[string]string{"SIGNIN_JS": "signin.js"})
 }

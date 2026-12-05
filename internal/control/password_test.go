@@ -3,6 +3,7 @@ package control
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -332,6 +333,19 @@ func TestRemoteListenerRefusesSignin(t *testing.T) {
 	}
 	if c := call(http.MethodPost, "/api/password"); c != http.StatusForbidden {
 		t.Errorf("remote password change: %d, want 403", c)
+	}
+	// The refusal marks the phone face, so the bare page can offer
+	// pairing instead of a password form it could never answer here.
+	req := httptest.NewRequest(http.MethodGet, "https://hcc.example/api/signin/state", nil)
+	req.Header.Set("Origin", "https://hcc.example")
+	rec := httptest.NewRecorder()
+	remote.ServeHTTP(rec, req)
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("refusal body: %v (%s)", err, rec.Body.String())
+	}
+	if body["remote"] != true {
+		t.Errorf("the refusal does not mark the phone face: %v", body)
 	}
 	// The very same server signs in on loopback, right now: remote
 	// access being up costs the owner nothing.

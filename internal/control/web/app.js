@@ -342,6 +342,13 @@ async function signinSettingsView() {
     fail(err);
     return;
   }
+  if (st.remote) {
+    // The phone face has no password door of its own: say so, rather
+    // than offer a form the listener refuses.
+    set(body, h("p", { class: "muted" },
+      "The password is this computer's own: a phone pairs with the Control Center instead (Devices, on this computer)."));
+    return;
+  }
   const mode = !st.passwordSet ? "choose" : me.viaLink ? "link-change" : "change";
   set(body,
     h("p", { class: "muted" }, st.passwordSet
