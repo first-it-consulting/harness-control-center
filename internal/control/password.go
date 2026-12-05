@@ -305,7 +305,7 @@ func (s *Server) signin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, errString("wrong password"))
 		return
 	}
-	id, exp := s.auth.newSession(req.Stay, false)
+	id, exp := s.auth.newSession(req.Stay, false, r.UserAgent())
 	if err := s.saveSessions(); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -407,4 +407,26 @@ func clearRequestSecrets(ptrs ...*string) {
 			*p = ""
 		}
 	}
+}
+
+// sessionsList answers the signed-in list: which browsers hold a session
+// now, and which one this request is. Metadata only - never a token or
+// its hash.
+func (s *Server) sessionsList(w http.ResponseWriter, r *http.Request) {
+	id, _ := s.auth.lookup(r)
+	current, _ := s.auth.viewOf(id)
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": s.auth.listSessions(), "current": current.ID})
+}
+
+// sessionsDelete ends the session an opaque id names.
+func (s *Server) sessionsDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.auth.revokeByID(r.PathValue("id")) {
+		writeError(w, http.StatusNotFound, errString("no such session"))
+		return
+	}
+	if err := s.saveSessions(); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

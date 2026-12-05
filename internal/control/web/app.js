@@ -4,6 +4,7 @@ import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
 import { homeView, confirmBody, computerActCard } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
+import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -346,7 +347,7 @@ async function removeDevice() {
 // and sign every browser out - the paired devices stay.
 async function signinSettingsView() {
   const body = h("div", { class: "muted" }, "Asking the Control Center…");
-  show(h("div", {}, h("h1", {}, "Sign-in"), body));
+  show(h("div", { class: "signin-settings" }, h("h1", {}, "Sign-in"), body));
   let st, me;
   try {
     [st, me] = await Promise.all([
@@ -364,12 +365,34 @@ async function signinSettingsView() {
       "The password is this computer's own: a phone pairs with the Control Center instead (Devices, on this computer)."));
     return;
   }
+  // Signed in now, and the paired devices: which browsers hold a session
+  // and how to end them, and where the devices that pair are managed.
+  const signed = h("div", {});
+  const paired = h("div", {});
+  const loadSigned = () => api("GET", "/api/sessions").then((data) => {
+    set(signed, signedInBlock({ h }, data, async (id) => {
+      if (!(await ask("Sign out this browser? Its session ends at once."))) return;
+      try {
+        await api("DELETE", "/api/sessions/" + encodeURIComponent(id));
+      } catch (err) {
+        fail(err);
+        return;
+      }
+      loadSigned();
+    }));
+  }).catch((err) => set(signed, h("div", { class: "error-box" }, err.message)));
+  loadSigned();
+  api("GET", "/api/devices").then((d) => {
+    set(paired, pairedBlock({ h }, (d.devices || []).map((x) => x.name)));
+  }).catch(() => set(paired));
   const mode = !st.passwordSet ? "choose" : me.viaLink ? "link-change" : "change";
   set(body,
     h("p", { class: "muted" }, st.passwordSet
       ? "The password that signs you in, and a way to end every browser session at once."
       : "No password is set yet: choose one, and this is how you sign in from now on."),
     choosePassword({ h, api, mode, onDone: () => {} }),
+    signed,
+    paired,
     h("h2", {}, "Sign out everywhere"),
     h("p", { class: "muted" }, "Ends every browser session on this Control Center - your paired devices stay."),
     h("div", { class: "actions" }, h("button", {

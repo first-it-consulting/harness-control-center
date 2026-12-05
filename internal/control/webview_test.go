@@ -4295,3 +4295,41 @@ for (const [risk, cls] of [["low", "badge low"], ["medium", "badge medium"], ["h
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
+
+// TestSignedInBlock checks the signed-in-now list: one row per session
+// with its browser and stamps, the current one marked and buttonless,
+// every other one offering a Sign out that carries its opaque id.
+func TestSignedInBlock(t *testing.T) {
+	runViewTest(t, `
+const { signedInBlock, pairedBlock } = await import(new URL("__SESSIONS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const gone = [];
+const block = signedInBlock({ h }, {
+  current: "opaque-2",
+  sessions: [
+    { id: "opaque-1", browser: "Chrome on macOS", listener: "local", createdAt: "2026-12-01T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" },
+    { id: "opaque-2", browser: "", listener: "local", createdAt: "2026-12-05T09:30:00Z", lastSeen: "2026-12-05T09:40:00Z" },
+  ],
+}, (id) => { gone.push(id); });
+const rows = byTag(block, "div").filter((c) => (c.className || "").includes("signed-in-row"));
+eq(rows.length, 2, "the rows");
+if (!text(block).includes("Chrome on macOS")) throw new Error("no browser named");
+if (!text(block).includes("Unknown browser")) throw new Error("an unnamed browser is not said so");
+if (!text(block).includes("2026-12-01 10:00")) throw new Error("no signed-in stamp");
+const marked = rows.filter((c) => text(c).includes("This browser"));
+eq(marked.length, 1, "exactly one marked row");
+if (!text(marked[0]).includes("opaque") === false && !byTag(marked[0], "button").length) { /* marked row has no button */ }
+if (byTag(marked[0], "button").length !== 0) throw new Error("the current browser offers a Sign out");
+const buttons = byTag(block, "button");
+eq(buttons.length, 1, "one Sign out button");
+buttons[0].click();
+eq(gone.join(","), "opaque-1", "the Sign out carries the other row's opaque id");
+const paired = pairedBlock({ h }, ["Mac", "Pixel"]);
+if (!text(paired).includes("Mac, Pixel.")) throw new Error("the paired names are missing");
+if (!byTag(paired, "a")[0].getAttribute("href").includes("/devices")) throw new Error("no way to the Devices page");
+console.log("OK");
+`, map[string]string{"SESSIONS_JS": "sessions.js"})
+}

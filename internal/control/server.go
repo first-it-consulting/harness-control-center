@@ -202,6 +202,8 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	// the sign-in API needs a session, as every call does.
 	mux.HandleFunc("POST /api/signout", s.signout)
 	mux.HandleFunc("POST /api/signout-all", s.signoutAll)
+	mux.HandleFunc("GET /api/sessions", s.sessionsList)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.sessionsDelete)
 	mux.HandleFunc("POST /api/password", s.setPassword)
 	mux.HandleFunc("GET /api/runners", s.runners)
 	mux.HandleFunc("POST /api/runners", s.addRunner)
