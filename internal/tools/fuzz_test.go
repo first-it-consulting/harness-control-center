@@ -94,6 +94,16 @@ func FuzzVerifyIndexSignature(f *testing.F) {
 	})
 }
 
+// FuzzParseIndex feeds arbitrary bytes to the index parser: whatever
+// comes back, it must not panic.
+func FuzzParseIndex(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte("C:Q1x\nP:alpha\nV:1.0-r0\n\n"))
+	f.Fuzz(func(_ *testing.T, data []byte) {
+		_, _ = ParseIndex(bytes.NewReader(data))
+	})
+}
+
 // FuzzCheckPackageChecksum feeds arbitrary bytes and an arbitrary C:
 // value: whatever comes back, it must not panic.
 func FuzzCheckPackageChecksum(f *testing.F) {

@@ -1,0 +1,342 @@
+// Fetching the packages a runner does not have yet (ADR-0026): the
+// mirror's index is parsed into packages and their dependencies, the
+// closure of a harness's picks is resolved against what the image already
+// has, and each missing package file is downloaded from the one configured
+// https mirror, bound to the signed index by its C: checksum, and handed
+// to the cache. A mirror is never followed to another host and never
+// speaks http.
+
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// FetchOpts bounds one fetch: bytes per file, bytes per job, bytes the
+// whole cache may hold, and the time one fetch may take.
+type FetchOpts struct {
+	PerFile    int64
+	PerJob     int64
+	TotalCache int64
+	Timeout    time.Duration
+}
+
+// Defaults when a caller leaves a bound at zero.
+const (
+	defaultPerFile    = 64 << 20
+	defaultPerJob     = 512 << 20
+	defaultTotalCache = 4 << 30
+	defaultTimeout    = 2 * time.Minute
+)
+
+func (o FetchOpts) withDefaults() FetchOpts {
+	if o.PerFile <= 0 {
+		o.PerFile = defaultPerFile
+	}
+	if o.PerJob <= 0 {
+		o.PerJob = defaultPerJob
+	}
+	if o.TotalCache <= 0 {
+		o.TotalCache = defaultTotalCache
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = defaultTimeout
+	}
+	return o
+}
+
+// Mirror is the one https address a runner fetches from. HTTP lets a test
+// stand in with its own client; the runner leaves it nil.
+type Mirror struct {
+	Base string
+	HTTP *http.Client
+}
+
+// NewMirror accepts an https base URL and nothing else: no http, no
+// userinfo, no path games. A redirect away from this host is refused at
+// fetch time, not here.
+func NewMirror(base string) (Mirror, error) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return Mirror{}, fmt.Errorf("tools: mirror %q: %w", base, err)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return Mirror{}, fmt.Errorf("tools: mirror must be an https URL without userinfo: %q", base)
+	}
+	return Mirror{Base: strings.TrimSuffix(u.String(), "/")}, nil
+}
+
+// client is the mirror's http client: it refuses to follow a redirect to
+// another host, which is where a mirror would hand the fetch to someone
+// else.
+func (m Mirror) client() *http.Client {
+	if m.HTTP != nil {
+		return m.HTTP
+	}
+	host := m.Base[len("https://"):]
+	if i := strings.IndexByte(host, '/'); i >= 0 {
+		host = host[:i]
+	}
+	return &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			if req.URL.Host != host {
+				return fmt.Errorf("tools: the mirror redirected to another host (%s)", req.URL.Host)
+			}
+			return nil
+		},
+	}
+}
+
+func (m Mirror) get(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Base+"/"+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := m.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tools: %s answered %s", path, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("tools: %s exceeds the byte cap", path)
+	}
+	return body, nil
+}
+
+// IndexPkg is one package the mirror's index offers.
+type IndexPkg struct {
+	Name     string
+	Version  string
+	Checksum string // the index's C: value: "Q1" plus base64 of the SHA-1
+	Deps     []string
+}
+
+// File is the package file's name on the mirror.
+func (p IndexPkg) File() string { return p.Name + "-" + p.Version + ".apk" }
+
+// Index is a mirror's package index, by name.
+type Index struct{ pkgs map[string]IndexPkg }
+
+// ParseIndex reads an APKINDEX file: records start at their C: line and
+// run to the next blank line.
+func ParseIndex(r io.Reader) (*Index, error) {
+	body, err := io.ReadAll(io.LimitReader(r, MaxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > MaxFileBytes {
+		return nil, errors.New("tools: index exceeds the byte cap")
+	}
+	ix := &Index{pkgs: map[string]IndexPkg{}}
+	var cur IndexPkg
+	started := false
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			if started {
+				ix.add(cur)
+				cur, started = IndexPkg{}, false
+			}
+			continue
+		}
+		field, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch field {
+		case "C":
+			if started {
+				ix.add(cur)
+			}
+			cur, started = IndexPkg{Checksum: value}, true
+		case "P":
+			cur.Name = value
+		case "V":
+			cur.Version = value
+		case "D":
+			cur.Deps = append(cur.Deps, strings.Fields(value)...)
+		}
+	}
+	if started {
+		ix.add(cur)
+	}
+	if len(ix.pkgs) == 0 {
+		return nil, errors.New("tools: index holds no packages")
+	}
+	return ix, nil
+}
+
+func (ix *Index) add(p IndexPkg) {
+	if p.Name == "" || p.Version == "" || p.Checksum == "" {
+		return
+	}
+	ix.pkgs[p.Name] = p
+}
+
+// IndexFromTarball reads the APKINDEX file out of a mirror's index
+// tarball (the multi-member gzip whose first member holds the signature).
+func IndexFromTarball(data []byte) (*Index, error) {
+	members, err := splitMembers(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range members {
+		for off := 0; off+512 <= len(m.Out); {
+			hdr := m.Out[off : off+512]
+			if hdr[0] == 0 {
+				break
+			}
+			name := strings.TrimRight(string(hdr[0:100]), "\x00")
+			size := parseOctal(hdr[124:136])
+			if name == "APKINDEX" {
+				end := off + 512 + size
+				if end > len(m.Out) {
+					return nil, errors.New("tools: APKINDEX runs past the tar")
+				}
+				return ParseIndex(bytes.NewReader(m.Out[off+512 : end]))
+			}
+			off += 512 + ((size+511)/512)*512
+		}
+	}
+	return nil, errors.New("tools: no APKINDEX in the tarball")
+}
+
+// Lookup returns the package a grant names: an unpinned name takes the
+// index's version, a pinned one must match exactly.
+func (ix *Index) Lookup(name, version string) (IndexPkg, bool) {
+	p, ok := ix.pkgs[name]
+	if !ok {
+		return IndexPkg{}, false
+	}
+	if version != "" && version != p.Version {
+		return IndexPkg{}, false
+	}
+	return p, true
+}
+
+// depName strips a dependency's version constraint and drops the
+// pseudo-dependencies (cmd:, so:, pc:) that are not packages.
+func depName(dep string) string {
+	if strings.Contains(dep, ":") {
+		return ""
+	}
+	name := dep
+	for i, r := range dep {
+		if strings.ContainsRune("=<>~( ", r) {
+			name = dep[:i]
+			break
+		}
+	}
+	return name
+}
+
+// Closure returns the packages a pick needs: the pick and its
+// dependencies, exact versions from the index, minus what `have` already
+// holds. A dependency the index does not carry is an error: the job would
+// run without a tool nobody saw.
+func (ix *Index) Closure(name, version string, have map[string]bool) ([]IndexPkg, error) {
+	root, ok := ix.Lookup(name, version)
+	if !ok {
+		return nil, fmt.Errorf("tools: %s@%s is not offered by this mirror", name, version)
+	}
+	var out []IndexPkg
+	seen := map[string]bool{name: true}
+	queue := []IndexPkg{root}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		if !have[p.Name] {
+			out = append(out, p)
+		}
+		for _, dep := range p.Deps {
+			dn := depName(dep)
+			if dn == "" || seen[dn] {
+				continue
+			}
+			seen[dn] = true
+			dp, ok := ix.Lookup(dn, "")
+			if !ok {
+				return nil, fmt.Errorf("tools: dependency %s of %s is not offered by this mirror", dn, p.Name)
+			}
+			queue = append(queue, dp)
+		}
+	}
+	return out, nil
+}
+
+// Fetch downloads what a pick needs that the cache does not hold yet,
+// binding every file to the signed index by its C: checksum before it is
+// cached, and returns the package files' names.
+func Fetch(ctx context.Context, m Mirror, ix *Index, cache *Cache, name, version string, have map[string]bool, opts FetchOpts) ([]string, error) {
+	opts = opts.withDefaults()
+	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	defer cancel()
+	pkgs, err := ix.Closure(name, version, have)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	var jobBytes int64
+	for _, p := range pkgs {
+		if data, fname, ok := cache.Get(p.Checksum); ok {
+			files = append(files, fname)
+			jobBytes += int64(len(data))
+			if jobBytes > opts.PerJob {
+				return nil, fmt.Errorf("tools: %s needs more than the per-job byte cap", name)
+			}
+			continue
+		}
+		data, err := m.get(ctx, p.File(), opts.PerFile)
+		if err != nil {
+			return nil, err
+		}
+		if err := CheckPackageChecksum(data, p.Checksum); err != nil {
+			return nil, fmt.Errorf("tools: %s: %w", p.File(), err)
+		}
+		_, _, cacheBytes := cache.Stats()
+		if int64(cacheBytes)+int64(len(data)) > opts.TotalCache {
+			return nil, errors.New("tools: the tool cache is full; free space before fetching more")
+		}
+		if err := cache.Add(p, data); err != nil {
+			return nil, err
+		}
+		jobBytes += int64(len(data))
+		if jobBytes > opts.PerJob {
+			return nil, fmt.Errorf("tools: %s needs more than the per-job byte cap", name)
+		}
+		files = append(files, p.File())
+	}
+	return files, nil
+}
+
+// checksumHex is the cache's name for a C: value: the hex of the SHA-1 it
+// carries.
+func checksumHex(cValue string) (string, error) {
+	if !strings.HasPrefix(cValue, "Q1") {
+		return "", fmt.Errorf("tools: unknown checksum marker %q", cValue)
+	}
+	raw, err := base64.StdEncoding.DecodeString(cValue[2:])
+	if err != nil || len(raw) != 20 {
+		return "", errors.New("tools: malformed checksum")
+	}
+	return encodeHex(raw), nil
+}

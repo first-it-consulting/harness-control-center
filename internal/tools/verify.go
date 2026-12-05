@@ -268,7 +268,7 @@ func CheckPackageChecksum(apk []byte, cValue string) error {
 		return err
 	}
 	for _, m := range members {
-		name, _, err := firstEntry(m.Out)
+		name, err := firstEntry(m.Out)
 		if err != nil {
 			return err
 		}
@@ -285,13 +285,11 @@ func CheckPackageChecksum(apk []byte, cValue string) error {
 }
 
 // firstEntry returns the name of the first tar member of a stream.
-func firstEntry(tar []byte) (string, []byte, error) {
+func firstEntry(tar []byte) (string, error) {
 	if len(tar) < 512 {
-		return "", nil, errors.New("tools: empty tar member")
+		return "", errors.New("tools: empty tar member")
 	}
-	name := strings.TrimRight(string(tar[0:100]), "\x00")
-	size := parseOctal(tar[124:136])
-	return name, tar[512:min(512+size, len(tar))], nil
+	return strings.TrimRight(string(tar[0:100]), "\x00"), nil
 }
 
 // LoadKeys reads the public keys pinned at install time from a directory:
