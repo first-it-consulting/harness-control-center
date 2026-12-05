@@ -37,6 +37,10 @@ const (
 var (
 	nameRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,127}$`)
 	versionRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	// indexNameRe is nameRe for a mirror's index: real Alpine indexes
+	// carry uppercase names (freeswitch-sounds-ru-RU-elena), and a name
+	// is refused for being path-shaped, never for its case.
+	indexNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
 	// fileRe: a plain file name in the catalog's top directory, nothing
 	// an installer or a shell could read as an option or a path.
 	fileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,250}\.apk$`)

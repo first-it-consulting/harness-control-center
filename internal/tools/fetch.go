@@ -213,7 +213,7 @@ func (ix *Index) add(p IndexPkg) error {
 	}
 	// A name or version that is not a plain file-name piece is not a
 	// package this runner could ever fetch or cache: refuse the index.
-	if !nameRe.MatchString(p.Name) || !versionRe.MatchString(p.Version) {
+	if !indexNameRe.MatchString(p.Name) || !versionRe.MatchString(p.Version) {
 		return fmt.Errorf("tools: index carries an unusable package name or version %q@%q", p.Name, p.Version)
 	}
 	ix.pkgs[p.Name] = p
