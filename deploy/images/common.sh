@@ -106,6 +106,14 @@ hcc_forward() {
 hcc_tools() {
 	task=$1
 	files=$(echo "$task" | jq -r '.tools.files[]? // empty') || return 1
+	packages=$(echo "$task" | jq -r '.tools.packages[]? // empty') || return 1
+	# A task that grants tools but names no package files would run the
+	# agent without them: refuse loudly instead (the runner guarantees
+	# files for every granted package; this is the guest's backstop).
+	if [ -n "$packages" ] && [ -z "$files" ]; then
+		echo "HCC-TOOLS-ERROR the task grants tools but names no package files"
+		return 1
+	fi
 	[ -n "$files" ] || return 0
 	dev=$(hcc_arg hcc.tools)
 	case "$dev" in

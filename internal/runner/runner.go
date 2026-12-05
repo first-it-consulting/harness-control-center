@@ -1456,6 +1456,11 @@ func initialSupervise(h *spec.Harness, catalog map[string]*spec.Harness) *Superv
 }
 
 func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSecret, catalog map[string]*spec.Harness) ([]byte, error) {
+	// A task that grants tools but names no package files would boot the
+	// guest without them; the guest refuses loudly, and so does this.
+	if tools != nil && len(tools.Packages) > 0 && len(tools.Files) == 0 {
+		return nil, errors.New("runner: tools granted without package files")
+	}
 	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env,
 		Session: h.Spec.Session != nil}
 	if h.Spec.Supervise != nil {

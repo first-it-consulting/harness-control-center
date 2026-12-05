@@ -1296,3 +1296,17 @@ func TestToolsDenyList(t *testing.T) {
 		t.Error("a denied tool still started a job")
 	}
 }
+
+// TestTaskForRefusesToolsWithoutFiles pins the guarantee: a task that
+// grants tools but names no package files is refused at construction, so
+// the guest is never booted without a granted tool.
+func TestTaskForRefusesToolsWithoutFiles(t *testing.T) {
+	h := &spec.Harness{Spec: spec.Spec{Runtime: "claude-code"}}
+	_, err := taskFor(h, nil, &TaskTools{Packages: []string{"jq@1.8.2-r0"}}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "tools granted without package files") {
+		t.Fatalf("taskFor = %v, want the refusal", err)
+	}
+	if _, err := taskFor(h, nil, &TaskTools{Packages: []string{"jq@1.8.2-r0"}, Files: []string{"jq-1.8.2-r0.apk"}}, nil, nil); err != nil {
+		t.Fatalf("taskFor with files: %v", err)
+	}
+}
