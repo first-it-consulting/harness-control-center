@@ -4446,3 +4446,48 @@ if (!keepsPrivatePermission([{ host: "nas.lan" }, { host: "github.com" }])) thro
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
+
+// TestImageField checks the sandbox image field: a visible label, options
+// that say what each image holds, the default following the agent, and the
+// warning when an agent is combined with the empty image.
+func TestImageField(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code", "base"] } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+    spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join("");
+const all = text(root);
+if (!all.includes("Sandbox image")) throw new Error("the image field has no visible label");
+const sel = walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+if (!sel) throw new Error("no image select with the new labels");
+if (walk(sel).some((o) => o.tagName === "option" && (o.textContent || "").startsWith("Default"))) throw new Error("the Default option is still offered");
+if (sel.value !== "claude-code") throw new Error("the default does not follow the agent: " + sel.value);
+sel.value = "base";
+for (const fn of sel.listeners.change || []) fn({});
+if (!text(root).includes("base has no agent inside; this harness cannot run its agent.")) throw new Error("no warning for an agent on the empty image");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}

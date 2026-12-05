@@ -331,6 +331,12 @@ function basics(ed) {
   const images = [...new Set(runnersFor(ed, targetOf(ed.doc)).flatMap((r) => r.status.images))];
   if (images.length === 0) images.push("base", "claude-code");
   if (!get(ed.doc, "spec.runtime")) put(ed.doc, "spec.runtime", "claude-code");
+  // The default follows the agent: a harness with an agent runs in the
+  // image that holds one. Stored harnesses with no image keep resolving
+  // through the spec's own default; nothing here rewrites them.
+  if (!get(ed.doc, "spec.sandbox.image") && get(ed.doc, "spec.runtime")) {
+    put(ed.doc, "spec.sandbox.image", "claude-code");
+  }
   return [
     h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-harness" }),
       help(h, "Lowercase letters, digits and '-'. Saving under a new name makes a copy.")),
@@ -338,9 +344,27 @@ function basics(ed) {
     h("div", { class: "row" },
       h("label", {}, "Runs on", target,
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
-      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", [["", "Default (" + ed.ctx.limits.defaults.image + ")"], ...images.map((i) => [i, i])], {}, true),
+      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", images.map((i) => [i, IMAGE_LABELS[i] || i]), {}, true),
         help(h, "claude-code has the agent; base is an empty Linux."))),
+    imageWarning(ed),
   ];
+}
+
+// IMAGE_LABELS say what each image holds, in the words a person needs:
+// the agent lives in one of them and in none of the other.
+const IMAGE_LABELS = {
+  "claude-code": "claude-code (with the agent)",
+  base: "base (empty Linux, no agent)",
+};
+
+// imageWarning speaks when an agent is combined with the empty image:
+// the harness would start and never run its agent.
+function imageWarning(ed) {
+  const { h } = ed.ui;
+  const image = get(ed.doc, "spec.sandbox.image") || "";
+  const runtime = get(ed.doc, "spec.runtime") || "";
+  if (image !== "base" || !runtime) return null;
+  return h("div", { class: "warn-box" }, "base has no agent inside; this harness cannot run its agent.");
 }
 
 function runnerNames(ed, target) {
