@@ -438,7 +438,7 @@ function route() {
     home: () => homePage(),
     agents: () => agentsPage(),
     runs: (f, r) => jobsView({ h, api, set, show, fail, badge, fmtTime, fmtDuration, fmtUsage, plural, every }, f, r),
-    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
+    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel, remote: deviceName !== null }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
     harnesses: () => harnessesView(),
@@ -831,7 +831,7 @@ async function runnersView() {
   let isLocal = () => false;
   const extraFor = (r) => {
     if (!isLocal(r)) return null;
-    const p = localParts({ h, api, fail, say }, local, load);
+    const p = localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
     return p.ready ? p : null;
   };
   const refresh = (ref) => {
@@ -861,7 +861,7 @@ async function runnersView() {
       fail(err);
       return;
     }
-    const parts = local && localParts({ h, api, fail, say }, local, load);
+    const parts = local && localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
     const arranged = arrangeRunners(runners, local, parts && parts.ready);
     runners = arranged.runners;
     isLocal = arranged.isLocal;

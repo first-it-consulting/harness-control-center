@@ -18,6 +18,10 @@ const STATES = {
 // button changed something. v is GET /api/local's answer.
 export function localParts(ui, v, reload) {
   const { h, api, fail, say } = ui;
+  // The phone face cannot start or stop this Mac's runner - the remote
+  // listener refuses those writes - so the panel says where the act
+  // happens instead of offering buttons that answer 403.
+  const phone = Boolean(ui.remote);
 
   const step = (s) => {
     const [label, kind] = STATES[s.state] || [s.state, "queued"];
@@ -49,7 +53,7 @@ export function localParts(ui, v, reload) {
   const st = v.setup;
   const ready = v.ready && v.registered && !st.running;
   const steps = st.steps.length > 0 && h("ol", { class: "steps" }, st.steps.map(step));
-  const actions = [
+  const actions = phone ? [] : [
     h("button", { onclick: setup }, "Check for updates"),
     h("button", { class: "danger", onclick: stop }, "Stop the runner"),
   ];
@@ -59,10 +63,12 @@ export function localParts(ui, v, reload) {
   } else if (ready) {
     body = [st.finished && steps];
   } else if (v.answering && !v.registered) {
-    body = [
-      h("p", {}, "The runner on this Mac is running, but this Control Center does not list it yet."),
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, "Add it here")),
-    ];
+    body = phone
+      ? [h("p", {}, "The runner on this Mac is running, but this Control Center does not list it yet; listing it is done on your computer.")]
+      : [
+        h("p", {}, "The runner on this Mac is running, but this Control Center does not list it yet."),
+        h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, "Add it here")),
+      ];
   } else {
     const again = v.images && v.config;
     body = [
@@ -72,7 +78,9 @@ export function localParts(ui, v, reload) {
       !again && h("p", { class: "muted" }, "This downloads the VM images (about 210 MB) and Claude Code, and starts the runner in the background, as you. Nothing needs administrator rights."),
       st.error && h("div", { class: "error-box" }, st.error),
       steps,
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, again ? "Start the runner" : st.error ? "Try again" : "Set up this Mac")),
+      phone
+        ? h("p", { class: "muted" }, "The runner on this Mac is started from your computer.")
+        : h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, again ? "Start the runner" : st.error ? "Try again" : "Set up this Mac")),
     ];
   }
   return { ready, running: st.running, body, actions };

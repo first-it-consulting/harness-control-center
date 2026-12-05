@@ -3319,6 +3319,16 @@ if (p.ready || !text(p.body).includes("Set up this Mac")) throw new Error("setup
 // Set up but stopped: Start the runner.
 p = localParts(ui, v({ ready: false, answering: false }), () => {});
 if (p.ready || !text(p.body).includes("Start the runner")) throw new Error("stopped parts: " + text(p.body));
+// The phone face offers no button at all - the remote listener refuses
+// those writes - only the plain line saying where the act happens.
+const pui = { h, api: async () => ({}), fail: () => {}, say: () => {}, remote: true };
+p = localParts(pui, v({ ready: false, answering: false }), () => {});
+if (p.ready || text(p.body).includes("Start the runner") || text(p.actions) !== "") {
+  throw new Error("the phone still offers a button: " + text(p.body) + " | " + text(p.actions));
+}
+if (!text(p.body).includes("started from your computer")) throw new Error("the phone does not say where the runner is started: " + text(p.body));
+p = localParts(pui, v({}), () => {});
+if (text(p.actions) !== "") throw new Error("the phone still offers the ready-state buttons");
 console.log("OK");
 `, map[string]string{"LOCAL_JS": "local.js"})
 }
