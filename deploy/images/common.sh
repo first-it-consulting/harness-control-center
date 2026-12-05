@@ -107,12 +107,17 @@ hcc_tools() {
 	task=$1
 	files=$(echo "$task" | jq -r '.tools.files[]? // empty') || return 1
 	packages=$(echo "$task" | jq -r '.tools.packages[]? // empty') || return 1
-	# A task that grants tools but names no package files would run the
-	# agent without them: refuse loudly instead (the runner guarantees
-	# files for every granted package; this is the guest's backstop).
-	if [ -n "$packages" ] && [ -z "$files" ]; then
-		echo "HCC-TOOLS-ERROR the task grants tools but names no package files"
-		return 1
+	# A task that grants tools must name both halves: the packages checked
+	# after the install and the files installed from. Either missing would
+	# run the agent without a tool the harness asked for, and the check
+	# below reads the package list, so files without packages would verify
+	# nothing and report an empty install. The runner guarantees both; this
+	# is the guest's backstop.
+	if [ -n "$files" ] || [ -n "$packages" ]; then
+		if [ -z "$files" ] || [ -z "$packages" ]; then
+			echo "HCC-TOOLS-ERROR the task grants tools but names not both package names and package files"
+			return 1
+		fi
 	fi
 	[ -n "$files" ] || return 0
 	dev=$(hcc_arg hcc.tools)

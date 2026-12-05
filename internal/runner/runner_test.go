@@ -1297,16 +1297,23 @@ func TestToolsDenyList(t *testing.T) {
 	}
 }
 
-// TestTaskForRefusesToolsWithoutFiles pins the guarantee: a task that
-// grants tools but names no package files is refused at construction, so
-// the guest is never booted without a granted tool.
-func TestTaskForRefusesToolsWithoutFiles(t *testing.T) {
+// TestTaskForRefusesToolsWithoutBothHalves pins the guarantee: a task that
+// grants tools must name both the packages and the files, and either half
+// missing is refused at construction, so the guest is never booted without
+// a granted tool. Files without packages is the half that used to slip
+// through: the guest verifies by package name, so such a task would check
+// nothing and report an empty install.
+func TestTaskForRefusesToolsWithoutBothHalves(t *testing.T) {
 	h := &spec.Harness{Spec: spec.Spec{Runtime: "claude-code"}}
-	_, err := taskFor(h, nil, &TaskTools{Packages: []string{"jq@1.8.2-r0"}}, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "tools granted without package files") {
-		t.Fatalf("taskFor = %v, want the refusal", err)
+	for name, tt := range map[string]*TaskTools{
+		"packages, no files": {Packages: []string{"jq@1.8.2-r0"}},
+		"files, no packages": {Files: []string{"jq-1.8.2-r0.apk"}},
+	} {
+		if _, err := taskFor(h, nil, tt, nil, nil); err == nil || !strings.Contains(err.Error(), "without both package names and package files") {
+			t.Errorf("%s: taskFor = %v, want the refusal", name, err)
+		}
 	}
 	if _, err := taskFor(h, nil, &TaskTools{Packages: []string{"jq@1.8.2-r0"}, Files: []string{"jq-1.8.2-r0.apk"}}, nil, nil); err != nil {
-		t.Fatalf("taskFor with files: %v", err)
+		t.Fatalf("taskFor with both halves: %v", err)
 	}
 }

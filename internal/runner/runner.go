@@ -478,6 +478,9 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}
+		// The pick is named; the files it needs are the closure Fetch
+		// returned, dependencies included, and apk resolves those.
+		pkgs = append(pkgs, p.Name)
 		files = append(files, f2...)
 		fetched = append(fetched, f2...)
 		resolved = append(resolved, p.Name+"@"+p.Version)
@@ -1456,10 +1459,14 @@ func initialSupervise(h *spec.Harness, catalog map[string]*spec.Harness) *Superv
 }
 
 func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSecret, catalog map[string]*spec.Harness) ([]byte, error) {
-	// A task that grants tools but names no package files would boot the
-	// guest without them; the guest refuses loudly, and so does this.
-	if tools != nil && len(tools.Packages) > 0 && len(tools.Files) == 0 {
-		return nil, errors.New("runner: tools granted without package files")
+	// A task that grants tools must name both halves: the packages the
+	// guest checks afterwards, and the files it installs from. Either one
+	// missing would boot the guest without a tool the harness asked for,
+	// and the guest's own check reads the package list, so a task with
+	// files but no packages would verify nothing. The guest refuses
+	// loudly too; this refuses first.
+	if tools != nil && (len(tools.Packages) == 0 || len(tools.Files) == 0) {
+		return nil, errors.New("runner: tools granted without both package names and package files")
 	}
 	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env,
 		Session: h.Spec.Session != nil}
