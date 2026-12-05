@@ -2728,6 +2728,12 @@ const off = (state) => text(scheduleRow(ui, { id: "s", runner: "r", harness: "h"
 if (!off("active").includes("will fail")) throw new Error("an active schedule lost the warning");
 if (!off("paused").includes("will fail")) throw new Error("a paused schedule lost the warning");
 if (off("finished").includes("will fail")) throw new Error("a finished schedule kept the warning");
+
+// A narrow screen stacks the row as a card: the labelled cells carry
+// their column's names, the actions cell carries none.
+const labels = ran.map((c) => c.getAttribute("data-label"));
+eq(labels.slice(0, 8).join(","), "State,Harness,Runner,When,Runs,Next run,Last run,Detail", "a schedule row's column names");
+eq(labels[8], null, "the actions cell carries no column name");
 console.log("OK");
 `, map[string]string{"SCHEDULES_JS": "schedules.js"})
 }
@@ -2936,8 +2942,44 @@ eq(chosen && chosen.getAttribute("value"), "build-box", "the runner select is pr
 const unk = await render("nosuch");
 if (!text(unk).includes("nosuch is not a runner here")) throw new Error("no unknown-runner note");
 eq(bodyRows(unk).length, 2, "an unknown runner shows every run");
+
+// The table stacks its rows as cards on a narrow screen: it wears the
+// stacking class, and every cell carries its column's name.
+const table = walk(one).find((c) => c.tagName === "table");
+eq(table.className, "stack-table", "the runs table stacks on a narrow screen");
+eq(bodyRows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
+  "State,Harness,Runner,Started,Duration,Usage,Results,Detail", "a run row's column names");
 console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
+}
+
+// TestStackedTables checks the narrow-screen swap is real: the runs and
+// schedules tables wear the class the stylesheet stacks, and the
+// stylesheet stacks it only under the phone width, where the row's own
+// buttons would otherwise sit off to the right of a sideways scroll.
+func TestStackedTables(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	mq := strings.Index(src, "@media (max-width: 700px)")
+	rule := strings.Index(src, ".stack-table thead { display: none; }")
+	if mq < 0 || rule < 0 || rule < mq {
+		t.Fatal("style.css does not stack .stack-table under the phone width")
+	}
+	if !strings.Contains(src[rule:], ".stack-table td[data-label]::before { content: attr(data-label);") {
+		t.Error("the stacked cells do not carry their column's name")
+	}
+	for _, f := range []string{"web/schedules.js", "web/runs.js"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `class: "stack-table"`) {
+			t.Errorf("%s does not wear the stacking class", f)
+		}
+	}
 }
 
 // The All agents list keeps a card-per-row shape for phones beside the

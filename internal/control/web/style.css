@@ -880,6 +880,20 @@ a.agents-open {
   .agents-card { display: grid; gap: 0.25rem; }
   .agents-card-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 
+  /* The runs and schedules tables stack their rows the same way: each
+     cell carries its column's name, so a row's own buttons stay on the
+     screen instead of off to the right of a sideways scroll. */
+  .stack-table thead { display: none; }
+  .stack-table, .stack-table tbody, .stack-table tr, .stack-table td { display: block; }
+  .stack-table tr {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); margin-bottom: 0.5rem; padding: 0.4rem 0.6rem;
+  }
+  .stack-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; padding: 0.15rem 0; }
+  .stack-table td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); }
+  .stack-table td.detail { display: block; }
+  .stack-table td:has(.actions) { justify-content: flex-end; }
+
   /* Home: the question box full width, choices stacked. */
   .home-choices { grid-template-columns: 1fr; }
 }

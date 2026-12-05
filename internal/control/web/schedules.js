@@ -3,6 +3,11 @@ import { ask } from "./ask.js";
 // next run is due and when the last one ran. Times are UTC on the runner;
 // they are shown here in the reader's time.
 
+// SCHEDULE_COLUMNS are the table's columns, in order. A narrow screen
+// stacks each row as a card and reads its column's name from the cell's
+// data-label, so the row's own buttons stay on the screen.
+const SCHEDULE_COLUMNS = ["State", "Harness", "Runner", "When", "Runs", "Next run", "Last run", "Detail"];
+
 // schedulesView renders the page (ui.show) and keeps it fresh (ui.every).
 // deps come in as ui: { h, api, set, show, fail, badge, fmtTime, every }.
 export async function schedulesView(ui) {
@@ -15,8 +20,8 @@ export async function schedulesView(ui) {
         h("p", { class: "muted" }, "Harnesses with a trigger run on their own. Times are UTC on the runner; shown here in your time.")),
       h("div", { class: "actions" }, h("a", { class: "button primary", href: "#/harnesses", title: "Open a harness and set \"When it runs\" to a schedule" }, "Choose a harness to schedule"))),
     errors,
-    h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["State", "Harness", "Runner", "When", "Runs", "Next run", "Last run", "Detail", ""].map((t) => h("th", {}, t)))),
+    h("div", { class: "table-wrap" }, h("table", { class: "stack-table" },
+      h("thead", {}, h("tr", {}, [...SCHEDULE_COLUMNS, ""].map((t) => h("th", {}, t)))),
       body)));
   const load = async () => {
     try {
@@ -56,19 +61,20 @@ export function scheduleRow(ui, s) {
     ? h("span", {}, h("code", {}, s.cron), " UTC")
     : "loop, at most " + s.maxRuns + " runs" + (s.interval ? ", " + Math.round(s.interval / 6e10) + " min apart" : "");
   const kind = { active: "running", paused: "cancelled", finished: "queued" }[s.state] || s.state;
+  const cell = (i, ...kids) => h("td", { "data-label": SCHEDULE_COLUMNS[i] }, ...kids);
   return h("tr", {},
-    h("td", {}, badge(s.state, kind, s.state),
+    cell(0, badge(s.state, kind, s.state),
       s.offConnection && s.state !== "finished" && badge("will fail: connection switched off", "failed", "off")),
-    h("td", {}, s.harness),
-    h("td", {}, s.runner),
-    h("td", {}, when),
-    h("td", {}, String(s.runs)),
-    h("td", {}, s.nextRun ? fmtTime(s.nextRun) : "–"),
-    h("td", {}, s.lastJob
+    cell(1, s.harness),
+    cell(2, s.runner),
+    cell(3, when),
+    cell(4, String(s.runs)),
+    cell(5, s.nextRun ? fmtTime(s.nextRun) : "–"),
+    cell(6, s.lastJob
       ? h("span", {}, s.lastRunAt ? fmtTime(s.lastRunAt) + " - " : "",
           h("a", { href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob) }, "open"))
       : "–"),
-    h("td", { class: "detail" }, s.message || ""),
+    h("td", { class: "detail", "data-label": "Detail" }, s.message || ""),
     h("td", {}, h("div", { class: "actions" },
       s.state === "active" && h("button", { onclick: act("POST", "pause") }, "Pause"),
       s.state === "paused" && h("button", { onclick: act("POST", "resume") }, "Resume"),

@@ -14,6 +14,11 @@ const JOB_FILTERS = [
   ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
 ];
 
+// JOB_COLUMNS are the table's columns, in order. A narrow screen stacks
+// each row as a card and reads its column's name from the cell's
+// data-label, so nothing sits off to the right of a sideways scroll.
+const JOB_COLUMNS = ["State", "Harness", "Runner", "Started", "Duration", "Usage", "Results", "Detail"];
+
 const isState = (x) => x === "" || JOB_FILTERS.some(([id]) => id === x);
 
 // runsSplit reads the address. A first part that is a state view is the
@@ -53,8 +58,8 @@ export async function jobsView(ui, filter, runnerParam) {
         h("a", { class: "button primary", href: "#/harnesses" }, "Start a harness"))),
     errors,
     note,
-    h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["State", "Harness", "Runner", "Started", "Duration", "Usage", "Results", "Detail"].map((t) => h("th", {}, t)))),
+    h("div", { class: "table-wrap" }, h("table", { class: "stack-table" },
+      h("thead", {}, h("tr", {}, JOB_COLUMNS.map((t) => h("th", {}, t)))),
       body)));
   const load = async () => {
     try {
@@ -87,14 +92,14 @@ export async function jobsView(ui, filter, runnerParam) {
       set(body, ...jobs.map((j) => {
         const href = "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
         return h("tr", { class: "link", onclick: () => { location.hash = href; } },
-          h("td", {}, badge(j.state)),
-          h("td", {}, h("a", { href }, j.harness), j.parent && h("div", { class: "muted" }, "helper of " + j.parent)),
-          h("td", {}, j.runner),
-          h("td", {}, fmtTime(j.started || j.created)),
-          h("td", {}, fmtDuration(j.started, j.finished)),
-          h("td", { title: j.usage ? undefined : "No usage recorded: the job used no model, or the runner no longer has its details" }, fmtUsage(j.usage)),
-          h("td", { title: j.results && j.results.files > 0 ? undefined : "No files handed back" }, j.results && j.results.files > 0 ? plural(j.results.files, "file") : "–"),
-          h("td", { class: "detail" }, j.error || ""));
+          h("td", { "data-label": JOB_COLUMNS[0] }, badge(j.state)),
+          h("td", { "data-label": JOB_COLUMNS[1] }, h("a", { href }, j.harness), j.parent && h("div", { class: "muted" }, "helper of " + j.parent)),
+          h("td", { "data-label": JOB_COLUMNS[2] }, j.runner),
+          h("td", { "data-label": JOB_COLUMNS[3] }, fmtTime(j.started || j.created)),
+          h("td", { "data-label": JOB_COLUMNS[4] }, fmtDuration(j.started, j.finished)),
+          h("td", { "data-label": JOB_COLUMNS[5], title: j.usage ? undefined : "No usage recorded: the job used no model, or the runner no longer has its details" }, fmtUsage(j.usage)),
+          h("td", { "data-label": JOB_COLUMNS[6], title: j.results && j.results.files > 0 ? undefined : "No files handed back" }, j.results && j.results.files > 0 ? plural(j.results.files, "file") : "–"),
+          h("td", { class: "detail", "data-label": JOB_COLUMNS[7] }, j.error || ""));
       }));
     } catch (err) {
       fail(err);
