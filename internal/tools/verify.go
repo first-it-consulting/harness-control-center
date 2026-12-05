@@ -255,13 +255,18 @@ func VerifyIndexSignature(data []byte, keys map[string]*rsa.PublicKey) error {
 // index's C: value is "Q1" plus base64 of the SHA-1 of the raw bytes of
 // the package's control gzip member - the first member whose tar does not
 // open with a signature member. A mismatch is refused, never cached.
-func CheckPackageChecksum(apk []byte, cValue string) error {
+func CheckPackageChecksum(apk []byte, cValue string, size int64) error {
 	if !strings.HasPrefix(cValue, "Q1") {
 		return fmt.Errorf("tools: unknown checksum marker %q", cValue[:min(len(cValue), 4)])
 	}
 	want, err := base64.StdEncoding.DecodeString(cValue[2:])
 	if err != nil || len(want) != sha1.Size {
 		return errors.New("tools: malformed checksum")
+	}
+	// A real index always carries S:; a list without it carries no size
+	// claim to check against, and the checksum is the binding either way.
+	if size > 0 && int64(len(apk)) != size {
+		return errors.New("tools: checksum does not match the signed index: size")
 	}
 	members, err := splitMembers(apk)
 	if err != nil {
@@ -277,19 +282,26 @@ func CheckPackageChecksum(apk []byte, cValue string) error {
 		}
 		h := sha1.Sum(m.Raw) // #nosec G401 -- the index's C: checksum is SHA-1 by Alpine's design (ADR-0026)
 		if !bytes.Equal(h[:], want) {
-			return ErrTampered
+			return errors.New("tools: checksum does not match the signed index")
 		}
 		return nil
 	}
 	return errors.New("tools: package holds no control member")
 }
 
-// firstEntry returns the name of the first tar member of a stream.
+// firstEntry returns the name of the first real tar member of a stream:
+// real Alpine packages lead their members with extended-header entries
+// ("./PaxHeaders/..."), which say nothing about what the member holds.
 func firstEntry(tar []byte) (string, error) {
-	if len(tar) < 512 {
-		return "", errors.New("tools: empty tar member")
+	for off := 0; off+512 <= len(tar); {
+		name := strings.TrimRight(string(tar[off:off+100]), "\x00")
+		size := parseOctal(tar[off+124 : off+136])
+		if !strings.HasPrefix(name, "./PaxHeaders/") && !strings.HasPrefix(name, "PaxHeaders/") {
+			return name, nil
+		}
+		off += 512 + ((size+511)/512)*512
 	}
-	return strings.TrimRight(string(tar[0:100]), "\x00"), nil
+	return "", errors.New("tools: empty tar member")
 }
 
 // LoadKeys reads the public keys pinned at install time from a directory:

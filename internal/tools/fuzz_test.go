@@ -111,6 +111,6 @@ func FuzzCheckPackageChecksum(f *testing.F) {
 	f.Add(gzipOf([]byte("garbage")), "Q1!!!!")
 	f.Add(manyMembers(), "Q1AAAAAAAAAAAAAAAAAAAAAA==")
 	f.Fuzz(func(_ *testing.T, data []byte, c string) {
-		_ = CheckPackageChecksum(data, c)
+		_ = CheckPackageChecksum(data, c, int64(len(data)))
 	})
 }

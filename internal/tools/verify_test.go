@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"strings"
 	"testing"
 )
 
@@ -155,7 +156,7 @@ func TestCheckPackageChecksum(t *testing.T) {
 
 	sum := sha1.Sum(m1) // #nosec G401 -- the index's C: checksum is SHA-1 by Alpine's design (ADR-0026)
 	good := "Q1" + base64.StdEncoding.EncodeToString(sum[:])
-	if err := CheckPackageChecksum(apk, good); err != nil {
+	if err := CheckPackageChecksum(apk, good, int64(len(apk))); err != nil {
 		t.Fatalf("a genuine package was refused: %v", err)
 	}
 
@@ -166,15 +167,17 @@ func TestCheckPackageChecksum(t *testing.T) {
 		t.Fatal("the two compression levels produced the same member")
 	}
 	tampered := append(append(append([]byte{}, m0...), otherControl...), m2...)
-	if err := CheckPackageChecksum(tampered, good); !errors.Is(err, ErrTampered) {
-		t.Errorf("a tampered package gave %v, want ErrTampered", err)
+	if err := CheckPackageChecksum(tampered, good, int64(len(tampered))); !errors.Is(err, ErrTampered) {
+		if err == nil || !strings.Contains(err.Error(), "checksum does not match the signed index") {
+			t.Errorf("a tampered package gave %v, want the signed-index refusal", err)
+		}
 	}
 
 	// An unknown marker or a malformed checksum: refused.
-	if err := CheckPackageChecksum(apk, "Q2"+good[2:]); err == nil {
+	if err := CheckPackageChecksum(apk, "Q2"+good[2:], int64(len(apk))); err == nil {
 		t.Error("an unknown checksum marker was accepted")
 	}
-	if err := CheckPackageChecksum(apk, "Q1!!!!"); err == nil {
+	if err := CheckPackageChecksum(apk, "Q1!!!!", int64(len(apk))); err == nil {
 		t.Error("a malformed checksum was accepted")
 	}
 }

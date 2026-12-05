@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -143,7 +144,9 @@ type IndexPkg struct {
 	Name     string
 	Version  string
 	Checksum string // the index's C: value: "Q1" plus base64 of the SHA-1
-	Deps     []string
+	// Size is the index's S: line: the package file's size in bytes.
+	Size int64
+	Deps []string
 }
 
 // File is the package file's name on the mirror.
@@ -188,6 +191,8 @@ func parseIndex(r io.Reader) (*Index, error) {
 				}
 			}
 			cur, started = IndexPkg{Checksum: value}, true
+		case "S":
+			cur.Size, _ = strconv.ParseInt(value, 10, 64)
 		case "P":
 			cur.Name = value
 		case "V":
@@ -365,7 +370,7 @@ func Fetch(ctx context.Context, m Mirror, ix *Index, cache *Cache, name, version
 		if err != nil {
 			return nil, err
 		}
-		if err := CheckPackageChecksum(data, p.Checksum); err != nil {
+		if err := CheckPackageChecksum(data, p.Checksum, p.Size); err != nil {
 			return nil, fmt.Errorf("tools: %s: %w", p.File(), err)
 		}
 		_, _, cacheBytes := cache.Stats()
