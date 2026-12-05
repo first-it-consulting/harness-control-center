@@ -114,7 +114,7 @@ func TestVerifyIndexSignature(t *testing.T) {
 	indexBody := []byte("P:aaudit\nV:0.7.2-r3\nC:Q1x\n")
 	m1 := gzipMember(t, indexBody)
 	sig := signSHA1(t, key, m1)
-	m0 := gzipMember(t, buildTar(tarEntry(".SIGN.RSA."+testKeyName, sig), tarEntry("APKINDEX", indexBody)))
+	m0 := gzipMember(t, buildTar(tarEntry(".SIGN.RSA."+testKeyName, sig)))
 	data := append(append([]byte{}, m0...), m1...)
 
 	keys := map[string]*rsa.PublicKey{testKeyName: &key.PublicKey}
@@ -139,7 +139,7 @@ func TestVerifyIndexSignature(t *testing.T) {
 	}
 
 	// A key type we do not verify: refused.
-	bad := gzipMember(t, buildTar(tarEntry(".SIGN.ed448x."+testKeyName, sig), tarEntry("APKINDEX", indexBody)))
+	bad := gzipMember(t, buildTar(tarEntry(".SIGN.ed448x."+testKeyName, sig)))
 	badData := append(append([]byte{}, bad...), m1...)
 	if err := VerifyIndexSignature(badData, keys); !errors.Is(err, ErrKeyType) {
 		t.Errorf("an unsupported key type gave %v, want ErrKeyType", err)

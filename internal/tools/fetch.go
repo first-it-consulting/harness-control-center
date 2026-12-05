@@ -246,7 +246,10 @@ func IndexFromTarball(data []byte, keys map[string]*rsa.PublicKey) (*Index, erro
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range members {
+	// Only the members after the first are covered by the signature; the
+	// first holds the signature alone (signMember refuses anything else),
+	// so the index is read from the signed members only.
+	for _, m := range members[1:] {
 		for off := 0; off+512 <= len(m.Out); {
 			hdr := m.Out[off : off+512]
 			if hdr[0] == 0 {
