@@ -8,6 +8,7 @@ import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
 import { devicesView } from "./devices.js";
 import { schedulesView } from "./schedules.js";
+import { jobsView } from "./runs.js";
 import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
 import { sessionView } from "./session.js";
@@ -428,7 +429,7 @@ function route() {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
     agents: () => agentsPage(),
-    runs: (f) => jobsView(f),
+    runs: (f, r) => jobsView({ h, api, set, show, fail, badge, fmtTime, fmtDuration, fmtUsage, plural, every }, f, r),
     usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
@@ -461,15 +462,6 @@ function notFoundView() {
   show(h("div", { class: "empty" }, h("h1", {}, "Page not found"),
     h("p", { class: "muted" }, "There is no page at this address."), h("a", { class: "button primary", href: "#/agents" }, "All agents")));
 }
-
-// JOB_FILTERS are the runs table's views (#/runs/<filter>).
-const JOB_FILTERS = [
-  ["", "All jobs", () => true],
-  ["failed", "Failed", (j) => j.state === "failed"],
-  ["stopped", "Stopped (time, budget, cancelled)", (j) => ["timed_out", "over_budget", "cancelled"].includes(j.state)],
-  ["active", "Running or waiting", (j) => !TERMINAL.has(j.state)],
-  ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
-];
 
 // homeConfirm puts the gate in the shared dialog. The content is built in
 // home.js, where it can be tested: risk and reasons first, the facts a
@@ -534,51 +526,6 @@ async function agentsPage() {
     fail(err);
   }
 }
-
-async function jobsView(filter) {
-  const chosen = JOB_FILTERS.find(([id]) => id === filter) || JOB_FILTERS[0];
-  const show_ = h("select", { name: "jobs-filter", "aria-label": "Show", onchange: (e) => { location.hash = "#/runs" + (e.target.value ? "/" + e.target.value : ""); } },
-    JOB_FILTERS.map(([id, label]) => h("option", { value: id, selected: id === chosen[0] }, label)));
-  const body = h("tbody");
-  const errors = h("div");
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Runs"), h("p", { class: "muted" }, "Every run on every runner, newest first.")),
-      h("div", { class: "actions" }, h("label", { class: "inline" }, "Show ", show_), h("a", { class: "button primary", href: "#/harnesses" }, "Start a harness"))),
-    errors,
-    h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["State", "Harness", "Runner", "Started", "Duration", "Usage", "Results", "Detail"].map((t) => h("th", {}, t)))),
-      body)));
-  const load = async () => {
-    try {
-      const data = await api("GET", "/api/jobs");
-      set(errors, ...Object.entries(data.errors).map(([r, e]) =>
-        h("div", { class: "error-box" }, "Runner " + r + " is unreachable: " + e)));
-      const jobs = data.jobs.filter(chosen[2]);
-      if (jobs.length === 0) {
-        set(body, h("tr", {}, h("td", { colspan: 8, class: "muted" }, data.jobs.length === 0 ? "No jobs yet." : "No jobs to show here.")));
-        return;
-      }
-      set(body, ...jobs.map((j) => {
-        const href = "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
-        return h("tr", { class: "link", onclick: () => { location.hash = href; } },
-          h("td", {}, badge(j.state)),
-          h("td", {}, h("a", { href }, j.harness), j.parent && h("div", { class: "muted" }, "helper of " + j.parent)),
-          h("td", {}, j.runner),
-          h("td", {}, fmtTime(j.started || j.created)),
-          h("td", {}, fmtDuration(j.started, j.finished)),
-          h("td", { title: j.usage ? undefined : "No usage recorded: the job used no model, or the runner no longer has its details" }, fmtUsage(j.usage)),
-          h("td", { title: j.results && j.results.files > 0 ? undefined : "No files handed back" }, j.results && j.results.files > 0 ? plural(j.results.files, "file") : "–"),
-          h("td", { class: "detail" }, j.error || ""));
-      }));
-    } catch (err) {
-      fail(err);
-    }
-  };
-  await load();
-  every(3000, load);
-}
-
 
 // agentPage is one agent's page: its newest run, or one run you linked to.
 async function agentPage(harness, runner, id) {
@@ -1066,7 +1013,7 @@ async function runnerView(name) {
             h("span", { class: "muted" }, " · " + fmtTime(last.started || last.created)))
         : h("p", { class: "muted" }, "No runs on " + name + " yet."),
       h("p", { class: "muted" }, mine.length + (mine.length === 1 ? " run" : " runs") + " on this runner — ",
-        h("a", { href: "#/runs" }, "see all runs")));
+        h("a", { href: "#/runs/" + encodeURIComponent(name) }, "All runs on this runner")));
   };
   const paint = () => {
     const st = r.status;

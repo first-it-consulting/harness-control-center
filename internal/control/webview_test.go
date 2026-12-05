@@ -2688,6 +2688,59 @@ console.log("OK");
 `, map[string]string{"SCHEDULES_JS": "schedules.js"})
 }
 
+// TestRunsPageRunnerFilter checks the runs page filters by runner: the
+// address's runner preselects the runner select and narrows the table, and
+// an address naming a runner that is not here shows every run with a note.
+func TestRunsPageRunnerFilter(t *testing.T) {
+	runViewTest(t, `
+const { jobsView, runsSplit, runsURL } = await import(new URL("__RUNS_JS__"));
+const eq = (g, w, what) => { if (JSON.stringify(g) !== JSON.stringify(w)) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+eq(runsSplit("failed", ""), { state: "failed", runner: "" }, "a state view");
+eq(runsSplit("build-box", ""), { state: "", runner: "build-box" }, "a runner view");
+eq(runsSplit("failed", "build-box"), { state: "failed", runner: "build-box" }, "state and runner");
+eq(runsSplit("", ""), { state: "", runner: "" }, "everything");
+eq(runsURL("", "build-box"), "#/runs/build-box", "the runner address");
+eq(runsURL("failed", "build-box"), "#/runs/failed/build-box", "state and runner address");
+eq(runsURL("failed", ""), "#/runs/failed", "the state address");
+eq(runsURL("", ""), "#/runs", "the bare address");
+
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => el.textContent || "";
+const JOBS = [
+  { id: "j1", runner: "build-box", harness: "alpha", state: "succeeded" },
+  { id: "j2", runner: "other", harness: "beta", state: "failed" },
+];
+const api = async (method, path) => {
+  if (path === "/api/jobs") return { jobs: JOBS, errors: {} };
+  if (path.startsWith("/api/runners")) return [{ name: "build-box" }, { name: "other" }];
+  throw new Error("unexpected " + path);
+};
+const render = async (runner) => {
+  const root = document.createElement("div");
+  const ui = { h, api, set: (el, ...k) => el.replaceChildren(...k), show: (...els) => root.replaceChildren(...els),
+    fail: (e) => { throw e; }, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), fmtDuration: () => "1 min",
+    fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w, every: () => {} };
+  await jobsView(ui, runner, "");
+  return root;
+};
+const bodyRows = (root) => walk(root).find((c) => c.tagName === "tbody").childNodes.filter((c) => c.tagName === "tr");
+
+// The address's runner narrows the table and preselects the select.
+const one = await render("build-box");
+eq(bodyRows(one).length, 1, "only build-box's run");
+if (!text(bodyRows(one)[0]).includes("build-box")) throw new Error("the shown run is not build-box's");
+const sel = walk(one).find((c) => c.tagName === "select" && c.getAttribute("name") === "jobs-runner");
+const chosen = sel.childNodes.find((c) => c.getAttribute && c.getAttribute("selected") != null);
+eq(chosen && chosen.getAttribute("value"), "build-box", "the runner select is preselected");
+
+// A runner that is not here shows every run, with a note saying so.
+const unk = await render("nosuch");
+if (!text(unk).includes("nosuch is not a runner here")) throw new Error("no unknown-runner note");
+eq(bodyRows(unk).length, 2, "an unknown runner shows every run");
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
 // The All agents list keeps a card-per-row shape for phones beside the
 // desktop table.
 func TestAgentsPageCards(t *testing.T) {
