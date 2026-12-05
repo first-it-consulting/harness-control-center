@@ -212,7 +212,22 @@ func (c *Config) ProxyPort() int {
 	return c.Network.ProxyPort
 }
 
+// ToolSources maps each image to its on-demand source, for the images
+// that name one.
+func (c *Config) ToolSources() map[string]tools.Source {
+	out := map[string]tools.Source{}
+	for name, img := range c.Images {
+		if img.Tools == nil || img.Tools.Mirror == "" {
+			continue
+		}
+		out[name] = tools.Source{Mirror: img.Tools.Mirror, Keys: img.Tools.Keys}
+	}
+	return out
+}
+
 // Catalogs loads the images' tool catalogs, by image name.
+
+// Catalogs parses each image's package list into a catalog (ADR-0010).
 func (c *Config) Catalogs() (map[string]*tools.Catalog, error) {
 	out := map[string]*tools.Catalog{}
 	for name, img := range c.Images {
@@ -247,6 +262,12 @@ type ToolsConfig struct {
 	Drive string `yaml:"drive"`
 	// Packages is the package list (see internal/tools).
 	Packages string `yaml:"packages"`
+	// Mirror is the https address on-demand packages are fetched from,
+	// and Keys the directory holding the public keys its index
+	// signatures are checked against. Both optional: without them a
+	// harness may only install what the catalog offers.
+	Mirror string `yaml:"mirror,omitempty"`
+	Keys   string `yaml:"keys,omitempty"`
 }
 
 var (

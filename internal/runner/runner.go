@@ -59,6 +59,12 @@ type Config struct {
 	// Tools are the tool catalogs by image name (ADR-0010). A harness may
 	// only install tools its image's catalog offers.
 	Tools map[string]*tools.Catalog
+	// ToolSources are the on-demand sources by image name (ADR-0026):
+	// the https mirror and the pinned keys a package not in the catalog
+	// is fetched and verified from. ToolCache is where fetched packages
+	// live between jobs.
+	ToolSources map[string]tools.Source
+	ToolCache   *tools.Cache
 	// MaxConcurrent bounds running jobs (default 1).
 	MaxConcurrent int
 	// Console returns where a job's console output goes (default:
@@ -380,7 +386,7 @@ func (r *Runner) check(h *spec.Harness) error {
 	if !slices.Contains(r.cfg.Images, h.Spec.Sandbox.Image) {
 		return fmt.Errorf("runner: unknown image %q", h.Spec.Sandbox.Image)
 	}
-	if _, _, _, err := r.resolveTools(h); err != nil {
+	if _, _, _, _, err := r.resolveTools(h); err != nil {
 		return err
 	}
 	if err := r.checkMCP(h); err != nil {
@@ -410,29 +416,109 @@ func (r *Runner) denyList() map[string]bool {
 	return out
 }
 
-func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved []string, err error) {
+func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved []string, staged bool, err error) {
 	grants := h.Spec.Permissions.Tools.Install
 	if len(grants) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, false, nil
 	}
 	deny := r.denyList()
 	for _, g := range grants {
 		name, _, _ := strings.Cut(g, "@")
 		if deny[name] {
-			return nil, nil, nil, fmt.Errorf("runner: tool %q is refused by this runner's admin", name)
+			return nil, nil, nil, false, fmt.Errorf("runner: tool %q is refused by this runner's admin", name)
 		}
 	}
 	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
-	if cat == nil {
-		return nil, nil, nil, fmt.Errorf("runner: image %q offers no tools on this runner", h.Spec.Sandbox.Image)
+	if pkgs, files, staged, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
+		return nil, nil, nil, false, err
 	}
-	if pkgs, files, err = cat.Resolve(grants); err != nil {
-		return nil, nil, nil, fmt.Errorf("runner: %w", err)
+	if resolved, err = r.resolveToolVersions(h.Spec.Sandbox.Image, cat, grants); err != nil {
+		return nil, nil, nil, false, err
 	}
-	if resolved, err = cat.Resolved(grants); err != nil {
-		return nil, nil, nil, fmt.Errorf("runner: %w", err)
+	return pkgs, files, resolved, staged, nil
+}
+
+// resolveToolSet resolves the grants against the image's catalog and, for
+// what the catalog does not offer, against the mirror - fetched into the
+// cache, verified, and reported as staged so the job build can say plainly
+// what it cannot do with them yet.
+func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files []string, staged bool, err error) {
+	for _, g := range grants {
+		name, _, _ := strings.Cut(g, "@")
+		if cat != nil {
+			if p2, f2, err := cat.Resolve([]string{g}); err == nil {
+				pkgs = append(pkgs, p2...)
+				files = append(files, f2...)
+				continue
+			}
+		}
+		src := r.cfg.ToolSources[image]
+		if src.Mirror == "" {
+			return nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
+		}
+		mirror, err := tools.NewMirror(src.Mirror)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		keys, err := tools.LoadKeys(src.Keys)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		ix, err := tools.FetchIndex(context.Background(), mirror, keys, tools.FetchOpts{})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		p, ok := ix.Lookup(name, "")
+		if !ok {
+			return nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
+		}
+		f2, err := tools.Fetch(context.Background(), mirror, ix, r.cfg.ToolCache, name, p.Version, nil, tools.FetchOpts{})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		files = append(files, f2...)
+		staged = true
 	}
-	return pkgs, files, resolved, nil
+	// The catalog's own order was sorted and deduplicated; keep it, so
+	// the task and its record read the same way whoever resolved them.
+	slices.Sort(pkgs)
+	pkgs = slices.Compact(pkgs)
+	slices.Sort(files)
+	files = slices.Compact(files)
+	return pkgs, files, staged, nil
+}
+
+// resolveToolVersions lists the grants as name@version: the catalog's
+// version for what it offers, the mirror's for what it fetched.
+func (r *Runner) resolveToolVersions(_ string, cat *tools.Catalog, grants []string) ([]string, error) {
+	if cat != nil {
+		if _, err := cat.Resolved(grants); err == nil {
+			return cat.Resolved(grants)
+		}
+	}
+	out := make([]string, 0, len(grants))
+	for _, g := range grants {
+		name, version, _ := strings.Cut(g, "@")
+		if cat != nil {
+			if p2, _, err := cat.Resolve([]string{g}); err == nil {
+				_ = p2
+				out = append(out, r.resolvedFromCatalog(cat, name, version))
+				continue
+			}
+		}
+		out = append(out, name+"@fetched")
+	}
+	return out, nil
+}
+
+func (r *Runner) resolvedFromCatalog(cat *tools.Catalog, name, version string) string {
+	for _, p := range cat.Packages() {
+		n, v, _ := strings.Cut(p, "@")
+		if n == name {
+			return name + "@" + v
+		}
+	}
+	return name + "@" + version
 }
 
 // needsNetwork: credentials only ever travel through the egress proxy,
@@ -475,9 +561,16 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	if r.cfg.Results != nil {
 		diskMiB = h.Spec.Sandbox.DiskMiB
 	}
-	pkgs, files, resolved, err := r.resolveTools(h)
+	pkgs, files, resolved, staged, err := r.resolveTools(h)
 	if err != nil {
 		return "", err
+	}
+	if staged {
+		// The packages are fetched and cached, verified; what is missing
+		// is the per-job drive that carries them into the guest, which
+		// the Firecracker provider cannot do without the helper linking
+		// it. Say so plainly rather than boot a job without its tools.
+		return "", errors.New("runner: on-demand tools are fetched and cached, but staging them into a job is not wired on this runner yet")
 	}
 	var taskTools *TaskTools
 	if len(files) > 0 {

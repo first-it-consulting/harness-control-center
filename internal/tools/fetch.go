@@ -29,6 +29,8 @@ type FetchOpts struct {
 	PerJob     int64
 	TotalCache int64
 	Timeout    time.Duration
+	// IndexBytes caps the index tarball one fetch may read.
+	IndexBytes int64
 }
 
 // Defaults when a caller leaves a bound at zero.
@@ -48,6 +50,9 @@ func (o FetchOpts) withDefaults() FetchOpts {
 	}
 	if o.TotalCache <= 0 {
 		o.TotalCache = defaultTotalCache
+	}
+	if o.IndexBytes <= 0 {
+		o.IndexBytes = 64 << 20
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = defaultTimeout
@@ -310,6 +315,28 @@ func (ix *Index) Closure(name, version string, have map[string]bool) ([]IndexPkg
 		}
 	}
 	return out, nil
+}
+
+// Source is where one image's on-demand packages come from: the https
+// mirror and the directory holding the keys its index signatures are
+// checked against.
+type Source struct {
+	Mirror string
+	Keys   string
+}
+
+// FetchIndex downloads the mirror's index tarball and returns the index
+// it holds, verified against the pinned keys: nothing downstream parses
+// an index whose signature did not hold.
+func FetchIndex(ctx context.Context, m Mirror, keys map[string]*rsa.PublicKey, opts FetchOpts) (*Index, error) {
+	opts = opts.withDefaults()
+	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	defer cancel()
+	tarball, err := m.get(ctx, "APKINDEX.tar.gz", opts.IndexBytes)
+	if err != nil {
+		return nil, err
+	}
+	return IndexFromTarball(tarball, keys)
 }
 
 // Fetch downloads what a pick needs that the cache does not hold yet,
