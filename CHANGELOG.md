@@ -1,5 +1,73 @@
 # Changelog
 
+## [0.1.6](https://github.com/first-it-consulting/harness-control-center/compare/v0.1.5...v0.1.6) (2026-12-05)
+
+
+### Features
+
+* **control:** passwords and sessions that survive a restart ([3965abb](https://github.com/first-it-consulting/harness-control-center/commit/3965abb5d9ac8ffbd280b83ad5c8b95a67c350bc))
+* **control:** reach the Control Center from your other devices ([#59](https://github.com/first-it-consulting/harness-control-center/issues/59)) ([e677cff](https://github.com/first-it-consulting/harness-control-center/commit/e677cffd62a8e29f0c933274aeab336000671d2f))
+* **control:** switching a connection off pauses its schedules ([#70](https://github.com/first-it-consulting/harness-control-center/issues/70)) ([8743b09](https://github.com/first-it-consulting/harness-control-center/commit/8743b099ee8404d0acf26b6cdc01c604d6e40d1a))
+* **egress:** refuse MCP tools a harness does not name ([fc1f35b](https://github.com/first-it-consulting/harness-control-center/commit/fc1f35b7f4395962512be23c28d87cb9bc16afed))
+* model lists drop what the server says is not a chat model ([27f1528](https://github.com/first-it-consulting/harness-control-center/commit/27f15281242a07ce8d3024aaa6580109e6a0b0c8))
+* **runner:** plugin MCP servers offer only the named tools ([fc1f35b](https://github.com/first-it-consulting/harness-control-center/commit/fc1f35b7f4395962512be23c28d87cb9bc16afed))
+* secret sets and an Add list on the harness form ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **spec:** MCP servers can name the tools an agent may call ([fc1f35b](https://github.com/first-it-consulting/harness-control-center/commit/fc1f35b7f4395962512be23c28d87cb9bc16afed))
+* supervisor bundles on the CLI, and gates that stay decided ([#63](https://github.com/first-it-consulting/harness-control-center/issues/63)) ([1c050ff](https://github.com/first-it-consulting/harness-control-center/commit/1c050ff8a7d98af03f679fe2f3af7a5dd7436331))
+* the Control Center stays up for your phone ([#62](https://github.com/first-it-consulting/harness-control-center/issues/62)) ([d46c550](https://github.com/first-it-consulting/harness-control-center/commit/d46c5504613e10af09c7c62b96d5da5fde51ad7e))
+* **web:** a phone layout like a chat app ([#61](https://github.com/first-it-consulting/harness-control-center/issues/61)) ([8bf6e7a](https://github.com/first-it-consulting/harness-control-center/commit/8bf6e7a6fda5bdb27e05bc4245f2ab1143a1c1c8))
+* **web:** a sign-in page ([3965abb](https://github.com/first-it-consulting/harness-control-center/commit/3965abb5d9ac8ffbd280b83ad5c8b95a67c350bc))
+* **web:** choose the MCP tools a harness may call ([fc1f35b](https://github.com/first-it-consulting/harness-control-center/commit/fc1f35b7f4395962512be23c28d87cb9bc16afed))
+* **web:** hide models you do not want in the pickers ([27f1528](https://github.com/first-it-consulting/harness-control-center/commit/27f15281242a07ce8d3024aaa6580109e6a0b0c8))
+* **web:** network policies become chips with a search picker ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+* **web:** one list of where the agent may connect ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** remote access needs no typed names ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+* **web:** Settings &gt; Sign-in lists who is signed in ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the agents page is the one list, and it speaks agent ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the Dashboard gets its own place in the sidebar ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the runner page takes the agent form's shape ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the runs page filters by runner ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the sandbox image says what it holds, and follows the agent ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the supervisor is picked, not typed ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** this Mac's runner is one card, and it comes first ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+
+
+### Bug Fixes
+
+* a switched-off connection stops every way to start ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+* **control:** the CSP lets the browser read the PWA manifest ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **egress:** answers that are not a tool list pass untouched ([fc1f35b](https://github.com/first-it-consulting/harness-control-center/commit/fc1f35b7f4395962512be23c28d87cb9bc16afed))
+* **mcp:** an event-stream answer with lines that are no SSE field fails closed ([fc1f35b](https://github.com/first-it-consulting/harness-control-center/commit/fc1f35b7f4395962512be23c28d87cb9bc16afed))
+* pairing uses the address every phone can reach ([f2241af](https://github.com/first-it-consulting/harness-control-center/commit/f2241afb5a28a5b9739614985098b3c604fbba7f))
+* the answer holds only what the agent said ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* the small truths the sessions review left behind ([#64](https://github.com/first-it-consulting/harness-control-center/issues/64)) ([6c370b2](https://github.com/first-it-consulting/harness-control-center/commit/6c370b2629a9ed915643b69fd527e7805e556694))
+* **web:** a private model keeps the home-network permission on ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** an unpaired phone is offered pairing, not the password form ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** cancelling a run and denying a request ask first ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** dialog buttons stay inside the dialog ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** Home choices keep their place whatever the model name ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+* **web:** one run confirmation, shared by the form and the agent page ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** schedules show when the last run was ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the add-runner dialog can be cancelled ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the app asks its own questions instead of confirm() ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the connect list is a grid, and adding is one way ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the connections page speaks in words, not glyphs ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the environment card wears its risk badge again ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the keep-up checkbox sits beside its words, and long codes stop shifting the page ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+* **web:** the key eye only watches what is typed ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+* **web:** the model row reads the document's own model endpoint ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the pairing page takes the code from the QR ([f2241af](https://github.com/first-it-consulting/harness-control-center/commit/f2241afb5a28a5b9739614985098b3c604fbba7f))
+* **web:** the pairing QR is drawn from the paircode response ([08cb142](https://github.com/first-it-consulting/harness-control-center/commit/08cb142c6c5d6fad40115ec71a0bf493e97da028))
+* **web:** the phone face answers the editor with a card, not a dead form ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the phone face says where this Mac's runner is started ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the phone's menu removes the device instead of logging out ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the runner page's title and its bad news read plainly ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the runner pages lead with the runner, not the form ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the runs and schedules tables stack their rows on a phone ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+* **web:** the sets dialog picks instead of listing checkboxes ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the signed-in list reads as a table, not a run-on sentence ([fe5cc37](https://github.com/first-it-consulting/harness-control-center/commit/fe5cc37f25fae78cfc9cb758e641fb1bfcf613dd))
+* **web:** the usage page's bar title is Dashboard, like its heading ([079c35c](https://github.com/first-it-consulting/harness-control-center/commit/079c35c99a1155c52a436da480da34410359f51a))
+
 ## [0.1.5](https://github.com/first-it-consulting/harness-control-center/compare/v0.1.4...v0.1.5) (2026-12-02)
 
 
