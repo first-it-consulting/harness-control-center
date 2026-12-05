@@ -395,7 +395,7 @@ func Fetch(ctx context.Context, m Mirror, ix *Index, cache *Cache, name, version
 			return nil, fmt.Errorf("tools: %s: %w", p.File(), err)
 		}
 		_, _, cacheBytes := cache.Stats()
-		if int64(cacheBytes)+int64(len(data)) > opts.TotalCache {
+		if cacheBytes+int64(len(data)) > opts.TotalCache {
 			return nil, errors.New("tools: the tool cache is full; free space before fetching more")
 		}
 		if err := cache.Add(p, data); err != nil {

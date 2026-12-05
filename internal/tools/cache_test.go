@@ -22,7 +22,7 @@ func TestCacheRoundTripAndCorruption(t *testing.T) {
 	if !ok || name != "alpha-1.0-r0.apk" || string(got) != string(data) {
 		t.Fatalf("round trip: %v %s", ok, name)
 	}
-	if packages, files, bytes := cache.Stats(); packages != 1 || files != 1 || bytes != len(data) {
+	if packages, files, bytes := cache.Stats(); packages != 1 || files != 1 || bytes != int64(len(data)) {
 		t.Errorf("stats: %d %d %d", packages, files, bytes)
 	}
 	if got := cache.Sorted(); len(got) != 1 || got[0] != "alpha@1.0-r0" {

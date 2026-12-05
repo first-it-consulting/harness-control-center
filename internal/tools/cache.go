@@ -243,15 +243,14 @@ func (c *Cache) GetByName(name string) ([]byte, bool) {
 }
 
 // Stats reports what the cache holds: packages, files and bytes.
-// Stats reports what the cache holds: packages, files and bytes.
-func (c *Cache) Stats() (packages, files, bytes int) {
+func (c *Cache) Stats() (packages, files int, bytes int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	lines := c.manifest()
 	for _, l := range lines {
 		packages++
 		files++
-		bytes += int(l.size)
+		bytes += l.size
 	}
 	return packages, files, bytes
 }
