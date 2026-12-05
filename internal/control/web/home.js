@@ -103,7 +103,7 @@ export function buildDoc(o) {
   }
   return {
     apiVersion: "hcc/v1alpha1",
-    kind: "Harness",
+    kind: "Agent",
     metadata: {
       name: nameFrom(o.sentence),
       description: o.sentence.trim().slice(0, 80),
@@ -361,7 +361,7 @@ export function homeView(deps, opts) {
 
   // Why nothing can be chosen, in the words a person can act on.
   function modelHint() {
-    const form = h("a", { href: "#/new" }, "write the harness in the form");
+    const form = h("a", { href: "#/new" }, "write the agent in the form");
     if (providersFailed) {
       return ["The model connections could not be read, so no model can be chosen. "
         + "The settings page says what is wrong with them."];
@@ -480,7 +480,7 @@ export function homeView(deps, opts) {
         // Its credentials are copied to the runner first, which may need a
         // password this page has no field for.
         say("Its credentials are copied to the runner first and that needs your password: " +
-          "start it from the harness page, which asks for it.", true);
+          "start it from the agent page, which asks for it.", true);
         return;
       }
       // The file is in the library now; say so, or it is a mystery later.

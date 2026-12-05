@@ -82,6 +82,7 @@ const views = {
   job: (r, j) => calls.push("job " + r + " " + j),
   harness: (n) => calls.push("harness " + n),
   runner: (n) => calls.push("runner " + n),
+  usage: () => calls.push("usage"),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
   signinSettings: () => calls.push("signinSettings"),
   notFound: () => calls.push("notFound"),
@@ -90,6 +91,9 @@ const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls
 const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
 // The bare address is home.
 eq(at(""), "home", "the bare hash");
+// Dashboard has its own route; the old address redirects to it.
+eq(at("#/dashboard"), "usage", "#/dashboard");
+eq(at("#/usage"), "redirect #/dashboard", "#/usage");
 eq(at("#/"), "home", "the empty path");
 eq(at("#/home"), "home", "#/home");
 // Deep links reach their page with their decoded parts.
@@ -103,7 +107,8 @@ eq(at("#/harness/abc"), "harness abc", "a named harness");
 eq(at("#/runner/local"), "runner local", "a runner");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
 // The front pages that moved redirect instead of rendering.
-eq(at("#/dashboard"), "redirect #/agents", "the old dashboard");
+eq(at("#/dashboard"), "usage", "the dashboard route");
+eq(at("#/usage"), "redirect #/dashboard", "the old address redirects");
 eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
 eq(at("#/sessions"), "redirect #/agents", "sessions without a job");
 eq(at("#/sessions/r/j"), "sessions r j", "a session of a job");
@@ -1093,7 +1098,8 @@ if (!chip("Needs you").textContent.includes("1")) {
 
 // The state is a dot and a soft badge, so it can be read at a glance.
 const askRow2 = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
-if (!all(askRow2, "badge")[0] || !(all(askRow2, "badge")[0].className || "").includes("b-needs_you")) {
+const statusBadge = all(askRow2, "badge").find((b) => (b.className || "").includes("b-"));
+if (!statusBadge || !(statusBadge.className || "").includes("b-needs_you")) {
   throw new Error("no status badge on the row that needs you");
 }
 if (!all(askRow2, "dot")[0]) throw new Error("no status dot on the row");
@@ -1249,8 +1255,8 @@ await settle(); // the page renders after its reload settles
 const pageRoot = globalThis.__page;
 if (!pageRoot) throw new Error("the view never showed its page");
 if (!byTag(pageRoot, "button").length) throw new Error("the page is still empty: " + pageRoot.textContent);
-const gear = byTag(pageRoot, "button").find((b) => (b.getAttribute("title") || "") === "Edit");
-if (!gear) throw new Error("the connection row has no gear");
+const gear = byTag(pageRoot, "button").find((b) => (b.textContent || "").trim() === "Edit");
+if (!gear) throw new Error("the connection row has no Edit button");
 gear.click();
 await settle();
 
@@ -2023,6 +2029,7 @@ const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
+  confirmRun: async () => true,
 };
 
 const say = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim();
@@ -2616,6 +2623,7 @@ const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
+  confirmRun: async () => true,
 };
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const root = document.createElement("div");
@@ -2842,6 +2850,7 @@ const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
+  confirmRun: async () => true,
 };
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -3275,12 +3284,12 @@ const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString()
 const button = (text) => walk(root).find((c) => c.tagName === "button" && c.textContent === text) || null;
 
 // Nothing chosen: the quiet line, no grid of a hundred boxes.
-if (!root.textContent.includes("No network access beyond the model.")) throw new Error("an empty choice is not said quietly");
+if (!root.textContent.includes("Nothing else: the agent cannot reach anything.")) throw new Error("an empty choice is not said quietly");
 if (walk(root).filter((c) => c.tagName === "input" && c.attrs.type === "checkbox").length > 20) {
   throw new Error("a hundred policies became a hundred checkboxes");
 }
 // Open the picker: search box, recently used first, all by name.
-button("+ Add access").click();
+button("Add a saved policy").click();
 const search = byClass("picker").length ? walk(byClass("picker")[0]).find((c) => c.tagName === "input") : null;
 if (!search) throw new Error("the picker has no search box");
 if (!root.textContent.includes("Recently used")) throw new Error("recently used policies are not offered first");
@@ -3300,20 +3309,21 @@ if (shown.length !== 1 || !shown[0].textContent.includes("github")) {
 fireKey("Escape");
 if (byClass("picker").length !== 0) throw new Error("Escape left the picker open");
 // Open again and choose by Enter: the first row becomes a chip.
-button("+ Add access").click();
+button("Add a saved policy").click();
 const s2 = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
 s2.value = "thing 42";
 s2.fire("input");
 s2.fire("keydown", { key: "Enter", preventDefault: () => {} });
-const chips = byClass("policy-chip");
-if (chips.length !== 1 || !chips[0].textContent.includes("pol42")) throw new Error("Enter did not choose the first row: " + chips.map((c) => c.textContent).join("|"));
+const chosenRow = walk(root).find((c) => c.className && String(c.className).includes("row rule") && walk(c).map((x) => x.textContent || "").join("").includes("h42.example"));
+if (!chosenRow) throw new Error("Enter did not choose the first row");
+if (!walk(chosenRow).map((c) => c.textContent || "").join("").includes("from policy pol42")) throw new Error("the chosen policy is not named as the source");
+if (walk(chosenRow).some((c) => c.tagName === "button" && c.textContent === "Remove")) throw new Error("a policy's host offers a Remove");
 // The picker closed with the choice (the form re-rendered).
 if (byClass("picker").length !== 0) throw new Error("the picker stayed open after a choice");
-// A chip's × takes it back off.
-const x = walk(chips[0]).find((c) => c.tagName === "button");
-x.click();
-if (byClass("policy-chip").length !== 0) throw new Error("the × did not remove the chip");
-if (!root.textContent.includes("No network access beyond the model.")) throw new Error("the quiet line did not come back");
+// Taking a policy back off is the Network page's job, and the row says
+// so rather than offering a Remove it cannot honour.
+const src = walk(chosenRow).find((c) => ((c.getAttribute && c.getAttribute("title")) || "").includes("Network page"));
+if (!src) throw new Error("the policy row does not say where to change it");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -4079,4 +4089,476 @@ if (s !== "Secrets: a, b · Variable: REGION") throw new Error(s);
 if (setSummary({ secrets: ["a"], variables: [] }) !== "Secret: a") throw new Error("one secret");
 console.log("OK");
 `, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}
+
+// TestRunConfirmBody checks the structured run confirmation (hcc-lbk1):
+// heading and subtitle, the engine's lines grouped into labelled sections,
+// warnings lifted into one callout, the risk badge by the title, and the
+// two buttons - Start only when the harness is valid.
+func TestRunConfirmBody(t *testing.T) {
+	runViewTest(t, `
+const { runConfirmBody, classifyRun } = await import(new URL("__RUNCONFIRM_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const EXPLAIN = [
+  "Runs the claude-code agent on build-box.",
+  "Stops after 30m per run, or once its model has used 100000 tokens (or cost $2.50).",
+  "Uses the model Ornith at https://llm.example:4000.",
+  "UNENCRYPTED: prompts, code and the credential cross the network in clear text.",
+  "Can connect only to: api.github.com.",
+  "Can reach machines on your private network.",
+  "Can act as you using: github. The agent never sees these secrets.",
+  "Starts only when you start it.",
+  "Cannot start other agents.",
+  "A line a future engine adds that nothing knows yet.",
+];
+// classify: the first line is the subtitle, warnings leave, the rest group.
+const parts = classifyRun(EXPLAIN);
+eq(parts.subtitle, EXPLAIN[0], "the subtitle");
+if (parts.warnings.length !== 2) throw new Error("warnings: " + JSON.stringify(parts.warnings));
+eq(parts.sections["Limits"].length, 1, "Limits");
+eq(parts.sections["Model"].length, 1, "Model");
+eq(parts.sections["Network"].length, 1, "Network keeps the connects-to line");
+eq(parts.sections["Credentials"].length, 1, "Credentials");
+if (parts.sections["Network"].includes(EXPLAIN[5])) throw new Error("the private-network line stayed in Network");
+for (const i of [7, 8, 9]) {
+  if (!parts.other.includes(EXPLAIN[i])) throw new Error("Other lost a line: " + JSON.stringify(parts.other));
+}
+// A model line carrying UNENCRYPTED leaves for the callout too.
+const parts2 = classifyRun(["Runs the agent on r.", "Uses the model M at http://x UNENCRYPTED: clear."]);
+eq(parts2.sections["Model"].length, 1, "the model line stays under Model");
+eq(parts2.warnings.length, 1, "the callout carries the short unencrypted sentence");
+if (!parts2.warnings[0].includes("Talks to its model unencrypted (http)")) throw new Error("the short sentence is wrong: " + parts2.warnings[0]);
+// The body: heading, badge, subtitle, callout, sections, buttons.
+let yes = 0, no = 0;
+const badge = (t, k) => h("span", { class: "badge " + (k || "") }, t);
+const body = runConfirmBody({ h, badge }, {
+  name: "my agent", runner: "build-box",
+  check: { name: "my agent", risk: "high", valid: true, explain: EXPLAIN, reasons: ["reach out"] },
+  onYes: () => { yes++; }, onNo: () => { no++; },
+});
+const all = text(body);
+if (!all.includes("Start my agent on build-box?")) throw new Error("no heading: " + all.slice(0, 120));
+if (!all.includes(EXPLAIN[0])) throw new Error("no subtitle");
+const warn = walk(body).find((c) => (c.className || "").includes("run-warnings"));
+if (!warn) throw new Error("no warnings callout");
+for (const want of ["UNENCRYPTED", "private network", "Why this is high risk:"]) {
+  if (!text(warn).includes(want)) throw new Error("the callout misses " + want);
+}
+const heads = byTag(body, "h2").map((c) => c.textContent);
+eq(heads.join(","), "Limits,Model,Network,Credentials,Other", "the sections in order");
+const buttons = byTag(body, "button");
+eq(buttons.length, 2, "the buttons");
+eq(buttons[0].textContent, "Start", "the yes button");
+eq(buttons[1].textContent, "Cancel", "the no button");
+buttons[0].click();
+buttons[1].click();
+eq(yes, 1, "Start did not reach the caller");
+eq(no, 1, "Cancel did not reach the caller");
+// An invalid harness: Start stays off.
+const bad = runConfirmBody({ h, badge }, {
+  name: "x", runner: "r",
+  check: { name: "x", risk: "low", valid: false, explain: ["Runs the claude-code agent on r."], errors: ["bad"] },
+  onYes: () => {}, onNo: () => {},
+});
+if (byTag(bad, "button")[0].getAttribute("disabled") === null) throw new Error("an invalid harness offered an enabled Start");
+// The reasons sit in the callout, not as a second list over the lines.
+const withReasons = runConfirmBody({ h, badge }, {
+  name: "x", runner: "r",
+  check: { name: "x", risk: "medium", valid: true, explain: ["Runs the agent on r."], reasons: ["can reach the internet"] },
+  onYes: () => {}, onNo: () => {},
+});
+const warn2 = walk(withReasons).find((c) => (c.className || "").includes("run-warnings"));
+if (!warn2 || !text(warn2).includes("Because it can reach the internet")) throw new Error("the reasons are not in the callout");
+if (text(warn2).includes("Rated")) throw new Error("the callout repeats the badge");
+// A missing runner is a sentence with a way back to the form, not a
+// picker, and Start stays off while it stands.
+const noRunner = runConfirmBody({ h, badge }, {
+  name: "x", runner: "server:gone",
+  check: { name: "x", risk: "low", valid: true, explain: ["Runs the agent on r."] },
+  noRunner: { text: "No reachable runner is the one this harness names.", linkText: "Fix it in the form", href: "#/harness/x" },
+  note: "Runs the version in this form, saved or not.",
+  onYes: () => {}, onNo: () => {},
+});
+const all2 = text(noRunner);
+if (!all2.includes("No reachable runner") || !all2.includes("Fix it in the form") || !all2.includes("Runs the version in this form")) {
+  throw new Error("the missing-runner sentence, link or note is missing: " + all2.slice(0, 200));
+}
+const links = byTag(noRunner, "a");
+if (links.length !== 1 || links[0].getAttribute("href") !== "#/harness/x") throw new Error("the fix link is wrong");
+if (byTag(noRunner, "select").length !== 0) throw new Error("the dialog still offers a picker");
+if (byTag(noRunner, "button")[0].getAttribute("disabled") === null) throw new Error("Start was offered with no runner");
+console.log("OK");
+`, map[string]string{"RUNCONFIRM_JS": "runconfirm.js"})
+}
+
+// TestRunConfirmCSS pins the two layout rules the phone shots caught: the
+// callout carries no fixed width (it fills the dialog), and the body wraps
+// its long URLs instead of scrolling sideways.
+func TestRunConfirmCSS(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	i := strings.Index(src, ".run-confirm .run-warnings {")
+	if i < 0 {
+		t.Fatal("style.css has no .run-warnings rule")
+	}
+	rule := src[i : i+strings.Index(src[i:], "}")]
+	if strings.Contains(rule, "width:") {
+		t.Errorf(".run-warnings carries a fixed width: %s", rule)
+	}
+	j := strings.Index(src, ".run-confirm {")
+	if j < 0 {
+		t.Fatal("style.css has no .run-confirm rule")
+	}
+	body := src[j : j+strings.Index(src[j:], "}")]
+	if !strings.Contains(body, "overflow-wrap: anywhere") || !strings.Contains(body, "overflow-y: auto") {
+		t.Errorf(".run-confirm does not wrap and scroll vertically only: %s", body)
+	}
+	if strings.Contains(body, "overflow-x: auto") || strings.Contains(body, "overflow: auto") {
+		t.Errorf(".run-confirm scrolls sideways: %s", body)
+	}
+}
+
+// TestSetPickers checks the sets dialog scales: chosen members are rows
+// with a Remove, one picker per kind offers only what is not chosen yet,
+// a list of dozens carries a filter box, and the Name input tells password
+// managers to leave it alone.
+func TestSetPickers(t *testing.T) {
+	runViewTest(t, `
+const { editSet } = await import(new URL("__CREDENTIALS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const names = Array.from({ length: 25 }, (_, i) => "secret-" + String(i).padStart(2, "0"));
+const put = [];
+const ui = { h, set: (el, ...kids) => el.replaceChildren(...kids), api: async (method, path, body) => { put.push([method, path, body]); return {}; }, say: () => {} };
+const page = { ui, secrets: names.map((n) => ({ name: n, kind: "secret" })), variables: [{ name: "REGION" }], reload: () => {} };
+// The form fills the page's shared #dialog element.
+const holder = document.createElement("dialog");
+holder.showModal = () => {};
+globalThis.document.getElementById = (id) => (id === "dialog" ? holder : null);
+editSet(page, null);
+const picker = byTag(holder, "select").find((c) => c.getAttribute("aria-label") === "Add a secret…");
+if (!picker) throw new Error("no Add a secret picker");
+eq(byTag(picker, "option").length, 26, "the picker offers the label plus every secret");
+const filter = byTag(holder, "input").find((c) => c.getAttribute("type") === "search");
+if (!filter) throw new Error("a list of 25 has no filter box");
+// Picking adds a row; Remove takes it back.
+picker.value = "secret-07";
+for (const fn of picker.listeners.change || []) fn({});
+const rows = () => byTag(holder, "button").filter((b) => (b.textContent || "") === "Remove");
+if (rows().length !== 1) throw new Error("picking did not add a row: " + rows().length);
+rows()[0].click();
+if (rows().length !== 0) throw new Error("Remove did not take the row back");
+// The Name input tells password managers to leave it alone.
+const name = byTag(holder, "input").find((c) => c.getAttribute("placeholder") === "homelab");
+if (!name || name.getAttribute("data-1p-ignore") === null || name.getAttribute("data-lpignore") === null) {
+  throw new Error("the Name input does not opt out of password managers");
+}
+console.log("OK");
+`, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}
+
+// TestRiskBadgeLevels pins the risk badge the environment card lost in
+// #74: the row carries a coloured badge per level, not plain text.
+func TestRiskBadgeLevels(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const JOB = { id: "j1", harness: "my agent", runner: "r", state: "succeeded", created: "2026-12-01T00:00:00Z" };
+let CHECK = {};
+const deps = {
+  h, api: async (method, path) => {
+    if (path.startsWith("/api/harnesses/")) return { check: CHECK };
+    if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+    if (path.endsWith("/console")) return { text: "" };
+    if (path.endsWith("/session")) return { events: [] };
+    if (path === "/api/approvals") return { approvals: [], errors: {} };
+    if (path === "/api/schedules") return { schedules: [], errors: {} };
+    return {};
+  },
+  fail: () => {}, badge: (t, k) => h("span", { class: "badge " + (k || t) }, t), say: () => {},
+  fmtTime: (s) => String(s), fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w, sessionView, remote: false,
+  confirmRun: async () => true,
+};
+for (const [risk, cls] of [["low", "badge low"], ["medium", "badge medium"], ["high", "badge high"]]) {
+  CHECK = { valid: true, name: "my agent", target: "server:r", risk, reasons: [], explain: ["Runs the agent on r."] };
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "j1", root });
+  if (view.load) await view.load();
+  const row = walk(root).find((c) => c.className === "agent-row" && (c.childNodes[0].textContent || "").startsWith("Risk:"));
+  if (!row) throw new Error("no Risk row for " + risk);
+  const span = walk(row).find((c) => c.tagName === "span");
+  if (!span || span.className !== cls) throw new Error(risk + " badge class: " + (span && span.className));
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestSignedInBlock checks the signed-in-now table: one row per session
+// with its browser, where, stamps and act; the current one marked and
+// buttonless; every other one offering a Sign out that carries its opaque
+// id; "Sign out all others" above the list; unknown stamps in words.
+func TestSignedInBlock(t *testing.T) {
+	runViewTest(t, `
+const { signedInBlock, pairedBlock } = await import(new URL("__SESSIONS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const gone = [];
+let others = 0;
+const block = signedInBlock({ h }, {
+  current: "opaque-2",
+  sessions: [
+    { id: "opaque-1", browser: "Chrome on macOS", listener: "local", createdAt: "2026-12-01T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" },
+    { id: "opaque-2", browser: "", listener: "local", createdAt: "0001-01-01T00:00:00Z", lastSeen: "0001-01-01T00:00:00Z" },
+  ],
+}, (id) => { gone.push(id); }, () => { others++; });
+const rows = byTag(block, "tr");
+eq(rows.length, 3, "the rows plus the header");
+if (!text(block).includes("Chrome on macOS")) throw new Error("no browser named");
+if (!text(block).includes("Unknown browser")) throw new Error("an unnamed browser is not said so");
+if (!text(block).includes("2026-12-01 10:00")) throw new Error("no signed-in stamp");
+if (!text(block).includes("before this list existed")) throw new Error("an unknown stamp is not said in words");
+const marked = rows.filter((c) => text(c).includes("This browser"));
+eq(marked.length, 1, "exactly one marked row");
+if (byTag(marked[0], "button").length !== 0) throw new Error("the current browser offers a Sign out");
+const buttons = byTag(block, "button").filter((b) => (b.textContent || "") === "Sign out");
+eq(buttons.length, 1, "one Sign out button");
+buttons[0].click();
+eq(gone.join(","), "opaque-1", "the Sign out carries the other row's opaque id");
+const all = byTag(block, "button").find((b) => (b.textContent || "") === "Sign out all others");
+if (!all) throw new Error("no Sign out all others");
+all.click();
+eq(others, 1, "Sign out all others did not reach the caller");
+const paired = pairedBlock({ h }, ["Mac", "Pixel"]);
+if (!text(paired).includes("Mac, Pixel.")) throw new Error("the paired names are missing");
+if (!byTag(paired, "a")[0].getAttribute("href").includes("/devices")) throw new Error("no way to the Devices page");
+console.log("OK");
+`, map[string]string{"SESSIONS_JS": "sessions.js"})
+}
+
+func TestNoPlusOnlyButtons(t *testing.T) {
+	entries, err := os.ReadDir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join("web", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if re := regexp.MustCompile(`h\("button"[^)]*\},\s*"\+"\)`); re.Match(src) {
+			t.Errorf("%s offers a button whose whole label is "+"", e.Name())
+		}
+	}
+}
+
+// TestConnectSources checks the one "Where it may connect" list: every
+// host says where it comes from, only an added row may be removed, a
+// private host wears the home-network badge and asks once inline, and the
+// empty state only speaks when nothing but the model remains.
+func TestConnectSources(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [{ name: "github", description: "git", hosts: [{ host: "h0.example", ports: [443] }], usedBy: [] }] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+    spec: { runtime: "claude-code", prompt: "hi", permissions: { network: { egress: [
+      { host: "github.com", ports: [443] }, { host: "nas.lan" }, { host: "h0.example", ports: [443] } ] } } } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const all = text(root);
+if (!all.includes("Where it may connect")) throw new Error("no heading");
+if (!all.includes("added by you") || !all.includes("from policy github")) throw new Error("sources missing: " + all.slice(0, 400));
+if (all.includes("Nothing else: the agent cannot reach anything.") || all.includes("Only the model: nothing else.")) throw new Error("the empty state spoke over a full list");
+const removes = walk(root).filter((c) => c.tagName === "button" && c.textContent === "Remove");
+if (removes.length !== 2) throw new Error("Remove on " + removes.length + " rows, want the two added ones");
+if (!all.includes("home network")) throw new Error("the private host wears no badge");
+// Adding a private host asks once, inline; Cancel leaves it alone.
+const addHostInput = () => walk(root).find((c) => c.tagName === "input" && c.getAttribute("aria-label") === "Host to add");
+if (!addHostInput()) throw new Error("no add-a-host input");
+const typeHost = (v) => {
+  let input = addHostInput();
+  if (!input) {
+    walk(root).find((c) => c.tagName === "button" && c.textContent === "Add a host").click();
+    input = addHostInput();
+  }
+  input.value = v;
+  for (const fn of input.listeners.change || []) fn({});
+};
+typeHost("router.lan");
+const allow = walk(root).find((c) => c.tagName === "button" && c.textContent === "Allow");
+if (!allow) throw new Error("adding a home host did not ask");
+walk(root).find((c) => c.tagName === "button" && c.textContent === "Cancel").click();
+// Allow sets the permission; removing the last private host clears it,
+// which shows because the next private add asks again.
+typeHost("nas.lan");
+walk(root).find((c) => c.tagName === "button" && c.textContent === "Allow").click();
+const nasRow = walk(root).find((c) => c.className && String(c.className).includes("row rule") && text(c).includes("nas.lan"));
+if (!nasRow) throw new Error("nas.lan row gone");
+walk(nasRow).find((c) => c.tagName === "button" && c.textContent === "Remove").click();
+typeHost("printer.lan");
+if (!walk(root).find((c) => c.tagName === "button" && c.textContent === "Allow")) {
+  throw new Error("removing the last private host did not clear the permission");
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestKeepsPrivatePermission pins the review's logic check: the
+// permission decision counts EVERY private row left in the egress list -
+// the model's own host, a credential's, a policy's, or an added one - so
+// removing an added private host never cuts the agent off from its own
+// model, and removing the last private row turns the permission off.
+func TestKeepsPrivatePermission(t *testing.T) {
+	runViewTest(t, `
+const { keepsPrivatePermission, isPrivateHost } = await import(new URL("__HARNESS_FORM_JS__"));
+const model = "helges-macbook-pro.fritz.box";
+if (!isPrivateHost(model) || !isPrivateHost("nas.lan") || !isPrivateHost("router") || isPrivateHost("github.com")) {
+  throw new Error("private classification is wrong");
+}
+if (!keepsPrivatePermission([{ host: model }, { host: "github.com" }])) throw new Error("a private model row must keep the permission on");
+if (keepsPrivatePermission([{ host: "github.com" }])) throw new Error("no private row left must turn it off");
+if (!keepsPrivatePermission([{ host: "nas.lan" }, { host: "github.com" }])) throw new Error("an added private row keeps it on");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestImageField checks the sandbox image field: a visible label, options
+// that say what each image holds, the default following the agent, and the
+// warning when an agent is combined with the empty image.
+func TestImageField(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code", "base"] } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+    spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join("");
+const all = text(root);
+if (!all.includes("Sandbox image")) throw new Error("the image field has no visible label");
+const sel = walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+if (!sel) throw new Error("no image select with the new labels");
+if (walk(sel).some((o) => o.tagName === "option" && (o.textContent || "").startsWith("Default"))) throw new Error("the Default option is still offered");
+if (sel.value !== "claude-code") throw new Error("the default does not follow the agent: " + sel.value);
+sel.value = "base";
+for (const fn of sel.listeners.change || []) fn({});
+if (!text(root).includes("base has no agent inside; this agent cannot run its agent.")) throw new Error("no warning for an agent on the empty image");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestSupervisingSelect checks the supervisor picker: nobody, the saved
+// harnesses that could watch this one (never itself, never one that would
+// close a cycle, another runner's offered but disabled), a saved name that
+// no longer exists marked and warned, and the read-only watches line.
+func TestSupervisingSelect(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const LIB = [
+  { name: "t", target: "local" },
+  { name: "b", target: "local" },
+  { name: "c", target: "server:other" },
+  { name: "loop", target: "local", supervisor: "t" },
+  { name: "w", target: "local", supervisor: "t" },
+];
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"] } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harnesses") return LIB;
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
+    spec: { runtime: "claude-code", prompt: "hi", target: "local", supervisor: "gone" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join("");
+const sel = walk(root).find((c) => c.tagName === "select" && c.getAttribute("name") === "spec.supervisor");
+if (!sel) throw new Error("no supervisor select");
+const opts = walk(sel).filter((c) => c.tagName === "option");
+const byValue = (v) => opts.find((o) => o.getAttribute("value") === v);
+if (!byValue("")) throw new Error("no \"nobody\" option");
+if (!byValue("b")) throw new Error("a same-runner harness is missing");
+const other = byValue("c");
+if (!other || !other.getAttribute("disabled")) throw new Error("another runner's harness is not offered disabled");
+if (byValue("t")) throw new Error("the picker offers this harness as its own supervisor");
+if (byValue("loop")) throw new Error("the picker offers a harness that would close a cycle");
+if (byValue("w")) throw new Error("the picker offers an agent of this one as its supervisor");
+if (!byValue("gone") || !byValue("gone").textContent.includes("(not found)")) throw new Error("the deleted supervisor is not marked");
+const selectedOpt = opts.find((o) => o.getAttribute("selected") !== null);
+if (!selectedOpt || selectedOpt.getAttribute("value") !== "gone") throw new Error("the deleted supervisor is not kept selected");
+if (!text(root).includes("is not in the library any more")) throw new Error("no warning for the deleted supervisor");
+if (!text(root).includes("Watches: loop, w.")) throw new Error("the watches line is missing");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

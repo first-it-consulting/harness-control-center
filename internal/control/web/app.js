@@ -3,6 +3,8 @@
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
 import { homeView, confirmBody, computerActCard } from "./home.js";
+import { runConfirmBody } from "./runconfirm.js";
+import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
@@ -345,7 +347,7 @@ async function removeDevice() {
 // and sign every browser out - the paired devices stay.
 async function signinSettingsView() {
   const body = h("div", { class: "muted" }, "Asking the Control Center…");
-  show(h("div", {}, h("h1", {}, "Sign-in"), body));
+  show(h("div", { class: "signin-settings" }, h("h1", {}, "Sign-in"), body));
   let st, me;
   try {
     [st, me] = await Promise.all([
@@ -363,12 +365,46 @@ async function signinSettingsView() {
       "The password is this computer's own: a phone pairs with the Control Center instead (Devices, on this computer)."));
     return;
   }
+  // Signed in now, and the paired devices: which browsers hold a session
+  // and how to end them, and where the devices that pair are managed.
+  const signed = h("div", {});
+  const paired = h("div", {});
+  const loadSigned = () => api("GET", "/api/sessions").then((data) => {
+    set(signed, signedInBlock({ h }, data, async (id) => {
+      if (!(await ask("Sign out this browser? Its session ends at once."))) return;
+      try {
+        await api("DELETE", "/api/sessions/" + encodeURIComponent(id));
+      } catch (err) {
+        fail(err);
+        return;
+      }
+      loadSigned();
+    }, async () => {
+      if (!(await ask("Sign out every other browser? This one stays signed in."))) return;
+      for (const row of data.sessions || []) {
+        if (row.id === data.current) continue;
+        try {
+          await api("DELETE", "/api/sessions/" + encodeURIComponent(row.id));
+        } catch (err) {
+          fail(err);
+          return;
+        }
+      }
+      loadSigned();
+    }));
+  }).catch((err) => set(signed, h("div", { class: "error-box" }, err.message)));
+  loadSigned();
+  api("GET", "/api/devices").then((d) => {
+    set(paired, pairedBlock({ h }, (d.devices || []).map((x) => x.name)));
+  }).catch(() => set(paired));
   const mode = !st.passwordSet ? "choose" : me.viaLink ? "link-change" : "change";
   set(body,
     h("p", { class: "muted" }, st.passwordSet
       ? "The password that signs you in, and a way to end every browser session at once."
       : "No password is set yet: choose one, and this is how you sign in from now on."),
     choosePassword({ h, api, mode, onDone: () => {} }),
+    signed,
+    paired,
     h("h2", {}, "Sign out everywhere"),
     h("p", { class: "muted" }, "Ends every browser session on this Control Center - your paired devices stay."),
     h("div", { class: "actions" }, h("button", {
@@ -455,7 +491,6 @@ function route() {
     usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel, remote: deviceName !== null }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
-    harnesses: () => harnessesView(),
     harness: (n) => harnessView(n),
     runners: () => runnersView(),
     runner: (n) => runnerView(n),
@@ -497,6 +532,22 @@ function homeConfirm(c, extra) {
     onBack: () => dialog.close(),
   }));
   dialog.showModal();
+}
+
+// confirmRun is the run gate the agent page asks through: the shared
+// dialog holds the structured confirmation (runconfirm.js), and the
+// promise answers with what the person pressed - true only for Start.
+function confirmRun(check, o) {
+  return new Promise((resolve) => {
+    set(dialog, runConfirmBody({ h, badge }, {
+      name: check.name,
+      runner: o.runner,
+      check,
+      onYes: () => { dialog.close(); resolve(true); },
+      onNo: () => { dialog.close(); resolve(false); },
+    }));
+    dialog.showModal();
+  });
 }
 
 // homePage is the front page: one question, one box. A phone does not
@@ -554,7 +605,7 @@ async function agentPage(harness, runner, id) {
   }
   const root = h("div", {});
   show(root);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView, remote: deviceName !== null },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
     { harness, runner: runner || "", id: id || "", root });
   const tick = async () => {
     await page.load();
@@ -604,29 +655,6 @@ async function download(jobPath) {
 
 // --- harnesses ---
 
-async function harnessesView() {
-  const list = h("div", { class: "grid" });
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Harnesses"),
-        h("p", { class: "muted" }, "A harness is a task plus exactly what the agent may do. Saved on this computer.")),
-      h("div", { class: "actions" }, h("a", { class: "button primary", href: "#/new" }, "New harness"))),
-    list);
-  try {
-    const entries = await api("GET", "/api/harnesses");
-    if (entries.length === 0) {
-      list.replaceWith(h("div", { class: "empty" }, "No harnesses yet. ", h("a", { href: "#/new" }, "Create your first one.")));
-      return;
-    }
-    set(list, ...entries.map((e) =>
-      h("a", { class: "card", href: "#/harness/" + encodeURIComponent(e.name) },
-        h("h3", {}, e.name, " ", e.risk ? badge(e.risk + " risk", e.risk, e.risk) : badge("invalid", "failed", "invalid")),
-        h("p", { class: "muted" }, e.error || e.description || ""),
-        h("p", { class: "muted" }, [e.runtime, e.target].filter(Boolean).join(" · ")))));
-  } catch (err) {
-    fail(err);
-  }
-}
 
 async function harnessView(name) {
   if (deviceName) {
@@ -640,8 +668,8 @@ async function harnessView(name) {
   if (!name) {
     // A name no harness has yet, so saving the template never replaces one.
     const taken = new Set(await api("GET", "/api/harnesses").then((l) => l.map((e) => e.name)).catch(() => []));
-    let n = "new-harness";
-    for (let i = 2; taken.has(n); i++) n = "new-harness-" + i;
+    let n = "new-agent";
+    for (let i = 2; taken.has(n); i++) n = "new-agent-" + i;
     template = TEMPLATE.replace("name: NAME", "name: " + n);
   }
   return harnessEditor({ h, api, set, show, fail, say, runDialog, checkBlock }, name, template);
@@ -672,35 +700,23 @@ async function runDialog(doc) {
     return;
   }
   if (!c.valid) {
-    say("Fix the harness first.", true);
+    say("Fix the agent first.", true);
     return;
   }
   const usable = runners.filter((r) => r.status);
-  const select = h("select", { "aria-label": "Runner" }, usable.map((r) =>
-    h("option", { value: r.name, selected: r.status.target === c.target },
-      r.name + " (" + r.status.target + (r.status.killed ? ", stopped" : "") + ")")));
-  const ok = h("input", { type: "checkbox" });
-  // A model at a switched-off connection cannot answer: the button
-  // stays off, and the sentence is on screen in a box below - a
-  // tooltip is lost on a phone.
-  const start = h("button", { class: "primary", disabled: true || Boolean(c.offConnection) }, c.trigger ? "Add schedule" : "Start");
-  const mismatch = h("div");
+  // The form's "Runs on" already says where this goes: the dialog names
+  // that runner instead of asking again, and when no reachable runner is
+  // the one the form names, it says so and points back at the form instead
+  // of offering a picker.
+  const matched = usable.find((r) => r.status.target === c.target);
   // Copying the harness's credentials to a server may need sudo there.
   const pw = h("input", { type: "password", autocomplete: "off" });
   const pwBox = h("div", { class: "notice-box", hidden: true }, h("p", {}, ""), h("label", {}, "Your password on the runner's server", pw));
-  const updateMismatch = () => {
-    const r = usable.find((x) => x.name === select.value);
-    set(mismatch, r && r.status.target !== c.target
-      ? h("div", { class: "warn-box" }, "This harness is meant for \"" + c.target + "\", but this runner is \"" + r.status.target + "\". It will refuse it.")
-      : "");
-  };
-  select.addEventListener("change", updateMismatch);
-  // The off-connection reason outlives every checkbox change.
-  ok.addEventListener("change", () => { start.disabled = !ok.checked || usable.length === 0 || Boolean(c.offConnection); });
-  start.addEventListener("click", async () => {
-    start.disabled = true;
+  const onYes = async () => {
+    const btn = dialog.querySelector(".run-actions button.primary");
+    if (btn) btn.disabled = true;
     try {
-      const body = { runner: select.value, yaml: doc, confirmed: true };
+      const body = { runner: matched.name, yaml: doc, confirmed: true };
       // A supervisor's run carries the agent list the person read: the run
       // refuses when the library no longer holds exactly those.
       if (c.supervising) body.supervises = (c.supervises || []).slice();
@@ -715,35 +731,38 @@ async function runDialog(doc) {
         location.hash = "#/job/" + encodeURIComponent(r.runner) + "/" + encodeURIComponent(r.id);
       }
     } catch (err) {
-      start.disabled = false;
+      if (btn) btn.disabled = false;
       if (err.data && err.data.needPassword) {
         pwBox.hidden = false;
         pwBox.querySelector("p").textContent = "Its credentials are copied to the runner first: " + err.message + ". It is used for this copy only and is not stored.";
         pw.focus();
         return;
       }
-      set(mismatch, h("div", { class: "error-box" }, err.message));
+      say(err.message, true);
+      dialog.close();
     }
-  });
-  set(dialog,
-    h("h1", {}, (c.trigger ? "Schedule " : "Start ") + c.name + "?"),
-    c.trigger && h("div", { class: "warn-box" }, c.trigger === "schedule"
-      ? "This adds a schedule: the runner starts it again and again on its own, without asking you, until you pause or delete it."
-      : "This adds a loop: the runner starts it several times in a row on its own, without asking you."),
-    ...checkBlock(c),
-    // The sentence says it; the tooltip repeats it word for word, so
-    // only the box is built.
-    c.offConnection && h("div", { class: "warn-box" }, c.offWhy),
-    usable.length === 0
-      ? h("div", { class: "error-box" }, "No runner is reachable. ", h("a", { href: "#/runners", onclick: () => dialog.close() }, "Check your runners."))
-      : h("label", {}, "Runner", select),
-    mismatch,
-    pwBox,
-    h("label", { class: "check" }, ok, c.trigger
-      ? "I have read what this harness may do, and I want it to run unattended."
-      : "I have read what this harness may do, and I want to start it."),
-    h("div", { class: "actions" }, start, h("button", { onclick: () => dialog.close() }, "Cancel")));
-  updateMismatch();
+  };
+  set(dialog, runConfirmBody({ h, badge }, {
+    name: c.name,
+    runner: matched ? matched.name : c.target,
+    check: c,
+    yesLabel: c.trigger ? "Add schedule" : "Start",
+    // What the code does today, stated plainly: the form's version is what
+    // is checked and started, saved or not.
+    note: "Runs the version in this form, saved or not.",
+    noRunner: matched ? null : {
+      text: "No reachable runner is the one this agent names (\"" + c.target + "\").",
+      linkText: "Fix it in the form",
+      href: "#/harness/" + encodeURIComponent(c.name),
+    },
+    extra: h("div", {},
+      c.trigger && h("div", { class: "warn-box" }, c.trigger === "schedule"
+        ? "This adds a schedule: the runner starts it again and again on its own, without asking you, until you pause or delete it."
+        : "This adds a loop: the runner starts it several times in a row on its own, without asking you."),
+      pwBox),
+    onYes,
+    onNo: () => dialog.close(),
+  }));
   dialog.showModal();
 }
 
@@ -831,7 +850,7 @@ async function runnersView() {
   show(
     h("div", { class: "head" },
       h("div", {}, h("h1", {}, "Runners"),
-        h("p", { class: "muted" }, "Machines that run harnesses. Runners enforce every limit themselves; this list only says how to reach them.")),
+        h("p", { class: "muted" }, "Machines that run agents. Runners enforce every limit themselves; this list only says how to reach them.")),
       h("div", { class: "actions" }, h("button", { class: "primary", onclick: openAdd }, "Add a runner"))),
     list);
   // Every card shows at once and fills in when its runner answers, so a
@@ -1006,7 +1025,7 @@ async function runnerView(name) {
     fail(err);
     return;
   }
-  const head = h("div", { class: "head" });
+  const head = h("div", { class: "head runner-head" });
   const status = h("div", { class: "card" });
   const tools = h("div", { class: "card" });
   const plugins = h("div", { class: "card" });
@@ -1059,9 +1078,12 @@ async function runnerView(name) {
         } }, "Remove"),
         h("a", { class: "button", href: "#/runners" }, "Back")));
     set(status, h("h2", {}, "Status"), installingNotice(r),
-      r.error && h("div", { class: "error-box" }, r.error),
+      r.error && h("div", {},
+        h("p", { class: "muted" }, "The runner does not answer."),
+        h("details", {}, h("summary", {}, "Details"),
+          h("div", { class: "error-box" }, r.error))),
       st ? h("dl", { class: "facts" },
-        h("dt", {}, "Runs harnesses for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Harnesses choose this runner with this target.")),
+        h("dt", {}, "Runs agents for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Agents choose this runner with this target.")),
         h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting (at most " + st.maxConcurrent + " at once)"),
         h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules), st.contactTimeout && h("span", { class: "muted note" },
           "Paused if nobody contacts this runner for " + st.contactTimeout + "; this Control Center does every 5 minutes while it runs.")),
@@ -1071,7 +1093,7 @@ async function runnerView(name) {
           r.localUpdate ? "This Control Center is " + update + "; the runner still runs the older one until it is updated." : "Version " + update + " is available.")))
         : h("p", { class: "muted" }, "The runner does not answer."));
     set(tools, h("h2", {}, "Tools"),
-      h("p", { class: "muted" }, "Packages a harness may install into its sandbox, per image. They come from the runner's checked package list."),
+      h("p", { class: "muted" }, "Packages an agent may install into its sandbox, per image. They come from the runner's checked package list."),
       r.ssh && st && !r.installing && h("div", { class: "actions" }, h("button", { onclick: () => changeTools(r, reload) }, "Change the tools")),
       !r.ssh && h("p", { class: "muted" }, "On this Mac the tools come with the downloaded images; choosing others is not possible here yet."),
       !st || Object.keys(st.tools || {}).length === 0 ? h("p", { class: "muted" }, "none") : Object.entries(st.tools).map(([img, list]) =>
@@ -1103,13 +1125,19 @@ async function runnerView(name) {
     }
   } },
   h("h2", {}, "Connection"),
-  h("p", { class: "muted" }, "How this Control Center reaches the runner. Harnesses address a runner by its target (" +
+  h("p", { class: "muted" }, "How this Control Center reaches the runner. Agents address a runner by its target (" +
     (r.status ? r.status.target : "set when it was installed") + "), which stays the same."),
   h("div", { class: "form-stack" }, ...fields.labels),
   problem,
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Save")));
 
-  show(head, h("div", { class: "detail-grid" }, h("div", { class: "stack" }, status, jobs), h("div", { class: "stack" }, connection, tools, plugins, settings)));
+  // The agent form's shape: the editable cards in the wide left column,
+  // the read-only status and recent jobs in the narrow right one, sticky
+  // the way the agent page's side column is. On a phone the status comes
+  // first and the cards follow.
+  show(head, h("div", { class: "agent-split" },
+    h("div", { class: "stack" }, connection, tools, plugins, settings),
+    h("div", { class: "stack runner-side" }, status, jobs)));
   every(5000, reload);
 }
 
@@ -1216,7 +1244,7 @@ function installRunner(r, version, after = runnersView, tools) {
     "Jobs are running or queued there. Restarting would end them, so the update waits until they are done (or stopped)."),
   h("p", { class: "muted" }, "Your ssh keys are used. The sudo password, if needed, is sent once over that ssh connection and is not stored. This first installer needs the Control Center to be the bin/hcc of an hcc source checkout (or HCC_SOURCE_DIR set to one)."),
   h("div", { class: "form-stack" },
-    h("label", {}, "Target name used by harnesses", target),
+    h("label", {}, "Target name used by agents", target),
     h("label", {}, "Sudo password on " + r.ssh, password),
     h("label", { class: "check" }, confirmBox, "I want to " + verb.toLowerCase() + " the runner and make these system changes on " + r.ssh + ".")),
   problem,
@@ -1254,8 +1282,8 @@ function changeTools(r, after) {
     installRunner(r, st.version || "its version", after, tools);
   } },
   h("h1", {}, "Tools on " + r.name),
-  h("p", {}, "Alpine Linux packages a harness may install into its sandbox, one per line (e.g. git, jq, postgresql-client, openssh-client). Find names at pkgs.alpinelinux.org."),
-  h("p", { class: "muted" }, "Saving updates the runner: it builds a new claude-code image with them and restarts, so it waits until no job runs there. A harness still installs only the tools it lists."),
+  h("p", {}, "Alpine Linux packages an agent may install into its sandbox, one per line (e.g. git, jq, postgresql-client, openssh-client). Find names at pkgs.alpinelinux.org."),
+  h("p", { class: "muted" }, "Saving updates the runner: it builds a new claude-code image with them and restarts, so it waits until no job runs there. An agent still installs only the tools it lists."),
   h("label", {}, "Packages", list),
   problem,
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Next"), h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
@@ -1397,18 +1425,17 @@ const SETTINGS_PAGE = [
   ["models", "Connections", "The model services your agents may talk to, and the keys they use."],
   ["network", "Network", "Which addresses a sandbox may reach, and what needs your approval first."],
   ["credentials", "Secrets & variables", "Names and secrets that only the runner holds; a sandbox asks for them by name."],
-  ["harnesses", "Harness files", "The saved definitions of your agents: prompt, model, permissions, budget."],
+  ["agents", "Agent files", "The saved definitions of your agents: prompt, model, permissions, budget."],
   ["runs", "All runs", "Every run on every runner, newest first - the plain table, for when something is odd."],
-  ["usage", "Spending", "What the runs cost over time, and this Mac's own runner."],
   ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
 ];
 
 function settingsView() {
   if (deviceName) {
-    const pages = SETTINGS_PAGE.filter(([route]) => ["devices", "runs", "usage"].includes(route));
+    const pages = SETTINGS_PAGE.filter(([route]) => ["devices", "runs"].includes(route));
     show(h("div", {},
       h("h1", {}, "Settings"),
-      h("p", { class: "muted" }, "Runners, connections, network, secrets and harness files are managed on your computer."),
+      h("p", { class: "muted" }, "Runners, connections, network, secrets and agent files are managed on your computer."),
       h("div", { class: "cards" }, ...pages.map(([route, title, why]) =>
         h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));
     return;

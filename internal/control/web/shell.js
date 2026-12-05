@@ -13,7 +13,8 @@ const NAV = [
   ["home", "New agent", "#/", "Start an agent from a sentence."],
   ["agents", "Agents", "#/agents", "Every agent, what each is doing, and a search box."],
   ["schedules", "Schedules", "#/schedules", "Agents that run on a clock."],
-  ["settings", "Settings", "#/settings", "Runners, models, network, secrets, harness files."],
+  ["settings", "Settings", "#/settings", "Runners, models, network, secrets, agent files."],
+  ["dashboard", "Dashboard", "#/dashboard", "What the runs cost over time, and this Control Center's own runner."],
 ];
 
 // The detail pages that belong to one of those items, so the right one is
@@ -23,7 +24,7 @@ const NAV = [
 const TABS = { runner: "settings", runners: "settings", models: "settings", network: "settings",
   credentials: "settings", harness: "settings", harnesses: "settings", new: "home", home: "home",
   agent: "agents", agents: "agents", job: "agents", jobs: "agents",
-  runs: "settings", usage: "settings",
+  runs: "settings", usage: "dashboard", dashboard: "dashboard",
   schedules: "schedules", settings: "settings" };
 
 // MAX_RECENT is what fits under the four items without pushing "All
@@ -183,9 +184,9 @@ export function mountShell(deps, mount) {
   // words that fit beside the menu button and the stop button.
   const BAR_TITLE = {
     home: "New agent", agents: "Agents", agent: "Agent", schedules: "Schedules",
-    settings: "Settings", runs: "Runs", usage: "Dashboard", devices: "Devices",
+    settings: "Settings", runs: "Runs", usage: "Dashboard", dashboard: "Dashboard", devices: "Devices",
     runners: "Runners", runner: "Runner", models: "Connections", network: "Network",
-    credentials: "Secrets", harness: "Harness", harnesses: "Harness files", new: "New harness",
+    credentials: "Secrets", harness: "Agent", harnesses: "Agents", new: "New agent",
   };
 
   function setActiveNav(route) {
@@ -228,7 +229,7 @@ export function mountShell(deps, mount) {
       last = null;
       allCount.textContent = "";   // a number from before is not a fact now
       const why = err && err.status === 401 ? "Not signed in, so nothing to show yet."
-        : err && err.status >= 500 ? "The Control Center could not read its harness library."
+        : err && err.status >= 500 ? "The Control Center could not read its agent library."
           : "No runner is reachable, so nothing to show yet.";
       agents.replaceChildren(h("p", { class: "nav-note" }, why));
       busy = false;

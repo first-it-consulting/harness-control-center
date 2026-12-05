@@ -35,6 +35,9 @@ type Entry struct {
 	Runtime     string `json:"runtime,omitempty"`
 	Target      string `json:"target,omitempty"`
 	Risk        string `json:"risk,omitempty"`
+	// Supervisor names the harness that watches this one (ADR-0023), so
+	// the list can answer who watches whom without reading every file.
+	Supervisor string `json:"supervisor,omitempty"`
 	// Error says why a file in the library is not a valid harness (it was
 	// edited outside the Control Center).
 	Error string `json:"error,omitempty"`
@@ -70,6 +73,7 @@ func (l *Library) List() ([]Entry, error) {
 		}
 		if err == nil {
 			e.Description, e.Runtime, e.Target = h.Metadata.Description, h.Spec.Runtime, h.Spec.Target
+			e.Supervisor = h.Spec.Supervisor
 			if eng, perr := policy.New(h); perr == nil {
 				risk, _ := eng.Risk()
 				e.Risk = risk.String()

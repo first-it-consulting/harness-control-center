@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,12 +42,16 @@ jobs:
         shell: bash
         run: go tool cover -func=coverage.out | tail -1
 
-  # macOS runners are often short on GitHub: a pull request waited for one
-  # until it was cancelled. macOS is tested on main; on pull requests this
-  # required check reports "skipped", which counts as passed.
+  # macOS and Windows runners are the expensive ones (and macOS is often
+  # short on GitHub). They run on main and on the release-please pull
+  # request, so every release is tested on all three; on other pull requests
+  # these required checks report "skipped", which counts as passed. Test
+  # Windows locally first: GOOS=windows go vet ./... and go test -c.
+  # A skipped matrix job reports under its unexpanded name, so each OS is
+  # its own job with a literal name matching the required check.
   test-macos:
     name: Test (macos-latest)
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || startsWith(github.head_ref, 'release-please--')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,18 +61,26 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go mod verify
-      - name: Test
+      - run: go test -race -coverprofile=coverage.out ./...
+      - run: go tool cover -func=coverage.out | tail -1
+
+  test-windows:
+    name: Test (windows-latest)
+    if: github.event_name == 'push' || startsWith(github.head_ref, 'release-please--')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      # The race detector needs cgo, which the Windows runner lacks.
+      - run: go test -coverprofile=coverage.out ./...
         shell: bash
-        # The race detector needs cgo; skip it on Windows runners.
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            go test -coverprofile=coverage.out ./...
-          else
-            go test -race -coverprofile=coverage.out ./...
-          fi
-      - name: Coverage
+      - run: go tool cover -func=coverage.out | tail -1
         shell: bash
-        run: go tool cover -func=coverage.out | tail -1
 
   lint:
     runs-on: ubuntu-latest

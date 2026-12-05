@@ -1,4 +1,5 @@
 import { ask } from "./ask.js";
+import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -80,7 +81,9 @@ export async function harnessEditor(ui, name, template) {
     const store = await api("GET", "/api/credentials").then((r) => r.credentials).catch(() => []);
     const variables = await api("GET", "/api/variables").then((r) => r.variables).catch(() => []);
     const sets = await api("GET", "/api/sets").then((r) => r.sets).catch(() => []);
-    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map() };
+    const harnessList = await api("GET", "/api/harnesses").catch(() => []);
+    const harnesses = Array.isArray(harnessList) ? harnessList : [];
+    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses };
     doc = decoded.doc;
   } catch (err) {
     fail(err);
@@ -101,8 +104,8 @@ export async function harnessEditor(ui, name, template) {
     if (e.key === "Escape" && ed.pickerOpen) closePicker(ed);
   });
   ed.panel = h("div", { class: "card" });
-  ed.formBox = h("div", { class: "harness-form" });
-  ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Harness (YAML)", hidden: true });
+  ed.formBox = h("div", { class: "agent-form" });
+  ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Agent (YAML)", hidden: true });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
   const tabForm = h("button", { type: "button", class: "tab active", onclick: () => switchMode(ed, "form") }, "Form");
@@ -115,11 +118,11 @@ export async function harnessEditor(ui, name, template) {
 
   show(
     h("div", { class: "head" },
-      h("div", {}, h("h1", {}, name || "New harness"),
+      h("div", {}, h("h1", {}, name || "New agent"),
         h("p", { class: "muted" }, "Say what the agent should do and what it may use. Everything you do not allow is denied; the right side says in plain words what it may do.")),
       h("div", { class: "actions" }, ed.saveBtn, ed.runBtn,
         name && h("button", { onclick: () => remove(ed) }, "Delete"),
-        h("a", { class: "button", href: "#/harnesses" }, "Back"))),
+        h("a", { class: "button", href: "#/agents" }, "Back"))),
     h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
     h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
 
@@ -207,7 +210,7 @@ async function save(ed) {
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: ed.name || "" });
     } catch (err) {
       if (err.status !== 409 || !err.data || !err.data.exists) throw err;
-      if (!(await ask("A harness named " + err.data.exists + " already exists. Replace it with this one?"))) return;
+      if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return;
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
     say("Saved " + r.name + ".");
@@ -218,10 +221,10 @@ async function save(ed) {
 }
 
 async function remove(ed) {
-  if (!(await ask("Delete the harness " + ed.name + "? Jobs that already ran are kept."))) return;
+  if (!(await ask("Delete the agent " + ed.name + "? Jobs that already ran are kept."))) return;
   try {
     await ed.ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(ed.name));
-    location.hash = "#/harnesses";
+    location.hash = "#/agents";
   } catch (err) {
     ed.ui.fail(err);
   }
@@ -303,7 +306,7 @@ function select(ed, path, options, attrs = {}, rerender = false) {
   const current = get(ed.doc, path) ?? "";
   const opts = options.slice();
   if (current !== "" && !opts.some(([v]) => String(v) === String(current))) opts.push([current, String(current)]);
-  const el = h("select", { name: path, ...attrs }, opts.map(([v, label]) => h("option", { value: String(v), selected: String(v) === String(current) }, label)));
+  const el = h("select", { name: path, ...attrs }, opts.map(([v, label, a]) => h("option", { value: String(v), selected: String(v) === String(current), ...(a || {}) }, label)));
   el.addEventListener("change", () => {
     put(ed.doc, path, el.value === "" ? undefined : el.value);
     changed(ed, rerender);
@@ -330,16 +333,40 @@ function basics(ed) {
   const images = [...new Set(runnersFor(ed, targetOf(ed.doc)).flatMap((r) => r.status.images))];
   if (images.length === 0) images.push("base", "claude-code");
   if (!get(ed.doc, "spec.runtime")) put(ed.doc, "spec.runtime", "claude-code");
+  // The default follows the agent: a harness with an agent runs in the
+  // image that holds one. Stored harnesses with no image keep resolving
+  // through the spec's own default; nothing here rewrites them.
+  if (!get(ed.doc, "spec.sandbox.image") && get(ed.doc, "spec.runtime")) {
+    put(ed.doc, "spec.sandbox.image", "claude-code");
+  }
   return [
-    h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-harness" }),
+    h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-agent" }),
       help(h, "Lowercase letters, digits and '-'. Saving under a new name makes a copy.")),
     h("label", {}, "Description", text(ed, "metadata.description", { placeholder: "What this agent is for (optional)" })),
     h("div", { class: "row" },
       h("label", {}, "Runs on", target,
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
-      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", [["", "Default (" + ed.ctx.limits.defaults.image + ")"], ...images.map((i) => [i, i])], {}, true),
+      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", images.map((i) => [i, IMAGE_LABELS[i] || i]), {}, true),
         help(h, "claude-code has the agent; base is an empty Linux."))),
+    imageWarning(ed),
   ];
+}
+
+// IMAGE_LABELS say what each image holds, in the words a person needs:
+// the agent lives in one of them and in none of the other.
+const IMAGE_LABELS = {
+  "claude-code": "claude-code (with the agent)",
+  base: "base (empty Linux, no agent)",
+};
+
+// imageWarning speaks when an agent is combined with the empty image:
+// the harness would start and never run its agent.
+function imageWarning(ed) {
+  const { h } = ed.ui;
+  const image = get(ed.doc, "spec.sandbox.image") || "";
+  const runtime = get(ed.doc, "spec.runtime") || "";
+  if (image !== "base" || !runtime) return null;
+  return h("div", { class: "warn-box" }, "base has no agent inside; this agent cannot run its agent.");
 }
 
 function runnerNames(ed, target) {
@@ -410,7 +437,7 @@ function model(ed) {
   const e = endpointOf(m.endpoint);
   const granted = [e && "network access to " + e.host + ":" + e.port, m.credential && "the credential " + m.credential,
     get(ed.doc, "spec.permissions.network.allowPrivateNetworks") && "your own network"].filter(Boolean);
-  out.push(h("div", { class: "notice-box" }, h("p", {}, "To reach it, this harness may use " + granted.join(", ") + ".")));
+  out.push(h("div", { class: "notice-box" }, h("p", {}, "To reach it, this agent may use " + granted.join(", ") + ".")));
   if (m.endpoint.startsWith("http://")) {
     out.push(h("div", { class: "error-box" }, "Unencrypted: prompts and code" + (m.credential ? ", and the credential," : "") + " cross the network in clear text."));
   }
@@ -478,7 +505,7 @@ function modelPicker(ed, path, conn, { label, required = false, empty = "", hint
     sel.value = cur;
     sel.disabled = false;
     if (hidden) {
-      status.textContent = cur + " is hidden on the Connections page. This harness keeps using it; show it there to pick it for others, or choose another model here.";
+      status.textContent = cur + " is hidden on the Connections page. This agent keeps using it; show it there to pick it for others, or choose another model here.";
     } else if (cur !== "" && !ids.includes(cur)) {
       status.textContent = conn.name + " does not offer " + cur + ". Pick one of its " + ids.length + " models.";
       status.classList.add("warn");
@@ -699,80 +726,157 @@ function closePicker(ed) {
   ed.pickerHost = null;
 }
 
-function policies(ed) {
-  const { h, set } = ed.ui;
-  const rules = get(ed.doc, "spec.permissions.network.egress") || [];
-  if (ed.ctx.policies.length === 0) {
-    return [help(h, "Network policies (named sets of hosts such as GitHub or Python packages) can be defined on the Network page and attached here.")];
-  }
-  const chosen = ed.ctx.policies.filter((p) => covers(rules, p));
-  const host = h("div", { class: "picker-host" });
-  const open = () => {
-    if (ed.pickerOpen && ed.pickerHost === host) {
-      closePicker(ed);
-      return;
-    }
-    ed.pickerOpen = true;
-    ed.pickerHost = host;
-    set(host, policyPicker(ed));
-  };
-  if (ed.pickerOpen && ed.pickerHost === null) {
-    // Re-rendered while open: this section's host takes the picker back.
-    ed.pickerHost = host;
-    set(host, policyPicker(ed));
-  }
-  return [
-    h("p", {}, "Network policies"),
-    chosen.length === 0
-      ? h("p", { class: "muted" }, "No network access beyond the model.")
-      : h("ul", { class: "chips" }, chosen.map((p) => h("li", { class: "policy-chip", title: p.description || p.name },
-        p.name, " ",
-        h("button", { type: "button", "aria-label": "Remove " + p.name,
-          onclick: () => { detachPolicy(ed, p); changed(ed, true); } }, "×")))),
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: open }, "+ Add access")),
-    host,
-  ];
-}
+// PRIVATE_SUFFIXES are the name endings that only exist at home, as the
+// engine itself classifies them; a single label is private too.
+const PRIVATE_SUFFIXES = [".lan", ".local", ".home", ".fritz.box", ".internal"];
+// keepsPrivatePermission counts EVERY private row left in the egress
+// list - the model's own host, a credential's, a policy's, or an added
+// one - so removing an added private host never cuts the agent off from
+// its own model or its policies.
+export const keepsPrivatePermission = (rules) => (rules || []).some((r) => isPrivateHost(r.host));
 
-function network(ed) {
+export const isPrivateHost = (host) => {
+  const h = (host || "").trim().toLowerCase();
+  if (!h) return false;
+  if (!h.includes(".")) return true;
+  return PRIVATE_SUFFIXES.some((s) => h.endsWith(s));
+};
+
+// connectSources says where each egress rule comes from: the model, a
+// credential, an attached policy, or the person who added it. Only the
+// last kind may be removed here; the others say where to change them.
+function connectSources(ed) {
   const { h } = ed.ui;
   const rules = get(ed.doc, "spec.permissions.network.egress") || [];
-  const list = h("div", { class: "form-stack" });
-  rules.forEach((r, i) => {
-    const host = h("input", { value: r.host, placeholder: "github.com", autocomplete: "off", required: true });
-    const ports = h("input", { value: (r.ports || []).join(", "), placeholder: "443", autocomplete: "off", class: "ports" });
-    const update = () => {
-      const next = (get(ed.doc, "spec.permissions.network.egress") || []).slice();
-      const p = ports.value.split(/[\s,]+/).filter(Boolean).map(Number);
-      next[i] = p.length > 0 ? { host: host.value.trim().toLowerCase(), ports: p } : { host: host.value.trim().toLowerCase() };
-      put(ed.doc, "spec.permissions.network.egress", next);
-      changed(ed);
-    };
-    host.addEventListener("input", update);
-    ports.addEventListener("input", update);
-    list.append(h("div", { class: "row rule" }, h("label", {}, "Host", host), h("label", {}, "Ports", ports),
-      h("button", { type: "button", onclick: () => {
-        const next = (get(ed.doc, "spec.permissions.network.egress") || []).filter((_, j) => j !== i);
-        put(ed.doc, "spec.permissions.network.egress", next);
-        changed(ed, true);
-      } }, "Remove")));
+  // The model's own address is in the document: its endpoint, not a
+  // provider's fetched model list, which a runner may never have seen.
+  const modelHost = (() => {
+    const m = get(ed.doc, "spec.model");
+    const endpoint = (m && m.endpoint) || "";
+    return endpoint ? endpointOf(endpoint).host : "";
+  })();
+  // A host may arrive as a name or as { host, ports }.
+  const hostOf = (x) => (typeof x === "string" ? x : (x && x.host) || "");
+  const credHosts = new Map();
+  for (const n of get(ed.doc, "spec.permissions.credentials") || []) {
+    const c = ed.ctx.store.find((x) => x.name === n && x.kind !== "secret");
+    credHosts.set(n, ((c && c.hosts) || []).map(hostOf));
+  }
+  const chosenPolicies = (ed.ctx.policies || []).filter((p) => covers(rules, p));
+  return rules.map((r, i) => {
+    const host = (r.host || "").toLowerCase();
+    let source = "added by you";
+    let where = "";
+    if (modelHost && host === modelHost.toLowerCase()) {
+      source = "for the model";
+      where = "The model's own address; change it with the model.";
+    } else {
+      for (const [n, hosts] of credHosts) {
+        if (hosts.some((x) => x.toLowerCase() === host)) {
+          source = "for credential " + n;
+          where = "The credential needs it; change it with the credential.";
+          break;
+        }
+      }
+    }
+    if (source === "added by you") {
+      for (const p of chosenPolicies) {
+        if ((p.hosts || []).some((x) => hostOf(x).toLowerCase() === host)) {
+          source = "from policy " + p.name;
+          where = "The policy carries it; change it on the Network page.";
+          break;
+        }
+      }
+    }
+    return { rule: r, i, host, source, where, added: source === "added by you" };
   });
-  const private_ = get(ed.doc, "spec.permissions.network.allowPrivateNetworks") === true;
+}
+
+// network is the one list of where the agent may connect: every host it
+// may reach, with where each comes from, and the two ways to add more.
+function network(ed) {
+  const { h, set } = ed.ui;
+  // A model on a private host is the harness's own endpoint: without the
+  // permission the agent could not reach its own model, so the form keeps
+  // the permission on while such a model is chosen, and the model row
+  // says so. Arbitrary private hosts still ask, once, inline.
+  const modelRow = connectSources(ed).find((r) => r.source === "for the model");
+  if (modelRow && isPrivateHost(modelRow.host) && get(ed.doc, "spec.permissions.network.allowPrivateNetworks") !== true) {
+    put(ed.doc, "spec.permissions.network.allowPrivateNetworks", true);
+  }
+  const rows = connectSources(ed);
+  const list = h("div", { class: "form-stack" });
+  const render = () => {
+    const current = connectSources(ed);
+    set(list, ...current.map((row) => h("div", { class: "row rule connect-row" },
+      h("span", { class: "connect-host" }, row.host,
+        (row.rule.ports || []).length > 0 && h("span", { class: "muted" }, " :" + row.rule.ports.join(","))),
+      isPrivateHost(row.host) && h("span", { class: "badge medium" }, "home network"),
+      h("span", { class: "muted connect-source", title: row.where }, row.source),
+      row.added && h("button", { type: "button", class: "connect-remove", onclick: () => {
+        const next = (get(ed.doc, "spec.permissions.network.egress") || []).filter((_, j) => j !== row.i);
+        put(ed.doc, "spec.permissions.network.egress", next);
+        // Removing the last private host turns the permission off again.
+        if (!keepsPrivatePermission(next)) put(ed.doc, "spec.permissions.network.allowPrivateNetworks", undefined);
+        changed(ed, true);
+        render();
+      } }, "Remove"))));
+    if (current.filter((r) => r.source !== "for the model").length === 0) {
+      set(list, h("p", { class: "muted" }, current.length === 0
+        ? "Nothing else: the agent cannot reach anything."
+        : "Only the model: nothing else."));
+    }
+  };
+  render();
+  // Adding a home-network host asks, once, inline: the permission is the
+  // spec's own field, so deny by default stays and explain does not move.
+  const prompt = h("div", { class: "warn-box", hidden: true });
+  const askPrivate = (host) => {
+    if (!isPrivateHost(host)) return;
+    if (get(ed.doc, "spec.permissions.network.allowPrivateNetworks") === true) return;
+    set(prompt, h("div", {},
+      h("p", {}, "This host is in your home network. Allow the agent to reach it?"),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "primary", onclick: () => {
+          put(ed.doc, "spec.permissions.network.allowPrivateNetworks", true);
+          changed(ed, true);
+          set(prompt);
+        } }, "Allow"),
+        h("button", { type: "button", onclick: () => set(prompt) }, "Cancel"))));
+    prompt.hidden = false;
+  };
+  // "Add a host" reveals the input with its Add and Cancel: one way to
+  // add, not two.
+  const hostInput = h("input", { placeholder: "github.com", autocomplete: "off", "aria-label": "Host to add" });
+  hostInput.addEventListener("change", () => askPrivate(hostInput.value));
+  const addHost = () => {
+    const host = hostInput.value.trim().toLowerCase();
+    if (!host) return;
+    askPrivate(host);
+    const rules = get(ed.doc, "spec.permissions.network.egress") || [];
+    put(ed.doc, "spec.permissions.network.egress", [...rules, { host }]);
+    changed(ed, true);
+    render();
+  };
+  const policyHost = h("div", { class: "picker-host" });
+  const openPolicies = () => {
+    ed.pickerOpen = true;
+    ed.pickerHost = policyHost;
+    set(policyHost, policyPicker(ed));
+  };
   return [
-    ...policies(ed),
-    h("p", {}, "All hosts it may reach"),
-    rules.length === 0 ? h("p", { class: "muted" }, "None: the agent cannot reach anything.") : help(h, "From the policies, the model, the credentials, and any you add. Only these hosts, on these ports (443, the usual one for https, if none). *.example.com means all of example.com's subdomains (for web tools only). Database clients and ssh reach the exact hosts listed, on their ports."),
+    h("h2", {}, "Where it may connect"),
     list,
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => {
-      put(ed.doc, "spec.permissions.network.egress", [...rules, { host: "" }]);
-      changed(ed, true);
-    } }, "Allow a host")),
-    checkbox(ed, "Some of these hosts are in my own network (e.g. nas.lan, a model server at home)", private_, (on) => {
-      put(ed.doc, "spec.permissions.network.allowPrivateNetworks", on || undefined);
-      changed(ed, true);
-    }),
-    help(h, "Needed for names that only exist at home. Without it, the agent can only reach public internet hosts."),
-    private_ && h("div", { class: "error-box" }, "Hosts in your own network (a NAS, a router, other computers) can be reached if they are listed above. List only what the agent needs."),
+    prompt,
+    h("div", { class: "actions connect-actions" },
+      hostInput,
+      h("button", { type: "button", onclick: addHost }, "Add a host"),
+      h("button", { type: "button", onclick: openPolicies }, "Add a saved policy")),
+    policyHost,
+    help(h, "Nothing else. Host names only, no IPs; *.example.com = all subdomains (web tools only)."),
+    h("details", { class: "more" },
+      h("summary", {}, "More"),
+      help(h, "Only these hosts, on these ports (443, the usual one for https, if none). Database clients and ssh reach the exact hosts listed, on their ports. A host in your own network needs the home-network permission, asked for when you add it.")),
   ];
 }
 
@@ -784,25 +888,14 @@ function network(ed) {
 // its members at once, through the same grant functions as a single pick.
 
 // addPicker is the "Add…" list of the names not given yet.
+// The picker and the granted row live in pickers.js, shared with the
+// credentials page's sets; these wrappers keep the call sites' shape.
 function addPicker(ed, label, names, onPick) {
-  const { h } = ed.ui;
-  if (names.length === 0) return null;
-  const el = h("select", { "aria-label": label },
-    h("option", { value: "" }, label),
-    names.map((n) => h("option", { value: n }, n)));
-  el.addEventListener("change", () => {
-    if (el.value !== "") onPick(el.value);
-  });
-  return h("div", { class: "row add-pick" }, el);
+  return addPickerUI(ed.ui, label, names, onPick);
 }
 
-// granted is one row of a thing the harness has, with its Remove button.
 function grantedRow(ed, label, onRemove, ...extra) {
-  const { h } = ed.ui;
-  return h("div", { class: "granted" },
-    h("div", { class: "granted-head" }, h("span", {}, label),
-      h("button", { type: "button", class: "link-button", "aria-label": "Remove " + label, onclick: onRemove }, "Remove")),
-    ...extra);
+  return grantedRowUI(ed.ui, label, onRemove, ...extra);
 }
 
 // grantCredential gives or takes a credential, with its hosts' egress.
@@ -905,7 +998,7 @@ function credentials(ed) {
     changed(ed, true);
   };
   return [
-    help(h, "Attached credentials are copied to the runner when the harness starts. The runner adds each one only to requests to its hosts; the agent never sees them. Their hosts must also be allowed under Internet and network."),
+    help(h, "Attached credentials are copied to the runner when the agent starts. The runner adds each one only to requests to its hosts; the agent never sees them. Their hosts must also be allowed under Internet and network."),
     ...granted.slice().sort().map((n) => grantedRow(ed, n + (n === modelCred ? " (for the model)" : "") + where(n), () => take(n, false))),
     granted.length === 0 && h("p", { class: "muted small" }, "None attached."),
     addPicker(ed, "Add a credential…", all.filter((n) => !granted.includes(n)), (n) => take(n, true)),
@@ -980,10 +1073,10 @@ function variablesPart(ed) {
   };
   const given = names.filter(has);
   return [
-    help(h, "Set as environment variables for the agent. Not secret: their values become part of this harness."),
+    help(h, "Set as environment variables for the agent. Not secret: their values become part of this agent."),
     ...given.map((n) => {
       const differs = kept.has(n) && kept.get(n) !== env[n];
-      return grantedRow(ed, n + " = " + env[n] + (differs ? " (the page now says " + kept.get(n) + ")" : "") + (!kept.has(n) ? " (only in this harness)" : ""), () => take(n, false));
+      return grantedRow(ed, n + " = " + env[n] + (differs ? " (the page now says " + kept.get(n) + ")" : "") + (!kept.has(n) ? " (only in this agent)" : ""), () => take(n, false));
     }),
     given.length === 0 && h("p", { class: "muted small" }, "None given."),
     addPicker(ed, "Add a variable…", names.filter((n) => !has(n) && kept.has(n)), (n) => take(n, true)),
@@ -1043,13 +1136,13 @@ function supervising(ed) {
   const approveOn = Boolean(get(ed.doc, "spec.supervise.approve.enabled"));
   return [
     h("h3", {}, "Being supervised"),
-    help(h, "A supervisor is another harness that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
-    h("label", {}, "Supervised by", text(ed, "spec.supervisor", { placeholder: "(nobody: this agent answers to itself)" }),
-      help(h, "The harness name of the supervisor. This agent then starts together with it and shows under it in the sidebar.")),
+    help(h, "A supervisor is another agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
+    supervisorSelect(ed),
     h("h3", {}, "Watching over others"),
-    help(h, "Leave this empty unless this harness is meant to watch over other agents. The agents it watches are the saved harnesses that name it as their supervisor and fit the same runner; they start with it."),
+    watchesLine(ed),
+    help(h, "Leave this empty unless this agent is meant to watch over other agents. The agents it watches are the saved agents that name it as their supervisor and fit the same runner; they start with it."),
     h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "0", max: "50", step: "1", placeholder: "0 (it starts nothing)" }),
-      help(h, "How many runs of the agents it supervises one run of this harness may start in total.")),
+      help(h, "How many runs of the agents it supervises one run of this agent may start in total.")),
     checkbox(ed, "It may answer its agents' approvals", approveOn, (on) => {
       put(ed.doc, "spec.supervise.approve.enabled", on || undefined);
       changed(ed, true);
@@ -1060,6 +1153,44 @@ function supervising(ed) {
   ].filter(Boolean);
 }
 
+// supervisorSelect offers the saved harnesses that could watch this one:
+// never itself, never a harness that would close a cycle (it names this
+// one back), and - preferred - one on the same runner; another runner's
+// harness is offered but disabled, with the reason. A saved name that no
+// longer exists stays selected, marked, and warned about.
+function supervisorSelect(ed) {
+  const { h } = ed.ui;
+  const self = get(ed.doc, "metadata.name") || "";
+  const selfTarget = get(ed.doc, "spec.target") || "";
+  const current = get(ed.doc, "spec.supervisor") || "";
+  const opts = [["", "Nobody (answers to itself)"]];
+  let found = current === "";
+  for (const e of ed.ctx.harnesses || []) {
+    if (e.name === self || e.error) continue;
+    if (e.supervisor === self) continue; // naming this one back closes a cycle
+    const same = !e.target || e.target === selfTarget;
+    if (e.name === current) found = true;
+    opts.push([e.name, same ? e.name : e.name + " (other runner)", same ? {} : { disabled: true }]);
+  }
+  if (current && !found) opts.push([current, current + " (not found)"]);
+  return h("div", {},
+    h("label", {}, "Supervised by", select(ed, "spec.supervisor", opts.map(([v, l, a]) => [v, l, a || {}]), {}, false),
+      help(h, "The agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
+    current && !found && h("div", { class: "warn-box" },
+      "The agent named here is not in the library any more: pick another, or it stays a name nothing answers to."));
+}
+
+// watchesLine lists, read-only, the saved harnesses that name this one as
+// their supervisor.
+function watchesLine(ed) {
+  const { h } = ed.ui;
+  const self = get(ed.doc, "metadata.name") || "";
+  const watches = (ed.ctx.harnesses || []).filter((e) => e.supervisor && e.supervisor === self).map((e) => e.name);
+  return watches.length === 0
+    ? h("p", { class: "muted" }, "No agent names this one yet.")
+    : h("p", {}, "Watches: ", watches.join(", "), ".");
+}
+
 // --- MCP servers and A2A agents ---
 
 function advanced(ed) {
@@ -1067,7 +1198,7 @@ function advanced(ed) {
   const l = ed.ctx.limits;
   return [
     [h("h3", {}, "Helper agents"),
-      help(h, "The agent can split a big task and start helper agents for parts of it by itself; you do not talk to them. Each helper runs in its own sandbox with at most this harness's permissions and shares its limits. Leave it at 0 unless the task is large."),
+      help(h, "The agent can split a big task and start helper agents for parts of it by itself; you do not talk to them. Each helper runs in its own sandbox with at most this agent's permissions and shares its limits. Leave it at 0 unless the task is large."),
       h("label", {}, "Helper agents it may start", number(ed, "spec.permissions.subagents.max", { min: "0", max: String(l.maxSubagents), step: "1", placeholder: "0 (it works alone)" }),
         // The same words the explanation uses, so the form and the summary
         // cannot drift apart.

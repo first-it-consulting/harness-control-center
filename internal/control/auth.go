@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,108 @@ type session struct {
 	Expires  time.Time
 	Long     bool
 	FromLink bool
+	// The signed-in list (hcc item 3) shows these: an opaque id of its
+	// own (never the token, never its hash), the browser and OS the
+	// sign-in announced, which listener made the session, and when it
+	// was made and last seen.
+	ID       string
+	Browser  string
+	Listener string
+	Created  time.Time
+	LastSeen time.Time
+}
+
+// sessionView is what the signed-in list may show: which browser, where,
+// since when, seen when. Never the token, never its hash.
+type sessionView struct {
+	ID       string    `json:"id"`
+	Browser  string    `json:"browser"`
+	Listener string    `json:"listener"`
+	Created  time.Time `json:"createdAt"`
+	LastSeen time.Time `json:"lastSeen"`
+}
+
+// parseBrowser names the browser and the OS a User-Agent announces, in
+// the words a person uses; an agent nobody recognises is "Unknown
+// browser", never a guess dressed as one.
+func parseBrowser(ua string) string {
+	browser := ""
+	switch {
+	case strings.Contains(ua, "Firefox/"):
+		browser = "Firefox"
+	case strings.Contains(ua, "Edg/"):
+		browser = "Edge"
+	case strings.Contains(ua, "HeadlessChrome/"):
+		// Headless Chrome is Chrome; the word "Headless" says how it
+		// runs, not what it is.
+		browser = "Chrome"
+	case strings.Contains(ua, "Chrome/"):
+		browser = "Chrome"
+	case strings.Contains(ua, "Safari/"):
+		browser = "Safari"
+	}
+	system := ""
+	switch {
+	case strings.Contains(ua, "Windows"):
+		system = "Windows"
+	case strings.Contains(ua, "Macintosh"): // "like Mac OS X" also rides in iPhone agents
+		system = "macOS"
+	case strings.Contains(ua, "Android"):
+		system = "Android"
+	case strings.Contains(ua, "iPhone"):
+		system = "iPhone"
+	case strings.Contains(ua, "iPad"):
+		system = "iPad"
+	case strings.Contains(ua, "Linux"):
+		system = "Linux"
+	}
+	switch {
+	case browser == "" && system == "":
+		return "Unknown browser"
+	case browser == "":
+		return "Browser on " + system
+	case system == "":
+		return browser
+	}
+	return browser + " on " + system
+}
+
+// listSessions answers the signed-in list, oldest first.
+func (a *auth) listSessions() []sessionView {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]sessionView, 0, len(a.sessions))
+	for _, s := range a.sessions {
+		out = append(out, sessionView{ID: s.ID, Browser: s.Browser, Listener: s.Listener, Created: s.Created, LastSeen: s.LastSeen})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	return out
+}
+
+// viewOf returns the row of the session a token holds, so the list can
+// mark "this browser" with the opaque id and never with the token.
+func (a *auth) viewOf(id string) (sessionView, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.sessions[hashSession(id)]
+	if !ok {
+		return sessionView{}, false
+	}
+	return sessionView{ID: s.ID, Browser: s.Browser, Listener: s.Listener, Created: s.Created, LastSeen: s.LastSeen}, true
+}
+
+// revokeByID ends the session an opaque id names; the id is not the
+// token, so a leaked list cannot spend it.
+func (a *auth) revokeByID(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k, s := range a.sessions {
+		if s.ID == id {
+			delete(a.sessions, k)
+			return true
+		}
+	}
+	return false
 }
 
 func hashSession(id string) string {
@@ -108,7 +211,7 @@ func (a *auth) login(token string) (id string, ok bool) {
 		return "", false
 	}
 	a.mu.Lock()
-	id, ok = a.newLocked(false, true)
+	id, ok = a.newLocked(false, true, "", "local")
 	a.mu.Unlock()
 	if ok && a.save != nil {
 		// The link session survives a restart too. (Never save under
@@ -121,15 +224,15 @@ func (a *auth) login(token string) (id string, ok bool) {
 // newSession makes a signed-in browser's session: 30 days sliding with
 // the box, 12 h without. It reports the id (shown once, to the page)
 // and when the session ends.
-func (a *auth) newSession(stay, fromLink bool) (id string, expires time.Time) {
+func (a *auth) newSession(stay, fromLink bool, ua, listener string) (id string, expires time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	id, _ = a.newLocked(stay, fromLink)
+	id, _ = a.newLocked(stay, fromLink, ua, listener)
 	return id, a.sessions[hashSession(id)].Expires
 }
 
 // newLocked adds one session and returns its id; callers hold a.mu.
-func (a *auth) newLocked(stay, fromLink bool) (string, bool) {
+func (a *auth) newLocked(stay, fromLink bool, ua, listener string) (string, bool) {
 	now := a.now()
 	for k, s := range a.sessions {
 		if now.After(s.Expires) {
@@ -150,7 +253,11 @@ func (a *auth) newLocked(stay, fromLink bool) (string, bool) {
 	if stay {
 		ttl = StaySessionTTL
 	}
-	a.sessions[hashSession(id)] = &session{Expires: now.Add(ttl), Long: stay, FromLink: fromLink}
+	a.sessions[hashSession(id)] = &session{
+		Expires: now.Add(ttl), Long: stay, FromLink: fromLink,
+		ID: randomToken(), Browser: parseBrowser(ua), Listener: listener,
+		Created: now, LastSeen: now,
+	}
 	return id, true
 }
 
@@ -158,6 +265,14 @@ func (a *auth) newLocked(stay, fromLink bool) (string, bool) {
 // already dropped expired ones).
 func (a *auth) loadSessions(byHash map[string]*session) {
 	a.mu.Lock()
+	// Sessions persisted before the signed-in list carried no opaque id
+	// and no stamps: adopt them with a fresh id so the list can mark and
+	// revoke them like any other row.
+	for _, s := range byHash {
+		if s.ID == "" {
+			s.ID = randomToken()
+		}
+	}
 	defer a.mu.Unlock()
 	for k, s := range byHash {
 		a.sessions[k] = s
@@ -207,6 +322,7 @@ func (a *auth) lookup(r *http.Request) (string, bool) {
 	if !ok || a.now().After(s.Expires) {
 		return "", false
 	}
+	s.LastSeen = a.now()
 	slid := false
 	if s.Long {
 		if newEnd := a.now().Add(StaySessionTTL); newEnd.Sub(s.Expires) > 24*time.Hour {

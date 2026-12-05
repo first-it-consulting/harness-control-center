@@ -202,6 +202,8 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	// the sign-in API needs a session, as every call does.
 	mux.HandleFunc("POST /api/signout", s.signout)
 	mux.HandleFunc("POST /api/signout-all", s.signoutAll)
+	mux.HandleFunc("GET /api/sessions", s.sessionsList)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.sessionsDelete)
 	mux.HandleFunc("POST /api/password", s.setPassword)
 	mux.HandleFunc("GET /api/runners", s.runners)
 	mux.HandleFunc("POST /api/runners", s.addRunner)
@@ -494,7 +496,7 @@ func (s *Server) eachRunner(ctx context.Context, fn func(ctx context.Context, c 
 				cancel()
 			}
 			if err != nil {
-				out[i].Error = err.Error()
+				out[i].Error = safetext.String(err.Error())
 			}
 		})
 	}
@@ -550,7 +552,7 @@ func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 		v.Status, v.Plugins = st.Status, st.Plugins
 	}
 	if err != nil {
-		v.Error = err.Error()
+		v.Error = safetext.String(err.Error())
 	}
 	s.fillLocal(&v)
 	writeJSON(w, http.StatusOK, v)

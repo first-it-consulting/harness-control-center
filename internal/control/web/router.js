@@ -12,14 +12,14 @@ export function resolveRoute(hash, views) {
     // table and the spend view did not lose their value, they just moved
     // out of the way, and Settings reaches both.
     home: () => views.home(),
-    dashboard: () => views.redirect("#/agents"),
     jobs: () => views.redirect("#/agents"),
     agents: () => views.agents(),
     runs: () => views.runs(parts[1] || "", parts[2] || ""),
-    usage: () => views.usage(),
+    dashboard: () => views.usage(),
+    usage: () => views.redirect("#/dashboard"),
     agent: () => views.agent(parts[1], parts[2], parts[3]),
     job: () => views.job(parts[1], parts[2]),
-    harnesses: () => views.harnesses(),
+    harnesses: () => views.redirect("#/agents"),
     harness: () => views.harness(parts[1]),
     new: () => views.harness(""),
     runners: () => views.runners(),

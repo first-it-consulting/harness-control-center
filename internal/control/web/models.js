@@ -43,7 +43,7 @@ export async function modelsView(ui) {
   page.render = () => {
     set(connections,
       h("div", { class: "card-head" }, h("h2", {}, "Connections"),
-        h("button", { class: "icon-button", title: "Add a connection", "aria-label": "Add a connection", onclick: () => editConnection(page, -1) }, "+")),
+        h("button", { class: "primary", onclick: () => editConnection(page, -1) }, "Add a connection")),
       page.providers.length === 0
         ? h("p", { class: "muted" }, "No connections yet. Add the service your models run at with +.")
         : h("div", { class: "list" }, page.providers.map((p, i) => connectionRow(page, p, i))));
@@ -80,7 +80,7 @@ function connectionRow(page, p, index) {
       p.url.startsWith("http://") && [" ", badge("unencrypted", "failed", "unencrypted")]),
       p.disabled && p.usedBy.length > 0 && h("div", { class: "note warn small" },
         "Switched off, but " + p.usedBy.join(", ") + (p.usedBy.length > 1 ? " use" : " uses") + " it: they cannot reach their model until it is on again, or they pick another connection.")),
-    h("button", { class: "icon-button", title: "Edit", "aria-label": "Edit " + p.name, onclick: () => editConnection(page, index) }, "⚙"),
+    h("button", { class: "button", onclick: () => editConnection(page, index) }, "Edit"),
     toggle(page.ui, !p.disabled, (on) => {
       const next = page.providers.map(plain);
       next[index].disabled = !on || undefined;
@@ -287,7 +287,7 @@ function editConnection(page, index) {
     page.reload();
   } },
   h("div", { class: "card-head" }, h("h1", {}, existing ? "Edit connection" : "Add connection"),
-    h("button", { type: "button", class: "icon-button", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
+    h("button", { type: "button", class: "icon-button", title: "Close", "aria-label": "Close", onclick: () => dialog.close() }, "✕")),
   h("div", { class: "form-stack" },
     h("label", {}, "Connection type", type),
     h("label", {}, "URL", h("div", { class: "row tight" }, url,
