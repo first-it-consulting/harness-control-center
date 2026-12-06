@@ -340,7 +340,7 @@ images:
   claude-code:
     kernel: $IMAGES/claude-code/vmlinux
     rootfs: $IMAGES/claude-code/rootfs.ext4
-$(if sudo test -f "$IMAGES/claude-code/tools.txt"; then printf '    tools:\n      drive: %s\n      packages: %s\n      # The release's repositories, tried in this order (ADR-0027).\n      mirror: %s\n      repos: [%s]\n      arch: %s\n      keys: /etc/hcc/tools-keys\n' "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt" "$MIRROR" "$repos_list" "$MIRROR_ARCH"; fi)
+$(if sudo test -f "$IMAGES/claude-code/tools.txt"; then printf '    tools:\n      drive: %s\n      packages: %s\n      # The repositories of this release, tried in this order (ADR-0027).\n      mirror: %s\n      repos: [%s]\n      arch: %s\n      keys: /etc/hcc/tools-keys\n' "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt" "$MIRROR" "$repos_list" "$MIRROR_ARCH"; fi)
 # Credential broker store (root:$RUN_USER 0640).
 credentials: /etc/hcc/credentials.yaml
 # Sandbox links: one /30 per VM; must not overlap any real network.
