@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-12-05
 - Amends: ADR-0010
+- Amended by: ADR-0027 (the mirror lists repositories, `community` as
+  well as `main`; the rest of this ADR is unchanged)
 
 ## Context
 
