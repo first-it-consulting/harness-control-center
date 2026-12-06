@@ -2456,6 +2456,147 @@ console.log("OK");
 	}
 }
 
+// TestToolCacheCard checks the runner page's Tools card: it says what the
+// runner holds and how much of the cap that is, says which of the four
+// mirror states it is in, lists the packages built into an image, and - the
+// part that keeps it a report and not a control - offers no way to delete
+// or prune anything.
+func TestToolCacheCard(t *testing.T) {
+	runViewTest(t, `
+const { toolCacheCard } = await import(new URL("__TOOLCACHE_JS__"));
+// The real formatters, not stubs: the card's whole point is a number a
+// person can compare with the cap, and "4096.0 MiB" instead of "4.0 GiB"
+// would pass a stub and fail a reader.
+const { fmtBytes, fmtDuration, NO_AGE } = await import(new URL("__FORMAT_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, cls) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const deps = { h, fmtBytes, fmtDuration, plural: (n, w) => n + " " + w + (n === 1 ? "" : "s") };
+// A read that happened a few minutes ago, on this clock.
+const readAgo = (ms) => new Date(Date.now() - ms).toISOString();
+
+const runner = (status) => ({ name: "dev", ssh: "hcc-dev", status });
+const cache = (extra) => Object.assign({
+  packages: 2, bytes: 2048, cap: 4096, held: ["git@2.47-r0", "jq@1.7.1-r0"],
+  mirror: "ok", indexAt: readAgo(5 * 60 * 1000),
+}, extra);
+
+// What is held, against the cap.
+const card = toolCacheCard(deps, runner({ tools: { "claude-code": ["git@2.47-r0"] }, toolCache: cache({}) }));
+const said = text(card);
+if (!said.includes("2 packages, 2.0 KiB of 4.0 KiB")) throw new Error("the card does not say what is held: " + said);
+if (!said.includes("answering")) throw new Error("a mirror that answered is not said to be answering: " + said);
+if (!said.includes("5 min")) throw new Error("the card does not say when the package list was read: " + said);
+if (!said.includes("Built into claude-code: git")) throw new Error("the built-in packages are not listed: " + said);
+// The built-in line names packages, not package@version: the versions are in
+// the list below, and a reader comparing the two lines wants the same words.
+// Asserted on the line itself, because "the card does not contain X" would
+// also pass when the line is missing altogether.
+const builtInLine = byClass(card, "built-in")[0];
+if (!builtInLine) throw new Error("the built-in packages have no line of their own");
+if (builtInLine.textContent !== "Built into claude-code: git") {
+  throw new Error("the built-in line is not the plain names: " + builtInLine.textContent);
+}
+// The whole list, collapsed and reachable.
+const details = byTag(card, "details")[0];
+if (!details) throw new Error("the cached packages are not listed at all");
+if (!text(details).includes("jq@1.7.1-r0")) throw new Error("the collapsed list does not name the packages: " + text(details));
+
+// A runner that does not answer has no cache, and saying "empty" would send
+// the owner to the wrong machine.
+const down = text(toolCacheCard(deps, { name: "dev", status: null }));
+if (!down.includes("does not answer")) throw new Error("a runner that is down is not said to be down: " + down);
+if (down.includes("0 packages")) throw new Error("a runner that is down is reported as holding nothing");
+// A runner with no cache directory keeps nothing between runs, which is a
+// different fact.
+if (!text(toolCacheCard(deps, runner({}))).includes("keeps no packages between runs")) {
+  throw new Error("a runner with no cache is not said to keep none");
+}
+
+// The four mirror states, each said plainly.
+for (const [state, plain] of [["unreachable", "not answering"], ["none", "none configured"], ["untried", "not asked yet"]]) {
+  const t = text(toolCacheCard(deps, runner({ toolCache: cache({ mirror: state, indexAt: "" }) })));
+  if (!t.includes(plain)) throw new Error("mirror " + state + " is not said as " + plain + ": " + t);
+}
+// A state the page does not know is shown as it came, not swallowed.
+if (!text(toolCacheCard(deps, runner({ toolCache: cache({ mirror: "something new", indexAt: "" }) }))).includes("something new")) {
+  throw new Error("an unknown mirror state is not shown at all");
+}
+
+// A runner whose clock runs ahead of this computer's has a package list read
+// "in the future", which has no age. The state still stands; the sentence
+// about an age is left out rather than shown with a dash in it.
+const skewed = text(toolCacheCard(deps, runner({ toolCache: cache({ indexAt: readAgo(-60 * 60 * 1000) }) })));
+if (!skewed.includes("answering")) throw new Error("a clock that disagrees hides the mirror state: " + skewed);
+if (skewed.includes("ago")) throw new Error("a clock that disagrees still claims an age: " + skewed);
+if (skewed.includes(NO_AGE)) throw new Error("a clock that disagrees puts a dash in the sentence: " + skewed);
+
+// The cap reached: the card must say a run needing a new package will be
+// refused, rather than leaving the owner to find out at run time.
+const full = text(toolCacheCard(deps, runner({ toolCache: cache({ bytes: 4096, cap: 4096 }) })));
+if (!full.includes("Full:")) throw new Error("a full cache is not said to be full: " + full);
+if (text(toolCacheCard(deps, runner({ toolCache: cache({ bytes: 2048, cap: 4096 }) }))).includes("Full:")) {
+  throw new Error("a cache with room left is said to be full");
+}
+
+// Nothing fetched yet is not the same as nothing held by a runner that
+// cannot hold any.
+const empty = text(toolCacheCard(deps, runner({ toolCache: cache({ packages: 0, bytes: 0, held: [] }) })));
+if (!empty.includes("Nothing has been fetched yet.")) throw new Error("an empty cache is not explained: " + empty);
+
+// A list longer than the runner sends is said to be shortened, not quietly
+// truncated.
+const short = text(toolCacheCard(deps, runner({ toolCache: cache({ packages: 900 }) })));
+if (!short.includes("first 2 of 900 packages")) throw new Error("a shortened list is not said to be shortened: " + short);
+
+// Read-only: a card that could free disk would be a control on a page that
+// repaints every few seconds.
+if (byTag(card, "button").length !== 0 || byTag(card, "form").length !== 0 || byTag(card, "input").length !== 0) {
+  throw new Error("the tools card offers a control");
+}
+
+// The units, at every step and at the cap a runner really has: four gibibytes
+// must not arrive as four thousand mebibytes.
+for (const [n, want] of [[0, "0 B"], [940, "940 B"], [12595, "12.3 KiB"], [50331648, "48.0 MiB"], [4294967296, "4.0 GiB"]]) {
+  if (fmtBytes(n) !== want) throw new Error("fmtBytes(" + n + ") = " + fmtBytes(n) + ", want " + want);
+}
+const big = text(toolCacheCard(deps, runner({ toolCache: cache({ packages: 12, bytes: 50331648, cap: 4294967296 }) })));
+if (!big.includes("12 packages, 48.0 MiB of 4.0 GiB")) throw new Error("the cap is not said in a readable unit: " + big);
+console.log("OK");
+`, map[string]string{"TOOLCACHE_JS": "toolcache.js", "FORMAT_JS": "format.js"})
+
+	// The gate: the runner page shows this card and nothing else in its
+	// place, and the maintenance it replaced is gone.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	if !strings.Contains(src, "toolCacheCard(") {
+		t.Error("the runner page no longer shows the tool cache card")
+	}
+	for _, gone := range []string{"changeTools", "Change the tools"} {
+		if strings.Contains(src, gone) {
+			t.Errorf("app.js still has %q: tool maintenance was meant to leave this page", gone)
+		}
+	}
+	// The page must use the formatter the test above ran, not one of its own.
+	if !strings.Contains(src, `from "./format.js"`) {
+		t.Error("app.js does not take fmtBytes from format.js, so the page and the test can drift")
+	}
+	// The modules travel to a paired device, or the page cannot load them.
+	serve, err := os.ReadFile("remote_serve.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mod := range []string{"toolcache.js", "format.js"} {
+		if !strings.Contains(string(serve), mod) {
+			t.Errorf("%s is not served to a paired device", mod)
+		}
+	}
+}
+
 func TestSessionViewGoneSession(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));

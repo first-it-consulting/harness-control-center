@@ -589,6 +589,12 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
 /* The tool sets above the tools picker: a labelled row of pill buttons. */
 .tool-sets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.35rem 0; }
 
+/* The runner's cached packages: one per line, scrolling once there are more
+   than a card should give away. A runner that holds hundreds must not
+   stretch the page. */
+.cache-list { max-height: 12rem; overflow-y: auto; margin: 0.35rem 0; padding-left: 1.1rem; font-size: 0.85rem; }
+.cache-list li { margin: 0.1rem 0; }
+
 .chip.on {
   background: var(--accent);
   border-color: var(--accent);

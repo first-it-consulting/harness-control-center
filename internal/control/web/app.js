@@ -8,6 +8,8 @@ import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
+import { toolCacheCard } from "./toolcache.js";
+import { fmtBytes, fmtDuration } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
@@ -431,17 +433,6 @@ function fmtTime(s) {
   return isNaN(d) ? "–" : d.toLocaleString();
 }
 
-function fmtDuration(from, to) {
-  if (!from) return "–";
-  const ms = (to ? new Date(to) : new Date()) - new Date(from);
-  if (!(ms >= 0)) return "–";
-  const s = Math.round(ms / 1000);
-  if (s < 60) return s + " s";
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + " min " + (s % 60) + " s";
-  return Math.floor(m / 60) + " h " + (m % 60) + " min";
-}
-
 function fmtUsage(u) {
   if (!u) return "–";
   let out = (u.inputTokens + u.outputTokens).toLocaleString() + " tokens";
@@ -451,12 +442,6 @@ function fmtUsage(u) {
 
 function plural(n, word) {
   return n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
-}
-
-function fmtBytes(n) {
-  if (n < 1024) return n + " B";
-  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
-  return (n / 1024 / 1024).toFixed(1) + " MiB";
 }
 
 // --- routing ---
@@ -1027,7 +1012,9 @@ async function runnerView(name) {
   }
   const head = h("div", { class: "head runner-head" });
   const status = h("div", { class: "card" });
-  const tools = h("div", { class: "card" });
+  // The card brings its own frame (toolcache.js), so this is only the slot
+  // the page repaints into.
+  const tools = h("div", {});
   const plugins = h("div", { class: "card" });
   const jobs = h("div", { class: "card" }, h("h2", {}, "Recent jobs"), h("p", { class: "muted" }, "Loading…"));
   const reload = async () => {
@@ -1092,12 +1079,11 @@ async function runnerView(name) {
         h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && h("span", { class: "muted note" },
           r.localUpdate ? "This Control Center is " + update + "; the runner still runs the older one until it is updated." : "Version " + update + " is available.")))
         : h("p", { class: "muted" }, "The runner does not answer."));
-    set(tools, h("h2", {}, "Tools"),
-      h("p", { class: "muted" }, "Packages an agent may install into its sandbox, per image. They come from the runner's checked package list."),
-      r.ssh && st && !r.installing && h("div", { class: "actions" }, h("button", { onclick: () => changeTools(r, reload) }, "Change the tools")),
-      !r.ssh && h("p", { class: "muted" }, "On this Mac the tools come with the downloaded images; choosing others is not possible here yet."),
-      !st || Object.keys(st.tools || {}).length === 0 ? h("p", { class: "muted" }, "none") : Object.entries(st.tools).map(([img, list]) =>
-        h("div", {}, h("h3", {}, img), h("ul", { class: "chips" }, list.map((t) => h("li", {}, t))))));
+    // What the runner holds, read-only. Choosing what an agent may install
+    // happens in the agent's own harness now (ADR-0026), so this card no
+    // longer maintains anything: rebuilding an image to change its catalog
+    // is obsolete once a harness can name a package the mirror carries.
+    set(tools, toolCacheCard({ h, fmtBytes, fmtDuration, plural }, r));
     set(plugins, h("h2", {}, "Plugins"),
       (r.plugins || []).length === 0 ? h("p", { class: "muted" }, "No plugins installed.") : h("ul", { class: "explain" },
         r.plugins.map((p) => h("li", {}, p.name + " " + p.version + " (" + p.type + ", risk " + p.risk + ")",
@@ -1162,7 +1148,7 @@ async function updateLocal(r, after = runnersView) {
 // installRunner asks before making system changes on an ssh host, then
 // follows the installer's progress without blocking the page. With
 // version, it updates the runner that answers there, keeping its target.
-function installRunner(r, version, after = runnersView, tools) {
+function installRunner(r, version, after = runnersView) {
   const st = version ? r.status : null;
   const target = h("input", { required: true, pattern: "server:[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", value: st ? st.target : "server:" + r.name, autocomplete: "off", readonly: !!st });
   const password = h("input", { type: "password", autocomplete: "off", placeholder: "only if sudo asks for one" });
@@ -1217,7 +1203,6 @@ function installRunner(r, version, after = runnersView, tools) {
     start.disabled = true;
     set(problem);
     const body = { target: target.value.trim(), confirmed: true };
-    if (tools) body.tools = tools;
     if (password.value !== "") body.sudoPassword = password.value;
     password.value = "";
     try {
@@ -1231,12 +1216,11 @@ function installRunner(r, version, after = runnersView, tools) {
     }
   } },
   h("h1", {}, verb + " runner on " + r.name),
-  tools && h("div", { class: "notice-box" }, h("p", {}, "Tools for the claude-code image: " + (tools.length > 0 ? tools.join(", ") : "none") +
-    ". The runner downloads them with their signatures, checks that each installs without network, and builds a new image (a few minutes).")),
-  st && tools
-    ? h("p", {}, "This rebuilds the runner on ", h("code", {}, r.ssh), " with these tools, using this Control Center's runner (" +
-      ((installable && installable.version) || "its version") + "), and restarts its service. Its credentials and settings stay.")
-    : st
+  // The install dialog no longer names tools: with on-demand packages
+  // (ADR-0026) an agent installs what its harness lists, and rebuilding an
+  // image to change a catalog is obsolete. The route still accepts a tools
+  // field; nothing in the page sends one any more.
+  st
     ? h("p", {}, "This updates the runner on ", h("code", {}, r.ssh), " from " + (st.version || "an unknown version") + " to " + version +
       ": it replaces its programs, rebuilds the VM images if they changed, and restarts its service. Its credentials and settings stay.")
     : h("p", {}, "This installs the Linux x86_64 runner on ", h("code", {}, r.ssh), ": it creates the unprivileged hcc-runner user, grants it one sudo rule for hcc-helper, builds the VM images, and starts its systemd service."),
@@ -1260,35 +1244,6 @@ function installRunner(r, version, after = runnersView, tools) {
     log.textContent = "Following the " + verb.toLowerCase() + " in progress…";
     poll();
   }
-}
-
-// changeTools edits the tool list of a server's claude-code image, then
-// rebuilds it with the runner's update (installRunner).
-function changeTools(r, after) {
-  const st = r.status;
-  const current = ((st.tools || {})["claude-code"] || []).map((t) => t.split("@")[0]);
-  const list = h("textarea", { rows: "8", spellcheck: "false" });
-  list.value = current.join("\n");
-  const problem = h("div", {});
-  const form = h("form", { method: "dialog", onsubmit: (ev) => {
-    ev.preventDefault();
-    const tools = [...new Set(list.value.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
-    const bad = tools.filter((t) => !/^[a-z0-9][a-z0-9._+-]{0,127}$/.test(t));
-    if (bad.length > 0) {
-      set(problem, h("div", { class: "error-box" }, "Not a package name: " + bad.join(", ")));
-      return;
-    }
-    dialog.close();
-    installRunner(r, st.version || "its version", after, tools);
-  } },
-  h("h1", {}, "Tools on " + r.name),
-  h("p", {}, "Alpine Linux packages an agent may install into its sandbox, one per line (e.g. git, jq, postgresql-client, openssh-client). Find names at pkgs.alpinelinux.org."),
-  h("p", { class: "muted" }, "Saving updates the runner: it builds a new claude-code image with them and restarts, so it waits until no job runs there. An agent still installs only the tools it lists."),
-  h("label", {}, "Packages", list),
-  problem,
-  h("div", { class: "actions" }, h("button", { class: "primary" }, "Next"), h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
-  set(dialog, form);
-  dialog.showModal();
 }
 
 function pathForInstall(r) {
