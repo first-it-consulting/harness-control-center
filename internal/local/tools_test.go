@@ -6,10 +6,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/tools"
@@ -216,8 +219,15 @@ func TestFillToolsSource(t *testing.T) {
 	dir := t.TempDir()
 	l := Layout{Dir: dir}
 	original := "# Written by \"hcc local up\"; change it in the Control Center.\n" +
+		"# A comment of the user's own, above nothing in particular.\n" +
 		"target: local\n" +
 		"runnerUser: agent\n" +
+		"maxConcurrent: 3\n" +
+		"maxDiskMiB: 2048\n" +
+		"maxPluginVMs: 2\n" +
+		"approvalTimeout: 30m\n" +
+		"contactTimeout: 24h\n" +
+		"minScheduleInterval: 5m\n" +
 		"stateDir: " + l.path("state") + "\n" +
 		"provider: vz\n" +
 		"vz:\n" +
@@ -225,9 +235,17 @@ func TestFillToolsSource(t *testing.T) {
 		"  imageRoot: " + l.images() + "\n" +
 		"pricing:\n" +
 		"  claude-sonnet-5-5: {input: 3, output: 15}\n" +
+		"  claude-opus-5-5: {input: 15, output: 75}\n" +
 		"retention:\n" +
 		"  maxJobs: 42\n" +
+		"  maxAge: 720h\n" +
+		"credentials: " + l.credentials() + "\n" +
+		"network:\n" +
+		"  proxyPort: 3128\n" +
 		"images:\n" +
+		"  base:\n" +
+		"    kernel: " + l.kernel() + "\n" +
+		"    rootfs: " + l.baseRootFS() + "\n" +
 		"  claude-code:\n" +
 		"    kernel: " + l.kernel() + "\n" +
 		"    rootfs: " + l.claudeRootFS() + "\n" +
@@ -251,13 +269,23 @@ func TestFillToolsSource(t *testing.T) {
 	s := string(got)
 	for _, want := range []string{
 		"# Written by \"hcc local up\"; change it in the Control Center.\n",
-		"pricing:", "claude-sonnet-5-5: {input: 3, output: 15}", "maxJobs: 42",
+		"# A comment of the user's own, above nothing in particular.\n",
+		"maxConcurrent: 3", "maxDiskMiB: 2048", "maxPluginVMs: 2",
+		"approvalTimeout: 30m", "contactTimeout: 24h", "minScheduleInterval: 5m",
+		"pricing:", "claude-sonnet-5-5: {input: 3, output: 15}", "claude-opus-5-5: {input: 15, output: 75}",
+		"maxJobs: 42", "maxAge: 720h", "credentials: " + l.credentials(), "proxyPort: 3128",
+		"base:", "rootfs: " + l.baseRootFS(),
 		"mirror: " + mirrorURL(), "arch: aarch64", "keys: " + l.keys(),
 		"drive: " + l.tools(), "packages: " + l.toolsList(),
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the rewritten config lacks %q:\n%s", want, s)
 		}
+	}
+	// Nothing else changed: with the four keys the migration adds taken
+	// away, the file parses to exactly what it parsed to before.
+	if !reflect.DeepEqual(yamlMap(t, []byte(original)), stripAddedToolsKeys(t, got)) {
+		t.Errorf("the migration changed something other than the tool source:\nbefore:\n%s\nafter:\n%s", original, s)
 	}
 	for _, r := range mirrorRepos {
 		if !strings.Contains(s, "- "+r+"\n") {
@@ -294,6 +322,34 @@ func TestFillToolsSource(t *testing.T) {
 	if !strings.Contains(string(kept), "mirror: https://mirror.example/alpine/v3.24") {
 		t.Error("the user's own mirror was replaced")
 	}
+}
+
+func yamlMap(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := yaml.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// stripAddedToolsKeys takes away the keys fillToolsSource adds, so what is
+// left can be compared with the file as it was.
+func stripAddedToolsKeys(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+	m := yamlMap(t, data)
+	img, ok := m["images"].(map[string]any)["claude-code"].(map[string]any)
+	if !ok {
+		t.Fatal("no claude-code image")
+	}
+	tools, ok := img["tools"].(map[string]any)
+	if !ok {
+		t.Fatal("no tools block")
+	}
+	for _, k := range []string{"mirror", "arch", "keys", "repos"} {
+		delete(tools, k)
+	}
+	return m
 }
 
 // An image without a tools block has nothing to fill in, and a config that
