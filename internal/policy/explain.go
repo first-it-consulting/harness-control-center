@@ -101,13 +101,15 @@ func (e *Engine) Risk() (Risk, []string) {
 		bump(2, "can reach your private network")
 	}
 	if len(p.Tools.Install) > 0 {
-		// Said, but not scored (ADR-0026): the runner host reaches its mirror
-		// at job time to fetch what the image's catalog does not carry, which
-		// is worth telling someone deciding whether to start this. It is not
-		// a risk the agent gains - it cannot install packages itself, and
-		// every package is checked before it is installed - so it adds no
-		// score and cannot raise the rating on its own.
-		say("may make the runner fetch packages from its mirror")
+		// Said, but not scored (ADR-0026, ADR-0027): the runner host reaches
+		// its mirror at job time to fetch what the image's catalog does not
+		// carry, and that mirror may be Alpine's community repository, which
+		// is not reviewed as closely as main. Both are worth telling someone
+		// deciding whether to start this. Neither is a risk the agent gains -
+		// it cannot install packages itself, and every package is checked
+		// before it is installed - so they add no score and cannot raise the
+		// rating on their own.
+		say("may make the runner fetch packages from its mirror, which may be Alpine's community repository, reviewed less closely than main")
 	}
 	if m := e.h.Spec.Model; m != nil {
 		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
@@ -251,9 +253,12 @@ func (e *Engine) Explain() []string {
 	if len(p.Tools.Install) > 0 {
 		// Both sources are named because the policy cannot know which runner
 		// will run this, and so cannot know whether a pick is already in the
-		// image's catalog or has to be fetched (ADR-0026).
+		// image's catalog or has to be fetched (ADR-0026). The mirror's
+		// repositories are named for the same reason: the policy cannot know
+		// which repository carries a pick, and community is not reviewed as
+		// closely as main, which is worth knowing before starting (ADR-0027).
 		lines = append(lines, "Gets these tools installed before it starts: "+strings.Join(p.Tools.Install, ", ")+
-			". They come from the runner's image catalog, or the runner fetches them from its pinned Alpine mirror and checks them against that mirror's signed index. Either way apk inside the sandbox verifies each package's own signature before it installs it. The agent cannot install system packages itself; what it can download is limited by its network access.")
+			". They come from the runner's image catalog, or the runner fetches them from its pinned Alpine mirror - from its main repository, or from community, which Alpine does not review as closely - and checks them against that mirror's signed index. Either way apk inside the sandbox verifies each package's own signature before it installs it. The agent cannot install system packages itself; what it can download is limited by its network access.")
 	}
 
 	if p.Subagents.Max == 0 {

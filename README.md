@@ -43,7 +43,7 @@ Risk: high
   because it can connect to 2 named hosts
   because it can act with your credentials
   because it combines network access with credentials
-  because it may make the runner fetch packages from its mirror
+  because it may make the runner fetch packages from its mirror, which may be Alpine's community repository, reviewed less closely than main
   because it runs again and again without anyone watching
 
 • Runs the claude-code agent on server homelab-01.

@@ -43,6 +43,10 @@ func TestExplainNamesBothToolSources(t *testing.T) {
 		"Gets these tools installed before it starts: bc, nodejs",
 		"the runner's image catalog",
 		"fetches them from its pinned Alpine mirror",
+		// Which repositories, and how differently they are reviewed
+		// (ADR-0027): the policy cannot know which one carries a pick, so
+		// it names both.
+		"from its main repository, or from community, which Alpine does not review as closely",
 		"checks them against that mirror's signed index",
 		"apk inside the sandbox verifies each package's own signature",
 		// The grant does not hand the agent an installer.
@@ -74,7 +78,7 @@ func TestExplainWithoutToolsSaysNothing(t *testing.T) {
 // whatever the rest of the harness earns.
 func TestRiskSaysTheRunnerFetchesButDoesNotScore(t *testing.T) {
 	r, why := mustEngine(t, toolsBase).Risk()
-	if !strings.Contains(joined(why), "may make the runner fetch packages from its mirror") {
+	if !strings.Contains(joined(why), "may make the runner fetch packages from its mirror, which may be Alpine's community repository") {
 		t.Errorf("the rating does not say why:\n%s", joined(why))
 	}
 	// Nothing else in this harness: the reason alone must not lift it.
@@ -89,7 +93,7 @@ func TestRiskSaysTheRunnerFetchesButDoesNotScore(t *testing.T) {
 // reasons it had collected and no more.
 func TestRiskToolsReasonAloneIsTheOnlyOne(t *testing.T) {
 	_, list := mustEngine(t, toolsBase).Risk()
-	if len(list) != 1 || list[0] != "may make the runner fetch packages from its mirror" {
+	if len(list) != 1 || !strings.HasPrefix(list[0], "may make the runner fetch packages from its mirror") {
 		t.Errorf("risk reasons = %q, want exactly the fetch reason", list)
 	}
 }
