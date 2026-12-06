@@ -421,6 +421,34 @@ func TestIndexesCrossRepositoryClosure(t *testing.T) {
 	}
 }
 
+// TestDependencyThatIsNotAPackage pins what the closure walks past. An
+// apk dependency line names more than packages: "so:", "cmd:" and "pc:"
+// are pseudo-dependencies, and a dependency written as a path ("/bin/sh")
+// is a file the package needs from the image's own base system. None of
+// them can be asked of a mirror, so each is skipped rather than refused.
+//
+// The path case matters on its own: Alpine writes it often - nodejs, and
+// most packages carrying a maintainer script, depend on /bin/sh - so
+// reading it as a package name made every one of them uninstallsable with
+// "dependency /bin/sh ... is not offered by this mirror".
+func TestDependencyThatIsNotAPackage(t *testing.T) {
+	_, cNode := apkFixture(t, "nodejs", "24.22.3-r0")
+	ixs, err := NewIndexes(RepoIndex{Name: "main", Index: mustIndex(t, indexText(
+		IndexPkg{Name: "nodejs", Version: "24.22.3-r0", Checksum: cNode, Deps: []string{
+			"/bin/sh", "so:libc.musl-x86_64.so.1", "cmd:node", "pc:openssl",
+		}}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ixs.Closure("nodejs", "24.22.3-r0", nil)
+	if err != nil {
+		t.Fatalf("Closure = %v, want the pseudo-dependencies skipped", err)
+	}
+	if len(got) != 1 || got[0].Name != "nodejs" {
+		t.Errorf("closure = %v, want nodejs alone", got)
+	}
+}
+
 // TestIndexesNamesUnionsTheRepositories: the picker suggests names from
 // every repository, once each, sorted and bounded like a single index's.
 func TestIndexesNamesUnionsTheRepositories(t *testing.T) {

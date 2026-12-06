@@ -321,8 +321,15 @@ func (ix *Index) Names(prefix string, limit int) []string {
 
 // depName strips a dependency's version constraint and drops the
 // pseudo-dependencies (cmd:, so:, pc:) that are not packages.
+//
+// A dependency written as a path is dropped for the same reason: apk's
+// "/bin/sh" names a file the package needs, not a package to fetch, and
+// the image's own base system provides it. Alpine writes it that way
+// often - nodejs, and most packages with a maintainer script, depend on
+// it - so reading it as a package name would refuse every one of them
+// with a dependency the mirror does not carry.
 func depName(dep string) string {
-	if strings.Contains(dep, ":") {
+	if strings.Contains(dep, ":") || strings.HasPrefix(dep, "/") {
 		return ""
 	}
 	name := dep
