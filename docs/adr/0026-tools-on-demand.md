@@ -55,11 +55,16 @@ outside the catalog is refused outright.
   catalog stages exactly the files it needs into a fresh read-only ext4
   (`mke2fs -d`), attached as the catalog device; init is unchanged. A
   runner without `mke2fs` refuses such a job with a plain message.
-- **The admin's brake.** An optional deny list, read at runner start (the
-  environment's `HCC_TOOLS_DENY`, else `/etc/hcc/tools-deny`), empty by
-  default. It has its own name and its own file because it first shared
+- **The admin's brake.** An optional deny list (the environment's
+  `HCC_TOOLS_DENY`, else the file the runner's configuration names as
+  `toolsDenyFile`, `/etc/hcc/tools-deny` by default), empty by default.
+  It has its own name and its own file because it first shared
   both with the image's tool catalog, which made every built-in tool
-  denied (ADR-0027). Deny wins over
+  denied (ADR-0027). The file is read again for every job, so an admin
+  can change it - from the Control Center's runner settings, which write
+  it as root on a server or as the user on a Mac - without a restart.
+  Its mode and owner are checked at start: a brake somebody else can
+  write is not one. Deny wins over
   any pick and over any dependency the closure pulls in: a denied
   dependency refuses the whole job, naming it, because a job without a
   tool it asked for is not the job the user saw explained.

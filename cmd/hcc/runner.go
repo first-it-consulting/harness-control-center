@@ -107,6 +107,7 @@ func serve(configPath string, log *slog.Logger) error {
 		Tools:               catalogs,
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,
+		ToolsDenyFile:       cfg.ToolsDenyFile,
 		MaxConcurrent:       cfg.MaxConcurrent,
 		Console:             runnerd.ConsoleFunc(cfg.StateDir, log),
 		Pricing:             cfg.Pricing,

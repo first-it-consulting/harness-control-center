@@ -14,11 +14,13 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // Settings are the parts of runner.yaml a person may change from the
@@ -34,6 +36,11 @@ type Settings struct {
 	MinScheduleInterval string                  `json:"minScheduleInterval"`
 	ContactTimeout      string                  `json:"contactTimeout"`
 	Pricing             map[string]budget.Price `json:"pricing"`
+	// ToolsDeny is the admin's brake (ADR-0026): these package names are
+	// refused for every agent on this runner, whatever a harness asks for.
+	// It lives in its own file (Config.ToolsDenyFile), not in runner.yaml,
+	// because the runner reads it again for every job.
+	ToolsDeny []string `json:"toolsDeny"`
 }
 
 // SettingsBounds are the largest values the Control Center may set on
@@ -61,6 +68,10 @@ type SettingsView struct {
 // MaxPricedModels bounds the pricing table.
 const MaxPricedModels = 64
 
+// MaxDeniedTools bounds the deny list. It is a brake, not a catalogue:
+// hundreds of names would only hide the one that matters.
+const MaxDeniedTools = 200
+
 // maxPrice bounds a price in USD per million tokens.
 const maxPrice = 1e4
 
@@ -83,7 +94,104 @@ func (c *Config) Settings() Settings {
 		MinScheduleInterval: c.MinScheduleInterval,
 		ContactTimeout:      c.ContactTimeout,
 		Pricing:             p,
+		ToolsDeny:           readDenyList(c.ToolsDenyFile),
 	}
+}
+
+// normalizeDeny checks a deny list and returns it as it is stored: each
+// entry a bare package name (a version is cut off, because a brake must not
+// be dodged or narrowed by one), deduped and sorted.
+func normalizeDeny(names []string) ([]string, error) {
+	if len(names) > MaxDeniedTools {
+		return nil, fmt.Errorf("at most %d tools can be refused", MaxDeniedTools)
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if !spec.ValidPackage(n) {
+			return nil, fmt.Errorf("%q is not a tool name", n)
+		}
+		name, _, _ := strings.Cut(n, "@")
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// readDenyList returns what the deny file refuses today, so the settings
+// card cannot claim a brake is empty while the runner still applies one.
+// It therefore reads the file the way the runner does (runner.denyList):
+// whitespace-separated entries, each denied by the name before its "@",
+// whatever the rest of the entry says. A file that is not there, or cannot
+// be read, is an empty list: the brake is empty until an admin fills it in.
+//
+// An entry the runner would refuse but this page cannot store back
+// (normalizeDeny checks the package-name charset) is shown as it is, so
+// saving it is refused rather than quietly dropping the brake.
+func readDenyList(path string) []string {
+	if path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(path) //nolint:gosec // the configuration names the file
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, 8)
+	for _, f := range strings.Fields(string(b)) {
+		name, _, _ := strings.Cut(f, "@")
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// writeDenyList writes names to path, atomically: a temporary file in the
+// same directory, then a rename, so a reader never sees half a list. The
+// file is world-readable and writable by nobody else, which is what
+// checkDenyFile accepts.
+func writeDenyList(path string, names []string) error {
+	if path == "" {
+		return errors.New("runnerd: this runner names no tool deny list")
+	}
+	data := []byte(strings.Join(names, "\n"))
+	if len(names) > 0 {
+		data = append(data, '\n')
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // HostBounds are the bounds on this host: no more VMs at once than it
@@ -131,16 +239,25 @@ func (s Settings) Check(current Settings, b SettingsBounds) error {
 			add("pricing for %q must be between 0 and %g USD per million tokens", model, maxPrice)
 		}
 	}
+	if _, err := normalizeDeny(s.ToolsDeny); err != nil {
+		add("%s", err)
+	}
 	return errors.Join(errs...)
 }
 
 func validPrice(p float64) bool { return !math.IsNaN(p) && p >= 0 && p <= maxPrice }
 
 // ApplySettings writes s into the runner configuration at path, keeping
-// everything else in the file (and its comments). It checks s against
-// the file's current settings and b, validates the whole result as
+// everything else in the file (and its comments), and writes its tool deny
+// list to the file that configuration names (toolsDenyFile). It checks s
+// against the file's current settings and b, validates the whole result as
 // LoadConfig would, and replaces the file atomically with the same mode
 // and owner.
+//
+// The deny list is written after the configuration, so a failure there
+// leaves runner.yaml as it was written and says so: the brake is the thing
+// that must not change by accident, and it only changes when this returns
+// no error.
 func ApplySettings(path string, s Settings, b SettingsBounds) error {
 	f, err := os.Open(path) //nolint:gosec // the operator chooses the config file
 	if err != nil {
@@ -169,7 +286,17 @@ func ApplySettings(path string, s Settings, b SettingsBounds) error {
 	if _, err := parseConfig(out, path); err != nil {
 		return err
 	}
-	return replaceFile(path, out, fi)
+	if err := replaceFile(path, out, fi); err != nil {
+		return err
+	}
+	deny, err := normalizeDeny(s.ToolsDeny)
+	if err != nil {
+		return err
+	}
+	if err := writeDenyList(cur.ToolsDenyFile, deny); err != nil {
+		return fmt.Errorf("the settings are saved, but the tool deny list in %s was not written: %w", cur.ToolsDenyFile, err)
+	}
+	return nil
 }
 
 // withSettings returns the YAML document data with s's keys set.
@@ -305,10 +432,13 @@ func replaceFile(path string, data []byte, old os.FileInfo) (err error) {
 
 // EnableSettings serves GET /v1/settings: cfg's settings (those the
 // runner runs with) and this host's bounds. config is cfg's file.
+//
+// The view is built per request, because the tool deny list is read from
+// its file again every time: a runner that has not restarted still shows
+// the list it would apply.
 func (s *Server) EnableSettings(config string, cfg *Config) {
-	view := SettingsView{Settings: cfg.Settings(), Bounds: HostBounds(), Config: config}
 	s.mux.HandleFunc("GET /v1/settings", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, view)
+		writeJSON(w, http.StatusOK, SettingsView{Settings: cfg.Settings(), Bounds: HostBounds(), Config: config})
 	})
 }
 

@@ -256,6 +256,45 @@ func TestCheckFilesVZ(t *testing.T) {
 	}
 }
 
+// TestCheckFilesDenyList pins that the runner refuses to start over a deny
+// list somebody else could write: it is a brake, so its file is checked on
+// every provider, vz included.
+func TestCheckFilesDenyList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permissions")
+	}
+	dir := t.TempDir() // owner-only
+	file := filepath.Join(dir, "tools-deny")
+	c := &Config{Provider: ProviderVZ, ToolsDenyFile: file}
+	// Not there yet: a fresh host, an empty brake.
+	if err := c.CheckFiles(); err != nil {
+		t.Errorf("no deny file: %v", err)
+	}
+	if err := os.WriteFile(file, []byte("jq\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckFiles(); err != nil {
+		t.Errorf("a private file: %v", err)
+	}
+	if err := os.Chmod(file, 0o664); err != nil { //nolint:gosec // the mode under test
+		t.Fatal(err)
+	}
+	if err := c.CheckFiles(); err == nil || !strings.Contains(err.Error(), "writable") {
+		t.Errorf("group writable: %v, want a refusal", err)
+	}
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	c.ToolsDenyFile = link
+	if err := c.CheckFiles(); err == nil {
+		t.Error("a symlinked deny list was accepted")
+	}
+}
+
 // The example configuration for a Mac stays valid.
 func TestMacOSExampleConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {

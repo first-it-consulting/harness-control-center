@@ -78,7 +78,16 @@ type Config struct {
 	// (ADR-0013; default 2, 0..64). They have VM identities of their own,
 	// so plugins never take a job's slot.
 	MaxPluginVMs *int `yaml:"maxPluginVMs"`
+	// ToolsDenyFile is the admin's tool deny list (ADR-0026): the package
+	// names in it are refused for every agent on this runner, whatever a
+	// harness asks for. Empty means DefaultToolsDenyFile. The runner reads
+	// it again for every job; only whoever may write this file changes it
+	// (the settings path, as root on a server or as the user on a Mac).
+	ToolsDenyFile string `yaml:"toolsDenyFile,omitempty"`
 }
+
+// DefaultToolsDenyFile is the deny list's home on a server.
+const DefaultToolsDenyFile = runner.DefaultToolsDenyFile
 
 // PluginVMs is MaxPluginVMs with its default.
 func (c *Config) PluginVMs() int {
@@ -373,6 +382,9 @@ func parseConfig(data []byte, path string) (*Config, error) {
 	if c.ContactTimeout == "" {
 		c.ContactTimeout = runner.DefaultContactTimeout.String()
 	}
+	if c.ToolsDenyFile == "" {
+		c.ToolsDenyFile = DefaultToolsDenyFile
+	}
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
@@ -396,7 +408,7 @@ func (c *Config) Validate() error {
 	if c.SocketGroup != "" && (!unixNameRe.MatchString(c.SocketGroup) || c.SocketGroup == "root") {
 		add("socketGroup must name a non-root group, got %q", c.SocketGroup)
 	}
-	paths := map[string]string{"socket": c.Socket, "stateDir": c.StateDir}
+	paths := map[string]string{"socket": c.Socket, "stateDir": c.StateDir, "toolsDenyFile": c.ToolsDenyFile}
 	switch c.Provider {
 	case ProviderFirecracker:
 		if within(c.Firecracker.StagingDir, c.Firecracker.ChrootBase) || within(c.StateDir, c.Firecracker.ChrootBase) {
@@ -538,6 +550,13 @@ func (c *Config) CheckFiles() error {
 		} else if err := checkNotWorldReadable(c.Credentials); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	// The deny list is a brake, so whoever can write it can lift one. It is
+	// checked on every provider, including vz where nothing runs as root:
+	// owned by root or the runner's own user, and writable by nobody else.
+	// A file that is not there means an empty list (a fresh host).
+	if err := checkDenyFile(c.ToolsDenyFile, c.RunnerUser); err != nil {
+		errs = append(errs, err)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("runnerd: %w", err)

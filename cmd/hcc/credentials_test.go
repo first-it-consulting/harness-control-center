@@ -18,7 +18,7 @@ func credentialRunner(t *testing.T) (config string) {
 		t.Fatal(err)
 	}
 	config = filepath.Join(dir, "runner.yaml")
-	cfg := "target: local\nmaxConcurrent: 1\nrunnerUser: me\nsocket: " + dir + "/runner.sock\nstateDir: " + dir + "/state\nprovider: vz\n" +
+	cfg := "target: local\nmaxConcurrent: 1\nrunnerUser: me\nsocket: " + dir + "/runner.sock\nstateDir: " + dir + "/state\nprovider: vz\ntoolsDenyFile: " + dir + "/tools-deny\n" +
 		"vz: {stagingDir: " + dir + "/staging, imageRoot: " + dir + "/images}\n" +
 		"images: {base: {kernel: " + dir + "/images/Image, rootfs: " + dir + "/images/base.ext4}}\n" +
 		"network: {proxyPort: 3128}\ncredentials: " + store + "\n"

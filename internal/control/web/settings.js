@@ -1,9 +1,13 @@
 // A runner's settings: how much it may run at once, how long it keeps
-// finished jobs, how long it waits for people, and what models cost.
+// finished jobs, how long it waits for people, what models cost, and which
+// tools no agent on this runner may have.
 // The runner reports the bounds its host allows; it checks them again
 // when saving. Saving restarts the runner, so it is refused while jobs
 // run there. On a server the change is made with sudo over ssh, which may
 // ask for the password.
+
+// deniedToolRe is the shape of a package name, as the runner checks it.
+const deniedToolRe = /^[a-z0-9][a-z0-9._+-]{0,63}$/;
 
 // short drops a Go duration's zero tail: "720h0m0s" reads as "720h".
 function short(d) {
@@ -58,6 +62,52 @@ function settingsForm(ui, r, v, done) {
   };
   Object.entries(s.pricing || {}).sort(([a], [b]) => a.localeCompare(b)).forEach(([m, p]) => priceRow(m, p));
 
+  // The admin's brake (ADR-0026): the names listed here are refused for
+  // every agent on this runner. The runner reads them again for every job,
+  // so the list applies without a restart - saving still restarts it, like
+  // every other setting on this form.
+  const deny = { names: [...(s.toolsDeny || [])] };
+  const denyChips = h("ul", { class: "chips" });
+  const denyInput = h("input", {
+    type: "text", placeholder: "e.g. jq", "aria-label": "Tool no agent may install",
+    autocomplete: "off", spellcheck: "false",
+  });
+  const denyProblem = h("div", { class: "error-box", hidden: true });
+  const renderDeny = () => {
+    set(denyChips, deny.names.length === 0
+      ? h("li", { class: "muted" }, "Nothing is refused.")
+      : deny.names.map((n) => h("li", { class: "policy-chip" }, n,
+          h("button", { type: "button", "aria-label": "Allow " + n + " again", onclick: () => {
+            deny.names = deny.names.filter((x) => x !== n);
+            renderDeny();
+          } }, "×"))));
+  };
+  const sayDeny = (text) => {
+    set(denyProblem, text);
+    denyProblem.hidden = text === "";
+  };
+  const addDeny = () => {
+    const n = denyInput.value.trim();
+    denyInput.value = "";
+    sayDeny("");
+    if (n === "") return;
+    if (!deniedToolRe.test(n)) {
+      sayDeny(n + " is not a tool name: it starts with a letter or a digit and holds only letters, digits and . _ + -");
+      return;
+    }
+    if (deny.names.includes(n)) return;
+    deny.names = [...deny.names, n].sort();
+    renderDeny();
+  };
+  denyInput.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    // Enter is a browser's submit inside a form; adding the name is what
+    // this box means by it.
+    e.preventDefault();
+    addDeny();
+  });
+  renderDeny();
+
   const pw = h("input", { type: "password", autocomplete: "off" });
   const pwBox = h("div", { class: "notice-box", hidden: true },
     h("p", {}, ""), h("label", {}, "Your password on " + (r.ssh || ""), pw));
@@ -74,6 +124,7 @@ function settingsForm(ui, r, v, done) {
       const model = row.querySelector(".model").value.trim();
       out.pricing[model] = { input: Number(row.querySelector(".in").value), output: Number(row.querySelector(".out").value) };
     }
+    out.toolsDeny = [...deny.names];
     return out;
   };
 
@@ -121,7 +172,13 @@ function settingsForm(ui, r, v, done) {
     h("div", { class: "table-wrap" }, h("table", {},
       h("thead", {}, h("tr", {}, h("th", {}, "Model"), h("th", {}, "Input"), h("th", {}, "Output"), h("th", {}, ""))),
       prices)),
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => priceRow("", { input: 0, output: 0 }) }, "Add a price"))),
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => priceRow("", { input: 0, output: 0 }) }, "Add a price")),
+    h("h2", {}, "Tools no agent may install"),
+    h("p", { class: "muted" }, "A tool listed here is refused for every agent on this runner, before its virtual machine starts. An agent that asks for one is stopped with that reason."),
+    denyChips,
+    h("div", { class: "row add-pick" }, denyInput,
+      h("button", { type: "button", onclick: addDeny }, "Add")),
+    denyProblem),
   pwBox,
   problem,
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Save and restart")));

@@ -15,6 +15,10 @@ func checkOwnedBySelf(string) error {
 	return errors.New("the runner daemon is only supported on Linux and macOS")
 }
 
+// checkDenyFile checks the mode and owner of a file, which Windows has no
+// equivalent of here: see owner_unix.go.
+func checkDenyFile(string, string) error { return nil }
+
 func checkNotWorldReadable(string) error {
 	return errors.New("the runner daemon is only supported on Linux")
 }

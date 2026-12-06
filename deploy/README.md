@@ -185,6 +185,15 @@ variable to nothing explicitly:
 HCC_TOOLS_DENY="" ./install-runner.sh ...
 ```
 
+From the Control Center's runner page, the same list is set in the runner's
+Settings card ("Tools no agent may install"). There it is written to the
+file the runner's configuration names as `toolsDenyFile` - `/etc/hcc/
+tools-deny` by default, and inside the layout's own directory for the Mac's
+runner, where nothing runs as root. The runner reads that file again for
+every job, so the list applies without a restart; saving the settings
+restarts the runner for the other settings' sake. Clearing the list there
+empties the file, which the variable above cannot do.
+
 See ADR-0026.
 
 ## Subagents

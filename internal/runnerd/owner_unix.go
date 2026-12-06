@@ -3,9 +3,12 @@
 package runnerd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"syscall"
 )
 
@@ -68,6 +71,48 @@ func checkOwnedBySelf(path string) error {
 		if fi.Mode().Perm()&0o022 != 0 {
 			return fmt.Errorf("%s must not be writable by group or others", p)
 		}
+	}
+	return nil
+}
+
+// checkDenyFile checks the admin's tool deny list. A missing file is an
+// empty list, which is what a fresh host has, and is not an error. A file
+// that is there must be reached without a symlink (a link could point at
+// something someone else writes), must be a regular file, must be owned by
+// root, this process's user or the runner's own user, and must not be
+// writable by group or others: whoever could write it could lift a brake
+// (ADR-0026).
+func checkDenyFile(path, runnerUser string) error {
+	if path == "" {
+		return nil
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s must be a regular file, not a link or a directory", path)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s must not be writable by group or others", path)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("cannot read the owner of %s", path)
+	}
+	allowed := map[uint32]bool{0: true, uint32(os.Getuid()): true} //nolint:gosec // a uid fits
+	if runnerUser != "" {
+		if u, err := user.Lookup(runnerUser); err == nil {
+			if uid, err := strconv.ParseUint(u.Uid, 10, 32); err == nil {
+				allowed[uint32(uid)] = true
+			}
+		}
+	}
+	if !allowed[st.Uid] {
+		return fmt.Errorf("%s must be owned by root or the runner's user", path)
 	}
 	return nil
 }

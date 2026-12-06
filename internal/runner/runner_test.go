@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -1315,6 +1317,57 @@ func TestToolsDenyListReadsItsOwnSource(t *testing.T) {
 	t.Setenv("HCC_TOOLS_DENY", "jq python3")
 	if got := r.denyList(); len(got) != 2 || !got["jq"] || !got["python3"] {
 		t.Errorf("denyList = %v, want jq and python3", got)
+	}
+}
+
+// TestToolsDenyListReadsTheConfiguredFile pins the other half: the brake
+// comes from the file the runner's configuration names, not only from
+// /etc/hcc/tools-deny, and it is read again for every job so a change
+// needs no restart.
+func TestToolsDenyListReadsTheConfiguredFile(t *testing.T) {
+	t.Setenv("HCC_TOOLS_DENY", "")
+	file := filepath.Join(t.TempDir(), "tools-deny")
+	p := newFakeProvider()
+	cat, err := tools.Parse(strings.NewReader("python3 3.12.8-r1 python3-3.12.8-r1.apk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Config{Provider: p, Images: []string{"base"}, Tools: map[string]*tools.Catalog{"base": cat},
+		ToolsDenyFile: file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+
+	// A file that is not there is an empty brake.
+	if got := r.denyList(); len(got) != 0 {
+		t.Errorf("with no deny file: %v", got)
+	}
+	if err := os.WriteFile(file, []byte("jq\npython3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No restart, no reload: the next job sees it.
+	if got := r.denyList(); len(got) != 2 || !got["jq"] || !got["python3"] {
+		t.Errorf("denyList = %v, want jq and python3", got)
+	}
+	// And a job asking for one is refused before it boots.
+	if _, err := r.Submit(harness(t, "  permissions: {tools: {install: [jq]}}\n")); err == nil ||
+		!strings.Contains(err.Error(), "refused by this runner's admin") {
+		t.Errorf("Submit = %v, want the admin's refusal", err)
+	}
+	if len(p.startedSpecs()) != 0 {
+		t.Error("a denied tool still started a job")
+	}
+	// Clearing the file lifts it.
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.denyList(); len(got) != 0 {
+		t.Errorf("after clearing: %v", got)
 	}
 }
 
