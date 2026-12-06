@@ -1094,14 +1094,17 @@ const TOOLS_SEARCH_WAIT = 250;
 // the tools and nothing else, so a set can be renamed or dropped here
 // without touching a single harness on disk.
 //
-// These are Alpine package names and nothing vouches for them per runner:
-// they go through the same check a typed name does, so a set that names a
-// package this runner does not carry is refused when the run starts, which
-// is the check that decides.
+// Every name here must exist in the pinned main repository, the one the
+// runner fetches from (ADR-0026). A name that lives only in community, or
+// nowhere, makes a set that cannot be installed, so check a new name against
+// the mirror's APKINDEX before adding it: npm and go are both in community,
+// not main, which is why there is no Node package manager here and no Go
+// set at all. Nothing vouches for a name per runner, so a set that does name
+// a package this runner cannot reach is refused when the run starts - the
+// check that decides - but that is a failure to avoid, not to rely on.
 const TOOL_SETS = [
-  { name: "Go development", tools: ["go", "git", "make"] },
   { name: "Python", tools: ["python3", "py3-pip"] },
-  { name: "Node", tools: ["nodejs", "npm"] },
+  { name: "Node", tools: ["nodejs"] },
   { name: "C toolchain", tools: ["gcc", "g++", "make", "musl-dev"] },
   { name: "HTTP and JSON", tools: ["curl", "jq"] },
 ];
@@ -1185,8 +1188,14 @@ function tools(ed) {
 
     const rows = (answer.names || []).filter((n) => !chosen.includes(n));
     const wanted = typed.trim();
-    // A name the runner did not list can still be added.
-    const free = wanted !== "" && !rows.includes(wanted) && !chosen.includes(wanted)
+    // A name the runner did not list can still be added, but only when the
+    // listing is incomplete: with the mirror answering, the names it listed
+    // are the names that can be installed, and offering a name it did not
+    // list would be offering a run that fails. When the mirror is down or
+    // absent the listing is only what the image happens to carry, so a
+    // typed name is worth offering and the run is what checks it.
+    const listed = answer.mirror === "ok";
+    const free = wanted !== "" && !listed && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
           h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " - checked when the run starts"))
       : null;
@@ -1205,6 +1214,11 @@ function tools(ed) {
         : null,
       rows.length === 0 && free === null && answer.names !== null && answer.names.length > 0
         ? h("p", { class: "muted" }, "Every tool matching is already chosen.")
+        : null,
+      // Nothing matched and there is no way to add it anyway, so saying
+      // nothing would leave the owner staring at an empty box.
+      wanted !== "" && answer.names !== null && answer.names.length === 0 && free === null
+        ? h("p", { class: "muted" }, "Nothing the runner lists matches " + wanted + ".")
         : null,
       rows.map((n) => h("button", { type: "button", class: "picker-row", onclick: () => add(n) },
         h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - Add"))),

@@ -3411,10 +3411,11 @@ if (asked.length !== 2) throw new Error("the typed prefix was never searched for
 if (!asked[1].includes("q=rip")) throw new Error("the search did not carry the prefix: " + asked[1]);
 if (rows().length !== 1) throw new Error("the search for rip shows " + rows().length + " rows");
 if (!rows()[0].textContent.includes("ripgrep")) throw new Error("the search for rip did not offer ripgrep");
-// "rip" is a prefix, not a name, so it is offered as something to add too.
-if (freeRows().length !== 1) throw new Error("a prefix shows " + freeRows().length + " free rows, want 1");
+// The mirror is answering, so the names it listed are the names that can be
+// installed: "rip" is offered as a match and as nothing else.
+if (freeRows().length !== 0) throw new Error("a prefix offers " + freeRows().length + " typed names although the mirror is answering");
 
-// But a typed name that the runner did offer is not offered twice.
+// A typed name that the runner did offer is offered once, as a match.
 search.value = "ripgrep";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
@@ -3423,17 +3424,15 @@ if (rows().length !== 1 || freeRows().length !== 0) {
   throw new Error("a name the runner listed is offered " + rows().length + " times as a match and " + freeRows().length + " times as a typed name");
 }
 
-// A name the runner does not list can still be added: it is checked when
-// the run starts, and hiding the field would hide that failure instead.
+// A name the runner does not list cannot be added while its mirror is
+// answering, and the box must say so rather than sit there empty.
 search.value = "nosuchtool";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
 await settle();
-const free = freeRows()[0];
-if (!free || !free.textContent.includes("Add nosuchtool")) throw new Error("a typed name offers no way to add it");
 if (rows().length !== 0) throw new Error("a name the runner does not list still shows " + rows().length + " matches");
-free.click();
-if (!text().includes("nosuchtool")) throw new Error("the typed name was not added");
+if (freeRows().length !== 0) throw new Error("a name the runner does not list can be added although the mirror is answering");
+if (!text().includes("Nothing the runner lists matches nosuchtool.")) throw new Error("an unmatched name is not explained");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -3482,32 +3481,36 @@ await settle(); await settle();
 
 // The sets are offered before anything is chosen, and say what they do.
 if (!text().includes("Start from a set")) throw new Error("no sets are offered");
-if (!setBtn("Go development")) throw new Error("the Go set is not offered");
+if (!setBtn("C toolchain")) throw new Error("the C toolchain set is not offered");
 if (!text().includes(" - Add")) throw new Error("a set button does not say it adds");
 
 // Choosing one adds its tools as ordinary chips.
-setBtn("Go development").click();
-for (const n of ["go", "git", "make"]) {
+setBtn("C toolchain").click();
+for (const n of ["gcc", "g++", "make", "musl-dev"]) {
   const chip = byClass("policy-chip").find((c) => (c.textContent || "").startsWith(n));
-  if (!chip) throw new Error("the Go set did not add " + n);
+  if (!chip) throw new Error("the C toolchain set did not add " + n);
   if (!walk(chip).some((c) => c.tagName === "button")) throw new Error(n + " is a chip that cannot be taken off");
 }
 
 // The harness stores the tools and never the set they came from.
-if (stored().includes("Go development")) throw new Error("the harness stored the set, not just its tools: " + stored());
-if (!stored().includes('"go"') || !stored().includes('"make"')) throw new Error("the tools were not stored: " + stored());
+if (stored().includes("C toolchain")) throw new Error("the harness stored the set, not just its tools: " + stored());
+if (!stored().includes('"gcc"') || !stored().includes('"make"')) throw new Error("the tools were not stored: " + stored());
 
-// A tool already chosen is not added twice by another set that wants it.
+// Taking one of its tools off and choosing the set again puts that one back
+// and does not add the three that are still there.
+walk(byClass("policy-chip").find((c) => (c.textContent || "").startsWith("make"))).find((c) => c.tagName === "button").click();
+if (byClass("policy-chip").length !== 3) throw new Error("taking make off left " + byClass("policy-chip").length + " chips, want 3");
 setBtn("C toolchain").click();
 const makes = byClass("policy-chip").filter((c) => (c.textContent || "").startsWith("make"));
-if (makes.length !== 1) throw new Error("make appears " + makes.length + " times after two sets asked for it");
+if (makes.length !== 1) throw new Error("make appears " + makes.length + " times after choosing the set twice");
+if (byClass("policy-chip").length !== 4) throw new Error("choosing the set again added " + byClass("policy-chip").length + " chips, want 4");
 
 // A set whose tools are all chosen is not offered; one still missing is.
-if (setBtn("HTTP and JSON") === undefined) throw new Error("a set with nothing chosen is not offered");
-byClass("chip").find((c) => (c.textContent || "").startsWith("Node")).click();
-// go, git, make, then gcc, g++, musl-dev (make was already there), then
-// nodejs and npm.
-if (byClass("policy-chip").length !== 8) throw new Error("the three sets left " + byClass("policy-chip").length + " tools, want 8");
+if (!setBtn("Python")) throw new Error("a set with nothing chosen is not offered");
+setBtn("Python").click();
+setBtn("Node").click();
+// gcc, g++, make, musl-dev, then python3 and py3-pip, then nodejs.
+if (byClass("policy-chip").length !== 7) throw new Error("the three sets left " + byClass("policy-chip").length + " tools, want 7");
 const node = byClass("chip").find((c) => (c.textContent || "").startsWith("Node"));
 if (node) throw new Error("a set that is fully chosen is still offered");
 console.log("OK");
@@ -3556,6 +3559,22 @@ if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").incl
 if (!text.includes("Only the tools this runner's own image carries are listed")) {
   throw new Error("the page does not say the mirror is not answering: " + text.slice(0, 400));
 }
+
+// With the listing incomplete, a name the runner did not list can still be
+// added: the run is what checks it, and hiding the field would hide that
+// failure instead of showing it.
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "nosuchtool";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+const free = byClass("picker-free")[0];
+if (!free || !free.textContent.includes("Add nosuchtool")) {
+  throw new Error("with the mirror down a typed name offers no way to add it");
+}
+free.click();
+if (!(root.textContent || "").includes("nosuchtool")) throw new Error("the typed name was not added");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
