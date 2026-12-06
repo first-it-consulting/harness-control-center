@@ -53,8 +53,15 @@ KERNEL_URL="https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/20261023-dd7c2
 KERNEL_SHA256="fc7a33d23a629d64db61ddf12789c737c12edb1702a5ce9d5546b95ca21dc6ca"
 ALPINE_VERSION="3.24.3"
 # The mirror on-demand packages come from: the image's own Alpine release,
-# its main repository for this architecture (ADR-0026).
-MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}/main/x86_64"
+# for this architecture (ADR-0026). One host is pinned here for every
+# repository below, so a second repository cannot move the fetch elsewhere.
+MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}"
+# The repositories tried in this order (ADR-0027). main is Alpine's own
+# release; community carries what main does not - go and npm among them -
+# and is signed by the same release keys. main first, so a name both carry
+# still resolves to main's package.
+MIRROR_REPOS="main community"
+MIRROR_ARCH="x86_64"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-minirootfs-${ALPINE_VERSION}-x86_64.tar.gz"
 ALPINE_SHA256="f8e1cafba9b1b283b5d30d06f9885c8d2bc161ffe9083ade8e2e157813a53407"
 
@@ -303,6 +310,8 @@ if sudo test -f /etc/hcc/runner.yaml; then
 	settings=$(sudo /usr/local/bin/hcc runner settings get --config /etc/hcc/runner.yaml 2>/dev/null) ||
 		{ echo "note: the previous runner settings could not be read; using the defaults"; settings=; }
 fi
+# The repositories as the config's list, in the order they are tried.
+repos_list=$(printf '%s' "$MIRROR_REPOS" | tr ' ' ',')
 sudo tee /etc/hcc/runner.yaml >/dev/null <<CONF
 # Managed by install-runner.sh. Change the settings from the Control
 # Center (or with "hcc runner settings"); an update keeps them.
@@ -331,7 +340,7 @@ images:
   claude-code:
     kernel: $IMAGES/claude-code/vmlinux
     rootfs: $IMAGES/claude-code/rootfs.ext4
-$(if sudo test -f "$IMAGES/claude-code/tools.txt"; then printf '    tools:\n      drive: %s\n      packages: %s\n      mirror: %s\n      keys: /etc/hcc/tools-keys\n' "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt" "$MIRROR"; fi)
+$(if sudo test -f "$IMAGES/claude-code/tools.txt"; then printf '    tools:\n      drive: %s\n      packages: %s\n      # The release's repositories, tried in this order (ADR-0027).\n      mirror: %s\n      repos: [%s]\n      arch: %s\n      keys: /etc/hcc/tools-keys\n' "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt" "$MIRROR" "$repos_list" "$MIRROR_ARCH"; fi)
 # Credential broker store (root:$RUN_USER 0640).
 credentials: /etc/hcc/credentials.yaml
 # Sandbox links: one /30 per VM; must not overlap any real network.

@@ -158,7 +158,7 @@ func TestToolsAvailableWhenTheMirrorIsDown(t *testing.T) {
 		Tools: map[string]*tools.Catalog{"base": catalogOf(t, "git 2.47-r0 git-2.47-r0.apk\n")},
 		// Keys that are not there: the index cannot be verified, which is
 		// the same outcome for the picker as a mirror that never answers.
-		ToolSources: map[string]tools.Source{"base": {Mirror: "https://mirror.invalid/alpine", Keys: t.TempDir()}},
+		ToolSources: map[string]tools.Source{"base": {Mirror: "https://mirror.invalid/alpine", Repos: []string{"main"}, Keys: t.TempDir()}},
 	})
 	code, got := callTools(t, s, "")
 	if code != http.StatusOK {

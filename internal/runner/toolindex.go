@@ -128,12 +128,60 @@ func (c *toolIndexes) held(key string) (at time.Time, failed bool) {
 // never contacted unreachable would be a lie, and a report must not fetch to
 // find out - the runner page asks every few seconds, and a runner whose
 // mirror is down would be asked again every few seconds.
+//
+// MirrorPartial is the fifth, and the one a mirror with several
+// repositories needs (ADR-0027): some of them answered and some did not, so
+// the names on offer are real but not the whole answer. Saying "ok" would
+// hide a repository the picker is silently missing; saying "unreachable"
+// would hide the ones that are working.
 const (
 	MirrorOK          = "ok"
 	MirrorUnreachable = "unreachable"
 	MirrorNone        = "none"
 	MirrorUntried     = "untried"
+	MirrorPartial     = "partial"
 )
+
+// repoState is the state one repository's index is in. `failed` is true
+// when this runner could not fetch it - asked and refused, or never able to
+// ask at all - which outranks the clock: a repository that was never asked
+// is untried, and calling that unreachable would be a lie.
+func repoState(at time.Time, failed bool) string {
+	switch {
+	case failed:
+		return MirrorUnreachable
+	case at.IsZero():
+		return MirrorUntried
+	default:
+		return MirrorOK
+	}
+}
+
+// foldMirror combines the states of the repositories a runner fetches from
+// into the one word the harness form and the runner page show.
+func foldMirror(states []string) string {
+	ok, bad, untried := 0, 0, 0
+	for _, s := range states {
+		switch s {
+		case MirrorOK:
+			ok++
+		case MirrorUnreachable:
+			bad++
+		default:
+			untried++
+		}
+	}
+	switch {
+	case ok == 0 && bad == 0:
+		return MirrorUntried
+	case bad == 0:
+		return MirrorOK
+	case ok == 0:
+		return MirrorUnreachable
+	default:
+		return MirrorPartial
+	}
+}
 
 // AvailableTools lists the tool names this runner can offer, for the harness
 // form to suggest as its owner types. The image's own catalog comes first -
@@ -163,7 +211,8 @@ func (r *Runner) AvailableTools(ctx context.Context, image, prefix string, limit
 			names = append(names, name)
 		}
 	}
-	configured, answered := 0, 0
+	var states []string
+	configured := 0
 	for _, img := range images {
 		if cat := r.cfg.Tools[img]; cat != nil {
 			for _, p := range cat.Packages() {
@@ -173,48 +222,90 @@ func (r *Runner) AvailableTools(ctx context.Context, image, prefix string, limit
 				}
 			}
 		}
-		if r.cfg.ToolSources[img].Mirror == "" {
+		src := r.cfg.ToolSources[img]
+		if src.Mirror == "" || len(src.Repos) == 0 {
 			continue
 		}
-		configured++
-		ix, err := r.mirrorIndex(ctx, img)
+		configured += len(src.Repos)
+		ixs, err := r.repoIndexes(ctx, img)
 		if err != nil {
-			continue // said by the state below, not by an error
+			// Nothing could be asked of any of them: a mirror this
+			// runner will not fetch from, or keys that will not load.
+			for range src.Repos {
+				states = append(states, MirrorUnreachable)
+			}
+			continue
 		}
-		answered++
-		for _, n := range ix.Names(prefix, limit) {
+		// A repository that did not answer is not a failure of the whole
+		// answer: the names the others carry are still on offer, and a
+		// pick from the missing one is refused when the job starts, which
+		// is the check that decides.
+		for _, repo := range src.Repos {
+			at, failed := r.indexes.held(repoIndexKey(img, repo))
+			states = append(states, repoState(at, failed))
+		}
+		if ixs == nil {
+			continue
+		}
+		for _, n := range ixs.Names(prefix, limit) {
 			add(n)
 		}
 	}
-	switch {
-	case configured == 0:
-		mirror = MirrorNone
-	case answered > 0:
-		mirror = MirrorOK
-	default:
-		mirror = MirrorUnreachable
+	if configured == 0 {
+		return names, MirrorNone
 	}
-	return names, mirror
+	return names, foldMirror(states)
 }
 
-// mirrorIndex returns the image's mirror index, from the cache while it is
-// fresh. Whatever comes back has already been checked against the keys
-// pinned at install (tools.FetchIndex verifies the signature), and only a
-// verified index is ever stored.
-func (r *Runner) mirrorIndex(ctx context.Context, image string) (*tools.Index, error) {
+// repoIndexKey is the index cache's name for one image's one repository.
+// The separator cannot appear in an image name, so two images cannot
+// collide on one entry.
+func repoIndexKey(image, repo string) string { return image + "\x00" + repo }
+
+// repoIndexes returns the image's repositories' verified indexes, in the
+// order they are tried, or nil when none of them answered.
+//
+// Each repository's index is fetched and signature-verified on its own,
+// against the same keys pinned at install, and kept under its own cache
+// entry: a repository that stops answering does not take the others'
+// package lists with it, and one whose signature fails is refused without
+// touching the rest. Which repositories those were, and what state each is
+// in, is read back from the cache with held - that is the one record of an
+// attempt, so a report and a fetch cannot disagree about it.
+//
+// An error means nothing could be asked at all: no mirror configured, a
+// repository name this runner will not fetch from, or keys that will not
+// load.
+func (r *Runner) repoIndexes(ctx context.Context, image string) (*tools.Indexes, error) {
 	src := r.cfg.ToolSources[image]
-	if src.Mirror == "" {
+	if src.Mirror == "" || len(src.Repos) == 0 {
 		return nil, fmt.Errorf("runner: image %q has no mirror configured", image)
 	}
-	return r.indexes.get(ctx, image, func(ctx context.Context) (*tools.Index, error) {
-		mirror, err := tools.NewMirrorWith(src.Mirror, src.Client)
+	var repos []tools.RepoIndex
+	for _, repo := range src.Repos {
+		mirror, err := src.RepoMirror(repo)
 		if err != nil {
 			return nil, err
 		}
-		keys, err := tools.LoadKeys(src.Keys)
+		key := repoIndexKey(image, repo)
+		ix, err := r.indexes.get(ctx, key, func(ctx context.Context) (*tools.Index, error) {
+			keys, err := tools.LoadKeys(src.Keys)
+			if err != nil {
+				return nil, err
+			}
+			return tools.FetchIndex(ctx, mirror, keys, repo, tools.FetchOpts{})
+		})
 		if err != nil {
-			return nil, err
+			continue
 		}
-		return tools.FetchIndex(ctx, mirror, keys, tools.FetchOpts{})
-	})
+		repos = append(repos, tools.RepoIndex{Name: repo, Index: ix, Mirror: mirror})
+	}
+	if len(repos) == 0 {
+		return nil, nil
+	}
+	ixs, err := tools.NewIndexes(repos...)
+	if err != nil {
+		return nil, err
+	}
+	return ixs, nil
 }

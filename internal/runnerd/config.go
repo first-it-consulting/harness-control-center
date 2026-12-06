@@ -223,7 +223,7 @@ func (c *Config) ToolSources() map[string]tools.Source {
 		if img.Tools == nil || img.Tools.Mirror == "" {
 			continue
 		}
-		out[name] = tools.Source{Mirror: img.Tools.Mirror, Keys: img.Tools.Keys}
+		out[name] = tools.Source{Mirror: img.Tools.Mirror, Repos: img.Tools.Repos, Arch: img.Tools.Arch, Keys: img.Tools.Keys}
 	}
 	return out
 }
@@ -265,12 +265,49 @@ type ToolsConfig struct {
 	Drive string `yaml:"drive"`
 	// Packages is the package list (see internal/tools).
 	Packages string `yaml:"packages"`
-	// Mirror is the https address on-demand packages are fetched from,
-	// and Keys the directory holding the public keys its index
-	// signatures are checked against. Both optional: without them a
-	// harness may only install what the catalog offers.
+	// Mirror is the https root on-demand packages are fetched from, up to
+	// and including the release directory the repositories hang under, and
+	// Keys the directory holding the public keys their index signatures
+	// are checked against. Both optional: without them a harness may only
+	// install what the catalog offers.
 	Mirror string `yaml:"mirror,omitempty"`
-	Keys   string `yaml:"keys,omitempty"`
+	// Repos are the repositories to try, in order (ADR-0027). One host is
+	// pinned in Mirror for all of them, so a second repository cannot move
+	// the fetch to another host.
+	Repos []string `yaml:"repos,omitempty"`
+	// Arch is the architecture segment of a package directory; empty
+	// means the runner's default.
+	Arch string `yaml:"arch,omitempty"`
+	Keys string `yaml:"keys,omitempty"`
+}
+
+// validateTools checks an image's tool source: a mirror without
+// repositories would fetch nothing, and a repository or architecture that
+// is not a plain directory name could carry a path into a fetch URL.
+func (t *ToolsConfig) validateTools(image string) error {
+	if t.Mirror == "" {
+		if len(t.Repos) > 0 || t.Arch != "" {
+			return fmt.Errorf("runnerd: image %s: repos and arch need a mirror", image)
+		}
+		return nil
+	}
+	if len(t.Repos) == 0 {
+		return fmt.Errorf("runnerd: image %s: mirror needs at least one repository", image)
+	}
+	seen := map[string]bool{}
+	for _, r := range t.Repos {
+		if !tools.ValidRepo(r) {
+			return fmt.Errorf("runnerd: image %s: %q is not a repository name", image, r)
+		}
+		if seen[r] {
+			return fmt.Errorf("runnerd: image %s: repository %q is listed twice", image, r)
+		}
+		seen[r] = true
+	}
+	if t.Arch != "" && !tools.ValidArch(t.Arch) {
+		return fmt.Errorf("runnerd: image %s: %q is not an architecture", image, t.Arch)
+	}
+	return nil
 }
 
 var (
@@ -409,6 +446,9 @@ func (c *Config) Validate() error {
 		files := map[string]string{"kernel": img.Kernel, "rootfs": img.RootFS}
 		if img.Tools != nil {
 			files["tools.drive"], files["tools.packages"] = img.Tools.Drive, img.Tools.Packages
+			if err := img.Tools.validateTools(name); err != nil {
+				add("%s", err)
+			}
 		}
 		for what, p := range files {
 			if !cleanAbs(p) || !within(c.ImageRoot(), p) {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,15 @@ func TestLoadConfigRejects(t *testing.T) {
 		"contact too short":   {"maxConcurrent: 2", "maxConcurrent: 2\ncontactTimeout: 30m", "contactTimeout"},
 		"contact garbage":     {"maxConcurrent: 2", "maxConcurrent: 2\ncontactTimeout: never", "contactTimeout"},
 		"tools half set":      {"rootfs.ext4\n", "rootfs.ext4\n    tools: {drive: /var/lib/hcc/images/base/tools.ext4}\n", "tools.packages"},
+		// The mirror's repositories (ADR-0027): a mirror with none would
+		// fetch nothing, and a name that is not a plain directory name
+		// could carry a path into the fetch URL.
+		"mirror without repos": {"rootfs.ext4\n", "rootfs.ext4\n    tools: {drive: /var/lib/hcc/images/base/tools.ext4, packages: /var/lib/hcc/images/base/tools.txt, mirror: https://dl-cdn.alpinelinux.org/alpine/v3.24}\n", "at least one repository"},
+		"repos without mirror": {"rootfs.ext4\n", "rootfs.ext4\n    tools: {drive: /var/lib/hcc/images/base/tools.ext4, packages: /var/lib/hcc/images/base/tools.txt, repos: [main]}\n", "need a mirror"},
+		"repo is a path":       {"rootfs.ext4\n", "rootfs.ext4\n    tools: {drive: /var/lib/hcc/images/base/tools.ext4, packages: /var/lib/hcc/images/base/tools.txt, mirror: https://m.example/a, repos: [../etc]}\n", "not a repository name"},
+		"repo is not lower":    {"rootfs.ext4\n", "rootfs.ext4\n    tools: {drive: /var/lib/hcc/images/base/tools.ext4, packages: /var/lib/hcc/images/base/tools.txt, mirror: https://m.example/a, repos: [Main]}\n", "not a repository name"},
+		"repo listed twice":    {"rootfs.ext4\n", "rootfs.ext4\n    tools: {drive: /var/lib/hcc/images/base/tools.ext4, packages: /var/lib/hcc/images/base/tools.txt, mirror: https://m.example/a, repos: [main, main]}\n", "listed twice"},
+		"arch is a path":       {"rootfs.ext4\n", "rootfs.ext4\n    tools: {drive: /var/lib/hcc/images/base/tools.ext4, packages: /var/lib/hcc/images/base/tools.txt, mirror: https://m.example/a, repos: [main], arch: ../../etc}\n", "not an architecture"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -261,5 +271,62 @@ func TestMacOSExampleConfig(t *testing.T) {
 	}
 	if !c.IsVZ() || c.Target != "local" || len(c.Images) != 2 {
 		t.Errorf("config = %+v", c)
+	}
+}
+
+// TestToolSourceCarriesTheRepositories: what install-runner.sh writes is
+// what the runner fetches from - the release root, the repositories in the
+// order they are tried and the architecture (ADR-0026, ADR-0027).
+func TestToolSourceCarriesTheRepositories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX paths")
+	}
+	const cfg = `
+target: local
+runnerUser: hcc-runner
+stateDir: /var/lib/hcc/state
+firecracker:
+  helper: /usr/local/lib/hcc/hcc-helper
+  jailer: /usr/local/lib/hcc/jailer
+  firecracker: /usr/local/lib/hcc/firecracker
+  chrootBase: /var/lib/hcc-jails
+  stagingDir: /var/lib/hcc/staging
+  imageRoot: /var/lib/hcc/images
+  uid: 64000
+  gid: 64000
+images:
+  claude-code:
+    kernel: /var/lib/hcc/images/claude-code/vmlinux
+    rootfs: /var/lib/hcc/images/claude-code/rootfs.ext4
+    tools:
+      drive: /var/lib/hcc/images/claude-code/tools.ext4
+      packages: /var/lib/hcc/images/claude-code/tools.txt
+      mirror: https://dl-cdn.alpinelinux.org/alpine/v3.24
+      repos: [main, community]
+      arch: x86_64
+      keys: /etc/hcc/tools-keys
+`
+	c, err := LoadConfig(writeConfig(t, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := c.ToolSources()["claude-code"]
+	if src.Mirror != "https://dl-cdn.alpinelinux.org/alpine/v3.24" {
+		t.Errorf("mirror = %q", src.Mirror)
+	}
+	if !slices.Equal(src.Repos, []string{"main", "community"}) {
+		t.Errorf("repos = %v, want main then community", src.Repos)
+	}
+	if src.Arch != "x86_64" || src.Keys != "/etc/hcc/tools-keys" {
+		t.Errorf("arch = %q, keys = %q", src.Arch, src.Keys)
+	}
+	// The root plus a repository is the directory the index is fetched
+	// from; one host is pinned for all of them.
+	m, err := src.RepoMirror("community")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Base; got != "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64" {
+		t.Errorf("RepoMirror = %q", got)
 	}
 }

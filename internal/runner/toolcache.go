@@ -28,8 +28,9 @@ type ToolCache struct {
 	// Held lists cached packages as "name@version", sorted, at most
 	// maxHeldListed of them.
 	Held []string `json:"held,omitempty"`
-	// Mirror is the state of the mirrors this runner fetches from:
-	// MirrorOK, MirrorUnreachable, MirrorNone or MirrorUntried.
+	// Mirror is the state of the repositories this runner fetches from:
+	// MirrorOK, MirrorUnreachable, MirrorNone, MirrorUntried or
+	// MirrorPartial (some repositories answered and some did not).
 	Mirror string `json:"mirror"`
 	// IndexAt is when the package list the runner is working from was read
 	// from the mirror; zero when it holds none.
@@ -51,34 +52,30 @@ func (r *Runner) toolCacheStatus() ToolCache {
 	}
 	// A mirror that is configured but has not been asked yet is not
 	// unreachable, and finding out would mean fetching, which a status
-	// report must never do.
-	configured, answered, tried := 0, time.Time{}, false
+	// report must never do. Every repository of every image counts on its
+	// own: a runner fetching from main and community says so when only one
+	// of them answered (ADR-0027).
+	var states []string
+	var answered time.Time
 	for _, img := range r.cfg.Images {
-		if r.cfg.ToolSources[img].Mirror == "" {
+		src := r.cfg.ToolSources[img]
+		if src.Mirror == "" || len(src.Repos) == 0 {
 			continue
 		}
-		configured++
-		at, failed := r.indexes.held(img)
-		if at.IsZero() {
-			continue
-		}
-		tried = true
-		if failed {
-			continue
-		}
-		if answered.IsZero() || at.After(answered) {
-			answered = at
+		for _, repo := range src.Repos {
+			at, failed := r.indexes.held(repoIndexKey(img, repo))
+			states = append(states, repoState(at, failed))
+			if !failed && (answered.IsZero() || at.After(answered)) {
+				answered = at
+			}
 		}
 	}
-	switch {
-	case configured == 0:
-		out.Mirror = MirrorNone
-	case !answered.IsZero():
-		out.Mirror, out.IndexAt = MirrorOK, answered
-	case tried:
-		out.Mirror = MirrorUnreachable
-	default:
-		out.Mirror = MirrorUntried
+	if len(states) == 0 {
+		return out
+	}
+	out.Mirror = foldMirror(states)
+	if !answered.IsZero() {
+		out.IndexAt = answered
 	}
 	return out
 }
