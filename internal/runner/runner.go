@@ -198,6 +198,9 @@ type job struct {
 type Runner struct {
 	cfg Config
 	wg  sync.WaitGroup // one per job not yet terminal
+	// indexes holds the mirror indexes this runner has verified, so a job
+	// and a search do not each pull the mirror's whole package list.
+	indexes *toolIndexes
 
 	mu      sync.Mutex
 	jobs    map[string]*job
@@ -264,6 +267,7 @@ func New(cfg Config) (*Runner, error) {
 		schedules: map[string]*schedule{}, wake: make(chan struct{}, 1), approvals: map[string]*pendingApproval{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
 	r.root, r.cancelRoot = context.WithCancel(context.Background())
+	r.indexes = newToolIndexes(toolIndexTTL, cfg.Now)
 	r.lastContact = cfg.LastContact
 	if r.lastContact.IsZero() || r.lastContact.After(cfg.Now()) {
 		r.lastContact = cfg.Now()
@@ -462,11 +466,7 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}
-		keys, err := tools.LoadKeys(src.Keys)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
-		}
-		ix, err := tools.FetchIndex(context.Background(), mirror, keys, tools.FetchOpts{})
+		ix, err := r.mirrorIndex(context.Background(), image)
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}

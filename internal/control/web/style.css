@@ -586,6 +586,9 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
   cursor: pointer;
 }
 
+/* The tool sets above the tools picker: a labelled row of pill buttons. */
+.tool-sets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.35rem 0; }
+
 .chip.on {
   background: var(--accent);
   border-color: var(--accent);

@@ -1085,25 +1085,187 @@ function variablesPart(ed) {
 
 // --- tools ---
 
+// TOOLS_SEARCH_WAIT is how long a typed prefix waits before the runner is
+// asked. "curl" is five keystrokes and one question, not five.
+const TOOLS_SEARCH_WAIT = 250;
+
+// TOOL_SETS is a way to type several names at once, not a thing the harness
+// keeps: choosing one adds its tools as ordinary chips, and the file stores
+// the tools and nothing else, so a set can be renamed or dropped here
+// without touching a single harness on disk.
+//
+// Every name here must exist in the pinned main repository, the one the
+// runner fetches from (ADR-0026). A name that lives only in community, or
+// nowhere, makes a set that cannot be installed, so check a new name against
+// the mirror's APKINDEX before adding it: npm and go are both in community,
+// not main, which is why there is no Node package manager here and no Go
+// set at all. Nothing vouches for a name per runner, so a set that does name
+// a package this runner cannot reach is refused when the run starts - the
+// check that decides - but that is a failure to avoid, not to rely on.
+const TOOL_SETS = [
+  { name: "Python", tools: ["python3", "py3-pip"] },
+  { name: "Node", tools: ["nodejs"] },
+  { name: "C toolchain", tools: ["gcc", "g++", "make", "musl-dev"] },
+  { name: "HTTP and JSON", tools: ["curl", "jq"] },
+];
+
+// tools is the picker for spec.permissions.tools.install (ADR-0026).
+//
+// The names come from the runner as the owner types, because the runner is
+// the only place that knows both the image's own catalog and whether its
+// package mirror is answering; the Control Center relays and keeps no list
+// of its own. A name may still be typed that the runner does not list: it
+// is checked when the run starts, which is the check that decides, and a
+// picker that hid the field would hide the failure instead.
 function tools(ed) {
-  const { h } = ed.ui;
+  const { h, set } = ed.ui;
   const image = get(ed.doc, "spec.sandbox.image") || ed.ctx.limits.defaults.image;
+  const runners = runnersFor(ed, targetOf(ed.doc));
+  // One runner answers for the search. They usually agree, and asking each
+  // of them per keystroke would multiply the one thing the wait exists to
+  // keep down.
+  const source = runners[0] || null;
+  // What a runner reported in its own status costs no round trip, so it is
+  // the floor the search builds on - and it carries the versions the picker
+  // can show beside a name.
   const offered = new Map();
-  for (const r of runnersFor(ed, targetOf(ed.doc))) {
+  for (const r of runners) {
     for (const t of (r.status.tools || {})[image] || []) offered.set(t.split("@")[0], t);
   }
-  const chosen = get(ed.doc, "spec.permissions.tools.install") || [];
-  const names = [...new Set([...offered.keys(), ...chosen.map((t) => t.split("@")[0])])].sort();
-  const more = help(h, "Need another tool? Add it on the runner's page (Runners → the runner → Tools).");
-  if (names.length === 0) return [h("p", { class: "muted" }, "The image " + image + " offers no tools to install here."), more];
+
+  const chips = h("div", {});
+  const sets = h("div", {});
+  const query = h("input", { type: "search", placeholder: "Search tools to add", "aria-label": "Search tools", autocomplete: "off" });
+  const list = h("div", { class: "picker-list" });
+  let typed = "";
+  let seq = 0; // which search is the newest; an older answer is dropped
+  let timer = null;
+  let answer = { names: null, mirror: "", failed: "" };
+
+  const chosenNames = () => (get(ed.doc, "spec.permissions.tools.install") || []).map((t) => t.split("@")[0]);
+
+  const add = (name) => {
+    const n = String(name || "").trim();
+    if (n === "" || chosenNames().includes(n)) return;
+    put(ed.doc, "spec.permissions.tools.install", [...chosenNames(), n]);
+    changed(ed);
+    typed = "";
+    query.value = "";
+    render();
+  };
+  const drop = (name) => {
+    put(ed.doc, "spec.permissions.tools.install", chosenNames().filter((n) => n !== name));
+    changed(ed);
+    render();
+  };
+  // Adding a set is adding its tools one by one, minus the ones already
+  // chosen, so it never duplicates and never stores the set itself.
+  const addSet = (s) => {
+    const have = chosenNames();
+    const next = [...have, ...s.tools.filter((t) => !have.includes(t))];
+    if (next.length === have.length) return;
+    put(ed.doc, "spec.permissions.tools.install", next);
+    changed(ed);
+    render();
+  };
+
+  const render = () => {
+    const chosen = chosenNames();
+    set(chips, chosen.length === 0
+      ? h("p", { class: "muted" }, "No tools chosen.")
+      : h("ul", { class: "chips" }, chosen.map((n) => h("li", { class: "policy-chip" },
+          toolLabel(offered.get(n) || n),
+          h("button", { type: "button", "aria-label": "Remove " + n, onclick: () => drop(n) }, "×")))));
+
+    // A set whose tools are all chosen is not offered: a button that does
+    // nothing when pressed is worse than one that is gone.
+    const open = TOOL_SETS.filter((s) => s.tools.some((t) => !chosen.includes(t)));
+    set(sets, open.length === 0 ? null
+      : h("div", { class: "tool-sets" },
+          h("span", { class: "muted" }, "Start from a set: "),
+          open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
+            h("b", {}, s.name), h("span", { class: "muted" }, " - Add")))));
+
+    const rows = (answer.names || []).filter((n) => !chosen.includes(n));
+    const wanted = typed.trim();
+    // A name the runner did not list can still be added, but only when the
+    // listing is incomplete: with the mirror answering, the names it listed
+    // are the names that can be installed, and offering a name it did not
+    // list would be offering a run that fails. When the mirror is down or
+    // absent the listing is only what the image happens to carry, so a
+    // typed name is worth offering and the run is what checks it.
+    const listed = answer.mirror === "ok";
+    const free = wanted !== "" && !listed && !rows.includes(wanted) && !chosen.includes(wanted)
+      ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
+          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " - checked when the run starts"))
+      : null;
+    set(list,
+      answer.failed
+        ? h("p", { class: "muted" }, answer.failed + " You can still type a name; it is checked when the run starts.")
+        : null,
+      answer.mirror !== "" && answer.mirror !== "ok"
+        ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: its package mirror is not answering.")
+        : null,
+      answer.names !== null && answer.names.length === 0 && answer.mirror === "none"
+        ? h("p", { class: "muted" }, "The image " + image + " carries no tools, and this runner has no package mirror configured.")
+        : null,
+      rows.length === 0 && free === null && answer.failed === "" && answer.names === null
+        ? h("p", { class: "muted" }, "Looking for tools...")
+        : null,
+      rows.length === 0 && free === null && answer.names !== null && answer.names.length > 0
+        ? h("p", { class: "muted" }, "Every tool matching is already chosen.")
+        : null,
+      // Nothing matched and there is no way to add it anyway, so saying
+      // nothing would leave the owner staring at an empty box.
+      wanted !== "" && answer.names !== null && answer.names.length === 0 && free === null
+        ? h("p", { class: "muted" }, "Nothing the runner lists matches " + wanted + ".")
+        : null,
+      rows.map((n) => h("button", { type: "button", class: "picker-row", onclick: () => add(n) },
+        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - Add"))),
+      free);
+  };
+
+  const search = async () => {
+    const mine = ++seq;
+    if (source === null) {
+      answer = { names: null, mirror: "", failed: "No runner answers for this target." };
+      render();
+      return;
+    }
+    try {
+      const out = await ed.ui.api("GET", "/api/runners/" + encodeURIComponent(source.name)
+        + "/tools/available?image=" + encodeURIComponent(image) + "&q=" + encodeURIComponent(typed.trim()));
+      if (mine !== seq || !query.isConnected) return;
+      answer = { names: out.names || [], mirror: out.mirror || "", failed: "" };
+    } catch (err) {
+      if (mine !== seq || !query.isConnected) return;
+      answer = { names: null, mirror: "", failed: err.message || "The runner could not be reached." };
+    }
+    render();
+  };
+
+  query.addEventListener("input", () => {
+    typed = query.value;
+    clearTimeout(timer);
+    timer = setTimeout(search, TOOLS_SEARCH_WAIT);
+  });
+  query.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    // Enter is a browser's submit inside a form; adding what is typed is
+    // what this search box means by it.
+    e.preventDefault();
+    const first = walkAll(list).find((c) => c.classList && c.classList.contains("picker-row"));
+    if (first) first.click();
+    else if (typed.trim() !== "") add(typed);
+  });
+
+  render();
+  search();
   return [
-    help(h, "Installed into the sandbox before the agent starts, from the runner's checked package list. The agent cannot install anything else."),
-    h("div", { class: "checks" }, names.map((n) => checkbox(ed, toolLabel(offered.get(n) || n), chosen.some((t) => t.split("@")[0] === n), (on) => {
-      const next = on ? [...chosen, n] : chosen.filter((t) => t.split("@")[0] !== n);
-      put(ed.doc, "spec.permissions.tools.install", next);
-      changed(ed);
-    }))),
-    more,
+    help(h, "Installed into the sandbox before the agent starts. The agent cannot install anything else."),
+    chips,
+    sets,
+    h("div", { class: "picker" }, query, list),
   ];
 }
 

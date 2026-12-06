@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,6 +85,37 @@ func TestParseIndexAndClosure(t *testing.T) {
 	ix2 := mustIndex(t, indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: cA, Deps: []string{"nosuch"}}))
 	if _, err := ix2.Closure("alpha", "1.0-r0", nil); err == nil {
 		t.Error("a missing dependency was accepted")
+	}
+}
+
+// TestIndexNames covers the picker's suggestions: a prefix decides what
+// matches, the order is sorted so the same typing gives the same list, and
+// the limit is the bound that keeps one answer from being the whole index.
+func TestIndexNames(t *testing.T) {
+	ix := mustIndex(t, indexText(
+		IndexPkg{Name: "git", Version: "2.47-r0", Checksum: "Q1a"},
+		IndexPkg{Name: "github-cli", Version: "2.63-r0", Checksum: "Q1b"},
+		IndexPkg{Name: "make", Version: "4.4-r2", Checksum: "Q1c"},
+	))
+	if got := ix.Names("", 10); !slices.Equal(got, []string{"git", "github-cli", "make"}) {
+		t.Errorf("Names(\"\") = %v, want all three, sorted", got)
+	}
+	if got := ix.Names("git", 10); !slices.Equal(got, []string{"git", "github-cli"}) {
+		t.Errorf("Names(\"git\") = %v", got)
+	}
+	if got := ix.Names("nosuch", 10); len(got) != 0 {
+		t.Errorf("Names(\"nosuch\") = %v, want none", got)
+	}
+	if got := ix.Names("", 2); !slices.Equal(got, []string{"git", "github-cli"}) {
+		t.Errorf("Names with a limit of 2 = %v, want the first two", got)
+	}
+	// A caller that does not bound the ask gets nothing, not the whole index:
+	// an empty prefix with no limit is every package the mirror carries.
+	if got := ix.Names("", 0); got != nil {
+		t.Errorf("Names with no limit = %v, want none", got)
+	}
+	if got := ix.Names("", -1); got != nil {
+		t.Errorf("Names with a negative limit = %v, want none", got)
 	}
 }
 

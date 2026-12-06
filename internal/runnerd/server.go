@@ -51,6 +51,7 @@ import (
 //	DELETE /v1/plugins/{name}
 //	GET  /v1/plugins/{name}/log the plugin's last run's console
 //	GET  /v1/credentials        the credentials it can broker, without secrets
+//	GET  /v1/tools/available    the tool names it can offer (ADR-0026)
 //
 // Every request counts as contact (runner.Runner.Contact).
 
@@ -90,6 +91,7 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
 	mux.HandleFunc("GET /v1/approvals/decisions", s.approvalDecisions)
 	mux.HandleFunc("POST /v1/approvals/{id}", s.decide)
+	mux.HandleFunc("GET /v1/tools/available", s.toolsAvailable)
 	mux.HandleFunc("GET /v1/events", s.events)
 	mux.HandleFunc("POST /v1/kill", s.kill)
 	mux.HandleFunc("POST /v1/resume", s.resume)

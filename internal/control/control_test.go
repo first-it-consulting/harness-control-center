@@ -555,6 +555,14 @@ func (uiProvider) Run(ctx context.Context, s sandbox.Spec, console io.Writer) (s
 
 func startRunner(t *testing.T) string {
 	t.Helper()
+	return startRunnerTuned(t, func(c runner.Config) runner.Config { return c })
+}
+
+// startRunnerTuned starts a runner daemon the plain way and then hands its
+// configuration to tune, so a test can give one runner a catalog, a mirror
+// or nothing at all without restating the rest. It returns the socket.
+func startRunnerTuned(t *testing.T, tune func(runner.Config) runner.Config) string {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix sockets")
 	}
@@ -565,8 +573,9 @@ func startRunner(t *testing.T) string {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	r, err := runner.New(runner.Config{Provider: uiProvider{}, Images: []string{"base"}, MaxConcurrent: 2,
+	cfg := tune(runner.Config{Provider: uiProvider{}, Images: []string{"base"}, MaxConcurrent: 2,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state)})
+	r, err := runner.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
