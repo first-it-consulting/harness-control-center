@@ -60,8 +60,16 @@ anything about.
   Accepted: the user decided community tools are worth it. The controls
   that still apply are the ones ADR-0026 already lists - the signed
   index, the `C:` binding, `apk`'s own verification in the guest, the
-  `HCC_TOOLS` deny list and the byte caps - and an operator who wants
+  `HCC_TOOLS_DENY` deny list and the byte caps - and an operator who wants
   only `main` names only `main`.
+- **The deny list gets its own name.** It was `HCC_TOOLS`, read from the
+  environment or from `/etc/hcc/tools` - but that file is the image's tool
+  catalog, written by `install-runner.sh`, so every tool the image offered
+  was also denied and no harness could ask for one. It is now
+  `HCC_TOOLS_DENY` / `/etc/hcc/tools-deny`, empty by default. The migration
+  moves an old catalog file aside as `tools.pre-0027` with a note rather
+  than carrying its names into the brake: an update must not start
+  refusing the catalog it was installed with.
 - The explanation and the risk rating name both repositories plainly:
   the policy sees a package name and cannot know which repository carries
   it, or even whether the pick is already in the image's catalog.

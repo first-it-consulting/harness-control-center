@@ -14,6 +14,10 @@
 # HCC_TOOLS lists the Alpine packages the claude-code image offers as
 # tools (ADR-0010); set it to "" for none. Without it, a runner keeps the
 # list it was installed with (/etc/hcc/tools), else gets the default.
+#
+# HCC_TOOLS_DENY is the separate brake (ADR-0026): names no harness may
+# ask for, however the image or the mirror offers them. Empty by default;
+# it is written to /etc/hcc/tools-deny and read back by later updates.
 set -euo pipefail
 
 HCC_BIN=$1
@@ -349,6 +353,27 @@ network:
   proxyPort: 3128
 CONF
 sudo chmod 0644 /etc/hcc/runner.yaml
+
+# The deny list is its own file (ADR-0026, amended). Until ADR-0027 the
+# runner read HCC_TOOLS, else /etc/hcc/tools - which is the catalog written
+# just below - as the deny list, so a host refused every tool its own image
+# offered. An update must not turn a catalog into a brake, so the old file
+# is moved aside once, with a note, and the new one starts empty. An
+# explicit HCC_TOOLS_DENY still wins, and a deny list already on the host
+# is kept.
+if [[ -n ${HCC_TOOLS_DENY+set} ]]; then
+	printf '%s\n' "$HCC_TOOLS_DENY" | sudo tee /etc/hcc/tools-deny >/dev/null
+elif ! sudo test -f /etc/hcc/tools-deny; then
+	printf '' | sudo tee /etc/hcc/tools-deny >/dev/null
+fi
+if [[ -z ${HCC_TOOLS_DENY+set} ]] && ! sudo test -f /etc/hcc/tools.pre-0027 && sudo test -f /etc/hcc/tools; then
+	{
+		printf '# Moved aside by install-runner.sh. This is the image tool catalog, not a\n'
+		printf '# deny list; the runner no longer reads it as one (ADR-0027).\n'
+		sudo cat /etc/hcc/tools
+	} | sudo tee /etc/hcc/tools.pre-0027 >/dev/null
+fi
+sudo chmod 0644 /etc/hcc/tools-deny
 # The tool list, so that an update keeps it.
 printf '%s\n' "$TOOLS" | sudo tee /etc/hcc/tools >/dev/null
 sudo chmod 0644 /etc/hcc/tools

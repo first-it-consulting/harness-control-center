@@ -403,13 +403,20 @@ func (r *Runner) check(h *spec.Harness) error {
 }
 
 // resolveTools returns the packages h installs and their files.
-// denyList is the admin's brake: the names in HCC_TOOLS, or in the file it
-// names when the environment does not carry it, are refused even when a
-// harness asks for them.
+//
+// denyList is the admin's brake: the names in HCC_TOOLS_DENY, or in
+// /etc/hcc/tools-deny when the environment does not carry it, are refused
+// even when a harness asks for them. It is empty unless an admin fills it
+// in.
+//
+// It used to read HCC_TOOLS, else /etc/hcc/tools. That file is not a deny
+// list: install-runner.sh writes the image's tool catalog to it, so every
+// tool the image offered was also refused and no harness could ask for
+// one. The brake now has a file and a variable of its own.
 func (r *Runner) denyList() map[string]bool {
-	src := os.Getenv("HCC_TOOLS")
+	src := os.Getenv("HCC_TOOLS_DENY")
 	if src == "" {
-		if b, err := os.ReadFile("/etc/hcc/tools"); err == nil {
+		if b, err := os.ReadFile("/etc/hcc/tools-deny"); err == nil {
 			src = string(b)
 		}
 	}
