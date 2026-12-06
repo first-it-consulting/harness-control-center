@@ -1,0 +1,318 @@
+package local
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
+	"github.com/first-it-consulting/harness-control-center/internal/tools"
+)
+
+// The keys the binary carries are the keys it pins. A key that drifted
+// from its pin would silently change what the mirror's index is checked
+// against, which is the whole trust anchor of on-demand tools (ADR-0026).
+func TestPinnedAlpineKeys(t *testing.T) {
+	entries, err := fs.ReadDir(alpineKeys, "keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("this build carries no Alpine keys")
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		name := e.Name()
+		seen[name] = true
+		want, ok := alpineKeySHA256[name]
+		if !ok {
+			t.Errorf("keys/%s is embedded but not pinned", name)
+			continue
+		}
+		data, err := alpineKeys.ReadFile(filepath.Join("keys", name))
+		if err != nil {
+			t.Errorf("keys/%s: %v", name, err)
+			continue
+		}
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != want {
+			t.Errorf("keys/%s does not match its pin", name)
+		}
+		if !strings.HasPrefix(string(data), "-----BEGIN PUBLIC KEY-----") {
+			t.Errorf("keys/%s is not a public key", name)
+		}
+	}
+	for name := range alpineKeySHA256 {
+		if !seen[name] {
+			t.Errorf("keys/%s is pinned but not embedded", name)
+		}
+	}
+}
+
+// writeAlpineKeys puts the pinned keys where the runner reads them, and
+// puts them back when something else changed the directory.
+func TestWriteAlpineKeys(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tools-keys")
+	if err := writeAlpineKeys(dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(alpineKeySHA256) {
+		t.Fatalf("wrote %d keys, want %d", len(got), len(alpineKeySHA256))
+	}
+	for name, want := range alpineKeySHA256 {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != want {
+			t.Errorf("%s was not written as pinned", name)
+		}
+	}
+	// A key someone swapped is replaced by the pinned one, not trusted.
+	victim := filepath.Join(dir, alpineKeySHA256Name(t))
+	if err := os.WriteFile(victim, []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAlpineKeys(dir); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) == "not a key" {
+		t.Error("a changed key was kept")
+	}
+}
+
+func alpineKeySHA256Name(t *testing.T) string {
+	t.Helper()
+	for name := range alpineKeySHA256 {
+		return name
+	}
+	t.Fatal("no pinned keys")
+	return ""
+}
+
+// The local runner fetches aarch64 packages from the pinned release: the
+// vz images are arm64, so its host architecture would be the wrong
+// directory of the mirror, and without the repositories nothing is
+// fetched at all (ADR-0027).
+func TestLocalConfigCarriesTheMirror(t *testing.T) {
+	dir := t.TempDir()
+	l := Layout{Dir: dir}
+	for _, p := range []string{l.tools(), l.toolsList()} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := l.runnerConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.Images["claude-code"].Tools
+	if got == nil {
+		t.Fatal("the claude-code image has no tools")
+	}
+	if got.Arch != "aarch64" {
+		t.Errorf("arch = %q, want aarch64 (the vz images are arm64)", got.Arch)
+	}
+	if !slices.Equal(got.Repos, []string{"main", "community"}) {
+		t.Errorf("repos = %v, want main then community", got.Repos)
+	}
+	if got.Mirror != "https://dl-cdn.alpinelinux.org/alpine/v3.24" {
+		t.Errorf("mirror = %q", got.Mirror)
+	}
+	if got.Keys != l.keys() {
+		t.Errorf("keys = %q, want %q", got.Keys, l.keys())
+	}
+	if !tools.ValidArch(got.Arch) {
+		t.Errorf("arch %q is not one the tools package accepts", got.Arch)
+	}
+	for _, r := range got.Repos {
+		if !tools.ValidRepo(r) {
+			t.Errorf("repository %q is not one the tools package accepts", r)
+		}
+	}
+}
+
+// The config the local runner writes is one the runner accepts, and the
+// keys it names are the ones on disk.
+func TestWriteConfigLeavesAWorkingToolSource(t *testing.T) {
+	dir := t.TempDir()
+	l := Layout{Dir: dir}
+	if err := os.MkdirAll(filepath.Dir(l.toolsList()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.tools(), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.toolsList(), []byte("git jq\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	created, err := l.writeConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created {
+		t.Fatal("no config was written")
+	}
+	keys, err := os.ReadDir(l.keys())
+	if err != nil {
+		t.Fatalf("the keys are not where the config points: %v", err)
+	}
+	if len(keys) != len(alpineKeySHA256) {
+		t.Errorf("%d keys written, want %d", len(keys), len(alpineKeySHA256))
+	}
+}
+
+// Without a catalog the image offers no tools at all, and the config must
+// not name a mirror for it: an image without a catalog cannot serve a
+// job's tools.
+func TestLocalConfigWithoutACatalog(t *testing.T) {
+	l := Layout{Dir: t.TempDir()}
+	c, err := l.runnerConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Images["claude-code"].Tools != nil {
+		t.Error("an image with no catalog got a tool source")
+	}
+}
+
+// The Alpine release this package fetches from is the one the vz images
+// are built from. Two pins of one release must not drift apart: packages
+// from a newer release may not install into an older image.
+func TestAlpinePinMatchesTheImageBuild(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "hack", "vz", "inputs.sh"))
+	if err != nil {
+		t.Skipf("no image build script to compare with: %v", err)
+	}
+	m := regexp.MustCompile(`(?m)^ALPINE_VERSION=(\S+)$`).FindSubmatch(data)
+	if m == nil {
+		t.Fatal("hack/vz/inputs.sh pins no ALPINE_VERSION")
+	}
+	if string(m[1]) != alpineVersion {
+		t.Errorf("hack/vz/inputs.sh builds Alpine %s, this package fetches %s", m[1], alpineVersion)
+	}
+}
+
+// A runner.yaml an older "hcc local up" wrote names only the catalog. The
+// mirror this build fetches from is added to it, and nothing else in the
+// file - including what the Control Center's runner page writes - changes.
+func TestFillToolsSource(t *testing.T) {
+	dir := t.TempDir()
+	l := Layout{Dir: dir}
+	original := "# Written by \"hcc local up\"; change it in the Control Center.\n" +
+		"target: local\n" +
+		"runnerUser: agent\n" +
+		"stateDir: " + l.path("state") + "\n" +
+		"provider: vz\n" +
+		"vz:\n" +
+		"  stagingDir: " + l.path("staging") + "\n" +
+		"  imageRoot: " + l.images() + "\n" +
+		"pricing:\n" +
+		"  claude-sonnet-5-5: {input: 3, output: 15}\n" +
+		"retention:\n" +
+		"  maxJobs: 42\n" +
+		"images:\n" +
+		"  claude-code:\n" +
+		"    kernel: " + l.kernel() + "\n" +
+		"    rootfs: " + l.claudeRootFS() + "\n" +
+		"    tools:\n" +
+		"      drive: " + l.tools() + "\n" +
+		"      packages: " + l.toolsList() + "\n"
+	if err := os.WriteFile(l.Config(), []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := l.fillToolsSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("an old config was left without a mirror")
+	}
+	got, err := os.ReadFile(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	for _, want := range []string{
+		"# Written by \"hcc local up\"; change it in the Control Center.\n",
+		"pricing:", "claude-sonnet-5-5: {input: 3, output: 15}", "maxJobs: 42",
+		"mirror: " + mirrorURL(), "arch: aarch64", "keys: " + l.keys(),
+		"drive: " + l.tools(), "packages: " + l.toolsList(),
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the rewritten config lacks %q:\n%s", want, s)
+		}
+	}
+	for _, r := range mirrorRepos {
+		if !strings.Contains(s, "- "+r+"\n") {
+			t.Errorf("no %s repository:\n%s", r, s)
+		}
+	}
+	// The file is still one the runner accepts, and the keys it names are
+	// the ones on disk.
+	if _, err := runnerd.LoadConfig(l.Config()); err != nil {
+		t.Fatalf("the rewritten config does not load: %v\n%s", err, s)
+	}
+
+	// Running it again changes nothing.
+	again, err := l.fillToolsSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again {
+		t.Error("a config that already names the mirror was rewritten again")
+	}
+
+	// What the user set is kept: a mirror of their own is not replaced.
+	if err := os.WriteFile(l.Config(), []byte(strings.Replace(s,
+		"mirror: "+mirrorURL(), "mirror: https://mirror.example/alpine/v3.24", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.fillToolsSource(); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(kept), "mirror: https://mirror.example/alpine/v3.24") {
+		t.Error("the user's own mirror was replaced")
+	}
+}
+
+// An image without a tools block has nothing to fill in, and a config that
+// is not YAML is reported rather than rewritten.
+func TestFillToolsSourceNothingToDo(t *testing.T) {
+	l := Layout{Dir: t.TempDir()}
+	if err := os.WriteFile(l.Config(), []byte("target: local\nimages:\n  base:\n    kernel: /k\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := l.fillToolsSource(); err != nil || changed {
+		t.Errorf("fillToolsSource = %v, %v, want nothing to do", changed, err)
+	}
+	if err := os.WriteFile(l.Config(), []byte("target: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.fillToolsSource(); err == nil {
+		t.Error("a broken config was accepted")
+	}
+	if _, err := os.Stat(l.Config() + ".new"); !os.IsNotExist(err) {
+		t.Errorf("a half-written config was left: %v", err)
+	}
+}
