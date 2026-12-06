@@ -1002,11 +1002,16 @@ func (r *Runner) Status() Status {
 			offered[name] = cat.Packages()
 		}
 	}
-	return Status{
+	st := Status{
 		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
 		Running: r.running, Queued: len(r.queue), Killed: r.killed, Schedules: len(r.schedules), Tools: offered,
 		LastContact: r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
+	if r.cfg.ToolCache != nil {
+		tc := r.toolCacheStatus()
+		st.ToolCache = &tc
+	}
+	return st
 }
 
 // Get returns a snapshot of one job.

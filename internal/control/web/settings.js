@@ -12,13 +12,20 @@ function short(d) {
 
 // settingsPanel shows a runner's settings as a form in the page (the
 // runner's detail page); done is called after a save.
+//
+// ui.canUpdate() says whether the page has an "Update runner" button for
+// this runner right now. The notice below points at that button, and the
+// button is not always there: it needs a newer version to install, which a
+// runner this Control Center knows nothing newer about does not have.
 export function settingsPanel(ui, r, done) {
-  const { h, api, set } = ui;
+  const { h, api, set, canUpdate } = ui;
   const box = h("div", {}, h("p", { class: "muted" }, "Asking " + r.name + "…"));
   api("GET", "/api/runners/" + encodeURIComponent(r.name) + "/settings").then(
     (v) => set(box, settingsForm(ui, r, v, done)),
     (err) => set(box, err.data && err.data.needUpdate
-      ? h("div", { class: "notice-box" }, r.name + " runs an older version that cannot change its settings from here yet. Update it first (“Update runner” above).")
+      ? h("div", { class: "notice-box" }, r.name + " runs an older version that cannot change its settings from here yet. " +
+        (canUpdate && canUpdate() ? "Update it first (“Update runner” above)."
+          : "Update it on the machine that runs it first."))
       : h("div", { class: "error-box" }, "Could not ask " + r.name + ": " + err.message)));
   return box;
 }
