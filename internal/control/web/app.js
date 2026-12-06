@@ -919,6 +919,22 @@ function updateTo(r) {
   return r.ssh && r.status && v && v !== "unknown" && r.status.version !== v ? v : "";
 }
 
+// hasUpdateButton says whether the page offers r an "Update runner" button.
+// runnerActions draws it and settings.js points at it, so the two have to
+// agree on when it exists: a sentence that names a button the page does not
+// show sends its reader looking for something that is not there. It is a
+// function and not a value because installable and the runner's own version
+// both arrive after the page is built.
+function hasUpdateButton(r) {
+  return !r.installing && !!(updateTo(r) || r.localUpdate);
+}
+
+// DOWN is what the runner page says when the runner does not answer. It is a
+// constant because the runner's own error is compared against it: an error
+// that reads the same as the summary would otherwise earn a Details
+// disclosure that opens onto the sentence already on the screen.
+const DOWN = "The runner does not answer.";
+
 // elapsed says how long ago an ISO time was, in minutes and seconds.
 function elapsed(since) {
   const secs = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
@@ -942,6 +958,32 @@ function installingNotice(r) {
     r.installing.step && h("p", { class: "muted" }, "Now: " + r.installing.step));
 }
 
+// statusCard paints the runner's Status card: what it is doing, or why it
+// cannot be asked. update is the version an update would bring, "" when
+// there is none. A function of its own so its rule can be run - app.js
+// cannot be imported in the view harness.
+function statusCard(el, r, update) {
+  const st = r.status;
+  // The runner's own words, and only when they say something the sentence
+  // above does not: a raw error that reads the same as the summary would
+  // open a disclosure onto the line already on the screen.
+  const detail = r.error && r.error !== DOWN ? r.error : "";
+  set(el, h("h2", {}, "Status"), installingNotice(r),
+    !st && h("p", { class: "muted" }, DOWN),
+    detail && h("details", {}, h("summary", {}, "Details"),
+      h("div", { class: "error-box" }, detail)),
+    st ? h("dl", { class: "facts" },
+      h("dt", {}, "Runs agents for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Agents choose this runner with this target.")),
+      h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting (at most " + st.maxConcurrent + " at once)"),
+      h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules), st.contactTimeout && h("span", { class: "muted note" },
+        "Paused if nobody contacts this runner for " + st.contactTimeout + "; this Control Center does every 5 minutes while it runs.")),
+      h("dt", {}, "Last contact"), h("dd", {}, fmtTime(st.lastContact)),
+      h("dt", {}, "Sandbox images"), h("dd", {}, st.images.join(", ")),
+      h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && h("span", { class: "muted note" },
+        r.localUpdate ? "This Control Center is " + update + "; the runner still runs the older one until it is updated." : "Version " + update + " is available.")))
+      : null);
+}
+
 // runnerActions are the buttons a runner offers wherever it is shown;
 // after is called once one of them changed something.
 function runnerActions(r, pending, after) {
@@ -962,7 +1004,7 @@ function runnerActions(r, pending, after) {
     st && st.killed && h("button", { onclick: act("resume", r.name + " accepts jobs again. Its schedules stay paused until you resume them.") }, "Accept jobs again"),
     r.installing && r.ssh && h("button", { class: "primary", onclick: () => installRunner(r, update || (st && st.version), after) }, "Show progress"),
     !r.installing && r.ssh && !pending && !st && h("button", { class: "primary", onclick: () => installRunner(r, undefined, after) }, "Install Runner"),
-    !r.installing && update && h("button", { class: "primary", onclick: () => r.localUpdate ? updateLocal(r, after) : installRunner(r, update, after) }, "Update runner"),
+    hasUpdateButton(r) && h("button", { class: "primary", onclick: () => r.localUpdate ? updateLocal(r, after) : installRunner(r, update, after) }, "Update runner"),
   ];
 }
 
@@ -1049,7 +1091,6 @@ async function runnerView(name) {
         h("a", { href: "#/runs/" + encodeURIComponent(name) }, "All runs on this runner")));
   };
   const paint = () => {
-    const st = r.status;
     const update = updateTo(r) || r.localUpdate || "";
     set(head,
       h("div", {}, h("h1", {}, r.name, " ", runnerBadge(r, false)), h("p", { class: "muted" }, r.ssh ? "Reached over ssh: " + r.ssh : "On this computer: " + r.socket)),
@@ -1064,21 +1105,7 @@ async function runnerView(name) {
           }
         } }, "Remove"),
         h("a", { class: "button", href: "#/runners" }, "Back")));
-    set(status, h("h2", {}, "Status"), installingNotice(r),
-      r.error && h("div", {},
-        h("p", { class: "muted" }, "The runner does not answer."),
-        h("details", {}, h("summary", {}, "Details"),
-          h("div", { class: "error-box" }, r.error))),
-      st ? h("dl", { class: "facts" },
-        h("dt", {}, "Runs agents for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Agents choose this runner with this target.")),
-        h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting (at most " + st.maxConcurrent + " at once)"),
-        h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules), st.contactTimeout && h("span", { class: "muted note" },
-          "Paused if nobody contacts this runner for " + st.contactTimeout + "; this Control Center does every 5 minutes while it runs.")),
-        h("dt", {}, "Last contact"), h("dd", {}, fmtTime(st.lastContact)),
-        h("dt", {}, "Sandbox images"), h("dd", {}, st.images.join(", ")),
-        h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && h("span", { class: "muted note" },
-          r.localUpdate ? "This Control Center is " + update + "; the runner still runs the older one until it is updated." : "Version " + update + " is available.")))
-        : h("p", { class: "muted" }, "The runner does not answer."));
+    statusCard(status, r, update);
     // What the runner holds, read-only. Choosing what an agent may install
     // happens in the agent's own harness now (ADR-0026), so this card no
     // longer maintains anything: rebuilding an image to change its catalog
@@ -1094,7 +1121,8 @@ async function runnerView(name) {
 
   // The forms are made once: a refresh must not undo what is being typed.
   const settings = h("div", { class: "card" }, h("h2", {}, "Settings"),
-    r.status ? settingsPanel({ h, api, set, say }, r, reload) : h("p", { class: "muted" }, "Settings can be changed while the runner answers."));
+    r.status ? settingsPanel({ h, api, set, say, canUpdate: () => hasUpdateButton(r) }, r, reload)
+      : h("p", { class: "muted" }, "Settings can be changed while the runner answers."));
   const fields = runnerFields(r);
   const problem = h("div", {});
   const connection = h("form", { class: "card", onsubmit: async (ev) => {

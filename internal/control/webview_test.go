@@ -2597,6 +2597,138 @@ console.log("OK");
 	}
 }
 
+// TestRunnerPageUpdateAndDown checks two things the runner page's own
+// screenshots got wrong.
+//
+// The Settings card tells an owner whose runner is too old to press
+// "Update runner", and that button is not always on the page: it needs a
+// newer version to install, which an ssh runner already on the newest one
+// does not have, and a runner on this computer has one only when this
+// Control Center runs a different version. A sentence may not name a button
+// the page does not show.
+//
+// A runner that does not answer used to say so twice - once above the
+// Details disclosure and once as the card's own body - and the disclosure
+// could open onto the same sentence again. Details earns its place only
+// when the runner's own words say something the summary does not.
+//
+// app.js cannot be imported here, so the page's update helpers and its
+// Status card are taken verbatim and run against the real DOM stub.
+func TestRunnerPageUpdateAndDown(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	i := strings.Index(src, "let installable = null;")
+	j := strings.Index(src[i:], "// runnerCard is a runner on the overview")
+	if i < 0 || j < 0 {
+		t.Fatal("app.js no longer holds the runner page's update helpers")
+	}
+	taken := src[i : i+j]
+	for _, name := range []string{"hasUpdateButton", "statusCard", "installingNotice", "const DOWN"} {
+		if !strings.Contains(taken, name) {
+			t.Fatalf("the taken text lost %s - app.js changed shape", name)
+		}
+	}
+	runViewTest(t, `
+const { settingsPanel } = await import(new URL("__SETTINGS_JS__"));
+// append and set mirror app.js: nodes go in as they are, strings become
+// text nodes, and a null child (a part shown only sometimes) is skipped.
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const set = (el, ...kids) => { el.replaceChildren(); append(el, kids); };
+const fmtTime = (s) => String(s);
+`+taken+`
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const count = (s, needle) => s.split(needle).length - 1;
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
+
+const facts = { version: "1.0.0", target: "hcc-dev", running: 0, queued: 0, maxConcurrent: 2,
+  schedules: 0, lastContact: "2026-12-06T00:00:00Z", images: ["claude-code"] };
+const overSsh = { name: "dev", ssh: "hcc-dev", status: facts };
+const onThisMac = { name: "mac", socket: "/tmp/hcc.sock", status: facts };
+const updates = (r) => runnerActions(r, false, () => {}).filter((b) => b && b.textContent === "Update runner").length;
+
+// An ssh runner on an older version than this Control Center carries: the
+// button is on the page.
+installable = { version: "2.0.0" };
+eq(updates(overSsh), 1, "the Update runner button on an ssh runner with an update to take");
+eq(hasUpdateButton(overSsh), true, "hasUpdateButton for that same runner");
+
+// Already on the newest version: nothing to update to, so no button.
+installable = { version: "1.0.0" };
+eq(updates(overSsh), 0, "the Update runner button with nothing newer to install");
+eq(hasUpdateButton(overSsh), false, "hasUpdateButton when the runner is current");
+
+// A version this Control Center could not read offers nothing either.
+installable = { version: "unknown" };
+eq(hasUpdateButton(overSsh), false, "hasUpdateButton when the installable version is unknown");
+
+// A runner on this computer is never offered an ssh update; only the
+// Control Center's own newer version puts a button there.
+installable = { version: "2.0.0" };
+eq(hasUpdateButton(onThisMac), false, "hasUpdateButton on a local runner with no localUpdate");
+eq(updates(onThisMac), 0, "the Update runner button on a local runner with no localUpdate");
+eq(hasUpdateButton({ ...onThisMac, localUpdate: "2.0.0" }), true, "hasUpdateButton on a local runner this Control Center can update");
+
+// Mid-install the page shows progress, not another update.
+eq(hasUpdateButton({ ...overSsh, installing: { started: "2026-12-06T00:00:00Z" } }), false, "hasUpdateButton while an install runs");
+
+// The Settings notice, against a runner whose settings cannot be read.
+const notice = async (r) => {
+  const box = settingsPanel({ h, set, canUpdate: () => hasUpdateButton(r),
+    api: async () => { throw Object.assign(new Error("boom"), { data: { needUpdate: true } }); } }, r, () => {});
+  await new Promise((res) => setTimeout(res, 0));
+  return text(box);
+};
+installable = { version: "2.0.0" };
+let said = await notice(overSsh);
+if (!said.includes("Update it first (“Update runner” above).")) {
+  throw new Error("the notice does not point at the button that is there: " + said);
+}
+installable = { version: "1.0.0" };
+said = await notice(overSsh);
+if (said.includes("Update runner")) {
+  throw new Error("the notice names a button the page does not show: " + said);
+}
+if (!said.includes("Update it on the machine that runs it first.")) {
+  throw new Error("the notice does not say what to do instead: " + said);
+}
+
+// A runner that does not answer says so once, however its error reads.
+const refused = "dial unix /run/hcc/runner.sock: connect: connection refused";
+const down = document.createElement("div");
+statusCard(down, { name: "dev", ssh: "hcc-dev", error: refused }, "");
+// Counted on the card itself: its textContent is the whole subtree once,
+// where walking it would count every nested element again.
+eq(count(down.textContent, "The runner does not answer."), 1, "the down sentence on a dead runner");
+if (byTag(down, "details").length !== 1) throw new Error("a raw error that says something new has no Details");
+if (!text(down).includes("connection refused")) throw new Error("the raw error is lost: " + text(down));
+
+// An error that reads the same as the summary gets no disclosure that would
+// open onto the line already on the screen.
+const same = document.createElement("div");
+statusCard(same, { name: "dev", ssh: "hcc-dev", error: DOWN }, "");
+eq(byTag(same, "details").length, 0, "Details over the same sentence");
+eq(count(same.textContent, "The runner does not answer."), 1, "the down sentence when the error repeats it");
+
+// And a runner that answers keeps its facts and is not called down.
+const up = document.createElement("div");
+statusCard(up, overSsh, "2.0.0");
+if (text(up).includes("does not answer")) throw new Error("an answering runner is said to be down: " + text(up));
+if (!text(up).includes("claude-code")) throw new Error("the facts are gone: " + text(up));
+if (!text(up).includes("Version 2.0.0 is available.")) throw new Error("the version note is gone: " + text(up));
+console.log("OK");
+`, map[string]string{"SETTINGS_JS": "settings.js"})
+}
+
 func TestSessionViewGoneSession(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));
