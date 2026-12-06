@@ -1246,8 +1246,7 @@ function installRunner(r, version, after = runnersView) {
   h("h1", {}, verb + " runner on " + r.name),
   // The install dialog no longer names tools: with on-demand packages
   // (ADR-0026) an agent installs what its harness lists, and rebuilding an
-  // image to change a catalog is obsolete. The route still accepts a tools
-  // field; nothing in the page sends one any more.
+  // image to change a catalog is obsolete. The route refuses a tools field.
   st
     ? h("p", {}, "This updates the runner on ", h("code", {}, r.ssh), " from " + (st.version || "an unknown version") + " to " + version +
       ": it replaces its programs, rebuilds the VM images if they changed, and restarts its service. Its credentials and settings stay.")

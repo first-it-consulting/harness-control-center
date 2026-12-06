@@ -199,10 +199,10 @@ func TestRunnerInstallValidationAndFailure(t *testing.T) {
 
 func TestRunnerInstallOnlyOverSSH(t *testing.T) {
 	inst := newRunnerInstaller()
-	if err := inst.start(RunnerRef{Name: "mac", Socket: "/tmp/hcc.sock"}, "", nil, nil); err == nil || !strings.Contains(err.Error(), "over ssh") {
+	if err := inst.start(RunnerRef{Name: "mac", Socket: "/tmp/hcc.sock"}, "", nil); err == nil || !strings.Contains(err.Error(), "over ssh") {
 		t.Fatalf("socket runner: %v", err)
 	}
-	if err := inst.start(RunnerRef{Name: "bad", SSH: "-oProxyCommand=x"}, "", nil, nil); err == nil {
+	if err := inst.start(RunnerRef{Name: "bad", SSH: "-oProxyCommand=x"}, "", nil); err == nil {
 		t.Fatal("an invalid ssh host was accepted")
 	}
 }
@@ -220,7 +220,7 @@ func TestRunnerInstallPasswordIsCleared(t *testing.T) {
 		return nil
 	}
 	password := []byte("secret")
-	if err := inst.start(RunnerRef{Name: "agent", SSH: "host"}, "", password, nil); err != nil {
+	if err := inst.start(RunnerRef{Name: "agent", SSH: "host"}, "", password); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -412,9 +412,10 @@ func TestRunnerShowsItIsInstalling(t *testing.T) {
 	}
 }
 
-// A new tool list goes to install-runner.sh as HCC_TOOLS; without one the
-// runner keeps its list; names are checked (they enter a shell command).
-func TestRunnerInstallTools(t *testing.T) {
+// An install never builds a tool list into an image: tools are fetched on
+// demand (ADR-0026). A client that still sends the removed field is told
+// so plainly, rather than being ignored or shown the decoder's complaint.
+func TestRunnerInstallRefusesTools(t *testing.T) {
 	ts := newTestServer(t)
 	fake := &fakeInstallCommands{}
 	ts.s.installs.findSource = func() (string, error) { return "/src/hcc", nil }
@@ -429,34 +430,35 @@ func TestRunnerInstallTools(t *testing.T) {
 		}
 		return ""
 	}
-	start := func(body map[string]any) int {
+	start := func(body map[string]any) (int, map[string]any) {
 		var out map[string]any
 		code := ts.do(http.MethodPost, "/api/runners/agent/install", body, &out)
 		if code == http.StatusAccepted {
 			waitRunnerInstall(t, ts, "agent")
 		}
-		return code
+		return code, out
 	}
-	base := map[string]any{"target": "server:agent", "confirmed": true}
-	if code := start(base); code != http.StatusAccepted || strings.Contains(installScript(), "HCC_TOOLS") {
-		t.Fatalf("without tools: %d %s", code, installScript())
+	if code, _ := start(map[string]any{"target": "server:agent", "confirmed": true}); code != http.StatusAccepted ||
+		strings.Contains(installScript(), "HCC_TOOLS") {
+		t.Fatalf("install: %d %s", code, installScript())
 	}
-	fake.mu.Lock()
-	fake.commands = nil
-	fake.mu.Unlock()
-	withTools := map[string]any{"target": "server:agent", "confirmed": true, "tools": []string{"git", "jq", "py3-requests", "g++"}}
-	if code := start(withTools); code != http.StatusAccepted || !strings.Contains(installScript(), `HCC_TOOLS="git jq py3-requests g++"; export HCC_TOOLS`) {
-		t.Fatalf("with tools: %d %s", code, installScript())
-	}
-	fake.mu.Lock()
-	fake.commands = nil
-	fake.mu.Unlock()
-	if code := start(map[string]any{"target": "server:agent", "confirmed": true, "tools": []string{}}); code != http.StatusAccepted || !strings.Contains(installScript(), `HCC_TOOLS=""`) {
-		t.Errorf("no tools at all: %d %s", code, installScript())
-	}
-	for _, bad := range [][]string{{"git; rm -rf /"}, {"$(id)"}, {"Git"}, {"git", "git"}, {"a b"}, {`x"`}} {
-		if code := start(map[string]any{"target": "server:agent", "confirmed": true, "tools": bad}); code != http.StatusBadRequest {
-			t.Errorf("tools %q: %d", bad, code)
+
+	for name, tools := range map[string][]string{
+		"a list":     {"git", "jq"},
+		"an empty":   {},
+		"a shell in": {"git; rm -rf /"},
+	} {
+		code, out := start(map[string]any{"target": "server:agent", "confirmed": true, "tools": tools})
+		if code != http.StatusBadRequest {
+			t.Errorf("%s: %d %v", name, code, out)
+			continue
 		}
+		if msg, _ := out["error"].(string); msg != "tools are fetched on demand now; this field was removed" {
+			t.Errorf("%s: error = %q", name, msg)
+		}
+	}
+	// The refusal comes before anything is installed.
+	if strings.Contains(installScript(), "HCC_TOOLS") {
+		t.Errorf("the refused request still installed: %s", installScript())
 	}
 }
