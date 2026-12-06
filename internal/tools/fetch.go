@@ -35,12 +35,17 @@ type FetchOpts struct {
 	IndexBytes int64
 }
 
+// DefaultTotalCache is the byte cap the whole tool cache may hold when a
+// caller leaves FetchOpts.TotalCache at zero. It is exported because the
+// runner reports the cap next to the bytes it holds: a number with nothing
+// to compare it to says nothing about whether the cache is near full.
+const DefaultTotalCache = 4 << 30
+
 // Defaults when a caller leaves a bound at zero.
 const (
-	defaultPerFile    = 64 << 20
-	defaultPerJob     = 512 << 20
-	defaultTotalCache = 4 << 30
-	defaultTimeout    = 2 * time.Minute
+	defaultPerFile = 64 << 20
+	defaultPerJob  = 512 << 20
+	defaultTimeout = 2 * time.Minute
 )
 
 func (o FetchOpts) withDefaults() FetchOpts {
@@ -51,7 +56,7 @@ func (o FetchOpts) withDefaults() FetchOpts {
 		o.PerJob = defaultPerJob
 	}
 	if o.TotalCache <= 0 {
-		o.TotalCache = defaultTotalCache
+		o.TotalCache = DefaultTotalCache
 	}
 	if o.IndexBytes <= 0 {
 		o.IndexBytes = 64 << 20

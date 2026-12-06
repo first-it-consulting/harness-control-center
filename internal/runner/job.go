@@ -124,6 +124,9 @@ type Status struct {
 	// Tools are the tools each image offers ("name@version"), for images
 	// with a tool catalog.
 	Tools map[string][]string `json:"tools,omitempty"`
+	// ToolCache is what the runner has fetched from its mirror and keeps
+	// between jobs (ADR-0026). Nil when the runner has no cache.
+	ToolCache *ToolCache `json:"toolCache,omitempty"`
 	// LastContact is when a person last reached the runner; after
 	// ContactTimeout ("" if never) without, its schedules are paused.
 	LastContact    time.Time `json:"lastContact"`

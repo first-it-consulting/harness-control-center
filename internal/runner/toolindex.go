@@ -30,9 +30,16 @@ type toolIndexResult struct {
 	err error
 }
 
+// toolIndexEntry is what the last attempt for one image produced: a verified
+// index, or the fact that the attempt failed.
+//
+// A failure is kept, not thrown away, so the runner can say its mirror is
+// not answering without starting a fetch to find out. It is never treated as
+// a hit: get fetches again whenever failed is set.
 type toolIndexEntry struct {
-	ix *tools.Index
-	at time.Time
+	ix     *tools.Index
+	at     time.Time
+	failed bool
 }
 
 // toolIndexes holds mirror indexes in memory, by image.
@@ -67,7 +74,7 @@ func newToolIndexes(ttl time.Duration, now func() time.Time) *toolIndexes {
 // hours.
 func (c *toolIndexes) get(ctx context.Context, key string, fetch func(context.Context) (*tools.Index, error)) (*tools.Index, error) {
 	c.mu.Lock()
-	if e, ok := c.entries[key]; ok && c.now().Sub(e.at) < c.ttl {
+	if e, ok := c.entries[key]; ok && !e.failed && c.now().Sub(e.at) < c.ttl {
 		ix := e.ix
 		c.mu.Unlock()
 		return ix, nil
@@ -89,22 +96,43 @@ func (c *toolIndexes) get(ctx context.Context, key string, fetch func(context.Co
 
 	c.mu.Lock()
 	delete(c.waiting, key)
-	if err == nil {
-		c.entries[key] = toolIndexEntry{ix: ix, at: c.now()}
-	}
+	// A failure is remembered as well as a success, and never as a hit: the
+	// next caller tries the mirror again.
+	c.entries[key] = toolIndexEntry{ix: ix, at: c.now(), failed: err != nil}
 	c.mu.Unlock()
 	res <- toolIndexResult{ix: ix, err: err}
 	close(res)
 	return ix, err
 }
 
+// held reports what the last attempt for key left behind: the index it holds
+// and when it read it, or that the attempt failed and when. Nothing is
+// fetched here, so a caller that only wants to report the state can ask
+// without putting a download on the mirror.
+func (c *toolIndexes) held(key string) (at time.Time, failed bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok {
+		return time.Time{}, false
+	}
+	return e.at, e.failed
+}
+
 // The states of the mirror a runner fetches from, said plainly for the
-// harness form: whether the names it can suggest came from the mirror at
-// all, or only from what the image already carries.
+// harness form and the runner page: whether the names a runner can offer came
+// from the mirror at all, or only from what the image already carries.
+//
+// MirrorUntried is the fourth state: a mirror is configured and this runner
+// has not asked it anything yet. It exists because calling a mirror that was
+// never contacted unreachable would be a lie, and a report must not fetch to
+// find out - the runner page asks every few seconds, and a runner whose
+// mirror is down would be asked again every few seconds.
 const (
 	MirrorOK          = "ok"
 	MirrorUnreachable = "unreachable"
 	MirrorNone        = "none"
+	MirrorUntried     = "untried"
 )
 
 // AvailableTools lists the tool names this runner can offer, for the harness
