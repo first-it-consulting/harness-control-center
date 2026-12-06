@@ -10,7 +10,7 @@ import (
 	"os"
 	"sync"
 
-	vzf "github.com/Code-Hex/vz/v3"
+	vzf "github.com/Code-Hex/vz/v4"
 )
 
 // machine is a VM of Apple's Virtualization framework. Its only devices
