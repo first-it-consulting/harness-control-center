@@ -3438,6 +3438,82 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// TestToolSets checks that a set is only a way to type several names at
+// once: it adds ordinary chips, and the harness stores the tools and never
+// the set it came from.
+func TestToolSets(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+// The last document the form asked the server to encode: what the harness
+// would actually store.
+const encoded = [];
+const api = async (method, path, body) => {
+  if (path === "/api/harness/encode") { encoded.push(body.doc); return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } }; }
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
+  if (path.startsWith("/api/runners/local/tools/available")) return { names: [], mirror: "none" };
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const text = () => root.textContent || "";
+const setBtn = (name) => byClass("chip").find((c) => (c.textContent || "").startsWith(name));
+const stored = () => JSON.stringify(encoded[encoded.length - 1].spec.permissions.tools || {});
+
+await settle(); await settle();
+
+// The sets are offered before anything is chosen, and say what they do.
+if (!text().includes("Start from a set")) throw new Error("no sets are offered");
+if (!setBtn("Go development")) throw new Error("the Go set is not offered");
+if (!text().includes(" - Add")) throw new Error("a set button does not say it adds");
+
+// Choosing one adds its tools as ordinary chips.
+setBtn("Go development").click();
+for (const n of ["go", "git", "make"]) {
+  const chip = byClass("policy-chip").find((c) => (c.textContent || "").startsWith(n));
+  if (!chip) throw new Error("the Go set did not add " + n);
+  if (!walk(chip).some((c) => c.tagName === "button")) throw new Error(n + " is a chip that cannot be taken off");
+}
+
+// The harness stores the tools and never the set they came from.
+if (stored().includes("Go development")) throw new Error("the harness stored the set, not just its tools: " + stored());
+if (!stored().includes('"go"') || !stored().includes('"make"')) throw new Error("the tools were not stored: " + stored());
+
+// A tool already chosen is not added twice by another set that wants it.
+setBtn("C toolchain").click();
+const makes = byClass("policy-chip").filter((c) => (c.textContent || "").startsWith("make"));
+if (makes.length !== 1) throw new Error("make appears " + makes.length + " times after two sets asked for it");
+
+// A set whose tools are all chosen is not offered; one still missing is.
+if (setBtn("HTTP and JSON") === undefined) throw new Error("a set with nothing chosen is not offered");
+byClass("chip").find((c) => (c.textContent || "").startsWith("Node")).click();
+// go, git, make, then gcc, g++, musl-dev (make was already there), then
+// nodejs and npm.
+if (byClass("policy-chip").length !== 8) throw new Error("the three sets left " + byClass("policy-chip").length + " tools, want 8");
+const node = byClass("chip").find((c) => (c.textContent || "").startsWith("Node"));
+if (node) throw new Error("a set that is fully chosen is still offered");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 // TestToolsPickerWhenTheMirrorIsDown: a runner whose mirror is not
 // answering still lists its own tools, and says so in one plain line
 // rather than failing the whole section.

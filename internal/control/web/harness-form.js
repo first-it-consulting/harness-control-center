@@ -1089,6 +1089,23 @@ function variablesPart(ed) {
 // asked. "curl" is five keystrokes and one question, not five.
 const TOOLS_SEARCH_WAIT = 250;
 
+// TOOL_SETS is a way to type several names at once, not a thing the harness
+// keeps: choosing one adds its tools as ordinary chips, and the file stores
+// the tools and nothing else, so a set can be renamed or dropped here
+// without touching a single harness on disk.
+//
+// These are Alpine package names and nothing vouches for them per runner:
+// they go through the same check a typed name does, so a set that names a
+// package this runner does not carry is refused when the run starts, which
+// is the check that decides.
+const TOOL_SETS = [
+  { name: "Go development", tools: ["go", "git", "make"] },
+  { name: "Python", tools: ["python3", "py3-pip"] },
+  { name: "Node", tools: ["nodejs", "npm"] },
+  { name: "C toolchain", tools: ["gcc", "g++", "make", "musl-dev"] },
+  { name: "HTTP and JSON", tools: ["curl", "jq"] },
+];
+
 // tools is the picker for spec.permissions.tools.install (ADR-0026).
 //
 // The names come from the runner as the owner types, because the runner is
@@ -1114,6 +1131,7 @@ function tools(ed) {
   }
 
   const chips = h("div", {});
+  const sets = h("div", {});
   const query = h("input", { type: "search", placeholder: "Search tools to add", "aria-label": "Search tools", autocomplete: "off" });
   const list = h("div", { class: "picker-list" });
   let typed = "";
@@ -1137,6 +1155,16 @@ function tools(ed) {
     changed(ed);
     render();
   };
+  // Adding a set is adding its tools one by one, minus the ones already
+  // chosen, so it never duplicates and never stores the set itself.
+  const addSet = (s) => {
+    const have = chosenNames();
+    const next = [...have, ...s.tools.filter((t) => !have.includes(t))];
+    if (next.length === have.length) return;
+    put(ed.doc, "spec.permissions.tools.install", next);
+    changed(ed);
+    render();
+  };
 
   const render = () => {
     const chosen = chosenNames();
@@ -1145,6 +1173,15 @@ function tools(ed) {
       : h("ul", { class: "chips" }, chosen.map((n) => h("li", { class: "policy-chip" },
           toolLabel(offered.get(n) || n),
           h("button", { type: "button", "aria-label": "Remove " + n, onclick: () => drop(n) }, "×")))));
+
+    // A set whose tools are all chosen is not offered: a button that does
+    // nothing when pressed is worse than one that is gone.
+    const open = TOOL_SETS.filter((s) => s.tools.some((t) => !chosen.includes(t)));
+    set(sets, open.length === 0 ? null
+      : h("div", { class: "tool-sets" },
+          h("span", { class: "muted" }, "Start from a set: "),
+          open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
+            h("b", {}, s.name), h("span", { class: "muted" }, " - Add")))));
 
     const rows = (answer.names || []).filter((n) => !chosen.includes(n));
     const wanted = typed.trim();
@@ -1213,6 +1250,7 @@ function tools(ed) {
   return [
     help(h, "Installed into the sandbox before the agent starts. The agent cannot install anything else."),
     chips,
+    sets,
     h("div", { class: "picker" }, query, list),
   ];
 }
