@@ -28,7 +28,7 @@ func startSettingsRunner(t *testing.T, provider uiProvider) (sock, config string
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	config = filepath.Join(dir, "runner.yaml")
-	cfgText := "# the user's own\ntarget: local\nmaxConcurrent: 1\nrunnerUser: me\nsocket: " + dir + "/r.sock\nstateDir: " + dir + "/state\nprovider: vz\n" +
+	cfgText := "# the user's own\ntarget: local\nmaxConcurrent: 1\nrunnerUser: me\nsocket: " + dir + "/r.sock\nstateDir: " + dir + "/state\ntoolsDenyFile: " + dir + "/tools-deny\nprovider: vz\n" +
 		"vz: {stagingDir: " + dir + "/staging, imageRoot: " + dir + "/images}\n" +
 		"images: {base: {kernel: " + dir + "/images/Image, rootfs: " + dir + "/images/base.ext4}}\n"
 	if err := os.WriteFile(config, []byte(cfgText), 0o600); err != nil {
@@ -41,7 +41,8 @@ func startSettingsRunner(t *testing.T, provider uiProvider) (sock, config string
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
 	r, err := runner.New(runner.Config{Provider: provider, Images: []string{"base"}, MaxConcurrent: 1,
-		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state)})
+		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state),
+		ToolsDenyFile: cfg.ToolsDenyFile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +124,75 @@ func TestSettingsThroughTheUI(t *testing.T) {
 	rec = ts.rawJSON(http.MethodPut, "/api/runners/mac/settings", map[string]any{"settings": s})
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "saved") {
 		t.Errorf("failed restart: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestSettingsToolsDenyThroughTheUI is the admin's brake end to end: the
+// list is set from the Control Center, the runner refuses a job that asks
+// for a listed tool, and clearing the list lets it through again.
+func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
+	ts := newTestServer(t)
+	sock, config := startSettingsRunner(t, uiProvider{})
+	ts.s.local = &localRunner{restart: func(context.Context) error { return nil }, config: config}
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "mac", Socket: sock}, nil); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	denyFile := filepath.Join(filepath.Dir(config), "tools-deny")
+	var v runnerd.SettingsView
+	if code := ts.do(http.MethodGet, "/api/runners/mac/settings", nil, &v); code != http.StatusOK {
+		t.Fatalf("GET: %d", code)
+	}
+	if len(v.Settings.ToolsDeny) != 0 {
+		t.Fatalf("a fresh runner refuses %v", v.Settings.ToolsDeny)
+	}
+
+	// A job asking for jq gets as far as the runner and is stopped there.
+	wants := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  sandbox: {image: base}\n  permissions: {tools: {install: [jq]}}", 1)
+	submit := func() int {
+		var out map[string]any
+		return ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}, &out)
+	}
+	if code := submit(); code == http.StatusCreated {
+		t.Fatal("a job was started before anything was refused")
+	}
+
+	// Set it from the UI.
+	v.Settings.ToolsDeny = []string{"jq"}
+	if rec := ts.rawJSON(http.MethodPut, "/api/runners/mac/settings", map[string]any{"settings": v.Settings}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	data, err := os.ReadFile(denyFile)
+	if err != nil || strings.TrimSpace(string(data)) != "jq" {
+		t.Fatalf("deny file = %q, %v", data, err)
+	}
+	// The runner reads the file again for every job, so the refusal is
+	// there now, with no restart in between.
+	var rec2 = ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true})
+	if rec2.Code == http.StatusCreated || !strings.Contains(rec2.Body.String(), "refused by this runner's admin") {
+		t.Errorf("after setting the brake: %d %s", rec2.Code, rec2.Body.String())
+	}
+
+	// A name that is not a package name is refused, and the file is left.
+	rec3 := ts.rawJSON(http.MethodPut, "/api/runners/mac/settings",
+		map[string]any{"settings": withField(v.Settings, "toolsDeny", []string{"jq; rm -rf /"})})
+	if rec3.Code != http.StatusBadRequest {
+		t.Errorf("an invalid name: %d %s", rec3.Code, rec3.Body.String())
+	}
+	if after, _ := os.ReadFile(denyFile); strings.TrimSpace(string(after)) != "jq" {
+		t.Errorf("a refused change wrote the deny file: %q", after)
+	}
+
+	// Clear it: the brake is gone and the job is no longer refused for that
+	// reason (it still cannot boot: this test runner has no real sandbox).
+	v.Settings.ToolsDeny = nil
+	if rec := ts.rawJSON(http.MethodPut, "/api/runners/mac/settings", map[string]any{"settings": v.Settings}); rec.Code != http.StatusOK {
+		t.Fatalf("clearing: %d %s", rec.Code, rec.Body.String())
+	}
+	if data, err := os.ReadFile(denyFile); err != nil || strings.TrimSpace(string(data)) != "" {
+		t.Errorf("deny file after clearing = %q, %v", data, err)
+	}
+	if body := ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}).Body.String(); strings.Contains(body, "refused by this runner's admin") {
+		t.Errorf("still refused after clearing: %s", body)
 	}
 }
 

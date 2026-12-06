@@ -49,6 +49,10 @@ func (l Layout) downloads() string    { return l.path("downloads") }
 func (l Layout) installed() string    { return l.path("images", "installed.yaml") }
 func (l Layout) credentials() string  { return l.path("credentials.yaml") }
 
+// toolsDeny is the admin's tool deny list (ADR-0026). Nothing runs as root
+// here, so it lives in this user's own directory rather than /etc/hcc.
+func (l Layout) toolsDeny() string { return l.path("tools-deny") }
+
 // localConfig is the part of runner.yaml (runnerd.Config) the local
 // runner sets.
 type localConfig struct {
@@ -62,6 +66,7 @@ type localConfig struct {
 	Images        map[string]localImage `yaml:"images"`
 	Network       localNetwork          `yaml:"network"`
 	Credentials   string                `yaml:"credentials"`
+	ToolsDenyFile string                `yaml:"toolsDenyFile"`
 }
 
 type localNetwork struct {
@@ -102,6 +107,7 @@ func (l Layout) runnerConfig() (*localConfig, error) {
 		Images:        images,
 		Network:       localNetwork{ProxyPort: 3128},
 		Credentials:   l.credentials(),
+		ToolsDenyFile: l.toolsDeny(),
 	}, nil
 }
 

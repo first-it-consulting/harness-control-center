@@ -3,7 +3,10 @@ package runnerd
 import (
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,14 +15,18 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
 )
 
-// commentedConfig is goodConfig with comments and settings to keep.
-const commentedConfig = `# Managed by install-runner.sh.
+// commentedConfig is goodConfig with comments and settings to keep. The
+// deny list has a file of its own, so it is named here, next to the
+// configuration: a test must never write to /etc/hcc.
+func commentedConfig(dir string) string {
+	return `# Managed by install-runner.sh.
 ` + "target: server:hcc-dev\n" + `# How many jobs at once.
 maxConcurrent: 2 # keep me
 runnerUser: hcc-runner
 socket: /run/hcc/runner.sock
 socketGroup: hcc
 stateDir: /var/lib/hcc/state
+toolsDenyFile: ` + filepath.Join(dir, "tools-deny") + `
 firecracker:
   helper: /usr/local/lib/hcc/hcc-helper
   jailer: /usr/local/lib/hcc/jailer
@@ -38,6 +45,19 @@ retention:
 pricing:
   old-model: {input: 1, output: 2}
 `
+}
+
+// writeSettingsConfig writes commentedConfig and returns the configuration
+// and the deny list file beside it.
+func writeSettingsConfig(t *testing.T) (path, denyFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	path = filepath.Join(dir, "runner.yaml")
+	if err := os.WriteFile(path, []byte(commentedConfig(dir)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, filepath.Join(dir, "tools-deny")
+}
 
 var wide = SettingsBounds{MaxConcurrent: 8, MaxPluginVMs: 8, MaxDiskMiB: 16384}
 
@@ -54,7 +74,7 @@ func TestApplySettings(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX paths")
 	}
-	path := writeConfig(t, commentedConfig)
+	path, _ := writeSettingsConfig(t)
 	s := loadSettings(t, path)
 	if s.MaxConcurrent != 2 || s.RetentionJobs != 50 || s.RetentionAge != DefaultRetentionAge.String() || s.Pricing["old-model"].OutputPerMTok != 2 {
 		t.Fatalf("settings = %+v", s)
@@ -95,11 +115,188 @@ func TestApplySettings(t *testing.T) {
 	}
 }
 
+// TestApplySettingsToolsDeny pins the deny list's own file: it is set, it
+// comes back as it was set, an empty list empties it, and a name that is
+// not a package name is refused with the file left alone.
+func TestApplySettingsToolsDeny(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX paths")
+	}
+	path, denyFile := writeSettingsConfig(t)
+	base := loadSettings(t, path)
+	if len(base.ToolsDeny) != 0 {
+		t.Fatalf("a fresh host refuses %v", base.ToolsDeny)
+	}
+
+	// Set: out of order and twice, so the stored list is sorted and deduped.
+	s := base
+	s.ToolsDeny = []string{"jq", "curl", "jq@1.8.2-r0", "python3"}
+	if err := ApplySettings(path, s, wide); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(t, path).ToolsDeny; !slices.Equal(got, []string{"curl", "jq", "python3"}) {
+		t.Errorf("ToolsDeny = %v", got)
+	}
+	data, err := os.ReadFile(denyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "curl\njq\npython3\n" {
+		t.Errorf("deny file = %q", data)
+	}
+	if fi, err := os.Stat(denyFile); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("deny file mode = %v, %v", fi.Mode(), err)
+	}
+	// The deny list is not a runner.yaml setting: the file keeps its own
+	// shape, and the configuration is not polluted with it.
+	if cfg, _ := os.ReadFile(path); strings.Contains(string(cfg), "jq") {
+		t.Errorf("the deny list went into runner.yaml:\n%s", cfg)
+	}
+
+	// Clear: an empty list empties the file, and the file is still there.
+	s.ToolsDeny = nil
+	if err := ApplySettings(path, s, wide); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(t, path).ToolsDeny; len(got) != 0 {
+		t.Errorf("after clearing: %v", got)
+	}
+	if data, err := os.ReadFile(denyFile); err != nil || len(data) != 0 {
+		t.Errorf("deny file after clearing = %q, %v", data, err)
+	}
+
+	// Refused: the file is left exactly as it was.
+	for name, list := range map[string][]string{
+		"not a package name":  {"a tool"},
+		"an empty name":       {""},
+		"a path":              {"../../etc/passwd"},
+		"an uppercase name":   {"JQ"},
+		"a shell metachar":    {"jq; rm -rf /"},
+		"one name too many":   append(pkgNames(MaxDeniedTools), "jq"),
+		"a name over the cap": {strings.Repeat("a", 129)},
+	} {
+		s := base
+		s.ToolsDeny = list
+		if err := ApplySettings(path, s, wide); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if data, err := os.ReadFile(denyFile); err != nil || len(data) != 0 {
+		t.Errorf("a refused change wrote the deny file: %q, %v", data, err)
+	}
+
+	// Exactly at the cap is fine, and the list is what comes back.
+	atCap := base
+	atCap.ToolsDeny = pkgNames(MaxDeniedTools)
+	if err := ApplySettings(path, atCap, wide); err != nil {
+		t.Fatalf("at the cap: %v", err)
+	}
+	if got := loadSettings(t, path).ToolsDeny; len(got) != MaxDeniedTools {
+		t.Errorf("at the cap: %d names", len(got))
+	}
+}
+
+// TestSettingsDenyListReadsWhatTheRunnerDenies: the settings card must
+// not claim an empty brake while the runner still applies one. A file the
+// runner reads but this page cannot store back (an entry that is not a
+// package name) is shown as the names the runner refuses, and saving it is
+// refused, so the brake is never quietly dropped.
+func TestSettingsDenyListReadsWhatTheRunnerDenies(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX paths")
+	}
+	path, denyFile := writeSettingsConfig(t)
+	// Written by hand, not by this page: a version is allowed here, and a
+	// stray entry is not refused by the runner (it denies each word's name).
+	broken := "jq@1.8.2-r0\npython3\njq; rm -rf /\n"
+	if err := os.WriteFile(denyFile, []byte(broken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := loadSettings(t, path).ToolsDeny
+	// What runner.denyList refuses: jq (whatever its version), python3, and
+	// the words of the stray entry, each denied by its name.
+	want := []string{"-rf", "/", "jq", "jq;", "python3", "rm"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ToolsDeny = %v, want %v", got, want)
+	}
+
+	s := loadSettings(t, path)
+	s.ToolsDeny = got
+	if err := ApplySettings(path, s, wide); err == nil {
+		t.Error("saving a brake this page cannot store was accepted")
+	}
+	if data, err := os.ReadFile(denyFile); err != nil || string(data) != broken {
+		t.Errorf("the denied change wrote the deny file: %q, %v", data, err)
+	}
+
+	// An entry the runner reads and the page can store is stored as it is.
+	if err := os.WriteFile(denyFile, []byte("jq@1.8.2-r0\njq\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(t, path).ToolsDeny; !slices.Equal(got, []string{"jq"}) {
+		t.Errorf("ToolsDeny = %v, want [jq]", got)
+	}
+}
+
+// pkgNames returns n distinct package names.
+func pkgNames(n int) []string {
+	out := make([]string, 0, n)
+	for i := range n {
+		out = append(out, "pkg"+strconv.Itoa(i))
+	}
+	return out
+}
+
+// TestCheckDenyFile pins what the runner accepts in the deny list's file:
+// it is a brake, so whoever can write it could lift one.
+func TestCheckDenyFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes and owners")
+	}
+	dir := t.TempDir()
+	// A file that is not there is an empty list, not an error.
+	if err := checkDenyFile(filepath.Join(dir, "nope"), "nobody"); err != nil {
+		t.Errorf("a missing file: %v", err)
+	}
+	good := filepath.Join(dir, "tools-deny")
+	if err := os.WriteFile(good, []byte("jq\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDenyFile(good, "nobody"); err != nil {
+		t.Errorf("a plain file: %v", err)
+	}
+	for name, mode := range map[string]os.FileMode{
+		"group writable": 0o664,
+		"world writable": 0o606,
+	} {
+		if err := os.Chmod(good, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkDenyFile(good, "nobody"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := os.Chmod(good, 0o644); err != nil { //nolint:gosec // the mode under test
+		t.Fatal(err)
+	}
+	// A link is not the file: it could point at something else writes.
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDenyFile(link, "nobody"); err == nil {
+		t.Error("a symlink was accepted")
+	}
+	if err := checkDenyFile(dir, "nobody"); err == nil {
+		t.Error("a directory was accepted")
+	}
+}
+
 func TestApplySettingsRejectsAndKeepsTheFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX paths")
 	}
-	path := writeConfig(t, commentedConfig)
+	path, _ := writeSettingsConfig(t)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +370,7 @@ func TestHostBounds(t *testing.T) {
 }
 
 func FuzzWithSettings(f *testing.F) {
-	f.Add([]byte(commentedConfig))
+	f.Add([]byte(commentedConfig("/tmp")))
 	f.Add([]byte("retention: 3\npricing: [1]\n"))
 	f.Add([]byte("a: &x {b: *x}\n"))
 	s := Settings{MaxConcurrent: 2, MaxPluginVMs: 2, MaxDiskMiB: 8192, RetentionJobs: 1, RetentionAge: "1h",
