@@ -1094,17 +1094,20 @@ const TOOLS_SEARCH_WAIT = 250;
 // the tools and nothing else, so a set can be renamed or dropped here
 // without touching a single harness on disk.
 //
-// Every name here must exist in the pinned main repository, the one the
-// runner fetches from (ADR-0026). A name that lives only in community, or
-// nowhere, makes a set that cannot be installed, so check a new name against
-// the mirror's APKINDEX before adding it: npm and go are both in community,
-// not main, which is why there is no Node package manager here and no Go
-// set at all. Nothing vouches for a name per runner, so a set that does name
-// a package this runner cannot reach is refused when the run starts - the
-// check that decides - but that is a failure to avoid, not to rely on.
+// Every name here must exist in a repository the runner fetches from - the
+// pinned mirror's main or community (ADR-0026, ADR-0027). A name that lives
+// in neither makes a set that cannot be installed, so check a new name
+// against both repositories' APKINDEX before adding it. These were checked
+// against the real v3.24 indexes: go and npm are in community and nowhere
+// else, and everything else is in main. Nothing vouches for a name per
+// runner - a runner may pin only main, or an older release - so a set that
+// names a package this runner cannot reach is refused when the run starts,
+// which is the check that decides; that is a failure to avoid, not to rely
+// on.
 const TOOL_SETS = [
   { name: "Python", tools: ["python3", "py3-pip"] },
-  { name: "Node", tools: ["nodejs"] },
+  { name: "Node", tools: ["nodejs", "npm"] },
+  { name: "Go development", tools: ["go", "git", "make"] },
   { name: "C toolchain", tools: ["gcc", "g++", "make", "musl-dev"] },
   { name: "HTTP and JSON", tools: ["curl", "jq"] },
 ];
@@ -1188,12 +1191,22 @@ function tools(ed) {
 
     const rows = (answer.names || []).filter((n) => !chosen.includes(n));
     const wanted = typed.trim();
+    // What the listing is missing, in one plain line. A mirror whose
+    // repositories partly answered (ADR-0027) is not the same fact as one
+    // that is not answering at all: some tools are on offer and some are
+    // not, and saying either word alone would hide half of it.
+    const listing = answer.mirror === "partial"
+      ? h("p", { class: "muted" }, "Some of this runner's package repositories did not answer, so tools they carry are missing from the list. You can still type a name; it is checked when the run starts.")
+      : answer.mirror !== "" && answer.mirror !== "ok"
+        ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: its package mirror is not answering.")
+        : null;
     // A name the runner did not list can still be added, but only when the
-    // listing is incomplete: with the mirror answering, the names it listed
-    // are the names that can be installed, and offering a name it did not
-    // list would be offering a run that fails. When the mirror is down or
-    // absent the listing is only what the image happens to carry, so a
-    // typed name is worth offering and the run is what checks it.
+    // listing is incomplete: with every repository answering, the names the
+    // runner listed are the names that can be installed, and offering a name
+    // it did not list would be offering a run that fails. When a repository
+    // is down - all of them, or only community - the listing is missing
+    // something, so a typed name is worth offering and the run is what checks
+    // it.
     const listed = answer.mirror === "ok";
     const free = wanted !== "" && !listed && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
@@ -1203,9 +1216,7 @@ function tools(ed) {
       answer.failed
         ? h("p", { class: "muted" }, answer.failed + " You can still type a name; it is checked when the run starts.")
         : null,
-      answer.mirror !== "" && answer.mirror !== "ok"
-        ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: its package mirror is not answering.")
-        : null,
+      listing,
       answer.names !== null && answer.names.length === 0 && answer.mirror === "none"
         ? h("p", { class: "muted" }, "The image " + image + " carries no tools, and this runner has no package mirror configured.")
         : null,
