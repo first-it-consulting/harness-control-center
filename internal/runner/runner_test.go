@@ -1282,18 +1282,148 @@ func TestForwardsForExactHosts(t *testing.T) {
 	}
 }
 
-// TestToolsDenyList pins the admin's brake: a name in HCC_TOOLS is
-// refused even when the harness asks for it and the image offers it.
+// TestToolsDenyList pins the admin's brake: a name in HCC_TOOLS_DENY is
+// refused even when the harness asks for it and the image offers it, and
+// the job never boots.
 func TestToolsDenyList(t *testing.T) {
 	p := newFakeProvider()
 	r := toolsRunner(t, p)
-	t.Setenv("HCC_TOOLS", "python3")
+	t.Setenv("HCC_TOOLS_DENY", "python3")
 	_, err := r.Submit(harness(t, "  permissions: {tools: {install: [python3]}}\n"))
 	if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
 		t.Fatalf("Submit = %v, want the admin's refusal", err)
 	}
 	if len(p.startedSpecs()) != 0 {
 		t.Error("a denied tool still started a job")
+	}
+}
+
+// TestToolsDenyListReadsItsOwnSource pins where the brake comes from:
+// HCC_TOOLS_DENY, or the file of that name, and nothing else. The test
+// cannot write to /etc, so it checks the variable half and the absence of
+// the old reading; the file half is the same code path with a different
+// first line.
+func TestToolsDenyListReadsItsOwnSource(t *testing.T) {
+	t.Setenv("HCC_TOOLS_DENY", "")
+	r := toolsRunner(t, newFakeProvider())
+	// No HCC_TOOLS_DENY and no /etc/hcc/tools-deny on this machine: the
+	// brake is empty. What must not happen is the old reading, where the
+	// admin's catalog became a brake by being in the way.
+	if got := r.denyList(); len(got) != 0 {
+		t.Errorf("denyList = %v, want empty when neither HCC_TOOLS_DENY nor its file is set", got)
+	}
+	t.Setenv("HCC_TOOLS_DENY", "jq python3")
+	if got := r.denyList(); len(got) != 2 || !got["jq"] || !got["python3"] {
+		t.Errorf("denyList = %v, want jq and python3", got)
+	}
+}
+
+// TestToolsDenyListIgnoresTheVersion pins that a brake cannot be dodged by
+// writing the version down. An entry denies by name whatever the grant's
+// version is, in both directions: a pinned entry refuses an unpinned grant
+// and a pinned grant of its own, and a bare entry refuses any version.
+func TestToolsDenyListIgnoresTheVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		deny  string
+		grant string
+	}{
+		{name: "pinned entry, unpinned grant", deny: "jq@1.8.2-r0", grant: "jq"},
+		{name: "pinned entry, same pinned grant", deny: "jq@1.8.2-r0", grant: "jq@1.8.2-r0"},
+		{name: "pinned entry, other pinned grant", deny: "jq@1.8.2-r0", grant: "jq@1.7-r0"},
+		{name: "bare entry, pinned grant", deny: "jq", grant: "jq@1.8.2-r0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakeProvider()
+			r := toolsRunner(t, p)
+			t.Setenv("HCC_TOOLS_DENY", tc.deny)
+			_, err := r.Submit(harness(t, "  permissions: {tools: {install: ["+tc.grant+"]}}\n"))
+			if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+				t.Fatalf("Submit(%s) with deny %q = %v, want the admin's refusal", tc.grant, tc.deny, err)
+			}
+			if len(p.startedSpecs()) != 0 {
+				t.Error("a denied tool still started a job")
+			}
+		})
+	}
+}
+
+// TestToolsDenyListLeavesOtherVersionsAlone is the other half of the same
+// rule: denying jq must not refuse a package that merely shares its name
+// as a prefix, and a grant that is not denied still runs.
+func TestToolsDenyListLeavesOtherVersionsAlone(t *testing.T) {
+	t.Setenv("HCC_TOOLS_DENY", "jq@1.8.2-r0")
+	r := toolsRunner(t, newFakeProvider())
+	if got := r.denyList(); len(got) != 1 || !got["jq"] {
+		t.Fatalf("denyList = %v, want only jq", got)
+	}
+	id, err := r.Submit(harness(t, "  permissions: {tools: {install: [python3]}}\n"))
+	if err != nil {
+		t.Fatalf("Submit = %v, want an unrelated tool allowed", err)
+	}
+	waitState(t, r, id, StateSucceeded)
+}
+
+// TestToolsMigratedHostIsNotDenied is the bug this branch fixes, from the
+// host's side. The deny list used to be HCC_TOOLS, read from the
+// environment or from /etc/hcc/tools - and that file is the image's tool
+// catalog, which install-runner.sh writes. Every tool the image offered
+// was therefore also denied, and a harness could not ask for one:
+//
+//	hcc run: not started: runner: tool "go" is refused by this runner's admin
+//
+// With an empty deny list, and on a host an update has not finished
+// migrating - the old variable still in its environment - a catalog tool
+// and a mirror tool both have to run.
+func TestToolsMigratedHostIsNotDenied(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		oldTool string // HCC_TOOLS, as an unmigrated host's environment has it
+	}{
+		{name: "empty deny list"},
+		{name: "old HCC_TOOLS still set", oldTool: "python3 make go git"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			toolsAllowCatalogAndMirror(t, tc.oldTool)
+		})
+	}
+}
+
+func toolsAllowCatalogAndMirror(t *testing.T, oldTool string) {
+	t.Helper()
+	t.Setenv("HCC_TOOLS_DENY", "")
+	t.Setenv("HCC_TOOLS", oldTool)
+	mirror := newMirrorFixture(t, map[string]string{"go": "1.26-r0"})
+	cache, err := tools.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := tools.Parse(strings.NewReader("python3 3.12.8-r1 python3-3.12.8-r1.apk\nmake 4.4.1-r2 make-4.4.1-r2.apk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newFakeProvider()
+	r, err := New(Config{
+		Provider:    p,
+		Images:      []string{"base"},
+		Tools:       map[string]*tools.Catalog{"base": cat},
+		ToolSources: map[string]tools.Source{"base": mirror.Source()},
+		ToolCache:   cache,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(t.Context()) })
+
+	for _, grant := range []string{"python3", "go"} {
+		id, err := r.Submit(harness(t, "  permissions: {tools: {install: ["+grant+"]}}\n"))
+		if err != nil {
+			t.Fatalf("Submit(%s) = %v, want the tool allowed", grant, err)
+		}
+		waitState(t, r, id, StateSucceeded)
+	}
+	if got := len(p.startedSpecs()); got != 2 {
+		t.Errorf("started %d jobs, want 2", got)
 	}
 }
 

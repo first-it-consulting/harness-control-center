@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-12-05
 - Amends: ADR-0010
+- Amended by: ADR-0027 (the mirror lists repositories, `community` as
+  well as `main`; the rest of this ADR is unchanged)
 
 ## Context
 
@@ -53,8 +55,11 @@ outside the catalog is refused outright.
   catalog stages exactly the files it needs into a fresh read-only ext4
   (`mke2fs -d`), attached as the catalog device; init is unchanged. A
   runner without `mke2fs` refuses such a job with a plain message.
-- **The admin's brake.** `HCC_TOOLS` becomes an optional deny list, read
-  at runner start (the environment, else `/etc/hcc/tools`). Deny wins over
+- **The admin's brake.** An optional deny list, read at runner start (the
+  environment's `HCC_TOOLS_DENY`, else `/etc/hcc/tools-deny`), empty by
+  default. It has its own name and its own file because it first shared
+  both with the image's tool catalog, which made every built-in tool
+  denied (ADR-0027). Deny wins over
   any pick and over any dependency the closure pulls in: a denied
   dependency refuses the whole job, naming it, because a job without a
   tool it asked for is not the job the user saw explained.

@@ -538,7 +538,19 @@ func (p *Provider) stageTools(staging string, spec *sandbox.Spec) error {
 	}
 	blocks := total/4096 + 512 + total/4096/4
 	img := filepath.Join(staging, "tools.ext4")
-	cmd := exec.Command(mke2fs, "-t", "ext4", "-q", "-b", "4096", "-d", dir, img, strconv.FormatInt(blocks, 10)) //nolint:gosec // mke2fs comes from LookPath under a fixed name
+	// No journal and no blocks held back for a writer: the guest mounts
+	// this drive read-only and nothing ever writes to it, so a journal is
+	// pure waste and the reserve is pure waste. That matters because the
+	// two together are more than the slack the block count above leaves:
+	// a journal alone is a good part of the image, so a job whose packages
+	// came to a few megabytes could not be staged at all ("Could not
+	// allocate block in ext2 filesystem"), and only the smallest packages
+	// fitted. Measured on the runner host: with a journal, 6 MiB of packages
+	// fails and 4 MiB fits; without one, the same block count holds 16 MiB.
+	//nolint:gosec // mke2fs comes from LookPath under a fixed name
+	cmd := exec.Command(mke2fs, "-t", "ext4", "-q", "-b", "4096",
+		"-O", "^has_journal", "-m", "0",
+		"-d", dir, img, strconv.FormatInt(blocks, 10))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("firecracker: stage tools: %w: %s", err, string(out))
 	}

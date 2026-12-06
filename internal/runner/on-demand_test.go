@@ -116,12 +116,14 @@ func TestOnDemandToolReachesTheTask(t *testing.T) {
 	}
 	tarball := append(gzMember(t, buildTar(tarEntry(".SIGN.RSA."+keyName, sig))), rest...)
 
+	// The mirror lays a repository out under <root>/<repo>/<arch>/.
+	prefix := "/main/" + tools.DefaultArch + "/"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/APKINDEX.tar.gz" {
+		if r.URL.Path == prefix+"APKINDEX.tar.gz" {
 			_, _ = w.Write(tarball)
 			return
 		}
-		if body, ok := files[strings.TrimPrefix(r.URL.Path, "/")]; ok {
+		if body, ok := files[strings.TrimPrefix(r.URL.Path, prefix)]; ok {
 			_, _ = w.Write(body)
 			return
 		}
@@ -146,7 +148,7 @@ func TestOnDemandToolReachesTheTask(t *testing.T) {
 		Provider:    p,
 		Target:      "local",
 		Images:      []string{"base"},
-		ToolSources: map[string]tools.Source{"base": {Mirror: srv.URL, Keys: keys, Client: srv.Client()}},
+		ToolSources: map[string]tools.Source{"base": {Mirror: srv.URL, Repos: []string{"main"}, Keys: keys, Client: srv.Client()}},
 		ToolCache:   cache,
 	})
 	if err != nil {

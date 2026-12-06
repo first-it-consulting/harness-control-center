@@ -403,19 +403,33 @@ func (r *Runner) check(h *spec.Harness) error {
 }
 
 // resolveTools returns the packages h installs and their files.
-// denyList is the admin's brake: the names in HCC_TOOLS, or in the file it
-// names when the environment does not carry it, are refused even when a
-// harness asks for them.
+//
+// denyList is the admin's brake: the names in HCC_TOOLS_DENY, or in
+// /etc/hcc/tools-deny when the environment does not carry it, are refused
+// even when a harness asks for them. It is empty unless an admin fills it
+// in.
+//
+// It used to read HCC_TOOLS, else /etc/hcc/tools. That file is not a deny
+// list: install-runner.sh writes the image's tool catalog to it, so every
+// tool the image offered was also refused and no harness could ask for
+// one. The brake now has a file and a variable of its own.
 func (r *Runner) denyList() map[string]bool {
-	src := os.Getenv("HCC_TOOLS")
+	src := os.Getenv("HCC_TOOLS_DENY")
 	if src == "" {
-		if b, err := os.ReadFile("/etc/hcc/tools"); err == nil {
+		if b, err := os.ReadFile("/etc/hcc/tools-deny"); err == nil {
 			src = string(b)
 		}
 	}
+	// An entry denies by name whatever its version: "jq@1.8.2-r0" refuses
+	// every grant of jq, pinned to that version or not. A brake must not be
+	// dodged by writing the version down, and resolveTools compares names,
+	// so keeping the version here would only ever weaken it.
 	out := map[string]bool{}
 	for _, f := range strings.Fields(src) {
-		out[strings.TrimSuffix(f, "@")] = true
+		name, _, _ := strings.Cut(f, "@")
+		if name != "" {
+			out[name] = true
+		}
 	}
 	return out
 }
@@ -433,7 +447,7 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 		}
 	}
 	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
-	if pkgs, files, resolved, fetched, _, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
+	if pkgs, files, resolved, fetched, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	return pkgs, files, resolved, fetched, nil
@@ -441,9 +455,8 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 
 // resolveToolSet resolves the grants against the image's catalog and, for
 // what the catalog does not offer, against the mirror - fetched into the
-// cache, verified, and reported as staged so the job build can say plainly
-// what it cannot do with them yet.
-func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files, resolved, fetched []string, staged bool, err error) {
+// cache and verified, so the files are there when the job starts.
+func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files, resolved, fetched []string, err error) {
 	for _, g := range grants {
 		name, _, _ := strings.Cut(g, "@")
 		if cat != nil {
@@ -452,31 +465,33 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 				files = append(files, f2...)
 				rv, err := cat.Resolved([]string{g})
 				if err != nil {
-					return nil, nil, nil, nil, false, err
+					return nil, nil, nil, nil, err
 				}
 				resolved = append(resolved, rv...)
 				continue
 			}
 		}
 		src := r.cfg.ToolSources[image]
-		if src.Mirror == "" {
-			return nil, nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
+		if src.Mirror == "" || len(src.Repos) == 0 {
+			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
 		}
-		mirror, err := tools.NewMirrorWith(src.Mirror, src.Client)
+		// Every repository's index is verified on its own and kept on its
+		// own, so a repository that is down does not decide the fate of a
+		// pick another repository carries (ADR-0027).
+		ixs, err := r.repoIndexes(context.Background(), image)
 		if err != nil {
-			return nil, nil, nil, nil, false, err
+			return nil, nil, nil, nil, err
 		}
-		ix, err := r.mirrorIndex(context.Background(), image)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
+		if ixs == nil {
+			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's mirror: none of its repositories answered", name)
 		}
-		p, ok := ix.Lookup(name, "")
+		p, ok := ixs.Lookup(name, "")
 		if !ok {
-			return nil, nil, nil, nil, false, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
+			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
 		}
-		f2, err := tools.Fetch(context.Background(), mirror, ix, r.cfg.ToolCache, name, p.Version, nil, tools.FetchOpts{})
+		f2, err := ixs.Fetch(context.Background(), r.cfg.ToolCache, name, p.Version, nil, tools.FetchOpts{})
 		if err != nil {
-			return nil, nil, nil, nil, false, err
+			return nil, nil, nil, nil, err
 		}
 		// The pick is named; the files it needs are the closure Fetch
 		// returned, dependencies included, and apk resolves those.
@@ -484,7 +499,6 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 		files = append(files, f2...)
 		fetched = append(fetched, f2...)
 		resolved = append(resolved, p.Name+"@"+p.Version)
-		staged = true
 	}
 	// The catalog's own order was sorted and deduplicated; keep it, so
 	// the task and its record read the same way whoever resolved them.
@@ -492,7 +506,7 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 	pkgs = slices.Compact(pkgs)
 	slices.Sort(files)
 	files = slices.Compact(files)
-	return pkgs, files, resolved, fetched, staged, nil
+	return pkgs, files, resolved, fetched, nil
 }
 
 func needsNetwork(h *spec.Harness) bool {

@@ -2514,11 +2514,21 @@ if (!text(toolCacheCard(deps, runner({}))).includes("keeps no packages between r
   throw new Error("a runner with no cache is not said to keep none");
 }
 
-// The four mirror states, each said plainly.
-for (const [state, plain] of [["unreachable", "not answering"], ["none", "none configured"], ["untried", "not asked yet"]]) {
+// The mirror states, each said plainly.
+for (const [state, plain] of [["unreachable", "not answering"], ["none", "none configured"],
+  ["untried", "not asked yet"], ["partial", "partly answering"]]) {
   const t = text(toolCacheCard(deps, runner({ toolCache: cache({ mirror: state, indexAt: "" }) })));
   if (!t.includes(plain)) throw new Error("mirror " + state + " is not said as " + plain + ": " + t);
 }
+
+// A mirror whose repositories partly answered (ADR-0027) is not the same
+// fact as one that is not answering at all: the page says some tools are
+// missing from the list, and does not say the mirror is down.
+const part = text(toolCacheCard(deps, runner({ toolCache: cache({ mirror: "partial", indexAt: readAgo(60 * 1000) }) })));
+if (!part.includes("Some of its repositories answered and some did not")) {
+  throw new Error("a partly answering mirror does not say which part is missing: " + part);
+}
+if (part.includes("not answering")) throw new Error("a partly answering mirror is called down: " + part);
 // A state the page does not know is shown as it came, not swallowed.
 if (!text(toolCacheCard(deps, runner({ toolCache: cache({ mirror: "something new", indexAt: "" }) }))).includes("something new")) {
   throw new Error("an unknown mirror state is not shown at all");
@@ -3782,10 +3792,24 @@ if (byClass("policy-chip").length !== 4) throw new Error("choosing the set again
 if (!setBtn("Python")) throw new Error("a set with nothing chosen is not offered");
 setBtn("Python").click();
 setBtn("Node").click();
-// gcc, g++, make, musl-dev, then python3 and py3-pip, then nodejs.
-if (byClass("policy-chip").length !== 7) throw new Error("the three sets left " + byClass("policy-chip").length + " tools, want 7");
+// gcc, g++, make, musl-dev, then python3 and py3-pip, then nodejs and npm.
+if (byClass("policy-chip").length !== 8) throw new Error("the three sets left " + byClass("policy-chip").length + " tools, want 8");
 const node = byClass("chip").find((c) => (c.textContent || "").startsWith("Node"));
 if (node) throw new Error("a set that is fully chosen is still offered");
+
+// The Go set is back (ADR-0027): go is community's and git and make are
+// main's, so the set crosses repositories, which is why a package carries
+// the repository its own index named.
+if (!setBtn("Go development")) throw new Error("the Go set is not offered");
+setBtn("Go development").click();
+for (const n of ["go", "git", "make"]) {
+  if (!byClass("policy-chip").some((c) => (c.textContent || "").startsWith(n))) {
+    throw new Error("the Go set did not add " + n);
+  }
+}
+// make is already chosen from the C toolchain, so the set adds go and git
+// and leaves make alone: 8 + 2.
+if (byClass("policy-chip").length !== 10) throw new Error("the Go set left " + byClass("policy-chip").length + " tools, want 10");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -3848,6 +3872,69 @@ if (!free || !free.textContent.includes("Add nosuchtool")) {
 }
 free.click();
 if (!(root.textContent || "").includes("nosuchtool")) throw new Error("the typed name was not added");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestToolsPickerWhenOneRepositoryIsDown: a runner fetching from main and
+// community whose community does not answer still offers what main carries
+// (ADR-0027). Saying the mirror is not answering would be wrong - it is
+// answering for most of what it has - and saying nothing would leave the
+// owner wondering where go went.
+func TestToolsPickerWhenOneRepositoryIsDown(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
+  if (path.startsWith("/api/runners/local/tools/available")) return { names: ["git", "make"], mirror: "partial" };
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+await settle(); await settle();
+const text = root.textContent || "";
+// What the answering repository carries is still offered...
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a repository that is down took the others' tools away");
+}
+// ...and the page says only some of them are missing.
+if (!text.includes("Some of this runner's package repositories did not answer")) {
+  throw new Error("the page does not say a repository is missing: " + text.slice(0, 400));
+}
+if (text.includes("its package mirror is not answering")) {
+  throw new Error("the page calls a partly answering mirror down: " + text.slice(0, 400));
+}
+// A name only the missing repository carries can still be typed: the run is
+// what checks it.
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "go";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+const free = byClass("picker-free")[0];
+if (!free || !free.textContent.includes("Add go")) {
+  throw new Error("with a repository down a typed name offers no way to add it");
+}
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

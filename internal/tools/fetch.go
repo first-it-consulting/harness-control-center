@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -161,13 +162,24 @@ type IndexPkg struct {
 	// Size is the index's S: line: the package file's size in bytes.
 	Size int64
 	Deps []string
+	// Repo is the repository this package was found in, so its file is
+	// fetched from that repository's directory. A dependency may live in
+	// another repository than the package naming it (ADR-0027), so the
+	// repository travels with the package and not with the pick.
+	Repo string
 }
 
 // File is the package file's name on the mirror.
 func (p IndexPkg) File() string { return p.Name + "-" + p.Version + ".apk" }
 
-// Index is a mirror's package index, by name.
-type Index struct{ pkgs map[string]IndexPkg }
+// Index is one repository's package index, by name.
+type Index struct {
+	// Repo is the repository this index is for. Indexes sets it from the
+	// name it was built under, so an index cannot be mistaken for another
+	// repository's when its packages are fetched.
+	Repo string
+	pkgs map[string]IndexPkg
+}
 
 // ParseIndex reads an APKINDEX file: records start at their C: line and
 // run to the next blank line.
@@ -309,8 +321,15 @@ func (ix *Index) Names(prefix string, limit int) []string {
 
 // depName strips a dependency's version constraint and drops the
 // pseudo-dependencies (cmd:, so:, pc:) that are not packages.
+//
+// A dependency written as a path is dropped for the same reason: apk's
+// "/bin/sh" names a file the package needs, not a package to fetch, and
+// the image's own base system provides it. Alpine writes it that way
+// often - nodejs, and most packages with a maintainer script, depend on
+// it - so reading it as a package name would refuse every one of them
+// with a dependency the mirror does not carry.
 func depName(dep string) string {
-	if strings.Contains(dep, ":") {
+	if strings.Contains(dep, ":") || strings.HasPrefix(dep, "/") {
 		return ""
 	}
 	name := dep
@@ -357,50 +376,153 @@ func (ix *Index) Closure(name, version string, have map[string]bool) ([]IndexPkg
 	return out, nil
 }
 
-// Source is where one image's on-demand packages come from: the https
-// mirror and the directory holding the keys its index signatures are
-// checked against.
+// RepoIndex is one repository of a mirror: its verified index and the
+// https directory its package files are fetched from.
+type RepoIndex struct {
+	Name   string
+	Index  *Index
+	Mirror Mirror
+}
+
+// Indexes is a mirror's repositories' package indexes, in the order they
+// are tried (ADR-0027).
 //
-// Client is the http client the mirror is fetched with, and is never set
-// from a config file (the tags keep it out of both): a runner trusts only
-// the system roots, and only a test hands in a client that trusts a
-// certificate authority of its own.
-type Source struct {
-	Mirror string
-	Keys   string
-	// Client is set by tests only; nil means the default client, which
-	// verifies against the system roots.
-	Client *http.Client `yaml:"-" json:"-"`
+// The order is the whole policy for a name two repositories both carry:
+// the first that has it wins, so adding a repository cannot silently
+// change what a pick that already worked installs. A dependency, though,
+// is looked up across every repository, because a package in one may need
+// one from another - npm in community needs nodejs from main.
+type Indexes struct {
+	order   []string
+	byRepo  map[string]*Index
+	mirrors map[string]Mirror
 }
 
-// FetchIndex downloads the mirror's index tarball and returns the index
-// it holds, verified against the pinned keys: nothing downstream parses
-// an index whose signature did not hold.
-func FetchIndex(ctx context.Context, m Mirror, keys map[string]*rsa.PublicKey, opts FetchOpts) (*Index, error) {
-	opts = opts.withDefaults()
-	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
-	defer cancel()
-	tarball, err := m.get(ctx, "APKINDEX.tar.gz", opts.IndexBytes)
-	if err != nil {
-		return nil, err
+// NewIndexes builds the set from the repositories to try, in order. Each
+// one needs a name, a parsed index and the mirror its files come from; a
+// name that is not a plain repository name, a duplicate, or a missing
+// index is refused here rather than at fetch time.
+func NewIndexes(repos ...RepoIndex) (*Indexes, error) {
+	out := &Indexes{byRepo: map[string]*Index{}, mirrors: map[string]Mirror{}}
+	seen := map[string]bool{}
+	for _, r := range repos {
+		if !ValidRepo(r.Name) {
+			return nil, fmt.Errorf("tools: %q is not a repository name this runner will fetch from", r.Name)
+		}
+		if seen[r.Name] {
+			return nil, fmt.Errorf("tools: repository %q is listed twice", r.Name)
+		}
+		if r.Index == nil || len(r.Index.pkgs) == 0 {
+			return nil, fmt.Errorf("tools: repository %q has no index", r.Name)
+		}
+		seen[r.Name] = true
+		// The set, not the caller, decides which repository an index is
+		// for: a package fetched from the wrong directory would be a
+		// package the signed index never named.
+		r.Index.Repo = r.Name
+		out.order = append(out.order, r.Name)
+		out.byRepo[r.Name] = r.Index
+		out.mirrors[r.Name] = r.Mirror
 	}
-	return IndexFromTarball(tarball, keys)
+	if len(out.order) == 0 {
+		return nil, errors.New("tools: no repository is configured")
+	}
+	return out, nil
 }
 
-// Fetch downloads what a pick needs that the cache does not hold yet,
-// binding every file to the signed index by its C: checksum before it is
-// cached, and returns the package files' names.
-func Fetch(ctx context.Context, m Mirror, ix *Index, cache *Cache, name, version string, have map[string]bool, opts FetchOpts) ([]string, error) {
+// Repos are the repository names, in the order they are tried.
+func (s *Indexes) Repos() []string { return slices.Clone(s.order) }
+
+// Lookup returns the package a grant names, from the first repository that
+// carries it: an unpinned name takes that repository's version, a pinned
+// one must match exactly.
+func (s *Indexes) Lookup(name, version string) (IndexPkg, bool) {
+	for _, repo := range s.order {
+		p, ok := s.byRepo[repo].Lookup(name, version)
+		if !ok {
+			continue
+		}
+		p.Repo = repo
+		return p, true
+	}
+	return IndexPkg{}, false
+}
+
+// Names returns the package names any repository carries that begin with
+// prefix, sorted, deduplicated and at most limit of them.
+func (s *Indexes) Names(prefix string, limit int) []string {
+	if limit <= 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, repo := range s.order {
+		for _, n := range s.byRepo[repo].Names(prefix, limit) {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out[:min(len(out), limit)]
+}
+
+// Closure returns the packages a pick needs across every repository: the
+// pick and its dependencies, exact versions, minus what `have` already
+// holds. Each package carries the repository it came from, so the files
+// are fetched from the directories the signed indexes named. A dependency
+// no repository carries is an error: the job would run without a tool
+// nobody saw.
+func (s *Indexes) Closure(name, version string, have map[string]bool) ([]IndexPkg, error) {
+	root, ok := s.Lookup(name, version)
+	if !ok {
+		return nil, fmt.Errorf("tools: %s@%s is not offered by this mirror", name, version)
+	}
+	var out []IndexPkg
+	seen := map[string]bool{name: true}
+	queue := []IndexPkg{root}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		if !have[p.Name] {
+			out = append(out, p)
+		}
+		for _, dep := range p.Deps {
+			dn := depName(dep)
+			if dn == "" || seen[dn] {
+				continue
+			}
+			seen[dn] = true
+			dp, ok := s.Lookup(dn, "")
+			if !ok {
+				return nil, fmt.Errorf("tools: dependency %s of %s is not offered by this mirror", dn, p.Name)
+			}
+			queue = append(queue, dp)
+		}
+	}
+	return out, nil
+}
+
+// Fetch downloads what a pick needs that the cache does not hold yet, from
+// the repository each package came from, binding every file to the signed
+// index of that repository by its C: checksum before it is cached, and
+// returns the package files' names.
+func (s *Indexes) Fetch(ctx context.Context, cache *Cache, name, version string, have map[string]bool, opts FetchOpts) ([]string, error) {
 	opts = opts.withDefaults()
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
-	pkgs, err := ix.Closure(name, version, have)
+	pkgs, err := s.Closure(name, version, have)
 	if err != nil {
 		return nil, err
 	}
 	var files []string
 	var jobBytes int64
 	for _, p := range pkgs {
+		m, ok := s.mirrors[p.Repo]
+		if !ok {
+			return nil, fmt.Errorf("tools: %s comes from repository %q, which this runner does not fetch from", p.Name, p.Repo)
+		}
 		if data, fname, ok := cache.Get(p.Checksum); ok {
 			// A cache entry is trusted only as far as the signed index
 			// says it is: re-check the binding before using it, and
@@ -435,6 +557,97 @@ func Fetch(ctx context.Context, m Mirror, ix *Index, cache *Cache, name, version
 		files = append(files, p.File())
 	}
 	return files, nil
+}
+
+var (
+	// repoRe is a repository name as the mirror lays them out: a plain
+	// lower-case directory name, so a repository can never carry a path.
+	repoRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	// archRe is the architecture segment of a package directory.
+	archRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,16}$`)
+)
+
+// DefaultArch is the package directory's architecture when a source does
+// not name one. Runners are installed for x86_64 (install-runner.sh).
+const DefaultArch = "x86_64"
+
+// ValidRepo says whether s is a repository name this runner will fetch
+// from: a plain name, never a path.
+func ValidRepo(s string) bool { return repoRe.MatchString(s) }
+
+// ValidArch says whether s is a package directory's architecture.
+func ValidArch(s string) bool { return archRe.MatchString(s) }
+
+// Source is where one image's on-demand packages come from: the https root
+// the repositories hang under, the repositories to try in order, the
+// architecture their directories are under, and the directory holding the
+// keys their index signatures are checked against.
+//
+// Client is the http client the mirror is fetched with, and is never set
+// from a config file (the tags keep it out of both): a runner trusts only
+// the system roots, and only a test hands in a client that trusts a
+// certificate authority of its own.
+type Source struct {
+	// Mirror is the https root of the mirror, up to and including the
+	// release directory the repositories hang under. One host is pinned
+	// here for every repository, so a second repository cannot move the
+	// fetch to another host (ADR-0027).
+	Mirror string
+	// Repos are the repositories to try, in order.
+	Repos []string
+	// Arch is the package directory's architecture; empty means
+	// DefaultArch.
+	Arch string
+	Keys string
+	// Client is set by tests only; nil means the default client, which
+	// verifies against the system roots.
+	Client *http.Client `yaml:"-" json:"-"`
+}
+
+// RepoNames are the source's repositories, in the order they are tried.
+func (s Source) RepoNames() []string { return slices.Clone(s.Repos) }
+
+// RepoMirror returns the https mirror one of the source's repositories'
+// package files are fetched from: the pinned root with the repository and
+// the architecture under it.
+func (s Source) RepoMirror(repo string) (Mirror, error) {
+	if !ValidRepo(repo) {
+		return Mirror{}, fmt.Errorf("tools: %q is not a repository name this runner will fetch from", repo)
+	}
+	arch := s.Arch
+	if arch == "" {
+		arch = DefaultArch
+	}
+	if !ValidArch(arch) {
+		return Mirror{}, fmt.Errorf("tools: %q is not an architecture a package directory can be under", arch)
+	}
+	if !slices.Contains(s.Repos, repo) {
+		return Mirror{}, fmt.Errorf("tools: repository %q is not one this runner fetches from", repo)
+	}
+	return NewMirrorWith(strings.TrimSuffix(s.Mirror, "/")+"/"+repo+"/"+arch, s.Client)
+}
+
+// FetchIndex downloads one repository's index tarball and returns the
+// index it holds, verified against the pinned keys: nothing downstream
+// parses an index whose signature did not hold. The repository is named
+// here so the index the runner gets back says which repository it is for.
+func FetchIndex(ctx context.Context, m Mirror, keys map[string]*rsa.PublicKey, repo string, opts FetchOpts) (*Index, error) {
+	if !ValidRepo(repo) {
+		return nil, fmt.Errorf("tools: %q is not a repository name this runner will fetch from", repo)
+	}
+	opts = opts.withDefaults()
+	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	defer cancel()
+	tarball, err := m.get(ctx, "APKINDEX.tar.gz", opts.IndexBytes)
+	if err != nil {
+		return nil, err
+	}
+	ix, err := IndexFromTarball(tarball, keys)
+	if err != nil {
+		return nil, err
+	}
+	ix.Repo = repo
+	return ix, nil
 }
 
 // checksumHex is the cache's name for a C: value: the hex of the SHA-1 it

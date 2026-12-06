@@ -51,6 +51,19 @@ func mustIndex(t *testing.T, text string) *Index {
 	return ix
 }
 
+// fetchFrom is the single-repository fetch: a mirror and one verified
+// index, which is what a runner with only main configured has. The
+// production path is Indexes.Fetch, which may hold several.
+func fetchFrom(t *testing.T, mirror Mirror, ix *Index, cache *Cache, name, version string, opts FetchOpts) ([]string, error) {
+	t.Helper()
+	s, err := NewIndexes(RepoIndex{Name: "main", Index: ix, Mirror: mirror})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing is held to begin with: these tests fetch from an empty image.
+	return s.Fetch(context.Background(), cache, name, version, nil, opts)
+}
+
 func TestParseIndexAndClosure(t *testing.T) {
 	_, cA := apkFixture(t, "alpha", "1.0-r0")
 	_, cB := apkFixture(t, "beta", "2.0-r0")
@@ -143,7 +156,7 @@ func TestFetchBindsAndCaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Fetch(context.Background(), mirror, ix, cache, "alpha", "1.0-r0", nil, FetchOpts{})
+	got, err := fetchFrom(t, mirror, ix, cache, "alpha", "1.0-r0", FetchOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +164,7 @@ func TestFetchBindsAndCaches(t *testing.T) {
 		t.Errorf("fetch: %v hits=%v", got, hits)
 	}
 	// The second fetch is a cache hit: the mirror is not asked again.
-	got2, err := Fetch(context.Background(), mirror, ix, cache, "alpha", "1.0-r0", nil, FetchOpts{})
+	got2, err := fetchFrom(t, mirror, ix, cache, "alpha", "1.0-r0", FetchOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +181,7 @@ func TestFetchBindsAndCaches(t *testing.T) {
 	cache2, _ := Open(t.TempDir())
 	mirror2 := Mirror{Base: srv2.URL, HTTP: srv2.Client()}
 	ixBad := mustIndex(t, indexText(IndexPkg{Name: "beta", Version: "2.0-r0", Checksum: cB}))
-	if _, err := Fetch(context.Background(), mirror2, ixBad, cache2, "beta", "2.0-r0", nil, FetchOpts{}); err == nil {
+	if _, err := fetchFrom(t, mirror2, ixBad, cache2, "beta", "2.0-r0", FetchOpts{}); err == nil {
 		t.Error("a tampered package was fetched")
 	}
 	if n, _, _ := cache2.Stats(); n != 0 {
@@ -176,13 +189,13 @@ func TestFetchBindsAndCaches(t *testing.T) {
 	}
 	// The caps: a file over PerFile, a job over PerJob, a cache over
 	// TotalCache, each refused.
-	if _, err := Fetch(context.Background(), mirror, ix, cache2, "alpha", "1.0-r0", nil, FetchOpts{PerFile: 10}); err == nil {
+	if _, err := fetchFrom(t, mirror, ix, cache2, "alpha", "1.0-r0", FetchOpts{PerFile: 10}); err == nil {
 		t.Error("a file over the per-file cap was accepted")
 	}
-	if _, err := Fetch(context.Background(), mirror, ix, cache2, "alpha", "1.0-r0", nil, FetchOpts{PerJob: 10}); err == nil {
+	if _, err := fetchFrom(t, mirror, ix, cache2, "alpha", "1.0-r0", FetchOpts{PerJob: 10}); err == nil {
 		t.Error("a job over the per-job cap was accepted")
 	}
-	if _, err := Fetch(context.Background(), mirror, ix, cache2, "alpha", "1.0-r0", nil, FetchOpts{TotalCache: 10}); err == nil {
+	if _, err := fetchFrom(t, mirror, ix, cache2, "alpha", "1.0-r0", FetchOpts{TotalCache: 10}); err == nil {
 		t.Error("a cache over the total cap was accepted")
 	}
 }
@@ -205,7 +218,7 @@ func TestMirrorRefusesWhatItMust(t *testing.T) {
 	mirror := Mirror{Base: first.URL, HTTP: first.Client()}
 	ix := mustIndex(t, indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: "Q1x"}))
 	cache, _ := Open(t.TempDir())
-	if _, err := Fetch(context.Background(), mirror, ix, cache, "alpha", "1.0-r0", nil, FetchOpts{}); err == nil {
+	if _, err := fetchFrom(t, mirror, ix, cache, "alpha", "1.0-r0", FetchOpts{}); err == nil {
 		t.Error("a redirect to another host was followed")
 	}
 }
@@ -289,7 +302,7 @@ func TestFetchRefetchesTamperedCache(t *testing.T) {
 	}))
 	defer srv2.Close()
 	mirror2 := Mirror{Base: srv2.URL, HTTP: srv2.Client()}
-	got, err := Fetch(context.Background(), mirror2, ix, cache, "alpha", "1.0-r0", nil, FetchOpts{})
+	got, err := fetchFrom(t, mirror2, ix, cache, "alpha", "1.0-r0", FetchOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,5 +354,179 @@ func TestIndexFromTarballAcceptsAPaxHeaderBeforeTheSignature(t *testing.T) {
 	first := buildTar(pax, tarEntry(".SIGN.RSA."+testKeyName, signSHA1(t, key, signed)))
 	if _, err := IndexFromTarball(append(gzipMember(t, first), signed...), map[string]*rsa.PublicKey{testKeyName: &key.PublicKey}); err != nil {
 		t.Fatalf("Alpine's layout was refused: %v", err)
+	}
+}
+
+// TestIndexesTryTheRepositoriesInOrder: a name two repositories both carry
+// comes from the first one that has it, so adding a repository cannot
+// change what a pick that already worked installs (ADR-0027).
+func TestIndexesTryTheRepositoriesInOrder(t *testing.T) {
+	_, cMain := apkFixture(t, "shared", "9.0-r0")
+	_, cComm := apkFixture(t, "shared", "1.0-r0")
+	ixs, err := NewIndexes(
+		RepoIndex{Name: "main", Index: mustIndex(t, indexText(IndexPkg{Name: "shared", Version: "9.0-r0", Checksum: cMain}))},
+		RepoIndex{Name: "community", Index: mustIndex(t, indexText(IndexPkg{Name: "shared", Version: "1.0-r0", Checksum: cComm}))},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := ixs.Lookup("shared", "")
+	if !ok || p.Version != "9.0-r0" || p.Repo != "main" {
+		t.Errorf("lookup = %+v %v, want main's 9.0-r0", p, ok)
+	}
+	// The repository a package came from travels with it, which is what
+	// makes its fetch URL right.
+	if p, ok := ixs.Lookup("shared", "1.0-r0"); !ok || p.Repo != "community" {
+		t.Errorf("pinned lookup = %+v %v, want community's 1.0-r0", p, ok)
+	}
+	if got := ixs.Repos(); !slices.Equal(got, []string{"main", "community"}) {
+		t.Errorf("Repos() = %v, want the order they were given", got)
+	}
+}
+
+// TestIndexesCrossRepositoryClosure: community's go needs main's binutils,
+// so the closure reaches into another repository and every package keeps
+// the repository its own index named.
+func TestIndexesCrossRepositoryClosure(t *testing.T) {
+	_, cGo := apkFixture(t, "go", "1.26-r0")
+	_, cBin := apkFixture(t, "binutils", "2.45-r1")
+	ixs, err := NewIndexes(
+		RepoIndex{Name: "main", Index: mustIndex(t, indexText(IndexPkg{Name: "binutils", Version: "2.45-r1", Checksum: cBin}))},
+		RepoIndex{Name: "community", Index: mustIndex(t, indexText(
+			IndexPkg{Name: "go", Version: "1.26-r0", Checksum: cGo, Deps: []string{"binutils"}}))},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ixs.Closure("go", "1.26-r0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]string{}
+	for _, p := range got {
+		byName[p.Name] = p.Repo
+	}
+	if byName["go"] != "community" || byName["binutils"] != "main" {
+		t.Errorf("closure = %v, want go from community and binutils from main", byName)
+	}
+	// A dependency no repository carries is still an error, whichever
+	// repository the package naming it came from.
+	empty, err := NewIndexes(RepoIndex{Name: "main", Index: mustIndex(t, indexText(
+		IndexPkg{Name: "solo", Version: "1.0-r0", Checksum: "Q1x", Deps: []string{"nosuch"}}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := empty.Closure("solo", "1.0-r0", nil); err == nil {
+		t.Error("a dependency no repository carries was accepted")
+	}
+}
+
+// TestDependencyThatIsNotAPackage pins what the closure walks past. An
+// apk dependency line names more than packages: "so:", "cmd:" and "pc:"
+// are pseudo-dependencies, and a dependency written as a path ("/bin/sh")
+// is a file the package needs from the image's own base system. None of
+// them can be asked of a mirror, so each is skipped rather than refused.
+//
+// The path case matters on its own: Alpine writes it often - nodejs, and
+// most packages carrying a maintainer script, depend on /bin/sh - so
+// reading it as a package name made every one of them uninstallsable with
+// "dependency /bin/sh ... is not offered by this mirror".
+func TestDependencyThatIsNotAPackage(t *testing.T) {
+	_, cNode := apkFixture(t, "nodejs", "24.22.3-r0")
+	ixs, err := NewIndexes(RepoIndex{Name: "main", Index: mustIndex(t, indexText(
+		IndexPkg{Name: "nodejs", Version: "24.22.3-r0", Checksum: cNode, Deps: []string{
+			"/bin/sh", "so:libc.musl-x86_64.so.1", "cmd:node", "pc:openssl",
+		}}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ixs.Closure("nodejs", "24.22.3-r0", nil)
+	if err != nil {
+		t.Fatalf("Closure = %v, want the pseudo-dependencies skipped", err)
+	}
+	if len(got) != 1 || got[0].Name != "nodejs" {
+		t.Errorf("closure = %v, want nodejs alone", got)
+	}
+}
+
+// TestIndexesNamesUnionsTheRepositories: the picker suggests names from
+// every repository, once each, sorted and bounded like a single index's.
+func TestIndexesNamesUnionsTheRepositories(t *testing.T) {
+	ixs, err := NewIndexes(
+		RepoIndex{Name: "main", Index: mustIndex(t, indexText(
+			IndexPkg{Name: "git", Version: "2.54-r0", Checksum: "Q1a"},
+			IndexPkg{Name: "shared", Version: "9.0-r0", Checksum: "Q1b"}))},
+		RepoIndex{Name: "community", Index: mustIndex(t, indexText(
+			IndexPkg{Name: "shared", Version: "1.0-r0", Checksum: "Q1c"},
+			IndexPkg{Name: "npm", Version: "11.12-r0", Checksum: "Q1d"}))},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ixs.Names("", 10); !slices.Equal(got, []string{"git", "npm", "shared"}) {
+		t.Errorf("Names(\"\") = %v, want the union, deduplicated and sorted", got)
+	}
+	if got := ixs.Names("n", 10); !slices.Equal(got, []string{"npm"}) {
+		t.Errorf("Names(\"n\") = %v, want npm", got)
+	}
+	if got := ixs.Names("", 2); !slices.Equal(got, []string{"git", "npm"}) {
+		t.Errorf("Names with a limit of 2 = %v, want the first two", got)
+	}
+}
+
+// TestNewIndexesRefusesWhatItMust: a repository name that is not a plain
+// directory name could carry a path into a fetch URL, and a set with no
+// repository in it would fetch nothing at all.
+func TestNewIndexesRefusesWhatItMust(t *testing.T) {
+	ix := mustIndex(t, indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: "Q1x"}))
+	for name, want := range map[string]bool{
+		"main": true, "community": true, "my-repo_2": true,
+		"": false, "../etc": false, "Main": false, "main/../x": false, "1main": false,
+	} {
+		_, err := NewIndexes(RepoIndex{Name: name, Index: ix})
+		if (err == nil) != want {
+			t.Errorf("repository %q: err = %v, want refused=%v", name, err, want)
+		}
+	}
+	if _, err := NewIndexes(); err == nil {
+		t.Error("a set with no repository was accepted")
+	}
+	_, cA := apkFixture(t, "alpha", "1.0-r0")
+	dup := mustIndex(t, indexText(IndexPkg{Name: "alpha", Version: "1.0-r0", Checksum: cA}))
+	if _, err := NewIndexes(
+		RepoIndex{Name: "main", Index: dup}, RepoIndex{Name: "main", Index: dup},
+	); err == nil {
+		t.Error("a repository listed twice was accepted")
+	}
+	if _, err := NewIndexes(RepoIndex{Name: "main"}); err == nil {
+		t.Error("a repository with no index was accepted")
+	}
+	empty := &Index{}
+	if _, err := NewIndexes(RepoIndex{Name: "main", Index: empty}); err == nil {
+		t.Error("a repository with an empty index was accepted")
+	}
+}
+
+// TestSourceRepoMirror: one host is pinned once for every repository, so a
+// second repository cannot move the fetch to another host (ADR-0027).
+func TestSourceRepoMirror(t *testing.T) {
+	src := Source{Mirror: "https://mirror.example/alpine/v3.24/", Repos: []string{"main", "community"}, Keys: t.TempDir()}
+	m, err := src.RepoMirror("community")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Base; got != "https://mirror.example/alpine/v3.24/community/"+DefaultArch {
+		t.Errorf("RepoMirror = %q", got)
+	}
+	// An architecture the runner will not fetch from is refused rather than
+	// joined into a URL.
+	if _, err := (Source{Mirror: "https://mirror.example/a", Repos: []string{"main"}, Arch: "../../etc"}).RepoMirror("main"); err == nil {
+		t.Error("an architecture that is not a directory name was accepted")
+	}
+	if _, err := (Source{Mirror: "", Repos: []string{"main"}}).RepoMirror("main"); err == nil {
+		t.Error("a repository without a mirror was accepted")
+	}
+	if _, err := (Source{Mirror: "https://mirror.example/a", Repos: []string{"main"}}).RepoMirror("../main"); err == nil {
+		t.Error("a repository that is not a directory name was accepted")
 	}
 }

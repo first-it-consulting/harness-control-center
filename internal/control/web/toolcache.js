@@ -15,6 +15,10 @@ const MIRROR_PLAIN = {
   unreachable: "not answering",
   none: "none configured",
   untried: "not asked yet",
+  // Some of the repositories answered and some did not (ADR-0027). Neither
+  // "answering" nor "not answering" would be true, and the tools on offer
+  // are somewhere in between.
+  partial: "partly answering",
 };
 
 // bareName drops the version a catalog carries: a line of built-in packages
@@ -51,9 +55,13 @@ export function toolCacheCard(deps, r) {
 
   // A sentence under the mirror's state, or nothing where the state needs no
   // explaining. This is a function and not a chain of conditionals inside the
-  // call below because a state with a note for each of its four values is
-  // four things to read at once, and the words matter more than the shape.
+  // call below because a state with a note for each of its values is several
+  // things to read at once, and the words matter more than the shape.
   const mirrorNote = () => {
+    if (cache.mirror === "partial") {
+      return h("span", { class: "muted note" },
+        "Some of its repositories answered and some did not, so the package list this runner is working from may be missing tools. The ones that answered are still offered.");
+    }
     if (cache.mirror === "ok" && cache.indexAt) {
       const age = fmtDuration(cache.indexAt);
       // The runner read its package list on its own clock and this page
