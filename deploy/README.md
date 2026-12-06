@@ -173,7 +173,19 @@ updates keep it; change it with an update carrying `HCC_TOOLS`.
 Separately, `HCC_TOOLS_DENY` names packages no harness may ask for,
 however the catalog or the mirror offers them. It is empty by default and
 is kept in `/etc/hcc/tools-deny`; a denied name refuses the whole job
-before the VM boots. See ADR-0026.
+before the VM boots. An entry denies by name whatever its version is, so
+`jq@1.8.2-r0` refuses every grant of `jq`.
+
+The brake is sticky on purpose: unsetting the variable does not lift it,
+because a safety brake should not disappear by accident on the next
+update. A deny list already on the host is kept. To clear it, set the
+variable to nothing explicitly:
+
+```sh
+HCC_TOOLS_DENY="" ./install-runner.sh ...
+```
+
+See ADR-0026.
 
 ## Subagents
 

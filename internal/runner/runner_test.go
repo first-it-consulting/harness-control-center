@@ -1318,6 +1318,52 @@ func TestToolsDenyListReadsItsOwnSource(t *testing.T) {
 	}
 }
 
+// TestToolsDenyListIgnoresTheVersion pins that a brake cannot be dodged by
+// writing the version down. An entry denies by name whatever the grant's
+// version is, in both directions: a pinned entry refuses an unpinned grant
+// and a pinned grant of its own, and a bare entry refuses any version.
+func TestToolsDenyListIgnoresTheVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		deny  string
+		grant string
+	}{
+		{name: "pinned entry, unpinned grant", deny: "jq@1.8.2-r0", grant: "jq"},
+		{name: "pinned entry, same pinned grant", deny: "jq@1.8.2-r0", grant: "jq@1.8.2-r0"},
+		{name: "pinned entry, other pinned grant", deny: "jq@1.8.2-r0", grant: "jq@1.7-r0"},
+		{name: "bare entry, pinned grant", deny: "jq", grant: "jq@1.8.2-r0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakeProvider()
+			r := toolsRunner(t, p)
+			t.Setenv("HCC_TOOLS_DENY", tc.deny)
+			_, err := r.Submit(harness(t, "  permissions: {tools: {install: ["+tc.grant+"]}}\n"))
+			if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+				t.Fatalf("Submit(%s) with deny %q = %v, want the admin's refusal", tc.grant, tc.deny, err)
+			}
+			if len(p.startedSpecs()) != 0 {
+				t.Error("a denied tool still started a job")
+			}
+		})
+	}
+}
+
+// TestToolsDenyListLeavesOtherVersionsAlone is the other half of the same
+// rule: denying jq must not refuse a package that merely shares its name
+// as a prefix, and a grant that is not denied still runs.
+func TestToolsDenyListLeavesOtherVersionsAlone(t *testing.T) {
+	t.Setenv("HCC_TOOLS_DENY", "jq@1.8.2-r0")
+	r := toolsRunner(t, newFakeProvider())
+	if got := r.denyList(); len(got) != 1 || !got["jq"] {
+		t.Fatalf("denyList = %v, want only jq", got)
+	}
+	id, err := r.Submit(harness(t, "  permissions: {tools: {install: [python3]}}\n"))
+	if err != nil {
+		t.Fatalf("Submit = %v, want an unrelated tool allowed", err)
+	}
+	waitState(t, r, id, StateSucceeded)
+}
+
 // TestToolsMigratedHostIsNotDenied is the bug this branch fixes, from the
 // host's side. The deny list used to be HCC_TOOLS, read from the
 // environment or from /etc/hcc/tools - and that file is the image's tool

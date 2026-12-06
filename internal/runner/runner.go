@@ -420,9 +420,16 @@ func (r *Runner) denyList() map[string]bool {
 			src = string(b)
 		}
 	}
+	// An entry denies by name whatever its version: "jq@1.8.2-r0" refuses
+	// every grant of jq, pinned to that version or not. A brake must not be
+	// dodged by writing the version down, and resolveTools compares names,
+	// so keeping the version here would only ever weaken it.
 	out := map[string]bool{}
 	for _, f := range strings.Fields(src) {
-		out[strings.TrimSuffix(f, "@")] = true
+		name, _, _ := strings.Cut(f, "@")
+		if name != "" {
+			out[name] = true
+		}
 	}
 	return out
 }
