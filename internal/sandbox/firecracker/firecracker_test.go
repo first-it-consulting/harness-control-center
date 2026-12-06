@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -843,5 +844,43 @@ func TestRecover(t *testing.T) {
 	}
 	if downs != len(f.p.inUse) {
 		t.Errorf("tore down %d links, want every slot (%d)", downs, len(f.p.inUse))
+	}
+}
+
+// TestStageToolsFitsThePackagesItIsGiven pins the one thing that made
+// on-demand tools work only for the smallest packages: the image mke2fs
+// builds has to hold the package files it is told to put in it.
+//
+// A journal and a reserve for a writer cost more than the slack the block
+// count leaves, so a job whose packages came to a few megabytes failed to
+// stage at all. The drive is mounted read-only in the guest, so neither is
+// wanted; this test builds a real image and would fail without them.
+//
+// It needs mke2fs, which the macOS and Windows developers do not have, so
+// it skips where the provider itself could not run.
+func TestStageToolsFitsThePackagesItIsGiven(t *testing.T) {
+	if _, err := exec.LookPath("mke2fs"); err != nil {
+		t.Skip("mke2fs is not installed")
+	}
+	staging := t.TempDir()
+	// Six megabytes: measured on the runner host, the block count below
+	// holds it only without a journal and without the reserve.
+	var pkgs []sandbox.ToolPackage
+	for i := range 6 {
+		pkgs = append(pkgs, sandbox.ToolPackage{
+			Name: fmt.Sprintf("pkg-%d-1.0-r0.apk", i),
+			Data: bytes.Repeat([]byte{byte('a' + i)}, 1024*1024),
+		})
+	}
+	p := &Provider{}
+	if err := p.stageTools(staging, &sandbox.Spec{ToolPackages: pkgs}); err != nil {
+		t.Fatalf("stageTools = %v, want the image to hold its packages", err)
+	}
+	info, err := os.Stat(filepath.Join(staging, "tools.ext4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() < 6*1024*1024 {
+		t.Errorf("tools.ext4 is %d bytes, smaller than the %d bytes of packages in it", info.Size(), 6*1024*1024)
 	}
 }
