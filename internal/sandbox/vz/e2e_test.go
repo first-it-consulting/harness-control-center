@@ -475,6 +475,48 @@ func TestE2EToolsOnDemand(t *testing.T) {
 	e.assertNoTrace(t, id)
 }
 
+// TestE2EPluginNotifierArgs pins hcc-7rt4: a notifier plugin whose command
+// carries an option-looking argument must run. Busybox su parses such an
+// argument as one of its own options when the command travels as arguments
+// of su ("su: unrecognized option"), so the guest's init quotes the command
+// into its -c string instead. jq --version is in the image and exits 0, so
+// the job ending clean proves the command ran with its argument.
+func TestE2EPluginNotifierArgs(t *testing.T) {
+	e := setup(t)
+	task, err := json.Marshal(map[string]any{
+		"runtime": "plugin",
+		"plugin": map[string]any{
+			"name": "argcheck", "type": "notifier",
+			"command": []string{"jq", "--version"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fmt.Sprintf("e2e-plugin-args-%d", time.Now().UnixNano())
+	s := sandbox.Spec{ID: id, Image: "claude-code", CPUs: 1, MemoryMiB: 1024,
+		Timeout: 2 * time.Minute, Task: task, Bundle: minimalTar(t)}
+	var c console
+	res, err := e.provider.Run(context.Background(), s, &c)
+	out := c.String()
+	if err != nil || res.Outcome != sandbox.OutcomeExited {
+		t.Fatalf("Run = %v, %v\nconsole:\n%s", res.Outcome, err, out)
+	}
+	if !strings.Contains(out, "HCC-PLUGIN-START argcheck (notifier)") {
+		t.Errorf("the plugin never started:\n%s", out)
+	}
+	if !strings.Contains(out, "jq-") {
+		t.Errorf("jq never ran (no version on the console):\n%s", out)
+	}
+	if !strings.Contains(out, "HCC-RESULT-END exit=0") {
+		t.Errorf("the plugin did not end clean:\n%s", out)
+	}
+	if strings.Contains(out, "HCC-PLUGIN-ERROR") {
+		t.Errorf("the guest reported a plugin error:\n%s", out)
+	}
+	e.assertNoTrace(t, id)
+}
+
 // minimalTar is the smallest bundle the guest's plugin runtime unpacks:
 // run.sh runs the tool the job installed on demand, and its exit code is
 // the job's proof the tool ran.
