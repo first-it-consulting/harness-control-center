@@ -504,6 +504,11 @@ func TestStageToolsOnDemand(t *testing.T) {
 // outright: only the missing tool stops the job.
 func TestStageToolsRefusesWithoutMke2fs(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	// The keg variable is package-wide: put the real one back, or every
+	// test after this one loses the mke2fs this Mac has (the on-demand
+	// e2e test ran after this one and could not stage).
+	oldKeg := mke2fsKeg
+	t.Cleanup(func() { mke2fsKeg = oldKeg })
 	mke2fsKeg = filepath.Join(t.TempDir(), "no-such-mke2fs")
 	f := newFixture(t, nil)
 	s := spec("j1")
@@ -528,6 +533,10 @@ func TestStageToolsRefusesWithoutMke2fs(t *testing.T) {
 func TestFindMke2fs(t *testing.T) {
 	empty := t.TempDir()
 	t.Setenv("PATH", empty)
+	// This test points the package-wide keg variable at fake paths several
+	// times: put the real one back before any test after it runs.
+	oldKeg := mke2fsKeg
+	t.Cleanup(func() { mke2fsKeg = oldKeg })
 	mke2fsKeg = filepath.Join(t.TempDir(), "no-such-mke2fs")
 	if _, err := findMke2fs(); !errors.Is(err, errNoMke2fs) {
 		t.Fatalf("findMke2fs = %v, want the plain refusal", err)
