@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -334,4 +335,164 @@ func TestE2ETools(t *testing.T) {
 		t.Fatalf("make was not installed:\n%s", c.String())
 	}
 	e.assertNoTrace(t, id)
+}
+
+// mke2fsAvailable says whether the provider could stage a job's own tools
+// drive on this Mac: on PATH or in Homebrew's keg-only e2fsprogs, the same
+// two places findMke2fs looks.
+func mke2fsAvailable() bool {
+	if _, err := exec.LookPath("mke2fs"); err == nil {
+		return true
+	}
+	fi, err := os.Stat("/opt/homebrew/opt/e2fsprogs/sbin/mke2fs")
+	return err == nil && !fi.IsDir() && fi.Mode().Perm()&0o111 != 0
+}
+
+// TestE2EToolsOnDemand walks the whole on-demand path (ADR-0026) in a real
+// VM: a package the image does not carry is resolved from the real pinned
+// mirror - the index signature is verified against the keys the Mac runner
+// pins, and every .apk is bound to that signed index by its C: checksum -
+// staged into the job's own tools.ext4 with mke2fs, and booted. The guest
+// installs it and then runs it: the plugin runtime is the guest's way of
+// running a command once the tools are in, so the job ends with exit=0
+// only if the tool really ran.
+//
+// The pick is tree, not jq: the claude-code rootfs already carries jq
+// (hack/vz/build-in-container.sh), so jq would pass its checks whether or
+// not the on-demand install did anything. tree is in neither the rootfs
+// nor the image's catalog, so the guest's own "apk info -e" behind
+// "HCC-TOOLS installed" can only pass if the drive the mirror's packages
+// were staged into put it there.
+//
+// It skips, never fails silently, when the mirror cannot be reached or
+// mke2fs is not installed, so the suite stays green offline.
+func TestE2EToolsOnDemand(t *testing.T) {
+	e := setup(t)
+	if !mke2fsAvailable() {
+		t.Skip("mke2fs is not installed (brew install e2fsprogs): on-demand staging cannot run")
+	}
+	// The mirror and keys the Mac runner pins (internal/local/tools.go:
+	// Alpine 3.24.3, aarch64, main and community, the keys embedded from
+	// internal/local/keys). The production fetch path itself: the default
+	// client against the system roots, no test-only hooks.
+	src := tools.Source{
+		Mirror: "https://dl-cdn.alpinelinux.org/alpine/v3.24",
+		Repos:  []string{"main", "community"},
+		Arch:   "aarch64",
+		Keys:   filepath.Join("..", "..", "local", "keys"),
+	}
+	keys, err := tools.LoadKeys(src.Keys)
+	if err != nil {
+		t.Fatalf("the repository's pinned keys do not load: %v", err)
+	}
+	fetchCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	// As the runner does it (Runner.repoIndexes): each repository's index
+	// is fetched and signature-verified on its own, and a repository that
+	// does not answer does not decide the fate of the other.
+	var repos []tools.RepoIndex
+	for _, repo := range src.Repos {
+		mirror, err := src.RepoMirror(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ix, err := tools.FetchIndex(fetchCtx, mirror, keys, repo, tools.FetchOpts{})
+		if err != nil {
+			t.Logf("repository %s did not answer: %v", repo, err)
+			continue
+		}
+		repos = append(repos, tools.RepoIndex{Name: repo, Index: ix, Mirror: mirror})
+	}
+	if len(repos) == 0 {
+		t.Skip("the Alpine mirror is unreachable: on-demand tools cannot be fetched")
+	}
+	ixs, err := tools.NewIndexes(repos...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := ixs.Lookup("tree", "")
+	if !ok {
+		t.Fatal("the mirror answered, but none of its repositories offers tree")
+	}
+	cache, err := tools.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := ixs.Fetch(fetchCtx, cache, "tree", p.Version, nil, tools.FetchOpts{})
+	if err != nil {
+		t.Fatalf("fetching tree@%s: %v", p.Version, err)
+	}
+	if len(files) == 0 {
+		t.Fatal("the fetch returned no package files")
+	}
+	// The bytes travel with the job exactly as the runner sends them.
+	var toolPackages []sandbox.ToolPackage
+	for _, f := range files {
+		data, ok := cache.GetByName(f)
+		if !ok {
+			t.Fatalf("the fetched %s is no longer in the cache", f)
+		}
+		toolPackages = append(toolPackages, sandbox.ToolPackage{Name: f, Data: data})
+	}
+	task, err := json.Marshal(map[string]any{
+		"runtime": "plugin",
+		"plugin": map[string]any{
+			"name": "toolcheck", "type": "notifier",
+			// A script from the bundle, not "tree --version" directly:
+			// busybox su parses a leading "--" argument of its own, so
+			// the tool's flags must not reach it.
+			"command": []string{"./run.sh"},
+		},
+		"tools": map[string]any{"packages": []string{"tree"}, "files": files},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fmt.Sprintf("e2e-tools-demand-%d", time.Now().UnixNano())
+	s := sandbox.Spec{ID: id, Image: "claude-code", CPUs: 1, MemoryMiB: 1024,
+		Timeout: 3 * time.Minute, Task: task, Tools: true,
+		ToolPackages: toolPackages, Bundle: minimalTar(t)}
+	runCtx, cancelRun := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancelRun()
+	var c console
+	res, err := e.provider.Run(runCtx, s, &c)
+	out := c.String()
+	if err != nil || res.Outcome != sandbox.OutcomeExited {
+		t.Fatalf("Run = %v, %v\nconsole:\n%s", res.Outcome, err, out)
+	}
+	if got := line(out, "HCC-TOOLS installed:"); got != "HCC-TOOLS installed: tree" {
+		t.Errorf("installed marker = %q, want %q\nconsole:\n%s", got, "HCC-TOOLS installed: tree", out)
+	}
+	if !strings.Contains(out, "HCC-RESULT-END exit=0") {
+		t.Errorf("the tool did not run to exit 0:\n%s", out)
+	}
+	for _, bad := range []string{"HCC-TOOLS-ERROR", "HCC-PLUGIN-ERROR"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("the guest reported %s:\n%s", bad, out)
+		}
+	}
+	t.Logf("tree@%s installed on demand and ran (exit 0)\n%s", p.Version, out)
+	e.assertNoTrace(t, id)
+}
+
+// minimalTar is the smallest bundle the guest's plugin runtime unpacks:
+// run.sh runs the tool the job installed on demand, and its exit code is
+// the job's proof the tool ran.
+func minimalTar(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	add := func(name, body string, mode int64) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("run.sh", "#!/bin/sh\nexec tree --version\n", 0o755)
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }
