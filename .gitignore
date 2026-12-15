@@ -13,3 +13,6 @@ coverage.out
 /hcc-helper
 .cache/
 /vz-images/
+
+# local scratch: worktrees, patches, leftovers
+/tmp/
