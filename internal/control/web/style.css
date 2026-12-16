@@ -365,6 +365,16 @@ a.card:hover { border-color: var(--muted); }
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .table-empty { color: var(--muted); text-align: center; padding: 1.5rem 1rem; }
+/* The sign a sortable header wears: a faint two-way arrow while the column
+   is not the sort, the direction it sorts on the one that is. */
+.th-sign { color: var(--muted); font-size: 0.7rem; }
+.th-sign.on { color: var(--text); }
+
+/* --- the save bar (components.js): the foot of a long form, pinned to the
+   bottom of the window while the form is taller than the screen. --- */
+.save-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.75rem 0; background: var(--bg); border-top: 1px solid var(--border); }
+.save-note { margin-right: auto; color: var(--muted); font-size: 0.85rem; }
 
 table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 th, td { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }

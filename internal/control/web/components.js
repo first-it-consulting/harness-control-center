@@ -33,6 +33,8 @@ export function tabs(h, items, active, onPick) {
 }
 
 // card is a bordered panel with an optional small-caps title and any body.
+// The title is one node or a list of them: the header row spreads them, so
+// a link as the last item sits at the right of the row, as in the mockup.
 export function card(h, title, ...body) {
   return h("div", { class: "card" },
     title ? h("h3", { class: "card-title" }, title) : null,
@@ -57,6 +59,25 @@ export function dot(h, kind) {
 // emptyState says there is nothing here, in one quiet line.
 export function emptyState(h, text) {
   return h("div", { class: "empty" }, text);
+}
+
+// saveBar is the bar at the foot of a long form: a primary Save that is
+// dead until something changed, and a quiet word that says why. It sticks
+// to the bottom of the window while the form is longer than the screen,
+// so Save is never a scroll away. The page flips dirty through setDirty.
+export function saveBar(h, opts) {
+  const note = h("span", { class: "save-note" });
+  const save = h("button", {
+    class: "primary save-btn", type: "button",
+    onclick: () => { if (!save.disabled && opts.onSave) opts.onSave(); },
+  }, "Save");
+  const el = h("div", { class: "save-bar" }, note, save);
+  function setDirty(on) {
+    save.disabled = !on;
+    note.textContent = on ? "" : (opts.cleanNote || "Nothing to save yet.");
+  }
+  setDirty(Boolean(opts.dirty));
+  return { el, setDirty };
 }
 
 // byProblem puts the rows that need a person first and keeps the order of
@@ -106,7 +127,11 @@ export function listTable(h, opts) {
   });
   const tools = h("div", { class: "table-tools" }, search, ...filters);
 
-  const head = h("thead", {}, h("tr", {}, cols.map((c) => h("th", {},
+  // The sign each sortable header wears, updated by draw(): a faint
+  // two-way arrow while the column is not the sort, the direction on the
+  // one that is. Without it a header gives no sign that it sorts.
+  const signs = cols.map((c) => (c.sortable ? h("span", { class: "th-sign", "aria-hidden": "true" }, "⇅") : null));
+  const head = h("thead", {}, h("tr", {}, cols.map((c, i) => h("th", {},
     c.sortable
       ? h("button", {
           class: "th-sort", type: "button",
@@ -119,7 +144,7 @@ export function listTable(h, opts) {
             if (opts.onSort) opts.onSort(state.sort.key, state.sort.dir);
             draw();
           },
-        }, c.label)
+        }, c.label, signs[i])
       : c.label))));
   const tbody = h("tbody");
   const table = h("table", { class: "list-table" }, head, tbody);
@@ -156,6 +181,12 @@ export function listTable(h, opts) {
   });
 
   function draw() {
+    cols.forEach((c, i) => {
+      if (!c.sortable) return;
+      const on = Boolean(state.sort) && state.sort.key === c.key;
+      signs[i].textContent = on ? (state.sort.dir === "asc" ? "▲" : "▼") : "⇅";
+      signs[i].className = "th-sign" + (on ? " on" : "");
+    });
     let list = (opts.rows || []).slice();
     for (const f of state.filters) {
       if (f.match) list = list.filter((r) => f.match(r, f.value));

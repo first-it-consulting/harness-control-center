@@ -5436,7 +5436,7 @@ let pickedFilter = null;
 const el = C.listTable(h, {
   columns: [
     { key: "name", label: "Name", sortable: true, render: (r) => r.name },
-    { key: "state", label: "State", render: (r) => r.state },
+    { key: "state", label: "State", sortable: true, render: (r) => r.state },
   ],
   rows,
   pageSize: 25,
@@ -5503,6 +5503,12 @@ if (sorts !== 1) throw new Error("the sort did not reach the page");
 if (first().indexOf("run-9") !== 0) throw new Error("descending starts with " + first().slice(0, 6));
 head.click();
 if (first().indexOf(LONG.slice(0, 6)) !== 0) throw new Error("ascending starts with " + first().slice(0, 6));
+// The header wears the sort: the direction on the column that sorts, a
+// faint two-way arrow on the ones that do not.
+const signs = walk(el).filter((c) => hasClass(c, "th-sign"));
+if (signs.length !== 2) throw new Error("the sortable columns have " + signs.length + " signs");
+if (signs[0].textContent !== "▲" || !hasClass(signs[0], "on")) throw new Error("the sorted column shows " + signs[0].textContent);
+if (signs[1].textContent !== "⇅" || hasClass(signs[1], "on")) throw new Error("an unsorted column shows " + signs[1].textContent);
 
 // Paging: the next page holds the rest, and the count says so.
 const next = findOne(el, "page-next");
@@ -5524,6 +5530,47 @@ search.value = "nothing matches this";
 search.fire("input");
 if (!findOne(el, "table-empty") || findOne(el, "table-empty").textContent !== "Nothing here.") {
   throw new Error("an empty table does not say why");
+}
+console.log("OK");
+`
+
+// TestSaveBarSticksAndSays: the save bar is on a long form, its Save is
+// dead until something changed, and pressing it reaches the page once.
+// The stick itself is a stylesheet fact, pinned from the CSS.
+func TestSaveBarSticksAndSays(t *testing.T) {
+	runViewTest(t, saveBarBody, map[string]string{"COMPONENTS_JS": "components.js"})
+	src := readStyleCSS(t)
+	r := rule(t, src, ".save-bar {")
+	for _, want := range []string{"position: sticky", "bottom: 0"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("the save bar no longer sticks: %s", r)
+		}
+	}
+}
+
+const saveBarBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+
+let saved = 0;
+const bar = C.saveBar(h, { onSave: () => { saved++; }, dirty: false });
+if (!hasClass(bar.el, "save-bar")) throw new Error("the save bar has no class");
+const save = walk(bar.el).find((c) => c.tagName === "button" && hasClass(c, "save-btn"));
+if (!save) throw new Error("the save bar has no Save button");
+if (!save.disabled) throw new Error("Save is offered before anything changed");
+save.click();
+if (saved !== 0) throw new Error("Save ran while nothing was dirty");
+bar.setDirty(true);
+if (save.disabled) throw new Error("Save is still dead after a change");
+save.click();
+if (saved !== 1) throw new Error("Save did not reach onSave");
+bar.setDirty(false);
+if (!save.disabled) throw new Error("Save stays alive after the change was saved");
+
+const dirty = C.saveBar(h, { onSave: () => {}, dirty: true });
+if (walk(dirty.el).find((c) => hasClass(c, "save-btn")).disabled) {
+  throw new Error("a bar that starts dirty offers no Save");
 }
 console.log("OK");
 `
