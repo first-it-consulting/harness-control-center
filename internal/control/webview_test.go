@@ -538,6 +538,23 @@ const modelBtn = byTag(root, "button").find((b) => String(b.className || "").spl
 if (!modelBtn || modelBtn.textContent !== LONGMODEL) {
   throw new Error("the model chip cuts a long name: " + (modelBtn && modelBtn.textContent));
 }
+// The mockup's order in every chip: label, name, host in small muted words,
+// and the caret last. The caret ends the sentence; it is never a word in the
+// middle of it.
+for (const c of chips) {
+  const ks = (c.childNodes || []).filter((n) => n.tagName !== undefined);
+  if (!ks.length) continue;
+  const lastK = ks[ks.length - 1];
+  if (!(lastK.className || "").split(" ").includes("chip-caret")) {
+    throw new Error("a chip does not end with its caret: " + c.textContent);
+  }
+}
+const modelKids = (modelChip.childNodes || []).filter((n) => n.tagName !== undefined);
+const hostIdx = modelKids.findIndex((n) => (n.className || "").split(" ").includes("chip-host"));
+if (hostIdx < 0) throw new Error("the model chip does not name its host");
+if (hostIdx !== modelKids.length - 2) {
+  throw new Error("the host does not come before the caret: " + modelChip.textContent);
+}
 // The Tools chip says what Home grants - nothing - in plain words like every
 // other chip value, and one press opens the form. A button, not a link: a
 // link would wear the accent blue the mockup does not write.

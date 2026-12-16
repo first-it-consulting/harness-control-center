@@ -426,9 +426,13 @@ export function homeView(deps, opts) {
           h("span", { class: "muted" }, "the runners could not be read"))
         : choice("runner", "Runs on", runnerSel, caret()),
       choice("provider", "Model connection", provSel, caret()),
+      // The mockup's order in every chip: the label, the name, the host in
+      // small muted words, and the caret last - the caret is the end of the
+      // sentence, never a word in the middle of it.
       models.length > 0
-        ? choice("model", "Model", modelBtn, modelPop, caret(), ...modelExtras(),
-          host ? h("span", { class: "chip-host muted" }, "on " + host) : null)
+        ? choice("model", "Model", modelBtn, modelPop,
+          host ? h("span", { class: "chip-host muted" }, "on " + host) : null,
+          ...modelExtras(), caret())
         : h("span", { class: "chip chip-model" },
           h("span", { class: "chip-label" }, "Model"),
           ...modelHint()),
