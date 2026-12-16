@@ -5568,6 +5568,24 @@ if (saved !== 1) throw new Error("Save did not reach onSave");
 bar.setDirty(false);
 if (!save.disabled) throw new Error("Save stays alive after the change was saved");
 
+// The bar wears its state and offers the way out: a word on the left in
+// its colour, Discard beside Save while there is something to throw away.
+const note = walk(bar.el).find((c) => hasClass(c, "save-note"));
+const discard = walk(bar.el).find((c) => hasClass(c, "save-discard"));
+if (!discard || !discard.hidden) throw new Error("Discard is offered while nothing changed");
+if (note.textContent !== "Nothing to save yet.") throw new Error("the clean state reads " + note.textContent);
+let discarded = 0;
+const bar2 = C.saveBar(h, { onSave: () => {}, onDiscard: () => { discarded++; }, dirty: true });
+const d2 = walk(bar2.el).find((c) => hasClass(c, "save-discard"));
+const n2 = walk(bar2.el).find((c) => hasClass(c, "save-note"));
+if (d2.hidden) throw new Error("Discard is hidden while something changed");
+if (n2.textContent !== "Unsaved changes" || !hasClass(n2, "warn")) throw new Error("the dirty state reads " + n2.textContent);
+d2.click();
+if (discarded !== 1) throw new Error("Discard did not reach the page");
+bar2.setSaved();
+if (n2.textContent !== "✓ Saved" || !hasClass(n2, "ok")) throw new Error("the saved state reads " + n2.textContent);
+if (!d2.hidden) throw new Error("Discard stays after a save");
+
 const dirty = C.saveBar(h, { onSave: () => {}, dirty: true });
 if (walk(dirty.el).find((c) => hasClass(c, "save-btn")).disabled) {
   throw new Error("a bar that starts dirty offers no Save");

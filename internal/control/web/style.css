@@ -371,10 +371,16 @@ a.card:hover { border-color: var(--muted); }
 .th-sign.on { color: var(--text); }
 
 /* --- the save bar (components.js): the foot of a long form, pinned to the
-   bottom of the window while the form is taller than the screen. --- */
-.save-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 0.75rem;
-  padding: 0.75rem 0; background: var(--bg); border-top: 1px solid var(--border); }
+   bottom of the window while the form is taller than the screen. It reads
+   as a bar: the full width of the content column (the negative margins
+   reach past the page's own padding), a panel background and a top edge,
+   the state on the left and the way out on the right. --- */
+.save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 0.75rem;
+  margin-inline: -1.5rem; padding: 0.75rem 1.5rem;
+  background: var(--surface); border-top: 1px solid var(--border); }
 .save-note { margin-right: auto; color: var(--muted); font-size: 0.85rem; }
+.save-note.warn { color: var(--warning); }
+.save-note.ok { color: var(--good); }
 
 table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 th, td { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }

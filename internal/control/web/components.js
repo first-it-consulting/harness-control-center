@@ -67,17 +67,35 @@ export function emptyState(h, text) {
 // so Save is never a scroll away. The page flips dirty through setDirty.
 export function saveBar(h, opts) {
   const note = h("span", { class: "save-note" });
+  const discard = h("button", {
+    class: "save-discard", type: "button",
+    onclick: () => { if (opts.onDiscard) opts.onDiscard(); },
+  }, "Discard");
   const save = h("button", {
     class: "primary save-btn", type: "button",
     onclick: () => { if (!save.disabled && opts.onSave) opts.onSave(); },
   }, "Save");
-  const el = h("div", { class: "save-bar" }, note, save);
+  const el = h("div", { class: "save-bar" }, note, discard, save);
+  // The three states a form can be in, and the words and colours each wears.
+  let state = "clean";
+  function paint() {
+    save.disabled = state !== "dirty";
+    discard.hidden = state !== "dirty";
+    note.textContent = state === "dirty" ? "Unsaved changes"
+      : state === "saved" ? "✓ Saved"
+        : (opts.cleanNote || "Nothing to save yet.");
+    note.className = "save-note" + (state === "dirty" ? " warn" : state === "saved" ? " ok" : "");
+  }
   function setDirty(on) {
-    save.disabled = !on;
-    note.textContent = on ? "" : (opts.cleanNote || "Nothing to save yet.");
+    state = on ? "dirty" : "clean";
+    paint();
+  }
+  function setSaved() {
+    state = "saved";
+    paint();
   }
   setDirty(Boolean(opts.dirty));
-  return { el, setDirty };
+  return { el, setDirty, setSaved };
 }
 
 // byProblem puts the rows that need a person first and keeps the order of
