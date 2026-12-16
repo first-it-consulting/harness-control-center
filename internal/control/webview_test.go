@@ -946,6 +946,39 @@ if (!hasText(find(mount5, ".nav-agents"), "hcc-dev")) {
 }
 if (!find(find(mount5, ".nav-agents"), ".nav-agent")) throw new Error("one dead runner emptied the sidebar");
 
+// The dot colour follows the run's outcome (hcc-gb8a): a run that ended well
+// is green, a failed run red, running green, waiting yellow, and an agent that
+// never ran or could not be read stays grey.
+const mount9 = document.createElement("body");
+const shell9 = mountShell({ ...deps, api: async () => ({
+  agents: [
+    AG("done", { runner: "local", jobState: "succeeded", finished: "2026-12-02T00:06:00Z" }),
+    AG("never", { runner: "local" }),
+    AG("lost", { status: "unknown" }),
+    AG("bad", { status: "failed", runner: "local", jobState: "failed" }),
+    AG("go", { status: "running", runner: "local", jobState: "running" }),
+    AG("wait", { status: "needs_you", runner: "local", jobState: "awaiting_approval" }),
+  ],
+  errors: {},
+}) }, mount9);
+await shell9.refreshAgents();
+const rowsOf = (el, out = []) => {
+  for (const c of el.childNodes || []) {
+    if ((c.className || "").includes("nav-agent")) out.push(c);
+    rowsOf(c, out);
+  }
+  return out;
+};
+const dotOf = {};
+for (const r of rowsOf(find(mount9, ".nav-agents"))) {
+  dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
+}
+for (const [name, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
+  if (!(dotOf[name] || "").split(" ").includes(want)) {
+    throw new Error("the dot for " + name + " is " + dotOf[name] + ", want " + want);
+  }
+}
+
 // The total is agents, not runs.
 if (find(sidebar, ".nav-count").textContent !== String(agents.length)) {
   throw new Error("All agents counts " + find(sidebar, ".nav-count").textContent);
