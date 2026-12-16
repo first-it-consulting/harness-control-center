@@ -1202,7 +1202,7 @@ function tools(ed) {
         h("span", { class: "muted" }, " (" + chosen.length + ")")),
       feedback ? h("p", { class: "muted tool-feedback" }, feedback) : null,
       chosen.length === 0
-        ? h("p", { class: "muted" }, "No tools yet. Search below or start from a set.")
+        ? h("p", { class: "muted" }, "No tools yet. Search above or start from a set.")
         : h("ul", { class: "tool-chosen-list" }, chosen.map((n) => h("li", {},
             h("span", {}, toolLabel(offered.get(n) || n)),
             h("button", { type: "button", class: "tool-remove", "aria-label": "Remove " + n, onclick: () => drop(n) }, "Remove"))))));
@@ -1272,7 +1272,7 @@ function tools(ed) {
     if (listing) kids.push(listing);
     if (wanted === "") {
       // An empty query is not a search: the whole mirror is not the answer
-      // (hcc-qkxf). The hint says what the box is for; the sets above are
+      // (hcc-qkxf). The hint says what the box is for; the sets below are
       // the other way in.
       kids.push(h("p", { class: "muted" }, "Type a name to search the tools this runner can install."));
     } else {
@@ -1339,9 +1339,9 @@ function tools(ed) {
   search();
   return [
     help(h, "Installed into the sandbox before the agent starts. The agent cannot install anything else."),
-    chosenBox,
-    sets,
     h("div", { class: "picker" }, query, list),
+    sets,
+    chosenBox,
   ];
 }
 

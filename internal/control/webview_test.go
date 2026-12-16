@@ -4016,8 +4016,17 @@ if (rows().length !== 0) throw new Error("an empty query shows " + rows().length
 if (!text().includes("Type a name to search")) throw new Error("an empty query does not say what to do");
 // The chosen block says what it is, even when it is empty.
 if (!text().includes("Installed in this sandbox (0)")) throw new Error("the chosen block is not labelled");
-if (!text().includes("No tools yet. Search below or start from a set.")) throw new Error("an empty choice does not say how to fill it");
+if (!text().includes("No tools yet. Search above or start from a set.")) throw new Error("an empty choice does not say how to fill it");
 if (!text().includes("Start from a set")) throw new Error("the sets are not offered");
+// The search comes first, then the sets, then what is installed: the box a
+// person reaches for to add a tool is at the top of the section.
+const order = walk(root);
+const iPicker = order.findIndex((c) => (c.className || "").toString().split(" ").includes("picker"));
+const iSets = order.findIndex((c) => (c.className || "").toString().split(" ").includes("tool-sets"));
+const iChosen = order.findIndex((c) => (c.className || "").toString().split(" ").includes("tool-chosen"));
+if (!(iPicker >= 0 && iPicker < iSets && iSets < iChosen)) {
+  throw new Error("the tools section order is wrong: picker=" + iPicker + " sets=" + iSets + " chosen=" + iChosen);
+}
 
 // Typing asks the runner again, with the prefix, and waits before it does.
 const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
@@ -4061,7 +4070,7 @@ if (!rows().some((r) => r.getAttribute("data-tool") === "tree-doc")) throw new E
 // Taking it off puts it back in the list.
 byClass("tool-remove").find((b) => b.getAttribute("aria-label") === "Remove tree").click();
 if (!text().includes("Installed in this sandbox (0)")) throw new Error("taking the tool off did not empty the chosen block");
-if (!text().includes("No tools yet. Search below or start from a set.")) throw new Error("an emptied choice does not say how to fill it");
+if (!text().includes("No tools yet. Search above or start from a set.")) throw new Error("an emptied choice does not say how to fill it");
 search.value = "tree";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
