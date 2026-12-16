@@ -73,69 +73,103 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas
    sidebar's words on the left. */
 code { overflow-wrap: anywhere; }
 
-/* --- the shell: a sidebar that is always there, and the page beside it --- */
-#shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+/* --- the shell: a grouped sidebar, a top bar on every page, and a kill
+   switch that is never hidden --- */
+#shell { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); min-height: 100vh; }
 
 .sidebar {
-  position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 2px; padding: 0.9rem 0.6rem;
+  position: sticky; top: 0; align-self: start; height: 100vh;
+  display: flex; flex-direction: column;
   background: var(--surface); border-right: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--text); text-decoration: none; padding: 0.15rem 0.5rem 0.9rem; }
-.nav, .nav-agents { display: grid; gap: 2px; min-width: 0; }
+/* The brand reads on one line; the short form only when collapsed. */
+.brand { display: flex; align-items: center; gap: 0.55rem; padding: 0.9rem 0.9rem 0.7rem;
+  color: var(--text); text-decoration: none; font-weight: 650; white-space: nowrap; }
+.brand img { flex: none; }
+.brand-name { font-size: 0.95rem; }
+.brand-short { display: none; }
+
+.nav { flex: 1; overflow-y: auto; display: grid; gap: 2px; align-content: start; padding: 0 0.6rem; min-width: 0; }
+.nav-group { margin: 0.9rem 0.5rem 0.2rem; font-size: 0.68rem; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
 .nav-item {
-  display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0.4rem 0.5rem;
-  border-radius: var(--radius); color: var(--text); text-decoration: none;
+  position: relative; display: flex; align-items: center; gap: 0.55rem; min-width: 0;
+  padding: 0.42rem 0.55rem; border-radius: var(--radius); color: var(--text); text-decoration: none;
 }
 .nav-item:hover { background: var(--badge-bg); }
-.nav-item.active { background: var(--badge-bg); font-weight: 600; }
-.nav-sec { margin: 0.85rem 0.5rem 0.1rem; font-size: 0.75rem; color: var(--muted); }
-.nav-note { margin: 0.5rem 0.5rem; font-size: 0.8rem; color: var(--muted); }
+.nav-item.active { background: var(--badge-bg); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.nav-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }
+.nav-item.active .nav-ico { color: var(--accent); }
+.nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); }
+.nav-fold-box { display: grid; gap: 2px; min-width: 0; }
+.nav-sec { margin: 0.5rem 0.5rem 0.1rem; font-size: 0.7rem; color: var(--muted); }
+.nav-note { margin: 0.4rem 0.5rem; font-size: 0.78rem; color: var(--muted); }
 .nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-count { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
-/* The kill switch is the last thing in the sidebar and stays at its
-   bottom, whatever the list above it does. */
-/* Logout sits directly above the kill switch: the auto margin belongs
-   to the pair, so it starts the footer block. */
-.nav-logout { margin-top: auto; flex: none; }
-.nav-stop { margin-top: 0.4rem; flex: none; }
-.sidebar > .nav-stop:only-of-type { margin-top: auto; }
-.nav-all { margin-top: 0.25rem; }
+.nav-hint { margin-left: auto; font-size: 0.7rem; color: var(--muted); }
+.nav-count { color: var(--muted); font-size: 0.75rem; }
+.nav-all { margin-top: 0.2rem; color: var(--accent); }
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
 .dot.g { background: var(--good); }
 .dot.y { background: var(--warning); }
 .dot.r { background: var(--critical); }
+
+/* The account sits at the foot of the sidebar and opens a small menu. */
+.account-wrap { position: relative; border-top: 1px solid var(--border); padding: 0.5rem 0.6rem; }
+.account { display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.4rem 0.5rem;
+  background: none; border: 0; border-radius: var(--radius); color: var(--text); cursor: pointer; }
+.account:hover { background: var(--badge-bg); }
+.avatar { width: 26px; height: 26px; border-radius: 50%; flex: none; background: var(--accent);
+  color: var(--accent-text); display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; }
+.account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
+.account-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); }
+.account-menu { position: absolute; left: 0.6rem; right: 0.6rem; bottom: calc(100% - 0.2rem); z-index: 6;
+  display: grid; gap: 2px; padding: 0.4rem; background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+.account-menu a, .account-logout { display: block; width: 100%; text-align: left; padding: 0.4rem 0.5rem;
+  border: 0; background: none; border-radius: 6px; color: var(--text); text-decoration: none; cursor: pointer; }
+.account-menu a:hover, .account-logout:hover { background: var(--badge-bg); }
+
 .body { display: flex; flex-direction: column; min-width: 0; }
-/* On a narrow screen the sidebar folds behind a menu button, and this bar
-   carries the button and the kill switch: an emergency control you have to
-   open a menu to reach is not one. */
-.bar { display: none; }
-/* The drawer's own space: what it covers stays clickable-to-dismiss, and it
-   never appears on a wide screen, where the sidebar is simply part of the
-   page. */
+/* The top bar is on every page: breadcrumb, search, theme, and the kill
+   switch, which stays outside any menu at every width. */
+.bar { display: flex; align-items: center; gap: 0.6rem; position: sticky; top: 0; z-index: 4;
+  padding: 0.55rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); }
+.nav-menu { display: none; }
+.crumbs { display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.85rem; color: var(--muted); }
+.crumb-sep { color: var(--muted); }
+.crumb-here { color: var(--text); font-weight: 600; }
+.palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; flex: 1; min-width: 14rem; max-width: 26rem;
+  padding: 0.4rem 0.8rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+  color: var(--muted); cursor: pointer; }
+.palette svg { width: 15px; height: 15px; flex: none; }
+.palette kbd { margin-left: auto; font-family: var(--mono); font-size: 0.7rem; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; }
+.theme, .stop { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); cursor: pointer; }
+.theme svg, .stop svg { width: 16px; height: 16px; flex: none; }
+.stop { color: var(--danger); border-color: var(--danger); }
+
+.palette-dialog { border: 0; padding: 0; background: transparent; max-width: none; }
+.palette-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.palette-box { width: min(30rem, 90vw); background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem; }
+.palette-box input { width: 100%; padding: 0.5rem 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
+.palette-list { display: grid; gap: 2px; margin-top: 0.5rem; max-height: 50vh; overflow-y: auto; }
+.palette-row { display: block; padding: 0.4rem 0.5rem; border-radius: 6px; color: var(--text); text-decoration: none; }
+.palette-row:hover { background: var(--badge-bg); }
+
 .nav-scrim { display: none; }
 @media (max-width: 56rem) {
   #shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar.open ~ .nav-scrim {
-    display: block; position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 0.35);
-  }
-  /* A closed drawer is off screen but still in the page: without
-     visibility: hidden a keyboard user tabs through the whole menu, and
-     through a second, invisible "Stop everything", before reaching the
-     button that opens it. The delayed 0s visibility keeps the slide-out
-     visible while it slides. */
+  .sidebar.open ~ .nav-scrim { display: block; position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 0.35); }
   .sidebar {
-    position: fixed; inset: 0 auto 0 0; width: 15rem; z-index: 5; height: 100vh;
+    position: fixed; inset: 0 auto 0 0; width: 15.5rem; z-index: 5; height: 100vh;
     transform: translateX(-100%); visibility: hidden;
     transition: transform 0.15s ease-out, visibility 0s 0.15s;
     box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
   }
   .sidebar.open { transform: none; visibility: visible; transition: transform 0.15s ease-out, visibility 0s 0s; }
-  .bar {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-    position: sticky; top: 0; z-index: 4; padding: 0.5rem 0.75rem;
-    background: var(--surface); border-bottom: 1px solid var(--border);
-  }
+  .nav-menu { display: flex; align-items: center; padding: 0.35rem 0.7rem; background: var(--surface);
+    border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); cursor: pointer; }
+  .crumbs, .palette { display: none; }
 }
 
 main { max-width: 1200px; padding: 1.25rem 1.5rem; outline: none; }
@@ -635,6 +669,12 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
    stretch the page. */
 .cache-list { max-height: 12rem; overflow-y: auto; margin: 0.35rem 0; padding-left: 1.1rem; font-size: 0.85rem; }
 .cache-list li { margin: 0.1rem 0; }
+
+/* The tools page: one stacked entry per runner, each naming the runner above
+   its cache card. Stacked, not gridded - the card's facts read as a column. */
+.tools-list { display: flex; flex-direction: column; gap: 1.25rem; }
+.tools-entry > .tools-runner { margin: 0 0 0.5rem; font-size: 1.05rem; }
+.tools-entry > .card { margin: 0; }
 
 .chip.on {
   background: var(--accent);

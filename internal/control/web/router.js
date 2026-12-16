@@ -5,6 +5,15 @@
 // as arguments.
 import { hashParts } from "./states.js";
 
+// SETTINGS_HOME is where each old "#/settings/<page>" bookmark goes now that
+// the Settings hub is the sidebar's job. A plain object, checked with
+// Object.hasOwn, so "#/settings/toString" cannot reach a prototype member.
+const SETTINGS_HOME = {
+  runners: "#/runners", models: "#/models", network: "#/network",
+  credentials: "#/credentials", tools: "#/tools", agents: "#/agents",
+  runs: "#/runs", devices: "#/devices", "signin-settings": "#/signin-settings",
+};
+
 export function resolveRoute(hash, views) {
   const parts = hashParts(hash);
   const routes = {
@@ -27,10 +36,14 @@ export function resolveRoute(hash, views) {
     credentials: () => views.credentials(parts[1]),
     models: () => views.models(),
     network: () => views.network(),
+    tools: () => views.tools(),
     schedules: () => views.schedules(),
     sessions: () => (parts[1] && parts[2] ? views.sessions(parts[1], parts[2]) : views.redirect("#/agents")),
     devices: () => views.devices(),
-    settings: () => views.settings(),
+    // The Settings hub is gone: the sidebar's groups are its successor. An
+    // old "#/settings/<page>" bookmark lands on that page now; the bare hub
+    // (and anything else under it) lands on the first setup page.
+    settings: () => views.redirect(Object.hasOwn(SETTINGS_HOME, parts[1]) ? SETTINGS_HOME[parts[1]] : "#/runners"),
     // Settings > Sign-in: the password and signing every browser out.
     "signin-settings": () => views.signinSettings(),
   };

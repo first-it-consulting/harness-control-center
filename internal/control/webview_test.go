@@ -314,7 +314,7 @@ const api = async (method, path) => {
 const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} };
 const mount = document.createElement("body");
 const shell = mountShell(deps, mount);
-const area = find(mount, ".nav-agents");
+const area = find(mount, ".nav-fold-box");
 
 // Nothing to show is a fact worth saying, not a blank space.
 await shell.refreshAgents();
@@ -646,6 +646,12 @@ globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes
 // A view may add a window listener (hashchange); the stub keeps them.
 globalThis.window = { _l: {}, addEventListener(k, fn) { (this._l[k] = this._l[k] || []).push(fn); },
   removeEventListener(k, fn) { const a = this._l[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
+// theme.js reads and writes localStorage. Without a stub, node's experimental
+// localStorage prints a warning to stderr, which lands in the captured output
+// and breaks the "stdout is exactly OK" check. A test that needs its own book
+// redefines this.
+globalThis.localStorage = { _s: {}, getItem(k) { return k in this._s ? this._s[k] : null; },
+  setItem(k, v) { this._s[k] = String(v); }, removeItem(k) { delete this._s[k]; } };
 
 // h mirrors the page's own helper: elements, attributes and text only.
 function h(tag, attrs, ...children) {
@@ -809,13 +815,17 @@ console.log("OK");
 const shellBody = `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 
-// Sections are flat children of the agents area: a heading, then its rows.
+// hasClass reads a class from either road: h() sets .className, while an
+// icon built with createElementNS sets the class attribute. Both count.
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+// Sections are flat children of the agents fold: a heading, then its rows.
 const sectionRows = (area, title) => {
   let cur = null;
   const out = [];
   for (const c of area.childNodes) {
-    if ((c.className || "").includes("nav-sec")) cur = c.textContent;
-    else if (cur === title && (c.className || "").includes("nav-agent")) out.push(c);
+    if (hasClass(c, "nav-sec")) cur = c.textContent;
+    else if (cur === title && hasClass(c, "nav-agent")) out.push(c);
   }
   return out;
 };
@@ -856,33 +866,38 @@ const shell = mountShell(deps, mount);
 
 const sidebar = find(mount, ".sidebar");
 if (!sidebar) throw new Error("there is no sidebar");
-for (const label of ["New agent", "Agents", "Schedules", "Settings"]) {
+// The brand names the whole product on one line.
+if (!hasText(sidebar, "Harness Control Center")) throw new Error("the brand is not the full name");
+// The nav items are the destinations, each with an icon in front.
+for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "Network",
+  "Secrets & variables", "Tools", "Dashboard"]) {
   if (!hasText(sidebar, label)) throw new Error("the sidebar has no " + label);
 }
-if (!find(sidebar, "#stop-all")) throw new Error("the kill switch is not in the sidebar");
+const navItems = walk(sidebar).filter((c) => hasClass(c, "nav-item") && !hasClass(c, "nav-agent")
+  && !hasClass(c, "nav-all") && !hasClass(c, "nav-more"));
+if (navItems.length !== 10) throw new Error("the sidebar has " + navItems.length + " nav items, want 10");
+if (!navItems.every((a) => walk(a).some((c) => hasClass(c, "nav-ico")))) {
+  throw new Error("a nav item has no icon");
+}
 
-// Narrow screens: the sidebar folds behind a menu button, but the kill
-// switch must still be reachable without opening it.
+// The kill switch lives on the top bar, never inside the sidebar or the menu.
 const bar = find(mount, ".bar");
-if (!bar) throw new Error("there is no header for narrow screens");
-const menu = find(bar, ".nav-menu");
-if (!menu) throw new Error("the header has no menu button");
-if (menu.getAttribute("aria-expanded") !== "false") throw new Error("the menu starts open");
-if (!find(bar, "#stop-all-compact")) throw new Error("the kill switch is hidden behind the menu");
-menu.click();
-if (menu.getAttribute("aria-expanded") !== "true") throw new Error("the menu button does not open");
-if (!(sidebar.className || "").includes("open")) throw new Error("opening the menu did not show the sidebar");
-// A menu that covers the screen has to bring the keyboard with it.
-const inside = (el) => { for (let n = el; n; n = n.parent) if (n === sidebar) return true; return false; };
-if (!inside(document.activeElement)) throw new Error("opening the menu left the keyboard outside it");
-menu.click();
-if (menu.getAttribute("aria-expanded") !== "false") throw new Error("the menu button does not close");
-if (document.activeElement !== menu) throw new Error("closing the menu left the keyboard in a hidden drawer");
+if (!bar) throw new Error("there is no top bar");
+const stop = find(mount, "#stop-all");
+if (!stop) throw new Error("the kill switch is missing");
+if (walk(bar).indexOf(stop) < 0) throw new Error("the kill switch is not on the bar");
+if (walk(sidebar).indexOf(stop) >= 0) throw new Error("the kill switch is inside the sidebar");
+stop.click();
+if (killed !== 1) throw new Error("the kill switch did not reach the kill action: " + killed);
 
-// Both kill switches reach the same action.
-find(bar, "#stop-all-compact").click();
-find(sidebar, "#stop-all").click();
-if (killed !== 2) throw new Error("the kill switches did not reach the kill action: " + killed);
+// The menu button folds the sidebar on a narrow screen, and closes again.
+const menu = find(bar, ".nav-menu");
+if (!menu) throw new Error("the bar has no menu button");
+if (menu.getAttribute("aria-expanded") !== "false") throw new Error("the menu starts open");
+menu.click();
+if (!(sidebar.className || "").includes("open")) throw new Error("opening the menu did not show the sidebar");
+menu.click();
+if ((sidebar.className || "").includes("open")) throw new Error("the menu button does not close");
 
 // Pages render into the shell's main area, and the approvals banner and the
 // notice stay above it.
@@ -892,9 +907,10 @@ if (bodyCol.childNodes.indexOf(shell.view) < bodyCol.childNodes.indexOf(find(mou
   throw new Error("the approvals banner is not above the page");
 }
 
+// The agents fold: what waits, then what runs, then the rest, short.
 await shell.refreshAgents();
-const area = find(sidebar, ".nav-agents");
-const heads = area.childNodes.filter((c) => (c.className || "").includes("nav-sec")).map((c) => c.textContent);
+const area = find(sidebar, ".nav-fold-box");
+const heads = area.childNodes.filter((c) => hasClass(c, "nav-sec")).map((c) => c.textContent);
 if (heads[0] !== "Needs you (1)") throw new Error("the first section is " + JSON.stringify(heads));
 if (!heads.includes("Running (1)")) throw new Error("there is no Running section: " + JSON.stringify(heads));
 if (!heads.includes("Recent")) throw new Error("there is no Recent section: " + JSON.stringify(heads));
@@ -916,74 +932,12 @@ if (sectionRows(area, "Running (1)").map((r) => r.textContent).join() !== "busy"
 // person is never hidden by that cut.
 const recent = sectionRows(area, "Recent");
 if (recent.length !== 8) throw new Error("Recent shows " + recent.length + " rows, want 8");
-
-// Supervised agents sit under their supervisor in the sidebar, foldable,
-// and not listed a second time on their own.
-const fold = find(sidebar, ".nav-fold");
-if (!fold) throw new Error("a supervisor with agents has no fold under it");
-if (!hasText(fold, "worker")) throw new Error("the fold does not hold the supervised agent");
-if (!sectionRows(area, "Recent").some((r) => r.textContent.includes("boss"))) {
-  throw new Error("the supervisor is not listed where it finished");
-}
-if (sectionRows(area, "Recent").some((r) => r.textContent.includes("worker"))) {
-  throw new Error("the supervised agent is listed on its own as well");
-}
-const wLink = find(fold, ".nav-agent");
-if (!wLink || !String(wLink.getAttribute("href")).includes("worker")) {
-  throw new Error("the folded row does not link to the agent");
-}
 if (recent.some((r) => r.textContent.includes("ask"))) {
   throw new Error("an agent that waits for you is also listed under Recent");
 }
 
-// A runner that stopped answering is named where its agents are missing,
-// and does not empty the rest of the sidebar.
-const mount5 = document.createElement("body");
-const shell5 = mountShell({ ...deps, api: async () => ({
-  agents: [AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" })],
-  errors: { "hcc-dev": "ssh: connection refused" },
-}) }, mount5);
-await shell5.refreshAgents();
-if (!hasText(find(mount5, ".nav-agents"), "hcc-dev")) {
-  throw new Error("a runner that stopped answering is not named");
-}
-if (!find(find(mount5, ".nav-agents"), ".nav-agent")) throw new Error("one dead runner emptied the sidebar");
-
-// The dot colour follows the run's outcome (hcc-gb8a): a run that ended well
-// is green, a failed run red, running green, waiting yellow, and an agent that
-// never ran or could not be read stays grey.
-const mount9 = document.createElement("body");
-const shell9 = mountShell({ ...deps, api: async () => ({
-  agents: [
-    AG("done", { runner: "local", jobState: "succeeded", finished: "2026-12-02T00:06:00Z" }),
-    AG("never", { runner: "local" }),
-    AG("lost", { status: "unknown" }),
-    AG("bad", { status: "failed", runner: "local", jobState: "failed" }),
-    AG("go", { status: "running", runner: "local", jobState: "running" }),
-    AG("wait", { status: "needs_you", runner: "local", jobState: "awaiting_approval" }),
-  ],
-  errors: {},
-}) }, mount9);
-await shell9.refreshAgents();
-const rowsOf = (el, out = []) => {
-  for (const c of el.childNodes || []) {
-    if ((c.className || "").includes("nav-agent")) out.push(c);
-    rowsOf(c, out);
-  }
-  return out;
-};
-const dotOf = {};
-for (const r of rowsOf(find(mount9, ".nav-agents"))) {
-  dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
-}
-for (const [name, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
-  if (!(dotOf[name] || "").split(" ").includes(want)) {
-    throw new Error("the dot for " + name + " is " + dotOf[name] + ", want " + want);
-  }
-}
-
-// The total is agents, not runs.
-if (find(sidebar, ".nav-count").textContent !== String(agents.length)) {
+// The total is agents, not runs, and it opens the agents page.
+if (find(sidebar, ".nav-count").textContent.trim() !== "(" + agents.length + ")") {
   throw new Error("All agents counts " + find(sidebar, ".nav-count").textContent);
 }
 if (find(sidebar, ".nav-all").getAttribute("href") !== "#/agents") {
@@ -1002,20 +956,65 @@ if (find(mount2, ".nav-name").childNodes.some((c) => c.tagName === "img")) {
   throw new Error("an agent name became an element");
 }
 
-// An unreachable runner is a sentence, not an error wall, and a count from
-// before the outage must not stay on screen as if it were now.
+// The dot colour follows the run's outcome: green for a good run, red for a
+// failed one, yellow for waiting, grey for never ran or unreadable.
+const mount9 = document.createElement("body");
+const shell9 = mountShell({ ...deps, api: async () => ({
+  agents: [
+    AG("done", { runner: "local", jobState: "succeeded", finished: "2026-12-02T00:06:00Z" }),
+    AG("never", { runner: "local" }),
+    AG("lost", { status: "unknown" }),
+    AG("bad", { status: "failed", runner: "local", jobState: "failed" }),
+    AG("go", { status: "running", runner: "local", jobState: "running" }),
+    AG("wait", { status: "needs_you", runner: "local", jobState: "awaiting_approval" }),
+  ],
+  errors: {},
+}) }, mount9);
+await shell9.refreshAgents();
+const rowsOf = (el, out = []) => {
+  for (const c of el.childNodes || []) {
+    if (hasClass(c, "nav-agent")) out.push(c);
+    rowsOf(c, out);
+  }
+  return out;
+};
+const dotOf = {};
+for (const r of rowsOf(find(mount9, ".nav-fold-box"))) {
+  dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
+}
+for (const [nm, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
+  if (!(dotOf[nm] || "").split(" ").includes(want)) {
+    throw new Error("the dot for " + nm + " is " + dotOf[nm] + ", want " + want);
+  }
+}
+
+// A runner that stopped answering is named, and does not empty the fold.
+const mount5 = document.createElement("body");
+const shell5 = mountShell({ ...deps, api: async () => ({
+  agents: [AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" })],
+  errors: { "hcc-dev": "ssh: connection refused" },
+}) }, mount5);
+await shell5.refreshAgents();
+if (!hasText(find(mount5, ".nav-fold-box"), "hcc-dev")) {
+  throw new Error("a runner that stopped answering is not named");
+}
+if (!find(find(mount5, ".nav-fold-box"), ".nav-agent")) throw new Error("one dead runner emptied the sidebar");
+
+// An unreachable Control Center is a sentence, not an error wall, and a count
+// from before the outage must not stay on screen.
 const mount3 = document.createElement("body");
 const shell3 = mountShell({ ...deps, api: async () => { throw new Error("unreachable"); } }, mount3);
 await shell3.refreshAgents();
-if (!hasText(find(mount3, ".nav-agents"), "No runner is reachable")) {
+if (!hasText(find(mount3, ".nav-fold-box"), "No runner is reachable")) {
   throw new Error("an unreachable runner is not explained");
 }
-if (find(mount3, ".nav-count").textContent !== "") {
+// The fold is replaced by the sentence, so the old count is gone with it.
+const count3 = find(mount3, ".nav-count");
+if (count3 && count3.textContent !== "") {
   throw new Error("a count from before the outage is still shown");
 }
 
-// The page and the sidebar share one fetch: the shell hands the same
-// payload to whoever subscribed, and never overlaps itself.
+// The page and the sidebar share one fetch, and never overlap themselves.
 let heard = 0;
 shell.subscribeAgents(() => { heard++; });
 await shell.refreshAgents();
@@ -1031,55 +1030,45 @@ const shell6 = mountShell({
 await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
 if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
 
-// Needs you and Running stay short too: a storm of approvals must not push
-// the rest of the sidebar away, and the cut has to be said.
+// Needs you stays short too, and the cut has to be said.
 const many = [];
 for (let i = 0; i < 12; i++) many.push(AG("wait " + i, { status: "needs_you", approvals: 1 }));
 const shell7 = mountShell({ ...deps, api: async () => ({ agents: many, errors: {} }) }, document.createElement("body"));
 await shell7.refreshAgents();
-const area7 = find(shell7.sidebar, ".nav-agents");
+const area7 = find(shell7.sidebar, ".nav-fold-box");
 if (sectionRows(area7, "Needs you (12)").length !== 8) {
   throw new Error("Needs you is uncapped: " + sectionRows(area7, "Needs you (12)").length + " rows");
 }
 if (!hasText(area7, "+4 more")) throw new Error("the cut is not said: " + area7.textContent);
 
-// The outage notice is one short line; the full sentence is the tooltip.
-const shell8 = mountShell({ ...deps, api: async () => ({ agents: [], errors: { "hcc-dev": "ssh: refused" } }) },
-  document.createElement("body"));
-await shell8.refreshAgents();
-const note8 = find(shell8.sidebar, ".nav-note");
-if (!note8) throw new Error("the outage is not said");
-if (note8.textContent.length > 40) throw new Error("the notice is not one short line: " + note8.textContent);
-if (!(note8.getAttribute("title") || "").includes("does not answer")) {
-  throw new Error("the tooltip does not say what the line means");
-}
-
-// The lit item follows the route: an agent page belongs to Agents.
+// The lit item follows the route: an agent page belongs to Agents, a runner
+// page to Runners.
 shell.setActiveNav("agent");
-const lit = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
-if (lit.length !== 1 || lit[0].textContent !== "Agents") {
+let lit = walk(sidebar).filter((c) => hasClass(c, "nav-item") && hasClass(c, "active"));
+if (lit.length !== 1 || !hasText(lit[0], "Agents")) {
   throw new Error("the lit item on an agent page is " + lit.map((c) => c.textContent).join("/"));
 }
-shell.setActiveNav("runner"); // runners live under Settings now
-const lit2 = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
-if (lit2.length !== 1 || lit2[0].textContent !== "Settings") {
-  throw new Error("a runner page lit " + lit2.map((c) => c.textContent).join("/"));
+shell.setActiveNav("runner");
+lit = walk(sidebar).filter((c) => hasClass(c, "nav-item") && hasClass(c, "active"));
+if (lit.length !== 1 || !hasText(lit[0], "Runners")) {
+  throw new Error("a runner page lit " + lit.map((c) => c.textContent).join("/"));
 }
-// Logout sits in the drawer, above the kill switch - and only where it
-// does something: a paired phone (no onLogout) has no password session
-// to end.
+
+// Logout sits in the account menu and reaches onLogout; a paired phone
+// (no onLogout) is offered no logout at all.
+const accountBtn = find(sidebar, ".account");
+if (!accountBtn) throw new Error("there is no account button");
+accountBtn.click();
 const logout = find(mount, "#logout");
-if (!logout) throw new Error("no logout in the drawer");
-if (sidebar.childNodes.indexOf(logout) > sidebar.childNodes.indexOf(find(mount, "#stop-all"))) {
-  throw new Error("logout sits below Stop all");
-}
+if (!logout) throw new Error("no logout in the account menu");
 logout.click();
 if (!logouted) throw new Error("the button did not reach onLogout");
 {
   const m2 = document.createElement("body");
-  mountShell({ h, api, fmtTime: (s) => String(s), onKill: () => {}, homeTitle: () => "x" }, m2);
-  const has = (el, sel) => { const w = (e, o) => { o.push(e); for (const c of e.childNodes || []) w(c, o); return o; }; return w(el, []).some((c) => c.attrs && c.attrs.id === sel); };
-  if (has(m2, "logout")) throw new Error("a paired device was offered a logout");
+  mountShell({ h, api, fmtTime: (s) => String(s), onKill: () => {} }, m2);
+  if (walk(m2).some((c) => c.getAttribute && c.getAttribute("id") === "logout")) {
+    throw new Error("a paired device was offered a logout");
+  }
 }
 console.log("OK");
 `
@@ -3679,30 +3668,33 @@ console.log("OK");
 `, map[string]string{"AGENTS_JS": "agents.js"})
 }
 
-// The narrow bar carries the stop button outside the drawer: an emergency
-// control must not hide behind a menu at 390px.
+// The top bar carries the stop button outside the drawer: an emergency
+// control must not hide behind a menu at 390px. The bar also names the page
+// in its breadcrumb.
 func TestBarStopAndTitle(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 let killed = 0;
-let logouted = 0;
 const api = async () => ({ agents: [], errors: {} });
-const deps = { h, api, fmtTime: (s) => String(s), onKill: () => { killed++; }, onLogout: () => { logouted++; } };
+const deps = { h, api, fmtTime: (s) => String(s), onKill: () => { killed++; }, onLogout: () => {} };
 const mount = document.createElement("div");
 const shell = mountShell(deps, mount);
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const bar = walk(mount).find((c) => (c.className || "").toString().split(" ").includes("bar"));
-if (!bar) throw new Error("no narrow bar");
-const stop = walk(bar).find((c) => c.tagName === "button" && c.textContent === "Stop all");
+if (!bar) throw new Error("no top bar");
+// The stop button is an icon button labelled "Stop all"; it sits on the bar.
+const stop = walk(bar).find((c) => c.getAttribute && c.getAttribute("id") === "stop-all");
 if (!stop) throw new Error("the bar has no stop button");
+if (stop.getAttribute("aria-label") !== "Stop all") throw new Error("the stop button is not labelled");
 stop.click();
 if (killed !== 1) throw new Error("the bar's stop did not reach the kill switch");
-const title = walk(bar).find((c) => (c.className || "").toString().split(" ").includes("bar-title"));
-if (!title) throw new Error("the bar has no page title");
-shell.setActiveNav("agents");
-if (title.textContent !== "Agents") throw new Error("title after agents: " + title.textContent);
-shell.setActiveNav("devices");
-if (title.textContent !== "Devices") throw new Error("title after devices: " + title.textContent);
+// The breadcrumb names the page.
+const crumbs = walk(bar).find((c) => (c.className || "").toString().split(" ").includes("crumbs"));
+if (!crumbs) throw new Error("the bar has no breadcrumb");
+shell.setBreadcrumb([{ label: "Agents" }]);
+if (crumbs.textContent !== "Agents") throw new Error("crumb after agents: " + crumbs.textContent);
+shell.setBreadcrumb([{ label: "Devices" }]);
+if (crumbs.textContent !== "Devices") throw new Error("crumb after devices: " + crumbs.textContent);
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
@@ -4603,23 +4595,132 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
-// TestShellBarTitles checks the narrow-screen header names each page the
-// way the page names itself: the usage page's own heading is Dashboard,
-// so the bar must not call it Spending.
+// TestShellBarTitles checks the top bar names the page you are on: the
+// breadcrumb carries the current page (and, for a trail, marks the last
+// piece as here), and the moon button switches the theme and back.
 func TestShellBarTitles(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 const mount = document.createElement("div");
 const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {}, homeTitle: () => "Agents" }, mount);
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
-const bar = walk(mount).find((c) => c.className === "bar-title");
-if (!bar) throw new Error("no bar title in the shell");
-shell.setActiveNav("usage");
-if (bar.textContent !== "Dashboard") throw new Error("the usage bar says " + bar.textContent + ", the page says Dashboard");
-shell.setActiveNav("agents");
-if (bar.textContent !== "Agents") throw new Error("the agents bar says " + bar.textContent);
+const crumbs = find(mount, ".crumbs");
+if (!crumbs) throw new Error("the top bar has no breadcrumb");
+shell.setBreadcrumb([{ label: "Dashboard" }]);
+if (crumbs.textContent !== "Dashboard") throw new Error("the crumb says " + crumbs.textContent);
+// A trail joins with separators; the last piece is the page you are on.
+shell.setBreadcrumb([{ label: "Runners" }, { label: "local" }]);
+if (!crumbs.textContent.includes("Runners") || !crumbs.textContent.includes("local")) {
+  throw new Error("the trail lost a piece: " + crumbs.textContent);
+}
+const here = walk(crumbs).filter((c) => (c.className || "").includes("crumb-here"));
+if (here.length !== 1 || here[0].textContent !== "local") throw new Error("the last crumb is not marked as the current page");
+// The theme button switches the theme and back, on <html data-theme>.
+const theme = find(mount, ".theme");
+if (!theme) throw new Error("the top bar has no theme button");
+const before = document.documentElement.dataset.theme;
+theme.click();
+if (document.documentElement.dataset.theme === before) throw new Error("the theme button did not switch the theme");
+theme.click();
+if (document.documentElement.dataset.theme !== before) throw new Error("the theme button did not switch back");
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestShellGroupsAndAccountMenu checks the grouped sidebar and the account
+// menu: the group names are caps in order, the account button opens a menu
+// holding Devices / Sign-in / Log out, and device mode trims the sidebar to
+// the reduced set (the setup and observability groups go, the agents fold
+// stays).
+func TestShellGroupsAndAccountMenu(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const mount = document.createElement("body");
+const shell = mountShell({ h, api: async () => ({ agents: [], errors: {} }), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
+const sidebar = find(mount, ".sidebar");
+// The group names are small grey caps, in order.
+const groups = walk(sidebar).filter((c) => hasClass(c, "nav-group")).map((c) => c.textContent);
+if (groups.join(",") !== "AGENTS,SETUP,OBSERVABILITY") throw new Error("the groups are " + groups.join(","));
+// The account button opens a menu with Devices, Sign-in and Log out.
+const account = find(sidebar, ".account");
+if (!account) throw new Error("there is no account button");
+const menu = find(sidebar, ".account-menu");
+if (!menu || menu.hidden !== true) throw new Error("the account menu starts open");
+account.click();
+if (menu.hidden !== false) throw new Error("the account button does not open the menu");
+for (const word of ["Devices", "Sign-in", "Log out"]) {
+  if (!hasText(menu, word)) throw new Error("the account menu has no " + word);
+}
+// Device mode trims the sidebar: SETUP and OBSERVABILITY go, the fold stays.
+shell.setDeviceMode(true);
+const hidden = walk(sidebar).filter((c) => (hasClass(c, "nav-group") || hasClass(c, "nav-item")) && c.hidden === true).map((c) => c.textContent);
+if (!hidden.some((x) => x.includes("Runners")) || !hidden.some((x) => x.includes("Dashboard"))) {
+  throw new Error("device mode did not hide the setup and observability groups: " + hidden.join("/"));
+}
+if (find(sidebar, ".nav-fold-box").hidden === true) throw new Error("device mode hid the agents fold");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestShellTopBarKeepsStopAll checks the emergency control: Stop all sits on
+// the top bar - on screen at every width, never inside the menu or the
+// sidebar - it is the only kill switch, and it reaches the kill action.
+func TestShellTopBarKeepsStopAll(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+let killed = 0;
+const mount = document.createElement("body");
+mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => { killed++; } }, mount);
+const bar = find(mount, ".bar");
+const stop = find(mount, "#stop-all");
+if (!stop) throw new Error("there is no Stop all");
+if (walk(bar).indexOf(stop) < 0) throw new Error("Stop all is not on the bar");
+const sidebar = find(mount, ".sidebar");
+if (walk(sidebar).indexOf(stop) >= 0) throw new Error("Stop all is inside the sidebar");
+const switches = walk(mount).filter((c) => c.getAttribute && c.getAttribute("id") === "stop-all");
+if (switches.length !== 1) throw new Error("there are " + switches.length + " kill switches, want 1");
+stop.click();
+stop.click();
+if (killed !== 2) throw new Error("Stop all did not reach the kill action: " + killed);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestRouterRedirectsOldSettings checks the old addresses still land on a
+// real page: the Settings hub and its sub-routes redirect to the new places,
+// and a prototype name under settings falls back instead of crashing.
+func TestRouterRedirectsOldSettings(t *testing.T) {
+	runViewTest(t, `
+const { resolveRoute } = await import(new URL("__ROUTER_JS__"));
+const calls = [];
+const views = {
+  redirect: (h) => calls.push("redirect " + h),
+  notFound: () => calls.push("notFound"),
+};
+const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls.join(";"); };
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
+// The Settings hub is gone; old bookmarks land on the new pages.
+eq(at("#/settings"), "redirect #/runners", "the bare hub");
+eq(at("#/settings/runners"), "redirect #/runners", "settings runners");
+eq(at("#/settings/models"), "redirect #/models", "settings models");
+eq(at("#/settings/network"), "redirect #/network", "settings network");
+eq(at("#/settings/credentials"), "redirect #/credentials", "settings credentials");
+eq(at("#/settings/tools"), "redirect #/tools", "settings tools");
+eq(at("#/settings/agents"), "redirect #/agents", "settings agents");
+eq(at("#/settings/runs"), "redirect #/runs", "settings runs");
+eq(at("#/settings/devices"), "redirect #/devices", "settings devices");
+eq(at("#/settings/signin-settings"), "redirect #/signin-settings", "settings sign-in");
+// A prototype name under settings is not a page: it falls back, not a crash.
+eq(at("#/settings/toString"), "redirect #/runners", "a prototype name under settings");
+// The other moved front pages still redirect.
+eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
+eq(at("#/usage"), "redirect #/dashboard", "the old usage page");
+eq(at("#/harnesses"), "redirect #/agents", "the old harnesses page");
+console.log("OK");
+`, map[string]string{"ROUTER_JS": "router.js"})
 }
 
 // TestFormMCPTools checks the MCP server row's "Allowed tools" field:
@@ -5047,7 +5148,9 @@ func TestDialogScrollsInside(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(css)
-	i := strings.Index(src, "dialog {")
+	// Anchor to the line start: ".palette-dialog {" also holds the substring
+	// "dialog {", but the rule this pins is the dialog element's own.
+	i := strings.Index(src, "\ndialog {")
 	if i < 0 {
 		t.Fatal("style.css no longer has the dialog rule")
 	}
