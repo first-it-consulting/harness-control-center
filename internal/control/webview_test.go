@@ -2898,6 +2898,94 @@ console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js"})
 }
 
+// TestNoticeToast checks the toast (hcc-nb9k): a success shows and leaves on
+// its own, an error stays with a dismiss button until it is dismissed, and an
+// empty message clears it. The element's role/aria-live live in shell.js; this
+// checks the notifier's own behaviour.
+func TestNoticeToast(t *testing.T) {
+	runViewTest(t, `
+const { createNotifier } = await import(new URL("__NOTICE_JS__"));
+const el = document.createElement("div");
+const say = createNotifier(el, h, 25);
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+
+say("Saved the settings.");
+if (el.hidden) throw new Error("a success is hidden");
+if (!el.textContent.includes("Saved the settings.")) throw new Error("the message is not shown: " + el.textContent);
+if (el.querySelector(".toast-dismiss")) throw new Error("a success carries a dismiss button");
+await tick(60);
+if (!el.hidden) throw new Error("a success does not leave on its own");
+
+say("Could not save.", true);
+if (el.hidden) throw new Error("an error is hidden");
+if (el.className !== "error") throw new Error("an error is not styled: " + el.className);
+const dismiss = el.querySelector(".toast-dismiss");
+if (!dismiss) throw new Error("an error has no dismiss button");
+await tick(60);
+if (el.hidden) throw new Error("an error left before it was dismissed");
+dismiss.click();
+if (!el.hidden) throw new Error("dismissing did not hide the error");
+
+say("Something.");
+say("");
+if (!el.hidden) throw new Error("an empty message does not clear the notice");
+console.log("OK");
+`, map[string]string{"NOTICE_JS": "notice.js"})
+}
+
+// TestSaveActionsSay walks every write the web UI makes to change something
+// and requires a say() near it, so no save/update/delete is silent (hcc-nb9k).
+// The endpoints that are reads or navigations rather than changes are listed
+// as excluded; a new silent save trips this test.
+func TestSaveActionsSay(t *testing.T) {
+	excluded := []string{"/signout", "/signin", "/password", "/download", "/messages",
+		`/end"`, "/models", "/test", "/decode", "/encode", "/api/sessions"}
+	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
+	entries, err := os.ReadDir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("web", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		for i, l := range lines {
+			if !writeRe.MatchString(l) {
+				continue
+			}
+			seg := l
+			if i+1 < len(lines) {
+				seg += " " + lines[i+1]
+			}
+			skip := false
+			for _, ex := range excluded {
+				if strings.Contains(seg, ex) {
+					skip = true
+					break
+				}
+			}
+			if skip {
+				continue
+			}
+			lo, hi := i-40, i+40
+			if lo < 0 {
+				lo = 0
+			}
+			if hi > len(lines) {
+				hi = len(lines)
+			}
+			if !strings.Contains(strings.Join(lines[lo:hi], "\n"), "say(") {
+				t.Errorf("%s:%d saves without a notice: %s", e.Name(), i+1, strings.TrimSpace(l))
+			}
+		}
+	}
+}
+
 func TestSessionViewGoneSession(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));

@@ -57,9 +57,10 @@ const plain = (p) => {
 };
 
 async function save(page, next, problem) {
-  const { h, api, set } = page.ui;
+  const { h, api, set, say } = page.ui;
   try {
     page.policies = (await api("PUT", "/api/policies", { policies: next })).policies;
+    say("Saved the policies.");
     page.render();
     return true;
   } catch (err) {

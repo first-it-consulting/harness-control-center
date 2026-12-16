@@ -23,6 +23,7 @@ import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 import { resolveRoute } from "./router.js";
 import { ask, approvalQuestion } from "./ask.js";
+import { createNotifier } from "./notice.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -227,16 +228,10 @@ function badge(text, kind, key) {
   return tip(el, why(key !== undefined ? key : (kind ? "" : text)));
 }
 
-function say(message, isError) {
-  notice.textContent = message;
-  notice.className = isError ? "error" : "";
-  notice.hidden = !message;
-  if (message && !isError) {
-    setTimeout(() => {
-      if (notice.textContent === message) notice.hidden = true;
-    }, 5000);
-  }
-}
+// The notice is a toast fixed to the viewport (style.css #notice), so a save
+// made at the bottom of a long page still says so (hcc-nb9k). A success leaves
+// on its own; an error stays until it is dismissed.
+const say = createNotifier(notice, h, 5000);
 
 let signedOut = false;
 

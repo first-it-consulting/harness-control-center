@@ -177,8 +177,19 @@ main:has(.sessions-split) { max-width: 1500px; container-type: inline-size; cont
 .approval h2 { margin: 0 0 0.25rem; font-size: 1rem; }
 .approval ul { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; }
 .approval code { overflow-wrap: anywhere; }
-#notice { max-width: 1200px; margin: 0.75rem 1.5rem 0; padding: 0.6rem 1rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
+/* The notice is a toast, fixed to the viewport so it is visible whatever the
+   scroll position: a save made at the bottom of a long page still says so.
+   Errors keep a dismiss button; successes leave on their own. */
+#notice {
+  position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%);
+  z-index: 60; display: flex; align-items: center; gap: 0.75rem;
+  max-width: min(92vw, 44rem); padding: 0.6rem 1rem;
+  border-radius: var(--radius); border: 1px solid var(--border);
+  background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.2);
+}
+#notice[hidden] { display: none; }
 #notice.error { border-color: var(--danger); color: var(--danger); }
+#notice .toast-dismiss { margin-left: auto; padding: 0.1rem 0.55rem; line-height: 1.2; }
 
 button, .button {
   font: inherit; cursor: pointer; padding: 0.4rem 0.9rem; border-radius: var(--radius);
@@ -836,7 +847,9 @@ a.agents-open {
 
 @media (max-width: 700px) {
   main { padding: 0.75rem 0.75rem 1rem; }
-  #approvals, #notice { margin-left: 0.75rem; margin-right: 0.75rem; padding-left: 0.75rem; padding-right: 0.75rem; }
+  #approvals { margin-left: 0.75rem; margin-right: 0.75rem; padding-left: 0.75rem; padding-right: 0.75rem; }
+  /* The toast spans the width on a phone instead of floating centred. */
+  #notice { left: 0.75rem; right: 0.75rem; bottom: 0.75rem; transform: none; max-width: none; }
 
   /* The reply box is the chat bar: always at the bottom of the screen,
      clear of the home indicator, whatever scrolls above it. The page

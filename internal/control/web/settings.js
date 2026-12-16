@@ -112,6 +112,9 @@ function settingsForm(ui, r, v, done) {
   const pwBox = h("div", { class: "notice-box", hidden: true },
     h("p", {}, ""), h("label", {}, "Your password on " + (r.ssh || ""), pw));
   const problem = h("div", {});
+  // A short inline confirmation beside the button that was pressed, on top of
+  // the toast: the person's eye is already on this button.
+  const savedTag = h("span", { class: "muted note", hidden: true }, "Saved");
   const help = (text) => h("span", { class: "muted note" }, text);
 
   const read = () => {
@@ -139,6 +142,7 @@ function settingsForm(ui, r, v, done) {
   return h("form", { onsubmit: async (ev) => {
     ev.preventDefault();
     set(problem);
+    savedTag.hidden = true;
     const settings = read();
     if (settings === null) return; // the deny box shows why
     const req = { settings };
@@ -156,6 +160,7 @@ function settingsForm(ui, r, v, done) {
       set(problem, h("div", { class: "error-box" }, err.message));
       return;
     }
+    savedTag.hidden = false;
     say("Saved the settings of " + r.name + "; it restarted with them.");
     done();
   } },
@@ -191,5 +196,5 @@ function settingsForm(ui, r, v, done) {
     denyProblem),
   pwBox,
   problem,
-  h("div", { class: "actions" }, h("button", { class: "primary" }, "Save and restart")));
+  h("div", { class: "actions" }, savedTag, h("button", { class: "primary" }, "Save and restart")));
 }
