@@ -413,6 +413,12 @@ func TestRunSupervisorBundle(t *testing.T) {
 // keys the first time a newer hcc serves it - and a config that is not the
 // local one is left alone.
 func TestUpgradeLocalRepairsTheLocalConfig(t *testing.T) {
+	// The local layout is darwin-only: the repaired config carries the Unix
+	// socket default, which is not an absolute path on Windows, and the
+	// layout has no Windows behaviour to check (as internal/local skips).
+	if runtime.GOOS == "windows" {
+		t.Skip("the local layout is darwin-only (vz provider, Unix sockets): the upgrade repair does not apply on Windows")
+	}
 	dir := t.TempDir()
 	l := local.Layout{Dir: dir}
 	images := filepath.Join(dir, "images")
