@@ -1614,6 +1614,12 @@ if (nameFrom("Check the nightly backups every day!") !== "check-the-nightly-back
 if (nameFrom("Summarise yesterday's backup log.") !== "summarise-yesterdays-backup-log") {
   throw new Error("apostrophe: " + nameFrom("Summarise yesterday's backup log."));
 }
+// A word that carries dashes joins with one dash between words, not a run
+// of them (hcc-vdt1: "tree --version" used to name "tree---version").
+if (nameFrom("tree --version") !== "tree-version") {
+  throw new Error("dashes: " + nameFrom("tree --version"));
+}
+
 // The template is the safety promise, so what it sends is checked.
 const doc = buildDoc({
   sentence: "Check the nightly backups and tell me what changed.",

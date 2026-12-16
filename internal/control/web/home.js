@@ -46,7 +46,9 @@ export function nameFrom(sentence) {
     .replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter(Boolean);
   let take = words.slice(0, 5);
   while (take.length > 1 && FILLER.has(take[take.length - 1])) take = take.slice(0, -1);
-  return (take.join("-").replace(/-+$/, "").slice(0, 40)) || "agent";
+  // A word that carries dashes ("tree --version") joins into a run of
+  // them; the name gets one dash between words, not three (hcc-vdt1).
+  return (take.join("-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 40)) || "agent";
 }
 
 // hostOf is the address a model endpoint lives at.
