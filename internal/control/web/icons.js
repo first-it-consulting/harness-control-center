@@ -9,17 +9,25 @@
 
 const NS = "http://www.w3.org/2000/svg";
 
+// The navigation glyphs are the mockup's own drawings, copied path for path
+// (layout-agents.html's <aside>): a house for Home, a robot head for Agents,
+// a clock for Schedules, three lines for Runs, two stacked boxes for Runners,
+// a cube for Models, a globe for Network, a key for Secrets, a wrench for
+// Tools and bars for Dashboard. The mockup draws some of them with <rect>
+// and <circle>; those are written here as path subpaths (the same rounded
+// rectangle and the same circle, arc for arc) so every glyph stays the one
+// <path> this file promises.
 const PATHS = {
-  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
-  agents: "M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-3.3 2.7-6 6-6s6 2.7 6 6",
-  schedules: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 3",
-  runs: "M8 5v14l11-7z",
-  runners: "M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01",
-  models: "M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5",
-  network: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3.5 3 14 0 18M12 3c-3 3.5-3 14 0 18",
-  secrets: "M14.5 9.5a4.5 4.5 0 1 0-5 5L4 20v1h3v-2h2v-2h1.5l1-1",
-  tools: "M4 21v-4l9-9 4 4-9 9zM14 5l5 5",
-  dashboard: "M4 20V9M10 20V4M16 20v-9M2 20h20",
+  home: "M3 11l9-8 9 8v10H3zM9 21v-6h6v6",
+  agents: "M8 7h8a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM12 3v4M9 12h.01M15 12h.01M9 16h6",
+  schedules: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7v5l3 2",
+  runs: "M4 6h16M4 12h16M4 18h10",
+  runners: "M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM7 7.5h.01M7 16.5h.01",
+  models: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5",
+  network: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
+  secrets: "M12 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM11 12l9-9M17 6l3 3M15 8l2 2",
+  tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
+  dashboard: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   devices: "M8 2h8v20H8zM11 18h2",
   signin: "M15 3h4v18h-4M10 17l5-5-5-5M15 12H3",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",

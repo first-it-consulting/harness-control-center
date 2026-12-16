@@ -229,8 +229,10 @@ export function homeView(deps, opts) {
   let busyRunners = new Set();
   const fmtTime = deps.fmtTime || ((s) => String(s || "").slice(0, 16));
 
+  // The box wears no rows: the mockup's box is 78px until someone types, and
+  // a rows attribute would make it taller than the mockup from the start.
   const box = h("textarea", {
-    class: "home-box", rows: "4",
+    class: "home-box",
     placeholder: "Read the failing checks from Monday morning and tell me what broke.",
     "aria-label": "What should the agent do?",
   });
@@ -315,6 +317,10 @@ export function homeView(deps, opts) {
     h("div", { class: "home-box-sep", "aria-hidden": "true" }),
     chips,
     actions);
+  // The blocks stack with the mockup's 20px between them. The page container
+  // (#view) already spaces its own children that way, but Home is wrapped in
+  // a div of its own, so the stack is Home's to own.
+  root.className = (root.className ? root.className + " " : "") + "home-root";
   root.replaceChildren(
     h("div", { class: "card home-hero" },
       h("h1", { class: "home-title" }, "What should an agent do?"),
@@ -427,11 +433,14 @@ export function homeView(deps, opts) {
           h("span", { class: "chip-label" }, "Model"),
           ...modelHint()),
       choice("when", "When", whenSel, cronBox, caret()),
-      // Home's agent gets no tools: the chip says so and points at the
-      // form, where tools are chosen from the runner's own catalog.
-      h("a", {
-        class: "chip chip-tools", href: "#/new",
+      // Home's agent gets no tools: the chip says so in plain words, like
+      // every other chip value, and one press opens the form, where tools
+      // are chosen from the runner's own catalog. A button, not a link: a
+      // link would wear the accent blue the mockup does not write.
+      h("button", {
+        type: "button", class: "chip chip-tools",
         title: "The agent gets no tools unless you open the form and choose them.",
+        onclick: () => go("#/new"),
       }, h("span", { class: "chip-label" }, "Tools"), h("span", { class: "chip-value" }, "none"), caret()),
     ];
     actions.replaceChildren(edit, ...(models.length > 0 ? [create] : []));
@@ -505,7 +514,7 @@ export function homeView(deps, opts) {
             h("span", { class: "home-stat-label" }, "Spent"),
             h("div", { class: "home-stat-num" }, spendNum),
             h("div", { class: "home-stat-sub muted" }, spendSub))),
-        sparkline(curve),
+        sparkline(curve, new Date().getHours()),
         silent
           ? h("p", { class: "muted" }, "A runner did not answer, so its runs are not in this.")
           : null),
@@ -567,26 +576,40 @@ export function homeView(deps, opts) {
       .map((j) => j.runner));
   }
 
-  // sparkline is the small curve of today's runs by hour: one polyline, no
-  // axes, because the number beside it says what the shape only suggests.
-  function sparkline(counts) {
+  // sparkline is the small curve of today's runs by hour: one polyline over
+  // the day's buckets, scaled between the day's lowest and highest hour with
+  // 4px of air above and below, no axes, because the number beside it says
+  // what the shape only suggests. A day with fewer than two busy hours has
+  // no shape to draw: it wears a flat line at the bottom instead of a drop
+  // that reads as a failure. The line starts at x=0 of the card and runs to
+  // its edge, as the mockup's does.
+  function sparkline(counts, nowHour) {
     const NS = "http://www.w3.org/2000/svg";
     const w = 200;
     const hgt = 40;
-    const max = Math.max(1, ...counts);
+    const pad = 4;
+    // Only the hours that have happened: a run cannot have happened in an
+    // hour that has not come, and drawing the rest of the day as zero would
+    // end the curve in a cliff that reads as a failure.
+    const day = counts.slice(0, Math.min(counts.length, nowHour + 1));
+    const n = day.length;
+    const busy = day.filter((c) => c > 0).length;
+    const lo = Math.min(...day);
+    const hi = Math.max(...day);
+    const span = hi - lo;
+    const flat = busy < 2 || span === 0 || n < 2;
+    const y = (c) => flat ? hgt - pad : hgt - pad - ((c - lo) / span) * (hgt - pad * 2);
     const svg = document.createElementNS(NS, "svg");
     svg.setAttribute("class", "spark");
     svg.setAttribute("viewBox", "0 0 " + w + " " + hgt);
-    svg.setAttribute("width", String(w));
-    svg.setAttribute("height", String(hgt));
+    svg.setAttribute("preserveAspectRatio", "none");
     svg.setAttribute("aria-hidden", "true");
     const line = document.createElementNS(NS, "polyline");
     line.setAttribute("fill", "none");
     line.setAttribute("stroke", "currentColor");
-    line.setAttribute("points", counts
-      .map((c, i) => (i * (w / (counts.length - 1))).toFixed(1) + ","
-        + (hgt - 3 - (c / max) * (hgt - 8)).toFixed(1))
-      .join(" "));
+    line.setAttribute("points", flat
+      ? "0," + (hgt - pad) + " " + w + "," + (hgt - pad)
+      : day.map((c, i) => (i * (w / (n - 1))).toFixed(1) + "," + y(c).toFixed(1)).join(" "));
     svg.append(line);
     return svg;
   }

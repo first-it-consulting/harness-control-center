@@ -430,6 +430,28 @@ func TestHomeShowsTheNewLayout(t *testing.T) {
 	runViewTest(t, homeNewBody, map[string]string{"HOME_JS": "home.js"})
 }
 
+// TestHomeStacksItsBlocksWithAir checks the stylesheet spaces the hero, the
+// cards row and the recent list 20px apart, as the mockup has them: the
+// blocks must never touch, and Home owns that stack inside its wrapper.
+func TestHomeStacksItsBlocksWithAir(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	i := strings.Index(src, ".home-root {")
+	if i < 0 {
+		t.Fatal("style.css no longer has the .home-root rule")
+	}
+	block := src[i : i+strings.Index(src[i:], "}")+1]
+	if !strings.Contains(block, "flex-direction: column") {
+		t.Fatal(".home-root no longer stacks its blocks in a column: " + block)
+	}
+	if !strings.Contains(block, "gap: 20px") {
+		t.Fatal(".home-root no longer spaces its blocks 20px apart: " + block)
+	}
+}
+
 const homeNewBody = `
 const { homeView } = await import(new URL("__HOME_JS__"));
 const all = (el, cls) => {
@@ -471,12 +493,13 @@ const api = async (method, path) => {
   ] };
   throw new Error("unexpected call " + method + " " + path);
 };
+let went = "";
 const deps = {
   h, api,
   badge: (t) => h("span", { class: "badge" }, String(t)),
   plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
   openConfirm: () => {},
-  go: () => {},
+  go: (hash) => { went = hash; },
   say: () => {},
   fail: () => {},
   fmtTime: (s) => String(s).slice(11, 16),
@@ -485,6 +508,12 @@ const root = document.createElement("div");
 const view = homeView(deps, { root });
 await view.load();
 await new Promise((r) => setTimeout(r, 0));
+
+// The wrapper owns the stack: the hero, the cards row and the recent list
+// must not touch, so the wrapper wears the class the stylesheet spaces.
+if (!(root.className || "").split(" ").includes("home-root")) {
+  throw new Error("the Home wrapper does not stack its blocks: " + root.className);
+}
 
 // The question and the box to answer it.
 if (!hasText(root, "What should an agent do?")) throw new Error("Home does not ask the question");
@@ -509,10 +538,14 @@ const modelBtn = byTag(root, "button").find((b) => String(b.className || "").spl
 if (!modelBtn || modelBtn.textContent !== LONGMODEL) {
   throw new Error("the model chip cuts a long name: " + (modelBtn && modelBtn.textContent));
 }
-// The Tools chip says what Home grants - nothing - and points at the form.
+// The Tools chip says what Home grants - nothing - in plain words like every
+// other chip value, and one press opens the form. A button, not a link: a
+// link would wear the accent blue the mockup does not write.
 const tools = all(root, "chip-tools")[0];
 if (!tools || !tools.textContent.includes("none")) throw new Error("the Tools chip does not say none");
-if (tools.getAttribute("href") !== "#/new") throw new Error("the Tools chip does not open the form");
+if (String(tools.tagName).toUpperCase() !== "BUTTON") throw new Error("the Tools chip is not a button: " + tools.tagName);
+tools.click();
+if (went !== "#/new") throw new Error("the Tools chip does not open the form: " + went);
 
 // An example puts its sentence in the box.
 const idea = all(root, "idea")[0];
