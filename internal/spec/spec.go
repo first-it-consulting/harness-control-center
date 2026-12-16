@@ -23,6 +23,11 @@ const APIVersion = "hcc/v1alpha1"
 // Kind is the only document kind this package parses.
 const Kind = "Harness"
 
+// RuntimeClaudeCode is the agent runtime the images carry: its harnesses
+// need an image with an agent in it, which the defaults give them and
+// Validate protects when the image is written down.
+const RuntimeClaudeCode = "claude-code"
+
 // Harness is the top-level document.
 type Harness struct {
 	APIVersion string   `yaml:"apiVersion"`

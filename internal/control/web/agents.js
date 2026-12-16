@@ -19,10 +19,14 @@ const AGENT_WORDS = {
   unknown: "cannot tell",
 };
 
-function agentDot(status) {
-  if (status === "needs_you") return "y";
-  if (status === "running") return "g";
-  if (status === "failed") return "r";
+// agentDot is the colour of that state. A run that ended well earns a green
+// dot; an agent that never ran, or a runner that did not answer, stays grey
+// (hcc-gb8a). Running and waiting keep their colours.
+function agentDot(a) {
+  if (a.status === "needs_you") return "y";
+  if (a.status === "running") return "g";
+  if (a.status === "failed") return "r";
+  if (a.status === "idle" && a.jobState === "succeeded") return "g";
   return "n";
 }
 
@@ -142,7 +146,7 @@ export function agentsView(deps, opts) {
     if (runner) list = list.filter((a) => a.runner === runner);
     // The rows are only rebuilt when something changed: a poll must not
     // throw away the focus or the hover of someone reading the list.
-    const key = list.map((a) => a.name + a.status + (a.nextRun || "") + (a.finished || "")).join("|");
+    const key = list.map((a) => a.name + a.status + (a.jobState || "") + (a.nextRun || "") + (a.finished || "")).join("|");
     if (list.length === 0) {
       // Home does not exist yet (PR 4); point at what does.
       const why = agents.length === 0 ? "No agents yet. Start one with New agent."
@@ -169,7 +173,7 @@ export function agentsView(deps, opts) {
         h("b", {}, a.name),
         a.risk ? tip(h("span", { class: "badge " + a.risk }, a.risk), why(a.risk)) : null,
         h("span", { class: "agents-state" },
-          h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
+          h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
           tip(h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status), why(a.status)))),
       h("p", { class: "muted" }, a.error || a.description || ""),
       h("p", { class: "muted" }, [a.runner ? a.runner + (a.runnerOffline ? " (offline)" : "") : "",
@@ -201,7 +205,7 @@ export function agentsView(deps, opts) {
       // The dot repeats the word next to it, so it stays out of the way of
       // anyone reading aloud; the word is the one that carries the sentence.
       h("span", { class: "agents-state" },
-        h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
+        h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
         tip(h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status), why(a.status))),
       hint ? h("div", { class: "muted" }, hint) : null),
     // A runner that did not answer is named where its agent belongs, rather

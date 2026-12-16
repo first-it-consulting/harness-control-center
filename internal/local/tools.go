@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -147,6 +148,86 @@ func (l Layout) fillToolsSource() (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// fillToolsDenyFile adds the deny list path to a runner.yaml an older
+// "hcc local up" wrote, which has no toolsDenyFile key (hcc-7mj1). Without
+// it the runner falls back to the Linux default (/etc/hcc/tools-deny),
+// which does not exist on a Mac, and saving the runner's settings fails
+// with a write error even though the settings themselves are saved.
+//
+// Like fillToolsSource it adds only the missing key and leaves every
+// other line alone: a path the admin set stays.
+func (l Layout) fillToolsDenyFile() (bool, error) {
+	data, err := os.ReadFile(l.Config())
+	if err != nil {
+		return false, err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false, fmt.Errorf("local: %s: %w", l.Config(), err)
+	}
+	root := &doc
+	if root.Kind == yaml.DocumentNode {
+		if len(root.Content) == 0 {
+			return false, nil
+		}
+		root = root.Content[0]
+	}
+	if root.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	if yamlChild(root, "toolsDenyFile") != nil {
+		return false, nil // whatever the user set stays
+	}
+	root.Content = append(root.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "toolsDenyFile"},
+		yamlScalar(l.toolsDeny()))
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return false, err
+	}
+	tmp := l.Config() + ".new"
+	if err := os.WriteFile(tmp, out, 0o600); err != nil {
+		return false, err
+	}
+	if err := os.Rename(tmp, l.Config()); err != nil {
+		_ = os.Remove(tmp)
+		return false, err
+	}
+	return true, nil
+}
+
+// Upgrade repairs the local runner's own files when a newer hcc starts
+// over an older one (hcc-l8zw, hcc-7mj1): the pinned Alpine keys, and -
+// in a runner.yaml an older "hcc local up" wrote - the package mirror the
+// tools are fetched from and the deny list path. All are idempotent and
+// none widens what the admin set: the fill* functions add only the keys
+// that are missing, and the keys are pinned by this binary. Nothing is
+// downloaded: the images stay what they are. It reports whether the
+// config changed.
+//
+// A layout that was never set up (no runner.yaml) is left alone: there
+// is nothing to repair, and "hcc local up" writes the file.
+func (l Layout) Upgrade() (bool, error) {
+	if _, err := os.Stat(l.Config()); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := writeAlpineKeys(l.keys()); err != nil {
+		return false, err
+	}
+	changed, err := l.fillToolsSource()
+	if err != nil {
+		return false, err
+	}
+	denyChanged, err := l.fillToolsDenyFile()
+	if err != nil {
+		return false, err
+	}
+	return changed || denyChanged, nil
 }
 
 func yamlScalar(s string) *yaml.Node {

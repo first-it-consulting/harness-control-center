@@ -311,6 +311,21 @@ func TestExplain(t *testing.T) {
 	}
 }
 
+// TestExplainNamesTheImage pins hcc-uw16: the explanation says which
+// image the run boots, so a person sees where the agent lives - and
+// which image a harness that names none gets.
+func TestExplainNamesTheImage(t *testing.T) {
+	out := strings.Join(mustEngine(t, base).Explain(), "\n")
+	if !strings.Contains(out, "in the claude-code image.") {
+		t.Errorf("the explanation does not name the defaulted image:\n%s", out)
+	}
+	named := base + "  sandbox: {image: base-dev}\n"
+	out2 := strings.Join(mustEngine(t, named).Explain(), "\n")
+	if !strings.Contains(out2, "in the base-dev image.") {
+		t.Errorf("the explanation does not name the written image:\n%s", out2)
+	}
+}
+
 func TestGroupDigits(t *testing.T) {
 	for in, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 1234567: "1,234,567"} {
 		if got := groupDigits(in); got != want {

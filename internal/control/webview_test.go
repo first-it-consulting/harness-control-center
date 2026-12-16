@@ -421,6 +421,52 @@ func TestHomePage(t *testing.T) {
 	runViewTest(t, homeBody, map[string]string{"HOME_JS": "home.js"})
 }
 
+// TestHomeConfirmClosesTheDialog pins hcc-bihk: pressing Start (or Edit
+// details) on the Home confirmation navigates to the agent or harness
+// page, and the dialog closes on the way out - a dialog left open covers
+// the page it just navigated to. Back closes it too.
+func TestHomeConfirmClosesTheDialog(t *testing.T) {
+	runViewTest(t, `
+const { confirmBody, confirmActions } = await import(new URL("__HOME_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const CHECK = {
+  valid: true, name: "check-the-backups", risk: "medium", trigger: "",
+  reasons: [], explain: ["Runs the claude-code agent on server hcc-dev."],
+  reach: { hosts: [] }, maxTokens: 1000000, maxCostUSD: 1,
+};
+const FACTS = { runner: "hcc-dev", target: "server:hcc-dev", model: "claude-x", connection: "anth", whenText: "Once now", sessionText: "" };
+const deps = { h, badge: (t) => h("span", {}, String(t)) };
+const log = [];
+const body = confirmBody(deps, {
+  check: CHECK, facts: FACTS,
+  ...confirmActions(() => log.push("close"), {
+    onStart: () => log.push("start"),
+    onEdit: () => log.push("edit"),
+  }),
+});
+const btn = (label) => byTag(body, "button").find((b) => b.textContent === label);
+if (!btn("Start") || !btn("Edit details") || !btn("Back")) throw new Error("the dialog lost a button");
+btn("Start").click();
+if (log.join(",") !== "close,start") throw new Error("Start left the dialog open or reordered: " + log.join(","));
+log.length = 0;
+btn("Edit details").click();
+if (log.join(",") !== "close,edit") throw new Error("Edit left the dialog open or reordered: " + log.join(","));
+log.length = 0;
+btn("Back").click();
+if (log.join(",") !== "close") throw new Error("Back: " + log.join(","));
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+}
+
 // TestSessionViewRendersRows checks the conversation view.
 func TestSessionViewRendersRows(t *testing.T) {
 	runViewTest(t, sessionBody, map[string]string{"SESSION_JS": "session.js"})
@@ -519,6 +565,25 @@ class El {
     return c;
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  // children: the element children only, the way a browser's
+  // HTMLCollection works (the settings form iterates prices.children).
+  get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
+  // querySelector: the simple ".class" form the views use, searched
+  // depth-first like a browser's.
+  querySelector(sel) {
+    if (!sel.startsWith(".")) throw new Error("the stub's querySelector only knows .class: " + sel);
+    const want = sel.slice(1);
+    const walk = (el) => {
+      for (const c of el.childNodes) {
+        if (c.nodeType !== 1) continue;
+        if ((c.className || "").split(" ").includes(want)) return c;
+        const deeper = walk(c);
+        if (deeper) return deeper;
+      }
+      return null;
+    };
+    return walk(this);
+  }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   // A browser fires nothing on a disabled control.
   click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
@@ -880,6 +945,39 @@ if (!hasText(find(mount5, ".nav-agents"), "hcc-dev")) {
   throw new Error("a runner that stopped answering is not named");
 }
 if (!find(find(mount5, ".nav-agents"), ".nav-agent")) throw new Error("one dead runner emptied the sidebar");
+
+// The dot colour follows the run's outcome (hcc-gb8a): a run that ended well
+// is green, a failed run red, running green, waiting yellow, and an agent that
+// never ran or could not be read stays grey.
+const mount9 = document.createElement("body");
+const shell9 = mountShell({ ...deps, api: async () => ({
+  agents: [
+    AG("done", { runner: "local", jobState: "succeeded", finished: "2026-12-02T00:06:00Z" }),
+    AG("never", { runner: "local" }),
+    AG("lost", { status: "unknown" }),
+    AG("bad", { status: "failed", runner: "local", jobState: "failed" }),
+    AG("go", { status: "running", runner: "local", jobState: "running" }),
+    AG("wait", { status: "needs_you", runner: "local", jobState: "awaiting_approval" }),
+  ],
+  errors: {},
+}) }, mount9);
+await shell9.refreshAgents();
+const rowsOf = (el, out = []) => {
+  for (const c of el.childNodes || []) {
+    if ((c.className || "").includes("nav-agent")) out.push(c);
+    rowsOf(c, out);
+  }
+  return out;
+};
+const dotOf = {};
+for (const r of rowsOf(find(mount9, ".nav-agents"))) {
+  dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
+}
+for (const [name, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
+  if (!(dotOf[name] || "").split(" ").includes(want)) {
+    throw new Error("the dot for " + name + " is " + dotOf[name] + ", want " + want);
+  }
+}
 
 // The total is agents, not runs.
 if (find(sidebar, ".nav-count").textContent !== String(agents.length)) {
@@ -1567,6 +1665,11 @@ if (nameFrom("Check the nightly backups every day!") !== "check-the-nightly-back
 // An apostrophe is inside a word, not a word break.
 if (nameFrom("Summarise yesterday's backup log.") !== "summarise-yesterdays-backup-log") {
   throw new Error("apostrophe: " + nameFrom("Summarise yesterday's backup log."));
+}
+// A word that carries dashes joins with one dash between words, not a run
+// of them (hcc-vdt1: "tree --version" used to name "tree---version").
+if (nameFrom("tree --version") !== "tree-version") {
+  throw new Error("dashes: " + nameFrom("tree --version"));
 }
 
 // The template is the safety promise, so what it sends is checked.
@@ -2761,6 +2864,189 @@ console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js"})
 }
 
+// TestSettingsSaveTakesTheTypedDenyName is hcc-0mox: a name typed into
+// the deny box but never added used to be dropped by "Save and restart",
+// so the list was saved empty and the brake the person meant to set was
+// not set. Saving now adds the typed name itself; a name that is not a
+// tool name stops the save with its reason shown.
+func TestSettingsSaveTakesTheTypedDenyName(t *testing.T) {
+	runViewTest(t, `
+const { settingsPanel } = await import(new URL("__SETTINGS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
+const tick = () => new Promise((res) => setTimeout(res, 0));
+
+const settings = { maxConcurrent: 2, maxPluginVMs: 1, maxDiskMiB: 4096, retentionJobs: 50,
+  retentionAge: "720h", approvalTimeout: "30m", minScheduleInterval: "15m", contactTimeout: "72h",
+  pricing: {}, toolsDeny: [] };
+const bounds = { maxConcurrent: 8, maxPluginVMs: 8, maxDiskMiB: 16384 };
+const puts = [];
+const api = async (method, path, body) => {
+  if (method === "GET") return { settings, bounds };
+  puts.push(body);
+  return {};
+};
+let saved = 0, finished = 0;
+const ui = { h, api, canUpdate: () => false,
+  set: (el, ...kids) => { el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+    } },
+  say: () => { saved++; } };
+const box = settingsPanel(ui, { name: "mac" }, () => { finished++; });
+await tick();
+
+const form = walk(box).find((c) => c.tagName === "form");
+if (!form) throw new Error("the settings form is not on the page");
+const denyInput = walk(box).find((c) => c.tagName === "input" && c.getAttribute("aria-label") === "Tool to block");
+if (!denyInput) throw new Error("the deny input is not on the page");
+
+// A name typed but not added is added by the save itself.
+denyInput.value = "tree";
+form.fire("submit", { preventDefault() {} });
+await tick();
+eq(puts.length, 1, "the save after typing a name");
+const sent = puts[0].settings.toolsDeny;
+if (!sent.includes("tree")) throw new Error("the typed name was not saved: " + JSON.stringify(sent));
+eq(denyInput.value, "", "the box after the save took the name");
+const chip = walk(box).find((c) => (c.className || "").split(" ").includes("policy-chip") && (c.textContent || "").includes("tree"));
+if (!chip) throw new Error("the added name shows no chip");
+eq(finished, 1, "done() after the save");
+eq(saved, 1, "the save was said");
+
+// A name that is not a tool name stops the save, with its reason shown
+// in the deny box: the list is never saved without the name the person
+// typed.
+denyInput.value = "not a tool name";
+form.fire("submit", { preventDefault() {} });
+await tick();
+eq(puts.length, 1, "the save with an invalid typed name");
+const problem = walk(box).find((c) => (c.className || "").split(" ").includes("error-box") && !c.hidden);
+if (!problem || !(problem.textContent || "").includes("is not a tool name")) {
+  throw new Error("the invalid name shows no reason: " + (problem && problem.textContent));
+}
+
+console.log("OK");
+`, map[string]string{"SETTINGS_JS": "settings.js"})
+}
+
+// TestNoticeToast checks the toast (hcc-nb9k): a success shows and leaves on
+// its own, an error stays with a dismiss button until it is dismissed, and an
+// empty message clears it. The element's role/aria-live live in shell.js; this
+// checks the notifier's own behaviour.
+func TestNoticeToast(t *testing.T) {
+	runViewTest(t, `
+const { createNotifier } = await import(new URL("__NOTICE_JS__"));
+const el = document.createElement("div");
+const say = createNotifier(el, h, 25);
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+
+say("Saved the settings.");
+if (el.hidden) throw new Error("a success is hidden");
+if (!el.textContent.includes("Saved the settings.")) throw new Error("the message is not shown: " + el.textContent);
+if (el.querySelector(".toast-dismiss")) throw new Error("a success carries a dismiss button");
+await tick(60);
+if (!el.hidden) throw new Error("a success does not leave on its own");
+
+say("Could not save.", true);
+if (el.hidden) throw new Error("an error is hidden");
+if (el.className !== "error") throw new Error("an error is not styled: " + el.className);
+const dismiss = el.querySelector(".toast-dismiss");
+if (!dismiss) throw new Error("an error has no dismiss button");
+await tick(60);
+if (el.hidden) throw new Error("an error left before it was dismissed");
+dismiss.click();
+if (!el.hidden) throw new Error("dismissing did not hide the error");
+
+say("Something.");
+say("");
+if (!el.hidden) throw new Error("an empty message does not clear the notice");
+console.log("OK");
+`, map[string]string{"NOTICE_JS": "notice.js"})
+}
+
+// TestSaveActionsSay walks every write the web UI makes to change something
+// and requires a say() near it, so no save/update/delete is silent (hcc-nb9k).
+// The endpoints that are reads or navigations rather than changes are listed
+// as excluded; a new silent save trips this test.
+func TestSaveActionsSay(t *testing.T) {
+	excluded := []string{"/signout", "/signin", "/password", "/download", "/messages",
+		`/end"`, "/models", "/test", "/decode", "/encode", "/api/sessions"}
+	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
+	entries, err := os.ReadDir("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("web", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		for i, l := range lines {
+			if !writeRe.MatchString(l) {
+				continue
+			}
+			seg := l
+			if i+1 < len(lines) {
+				seg += " " + lines[i+1]
+			}
+			skip := false
+			for _, ex := range excluded {
+				if strings.Contains(seg, ex) {
+					skip = true
+					break
+				}
+			}
+			if skip {
+				continue
+			}
+			lo, hi := i-40, i+40
+			if lo < 0 {
+				lo = 0
+			}
+			if hi > len(lines) {
+				hi = len(lines)
+			}
+			if !strings.Contains(strings.Join(lines[lo:hi], "\n"), "say(") {
+				t.Errorf("%s:%d saves without a notice: %s", e.Name(), i+1, strings.TrimSpace(l))
+			}
+		}
+	}
+}
+
+// TestProblemItemsLabels checks the validation-error relabelling: a spec path
+// the form has a label for reads as that label, and a path it does not stay
+// raw (the backend strings are unchanged for the CLI and hcc explain).
+func TestProblemItemsLabels(t *testing.T) {
+	runViewTest(t, `
+const { problemItems } = await import(new URL("__STATES_JS__"));
+const items = problemItems(h, [
+  "spec.sandbox.image: runtime claude-code needs an image that carries an agent",
+  "spec.prompt: must not be empty",
+  "spec.model.cpus: must be at most 4",
+  "spec.permissions.tools.install: is not a tool name",
+  "spec.runtime: must name an agent runtime",
+]);
+const text = items.map((li) => li.textContent).join("\n");
+for (const want of [
+  "Sandbox image: runtime claude-code needs an image that carries an agent",
+  "What should the agent do?: must not be empty",
+  "Model: must be at most 4",
+  "Tools: is not a tool name",
+]) {
+  if (!text.includes(want)) throw new Error("missing " + want + " in:\n" + text);
+}
+// A path with no form label stays raw.
+if (!text.includes("spec.runtime: must name an agent runtime")) throw new Error("an unknown path was relabelled:\n" + text);
+console.log("OK");
+`, map[string]string{"STATES_JS": "states.js"})
+}
+
 func TestSessionViewGoneSession(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));
@@ -2782,6 +3068,39 @@ const before = asked;
 await timers[0]();
 await timers[1]();
 if (asked !== before) throw new Error("keeps polling a session that is gone");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
+// TestSessionViewEndConverges pins hcc-khdp: after "End session" the controls
+// follow the click at once, but the State card keeps refreshing until the job
+// is terminal, so it converges with the header instead of freezing on the last
+// polled state ("waiting").
+func TestSessionViewEndConverges(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+let jobState = "waiting";
+const api = async (method, path) => {
+  if (method === "POST" && path.endsWith("/end")) { jobState = "succeeded"; return {}; }
+  if (method === "GET" && path.includes("/session")) return { events: [] };
+  if (method === "GET") return { runner: "r", model: "m", state: jobState, usage: null };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s, remote: false },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "waiting", usage: null });
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const endBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+const input = walk(root).find((c) => c.tagName === "textarea");
+if (!endBtn || !input) throw new Error("the session view lost its controls");
+endBtn.click();
+await new Promise((r) => setTimeout(r, 0));
+// The controls follow the click at once.
+if (!input.disabled) throw new Error("the input is still live after End");
+if (input.placeholder !== "This session has ended.") throw new Error("the input does not say the session ended: " + input.placeholder);
+// The job refresh keeps running until the job is terminal, so the State card
+// converges instead of staying on the stale "waiting".
+await timers[1]();
+if (!root.textContent.includes("succeeded")) throw new Error("the State card froze on a stale state: " + root.textContent);
 console.log("OK");
 `, map[string]string{"SESSION_JS": "session.js"})
 }
@@ -3651,7 +3970,9 @@ const api = async (method, path) => {
   if (path.startsWith("/api/runners/local/tools/available")) {
     asked.push(path);
     const q = new URL("http://x" + path).searchParams.get("q") || "";
-    const all = ["git", "make", "ripgrep"];
+    // The runner's order puts tree-doc before tree on purpose: the picker
+    // must put the exact match first whatever order the answer came in.
+    const all = ["tree-doc", "tree", "git", "make"];
     return { names: all.filter((n) => n.startsWith(q)), mirror: "ok" };
   }
   if (path === "/api/providers") return { providers: [] };
@@ -3680,54 +4001,88 @@ const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push
 const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
 const text = () => root.textContent || "";
 
-// The search asks the runner, and the answer becomes rows.
+// Mounting asks the runner once, so the mirror's state is known, but an
+// empty query shows the hint, not the whole mirror (hcc-qkxf).
 await settle(); await settle();
 if (asked.length === 0) throw new Error("the picker never asked the runner what it can offer");
-// Two kinds of row share a class: a name the runner offered, and the one
-// row that adds whatever was typed. Counting them together would hide
-// whether the suggestion list is right, so each is counted on its own.
-const rows = () => byClass("picker-row").filter((r) => !byClass("picker-free").includes(r));
+// Three kinds of row share a class: a name the runner offered and can be
+// added (picker-add), one already installed (picker-added), and the one
+// row that adds whatever was typed (picker-free). Counting them together
+// would hide whether the suggestion list is right, so each is counted on
+// its own.
+const rows = () => byClass("picker-add");
 const freeRows = () => byClass("picker-free");
-if (rows().length !== 3) throw new Error("the picker shows " + rows().length + " rows, want the 3 the runner offered");
-if (!text().includes("No tools chosen.")) throw new Error("an empty choice is not said");
-
-// Choosing one makes a chip that can be taken back off.
-rows().find((r) => (r.textContent || "").includes("make")).click();
-if (!text().includes("make")) throw new Error("the chosen tool is not shown");
-const chip = byClass("policy-chip").find((c) => (c.textContent || "").includes("make"));
-if (!chip) throw new Error("the chosen tool is not a chip");
-if (!text().includes("git (2.47)")) throw new Error("the version the runner reported is not shown");
-// A tool already chosen is not offered again.
-if (rows().some((r) => (r.textContent || "").includes("make"))) throw new Error("a chosen tool is still offered");
-
-// Taking it off puts it back in the list.
-walk(chip).find((c) => c.tagName === "button").click();
-if (text().includes("No tools chosen.") === false) throw new Error("taking the tool off did not empty the choice");
-if (!rows().some((r) => (r.textContent || "").includes("make"))) throw new Error("taking a tool off did not offer it again");
+if (rows().length !== 0) throw new Error("an empty query shows " + rows().length + " rows, want the hint");
+if (!text().includes("Type a name to search")) throw new Error("an empty query does not say what to do");
+// The chosen block says what it is, even when it is empty.
+if (!text().includes("Installed in this sandbox (0)")) throw new Error("the chosen block is not labelled");
+if (!text().includes("No tools yet. Search above or start from a set.")) throw new Error("an empty choice does not say how to fill it");
+if (!text().includes("Start from a set")) throw new Error("the sets are not offered");
+// The search comes first, then the sets, then what is installed: the box a
+// person reaches for to add a tool is at the top of the section.
+const order = walk(root);
+const iPicker = order.findIndex((c) => (c.className || "").toString().split(" ").includes("picker"));
+const iSets = order.findIndex((c) => (c.className || "").toString().split(" ").includes("tool-sets"));
+const iChosen = order.findIndex((c) => (c.className || "").toString().split(" ").includes("tool-chosen"));
+if (!(iPicker >= 0 && iPicker < iSets && iSets < iChosen)) {
+  throw new Error("the tools section order is wrong: picker=" + iPicker + " sets=" + iSets + " chosen=" + iChosen);
+}
 
 // Typing asks the runner again, with the prefix, and waits before it does.
 const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
-search.value = "rip";
+search.value = "tree";
 search.fire("input");
 if (asked.length !== 1) throw new Error("typing asked the runner " + (asked.length - 1) + " more times at once");
 await new Promise((r) => setTimeout(r, 400));
 await settle();
 if (asked.length !== 2) throw new Error("the typed prefix was never searched for");
-if (!asked[1].includes("q=rip")) throw new Error("the search did not carry the prefix: " + asked[1]);
-if (rows().length !== 1) throw new Error("the search for rip shows " + rows().length + " rows");
-if (!rows()[0].textContent.includes("ripgrep")) throw new Error("the search for rip did not offer ripgrep");
+if (!asked[1].includes("q=tree")) throw new Error("the search did not carry the prefix: " + asked[1]);
+// Both matches show, and the exact name comes first, highlighted: the
+// runner listed tree-doc first, but what the person typed is tree.
+if (rows().length !== 2) throw new Error("the search for tree shows " + rows().length + " rows");
+if (rows()[0].getAttribute("data-tool") !== "tree") throw new Error("the exact match is not first: " + rows()[0].textContent);
+if (!byClass("picker-exact").includes(rows()[0])) throw new Error("the exact match is not highlighted");
+if (!rows().some((r) => r.getAttribute("data-tool") === "tree-doc")) throw new Error("tree-doc is missing from the results");
 // The mirror is answering, so the names it listed are the names that can be
-// installed: "rip" is offered as a match and as nothing else.
+// installed: "tree" is offered as a match and as nothing else.
 if (freeRows().length !== 0) throw new Error("a prefix offers " + freeRows().length + " typed names although the mirror is answering");
 
-// A typed name that the runner did offer is offered once, as a match.
-search.value = "ripgrep";
+// Enter adds the exact match - not the first name the runner listed, which
+// is tree-doc and used to be what Enter grabbed (hcc-qkxf).
+search.fire("keydown", { key: "Enter", preventDefault: () => {} });
+if (!text().includes("Installed in this sandbox (1)")) throw new Error("Enter did not add the exact match");
+if (!text().includes("tree added")) throw new Error("the add is not said out loud");
+if (!byClass("tool-remove").some((b) => b.getAttribute("aria-label") === "Remove tree")) throw new Error("the chosen tool has no Remove button");
+if (search.value !== "") throw new Error("the search box kept the typed name");
+if (!text().includes("Type a name to search")) throw new Error("after adding, the box does not show its hint");
+
+// Searching the chosen name again shows it, marked as added, instead of
+// hiding it - this is the bug where tree "vanished" (hcc-qkxf).
+search.value = "tree";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
 await settle();
-if (rows().length !== 1 || freeRows().length !== 0) {
-  throw new Error("a name the runner listed is offered " + rows().length + " times as a match and " + freeRows().length + " times as a typed name");
-}
+const added = byClass("picker-added");
+if (added.length !== 1 || !added[0].textContent.includes("tree")) throw new Error("the chosen tool is hidden from its own search");
+if (rows().some((r) => r.getAttribute("data-tool") === "tree")) throw new Error("the chosen tool is offered as if it could be added again");
+if (!rows().some((r) => r.getAttribute("data-tool") === "tree-doc")) throw new Error("tree-doc went missing from the results");
+
+// Taking it off puts it back in the list.
+byClass("tool-remove").find((b) => b.getAttribute("aria-label") === "Remove tree").click();
+if (!text().includes("Installed in this sandbox (0)")) throw new Error("taking the tool off did not empty the chosen block");
+if (!text().includes("No tools yet. Search above or start from a set.")) throw new Error("an emptied choice does not say how to fill it");
+search.value = "tree";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!rows().some((r) => r.getAttribute("data-tool") === "tree")) throw new Error("taking a tool off did not offer it again");
+
+// The version the runner reported shows beside the name.
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!text().includes("git (2.47)")) throw new Error("the version the runner reported is not shown");
 
 // A name the runner does not list cannot be added while its mirror is
 // answering, and the box must say so rather than sit there empty.
@@ -3743,7 +4098,7 @@ console.log("OK");
 }
 
 // TestToolSets checks that a set is only a way to type several names at
-// once: it adds ordinary chips, and the harness stores the tools and never
+// once: it adds rows in the chosen block, and the harness stores the tools and never
 // the set it came from.
 func TestToolSets(t *testing.T) {
 	runViewTest(t, `
@@ -3789,12 +4144,13 @@ if (!text().includes("Start from a set")) throw new Error("no sets are offered")
 if (!setBtn("C toolchain")) throw new Error("the C toolchain set is not offered");
 if (!text().includes(" - Add")) throw new Error("a set button does not say it adds");
 
-// Choosing one adds its tools as ordinary chips.
+// Choosing one adds its tools as rows in the chosen block, each with a
+// Remove button of its own.
+const has = (n) => byClass("tool-remove").some((b) => b.getAttribute("aria-label") === "Remove " + n);
+const count = () => byClass("tool-remove").length;
 setBtn("C toolchain").click();
 for (const n of ["gcc", "g++", "make", "musl-dev"]) {
-  const chip = byClass("policy-chip").find((c) => (c.textContent || "").startsWith(n));
-  if (!chip) throw new Error("the C toolchain set did not add " + n);
-  if (!walk(chip).some((c) => c.tagName === "button")) throw new Error(n + " is a chip that cannot be taken off");
+  if (!has(n)) throw new Error("the C toolchain set did not add " + n);
 }
 
 // The harness stores the tools and never the set they came from.
@@ -3803,19 +4159,18 @@ if (!stored().includes('"gcc"') || !stored().includes('"make"')) throw new Error
 
 // Taking one of its tools off and choosing the set again puts that one back
 // and does not add the three that are still there.
-walk(byClass("policy-chip").find((c) => (c.textContent || "").startsWith("make"))).find((c) => c.tagName === "button").click();
-if (byClass("policy-chip").length !== 3) throw new Error("taking make off left " + byClass("policy-chip").length + " chips, want 3");
+byClass("tool-remove").find((b) => b.getAttribute("aria-label") === "Remove make").click();
+if (count() !== 3) throw new Error("taking make off left " + count() + " tools, want 3");
 setBtn("C toolchain").click();
-const makes = byClass("policy-chip").filter((c) => (c.textContent || "").startsWith("make"));
-if (makes.length !== 1) throw new Error("make appears " + makes.length + " times after choosing the set twice");
-if (byClass("policy-chip").length !== 4) throw new Error("choosing the set again added " + byClass("policy-chip").length + " chips, want 4");
+if (!has("make")) throw new Error("choosing the set again did not put make back");
+if (count() !== 4) throw new Error("choosing the set again added " + count() + " tools, want 4");
 
 // A set whose tools are all chosen is not offered; one still missing is.
 if (!setBtn("Python")) throw new Error("a set with nothing chosen is not offered");
 setBtn("Python").click();
 setBtn("Node").click();
 // gcc, g++, make, musl-dev, then python3 and py3-pip, then nodejs and npm.
-if (byClass("policy-chip").length !== 8) throw new Error("the three sets left " + byClass("policy-chip").length + " tools, want 8");
+if (count() !== 8) throw new Error("the three sets left " + count() + " tools, want 8");
 const node = byClass("chip").find((c) => (c.textContent || "").startsWith("Node"));
 if (node) throw new Error("a set that is fully chosen is still offered");
 
@@ -3825,13 +4180,11 @@ if (node) throw new Error("a set that is fully chosen is still offered");
 if (!setBtn("Go development")) throw new Error("the Go set is not offered");
 setBtn("Go development").click();
 for (const n of ["go", "git", "make"]) {
-  if (!byClass("policy-chip").some((c) => (c.textContent || "").startsWith(n))) {
-    throw new Error("the Go set did not add " + n);
-  }
+  if (!has(n)) throw new Error("the Go set did not add " + n);
 }
 // make is already chosen from the C toolchain, so the set adds go and git
 // and leaves make alone: 8 + 2.
-if (byClass("policy-chip").length !== 10) throw new Error("the Go set left " + byClass("policy-chip").length + " tools, want 10");
+if (count() !== 10) throw new Error("the Go set left " + count() + " tools, want 10");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -3869,21 +4222,26 @@ await harnessEditor(ui, "", "");
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 await settle(); await settle();
+// The page says in one line that the mirror is not answering, before
+// anyone types: the state is about the runner, not about a search.
 const text = root.textContent || "";
-// The tools it does have are still offered...
-if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
-  throw new Error("a mirror that is down took the runner's own tools away");
-}
-// ...and the page says in one line that they are all there is.
 if (!text.includes("Only the tools this runner's own image carries are listed")) {
   throw new Error("the page does not say the mirror is not answering: " + text.slice(0, 400));
+}
+// The tools it does have are offered when searched for...
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a mirror that is down took the runner's own tools away");
 }
 
 // With the listing incomplete, a name the runner did not list can still be
 // added: the run is what checks it, and hiding the field would hide that
 // failure instead of showing it.
-const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
-const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
 search.value = "nosuchtool";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
@@ -3934,21 +4292,27 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
 await settle(); await settle();
+// The page says only some of them are missing, before anyone types: the
+// state is about the runner, not about a search.
 const text = root.textContent || "";
-// What the answering repository carries is still offered...
-if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
-  throw new Error("a repository that is down took the others' tools away");
-}
-// ...and the page says only some of them are missing.
 if (!text.includes("Some of this runner's package repositories did not answer")) {
   throw new Error("the page does not say a repository is missing: " + text.slice(0, 400));
 }
 if (text.includes("its package mirror is not answering")) {
   throw new Error("the page calls a partly answering mirror down: " + text.slice(0, 400));
 }
+// What the answering repository carries is still offered when searched
+// for...
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a repository that is down took the others' tools away");
+}
 // A name only the missing repository carries can still be typed: the run is
 // what checks it.
-const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
 search.value = "go";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
@@ -3956,6 +4320,118 @@ await settle();
 const free = byClass("picker-free")[0];
 if (!free || !free.textContent.includes("Add go")) {
   throw new Error("with a repository down a typed name offers no way to add it");
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestToolsPickerWhenNoMirrorIsConfigured: a runner whose runner.yaml
+// names no mirror at all (an install set up before on-demand tools, or
+// one whose setup lost the keys) is not a mirror that is down. Saying
+// "not answering" sends the owner looking at the network; the fact is the
+// setup, and the fix is different (hcc-l8zw). A typed name can never
+// resolve without a mirror, so it is not offered.
+func TestToolsPickerWhenNoMirrorIsConfigured(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: { "claude-code": ["git@2.47-r0"] } } }];
+  if (path.startsWith("/api/runners/local/tools/available")) return { names: ["git"], mirror: "none" };
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+await settle(); await settle();
+// The page says the mirror is not configured, not that it is down, before
+// anyone types: the state is about the runner, not about a search.
+const text = root.textContent || "";
+if (!text.includes("has no package mirror configured")) {
+  throw new Error("the page does not say the mirror is unconfigured: " + text.slice(0, 400));
+}
+if (text.includes("its package mirror is not answering")) {
+  throw new Error("the page calls an unconfigured mirror down: " + text.slice(0, 400));
+}
+// The catalog's tools are still offered when searched for...
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a missing mirror took the runner's own tools away");
+}
+// A typed name can never resolve without a mirror: it is not offered.
+search.value = "nosuchtool";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (byClass("picker-free").length !== 0) {
+  throw new Error("a typed name is offered although no mirror could ever resolve it");
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestToolsPickerWhenTheMirrorWasNeverAsked: a configured mirror this
+// runner has not contacted yet is not "not answering" either - calling a
+// mirror that was never asked unreachable would be a lie (the runner's
+// own words for this state).
+func TestToolsPickerWhenTheMirrorWasNeverAsked(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: { "claude-code": ["git@2.47-r0"] } } }];
+  if (path.startsWith("/api/runners/local/tools/available")) return { names: ["git"], mirror: "untried" };
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+await settle(); await settle();
+const text = root.textContent || "";
+if (!text.includes("has not been asked yet")) {
+  throw new Error("the page does not say the mirror was never asked: " + text.slice(0, 400));
+}
+if (text.includes("its package mirror is not answering")) {
+  throw new Error("the page calls an unasked mirror down: " + text.slice(0, 400));
 }
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
@@ -5090,12 +5566,17 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
-// TestImageField checks the sandbox image field: a visible label, options
-// that say what each image holds, the default following the agent, and the
-// warning when an agent is combined with the empty image.
+// TestImageField checks the sandbox image field: a visible label, only the
+// images that carry an agent on offer, the default following the agent, and
+// a stored agent that still names the empty base image - shown greyed out
+// with a plain line, not rewritten behind the person's back until they touch
+// the dropdown.
 func TestImageField(t *testing.T) {
 	runViewTest(t, `
 const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+// spec is the decoded document's spec; the stored-base case re-decodes with
+// an image already named, as a harness saved before base was dropped would.
+let spec = { runtime: "claude-code", prompt: "hi" };
 const api = async (method, path) => {
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code", "base"] } }];
   if (path === "/api/providers") return { providers: [] };
@@ -5106,7 +5587,7 @@ const api = async (method, path) => {
       defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
   }
   if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
-    spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+    spec }, valid: true };
   if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/variables") return { variables: [] };
@@ -5119,18 +5600,41 @@ const ui = { h, api,
   show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
   fail: (e) => { throw e; },
   say: () => {}, runDialog: () => {}, checkBlock: () => [] };
-await harnessEditor(ui, "", "");
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const text = (el) => walk(el).map((c) => c.textContent || "").join("");
-const all = text(root);
-if (!all.includes("Sandbox image")) throw new Error("the image field has no visible label");
-const sel = walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+const imageSelect = () => walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+const option = (sel, v) => walk(sel).find((o) => o.tagName === "option" && o.getAttribute("value") === v);
+const LINE = "This agent needs the claude-code image.";
+
+// A fresh harness: the agent's image is on offer and selected, and the empty
+// base image is not on offer at all.
+await harnessEditor(ui, "", "");
+if (!text(root).includes("Sandbox image")) throw new Error("the image field has no visible label");
+let sel = imageSelect();
 if (!sel) throw new Error("no image select with the new labels");
-if (walk(sel).some((o) => o.tagName === "option" && (o.textContent || "").startsWith("Default"))) throw new Error("the Default option is still offered");
+if (option(sel, "base")) throw new Error("the empty base image is offered to a fresh harness");
 if (sel.value !== "claude-code") throw new Error("the default does not follow the agent: " + sel.value);
-sel.value = "base";
+
+// A stored agent that still names base: the line says where it is headed,
+// base shows greyed out and unselectable beside the agent image, and the
+// stored file is not rewritten behind the person's back - the line is there
+// only while the file still says base.
+spec = { runtime: "claude-code", prompt: "hi", sandbox: { image: "base" } };
+await harnessEditor(ui, "", "");
+sel = imageSelect();
+if (!sel) throw new Error("no image select for the stored agent");
+if (!text(root).includes(LINE)) throw new Error("the stored base agent shows no line: " + text(root));
+const baseOpt = option(sel, "base");
+if (!baseOpt) throw new Error("the stored base image is not shown at all");
+if (baseOpt.getAttribute("disabled") === null) throw new Error("the stored base image is selectable");
+if (!option(sel, "claude-code")) throw new Error("the agent image is not offered beside the stored base");
+
+// Touching the dropdown moves the agent to the image that carries it: the
+// line goes, and base is no longer shown.
+sel.value = "claude-code";
 for (const fn of sel.listeners.change || []) fn({});
-if (!text(root).includes("base has no agent inside; this agent cannot run its agent.")) throw new Error("no warning for an agent on the empty image");
+if (text(root).includes(LINE)) throw new Error("the line stayed after the agent moved to claude-code");
+if (option(imageSelect(), "base")) throw new Error("base is shown again after the move");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

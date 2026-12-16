@@ -46,7 +46,9 @@ export function nameFrom(sentence) {
     .replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter(Boolean);
   let take = words.slice(0, 5);
   while (take.length > 1 && FILLER.has(take[take.length - 1])) take = take.slice(0, -1);
-  return (take.join("-").replace(/-+$/, "").slice(0, 40)) || "agent";
+  // A word that carries dashes ("tree --version") joins into a run of
+  // them; the name gets one dash between words, not three (hcc-vdt1).
+  return (take.join("-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 40)) || "agent";
 }
 
 // hostOf is the address a model endpoint lives at.
@@ -125,6 +127,19 @@ export function computerActCard(deps) {
     h("h1", {}, "Agents"),
     h("p", {}, "Creating and editing agents is done on your computer. From here you watch and steer them."),
     h("a", { class: "button primary", href: "#/agents" }, "All agents"));
+}
+
+// confirmActions wires the confirmation dialog's three buttons. Start and
+// Edit leave the dialog behind - the page navigates to the agent or
+// harness page - so the dialog closes before the callback runs: a dialog
+// left open covers the page it just navigated to (hcc-bihk). Back closes
+// it too. close is the dialog's own close, so the wiring stays testable.
+export function confirmActions(close, o) {
+  return {
+    onStart: () => { close(); o.onStart(); },
+    onEdit: () => { close(); o.onEdit(); },
+    onBack: () => close(),
+  };
 }
 
 // confirmBody is the gate between a sentence and an agent that runs. What it

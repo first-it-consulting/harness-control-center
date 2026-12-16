@@ -69,15 +69,15 @@ function settingsForm(ui, r, v, done) {
   const deny = { names: [...(s.toolsDeny || [])] };
   const denyChips = h("ul", { class: "chips" });
   const denyInput = h("input", {
-    type: "text", placeholder: "e.g. jq", "aria-label": "Tool no agent may install",
+    type: "text", placeholder: "e.g. jq", "aria-label": "Tool to block",
     autocomplete: "off", spellcheck: "false",
   });
   const denyProblem = h("div", { class: "error-box", hidden: true });
   const renderDeny = () => {
     set(denyChips, deny.names.length === 0
-      ? h("li", { class: "muted" }, "Nothing is refused.")
+      ? h("li", { class: "muted" }, "No tools are blocked.")
       : deny.names.map((n) => h("li", { class: "policy-chip" }, n,
-          h("button", { type: "button", "aria-label": "Allow " + n + " again", onclick: () => {
+          h("button", { type: "button", "aria-label": "Unblock " + n, onclick: () => {
             deny.names = deny.names.filter((x) => x !== n);
             renderDeny();
           } }, "×"))));
@@ -112,9 +112,20 @@ function settingsForm(ui, r, v, done) {
   const pwBox = h("div", { class: "notice-box", hidden: true },
     h("p", {}, ""), h("label", {}, "Your password on " + (r.ssh || ""), pw));
   const problem = h("div", {});
+  // A short inline confirmation beside the button that was pressed, on top of
+  // the toast: the person's eye is already on this button.
+  const savedTag = h("span", { class: "muted note", hidden: true }, "Saved");
   const help = (text) => h("span", { class: "muted note" }, text);
 
   const read = () => {
+    // A name typed but not added is added now: pressing "Save and restart"
+    // with a name in the box means the person wants it refused (hcc-0mox).
+    // A name that is not a tool name stops the save instead, with its
+    // reason shown in the deny box, so the list is never saved without it.
+    if (denyInput.value.trim() !== "") {
+      addDeny();
+      if (!denyProblem.hidden) return null;
+    }
     const out = {};
     for (const [k, input] of Object.entries(f)) {
       out[k] = input.type === "number" ? Number(input.value) : input.value.trim();
@@ -131,7 +142,10 @@ function settingsForm(ui, r, v, done) {
   return h("form", { onsubmit: async (ev) => {
     ev.preventDefault();
     set(problem);
-    const req = { settings: read() };
+    savedTag.hidden = true;
+    const settings = read();
+    if (settings === null) return; // the deny box shows why
+    const req = { settings };
     if (!pwBox.hidden && pw.value !== "") req.sudoPassword = pw.value;
     pw.value = "";
     try {
@@ -146,6 +160,7 @@ function settingsForm(ui, r, v, done) {
       set(problem, h("div", { class: "error-box" }, err.message));
       return;
     }
+    savedTag.hidden = false;
     say("Saved the settings of " + r.name + "; it restarted with them.");
     done();
   } },
@@ -173,13 +188,13 @@ function settingsForm(ui, r, v, done) {
       h("thead", {}, h("tr", {}, h("th", {}, "Model"), h("th", {}, "Input"), h("th", {}, "Output"), h("th", {}, ""))),
       prices)),
     h("div", { class: "actions" }, h("button", { type: "button", onclick: () => priceRow("", { input: 0, output: 0 }) }, "Add a price")),
-    h("h2", {}, "Tools no agent may install"),
-    h("p", { class: "muted" }, "A tool listed here is refused for every agent on this runner, before its virtual machine starts. An agent that asks for one is stopped with that reason."),
+    h("h2", {}, "Blocked tools"),
+    h("p", { class: "muted" }, "Agents on this runner can never install these tools, even if a harness asks for them. A run that asks for one is stopped before its VM starts."),
     denyChips,
     h("div", { class: "row add-pick" }, denyInput,
       h("button", { type: "button", onclick: addDeny }, "Add")),
     denyProblem),
   pwBox,
   problem,
-  h("div", { class: "actions" }, h("button", { class: "primary" }, "Save and restart")));
+  h("div", { class: "actions" }, savedTag, h("button", { class: "primary" }, "Save and restart")));
 }

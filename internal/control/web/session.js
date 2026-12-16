@@ -21,6 +21,11 @@ export function sessionView(deps, jobPath, job) {
   let events = [];
   let last = 0; // sequence number of the last event we show
   let done = TERMINAL.has(job.state);
+  // ended is the person pressing "End session"; done is the job really being
+  // over. The controls follow ended, but the State card follows done, so it
+  // keeps refreshing until the job is terminal and agrees with the header
+  // instead of freezing on the last polled state (hcc-khdp).
+  let ended = false;
   let state = job.state;
   let usage = job.usage;
 
@@ -50,11 +55,12 @@ export function sessionView(deps, jobPath, job) {
   // What an ended session offers: nothing to write with, and no button that
   // would only come back with "this session is over".
   function setControls() {
-    input.disabled = done;
-    input.placeholder = done ? "This session has ended."
+    const off = ended || done;
+    input.disabled = off;
+    input.placeholder = off ? "This session has ended."
       : "Write to the agent. Enter sends, Shift+Enter starts a new line.";
-    sendBtn.disabled = done;
-    endBtn.hidden = done;
+    sendBtn.disabled = off;
+    endBtn.hidden = off;
   }
   setControls();
   // The phone bar is one chat row: the field grows as you write, up to a
@@ -97,7 +103,7 @@ export function sessionView(deps, jobPath, job) {
       // The text stays typed: nothing is lost when a message cannot go.
       showError(err.message || String(err));
     } finally {
-      sendBtn.disabled = done;
+      sendBtn.disabled = ended || done;
     }
   }
 
@@ -106,8 +112,10 @@ export function sessionView(deps, jobPath, job) {
     try {
       await api("POST", jobPath + "/end");
       // The VM takes a moment to close, so the job still says "waiting" for
-      // a few seconds. The controls follow the click, not the poll.
-      done = true;
+      // a few seconds. The controls follow the click; the State card keeps
+      // refreshing until the job is terminal, so it converges with the header
+      // instead of freezing on the last polled state (hcc-khdp).
+      ended = true;
       setControls();
       renderSide();
     } catch (err) {

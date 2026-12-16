@@ -177,6 +177,22 @@ hcc_shutdown() {
 # The task (JSON, read-only drive vdb), zero padding removed.
 hcc_task() { [ -b /dev/vdb ] && tr -d '\000' </dev/vdb; }
 
+# An image with no agent runtime (the base one) asked to run a task that
+# names a runtime: end the job failed with the reason instead of booting
+# to a shell no agent will ever use (hcc-g6l8). The runner turns the exit
+# status and the HCC-STDERR line into the job's error. $1 is the task
+# JSON ("" when the job has none); the runtime is the first field of the
+# compact task JSON, and head keeps the first match even if the prompt
+# repeats the pattern. Succeeds (prints nothing) when no runtime is asked
+# for, so a taskless boot - the test modes, the local setup - goes on.
+hcc_no_agent() {
+	runtime=$(printf '%s' "$1" | grep -o '"runtime":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+	[ -n "$runtime" ] || return 0
+	echo "HCC-STDERR this image carries no agent runtime; the job asked for $runtime"
+	echo "HCC-RESULT-END exit=1"
+	return 1
+}
+
 # The writable disk (spec.sandbox.diskMiB), if the runner attached one:
 # the only virtio disk that is not read-only.
 hcc_disk() {

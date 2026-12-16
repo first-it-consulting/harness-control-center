@@ -147,8 +147,8 @@ func TestOnDemandToolReachesTheTask(t *testing.T) {
 	r, err := New(Config{
 		Provider:    p,
 		Target:      "local",
-		Images:      []string{"base"},
-		ToolSources: map[string]tools.Source{"base": {Mirror: srv.URL, Repos: []string{"main"}, Keys: keys, Client: srv.Client()}},
+		Images:      []string{"base", "claude-code"},
+		ToolSources: map[string]tools.Source{"claude-code": {Mirror: srv.URL, Repos: []string{"main"}, Keys: keys, Client: srv.Client()}},
 		ToolCache:   cache,
 	})
 	if err != nil {
@@ -164,7 +164,7 @@ spec:
   runtime: claude-code
   target: local
   prompt: hi
-  sandbox: {image: base, cpus: 2, memoryMiB: 512, timeout: 10m}
+  sandbox: {image: claude-code, cpus: 2, memoryMiB: 512, timeout: 10m}
   permissions: {tools: {install: [testtool]}}
 `))
 	if err != nil {

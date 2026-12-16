@@ -372,3 +372,179 @@ func TestFillToolsSourceNothingToDo(t *testing.T) {
 		t.Errorf("a half-written config was left: %v", err)
 	}
 }
+
+// oldLocalConfig is a runner.yaml an older "hcc local up" wrote: the
+// catalog drive and its package list, and none of the keys the newer
+// setup adds (the mirror, the Alpine keys, the deny list path).
+func oldLocalConfig(l Layout) string {
+	return "# Written by \"hcc local up\"; change it in the Control Center.\n" +
+		"target: local\n" +
+		"runnerUser: agent\n" +
+		"maxConcurrent: 3\n" +
+		"stateDir: " + l.path("state") + "\n" +
+		"provider: vz\n" +
+		"vz:\n" +
+		"  stagingDir: " + l.path("staging") + "\n" +
+		"  imageRoot: " + l.images() + "\n" +
+		"credentials: " + l.credentials() + "\n" +
+		"network:\n" +
+		"  proxyPort: 3128\n" +
+		"images:\n" +
+		"  base:\n" +
+		"    kernel: " + l.kernel() + "\n" +
+		"    rootfs: " + l.baseRootFS() + "\n" +
+		"  claude-code:\n" +
+		"    kernel: " + l.kernel() + "\n" +
+		"    rootfs: " + l.claudeRootFS() + "\n" +
+		"    tools:\n" +
+		"      drive: " + l.tools() + "\n" +
+		"      packages: " + l.toolsList() + "\n"
+}
+
+// TestUpgrade repairs an install set up before the mirror was configured
+// (hcc-l8zw): its runner.yaml names only the catalog drive, and the keys
+// directory does not exist. A newer hcc starting over it must add the
+// pinned keys and the mirror without the user re-running setup, without
+// touching what the file already says, and without downloading anything.
+func TestUpgrade(t *testing.T) {
+	l := Layout{Dir: t.TempDir()}
+	old := oldLocalConfig(l)
+	if err := os.WriteFile(l.Config(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(l.keys()); !os.IsNotExist(err) {
+		t.Fatalf("the keys directory should not exist yet: %v", err)
+	}
+
+	changed, err := l.Upgrade()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("an old config was left without a mirror")
+	}
+	got, err := os.ReadFile(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	for _, want := range []string{
+		"mirror: " + mirrorURL(), "arch: aarch64", "keys: " + l.keys(),
+		// The deny list path the runner would otherwise take from the
+		// Linux default (hcc-7mj1) is the local layout's own.
+		"toolsDenyFile: " + l.toolsDeny(),
+		// What the file already said stays.
+		"runnerUser: agent", "maxConcurrent: 3", "proxyPort: 3128",
+		"drive: " + l.tools(), "packages: " + l.toolsList(),
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the repaired config lacks %q:\n%s", want, s)
+		}
+	}
+	for _, r := range mirrorRepos {
+		if !strings.Contains(s, "- "+r+"\n") {
+			t.Errorf("no %s repository:\n%s", r, s)
+		}
+	}
+	// The pinned keys are on disk, where the runner reads them.
+	entries, err := os.ReadDir(l.keys())
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("the keys directory was not written: %v", err)
+	}
+	// The repaired file is one the runner accepts, and it now names a
+	// mirror for its tools.
+	c, err := runnerd.LoadConfig(l.Config())
+	if err != nil {
+		t.Fatalf("the repaired config does not load: %v\n%s", err, s)
+	}
+	if src := c.ToolSources()["claude-code"]; src.Mirror == "" {
+		t.Error("the repaired config still has no mirror")
+	}
+
+	// Running it again changes nothing.
+	if again, err := l.Upgrade(); err != nil || again {
+		t.Errorf("a repaired config was changed again: %v, %v", again, err)
+	}
+
+	// A layout that was never set up is left alone: no config, no keys.
+	fresh := Layout{Dir: t.TempDir()}
+	if changed, err := fresh.Upgrade(); err != nil || changed {
+		t.Errorf("Upgrade on a fresh layout = %v, %v, want nothing to do", changed, err)
+	}
+	if _, err := os.Stat(fresh.Config()); !os.IsNotExist(err) {
+		t.Error("Upgrade wrote a config where none existed")
+	}
+	if _, err := os.Stat(fresh.keys()); !os.IsNotExist(err) {
+		t.Error("Upgrade wrote keys where none were asked for")
+	}
+}
+
+// TestUpgradeThenSavingTheDenyList is hcc-7mj1 end to end on the local
+// layout: a runner.yaml from before the deny list path existed gains it
+// on Upgrade, and saving the settings then writes the deny list next to
+// the config - the path the runner reads for every job - instead of
+// failing on the Linux default path, which does not exist on a Mac.
+func TestUpgradeThenSavingTheDenyList(t *testing.T) {
+	l := Layout{Dir: t.TempDir()}
+	if err := os.WriteFile(l.Config(), []byte(oldLocalConfig(l)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Upgrade(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := runnerd.LoadConfig(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ToolsDenyFile != l.toolsDeny() {
+		t.Fatalf("toolsDenyFile = %q, want the local layout's %q", c.ToolsDenyFile, l.toolsDeny())
+	}
+	s := c.Settings()
+	s.ToolsDeny = []string{"tree"}
+	bounds := runnerd.SettingsBounds{MaxConcurrent: 8, MaxPluginVMs: 8, MaxDiskMiB: 16384}
+	if err := runnerd.ApplySettings(l.Config(), s, bounds); err != nil {
+		t.Fatal(err)
+	}
+	// What was saved comes back the way the runner reads it: from the
+	// file the config names, next to the config.
+	c2, err := runnerd.LoadConfig(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c2.Settings().ToolsDeny; !slices.Equal(got, []string{"tree"}) {
+		t.Errorf("ToolsDeny = %v, want [tree]", got)
+	}
+	data, err := os.ReadFile(l.toolsDeny())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "tree") {
+		t.Errorf("the deny file holds %q", data)
+	}
+
+	// A path the admin set stays: Upgrade does not move it, and saving
+	// writes the list where the admin pointed.
+	custom := Layout{Dir: t.TempDir()}
+	customPath := filepath.Join(custom.Dir, "my-deny")
+	cfg := oldLocalConfig(custom) + "toolsDenyFile: " + customPath + "\n"
+	if err := os.WriteFile(custom.Config(), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := custom.Upgrade(); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(custom.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "toolsDenyFile: "+customPath) {
+		t.Errorf("the admin's deny path was changed:\n%s", data)
+	}
+	c3, err := runnerd.LoadConfig(custom.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c3.ToolsDenyFile != customPath {
+		t.Errorf("toolsDenyFile = %q, want the admin's %q", c3.ToolsDenyFile, customPath)
+	}
+}

@@ -55,7 +55,7 @@ func sessionRunner(t *testing.T, idle time.Duration) (*Runner, *captureEgress, *
 	p := newFakeProvider()
 	p.block = true
 	eg := &captureEgress{}
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 4,
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Egress: eg.factory, sessionIdle: idle})
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestNoSessionNoAPI(t *testing.T) {
 	p := newFakeProvider()
 	p.block = true
 	eg := &captureEgress{}
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 2, Egress: eg.factory})
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 2, Egress: eg.factory})
 	if err != nil {
 		t.Fatal(err)
 	}

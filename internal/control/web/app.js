@@ -2,7 +2,7 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
-import { homeView, confirmBody, computerActCard } from "./home.js";
+import { homeView, confirmBody, confirmActions, computerActCard } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
 import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
@@ -23,6 +23,7 @@ import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 import { resolveRoute } from "./router.js";
 import { ask, approvalQuestion } from "./ask.js";
+import { createNotifier } from "./notice.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -227,16 +228,10 @@ function badge(text, kind, key) {
   return tip(el, why(key !== undefined ? key : (kind ? "" : text)));
 }
 
-function say(message, isError) {
-  notice.textContent = message;
-  notice.className = isError ? "error" : "";
-  notice.hidden = !message;
-  if (message && !isError) {
-    setTimeout(() => {
-      if (notice.textContent === message) notice.hidden = true;
-    }, 5000);
-  }
-}
+// The notice is a toast fixed to the viewport (style.css #notice), so a save
+// made at the bottom of a long page still says so (hcc-nb9k). A success leaves
+// on its own; an error stays until it is dismissed.
+const say = createNotifier(notice, h, 5000);
 
 let signedOut = false;
 
@@ -507,15 +502,15 @@ function notFoundView() {
 
 // homeConfirm puts the gate in the shared dialog. The content is built in
 // home.js, where it can be tested: risk and reasons first, the facts a
-// person needs next, and the engine's remaining lines folded away.
+// person needs next, and the engine's remaining lines folded away. Start
+// and Edit navigate away, so the dialog closes with them (hcc-bihk) -
+// confirmActions owns that wiring.
 function homeConfirm(c, extra) {
   set(dialog, confirmBody({ h, badge }, {
     check: c,
     name: extra.name,
     facts: extra.facts,
-    onStart: extra.onStart,
-    onEdit: extra.onEdit,
-    onBack: () => dialog.close(),
+    ...confirmActions(() => dialog.close(), extra),
   }));
   dialog.showModal();
 }

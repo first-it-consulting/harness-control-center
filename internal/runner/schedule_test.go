@@ -77,7 +77,7 @@ func newSchedEnv(t *testing.T, p *fakeProvider, jobs *memStore, scheds *memSched
 	t.Helper()
 	var n atomic.Int32
 	r, err := New(Config{
-		Provider: p, Images: []string{"base"}, Now: clock.Now, Store: jobs, ScheduleStore: scheds,
+		Provider: p, Images: []string{"base", "claude-code"}, Now: clock.Now, Store: jobs, ScheduleStore: scheds,
 		NewID: func() string { return fmt.Sprintf("id-%d-%d", time.Now().UnixNano(), n.Add(1)) },
 	})
 	if err != nil {
@@ -158,7 +158,7 @@ func TestTriggerSeparatesJobsAndSchedules(t *testing.T) {
 	if _, err := e.r.AddSchedule(scheduleDoc("{schedule: '*/5 * * * *'}")); err == nil || !strings.Contains(err.Error(), "at most one run per 15m0s") {
 		t.Errorf("too frequent schedule = %v", err)
 	}
-	if _, err := e.r.AddSchedule([]byte(strings.Replace(string(scheduleDoc("{schedule: '0 * * * *'}")), "image: base", "image: nope", 1))); err == nil {
+	if _, err := e.r.AddSchedule([]byte(strings.Replace(string(scheduleDoc("{schedule: '0 * * * *'}")), "image: claude-code", "image: nope", 1))); err == nil {
 		t.Error("a schedule the runner could never run was accepted")
 	}
 }

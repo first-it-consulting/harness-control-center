@@ -40,7 +40,7 @@ func startSettingsRunner(t *testing.T, provider uiProvider) (sock, config string
 	}
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	r, err := runner.New(runner.Config{Provider: provider, Images: []string{"base"}, MaxConcurrent: 1,
+	r, err := runner.New(runner.Config{Provider: provider, Images: []string{"base", "claude-code"}, MaxConcurrent: 1,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state),
 		ToolsDenyFile: cfg.ToolsDenyFile})
 	if err != nil {
@@ -147,7 +147,7 @@ func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
 	}
 
 	// A job asking for jq gets as far as the runner and is stopped there.
-	wants := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  sandbox: {image: base}\n  permissions: {tools: {install: [jq]}}", 1)
+	wants := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  sandbox: {image: claude-code}\n  permissions: {tools: {install: [jq]}}", 1)
 	submit := func() int {
 		var out map[string]any
 		return ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}, &out)
@@ -168,7 +168,7 @@ func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
 	// The runner reads the file again for every job, so the refusal is
 	// there now, with no restart in between.
 	var rec2 = ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true})
-	if rec2.Code == http.StatusCreated || !strings.Contains(rec2.Body.String(), "refused by this runner's admin") {
+	if rec2.Code == http.StatusCreated || !strings.Contains(rec2.Body.String(), "is blocked on this runner") {
 		t.Errorf("after setting the brake: %d %s", rec2.Code, rec2.Body.String())
 	}
 
@@ -191,7 +191,7 @@ func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
 	if data, err := os.ReadFile(denyFile); err != nil || strings.TrimSpace(string(data)) != "" {
 		t.Errorf("deny file after clearing = %q, %v", data, err)
 	}
-	if body := ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}).Body.String(); strings.Contains(body, "refused by this runner's admin") {
+	if body := ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}).Body.String(); strings.Contains(body, "is blocked on this runner") {
 		t.Errorf("still refused after clearing: %s", body)
 	}
 }

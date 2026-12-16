@@ -269,7 +269,7 @@ export function mountShell(deps, mount) {
     // depth - the state words live only in a tooltip, and the dot's colour
     // follows them, so a change that lands in the tooltip alone (a failed
     // agent that is now idle) must rebuild the row too.
-    const key = kids.flat().map((k) => k.textContent + "#" + tips(k)).join("|");
+    const key = kids.flat().map((k) => k.textContent + "#" + tips(k) + "#" + dots(k)).join("|");
     if (key !== lastKey) {
       agents.replaceChildren(...kids.flat());
       lastKey = key;
@@ -280,6 +280,17 @@ export function mountShell(deps, mount) {
   function tips(k) {
     let out = k.getAttribute ? (k.getAttribute("title") || "") : "";
     for (const c of k.childNodes || []) out += tips(c);
+    return out;
+  }
+
+  // dots collects the dot colours in a subtree, nested rows included: the dot
+  // can change (a finished run turning green) without the text or a tooltip
+  // changing, and the row must still rebuild (hcc-gb8a).
+  function dots(k) {
+    let out = "";
+    const cls = typeof k.className === "string" ? k.className : "";
+    if (cls.split(" ").includes("dot")) out += cls;
+    for (const c of k.childNodes || []) out += dots(c);
     return out;
   }
 
@@ -307,7 +318,7 @@ export function mountShell(deps, mount) {
         class: "nav-item nav-agent", href: "#/agent/" + encodeURIComponent(a.name),
         title: a.name + " - " + agentWords(a) + watched + (hint ? " (" + hint + ")" : ""),
         onclick: () => setOpen(false),
-      }, h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
+      }, h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
         h("span", { class: "nav-name" }, a.name),
         hint ? h("span", { class: "nav-hint" }, hint) : null);
     };
@@ -349,11 +360,14 @@ function agentWords(a) {
   return plainState(a.status === "scheduled" ? "scheduled" : a.status);
 }
 
-// agentDot is the colour of that state.
-function agentDot(status) {
-  if (status === "needs_you") return "y";
-  if (status === "running") return "g";
-  if (status === "failed") return "r";
+// agentDot is the colour of that state. A run that ended well earns a green
+// dot; an agent that never ran, or a runner that did not answer, stays grey
+// (hcc-gb8a). Running and waiting keep their colours.
+function agentDot(a) {
+  if (a.status === "needs_you") return "y";
+  if (a.status === "running") return "g";
+  if (a.status === "failed") return "r";
+  if (a.status === "idle" && a.jobState === "succeeded") return "g";
   return "n";
 }
 

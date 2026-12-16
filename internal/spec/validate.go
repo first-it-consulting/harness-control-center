@@ -73,6 +73,14 @@ func (h *Harness) Validate() error {
 	validateSupervisor(s, add)
 	validateSupervise(s, add)
 	validateSandbox(&s.Sandbox, add)
+	// An agent runtime needs an image that carries it. The base image
+	// carries no agent: a VM that boots into one finds nobody home and
+	// the run ends without the agent it asked for (hcc-uw16). The
+	// defaults give runtime claude-code the claude-code image; this
+	// refuses the combination when it is written down instead.
+	if s.Runtime == RuntimeClaudeCode && s.Sandbox.Image == DefaultImage {
+		add("spec.sandbox.image", "runtime claude-code needs an image that carries an agent, and the base image carries none: name one (e.g. \"claude-code\")")
+	}
 	validatePermissions(&s.Permissions, add)
 	if s.Model != nil {
 		validateModel(s.Model, &s.Permissions, add)
@@ -135,7 +143,7 @@ func validateSession(s *Spec, add addFunc) {
 	if s.Trigger.Loop != nil {
 		add("spec.session", "a live session cannot be combined with trigger.loop: a loop run has no turn to wait after")
 	}
-	if s.Runtime != "claude-code" {
+	if s.Runtime != RuntimeClaudeCode {
 		add("spec.session", "a live session needs runtime claude-code, got %q", s.Runtime)
 	}
 	if s.Model == nil {
