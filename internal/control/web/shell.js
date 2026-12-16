@@ -141,10 +141,24 @@ export function mountShell(deps, mount) {
   }
   paintAccount();
 
+  // The badge wears the Control Center's own version, read from the API so
+  // no build has to remember to update it. It sits under the name: at the
+  // sidebar's width the name and a badge do not share one line. A version
+  // that does not answer leaves the brand as it was.
+  const brandVer = h("span", { class: "brand-ver", hidden: true });
+  api("GET", "/api/version").then((d) => {
+    const v = String((d && d.version) || "");
+    if (!v) return;
+    brandVer.textContent = v === "dev" ? "dev" : (v.charAt(0) === "v" ? v : "v" + v);
+    brandVer.hidden = false;
+  }).catch(() => {});
+
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
     h("a", { class: "brand", href: "#/", title: "Harness Control Center" },
       h("img", { src: "icon.svg", alt: "", width: "24", height: "24" }),
-      h("span", { class: "brand-name" }, "Harness Control Center"),
+      h("span", { class: "brand-text" },
+        h("span", { class: "brand-name" }, "Harness Control Center"),
+        brandVer),
       h("span", { class: "brand-short" }, "HCC")),
     nav, accountWrap);
 

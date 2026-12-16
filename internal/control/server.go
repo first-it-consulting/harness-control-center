@@ -27,6 +27,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/version"
 )
 
 //go:embed web
@@ -216,6 +217,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/runners/{runner}/install", s.runnerInstallState)
 	mux.HandleFunc("POST /api/runners/{runner}/install", s.startRunnerInstall)
 	mux.HandleFunc("GET /api/runner-version", s.runnerVersion)
+	mux.HandleFunc("GET /api/version", s.version)
 	mux.HandleFunc("POST /api/kill", s.killAll)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/agents", s.agents)
@@ -283,6 +285,13 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 		"GET /api/signin/state": s.auth.public(s.signinState),
 	})
 	return s, nil
+}
+
+// version answers GET /api/version with the Control Center's own build
+// version, so the badge beside the brand says what is running without a
+// build having to remember to update it. A build number is not a secret.
+func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"version": version.Version})
 }
 
 // ListenLoopback listens on addr, which must be a loopback IP and port:

@@ -166,6 +166,7 @@ func (s *Server) remoteAPI() http.Handler {
 	// Reads.
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("GET /api/agents", s.agents)
+	mux.HandleFunc("GET /api/version", s.version)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/runners", s.runners)
 	mux.HandleFunc("GET /api/runners/{runner}", s.oneRunner)

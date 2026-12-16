@@ -422,6 +422,118 @@ func TestHomePage(t *testing.T) {
 	runViewTest(t, homeBody, map[string]string{"HOME_JS": "home.js"})
 }
 
+// TestHomeShowsTheNewLayout: Home leads with the question and the box, the
+// choices are chips that carry their whole value (a long model name and the
+// host beside it), the three cards say what waits, what today cost and what
+// the runners are doing, and the recent list shows the last runs.
+func TestHomeShowsTheNewLayout(t *testing.T) {
+	runViewTest(t, homeNewBody, map[string]string{"HOME_JS": "home.js"})
+}
+
+const homeNewBody = `
+const { homeView } = await import(new URL("__HOME_JS__"));
+const all = (el, cls) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (!c.childNodes) continue;
+      if ((c.className || "").split(" ").includes(cls)) out.push(c);
+      w(c);
+    }
+  })(el);
+  return out;
+};
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      w(c);
+    }
+  })(el);
+  return out;
+};
+
+const LONGMODEL = "claude-sonnet-5-5-with-a-very-long-name-that-must-not-be-cut";
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "hcc-dev", status: { target: "server:hcc-dev" } }];
+  if (path === "/api/providers") return { providers: [{ name: "anth", type: "anthropic", url: "https://api.anthropic.com", credential: "k" }] };
+  if (path === "/api/providers/anth/models") return { models: [{ id: LONGMODEL }] };
+  if (path === "/api/agents") return {
+    agents: [{ name: "ask", status: "needs_you", approvals: 1, runner: "hcc-dev", job: "job-1" }],
+    errors: {},
+    today: { costUSD: 1.5, tokens: 10, known: true },
+  };
+  if (path === "/api/approvals") return { approvals: [{ id: "ap-1", runner: "hcc-dev", jobId: "job-1" }] };
+  if (path === "/api/jobs") return { jobs: [
+    { id: "job-1", harness: "ask", runner: "hcc-dev", state: "awaiting_approval", started: new Date().toISOString() },
+    { id: "job-0", harness: "done", runner: "hcc-dev", state: "succeeded", started: new Date(Date.now() - 3600e3).toISOString() },
+  ] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const deps = {
+  h, api,
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+  plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
+  openConfirm: () => {},
+  go: () => {},
+  say: () => {},
+  fail: () => {},
+  fmtTime: (s) => String(s).slice(11, 16),
+};
+const root = document.createElement("div");
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 0));
+
+// The question and the box to answer it.
+if (!hasText(root, "What should an agent do?")) throw new Error("Home does not ask the question");
+const box = byTag(root, "textarea")[0];
+if (!box) throw new Error("there is no box to write in");
+
+// The choices are chips, and every one of them is there.
+const chips = all(root, "chip");
+for (const label of ["Runs on", "Model connection", "Model", "When", "Tools"]) {
+  if (!chips.some((c) => c.textContent.includes(label))) throw new Error("no chip for " + label);
+}
+// The model chip carries the whole name and the host beside it: a cut name
+// is a name a person cannot check.
+const modelChip = chips.find((c) => c.textContent.includes("Model") && !c.textContent.includes("Model connection"));
+if (!modelChip || !modelChip.textContent.includes(LONGMODEL)) {
+  throw new Error("the model chip cuts the name: " + (modelChip && modelChip.textContent));
+}
+if (!modelChip.textContent.includes("api.anthropic.com")) throw new Error("the model chip does not say where the model lives");
+// The Tools chip says what Home grants - nothing - and points at the form.
+const tools = all(root, "chip-tools")[0];
+if (!tools || !tools.textContent.includes("none")) throw new Error("the Tools chip does not say none");
+if (tools.getAttribute("href") !== "#/new") throw new Error("the Tools chip does not open the form");
+
+// An example puts its sentence in the box.
+const idea = all(root, "idea")[0];
+if (!idea) throw new Error("there are no examples to start from");
+idea.click();
+if (box.value !== idea.textContent) throw new Error("an example did not reach the box");
+
+// The three cards and the recent list.
+for (const t of ["Waiting for you", "Today", "Runners", "Recent activity"]) {
+  if (!hasText(root, t)) throw new Error("the page has no " + t);
+}
+if (!hasText(root, "It is waiting for you")) throw new Error("the waiting card does not say why");
+if (!hasText(root, "$1.50")) throw new Error("the spend card is wrong");
+// The decision is one click away, under the name.
+const decide = all(root, "home-decide")[0];
+if (!decide || !decide.textContent.includes("Allow") || !decide.textContent.includes("Deny")) {
+  throw new Error("the waiting card offers no decision");
+}
+// Recent activity lists the runs, newest first.
+const list = all(root, "home-recent-list")[0];
+if (!list || list.childNodes.length !== 2) throw new Error("the recent list is wrong");
+if (list.textContent.indexOf("ask") > list.textContent.indexOf("done")) {
+  throw new Error("the recent list is not newest first");
+}
+console.log("OK");
+`
+
 // TestHomeConfirmClosesTheDialog pins hcc-bihk: pressing Start (or Edit
 // details) on the Home confirmation navigates to the agent or harness
 // page, and the dialog closes on the way out - a dialog left open covers
@@ -853,6 +965,7 @@ for (let i = 0; i < 10; i++) {
     finished: "2026-12-01T0" + i + ":00:00Z" }));
 }
 const api = async (method, path) => {
+  if (path === "/api/version") return { version: "v0.1.6" };
   if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
   return { agents, errors: {} };
 };
@@ -860,11 +973,17 @@ const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => { 
 
 const mount = document.createElement("body");
 const shell = mountShell(deps, mount);
+await new Promise((r) => setTimeout(r, 0));
 
 const sidebar = find(mount, ".sidebar");
 if (!sidebar) throw new Error("there is no sidebar");
 // The brand names the whole product on one line.
 if (!hasText(sidebar, "Harness Control Center")) throw new Error("the brand is not the full name");
+// The badge wears the version the API answered with, under the name.
+const ver = find(sidebar, ".brand-ver");
+if (!ver || ver.hidden === true || ver.textContent !== "v0.1.6") {
+  throw new Error("the version badge is wrong: " + (ver && ver.textContent));
+}
 // The nav items are the destinations, each with an icon in front.
 for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "Network",
   "Secrets & variables", "Tools", "Dashboard"]) {
@@ -1030,7 +1149,13 @@ if (!shell.agentsNow() || shell.agentsNow().agents.length !== agents.length) {
 let slow = 0;
 const shell6 = mountShell({
   ...deps,
-  api: async () => { slow++; await new Promise((r) => setTimeout(r, 0)); return { agents, errors: {} }; },
+  // Only the agent refreshes count: the brand's version badge asks once at
+  // mount and is not part of this.
+  api: async (method, path) => {
+    if (path === "/api/agents") slow++;
+    await new Promise((r) => setTimeout(r, 0));
+    return { agents, errors: {} };
+  },
 }, document.createElement("body"));
 await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
 if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
@@ -1668,8 +1793,12 @@ if (!byTag(modelSel, "option").some((o) => o.textContent === "claude-x")) {
 if (!sels.some((o) => o.includes("Once now") && o.includes("Every morning") && o.includes("Custom cron"))) {
   throw new Error("the when choices are incomplete: " + sels.join(" | "));
 }
-// The two cards, with what they say.
-if (!hasText(root, "2 agents wait for you")) throw new Error("the waiting card is wrong: " + root.textContent.slice(0, 200));
+// The cards, with what they say: every waiting agent gets its own row, with
+// a link to its page.
+const waitHref = (n) => byTag(root, "a").some((x) => x.getAttribute("href") === "#/agent/" + n);
+if (!waitHref("a") || !waitHref("b")) {
+  throw new Error("the waiting card does not list the waiting agents: " + root.textContent.slice(0, 200));
+}
 if (!hasText(root, "$1.50")) throw new Error("the spend card is wrong");
 
 // The name comes from the sentence, not from a counter.

@@ -26,6 +26,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/version"
 )
 
 const host = "127.0.0.1:7878"
@@ -149,6 +150,24 @@ func TestAuth(t *testing.T) {
 	}
 	if rec := ts.raw(http.MethodGet, "/api/jobs", "", nil); rec.Code != http.StatusUnauthorized {
 		t.Errorf("after logout: %d", rec.Code)
+	}
+}
+
+// TestVersionEndpoint pins the badge's source: the brand's version badge
+// reads the Control Center's own build version from here, and a browser
+// without a session does not get it.
+func TestVersionEndpoint(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct{ Version string }
+	if code := ts.do(http.MethodGet, "/api/version", nil, &out); code != http.StatusOK {
+		t.Fatalf("version: %d", code)
+	}
+	if out.Version != version.Version {
+		t.Errorf("version: got %q, want %q", out.Version, version.Version)
+	}
+	anon := &testServer{t: t, s: ts.s}
+	if rec := anon.raw(http.MethodGet, "/api/version", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no session: %d", rec.Code)
 	}
 }
 

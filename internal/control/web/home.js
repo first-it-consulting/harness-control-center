@@ -6,13 +6,24 @@
 // WHEN are the ways an agent can be started: the choice, the cron behind it,
 // and the words that say it in the confirmation. "Every morning" is not a
 // contract; "07:00 UTC on the runner" is.
-import { problemItems } from "./states.js";
+import { problemItems, plainState, TERMINAL, why } from "./states.js";
+import { dot } from "./components.js";
+import { icon } from "./icons.js";
 
 const WHEN = [
   ["once", "Once now", "", "Once now"],
   ["morning", "Every morning", "0 7 * * *", "Every morning (07:00 UTC on the runner)"],
   ["hourly", "Every hour", "0 * * * *", "Every hour (at :00 UTC on the runner)"],
   ["cron", "Custom cron", "", ""],
+];
+
+// EXAMPLES are the tasks a newcomer can copy: one click puts the sentence
+// in the box, so the first run is a sentence that is known to work rather
+// than a blank box and a guess.
+const EXAMPLES = [
+  "Read the failing checks from Monday morning and tell me what broke.",
+  "Check my Proxmox nodes and write a short status report.",
+  "Summarize a web page into a file.",
 ];
 
 // FILLER are the words that make a name wander: an agent called
@@ -207,6 +218,16 @@ export function homeView(deps, opts) {
   let providersFailed = false;
   let agentsFailed = false;
   let busy = false;
+  // What the three cards and the recent list read: the pending decisions,
+  // the runs of today, and which runners are busy with one.
+  let approvals = [];
+  let jobs = [];
+  let runsToday = 0;
+  let okToday = 0;
+  let failToday = 0;
+  let curve = [];
+  let busyRunners = new Set();
+  const fmtTime = deps.fmtTime || ((s) => String(s || "").slice(0, 16));
 
   const box = h("textarea", {
     class: "home-box", rows: "4",
@@ -224,9 +245,10 @@ export function homeView(deps, opts) {
   });
   const create = h("button", {
     class: "primary home-create", type: "button", onclick: () => start(),
-  }, "Create agent");
-  const choices = h("div", { class: "home-choices" });
+  }, icon("play"), "Start");
+  const chips = h("div", { class: "home-chips" });
   const cards = h("div", { class: "home-cards" });
+  const recent = h("div", { class: "card home-recent" });
 
   whenSel.addEventListener("change", () => { cronBox.hidden = whenSel.value !== "cron"; });
   provSel.addEventListener("change", () => fillModels());
@@ -234,20 +256,38 @@ export function homeView(deps, opts) {
   const titleModel = () => { modelSel.title = modelSel.value; };
   modelSel.addEventListener("change", titleModel);
 
-  // Each choice is a block: its name above the control, so the row lines up
-  // and each one is still readable when the page wraps.
-  // where names its cell in the fixed grid (style.css), so a long model
-  // name never moves another choice.
-  const choice = (where, label, ...controls) => h("div", { class: "home-choice " + where },
-    h("span", { class: "home-label" }, label),
-    h("div", { class: "home-control" }, ...controls));
+  // A chip is one choice in a pill: its name beside its control, and the
+  // row wraps rather than cutting when the window is narrow.
+  const choice = (where, label, ...controls) => h("span", { class: "chip chip-" + where },
+    h("span", { class: "chip-label" }, label), ...controls);
 
+  const edit = h("button", {
+    type: "button", onclick: () => go("#/new"),
+    title: "Open the form, where every field is explained",
+  }, "Edit details");
+  // Start joins Edit details only once something can actually run: a button
+  // that cannot do anything is not an offer, it is a trap.
+  const actions = h("div", { class: "home-actions" }, edit);
+
+  // The hero is one panel, as the mockup has it: the question, the sentence
+  // that explains it, the box, the choices and the way out. The examples sit
+  // under the panel, on the page, because they are a shortcut and not part
+  // of the form.
   root.replaceChildren(
-    h("div", { class: "home-wrap" },
+    h("div", { class: "card home-hero" },
       h("h1", { class: "home-title" }, "What should an agent do?"),
+      h("p", { class: "home-desc muted" },
+        "Describe a task. It runs in its own sandbox and can only use what you allow. You see everything before it starts."),
       box,
-      choices,
-      cards));
+      chips,
+      actions),
+    h("div", { class: "home-examples" },
+      ...EXAMPLES.map((t) => h("button", {
+        class: "idea", type: "button",
+        onclick: () => { box.value = t; box.focus(); },
+      }, t))),
+    cards,
+    recent);
 
   async function load() {
     // One source that cannot be read must not take the page with it. A
@@ -258,14 +298,19 @@ export function homeView(deps, opts) {
     // When it already holds one, asking every runner again would only fan
     // the same work out twice.
     const seeded = (deps.agentsNow && deps.agentsNow()) || null;
-    const [r, p, a] = await Promise.allSettled([
+    const [r, p, a, ap, jb] = await Promise.allSettled([
       api("GET", "/api/runners"),
       api("GET", "/api/providers"),
       seeded ? Promise.resolve(seeded) : api("GET", "/api/agents"),
+      api("GET", "/api/approvals").catch(() => ({ approvals: [] })),
+      api("GET", "/api/jobs").catch(() => ({ jobs: [] })),
     ]);
     runnersFailed = r.status === "rejected";
     providersFailed = p.status === "rejected";
     agentsFailed = a.status === "rejected";
+    approvals = (ap.status === "fulfilled" && ap.value && ap.value.approvals) || [];
+    jobs = (jb.status === "fulfilled" && jb.value && jb.value.jobs) || [];
+    readToday();
     // /api/runners answers with the list itself, not an object around it.
     const run = runnersFailed ? [] : r.value;
     runners = (Array.isArray(run) ? run : []).slice();
@@ -285,6 +330,7 @@ export function homeView(deps, opts) {
     const agents = ((pay && pay.agents) || []);
     names = new Set(agents.map((x) => x.name));
     drawCards(agents, (pay && pay.today) || null, (pay && pay.errors) || {}, agentsFailed);
+    drawRecent();
     await fillModels();
   }
 
@@ -326,22 +372,38 @@ export function homeView(deps, opts) {
   // model's name, and a name that is wrong fails later, in a VM. Writing one
   // by hand stays possible - in the form, where every field is explained.
   function drawChoices() {
+    const host = hostOf((chosenProvider() || {}).url || "");
     const blocks = [
       runnersFailed
-        ? h("div", { class: "home-choice runner" },
-          h("span", { class: "home-label" }, "Runs on"),
-          h("p", { class: "muted home-hint" }, "The runners could not be read."))
+        ? h("span", { class: "chip chip-runner" },
+          h("span", { class: "chip-label" }, "Runs on"),
+          h("span", { class: "muted" }, "the runners could not be read"))
         : choice("runner", "Runs on", runnerSel),
       choice("provider", "Model connection", provSel),
       models.length > 0
-        ? choice("model", "Model", modelSel, ...modelExtras())
-        : h("div", { class: "home-choice model" },
-          h("span", { class: "home-label" }, "Model"),
-          h("p", { class: "muted home-hint" }, ...modelHint())),
+        ? choice("model", "Model", modelSel, ...modelExtras(),
+          host ? h("span", { class: "chip-host muted" }, "on " + host) : null)
+        : h("span", { class: "chip chip-model" },
+          h("span", { class: "chip-label" }, "Model"),
+          ...modelHint()),
       choice("when", "When", whenSel, cronBox),
+      // Home's agent gets no tools: the chip says so and points at the
+      // form, where tools are chosen from the runner's own catalog.
+      h("a", {
+        class: "chip chip-tools", href: "#/new",
+        title: "The agent gets no tools unless you open the form and choose them.",
+      }, h("span", { class: "chip-label" }, "Tools"), h("span", { class: "chip-value" }, "none")),
     ];
-    if (models.length > 0) blocks.push(create);
-    choices.replaceChildren(...blocks);
+    actions.replaceChildren(edit, ...(models.length > 0 ? [create] : []));
+    chips.replaceChildren(...blocks);
+  }
+
+  // cardHead is a card's header, as the mockup has it: the words in caps on
+  // the left, and the link that goes deeper on the right.
+  function cardHead(title, href, link) {
+    return h("div", { class: "card-head" },
+      h("h2", {}, title),
+      h("a", { class: "card-link", href: href }, link));
   }
 
   function drawCards(agents, today, errors, unreadable) {
@@ -350,34 +412,194 @@ export function homeView(deps, opts) {
         h("div", { class: "card" }, h("h2", {}, "Waiting for you"),
           h("p", { class: "muted" }, "It cannot be told: the Control Center did not answer.")),
         h("div", { class: "card" }, h("h2", {}, "Today"),
-          h("p", { class: "muted" }, "Today cannot be read.")));
+          h("p", { class: "muted" }, "Today cannot be read.")),
+        h("div", { class: "card" }, h("h2", {}, "Runners"),
+          h("p", { class: "muted" }, "The runners could not be read.")));
       return;
     }
-    const waiting = agents.filter((x) => x.status === "needs_you").length;
-    const first = agents.find((x) => x.status === "needs_you");
-    const wait = waiting === 0
-      ? h("p", {}, "Nothing waits for you.")
-      : h("p", {}, h("a", { href: "#/agent/" + encodeURIComponent(first.name) },
-        plural(waiting, "agent") + " wait for you"));
+    // Every waiting agent gets its own row: the name links to its page, the
+    // reason says what is being asked, and the decision is one click away.
+    // Allow and Deny go to the same endpoint the agent page uses, so an
+    // answer means the same thing from here as from there.
+    const waiting = agents.filter((x) => x.status === "needs_you");
+    const waitRows = waiting.map((a) => {
+      const ask = pendingFor(a);
+      const reason = ask && ask.host
+        ? "wants to reach " + ask.host + " — approve?"
+        : why(a.jobState || a.status) || "waits for a decision from you.";
+      return h("div", { class: "home-wait-row" },
+        h("div", { class: "home-wait-text" },
+          h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(a.name) }, a.name),
+          h("p", { class: "muted" }, reason)),
+        ask
+          ? h("div", { class: "home-decide" },
+            h("button", { type: "button", onclick: () => answer(ask, false) }, "Deny"),
+            h("button", { class: "primary", type: "button", onclick: () => answer(ask, true) }, "Allow"))
+          : null);
+    });
     const silent = Object.keys(errors || {}).length > 0;
-    let spend;
-    if (!today || !today.known) {
-      spend = h("p", { class: "muted" }, "What today cost is not known: a model has no price."
-        + (today && today.tokens > 0 ? " " + plural(today.tokens, "token") + " were counted." : ""));
-    } else {
-      spend = h("p", {}, "Spent today $" + today.costUSD.toFixed(2)
-        + (silent ? " — a runner did not answer, so its runs are not in this." : ""));
-    }
+    const spendNum = today && today.known ? "$" + today.costUSD.toFixed(2) : "–";
+    const tokens = today && today.tokens > 0
+      ? (today.tokens >= 1000 ? Math.round(today.tokens / 1000) + "k" : String(today.tokens)) + " tokens"
+      : "";
+    const spendSub = !today || !today.known
+      ? "a model has no price" + (tokens ? " · " + tokens : "")
+      : (tokens || "no tokens counted");
     cards.replaceChildren(
-      h("div", { class: "card" }, h("h2", {}, "Waiting for you"), wait),
-      h("div", { class: "card" }, h("h2", {}, "Today"), spend));
+      h("div", { class: "card" },
+        cardHead("Waiting for you", "#/agents", "All →"),
+        waiting.length === 0
+          ? h("p", { class: "muted" }, "Nothing waits for you.")
+          : h("div", { class: "home-wait-list" }, ...waitRows)),
+      h("div", { class: "card" },
+        cardHead("Today", "#/dashboard", "Dashboard →"),
+        h("div", { class: "home-stats" },
+          h("div", { class: "home-stat" },
+            h("span", { class: "home-stat-label" }, "Runs"),
+            h("div", { class: "home-stat-num" }, String(runsToday)),
+            h("div", { class: "home-stat-sub" },
+              h("span", { class: "good" }, okToday + " ok"),
+              failToday > 0 ? h("span", { class: "bad" }, " · " + failToday + " failed") : null)),
+          h("div", { class: "home-stat" },
+            h("span", { class: "home-stat-label" }, "Spent"),
+            h("div", { class: "home-stat-num" }, spendNum),
+            h("div", { class: "home-stat-sub muted" }, spendSub))),
+        sparkline(curve),
+        silent
+          ? h("p", { class: "muted" }, "A runner did not answer, so its runs are not in this.")
+          : null),
+      h("div", { class: "card" },
+        cardHead("Runners", "#/runners", "Setup →"),
+        runners.length === 0
+          ? h("p", { class: "muted" }, "The runners could not be read.")
+          : h("div", { class: "home-runner-list" }, ...runners.map((x) => {
+            const live = Boolean(x.status);
+            return h("div", { class: "home-runner-row" },
+              dot(h, live ? "g" : "r"),
+              h("span", { class: "home-runner-name" }, x.name),
+              h("span", { class: "muted home-runner-state" },
+                !live ? "not answering" : busyRunners.has(x.name) ? "busy" : "idle"));
+          }))));
+  }
+
+  // pendingFor is the decision waiting on an agent, if there is one.
+  function pendingFor(a) {
+    return approvals.find((x) => x.jobId === a.job && x.runner === a.runner) || null;
+  }
+
+  // answer decides one approval: the same call the agent page makes, and
+  // the same words in the toast, so the two places cannot disagree.
+  async function answer(ask, approve) {
+    try {
+      await api("POST", "/api/runners/" + encodeURIComponent(ask.runner)
+        + "/approvals/" + encodeURIComponent(ask.id), { approve: approve });
+      say(approve ? "Approved: the agent continues." : "Denied: the agent is told no.");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    await load();
+  }
+
+  // readToday reads today's runs out of the jobs the Control Center already
+  // answers with: the count, the curve of them by hour, and the runners
+  // busy with one.
+  function readToday() {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const at = (j) => {
+      const t = new Date(j.started || j.created || 0);
+      return Number.isNaN(t.getTime()) ? null : t;
+    };
+    const today = jobs.filter((j) => {
+      const t = at(j);
+      return t !== null && t >= start;
+    });
+    runsToday = today.length;
+    okToday = today.filter((j) => j.state === "succeeded").length;
+    failToday = today.filter((j) => ["failed", "timed_out", "over_budget", "cancelled"].includes(j.state)).length;
+    const buckets = new Array(24).fill(0);
+    for (const j of today) buckets[at(j).getHours()]++;
+    curve = buckets;
+    busyRunners = new Set(today
+      .filter((j) => !TERMINAL.has(j.state) && j.runner)
+      .map((j) => j.runner));
+  }
+
+  // sparkline is the small curve of today's runs by hour: one polyline, no
+  // axes, because the number beside it says what the shape only suggests.
+  function sparkline(counts) {
+    const NS = "http://www.w3.org/2000/svg";
+    const w = 120;
+    const hgt = 28;
+    const max = Math.max(1, ...counts);
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "spark");
+    svg.setAttribute("viewBox", "0 0 " + w + " " + hgt);
+    svg.setAttribute("width", String(w));
+    svg.setAttribute("height", String(hgt));
+    svg.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS(NS, "polyline");
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "currentColor");
+    line.setAttribute("points", counts
+      .map((c, i) => (i * (w / (counts.length - 1))).toFixed(1) + ","
+        + (hgt - 3 - (c / max) * (hgt - 8)).toFixed(1))
+      .join(" "));
+    svg.append(line);
+    return svg;
+  }
+
+  // jobDot is the colour of a run's state, in the sidebar's own mapping.
+  function jobDot(state) {
+    if (state === "succeeded") return "g";
+    if (["failed", "timed_out", "over_budget", "cancelled"].includes(state)) return "r";
+    if (!TERMINAL.has(state)) return "y";
+    return "n";
+  }
+
+  // drawRecent is the last few runs, newest first: the page's answer to
+  // "what has been happening?".
+  function drawRecent() {
+    const rows = jobs.slice()
+      .sort((x, y) => String(y.started || y.created || "").localeCompare(String(x.started || x.created || "")))
+      .slice(0, 6);
+    recent.replaceChildren(
+      cardHead("Recent activity", "#/runs", "All runs →"),
+      rows.length === 0
+        ? h("p", { class: "muted" }, "No runs yet: the first one you start lands here.")
+        : h("ul", { class: "home-recent-list" }, ...rows.map((j) => h("li", {},
+          h("span", { class: "dot " + jobDot(j.state), "aria-hidden": "true" }),
+          h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },
+            j.harness || j.id),
+          h("span", { class: "muted home-recent-detail" }, recentDetail(j)),
+          h("span", { class: "muted home-recent-time" }, recentWhen(j))))));
+  }
+
+  // recentDetail is the quiet line beside a run's name: where it ran and how
+  // it ended, or the error that ended it.
+  function recentDetail(j) {
+    if (j.error) return j.error;
+    const bits = [j.runner, plainState(j.state)].filter(Boolean);
+    if (j.usage && j.usage.tokens > 0) bits.push(j.usage.tokens >= 1000
+      ? Math.round(j.usage.tokens / 1000) + "k tokens"
+      : j.usage.tokens + " tokens");
+    return bits.join(" · ");
+  }
+
+  // recentWhen is the clock beside a run: "now" while it is still fresh, the
+  // clock otherwise, in the format the rest of the app uses.
+  function recentWhen(j) {
+    const t = new Date(j.started || j.created || 0);
+    if (!Number.isNaN(t.getTime()) && Date.now() - t.getTime() < 2 * 60e3) return "now";
+    return fmtTime(j.started || j.created);
   }
 
   // Said out loud when the models on offer did not come from the connection
   // that was chosen: whose models these are, and which one stayed silent.
   function modelExtras() {
     if (!fellBackFrom) return [];
-    return [h("p", { class: "muted home-hint" },
+    return [h("span", { class: "muted chip-note" },
       "Models from " + provSel.value + ": " + fellBackFrom + " did not list any.")];
   }
 

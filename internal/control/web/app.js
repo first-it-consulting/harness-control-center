@@ -552,7 +552,7 @@ async function homePage() {
   const root = h("div", {});
   show(root);
   const page = homeView({
-    h, api, say, fail, plural, badge,
+    h, api, say, fail, plural, badge, fmtTime,
     openConfirm: homeConfirm,
     go: (hash) => { location.hash = hash; },
     agentsNow: shell.agentsNow,

@@ -26,6 +26,9 @@ const PATHS = {
   moon: "M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z",
   sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v3M12 20v3M4.2 4.2l2 2M17.8 17.8l2 2M1 12h3M20 12h3M4.2 19.8l2-2M17.8 6.2l2-2",
   stop: "M7 7h10v10H7z",
+  // The play triangle of the mockup's Start button: the same stroke glyph
+  // the set draws, outlined like every other one.
+  play: "M8 5v14l11-7z",
   plus: "M12 5v14M5 12h14",
   chevron: "M6 9l6 6 6-6",
   dots: "M5 12h.01M12 12h.01M19 12h.01",

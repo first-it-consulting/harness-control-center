@@ -101,7 +101,16 @@ code { overflow-wrap: anywhere; }
 .brand { display: flex; align-items: center; gap: 0.55rem; padding: 0.9rem 0.9rem 0.7rem;
   color: var(--text); text-decoration: none; font-weight: 650; white-space: nowrap; }
 .brand img { flex: none; }
+/* The name and its version badge stack in one column: the badge is the
+   mockup's small mono outlined pill, and under the name it fits at the
+   sidebar's width without squeezing the name. */
+.brand-text { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; min-width: 0; }
 .brand-name { font-size: 0.95rem; }
+.brand-ver {
+  font-family: var(--mono); font-size: 0.66rem; line-height: 1.5;
+  color: var(--muted); border: 1px solid var(--border); border-radius: 6px;
+  padding: 0 0.35rem;
+}
 .brand-short { display: none; }
 
 .nav { flex: 1; overflow-y: auto; display: grid; gap: 2px; align-content: start; padding: 0 0.6rem; min-width: 0; }
@@ -884,23 +893,27 @@ a.agents-open {
 .home-all summary { color: var(--muted); cursor: pointer; }
 
 /* Home is one column down the middle of the page: the question, the box to
-   answer it, the choices under it in one row, and today's two cards. The box
-   is the surface a card has rather than the browser's own grey, so the page
-   reads as one thing the app built. */
-.home-wrap {
-  max-width: 760px;
-  margin: 0 auto;
+   answer it, the choices as chips that wrap, the way out, and examples to
+   start from. The box is the surface a card has rather than the browser's
+   own grey, so the page reads as one thing the app built. */
+.home-hero {
+  padding: 1.2rem 1.25rem;
+  margin: 0 0 1rem;
 }
 
 .home-title {
-  margin: 0 0 0.4rem;
-  text-align: center;
+  margin: 0 0 0.3rem;
+}
+
+.home-desc {
+  margin: 0 0 0.9rem;
+  font-size: 0.9rem;
 }
 
 .home-box {
   width: 100%;
   min-height: 7rem;
-  margin: 0.6rem 0 1.1rem;
+  margin: 0.6rem 0 0.4rem;
   padding: 0.7rem 0.85rem;
   font: inherit;
   line-height: 1.5;
@@ -916,98 +929,146 @@ a.agents-open {
   outline: none;
 }
 
-/* A fixed grid, not selects sized by their text: row 1 Runs on | Model
-   connection | Model (Model takes what is left), row 2 When on the left and
-   Create agent on the right. A long model name is cut inside its select
-   and never moves another choice. */
-.home-choices {
-  container-type: inline-size;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
-  grid-template-areas:
-    "runner provider model"
-    "when . create";
-  gap: 0.9rem;
-  align-items: end;
-  margin-bottom: 1.5rem;
-}
-
-.home-choice.runner { grid-area: runner; }
-.home-choice.provider { grid-area: provider; }
-.home-choice.model { grid-area: model; }
-.home-choice.when { grid-area: when; }
-
-/* One choice: its name above the control, so the row lines up and each one
-   still reads on its own. */
-.home-choice {
+/* The choices are chips: one pill per choice, its name beside its control,
+   and the row wraps rather than cutting when the window is narrow. A long
+   model name is cut inside its select; the full name is the hover, and the
+   host sits beside it so the chip says where the model lives. */
+.home-chips {
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.9rem 0;
 }
 
-.home-label {
-  font-size: 0.72rem;
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.35rem 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+/* The mockup writes the chip names in plain words, not caps: a chip is a
+   sentence fragment ("Runs on hcc-dev"), not a label. */
+.chip-label {
+  flex: none;
+  font-size: 0.78rem;
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
-.home-control {
+.chip select,
+.chip input {
   min-width: 0;
-}
-
-.home-choice select,
-.home-choice input {
-  width: 100%;
-  min-width: 0;
+  max-width: 14rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
   text-overflow: ellipsis;
 }
 
-.home-choice .home-cron {
-  margin-top: 0.25rem;
+.chip .home-cron { max-width: 8rem; }
+.chip-value, .chip-host, .chip-note { font-size: 0.8rem; }
+.chip-tools:hover { border-color: var(--muted); }
+
+.home-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin: 0.9rem 0;
 }
 
-/* Create agent closes the grid: it is what the grid is for. */
-.home-choices .primary {
-  grid-area: create;
-  justify-self: end;
-  height: 2.15rem;
+/* The Start button wears the mockup's play glyph beside its word. */
+.home-create { display: inline-flex; align-items: center; gap: 0.4rem; }
+.home-create svg { width: 15px; height: 15px; flex: none; }
+
+/* The examples sit under the panel, on the page, left like the mockup: they
+   are a shortcut into the box, not part of the form. */
+.home-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 0 0 1rem;
 }
 
-.home-hint {
-  margin: 0;
-  max-width: 24rem;
+.idea {
+  padding: 0.25rem 0.7rem;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
 }
 
-/* A narrow page (a phone, a slim window): every choice on its own row. */
-@container (max-width: 40rem) {
-  .home-choice.runner,
-  .home-choice.provider,
-  .home-choice.model,
-  .home-choice.when,
-  .home-choices .primary {
-    grid-column: 1 / -1;
-    grid-row: auto;
-  }
+.idea:hover { color: var(--text); border-color: var(--muted); }
 
-  .home-choices .primary {
-    justify-self: stretch;
-  }
+.home-decide { display: flex; gap: 0.5rem; flex: none; }
+
+/* A card header, as the mockup has it: the words in caps on the left, the
+   link that goes deeper on the right. */
+.card-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 0.5rem; margin: 0 0 0.6rem;
 }
+.card-head h2 {
+  margin: 0; font-size: 0.85rem; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.card-link { font-size: 0.8rem; color: var(--accent); text-decoration: none; flex: none; }
+.card-link:hover { text-decoration: underline; }
+
+/* One waiting agent per row: the name, the reason, and the decision at the
+   right, as the mockup has it. */
+.home-wait-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.75rem; padding: 0.55rem 0;
+}
+.home-wait-row + .home-wait-row { border-top: 1px solid var(--border); }
+.home-wait-name { font-weight: 650; color: var(--text); text-decoration: none; }
+.home-wait-name:hover { text-decoration: underline; }
+.home-wait-text { min-width: 0; }
+.home-wait-text p { margin: 0.15rem 0 0; font-size: 0.82rem; }
+
+/* The two numbers of today, side by side, with the curve under them. */
+.home-stats { display: flex; gap: 2rem; }
+.home-stat-label { font-size: 0.72rem; color: var(--muted); }
+.home-stat-num { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+.home-stat-sub { font-size: 0.78rem; color: var(--muted); }
+.home-stat-sub .good { color: var(--good); }
+.home-stat-sub .bad { color: var(--critical); }
+
+/* One runner per row: the dot says whether it answers, the words say what
+   it is doing. */
+.home-runner-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0; }
+.home-runner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-runner-state { margin-left: auto; flex: none; font-size: 0.8rem; }
+
+.home-recent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.home-recent-list li { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.home-recent-list .dot { flex: none; }
+.home-recent-list a { color: var(--text); font-weight: 650; text-decoration: none; flex: none; }
+.home-recent-list a:hover { text-decoration: underline; }
+.home-recent-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-recent-time { margin-left: auto; flex: none; font-size: 0.8rem; }
+.spark { display: block; margin-top: 0.4rem; color: var(--accent); }
 
 .home-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
   gap: 0.75rem;
-}
-
-.home-cards .card h2 {
-  margin: 0 0 0.35rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  margin-bottom: 1rem;
 }
 
 /* --- the phone layout (plan call 7): below 700px the app is a chat app --- */
