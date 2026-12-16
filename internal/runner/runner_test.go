@@ -802,6 +802,13 @@ func TestAgentExitStatusDecidesTheOutcome(t *testing.T) {
 		"succeeded, stderr stays out": {
 			"HCC-RESULT-BEGIN\nok\nHCC-STDERR warning: something\nHCC-RESULT-END exit=0\n",
 			StateSucceeded, ""},
+		// The base image's init, asked for a runtime it does not carry
+		// (hcc-g6l8): the reason arrives as HCC-STDERR before any result
+		// marker, and the run fails with it instead of succeeding without
+		// an agent.
+		"no agent runtime in the image": {
+			"HCC-GUEST-UP kernel=6.1\nHCC-STDERR this image carries no agent runtime; the job asked for claude-code\nHCC-RESULT-END exit=1\n",
+			StateFailed, "agent exited with status 1: this image carries no agent runtime; the job asked for claude-code"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -57,3 +57,43 @@ func TestGuestRefusesToolsNamingOneHalf(t *testing.T) {
 		t.Errorf("a task without tools: hcc_tools = %v, output %q", err, out)
 	}
 }
+
+// TestGuestRefusesATaskItCannotRun pins the guest's half of hcc-g6l8: the
+// base image's init (deploy/images/base/init) calls hcc_no_agent, and a
+// task asking for an agent runtime must end the job failed with the
+// reason on the console - not boot to a shell the run then reports as
+// succeeded without an agent.
+func TestGuestRefusesATaskItCannotRun(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the guest's shell does not run on Windows")
+	}
+	// A task asking for the runtime: the reason (HCC-STDERR, which the
+	// runner keeps for a failed run's message) and the failed result
+	// marker, and a non-zero status the caller turns into a shutdown.
+	cmd := exec.Command(bash, "-c", `. "$1"; hcc_no_agent "$2"`, "bash", guestCommon,
+		`{"runtime":"claude-code","prompt":"hi"}`)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("hcc_no_agent succeeded on a task asking for a runtime (output %q)", out)
+	}
+	want := "HCC-STDERR this image carries no agent runtime; the job asked for claude-code\nHCC-RESULT-END exit=1\n"
+	if string(out) != want {
+		t.Errorf("hcc_no_agent output = %q, want %q", out, want)
+	}
+	// A taskless boot (the test modes, the local setup) and a task that
+	// names no runtime go on in silence.
+	for name, task := range map[string]string{
+		"no task":       "",
+		"no runtime":    `{"prompt":"hi"}`,
+		"empty runtime": `{"runtime":"","prompt":"hi"}`,
+	} {
+		cmd := exec.Command(bash, "-c", `. "$1"; hcc_no_agent "$2"`, "bash", guestCommon, task)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s: hcc_no_agent = %v, output %q, want silence and success", name, err, out)
+		}
+	}
+}

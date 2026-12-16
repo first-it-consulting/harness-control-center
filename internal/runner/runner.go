@@ -1268,15 +1268,15 @@ func (w *resultWatcher) Write(p []byte) (int, error) {
 
 // captureLine keeps the agent's output lines (raw, cut at maxLine bytes).
 // The agent could print a marker to end it early; that only shortens its
-// own output. The agent's stderr lines (init prefixes them HCC-STDERR and
-// streams them live between the markers) are kept apart for a failed run's
-// message, not the answer; an agent printing such a line on its own stdout
-// only touches its own failure text, which is agent text anyway.
+// own output. The stderr lines (init prefixes them HCC-STDERR and streams
+// them live) are kept apart for a failed run's message, not the answer -
+// wherever they appear, before the markers included: the base image's
+// init reports "no agent runtime" that way and no agent ever began
+// (hcc-g6l8). An agent printing such a line on its own stdout only
+// touches its own failure text, which is agent text anyway.
 func (w *resultWatcher) captureLine(line, raw string) {
 	switch {
 	case w.outputEnded:
-	case !w.inOutput:
-		w.inOutput = line == resultBegin
 	case isStderrLine(line):
 		content := strings.TrimPrefix(raw, stderrPrefix)
 		w.stderr = append(w.stderr, content...)
@@ -1284,6 +1284,8 @@ func (w *resultWatcher) captureLine(line, raw string) {
 		if over := len(w.stderr) - maxErrTail; over > 0 {
 			w.stderr = append(w.stderr[:0], w.stderr[over:]...)
 		}
+	case !w.inOutput:
+		w.inOutput = line == resultBegin
 	case strings.Contains(line, "HCC-RESULT") || strings.Contains(line, LoopDoneMarker):
 		w.outputEnded = true
 	default:
