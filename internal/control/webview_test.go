@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -819,15 +820,11 @@ const { mountShell } = await import(new URL("__SHELL_JS__"));
 // icon built with createElementNS sets the class attribute. Both count.
 const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
-// Sections are flat children of the agents fold: a heading, then its rows.
-const sectionRows = (area, title) => {
-  let cur = null;
-  const out = [];
-  for (const c of area.childNodes) {
-    if (hasClass(c, "nav-sec")) cur = c.textContent;
-    else if (cur === title && hasClass(c, "nav-agent")) out.push(c);
-  }
-  return out;
+// The agents fold is one sub-list under "Agents": every agent row lives in
+// the .nav-sub, in order, and there are no group labels.
+const subRows = (area) => {
+  const sub = area.childNodes.find((c) => hasClass(c, "nav-sub"));
+  return sub ? sub.childNodes.filter((c) => hasClass(c, "nav-agent")) : [];
 };
 
 let killed = 0;
@@ -887,6 +884,14 @@ const stop = find(mount, "#stop-all");
 if (!stop) throw new Error("the kill switch is missing");
 if (walk(bar).indexOf(stop) < 0) throw new Error("the kill switch is not on the bar");
 if (walk(sidebar).indexOf(stop) >= 0) throw new Error("the kill switch is inside the sidebar");
+// It says what it does, in words as well as in an icon, so a newcomer does
+// not have to guess at a red square.
+const stopLabel = find(stop, ".stop-label");
+if (!stopLabel || stopLabel.textContent !== "Stop all") {
+  throw new Error("the kill switch does not say what it does: " + stop.textContent);
+}
+if (stop.getAttribute("aria-label") !== "Stop all") throw new Error("the kill switch has no accessible name");
+if (!stop.getAttribute("title")) throw new Error("the kill switch has no explanation");
 stop.click();
 if (killed !== 1) throw new Error("the kill switch did not reach the kill action: " + killed);
 
@@ -907,34 +912,34 @@ if (bodyCol.childNodes.indexOf(shell.view) < bodyCol.childNodes.indexOf(find(mou
   throw new Error("the approvals banner is not above the page");
 }
 
-// The agents fold: what waits, then what runs, then the rest, short.
+// The agents fold reads as one sub-list under "Agents": no group labels, the
+// order kept (what waits, then what runs, then the rest), and short.
 await shell.refreshAgents();
 const area = find(sidebar, ".nav-fold-box");
-const heads = area.childNodes.filter((c) => hasClass(c, "nav-sec")).map((c) => c.textContent);
-if (heads[0] !== "Needs you (1)") throw new Error("the first section is " + JSON.stringify(heads));
-if (!heads.includes("Running (1)")) throw new Error("there is no Running section: " + JSON.stringify(heads));
-if (!heads.includes("Recent")) throw new Error("there is no Recent section: " + JSON.stringify(heads));
-const needRows = sectionRows(area, "Needs you (1)");
-if (needRows.length !== 1 || !needRows[0].textContent.includes("ask")) {
-  throw new Error("Needs you holds " + needRows.map((r) => r.textContent).join("/"));
+if (walk(sidebar).some((c) => hasClass(c, "nav-sec"))) {
+  throw new Error("the fold still carries group labels");
+}
+const sub = find(sidebar, ".nav-sub");
+if (!sub) throw new Error("the agents are not a sub-list under Agents");
+if (area.childNodes.length !== 1 || area.childNodes[0] !== sub) {
+  throw new Error("the fold holds more than the one sub-list");
+}
+const rows = subRows(area);
+const names = rows.map((r) => r.textContent);
+if (!names[0].includes("ask") || !names[1].includes("busy")) {
+  throw new Error("the order is not needs-you then running: " + names.join("/"));
 }
 // The hint says how much there is to do, not just that there is something.
-if (!needRows[0].textContent.includes("1 approval")) {
-  throw new Error("the hint does not say how much waits: " + needRows[0].textContent);
+if (!names[0].includes("1 approval")) {
+  throw new Error("the hint does not say how much waits: " + names[0]);
 }
-if (needRows[0].getAttribute("href") !== "#/agent/ask") {
-  throw new Error("an agent row does not open its agent page: " + needRows[0].getAttribute("href"));
+if (rows[0].getAttribute("href") !== "#/agent/ask") {
+  throw new Error("an agent row does not open its agent page: " + rows[0].getAttribute("href"));
 }
-if (sectionRows(area, "Running (1)").map((r) => r.textContent).join() !== "busy") {
-  throw new Error("Running holds the wrong agents");
-}
-// Recent stays short so the sidebar fits one screen, and what waits for a
-// person is never hidden by that cut.
-const recent = sectionRows(area, "Recent");
-if (recent.length !== 8) throw new Error("Recent shows " + recent.length + " rows, want 8");
-if (recent.some((r) => r.textContent.includes("ask"))) {
-  throw new Error("an agent that waits for you is also listed under Recent");
-}
+// The sub-list stays short so the sidebar fits one screen, and the cut is
+// said rather than hidden.
+if (rows.length !== 8) throw new Error("the sub-list shows " + rows.length + " rows, want 8");
+if (!hasText(sub, "+9 more")) throw new Error("the cut is not said: " + sub.textContent);
 
 // The total is agents, not runs, and it opens the agents page.
 if (find(sidebar, ".nav-count").textContent.trim() !== "(" + agents.length + ")") {
@@ -1030,14 +1035,14 @@ const shell6 = mountShell({
 await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
 if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
 
-// Needs you stays short too, and the cut has to be said.
+// A wall of agents that all wait stays short too, and the cut is said.
 const many = [];
 for (let i = 0; i < 12; i++) many.push(AG("wait " + i, { status: "needs_you", approvals: 1 }));
 const shell7 = mountShell({ ...deps, api: async () => ({ agents: many, errors: {} }) }, document.createElement("body"));
 await shell7.refreshAgents();
 const area7 = find(shell7.sidebar, ".nav-fold-box");
-if (sectionRows(area7, "Needs you (12)").length !== 8) {
-  throw new Error("Needs you is uncapped: " + sectionRows(area7, "Needs you (12)").length + " rows");
+if (subRows(area7).length !== 8) {
+  throw new Error("the fold is uncapped: " + subRows(area7).length + " rows");
 }
 if (!hasText(area7, "+4 more")) throw new Error("the cut is not said: " + area7.textContent);
 
@@ -1069,6 +1074,23 @@ if (!logouted) throw new Error("the button did not reach onLogout");
   if (walk(m2).some((c) => c.getAttribute && c.getAttribute("id") === "logout")) {
     throw new Error("a paired device was offered a logout");
   }
+}
+
+// The foot wears the signed-in face: a name, the initials it reduces to, and
+// the small second line naming what the menu holds.
+{
+  const foot = find(sidebar, ".account");
+  if (!hasText(foot, "You")) throw new Error("the browser foot does not say who is signed in: " + foot.textContent);
+  const av = find(foot, ".avatar");
+  if (!av || av.textContent !== "Y") throw new Error("the avatar is not the name's initials: " + (av && av.textContent));
+  if (!hasText(foot, "Devices · Sign-in")) throw new Error("the foot does not name its menu: " + foot.textContent);
+
+  const m4 = document.createElement("body");
+  mountShell({ ...deps, deviceName: "My Phone" }, m4);
+  const foot4 = find(m4, ".account");
+  if (!hasText(foot4, "My Phone")) throw new Error("a paired device does not show its own name");
+  const av4 = find(foot4, ".avatar");
+  if (av4.textContent !== "MP") throw new Error("the device avatar is " + av4.textContent);
 }
 console.log("OK");
 `
@@ -5143,11 +5165,7 @@ console.log("OK");
 // border. The layout itself is measured in a headless browser (the DOM
 // stub computes no CSS); this keeps the rule from being dropped.
 func TestDialogScrollsInside(t *testing.T) {
-	css, err := os.ReadFile("web/style.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(css)
+	src := readStyleCSS(t)
 	// Anchor to the line start: ".palette-dialog {" also holds the substring
 	// "dialog {", but the rule this pins is the dialog element's own.
 	i := strings.Index(src, "\ndialog {")
@@ -5165,6 +5183,126 @@ func TestDialogScrollsInside(t *testing.T) {
 	}
 	if !strings.Contains(src, "dialog .actions { margin-top:") {
 		t.Error("the dialog's buttons no longer have space above them")
+	}
+}
+
+// readStyleCSS reads the stylesheet the browser loads.
+func readStyleCSS(t *testing.T) string {
+	t.Helper()
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(css)
+}
+
+// mediaBlock returns the whole @media block that starts with opener, braces
+// and all, so a test can pin what a width does without parsing CSS.
+func mediaBlock(t *testing.T, src, opener string) string {
+	t.Helper()
+	i := strings.Index(src, opener)
+	if i < 0 {
+		t.Fatalf("style.css has no %q", opener)
+	}
+	j := strings.Index(src[i:], "{")
+	if j < 0 {
+		t.Fatalf("style.css has no body for %q", opener)
+	}
+	depth := 0
+	for k := i + j; k < len(src); k++ {
+		switch src[k] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return src[i : k+1]
+			}
+		}
+	}
+	t.Fatalf("style.css has unbalanced braces after %q", opener)
+	return ""
+}
+
+// rule returns the first rule whose selector is name (with its brace), so a
+// test can pin one declaration without reading the whole sheet.
+func rule(t *testing.T, src, name string) string {
+	t.Helper()
+	i := strings.Index(src, name)
+	if i < 0 {
+		t.Fatalf("style.css has no rule %q", name)
+	}
+	j := strings.Index(src[i:], "}")
+	if j < 0 {
+		t.Fatalf("style.css has no end to the %q rule", name)
+	}
+	return src[i : i+j+1]
+}
+
+// TestNarrowDrawerKeepsTheKillSwitchVisible: on a narrow screen the sidebar
+// is a drawer over the page, and a drawer that covers the top bar hides the
+// kill switch - the one control that has to stay reachable at every width.
+// The bar therefore sits above the drawer and its scrim, and the drawer's
+// own content starts below the bar.
+func TestNarrowDrawerKeepsTheKillSwitchVisible(t *testing.T) {
+	src := readStyleCSS(t)
+	if !strings.Contains(src, "--bar-h:") {
+		t.Fatal("style.css no longer fixes the top bar's height")
+	}
+	block := mediaBlock(t, src, "@media (max-width: 56rem)")
+	bar, side, scrim := rule(t, block, ".bar {"), rule(t, block, ".sidebar {"), rule(t, block, ".sidebar.open ~ .nav-scrim {")
+	if !strings.Contains(bar, "height: var(--bar-h)") {
+		t.Errorf("the narrow bar no longer has the height the drawer avoids: %s", bar)
+	}
+	if !strings.Contains(side, "padding-top: var(--bar-h)") {
+		t.Errorf("the drawer's content no longer starts below the bar: %s", side)
+	}
+	// The bar paints over the drawer and the scrim: 6 over 5 over 4.
+	z := func(what, r string) int {
+		t.Helper()
+		i := strings.Index(r, "z-index: ")
+		if i < 0 {
+			t.Fatalf("the narrow %s has no z-index: %s", what, r)
+		}
+		rest := r[i+len("z-index:"):]
+		if j := strings.IndexAny(rest, ";}"); j >= 0 {
+			rest = rest[:j]
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(rest))
+		if err != nil {
+			t.Fatalf("the narrow %s z-index is not a number: %s", what, r)
+		}
+		return n
+	}
+	barZ, sideZ, scrimZ := z("bar", bar), z("sidebar", side), z("scrim", scrim)
+	if barZ <= sideZ || sideZ <= scrimZ {
+		t.Errorf("the bar (z %d) does not sit over the drawer (z %d) and the scrim (z %d)", barZ, sideZ, scrimZ)
+	}
+	// The words go only on the very narrowest screens; the button keeps its
+	// accessible name either way (shell.js sets it).
+	narrow := mediaBlock(t, src, "@media (max-width: 480px)")
+	if !strings.Contains(narrow, ".stop-label { display: none; }") {
+		t.Errorf("the kill switch no longer drops its words when narrow:\n%s", narrow)
+	}
+}
+
+// TestSidebarNavScrollsWithTheFootPinned: at a short window height the nav
+// has more items than fit. It scrolls, and the account stays pinned at the
+// foot instead of scrolling away with it.
+func TestSidebarNavScrollsWithTheFootPinned(t *testing.T) {
+	src := readStyleCSS(t)
+	nav := rule(t, src, ".nav {")
+	for _, want := range []string{"flex: 1", "overflow-y: auto"} {
+		if !strings.Contains(nav, want) {
+			t.Errorf("the nav no longer says %q: %s", want, nav)
+		}
+	}
+	side := rule(t, src, ".sidebar {")
+	if !strings.Contains(side, "flex-direction: column") {
+		t.Errorf("the sidebar is no longer a column, so the foot cannot stay put: %s", side)
+	}
+	if !strings.Contains(side, "height: 100vh") {
+		t.Errorf("the sidebar no longer fills the window: %s", side)
 	}
 }
 

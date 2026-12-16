@@ -110,12 +110,36 @@ export function mountShell(deps, mount) {
         "End this browser's session. The paired devices stay.")
     : null;
   if (logout) accountMenu.append(logout);
-  const accountName = h("span", { class: "account-name" }, "Account");
+  // The foot wears the signed-in face (the mockup's .user): initials, the
+  // name, and a small second line naming what the menu holds.
+  const accountAvatar = h("span", { class: "avatar", "aria-hidden": "true" }, "Y");
+  const accountName = h("span", { class: "account-name" }, "You");
+  const accountSub = h("span", { class: "account-sub" }, "Devices · Sign-in");
   const account = h("button", {
     class: "account", type: "button", "aria-haspopup": "true", "aria-expanded": "false",
     onclick: () => setAccountOpen(accountMenu.hidden),
-  }, h("span", { class: "avatar", "aria-hidden": "true" }, "H"), accountName, icon("chevron", "account-caret"));
+  }, accountAvatar, h("span", { class: "account-text" }, accountName, accountSub),
+    icon("chevron", "account-caret"));
   const accountWrap = h("div", { class: "account-wrap" }, account, accountMenu);
+
+  // initials reduces a name to the letters the avatar wears: the first letter
+  // of two words ("My Phone" -> MP), or the first letter alone when there is
+  // only one ("You" -> Y). A name is never cut mid-word.
+  function initials(name) {
+    const words = String(name).trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return "?";
+    if (words.length >= 2) return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
+    return words[0].charAt(0).toUpperCase();
+  }
+  // paintAccount wears the name this face is signed in as: a paired device's
+  // own name, or "You" on the owner's browser - hcc has one owner and no
+  // username to show there.
+  function paintAccount() {
+    const name = deps.deviceName || "You";
+    accountName.textContent = name;
+    accountAvatar.textContent = initials(name);
+  }
+  paintAccount();
 
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
     h("a", { class: "brand", href: "#/", title: "Harness Control Center" },
@@ -138,12 +162,15 @@ export function mountShell(deps, mount) {
   });
   // The kill switch lives in the top bar, so it is on screen at every width
   // and never inside the menu.
+  // The kill switch reads as a button, not a mystery: icon and words. Only
+  // the very narrowest screens drop the words (the CSS hides .stop-label
+  // below ~480px); the aria-label and title stay either way.
   const stopBar = h("button", {
     class: "danger stop", type: "button", id: "stop-all",
     title: "Kill switch: stop every job on every runner and refuse new ones",
     "aria-label": "Stop all",
     onclick: () => onKill(),
-  }, icon("stop"));
+  }, icon("stop"), h("span", { class: "stop-label" }, "Stop all"));
 
   function paintTheme() {
     const dark = theme.get() === "graphite";
@@ -243,32 +270,37 @@ export function mountShell(deps, mount) {
     const list = (d && d.agents) || [];
     const errors = (d && d.errors) || {};
     allCount.textContent = " (" + list.length + ")";
+    // One sub-list under "Agents", in order: what waits, what runs, then the
+    // rest - indented with a guide line and no group labels (the mockup). At
+    // most MAX_RECENT agent rows, then a "+N more" that opens the full list.
     const needs = list.filter((a) => a.status === "needs_you");
     const running = list.filter((a) => a.status === "running");
     const rest = list.filter((a) => a.status !== "needs_you" && a.status !== "running").sort(byNewest);
-    const kids = [];
-    if (needs.length) kids.push(...section("Needs you", needs));
-    if (running.length) kids.push(...section("Running", running));
-    if (rest.length) kids.push(...section("Recent", rest, true));
+    const ordered = needs.concat(running, rest);
+    const rows = ordered.slice(0, MAX_RECENT).map(row);
+    if (ordered.length > MAX_RECENT) {
+      rows.push(h("a", { class: "nav-item nav-more", href: "#/agents" },
+        "+" + (ordered.length - MAX_RECENT) + " more"));
+    }
     // One runner out of five answering is not a reason to show nothing, and
     // it is not a fact worth hiding either. The line stays short - the full
     // sentence is the tooltip - because the sidebar has to stay scannable.
     const dead = Object.keys(errors);
-    if (dead.length) {
-      kids.push(h("p", {
-        class: "nav-note",
-        title: dead.join(", ") + (dead.length === 1 ? " does not answer" : " do not answer") +
-          ", so the agents meant for it cannot be checked right now.",
-      }, dead.join(", ") + " offline"));
-    }
-    if (kids.length === 0) {
+    const note = dead.length ? h("p", {
+      class: "nav-note",
+      title: dead.join(", ") + (dead.length === 1 ? " does not answer" : " do not answer") +
+        ", so the agents meant for it cannot be checked right now.",
+    }, dead.join(", ") + " offline") : null;
+    if (rows.length === 0 && !note) {
       foldBox.replaceChildren(h("p", { class: "nav-note" }, "No agents yet. Start one from Home."));
       lastKey = "";
       return;
     }
-    const key = kids.flat().map((k) => k.textContent + "#" + tips(k) + "#" + dots(k)).join("|");
+    const sub = h("div", { class: "nav-sub" }, ...rows, allAgents);
+    const kids = note ? [sub, note] : [sub];
+    const key = kids.map((k) => k.textContent + "#" + tips(k) + "#" + dots(k)).join("|");
     if (key !== lastKey) {
-      foldBox.replaceChildren(...kids.flat(), allAgents);
+      foldBox.replaceChildren(...kids);
       lastKey = key;
     }
   }
@@ -286,13 +318,6 @@ export function mountShell(deps, mount) {
     return out;
   }
 
-  function section(title, list, noCount) {
-    const out = [h("p", { class: "nav-sec" }, noCount ? title : title + " (" + list.length + ")")];
-    for (const a of list.slice(0, MAX_RECENT)) out.push(row(a));
-    if (list.length > MAX_RECENT) out.push(h("a", { class: "nav-item nav-more", href: "#/agents" },
-      "+" + (list.length - MAX_RECENT) + " more"));
-    return out;
-  }
   function row(a) {
     const hint = a.approvals > 0 ? a.approvals + " approval" + (a.approvals === 1 ? "" : "s")
       : a.waiting > 0 ? "waits for you" : "";
@@ -349,7 +374,9 @@ export function mountShell(deps, mount) {
     logout.setAttribute("title", why);
     const bubble = Array.from(logout.childNodes).find((c) => c.className === "tip");
     if (bubble) bubble.textContent = why;
-    accountName.textContent = phone ? (deps.deviceName || "This device") : "Account";
+    // The foot's name follows the face too: a device's own name, "You" on a
+    // browser.
+    paintAccount();
   };
 
   return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow,

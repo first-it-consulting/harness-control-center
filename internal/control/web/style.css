@@ -3,59 +3,74 @@
    :root carries it even before theme.js runs; Light overrides it. A third
    theme (Slate blue) is later a pure addition of one more block. */
 :root, [data-theme="graphite"] {
-  --bg: #0b0e14;
-  --surface: #12161f;
-  --panel-2: #171c26;
-  --text: #e6eaf2;
-  --muted: #8b94a7;
-  --border: #232a35;
-  --accent: #4c7dff;
-  --accent-2: #6d98f0;
+  /* The neutral LiteLLM graphite from the approved mockup: no navy cast. */
+  --bg: #141414;
+  --surface: #1b1b1b;
+  --card: #1f1f1f;
+  --panel-2: #1f1f1f;
+  --text: #e8e8e8;
+  --muted: #9a9a9a;
+  --border: #2c2c2c;
+  --accent: #4f7cff;
+  --accent-2: #7aa0ff;
   --accent-text: #ffffff;
-  --danger: #f85149;
+  --accent-bg: #1e2a4a;
+  --danger: #ef4444;
   --danger-text: #ffffff;
-  --ok: #3fb950;
-  --warn: #d29922;
-  --badge-bg: #1b212c;
-  --code-bg: #0d1117;
+  --ok: #22c55e;
+  --warn: #eab308;
+  --badge-bg: #242424;
+  /* What a row turns into under the pointer: the card colour in graphite,
+     a tint in Light, where the card is already white. */
+  --hover: #1f1f1f;
+  --code-bg: #0d0d0d;
   --code-text: #d7dde6;
   --radius: 8px;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* Status (fixed in both modes) and chart colors; see dashboard.js. */
-  --good: #3fb950;
-  --warning: #d29922;
-  --critical: #f85149;
-  --o-active: #3987e5;
+  --good: #22c55e;
+  --warning: #eab308;
+  --critical: #ef4444;
+  --idle: #6b7280;
+  --o-active: #4f7cff;
   --q1: #104281; --q2: #1c5cab; --q3: #256abf; --q4: #3987e5; --q5: #6da7ec; --q6: #9ec5f4;
   color-scheme: dark;
 }
 [data-theme="light"] {
+  /* The mockup's Light: the same neutrals, inverted. */
   --bg: #f6f7f9;
   --surface: #ffffff;
-  --panel-2: #eef1f5;
-  --text: #1c2330;
-  --muted: #5d6676;
-  --border: #dde1e7;
-  --accent: #3b6fd8;
-  --accent-2: #2a5fc0;
+  --card: #ffffff;
+  --panel-2: #ffffff;
+  --text: #16191d;
+  --muted: #667085;
+  --border: #e3e6ea;
+  --accent: #2f5bea;
+  --accent-2: #2449c0;
   --accent-text: #ffffff;
-  --danger: #c7362f;
+  --accent-bg: #e8eefe;
+  --danger: #ef4444;
   --danger-text: #ffffff;
-  --ok: #1f7a4a;
-  --warn: #a35d00;
+  --ok: #22c55e;
+  --warn: #eab308;
   --badge-bg: #eef1f5;
-  --code-bg: #0f141c;
-  --code-text: #d7dde6;
+  --hover: #eef1f5;
+  --code-bg: #f0f2f5;
+  --code-text: #16191d;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --good: #0ca30c;
-  --warning: #fab219;
-  --critical: #d03b3b;
-  --o-active: #2a78d6;
+  --good: #22c55e;
+  --warning: #eab308;
+  --critical: #ef4444;
+  --idle: #6b7280;
+  --o-active: #2f5bea;
   --q1: #cde2fb; --q2: #9ec5f4; --q3: #6da7ec; --q4: #3987e5; --q5: #256abf; --q6: #184f95;
   color-scheme: light;
 }
 
 * { box-sizing: border-box; }
+/* The top bar has a known height so the narrow drawer can open below it and
+   leave the kill switch visible (see the max-width: 56rem block). */
+:root { --bar-h: 3.25rem; }
 body {
   margin: 0;
   background: var(--bg);
@@ -95,20 +110,24 @@ code { overflow-wrap: anywhere; }
   position: relative; display: flex; align-items: center; gap: 0.55rem; min-width: 0;
   padding: 0.42rem 0.55rem; border-radius: var(--radius); color: var(--text); text-decoration: none;
 }
-.nav-item:hover { background: var(--badge-bg); }
-.nav-item.active { background: var(--badge-bg); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.nav-item:hover { background: var(--hover); }
+.nav-item.active { background: var(--accent-bg); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
 .nav-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }
 .nav-item.active .nav-ico { color: var(--accent); }
 .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); }
 .nav-fold-box { display: grid; gap: 2px; min-width: 0; }
-.nav-sec { margin: 0.5rem 0.5rem 0.1rem; font-size: 0.7rem; color: var(--muted); }
+/* The agents fold reads as a sub-list of "Agents": indented with a thin
+   guide line and no group labels (the mockup's .sub), order kept. */
+.nav-sub { margin: 2px 0 4px 26px; border-left: 1px solid var(--border); padding-left: 8px;
+  display: grid; gap: 2px; min-width: 0; }
+.nav-sub .nav-item { padding: 0.3rem 0.5rem; font-size: 0.82rem; }
 .nav-note { margin: 0.4rem 0.5rem; font-size: 0.78rem; color: var(--muted); }
 .nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-hint { margin-left: auto; font-size: 0.7rem; color: var(--muted); }
 .nav-count { color: var(--muted); font-size: 0.75rem; }
 .nav-all { margin-top: 0.2rem; color: var(--accent); }
-.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--idle); }
 .dot.g { background: var(--good); }
 .dot.y { background: var(--warning); }
 .dot.r { background: var(--critical); }
@@ -117,10 +136,12 @@ code { overflow-wrap: anywhere; }
 .account-wrap { position: relative; border-top: 1px solid var(--border); padding: 0.5rem 0.6rem; }
 .account { display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.4rem 0.5rem;
   background: none; border: 0; border-radius: var(--radius); color: var(--text); cursor: pointer; }
-.account:hover { background: var(--badge-bg); }
-.avatar { width: 26px; height: 26px; border-radius: 50%; flex: none; background: var(--accent);
-  color: var(--accent-text); display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; }
+.account:hover { background: var(--hover); }
+.avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; background: var(--accent);
+  color: var(--accent-text); display: flex; align-items: center; justify-content: center; font-size: 0.72rem; font-weight: 700; }
+.account-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
+.account-sub { font-size: 0.72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); }
 .account-menu { position: absolute; left: 0.6rem; right: 0.6rem; bottom: calc(100% - 0.2rem); z-index: 6;
   display: grid; gap: 2px; padding: 0.4rem; background: var(--panel-2); border: 1px solid var(--border);
@@ -143,10 +164,19 @@ code { overflow-wrap: anywhere; }
   color: var(--muted); cursor: pointer; }
 .palette svg { width: 15px; height: 15px; flex: none; }
 .palette kbd { margin-left: auto; font-family: var(--mono); font-size: 0.7rem; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; }
-.theme, .stop { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
+.theme { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); cursor: pointer; }
-.theme svg, .stop svg { width: 16px; height: 16px; flex: none; }
-.stop { color: var(--danger); border-color: var(--danger); }
+.theme svg { width: 16px; height: 16px; flex: none; }
+/* The kill switch reads as a button, not a mystery square: icon and the words
+   "Stop all" (the .danger class paints it red). Only the very narrowest
+   screens drop the words; the aria-label and title stay either way. */
+.stop { display: flex; align-items: center; justify-content: center; gap: 0.4rem; flex: none; height: 32px;
+  padding: 0 0.7rem; border-radius: var(--radius); cursor: pointer; }
+.stop svg { width: 16px; height: 16px; flex: none; }
+@media (max-width: 480px) {
+  .stop-label { display: none; }
+  .stop { width: 32px; padding: 0; }
+}
 
 .palette-dialog { border: 0; padding: 0; background: transparent; max-width: none; }
 .palette-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
@@ -159,9 +189,13 @@ code { overflow-wrap: anywhere; }
 .nav-scrim { display: none; }
 @media (max-width: 56rem) {
   #shell { grid-template-columns: minmax(0, 1fr); }
+  /* The kill switch has to stay visible and clickable while the drawer is
+     open: the bar sits above the drawer and the scrim (z-index 6), and the
+     drawer's own content starts below the bar, so nothing hides behind it. */
+  .bar { height: var(--bar-h); padding: 0 1rem; z-index: 6; }
   .sidebar.open ~ .nav-scrim { display: block; position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 0.35); }
   .sidebar {
-    position: fixed; inset: 0 auto 0 0; width: 15.5rem; z-index: 5; height: 100vh;
+    position: fixed; inset: 0 auto 0 0; width: 15.5rem; z-index: 5; padding-top: var(--bar-h);
     transform: translateX(-100%); visibility: hidden;
     transition: transform 0.15s ease-out, visibility 0s 0.15s;
     box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
@@ -249,7 +283,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; }
 .grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 /* Runner cards hold many facts: one per row up to wide screens. */
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 40rem), 1fr)); }
