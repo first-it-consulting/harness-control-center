@@ -5306,6 +5306,112 @@ func TestSidebarNavScrollsWithTheFootPinned(t *testing.T) {
 	}
 }
 
+// TestComponentsRenderTextOnly: the shared pieces take names and errors
+// that come from agents. A string with markup in it has to land as text,
+// never as an element, however it is passed.
+func TestComponentsRenderTextOnly(t *testing.T) {
+	runViewTest(t, componentsTextBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+const componentsTextBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const EVIL = '<img src=x onerror=alert(1)>';
+
+const withText = [
+  C.pageHeader(h, EVIL, EVIL),
+  C.statRow(h, [{ label: EVIL, value: EVIL, sub: EVIL }]),
+  C.tabs(h, [{ id: "a", label: EVIL }], "a", () => {}),
+  C.card(h, EVIL, EVIL),
+  C.cardGrid(h, C.card(h, EVIL)),
+  C.pill(h, EVIL, "bad"),
+  C.emptyState(h, EVIL),
+];
+const made = [...withText, C.dot(h, "g")];
+for (const el of made) {
+  for (const n of walk(el)) {
+    if (n.tagName === "img" || n.tagName === "script" || n.tagName === "svg") {
+      throw new Error("a component parsed markup into an element");
+    }
+  }
+}
+// Everything that carries words keeps them, as text.
+for (const el of withText) {
+  if (!String(el.textContent).includes(EVIL)) {
+    throw new Error("a component dropped the text it was given");
+  }
+}
+console.log("OK");
+`
+
+// TestComponentsShapes: the pieces carry the classes the stylesheet paints,
+// the active tab is the picked one, and picking a tab reaches the page.
+func TestComponentsShapes(t *testing.T) {
+	runViewTest(t, componentsShapeBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+const componentsShapeBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+
+const head = C.pageHeader(h, "Runners", "Every machine that runs agents.");
+if (!hasClass(head, "page-head")) throw new Error("the header has no class");
+if (!head.textContent.includes("Runners") || !head.textContent.includes("Every machine")) {
+  throw new Error("the header lost its words: " + head.textContent);
+}
+if (C.pageHeader(h, "Runners").textContent.includes("undefined")) {
+  throw new Error("a header without a blurb says undefined");
+}
+
+const stats = C.statRow(h, [
+  { label: "Runs today", value: "12", sub: "$1.40" },
+  { label: "Runners", value: "2" },
+]);
+if (!hasClass(stats, "stats")) throw new Error("the stat row has no class");
+const cells = stats.childNodes.filter((c) => hasClass(c, "stat"));
+if (cells.length !== 2) throw new Error("the stat row has " + cells.length + " cells");
+if (!cells[0].textContent.includes("Runs today") || !cells[0].textContent.includes("12") || !cells[0].textContent.includes("$1.40")) {
+  throw new Error("a stat cell lost a part: " + cells[0].textContent);
+}
+if (cells[1].textContent.includes("undefined")) throw new Error("a stat without a sub says undefined");
+
+let picked = "";
+const tabs = C.tabs(h, [{ id: "all", label: "All" }, { id: "failed", label: "Failed" }], "failed", (id) => { picked = id; });
+if (!hasClass(tabs, "tabs")) throw new Error("the tabs have no class");
+const tabEls = tabs.childNodes.filter((c) => hasClass(c, "tab"));
+if (tabEls.length !== 2) throw new Error("the tabs have " + tabEls.length + " tabs");
+if (!hasClass(tabEls[1], "active") || hasClass(tabEls[0], "active")) throw new Error("the wrong tab is active");
+if (tabEls[1].getAttribute("aria-selected") !== "true") throw new Error("the active tab is not announced");
+tabEls[0].click();
+if (picked !== "all") throw new Error("picking a tab reached " + picked);
+
+const body = h("p", {}, "inside");
+const one = C.card(h, "Waiting for you", body);
+if (!hasClass(one, "card")) throw new Error("a card has no class");
+if (!one.textContent.includes("Waiting for you") || !one.textContent.includes("inside")) {
+  throw new Error("a card lost its title or its body");
+}
+const bare = C.card(h, null, body);
+if (walk(bare).some((c) => hasClass(c, "card-title"))) throw new Error("a card without a title grew one");
+
+const grid = C.cardGrid(h, one, C.card(h, null, body));
+if (!hasClass(grid, "card-grid") || grid.childNodes.length !== 2) throw new Error("the card grid is wrong");
+
+const p = C.pill(h, "failed", "bad");
+if (!hasClass(p, "pill") || !hasClass(p, "bad")) throw new Error("a pill has no kind: " + p.className);
+if (p.textContent !== "failed") throw new Error("a pill lost its text");
+
+for (const [kind, want] of [["g", "g"], ["r", "r"], ["y", "y"], ["n", "n"]]) {
+  const d = C.dot(h, kind);
+  if (!hasClass(d, "dot") || !hasClass(d, want)) throw new Error("a dot is " + d.className + ", want " + want);
+}
+
+const empty = C.emptyState(h, "No agents yet.");
+if (!hasClass(empty, "empty") || empty.textContent !== "No agents yet.") throw new Error("the empty state is wrong");
+console.log("OK");
+`
+
 // TestSigninStorage checks the book a session lives in - the part
 // app.js owns: the staying book only for a stay session, the tab's book
 // for a link or a plain sign-in, and both wiped on logout. app.js
