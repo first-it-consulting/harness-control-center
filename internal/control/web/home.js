@@ -103,7 +103,10 @@ export function buildDoc(o) {
   }
   return {
     apiVersion: "hcc/v1alpha1",
-    kind: "Agent",
+    // The spec's own kind, not the word the UI uses for it: the server
+    // parses this literal (internal/spec), and #75's rename of the wording
+    // once carried it along, so Home could not start anything.
+    kind: "Harness",
     metadata: {
       name: nameFrom(o.sentence),
       description: o.sentence.trim().slice(0, 80),
@@ -131,6 +134,10 @@ export function confirmBody(deps, o) {
   const { h, badge } = deps;
   const c = o.check;
   const f = o.facts;
+  // A check that failed carries no name of its own (the server could not
+  // parse the document to read one), so the title falls back to the name
+  // the page built the document with - never "undefined".
+  const name = c.name || o.name || "";
   const reach = (c.reach && c.reach.hosts) || [];
   const reachText = reach.length === 0
     ? "nothing: it has no network"
@@ -147,7 +154,7 @@ export function confirmBody(deps, o) {
   if (f.sessionText) facts.push(h("li", {}, f.sessionText));
   if ((c.supervises || []).length > 0) facts.push(h("li", {}, "It will supervise ", h("strong", {}, c.supervises.join(", "))));
   return h("div", {},
-    h("h1", {}, (c.trigger ? 'Schedule "' : 'Start "') + c.name + (c.trigger ? '" on a schedule?' : '"?')),
+    h("h1", {}, (c.trigger ? 'Schedule "' : 'Start "') + name + (c.trigger ? '" on a schedule?' : '"?')),
     !c.valid && h("div", { class: "error-box" },
       h("p", {}, "Not valid yet, so it cannot be started."),
       h("ul", { class: "explain errors" }, problemItems(h, c.errors))),
@@ -441,6 +448,8 @@ export function homeView(deps, opts) {
     }
     busy = false;
     openConfirm(enc.check, {
+      // The document's own name: a check that failed carries none.
+      name: doc.metadata.name,
       facts: {
         runner: picked.name,
         target: picked.target,

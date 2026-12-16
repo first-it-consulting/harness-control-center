@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -399,3 +400,170 @@ func (nopProxy) Serve(ctx context.Context, _ net.Listener) error { <-ctx.Done();
 type proxyFunc func(ctx context.Context, l net.Listener) error
 
 func (f proxyFunc) Serve(ctx context.Context, l net.Listener) error { return f(ctx, l) }
+
+// fakeMke2fs stands in for mke2fs: it records its arguments and writes an
+// empty file where the image would go, so the wiring can be tested without
+// e2fsprogs on the machine.
+func fakeMke2fs(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args")
+	script := "#!/bin/sh\n" +
+		"img=\"\"\nprev=\"\"\n" +
+		"for a in \"$@\"; do\n" +
+		"\tif [ -n \"$prev\" ]; then img=\"$prev\"; fi\n" +
+		"\tprev=\"$a\"\n" +
+		"\tprintf '%s\\n' \"$a\" >>\"" + log + "\"\n" +
+		"done\n" +
+		": >\"$img\"\n"
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExecutable(filepath.Join(bin, "mke2fs"), script); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("HCC_FAKE_MKE2FS_LOG", log)
+	return log
+}
+
+// writeExecutable writes a file that may be run. It is written 0600 and
+// then made executable, so a test that fails leaves nothing behind that
+// another user could run.
+func writeExecutable(path, content string) error {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o700) //nolint:gosec // a test's own fake tool has to run
+}
+
+func mke2fsArgs(t *testing.T, log string) []string {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("mke2fs was not run: %v", err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// On-demand tools are staged on this provider (ADR-0026): the job gets its
+// own read-only catalog drive, named the way the guest contract expects,
+// whether or not the image carries a catalog of its own.
+func TestStageToolsOnDemand(t *testing.T) {
+	log := fakeMke2fs(t)
+	f := newFixture(t, nil)
+	for _, tc := range []struct {
+		name string
+		img  Image
+	}{
+		{"with a catalog", f.p.cfg.Images["claude-code"]},
+		{"without one", Image{Kernel: "/img/Image", RootFS: "/img/plain.ext4"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := spec("j1")
+			s.ToolPackages = []sandbox.ToolPackage{{Name: "go-1.24.4-r0.apk", Data: []byte("apk")}}
+			dir := filepath.Join(f.dir, "stage-"+strings.ReplaceAll(tc.name, " ", "-"))
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			mc, err := f.p.stage(dir, &s, tc.img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []Disk{{tc.img.RootFS, true}, {filepath.Join(dir, "tools.ext4"), true}}
+			if len(mc.Disks) != len(want) {
+				t.Fatalf("disks = %+v, want %+v", mc.Disks, want)
+			}
+			for i := range want {
+				if mc.Disks[i] != want[i] {
+					t.Errorf("disk %d = %+v, want %+v", i, mc.Disks[i], want[i])
+				}
+			}
+			if !strings.Contains(" "+mc.CmdLine+" ", " hcc.tools=vdb ") {
+				t.Errorf("command line %q does not name the tools drive", mc.CmdLine)
+			}
+			args := mke2fsArgs(t, log)
+			// No journal and no writer reserve: the guest mounts this drive
+			// read-only (firecracker.stageTools).
+			for _, a := range []string{"-t", "ext4", "-O", "^has_journal", "-m", "0", "-d", "-b", "4096"} {
+				if !slices.Contains(args, a) {
+					t.Errorf("mke2fs was called without %q: %v", a, args)
+				}
+			}
+			// The image path is the argument before the block count.
+			if got := args[len(args)-2]; got != filepath.Join(dir, "tools.ext4") {
+				t.Errorf("mke2fs wrote to %q", got)
+			}
+		})
+	}
+}
+
+// A runner without mke2fs refuses the job with the plain message ADR-0026
+// gives, and says what installs it. It no longer refuses on-demand tools
+// outright: only the missing tool stops the job.
+func TestStageToolsRefusesWithoutMke2fs(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	// The keg variable is package-wide: put the real one back, or every
+	// test after this one loses the mke2fs this Mac has (the on-demand
+	// e2e test ran after this one and could not stage).
+	oldKeg := mke2fsKeg
+	t.Cleanup(func() { mke2fsKeg = oldKeg })
+	mke2fsKeg = filepath.Join(t.TempDir(), "no-such-mke2fs")
+	f := newFixture(t, nil)
+	s := spec("j1")
+	s.ToolPackages = []sandbox.ToolPackage{{Name: "go-1.24.4-r0.apk", Data: []byte("apk")}}
+	_, err := f.p.Run(context.Background(), s, io.Discard)
+	if err == nil {
+		t.Fatal("a job with on-demand tools ran without mke2fs")
+	}
+	if !strings.Contains(err.Error(), "brew install e2fsprogs") {
+		t.Errorf("error = %v, want it to name the one command that fixes it", err)
+	}
+	if strings.Contains(err.Error(), "not staged on this provider") {
+		t.Errorf("the provider still refuses on-demand tools: %v", err)
+	}
+	if len(f.machines) != 0 {
+		t.Errorf("%d VMs were started for a job that could not be staged", len(f.machines))
+	}
+}
+
+// mke2fs is found on PATH, and then in Homebrew's keg-only e2fsprogs: a
+// runner started by launchd does not have /opt/homebrew/opt on PATH.
+func TestFindMke2fs(t *testing.T) {
+	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+	// This test points the package-wide keg variable at fake paths several
+	// times: put the real one back before any test after it runs.
+	oldKeg := mke2fsKeg
+	t.Cleanup(func() { mke2fsKeg = oldKeg })
+	mke2fsKeg = filepath.Join(t.TempDir(), "no-such-mke2fs")
+	if _, err := findMke2fs(); !errors.Is(err, errNoMke2fs) {
+		t.Fatalf("findMke2fs = %v, want the plain refusal", err)
+	}
+
+	// The keg, when e2fsprogs is installed there.
+	keg := filepath.Join(t.TempDir(), "sbin", "mke2fs")
+	if err := os.MkdirAll(filepath.Dir(keg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExecutable(keg, "#!/bin/sh\n"); err != nil {
+		t.Fatal(err)
+	}
+	mke2fsKeg = keg
+	if got, err := findMke2fs(); err != nil || got != keg {
+		t.Errorf("findMke2fs = %q, %v, want the keg", got, err)
+	}
+
+	// A directory is not an executable, however it is named.
+	mke2fsKeg = filepath.Dir(keg)
+	if _, err := findMke2fs(); !errors.Is(err, errNoMke2fs) {
+		t.Errorf("findMke2fs = %v, want the refusal for a directory", err)
+	}
+
+	// PATH wins over the keg.
+	fakeMke2fs(t)
+	if got, err := findMke2fs(); err != nil || filepath.Base(filepath.Dir(got)) != "bin" {
+		t.Errorf("findMke2fs = %q, %v, want the one on PATH", got, err)
+	}
+}

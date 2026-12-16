@@ -295,6 +295,116 @@ func TestCheckFilesDenyList(t *testing.T) {
 	}
 }
 
+// The keys an on-demand tool's index is checked against are the trust
+// anchor of that path (ADR-0026): a runner that could be talked into
+// reading them from somewhere it does not own would install anything.
+// toolsWithKeys is a config whose one image has a tool catalog and a keys
+// directory holding one key, both under dir.
+func toolsWithKeys(t *testing.T, dir string) (*Config, string) {
+	t.Helper()
+	drive := filepath.Join(dir, "tools.ext4")
+	list := filepath.Join(dir, "tools.txt")
+	keys := filepath.Join(dir, "tools-keys")
+	for p, data := range map[string]string{drive: "ext4", list: "git 2.45.2-r1 git.apk\n"} {
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keys, "alpine.rsa.pub"), []byte("-----BEGIN PUBLIC KEY-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Config{Provider: ProviderVZ, Images: map[string]ImageConfig{
+		"base": {Tools: &ToolsConfig{Drive: drive, Packages: list, Keys: keys}},
+	}}
+	return c, keys
+}
+
+func TestCheckFilesKeys(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX ownership")
+	}
+	c, _ := toolsWithKeys(t, t.TempDir())
+	if err := c.CheckFiles(); err != nil {
+		t.Fatalf("our own pinned keys: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(t *testing.T, keys string)
+		want   string
+	}{
+		{"a group-writable key", func(t *testing.T, k string) { chmod(t, filepath.Join(k, "alpine.rsa.pub"), 0o664) }, "writable"},
+		{"a world-writable key", func(t *testing.T, k string) { chmod(t, filepath.Join(k, "alpine.rsa.pub"), 0o602) }, "writable"},
+		{"a group-writable directory", func(t *testing.T, k string) { chmod(t, k, 0o775) }, "writable"},
+		{"a symlinked key", symlinkKey, "not a regular file"},
+		{"a symlinked directory", symlinkDir, "not a directory"},
+		{"an empty directory", func(t *testing.T, k string) { remove(t, filepath.Join(k, "alpine.rsa.pub")) }, "holds no keys"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, keys := toolsWithKeys(t, t.TempDir())
+			tc.mutate(t, keys)
+			if err := c.CheckFiles(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("CheckFiles = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	// A keys directory that is not there at all stops the runner rather
+	// than leaving on-demand tools unchecked.
+	c, _ = toolsWithKeys(t, t.TempDir())
+	c.Images["base"].Tools.Keys = filepath.Join(t.TempDir(), "gone")
+	if err := c.CheckFiles(); err == nil {
+		t.Error("a missing keys directory was accepted")
+	}
+}
+
+func chmod(t *testing.T, p string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func remove(t *testing.T, p string) {
+	t.Helper()
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// symlinkKey points the one key at a file outside the directory.
+func symlinkKey(t *testing.T, keys string) {
+	t.Helper()
+	target := filepath.Join(filepath.Dir(keys), "elsewhere.pub")
+	if err := os.WriteFile(target, []byte("-----BEGIN PUBLIC KEY-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remove(t, filepath.Join(keys, "alpine.rsa.pub"))
+	if err := os.Symlink(target, filepath.Join(keys, "alpine.rsa.pub")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// symlinkDir makes the keys directory itself a link.
+func symlinkDir(t *testing.T, keys string) {
+	t.Helper()
+	realDir := filepath.Join(filepath.Dir(keys), "real")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "alpine.rsa.pub"), []byte("-----BEGIN PUBLIC KEY-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remove(t, filepath.Join(keys, "alpine.rsa.pub"))
+	remove(t, keys)
+	if err := os.Symlink(realDir, keys); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The example configuration for a Mac stays valid.
 func TestMacOSExampleConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {

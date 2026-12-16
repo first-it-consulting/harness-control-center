@@ -520,6 +520,9 @@ func (c *Config) Validate() error {
 //
 // With provider vz nothing runs as root: the files must belong to the
 // runner's user (or root) and be writable by nobody else.
+//
+// The keys a fetched tool's index is checked against are checked the same
+// way, on both providers: see checkKeyDir.
 func (c *Config) CheckFiles() error {
 	var errs []error
 	check := checkRootOwned
@@ -537,6 +540,14 @@ func (c *Config) CheckFiles() error {
 		if img.Tools != nil {
 			for _, p := range []string{img.Tools.Drive, img.Tools.Packages} {
 				if err := check(p); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			// The keys the on-demand index is checked against are the trust
+			// anchor of that path (ADR-0026), so they get their own check:
+			// whoever can write one signs an index of their own.
+			if img.Tools.Keys != "" {
+				if err := checkKeyDir(img.Tools.Keys); err != nil {
 					errs = append(errs, err)
 				}
 			}

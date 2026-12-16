@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,7 +60,9 @@ type Image struct {
 	Kernel string
 	RootFS string
 	// Tools is the image's tool catalog drive (ADR-0010), if it has one.
-	// On-demand packages are not staged on this provider yet (ADR-0026).
+	// An image without one may still serve a job whose packages were
+	// fetched on demand (ADR-0026): this provider builds that job's own
+	// catalog drive instead.
 	Tools string
 }
 
@@ -192,9 +195,6 @@ func (p *Provider) release() {
 
 // Run implements sandbox.Provider.
 func (p *Provider) Run(ctx context.Context, spec sandbox.Spec, console io.Writer) (res sandbox.Result, err error) {
-	if len(spec.ToolPackages) > 0 {
-		return res, fmt.Errorf("vz: on-demand tools are not staged on this provider yet (ADR-0026)")
-	}
 	start := time.Now()
 	res.Outcome = sandbox.OutcomeFailed
 	if err := spec.Validate(); err != nil {
@@ -353,8 +353,21 @@ func (p *Provider) stage(dir string, spec *sandbox.Spec, img Image) (MachineConf
 		}
 		add(path, true)
 	}
-	if spec.Tools {
-		args = append(args, "hcc.tools="+add(img.Tools, true))
+	if spec.Tools || len(spec.ToolPackages) > 0 {
+		// The image's catalog, or - when the runner fetched packages the
+		// catalog does not carry (ADR-0026) - this job's own. Either way
+		// the guest sees one read-only ext4 drive named by hcc.tools, so
+		// its init needs to know nothing about where the packages came
+		// from.
+		tools := img.Tools
+		if len(spec.ToolPackages) > 0 {
+			p, err := stageTools(dir, spec.ToolPackages)
+			if err != nil {
+				return mc, err
+			}
+			tools = p
+		}
+		args = append(args, "hcc.tools="+add(tools, true))
 	}
 	if len(spec.Bundle) > 0 {
 		path := filepath.Join(dir, "bundle.img")
@@ -378,6 +391,66 @@ func (p *Provider) stage(dir string, spec *sandbox.Spec, img Image) (MachineConf
 	}
 	mc.CmdLine = strings.Join(args, " ")
 	return mc, nil
+}
+
+// mke2fsKeg is where Homebrew's keg-only e2fsprogs puts mke2fs on an
+// Apple Silicon Mac. It is not symlinked into /opt/homebrew/bin, so a
+// runner started by launchd does not find it on PATH.
+var mke2fsKeg = "/opt/homebrew/opt/e2fsprogs/sbin/mke2fs"
+
+// errNoMke2fs is the plain refusal ADR-0026 gives a runner that cannot
+// build a job's tool drive. It names the one command that fixes it.
+var errNoMke2fs = errors.New("vz: cannot stage tools on demand: mke2fs is not installed (brew install e2fsprogs)")
+
+// findMke2fs looks mke2fs up on PATH and then in Homebrew's keg.
+func findMke2fs() (string, error) {
+	if p, err := exec.LookPath("mke2fs"); err == nil {
+		return p, nil
+	}
+	if fi, err := os.Stat(mke2fsKeg); err == nil && !fi.IsDir() && fi.Mode().Perm()&0o111 != 0 {
+		return mke2fsKeg, nil
+	}
+	return "", errNoMke2fs
+}
+
+// stageTools builds the job's tools.ext4 from the package files the
+// runner fetched (ADR-0026) and returns its path inside the run's staging
+// directory, which the provider removes on every exit path.
+//
+// Unlike the Linux provider there is no helper here: vz runs unprivileged
+// (ADR-0016), so the runner builds the image itself with mke2fs -d, and
+// fails the job with a plain message when that tool is missing.
+func stageTools(dir string, pkgs []sandbox.ToolPackage) (string, error) {
+	mke2fs, err := findMke2fs()
+	if err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp("", "hcc-tools")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	var total int64
+	for _, tp := range pkgs {
+		if err := os.WriteFile(filepath.Join(tmp, tp.Name), tp.Data, 0o600); err != nil {
+			return "", err
+		}
+		total += int64(len(tp.Data))
+	}
+	// The same sizing as the Linux provider, and for the same reason: the
+	// guest mounts this drive read-only, so a journal and the blocks held
+	// back for a writer are waste that would keep small jobs from fitting
+	// at all (firecracker.stageTools).
+	blocks := total/4096 + 512 + total/4096/4
+	img := filepath.Join(dir, "tools.ext4")
+	//nolint:gosec // mke2fs comes from findMke2fs under a fixed name
+	cmd := exec.Command(mke2fs, "-t", "ext4", "-q", "-b", "4096",
+		"-O", "^has_journal", "-m", "0",
+		"-d", tmp, img, strconv.FormatInt(blocks, 10))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("vz: stage tools: %w: %s", err, string(out))
+	}
+	return img, nil
 }
 
 // Utility is a VM outside of any sandbox run: a setup task of the local
