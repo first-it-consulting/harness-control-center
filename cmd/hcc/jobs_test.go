@@ -441,6 +441,11 @@ func TestUpgradeLocalRepairsTheLocalConfig(t *testing.T) {
 	if src.Mirror == "" || len(src.Repos) == 0 || src.Keys == "" {
 		t.Errorf("the local config was not repaired: %+v", src)
 	}
+	// The deny list path comes with the repair (hcc-7mj1): the local
+	// layout's own file, not the Linux default.
+	if want := filepath.Join(dir, "tools-deny"); c.ToolsDenyFile != want {
+		t.Errorf("toolsDenyFile = %q, want %q", c.ToolsDenyFile, want)
+	}
 	if _, err := os.Stat(l.Config() + ".new"); !os.IsNotExist(err) {
 		t.Error("a half-written config was left")
 	}

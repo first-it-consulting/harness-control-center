@@ -97,9 +97,9 @@ func upgradeLocal(l local.Layout, configPath string, log *slog.Logger) {
 	changed, err := l.Upgrade()
 	switch {
 	case err != nil:
-		log.Warn("the local runner's tool settings could not be repaired; only the image's own catalog is on offer", "err", err)
+		log.Warn("the local runner's tool settings could not be repaired; only the image's own catalog is on offer and saving the tool deny list may fail", "err", err)
 	case changed:
-		log.Info("added the package mirror and keys to the local runner's settings (they were missing from an older setup)")
+		log.Info("added the package mirror, Alpine keys and tool deny list path to the local runner's settings (they were missing from an older setup)")
 	}
 }
 
