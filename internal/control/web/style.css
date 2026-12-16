@@ -1,10 +1,43 @@
-:root {
+/* The two themes are sets of variables on <html data-theme=...>, switched by
+   theme.js and remembered per browser. Graphite (dark) is the default, so
+   :root carries it even before theme.js runs; Light overrides it. A third
+   theme (Slate blue) is later a pure addition of one more block. */
+:root, [data-theme="graphite"] {
+  --bg: #0b0e14;
+  --surface: #12161f;
+  --panel-2: #171c26;
+  --text: #e6eaf2;
+  --muted: #8b94a7;
+  --border: #232a35;
+  --accent: #4c7dff;
+  --accent-2: #6d98f0;
+  --accent-text: #ffffff;
+  --danger: #f85149;
+  --danger-text: #ffffff;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --badge-bg: #1b212c;
+  --code-bg: #0d1117;
+  --code-text: #d7dde6;
+  --radius: 8px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Status (fixed in both modes) and chart colors; see dashboard.js. */
+  --good: #3fb950;
+  --warning: #d29922;
+  --critical: #f85149;
+  --o-active: #3987e5;
+  --q1: #104281; --q2: #1c5cab; --q3: #256abf; --q4: #3987e5; --q5: #6da7ec; --q6: #9ec5f4;
+  color-scheme: dark;
+}
+[data-theme="light"] {
   --bg: #f6f7f9;
   --surface: #ffffff;
+  --panel-2: #eef1f5;
   --text: #1c2330;
   --muted: #5d6676;
   --border: #dde1e7;
   --accent: #3b6fd8;
+  --accent-2: #2a5fc0;
   --accent-text: #ffffff;
   --danger: #c7362f;
   --danger-text: #ffffff;
@@ -13,35 +46,13 @@
   --badge-bg: #eef1f5;
   --code-bg: #0f141c;
   --code-text: #d7dde6;
-  --radius: 8px;
-  /* Status (fixed in both modes) and chart colors; see dashboard.js. */
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --good: #0ca30c;
   --warning: #fab219;
   --critical: #d03b3b;
   --o-active: #2a78d6;
   --q1: #cde2fb; --q2: #9ec5f4; --q3: #6da7ec; --q4: #3987e5; --q5: #256abf; --q6: #184f95;
   color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #11151b;
-    --surface: #181d25;
-    --text: #e3e7ee;
-    --muted: #98a2b3;
-    --border: #2a313c;
-    --accent: #6d98f0;
-    --accent-text: #0d1117;
-    --danger: #e5554d;
-    --danger-text: #0d1117;
-    --ok: #4cc28a;
-    --warn: #e0a24a;
-    --badge-bg: #222936;
-    --code-bg: #0b0f14;
-    --code-text: #d7dde6;
-    --o-active: #3987e5;
-    --q1: #104281; --q2: #1c5cab; --q3: #256abf; --q4: #3987e5; --q5: #6da7ec; --q6: #9ec5f4;
-    color-scheme: dark;
-  }
 }
 
 * { box-sizing: border-box; }

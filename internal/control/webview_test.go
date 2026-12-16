@@ -622,6 +622,8 @@ class El {
 globalThis.document = {
   activeElement: null,
   listeners: {},
+  // The theme lives on <html data-theme>; the stub gives it a dataset.
+  documentElement: { dataset: {} },
   // The root and the dialog: views reach the dialog by id, and a page
   // that mounts into a root finds one here.
   body: new El("body"),
@@ -2929,6 +2931,29 @@ if (!problem || !(problem.textContent || "").includes("is not a tool name")) {
 
 console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js"})
+}
+
+// TestThemeSwitchesAndPersists pins the two-theme system: Graphite is the
+// default, the moon button toggles, the choice is remembered, and a later
+// initTheme reads it back so a reload paints in the chosen theme.
+func TestThemeSwitchesAndPersists(t *testing.T) {
+	runViewTest(t, `
+const store = {};
+globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+const { initTheme } = await import(new URL("__THEME_JS__"));
+const theme = initTheme();
+if (theme.get() !== "graphite") throw new Error("the default theme is not graphite: " + theme.get());
+if (document.documentElement.dataset.theme !== "graphite") throw new Error("graphite was not applied to <html>");
+theme.toggle();
+if (theme.get() !== "light") throw new Error("the toggle did not reach light: " + theme.get());
+if (store["hcc-theme"] !== "light") throw new Error("light was not remembered: " + JSON.stringify(store));
+theme.toggle();
+if (theme.get() !== "graphite") throw new Error("the toggle did not return to graphite");
+theme.set("light");
+const again = initTheme();
+if (again.get() !== "light") throw new Error("a remembered theme was not restored: " + again.get());
+console.log("OK");
+`, map[string]string{"THEME_JS": "theme.js"})
 }
 
 // TestNoticeToast checks the toast (hcc-nb9k): a success shows and leaves on
