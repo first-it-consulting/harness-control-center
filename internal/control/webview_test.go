@@ -421,6 +421,52 @@ func TestHomePage(t *testing.T) {
 	runViewTest(t, homeBody, map[string]string{"HOME_JS": "home.js"})
 }
 
+// TestHomeConfirmClosesTheDialog pins hcc-bihk: pressing Start (or Edit
+// details) on the Home confirmation navigates to the agent or harness
+// page, and the dialog closes on the way out - a dialog left open covers
+// the page it just navigated to. Back closes it too.
+func TestHomeConfirmClosesTheDialog(t *testing.T) {
+	runViewTest(t, `
+const { confirmBody, confirmActions } = await import(new URL("__HOME_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const CHECK = {
+  valid: true, name: "check-the-backups", risk: "medium", trigger: "",
+  reasons: [], explain: ["Runs the claude-code agent on server hcc-dev."],
+  reach: { hosts: [] }, maxTokens: 1000000, maxCostUSD: 1,
+};
+const FACTS = { runner: "hcc-dev", target: "server:hcc-dev", model: "claude-x", connection: "anth", whenText: "Once now", sessionText: "" };
+const deps = { h, badge: (t) => h("span", {}, String(t)) };
+const log = [];
+const body = confirmBody(deps, {
+  check: CHECK, facts: FACTS,
+  ...confirmActions(() => log.push("close"), {
+    onStart: () => log.push("start"),
+    onEdit: () => log.push("edit"),
+  }),
+});
+const btn = (label) => byTag(body, "button").find((b) => b.textContent === label);
+if (!btn("Start") || !btn("Edit details") || !btn("Back")) throw new Error("the dialog lost a button");
+btn("Start").click();
+if (log.join(",") !== "close,start") throw new Error("Start left the dialog open or reordered: " + log.join(","));
+log.length = 0;
+btn("Edit details").click();
+if (log.join(",") !== "close,edit") throw new Error("Edit left the dialog open or reordered: " + log.join(","));
+log.length = 0;
+btn("Back").click();
+if (log.join(",") !== "close") throw new Error("Back: " + log.join(","));
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+}
+
 // TestSessionViewRendersRows checks the conversation view.
 func TestSessionViewRendersRows(t *testing.T) {
 	runViewTest(t, sessionBody, map[string]string{"SESSION_JS": "session.js"})
@@ -1568,7 +1614,6 @@ if (nameFrom("Check the nightly backups every day!") !== "check-the-nightly-back
 if (nameFrom("Summarise yesterday's backup log.") !== "summarise-yesterdays-backup-log") {
   throw new Error("apostrophe: " + nameFrom("Summarise yesterday's backup log."));
 }
-
 // The template is the safety promise, so what it sends is checked.
 const doc = buildDoc({
   sentence: "Check the nightly backups and tell me what changed.",

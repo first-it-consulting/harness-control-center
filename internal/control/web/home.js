@@ -127,6 +127,19 @@ export function computerActCard(deps) {
     h("a", { class: "button primary", href: "#/agents" }, "All agents"));
 }
 
+// confirmActions wires the confirmation dialog's three buttons. Start and
+// Edit leave the dialog behind - the page navigates to the agent or
+// harness page - so the dialog closes before the callback runs: a dialog
+// left open covers the page it just navigated to (hcc-bihk). Back closes
+// it too. close is the dialog's own close, so the wiring stays testable.
+export function confirmActions(close, o) {
+  return {
+    onStart: () => { close(); o.onStart(); },
+    onEdit: () => { close(); o.onEdit(); },
+    onBack: () => close(),
+  };
+}
+
 // confirmBody is the gate between a sentence and an agent that runs. What it
 // may do comes from the policy engine's own check, in the engine's own words,
 // and nothing that is not valid can be started from here.

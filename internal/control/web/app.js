@@ -2,7 +2,7 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
-import { homeView, confirmBody, computerActCard } from "./home.js";
+import { homeView, confirmBody, confirmActions, computerActCard } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
 import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
@@ -507,15 +507,15 @@ function notFoundView() {
 
 // homeConfirm puts the gate in the shared dialog. The content is built in
 // home.js, where it can be tested: risk and reasons first, the facts a
-// person needs next, and the engine's remaining lines folded away.
+// person needs next, and the engine's remaining lines folded away. Start
+// and Edit navigate away, so the dialog closes with them (hcc-bihk) -
+// confirmActions owns that wiring.
 function homeConfirm(c, extra) {
   set(dialog, confirmBody({ h, badge }, {
     check: c,
     name: extra.name,
     facts: extra.facts,
-    onStart: extra.onStart,
-    onEdit: extra.onEdit,
-    onBack: () => dialog.close(),
+    ...confirmActions(() => dialog.close(), extra),
   }));
   dialog.showModal();
 }
