@@ -5,9 +5,11 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,17 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/tools"
 )
+
+// skipWindowsLocal skips a test that exercises the darwin-only local layout
+// on Windows: the layout writes a vz-provider runner.yaml with Unix socket
+// and ownership assumptions that do not exist there. The layout itself is
+// Mac-only, so these have no Windows behaviour to check.
+func skipWindowsLocal(t *testing.T, what string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skipf("the local layout is darwin-only (vz provider, Unix sockets): %s does not apply on Windows", what)
+	}
+}
 
 // The keys the binary carries are the keys it pins. A key that drifted
 // from its pin would silently change what the mirror's index is checked
@@ -38,7 +51,7 @@ func TestPinnedAlpineKeys(t *testing.T) {
 			t.Errorf("keys/%s is embedded but not pinned", name)
 			continue
 		}
-		data, err := alpineKeys.ReadFile(filepath.Join("keys", name))
+		data, err := alpineKeys.ReadFile(path.Join("keys", name))
 		if err != nil {
 			t.Errorf("keys/%s: %v", name, err)
 			continue
@@ -154,6 +167,7 @@ func TestLocalConfigCarriesTheMirror(t *testing.T) {
 // The config the local runner writes is one the runner accepts, and the
 // keys it names are the ones on disk.
 func TestWriteConfigLeavesAWorkingToolSource(t *testing.T) {
+	skipWindowsLocal(t, "writeConfig writes a vz runner.yaml and loads it")
 	dir := t.TempDir()
 	l := Layout{Dir: dir}
 	if err := os.MkdirAll(filepath.Dir(l.toolsList()), 0o700); err != nil {
@@ -203,7 +217,8 @@ func TestAlpinePinMatchesTheImageBuild(t *testing.T) {
 	if err != nil {
 		t.Skipf("no image build script to compare with: %v", err)
 	}
-	m := regexp.MustCompile(`(?m)^ALPINE_VERSION=(\S+)$`).FindSubmatch(data)
+	// \r? so a Windows checkout (CRLF) matches as well as a Unix one (LF).
+	m := regexp.MustCompile(`(?m)^ALPINE_VERSION=(\S+)\r?$`).FindSubmatch(data)
 	if m == nil {
 		t.Fatal("hack/vz/inputs.sh pins no ALPINE_VERSION")
 	}
@@ -216,6 +231,7 @@ func TestAlpinePinMatchesTheImageBuild(t *testing.T) {
 // mirror this build fetches from is added to it, and nothing else in the
 // file - including what the Control Center's runner page writes - changes.
 func TestFillToolsSource(t *testing.T) {
+	skipWindowsLocal(t, "the config has no socket and falls back to the Unix default")
 	dir := t.TempDir()
 	l := Layout{Dir: dir}
 	original := "# Written by \"hcc local up\"; change it in the Control Center.\n" +
@@ -407,6 +423,7 @@ func oldLocalConfig(l Layout) string {
 // pinned keys and the mirror without the user re-running setup, without
 // touching what the file already says, and without downloading anything.
 func TestUpgrade(t *testing.T) {
+	skipWindowsLocal(t, "Upgrade repairs a vz runner.yaml with Unix socket paths")
 	l := Layout{Dir: t.TempDir()}
 	old := oldLocalConfig(l)
 	if err := os.WriteFile(l.Config(), []byte(old), 0o600); err != nil {
@@ -485,6 +502,7 @@ func TestUpgrade(t *testing.T) {
 // the config - the path the runner reads for every job - instead of
 // failing on the Linux default path, which does not exist on a Mac.
 func TestUpgradeThenSavingTheDenyList(t *testing.T) {
+	skipWindowsLocal(t, "Upgrade repairs a vz runner.yaml with Unix socket paths")
 	l := Layout{Dir: t.TempDir()}
 	if err := os.WriteFile(l.Config(), []byte(oldLocalConfig(l)), 0o600); err != nil {
 		t.Fatal(err)

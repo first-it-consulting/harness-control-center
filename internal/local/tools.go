@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -74,7 +75,9 @@ func writeAlpineKeys(dir string) error {
 		if !ok {
 			return fmt.Errorf("local: keys/%s is not a pinned key", name)
 		}
-		data, err := alpineKeys.ReadFile(filepath.Join("keys", name))
+		// An fs.FS path is always slash-separated: filepath.Join would put a
+		// backslash in it on Windows and the embedded file would not be found.
+		data, err := alpineKeys.ReadFile(path.Join("keys", name))
 		if err != nil {
 			return err
 		}
