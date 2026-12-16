@@ -357,7 +357,7 @@ function basics(ed) {
       h("label", {}, "Runs on", target,
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
       h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", imageOpts, {}, true),
-        help(h, "claude-code has the agent; base is an empty Linux."))),
+        help(h, "The VM image the agent runs in. claude-code carries the agent."))),
     imageWarning(ed),
   ];
 }
