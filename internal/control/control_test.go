@@ -153,6 +153,70 @@ func TestAuth(t *testing.T) {
 	}
 }
 
+// TestAccountName pins the sidebar's name setting: empty until the owner
+// sets one, stored in its own file, and a name too long to be a name is
+// refused.
+func TestAccountName(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct{ Name string }
+	if code := ts.do(http.MethodGet, "/api/account", nil, &out); code != http.StatusOK {
+		t.Fatalf("account: %d", code)
+	}
+	if out.Name != "" {
+		t.Errorf("fresh Control Center has a name: %q", out.Name)
+	}
+	if code := ts.do(http.MethodPut, "/api/account", map[string]string{"name": "HW"}, &out); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	if out.Name != "HW" {
+		t.Errorf("put answered %q", out.Name)
+	}
+	if code := ts.do(http.MethodGet, "/api/account", nil, &out); code != http.StatusOK || out.Name != "HW" {
+		t.Errorf("get after put: %d %q", code, out.Name)
+	}
+	// The name survives a restart: a second Control Center on the same
+	// directory reads the same file.
+	dir := ts.dir
+	cfg, lib := ConfigPaths(dir)
+	again, err := NewServer(cfg, lib, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.auth.setHosts([]string{host})
+	rec := again2Get(t, again)
+	if rec != "HW" {
+		t.Errorf("after a restart the name is %q", rec)
+	}
+	if code := ts.do(http.MethodPut, "/api/account", map[string]string{"name": strings.Repeat("n", 61)}, &out); code != http.StatusBadRequest {
+		t.Errorf("a 61-character name: %d", code)
+	}
+}
+
+// again2Get reads the account name from a second server on the same dir.
+func again2Get(t *testing.T, s *Server) string {
+	t.Helper()
+	// The second server has no session of its own: log in as its owner, the
+	// way newTestServer does, on the same host the guard accepts.
+	lrec := httptest.NewRecorder()
+	s.ServeHTTP(lrec, httptest.NewRequest(http.MethodGet, "http://"+host+"/login?token="+s.auth.loginToken, nil))
+	session, ok := strings.CutPrefix(lrec.Header().Get("Location"), "/#session=")
+	if !ok {
+		t.Fatalf("second login: %d %q", lrec.Code, lrec.Header().Get("Location"))
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/api/account", nil)
+	req.Header.Set(sessionHeader, session)
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account after restart: %d %q", rec.Code, rec.Body.String())
+	}
+	var out struct{ Name string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	return out.Name
+}
+
 // TestVersionEndpoint pins the badge's source: the brand's version badge
 // reads the Control Center's own build version from here, and a browser
 // without a session does not get it.

@@ -396,10 +396,29 @@ async function signinSettingsView() {
     set(paired, pairedBlock({ h }, (d.devices || []).map((x) => x.name)));
   }).catch(() => set(paired));
   const mode = !st.passwordSet ? "choose" : me.viaLink ? "link-change" : "change";
+  // The owner's name is one setting: the sidebar wears it beside the avatar.
+  // Empty until set, and a label - never a secret, and never in a sandbox.
+  const nameBox = h("input", { type: "text", "aria-label": "Your name", maxlength: "60" });
+  api("GET", "/api/account").then((d) => { nameBox.value = (d && d.name) || ""; }).catch(() => {});
+  const nameBlock = h("div", { class: "card" },
+    h("h3", {}, "Your name"),
+    h("p", { class: "muted" }, "The name the sidebar wears beside the avatar. It stays on this computer."),
+    h("div", { class: "actions" }, nameBox, h("button", {
+      class: "button", type: "button",
+      onclick: async () => {
+        try {
+          await api("PUT", "/api/account", { name: nameBox.value });
+          say("Name saved: the sidebar wears it.");
+        } catch (err) {
+          fail(err);
+        }
+      },
+    }, "Save name")));
   set(body,
     h("p", { class: "muted" }, st.passwordSet
       ? "The password that signs you in, and a way to end every browser session at once."
       : "No password is set yet: choose one, and this is how you sign in from now on."),
+    nameBlock,
     choosePassword({ h, api, mode, onDone: () => {} }),
     signed,
     paired,

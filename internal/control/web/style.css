@@ -70,12 +70,13 @@
 * { box-sizing: border-box; }
 /* The top bar has a known height so the narrow drawer can open below it and
    leave the kill switch visible (see the max-width: 56rem block). */
-:root { --bar-h: 3.25rem; }
+:root { --bar-h: 3.5rem; }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The mockup's base: 14px on a 1.45 line, copied from its CSS, not by eye. */
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 a { color: var(--accent); }
 h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
@@ -104,60 +105,71 @@ code { overflow-wrap: anywhere; }
   position: sticky; top: 0; align-self: start; height: 100vh;
   display: flex; flex-direction: column;
   background: var(--surface);
+  padding: 12px 10px;
 }
-/* The brand reads on one line; the short form only when collapsed. */
-.brand { display: flex; align-items: center; gap: 0.55rem; padding: 0.9rem 0.9rem 0.7rem;
-  color: var(--text); text-decoration: none; font-weight: 650; white-space: nowrap; }
+/* The brand reads on one line; the short form only when collapsed. The
+   mockup's brand: 16px bold, 4px 8px 14px inside the sidebar's own padding. */
+.brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 14px;
+  color: var(--text); text-decoration: none; font-weight: 700; font-size: 16px; white-space: nowrap; }
 .brand img { flex: none; }
-/* The name and its version badge stack in one column: the badge is the
-   mockup's small mono outlined pill, and under the name it fits at the
-   sidebar's width without squeezing the name. */
-.brand-text { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; min-width: 0; }
-.brand-name { font-size: 0.95rem; }
+/* The brand is one line: the mark, the short name, and the version badge
+   pushed to the right, as the mockup has it. */
+.brand-mark { width: 24px; height: 24px; flex: none; color: var(--accent); }
+.brand-mark svg { display: block; width: 100%; height: 100%; }
+.brand-name { font-size: 18px; font-weight: 700; }
 .brand-ver {
-  font-family: var(--mono); font-size: 0.66rem; line-height: 1.5;
+  margin-left: auto;
+  font-family: var(--mono); font-size: 11px; line-height: 1.5;
   color: var(--muted); border: 1px solid var(--border); border-radius: 6px;
-  padding: 0 0.35rem;
+  padding: 1px 6px;
 }
-.brand-short { display: none; }
 
-.nav { flex: 1; overflow-y: auto; display: grid; gap: 2px; align-content: start; padding: 0 0.6rem; min-width: 0; }
-.nav-group { margin: 0.9rem 0.5rem 0.2rem; font-size: 0.68rem; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+.nav { flex: 1; overflow-y: auto; display: grid; gap: 2px; align-content: start; min-width: 0; }
+.nav-group { margin: 0; padding: 14px 10px 6px; font-size: 11px; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
 .nav-item {
-  position: relative; display: flex; align-items: center; gap: 0.55rem; min-width: 0;
-  padding: 0.42rem 0.55rem; border-radius: var(--radius); color: var(--text); text-decoration: none;
+  position: relative; display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none;
 }
 .nav-item:hover { background: var(--hover); }
-.nav-item.active { background: var(--accent-bg); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.nav-item.active { background: var(--accent-bg); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
 .nav-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }
 .nav-item.active .nav-ico { color: var(--accent); }
 .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); }
+/* The fold's caret: the mockup's small muted triangle, not a big chevron. */
+.nav-caret { width: 10px; height: 10px; margin-left: auto; color: var(--muted); opacity: 0.6; }
+/* The mockup's count badge: a small round yellow circle with the number. */
+.nav-badge {
+  margin-left: auto; flex: none; min-width: 18px; height: 18px;
+  display: grid; place-items: center; padding: 0 5px;
+  background: var(--warning); color: #000; border-radius: 999px;
+  font-size: 11px; font-weight: 600;
+}
 .nav-fold-box { display: grid; gap: 2px; min-width: 0; }
 /* The agents fold reads as a sub-list of "Agents": indented with a thin
    guide line and no group labels (the mockup's .sub), order kept. */
 .nav-sub { margin: 2px 0 4px 26px; border-left: 1px solid var(--border); padding-left: 8px;
   display: grid; gap: 2px; min-width: 0; }
-.nav-sub .nav-item { padding: 0.3rem 0.5rem; font-size: 0.82rem; }
+.nav-sub .nav-item { padding: 5px 8px; font-size: 13px; }
 .nav-note { margin: 0.4rem 0.5rem; font-size: 0.78rem; color: var(--muted); }
 .nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-hint { margin-left: auto; font-size: 0.7rem; color: var(--muted); }
 .nav-count { color: var(--muted); font-size: 0.75rem; }
-.nav-all { margin-top: 0.2rem; color: var(--accent); }
+.nav-all { margin-top: 0.2rem; color: var(--accent); font-size: 13px; }
 /* inline-block so a dot also works in a running line of text, not only in
    a flex row (components.js puts them in sentences). */
-.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; vertical-align: middle; background: var(--idle); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; vertical-align: middle; background: var(--idle); }
 .dot.g { background: var(--good); }
 .dot.y { background: var(--warning); }
 .dot.r { background: var(--critical); }
 
 /* The account sits at the foot of the sidebar and opens a small menu. */
-.account-wrap { position: relative; border-top: 1px solid var(--border); padding: 0.5rem 0.6rem; }
-.account { display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.4rem 0.5rem;
-  background: none; border: 0; border-radius: var(--radius); color: var(--text); cursor: pointer; }
+.account-wrap { position: relative; border-top: 1px solid var(--border); padding: 10px 8px 2px; }
+.account { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0;
+  background: none; border: 0; border-radius: 8px; color: var(--text); cursor: pointer; }
 .account:hover { background: var(--hover); }
-.avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; background: var(--accent);
-  color: var(--accent-text); display: flex; align-items: center; justify-content: center; font-size: 0.72rem; font-weight: 700; }
+/* The mockup's avatar: the warm brown circle, not the accent blue. */
+.avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; background: #7c3a2d;
+  color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
 .account-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
 .account-sub { font-size: 0.72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -172,17 +184,17 @@ code { overflow-wrap: anywhere; }
 .body { display: flex; flex-direction: column; min-width: 0; }
 /* The top bar is on every page: breadcrumb, search, theme, and the kill
    switch, which stays outside any menu at every width. */
-.bar { display: flex; align-items: center; gap: 0.6rem; position: sticky; top: 0; z-index: 4;
-  padding: 0.55rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar { display: flex; align-items: center; gap: 14px; position: sticky; top: 0; z-index: 4;
+  height: var(--bar-h); padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .nav-menu { display: none; }
 .crumbs { display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.85rem; color: var(--muted); }
 .crumb-sep { color: var(--muted); }
 .crumb-here { color: var(--text); font-weight: 600; }
-.palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; flex: 1; min-width: 14rem; max-width: 26rem;
-  padding: 0.4rem 0.8rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+.palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px; max-width: 100%;
+  padding: 7px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
   color: var(--muted); cursor: pointer; }
 .palette svg { width: 15px; height: 15px; flex: none; }
-.palette kbd { margin-left: auto; font-family: var(--mono); font-size: 0.7rem; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; }
+.palette kbd { margin-left: auto; font-family: var(--mono); font-size: 11px; border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
 .theme { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); cursor: pointer; }
 .theme svg { width: 16px; height: 16px; flex: none; }
@@ -208,6 +220,7 @@ code { overflow-wrap: anywhere; }
 .nav-scrim { display: none; }
 @media (max-width: 56rem) {
   #shell { grid-template-columns: minmax(0, 1fr); background: none; }
+  .home-cards { grid-template-columns: 1fr; }
   /* The kill switch has to stay visible and clickable while the drawer is
      open: the bar sits above the drawer and the scrim (z-index 6), and the
      drawer's own content starts below the bar, so nothing hides behind it. */
@@ -225,7 +238,7 @@ code { overflow-wrap: anywhere; }
   .crumbs, .palette { display: none; }
 }
 
-main { max-width: 1200px; padding: 1.25rem 1.5rem; outline: none; }
+main { max-width: 1200px; padding: 28px 32px; outline: none; }
 
 /* --- one page per agent: the run in the middle, its context at the side --- */
 /* The conversation wants the width the window gives it, and its breakpoints
@@ -290,8 +303,8 @@ main:has(.sessions-split) { max-width: 1500px; container-type: inline-size; cont
 #notice .toast-dismiss { margin-left: auto; padding: 0.1rem 0.55rem; line-height: 1.2; }
 
 button, .button {
-  font: inherit; cursor: pointer; padding: 0.4rem 0.9rem; border-radius: var(--radius);
-  border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; display: inline-block;
+  font: inherit; cursor: pointer; padding: 7px 14px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text); text-decoration: none; display: inline-block;
 }
 button:hover:not(:disabled), .button:hover { border-color: var(--muted); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -302,7 +315,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 
-.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
 .grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 /* Runner cards hold many facts: one per row up to wide screens. */
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 40rem), 1fr)); }
@@ -318,25 +331,25 @@ a.card:hover { border-color: var(--muted); }
    stat row, tabs, cards, grids, tables) keep the same gap whatever their
    order, so no block touches the next. Margins inside a block are left
    alone; only the blocks themselves lose theirs. */
-#view { display: flex; flex-direction: column; gap: 1rem; }
+#view { display: flex; flex-direction: column; gap: 20px; }
 #view > * { margin-block: 0; }
 .page-head { margin: 0 0 1rem; }
 .page-head h1 { margin: 0 0 0.25rem; }
 .page-blurb { margin: 0; color: var(--muted); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); overflow: hidden;
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
-.stat { padding: 0.9rem 1.1rem; border-right: 1px solid var(--border); min-width: 0; }
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+.stat { padding: 16px 18px; border-right: 1px solid var(--border); min-width: 0; }
 .stat:last-child { border-right: 0; }
-.stat small { display: block; color: var(--muted); font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; }
-.stat b { display: block; margin: 0.15rem 0; font-size: 1.5rem; }
+.stat small { display: block; color: var(--muted); font-size: 12px; }
+.stat b { display: block; margin: 2px 0; font-size: 24px; }
 .stat .stat-sub { text-transform: none; letter-spacing: 0; font-size: 0.78rem; }
 /* Tabs are the mockup's underline row; the active tab is the one the page
    picked, and every tab strip in the app wears this (components.js and the
    pages that grew their own before it). */
-.tabs { display: flex; gap: 0.25rem; margin: 0 0 1rem; border-bottom: 1px solid var(--border); }
+.tabs { display: flex; gap: 4px; margin: 0 0 20px; border-bottom: 1px solid var(--border); }
 /* border-radius 0: the button rule's radius would round the ends of the
    underline and read as a box. */
-.tab { padding: 0.55rem 0.9rem; margin-bottom: -1px; background: none; border: 0; border-radius: 0;
+.tab { padding: 9px 14px; margin-bottom: -1px; background: none; border: 0; border-radius: 0;
   border-bottom: 2px solid transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
@@ -349,8 +362,8 @@ a.card:hover { border-color: var(--muted); }
 .card a:hover, .card a:focus-visible { text-decoration: underline; }
 .card-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
 .card-stack { display: grid; gap: 0.75rem; }
-.pill { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.1rem 0.55rem; white-space: nowrap;
-  border: 1px solid var(--border); border-radius: 999px; font-size: 0.75rem; color: var(--muted); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; white-space: nowrap;
+  border: 1px solid var(--border); border-radius: 999px; font-size: 12px; color: var(--muted); }
 .pill.ok { color: var(--good); }
 .pill.warn { color: var(--warning); }
 .pill.bad { color: var(--critical); }
@@ -367,16 +380,20 @@ a.card:hover { border-color: var(--muted); }
 .table-filter-wrap { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; color: var(--muted); font-size: 0.85rem; }
 .table-filter-wrap select { padding: 0.35rem 0.5rem; font: inherit; color: var(--text);
   background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
-.table-wrap table.list-table th { text-align: left; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em;
-  text-transform: uppercase; color: var(--muted); }
+.table-wrap table.list-table { border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  background: var(--card); border-collapse: separate; border-spacing: 0; }
+.table-wrap table.list-table th { text-align: left; font-size: 12px; font-weight: 600;
+  color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.table-wrap table.list-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); }
+.table-wrap table.list-table tr:last-child td { border-bottom: 0; }
 .th-sort { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; background: none; border: 0;
   color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .th-sort:hover { color: var(--text); }
 /* break-word, not anywhere: a long name still wraps, but a short cell
    (a price, a runner) keeps its width and never breaks mid-number. */
 .table-wrap table.list-table td.cell { white-space: normal; overflow-wrap: break-word; }
-.table-foot { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding-top: 0.6rem;
-  color: var(--muted); font-size: 0.85rem; }
+.table-foot { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 12px 4px 0;
+  color: var(--muted); font-size: 12px; }
 .table-foot .page-count { margin-right: auto; }
 .page-btn { padding: 0.3rem 0.7rem; font: inherit; color: var(--text); cursor: pointer;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
@@ -518,8 +535,8 @@ form.inline { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end
 label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.9rem; color: var(--muted); }
 [hidden] { display: none !important; }
 input, select {
-  font: inherit; padding: 0.4rem 0.6rem; border-radius: var(--radius); border: 1px solid var(--border);
-  background: var(--surface); color: var(--text);
+  font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text);
 }
 label.check { flex-direction: row; align-items: flex-start; gap: 0.5rem; color: var(--text); }
 label.check input { margin-top: 0.3rem; }
@@ -905,36 +922,37 @@ a.agents-open {
    start from. The box is the surface a card has rather than the browser's
    own grey, so the page reads as one thing the app built. */
 .home-hero {
-  padding: 1.2rem 1.25rem;
-  margin: 0 0 1rem;
+  padding: 22px 24px;
+  border-radius: 14px;
+  margin: 0;
 }
 
 .home-title {
-  margin: 0 0 0.3rem;
+  margin: 0 0 4px;
+  font-size: 24px;
 }
 
 .home-desc {
-  margin: 0 0 0.9rem;
-  font-size: 0.9rem;
+  margin: 0;
 }
 
 /* One bordered box holds the textarea, the divider, the choices and the way
    out, as the mockup has it: the form is one thing, not four. */
 .home-boxwrap {
   border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-  padding: 0.7rem 0.85rem;
+  border-radius: 12px;
+  background: var(--bg);
+  margin-top: 14px;
 }
 
 .home-box {
   width: 100%;
-  min-height: 6rem;
+  min-height: 78px;
   margin: 0;
-  padding: 0;
+  padding: 14px 16px;
   font: inherit;
   line-height: 1.5;
-  resize: vertical;
+  resize: none;
   background: none;
   color: var(--text);
   border: 0;
@@ -942,7 +960,7 @@ a.agents-open {
 
 .home-box:focus { outline: none; }
 
-.home-box-sep { border-top: 1px solid var(--border); margin: 0.7rem -0.85rem; }
+.home-box-sep { border-top: 1px solid var(--border); margin: 0; }
 
 /* The choices are chips: one pill per choice, its name beside its control,
    and the row wraps rather than cutting when the window is narrow. A long
@@ -951,9 +969,10 @@ a.agents-open {
 .home-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 8px;
   align-items: center;
-  margin: 0 0 0.7rem;
+  padding: 10px 12px 0;
+  margin: 0;
 }
 
 .chip {
@@ -961,14 +980,15 @@ a.agents-open {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
-  padding: 0.35rem 0.7rem;
-  background: var(--surface);
+  padding: 5px 10px;
+  background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 8px;
   color: var(--text);
+  font-size: 13px;
   text-decoration: none;
 }
 
@@ -976,10 +996,12 @@ a.agents-open {
    sentence fragment ("Runs on hcc-dev"), not a label. */
 .chip-label {
   flex: none;
-  font-size: 0.78rem;
+  font-size: 12px;
   color: var(--muted);
 }
 
+/* The chip's controls wear no chrome of their own: the native select's
+   arrow is replaced by the small muted triangle the mockup writes. */
 .chip select,
 .chip input {
   min-width: 0;
@@ -990,7 +1012,10 @@ a.agents-open {
   color: inherit;
   font: inherit;
   text-overflow: ellipsis;
+  appearance: none;
+  -webkit-appearance: none;
 }
+.chip-caret { font-size: 10px; color: var(--muted); }
 
 .chip .home-cron { max-width: 8rem; }
 .chip-value, .chip-host, .chip-note { font-size: 0.8rem; }
@@ -1057,20 +1082,20 @@ a.agents-open {
 .home-examples {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 8px;
   align-items: center;
   justify-content: flex-start;
-  margin: 0 0 1rem;
+  margin: 12px 0 0;
 }
 
 .idea {
-  padding: 0.25rem 0.7rem;
+  padding: 6px 12px;
   background: none;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 8px;
   color: var(--muted);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -1082,56 +1107,58 @@ a.agents-open {
    link that goes deeper on the right. */
 .card-head {
   display: flex; align-items: baseline; justify-content: space-between;
-  gap: 0.5rem; margin: 0 0 0.6rem;
+  gap: 0.5rem; margin: 0;
 }
 .card-head h2 {
-  margin: 0; font-size: 0.85rem; color: var(--muted);
-  text-transform: uppercase; letter-spacing: 0.04em;
+  margin: 0 0 10px; font-size: 12px; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600;
 }
-.card-link { font-size: 0.8rem; color: var(--accent); text-decoration: none; flex: none; }
+.card-link { font-size: 12px; font-weight: 500; color: var(--accent); text-decoration: none; flex: none; }
 .card-link:hover { text-decoration: underline; }
 
 /* One waiting agent per row: the name, the reason, and the decision at the
    right, as the mockup has it. */
 .home-wait-row {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 0.75rem; padding: 0.55rem 0;
+  gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border);
 }
-.home-wait-row + .home-wait-row { border-top: 1px solid var(--border); }
-.home-wait-name { font-weight: 650; color: var(--text); text-decoration: none; }
-.home-wait-name:hover { text-decoration: underline; }
+.home-wait-row:last-child { border-bottom: 0; }
+/* The name wears the mockup's plain bold text, not a link's blue: the row's
+   dot already says why it waits. (.card a would otherwise paint it accent.) */
+.home-wait-row .home-wait-name { font-weight: 650; color: var(--text); text-decoration: none; }
+.home-wait-row .home-wait-name:hover { text-decoration: underline; }
 .home-wait-text { min-width: 0; }
 .home-wait-text p { margin: 0.15rem 0 0; font-size: 0.82rem; }
 
 /* The two numbers of today, side by side, with the curve under them. */
 .home-stats { display: flex; gap: 2rem; }
 .home-stat-label { font-size: 0.72rem; color: var(--muted); }
-.home-stat-num { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+.home-stat-num { font-size: 26px; font-weight: 700; line-height: 1.2; }
 .home-stat-sub { font-size: 0.78rem; color: var(--muted); }
 .home-stat-sub .good { color: var(--good); }
 .home-stat-sub .bad { color: var(--critical); }
 
 /* One runner per row: the dot says whether it answers, the words say what
    it is doing. */
-.home-runner-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0; }
+.home-runner-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .home-runner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-runner-state { margin-left: auto; flex: none; font-size: 0.8rem; }
 
 .home-recent-list { list-style: none; margin: 0; padding: 0; display: grid; }
-.home-recent-list li { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; padding: 0.4rem 0; }
-.home-recent-list li + li { border-top: 1px solid var(--border); }
+.home-recent-list li { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.home-recent-list li:last-child { border-bottom: 0; }
 .home-recent-list .dot { flex: none; }
 .home-recent-list a { color: var(--text); font-weight: 650; text-decoration: none; flex: none; }
 .home-recent-list a:hover { text-decoration: underline; }
 .home-recent-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-recent-time { margin-left: auto; flex: none; font-size: 0.8rem; }
-.spark { display: block; margin-top: 0.4rem; color: var(--accent); }
+.spark { display: block; width: 100%; height: 40px; margin-top: 8px; color: var(--accent); }
 
 .home-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 1rem;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 0;
 }
 
 /* --- the phone layout (plan call 7): below 700px the app is a chat app --- */

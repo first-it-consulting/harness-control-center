@@ -256,10 +256,18 @@ export function homeView(deps, opts) {
   });
   const create = h("button", {
     class: "primary home-create", type: "button", onclick: () => start(),
-  }, icon("play"), "Start");
+  }, icon("play", null, true), "Start");
   const chips = h("div", { class: "home-chips" });
   const cards = h("div", { class: "home-cards" });
   const recent = h("div", { class: "card home-recent" });
+
+  // The box grows with what is typed: a resize handle on a prompt is a
+  // handle nobody reaches for.
+  const grow = () => {
+    box.style.height = "auto";
+    box.style.height = box.scrollHeight + "px";
+  };
+  box.addEventListener("input", grow);
 
   whenSel.addEventListener("change", () => { cronBox.hidden = whenSel.value !== "cron"; });
   provSel.addEventListener("change", () => fillModels());
@@ -284,7 +292,9 @@ export function homeView(deps, opts) {
   }
 
   // A chip is one choice in a pill: its name beside its control, and the
-  // row wraps rather than cutting when the window is narrow.
+  // row wraps rather than cutting when the window is narrow. The small
+  // triangle the mockup writes after every control.
+  const caret = () => h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾");
   const choice = (where, label, ...controls) => h("span", { class: "chip chip-" + where },
     h("span", { class: "chip-label" }, label), ...controls);
 
@@ -310,12 +320,12 @@ export function homeView(deps, opts) {
       h("h1", { class: "home-title" }, "What should an agent do?"),
       h("p", { class: "home-desc muted" },
         "Describe a task. It runs in its own sandbox and can only use what you allow. You see everything before it starts."),
-      boxWrap),
-    h("div", { class: "home-examples" },
-      ...EXAMPLES.map((t) => h("button", {
-        class: "idea", type: "button",
-        onclick: () => { box.value = t; box.focus(); },
-      }, t))),
+      boxWrap,
+      h("div", { class: "home-examples" },
+        ...EXAMPLES.map((t) => h("button", {
+          class: "idea", type: "button",
+          onclick: () => { box.value = t; box.focus(); },
+        }, t)))),
     cards,
     recent);
 
@@ -408,21 +418,21 @@ export function homeView(deps, opts) {
         ? h("span", { class: "chip chip-runner" },
           h("span", { class: "chip-label" }, "Runs on"),
           h("span", { class: "muted" }, "the runners could not be read"))
-        : choice("runner", "Runs on", runnerSel),
-      choice("provider", "Model connection", provSel),
+        : choice("runner", "Runs on", runnerSel, caret()),
+      choice("provider", "Model connection", provSel, caret()),
       models.length > 0
-        ? choice("model", "Model", modelBtn, modelPop, ...modelExtras(),
+        ? choice("model", "Model", modelBtn, modelPop, caret(), ...modelExtras(),
           host ? h("span", { class: "chip-host muted" }, "on " + host) : null)
         : h("span", { class: "chip chip-model" },
           h("span", { class: "chip-label" }, "Model"),
           ...modelHint()),
-      choice("when", "When", whenSel, cronBox),
+      choice("when", "When", whenSel, cronBox, caret()),
       // Home's agent gets no tools: the chip says so and points at the
       // form, where tools are chosen from the runner's own catalog.
       h("a", {
         class: "chip chip-tools", href: "#/new",
         title: "The agent gets no tools unless you open the form and choose them.",
-      }, h("span", { class: "chip-label" }, "Tools"), h("span", { class: "chip-value" }, "none")),
+      }, h("span", { class: "chip-label" }, "Tools"), h("span", { class: "chip-value" }, "none"), caret()),
     ];
     actions.replaceChildren(edit, ...(models.length > 0 ? [create] : []));
     chips.replaceChildren(...blocks);
@@ -458,6 +468,7 @@ export function homeView(deps, opts) {
         ? "wants to reach " + ask.host + " — approve?"
         : why(a.jobState || a.status) || "waits for a decision from you.";
       return h("div", { class: "home-wait-row" },
+        dot(h, jobDot(a.jobState || a.status)),
         h("div", { class: "home-wait-text" },
           h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(a.name) }, a.name),
           h("p", { class: "muted" }, reason)),
@@ -560,8 +571,8 @@ export function homeView(deps, opts) {
   // axes, because the number beside it says what the shape only suggests.
   function sparkline(counts) {
     const NS = "http://www.w3.org/2000/svg";
-    const w = 120;
-    const hgt = 28;
+    const w = 200;
+    const hgt = 40;
     const max = Math.max(1, ...counts);
     const svg = document.createElementNS(NS, "svg");
     svg.setAttribute("class", "spark");

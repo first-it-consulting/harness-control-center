@@ -10,7 +10,7 @@
 // control.
 
 import { plainState } from "./states.js";
-import { icon } from "./icons.js";
+import { icon, logoMark } from "./icons.js";
 import { initTheme } from "./theme.js";
 
 // The sidebar groups, in order. Each item has an icon name (icons.js) and
@@ -119,27 +119,38 @@ export function mountShell(deps, mount) {
     class: "account", type: "button", "aria-haspopup": "true", "aria-expanded": "false",
     onclick: () => setAccountOpen(accountMenu.hidden),
   }, accountAvatar, h("span", { class: "account-text" }, accountName, accountSub),
-    icon("chevron", "account-caret"));
+    icon("chevronUp", "account-caret"));
   const accountWrap = h("div", { class: "account-wrap" }, account, accountMenu);
 
   // initials reduces a name to the letters the avatar wears: the first letter
-  // of two words ("My Phone" -> MP), or the first letter alone when there is
-  // only one ("You" -> Y). A name is never cut mid-word.
+  // of two words ("My Phone" -> MP), the whole word when a one-word name is
+  // two letters or fewer ("HW" -> HW), or the first letter alone otherwise
+  // ("You" -> Y). A name is never cut mid-word.
   function initials(name) {
     const words = String(name).trim().split(/\s+/).filter(Boolean);
     if (!words.length) return "?";
     if (words.length >= 2) return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
-    return words[0].charAt(0).toUpperCase();
+    const one = words[0];
+    return one.length <= 2 ? one.toUpperCase() : one.charAt(0).toUpperCase();
   }
   // paintAccount wears the name this face is signed in as: a paired device's
-  // own name, or "You" on the owner's browser - hcc has one owner and no
-  // username to show there.
+  // own name, the owner's name from the Control Center's own setting, or
+  // "You" until one is set.
+  let ownerName = "";
   function paintAccount() {
-    const name = deps.deviceName || "You";
+    const name = deps.deviceName || ownerName || "You";
     accountName.textContent = name;
     accountAvatar.textContent = initials(name);
   }
   paintAccount();
+  // The owner's name is one setting the Sign-in page holds; reading it here
+  // keeps the foot in step with it without every page asking again.
+  api("GET", "/api/account").then((d) => {
+    if (d && d.name) {
+      ownerName = d.name;
+      paintAccount();
+    }
+  }).catch(() => {});
 
   // The badge wears the Control Center's own version, read from the API so
   // no build has to remember to update it. It sits under the name: at the
@@ -153,13 +164,14 @@ export function mountShell(deps, mount) {
     brandVer.hidden = false;
   }).catch(() => {});
 
+  // The brand is the mark, the short name and the version on one line: the
+  // full name lives in the page title and the sign-in page, where there is
+  // room for it.
   const sidebar = h("aside", { class: "sidebar", id: "sidebar" },
     h("a", { class: "brand", href: "#/", title: "Harness Control Center" },
-      h("img", { src: "icon.svg", alt: "", width: "24", height: "24" }),
-      h("span", { class: "brand-text" },
-        h("span", { class: "brand-name" }, "Harness Control Center"),
-        brandVer),
-      h("span", { class: "brand-short" }, "HCC")),
+      logoMark("brand-mark"),
+      h("span", { class: "brand-name" }, "hcc"),
+      brandVer),
     nav, accountWrap);
 
   // --- the top bar: breadcrumb, search, theme, and the kill switch ---
@@ -333,14 +345,19 @@ export function mountShell(deps, mount) {
   }
 
   function row(a) {
-    const hint = a.approvals > 0 ? a.approvals + " approval" + (a.approvals === 1 ? "" : "s")
+    // The mockup's count: a small round yellow badge with the number, at the
+    // row's right. The words behind it say what the number means.
+    const count = a.approvals > 0 ? String(a.approvals) : null;
+    const words = a.approvals > 0
+      ? a.approvals + (a.approvals === 1 ? " approval" : " approvals") + " waiting"
       : a.waiting > 0 ? "waits for you" : "";
     return h("a", {
       class: "nav-item nav-agent", href: "#/agent/" + encodeURIComponent(a.name),
       title: a.name + " - " + agentWords(a), onclick: () => setOpen(false),
     }, h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
       h("span", { class: "nav-name" }, a.name),
-      hint ? h("span", { class: "nav-hint" }, hint) : null);
+      count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count)
+        : words ? h("span", { class: "nav-hint" }, words) : null);
   }
 
   function setBare(bare) {

@@ -31,6 +31,7 @@ const PATHS = {
   play: "M8 5v14l11-7z",
   plus: "M12 5v14M5 12h14",
   chevron: "M6 9l6 6 6-6",
+  chevronUp: "M6 15l6-6 6 6",
   dots: "M5 12h.01M12 12h.01M19 12h.01",
   external: "M14 4h6v6M20 4l-9 9M18 13v7H4V6h7",
   check: "M4 12l5 5L20 7",
@@ -40,10 +41,42 @@ const PATHS = {
 
 export const ICON_NAMES = Object.keys(PATHS);
 
-// icon(name, cls) returns an <svg> with one <path>. An unknown name falls
-// back to the dots glyph rather than throwing: a missing icon should not
-// take a page down with it.
-export function icon(name, cls) {
+// logoMark is the brand mark, the one the user picked: a shield holding a
+// small panel - the sandbox and what runs inside it. The shield takes the
+// colour of whatever it sits in (the accent in both themes); the panel and
+// its dot stay white on it.
+export function logoMark(cls) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  if (cls) svg.setAttribute("class", cls);
+  const shield = document.createElementNS(NS, "path");
+  shield.setAttribute("d", "M12 1.8l8.5 3.4v6.3c0 5.3-3.6 9.3-8.5 10.7C7.1 20.8 3.5 16.8 3.5 11.5V5.2z");
+  shield.setAttribute("fill", "currentColor");
+  const panel = document.createElementNS(NS, "rect");
+  panel.setAttribute("x", "8");
+  panel.setAttribute("y", "8.5");
+  panel.setAttribute("width", "8");
+  panel.setAttribute("height", "7");
+  panel.setAttribute("rx", "1.6");
+  panel.setAttribute("stroke", "#fff");
+  panel.setAttribute("stroke-width", "1.8");
+  const dot = document.createElementNS(NS, "circle");
+  dot.setAttribute("cx", "12");
+  dot.setAttribute("cy", "12");
+  dot.setAttribute("r", "1.2");
+  dot.setAttribute("fill", "#fff");
+  svg.append(shield, panel, dot);
+  return svg;
+}
+
+// icon(name, cls, fill) returns an <svg> with one <path>. An unknown name
+// falls back to the dots glyph rather than throwing: a missing icon should
+// not take a page down with it. With fill the glyph is a solid shape (the
+// mockup's play triangle is filled, not outlined).
+export function icon(name, cls, fill) {
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
@@ -53,8 +86,12 @@ export function icon(name, cls) {
   svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
   if (cls) svg.setAttribute("class", cls);
+  if (fill) {
+    svg.setAttribute("stroke", "none");
+  }
   const p = document.createElementNS(NS, "path");
   p.setAttribute("d", PATHS[name] || PATHS.dots);
+  if (fill) p.setAttribute("fill", "currentColor");
   svg.append(p);
   return svg;
 }

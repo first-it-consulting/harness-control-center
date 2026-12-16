@@ -603,6 +603,9 @@ class El {
     this.listeners = {};
     this.className = "";
     this._text = "";
+    // Views set inline style (the prompt box grows with what is typed); the
+    // stub keeps the object so nothing crashes on it.
+    this.style = {};
     // A details element starts closed, as in a browser: views set .open
     // and a person's toggle moves it.
     if (tag === "details") this.open = false;
@@ -972,6 +975,7 @@ for (let i = 0; i < 10; i++) {
 }
 const api = async (method, path) => {
   if (path === "/api/version") return { version: "v0.1.6" };
+  if (path === "/api/account") return { name: "HW" };
   if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
   return { agents, errors: {} };
 };
@@ -983,12 +987,23 @@ await new Promise((r) => setTimeout(r, 0));
 
 const sidebar = find(mount, ".sidebar");
 if (!sidebar) throw new Error("there is no sidebar");
-// The brand names the whole product on one line.
-if (!hasText(sidebar, "Harness Control Center")) throw new Error("the brand is not the full name");
-// The badge wears the version the API answered with, under the name.
+// The brand is the mark, the short name and the version on one line; the
+// full name rides in the link's title, as the sign-in page says it too.
+if (!hasText(sidebar, "hcc")) throw new Error("the brand is not the short name");
+const brand = find(sidebar, ".brand");
+if (!brand || brand.getAttribute("title") !== "Harness Control Center") {
+  throw new Error("the brand does not carry the full name");
+}
+if (!walk(brand).some((c) => hasClass(c, "brand-mark"))) throw new Error("the brand has no mark");
+// The badge wears the version the API answered with, on the same line.
 const ver = find(sidebar, ".brand-ver");
 if (!ver || ver.hidden === true || ver.textContent !== "v0.1.6") {
   throw new Error("the version badge is wrong: " + (ver && ver.textContent));
+}
+// The foot wears the owner's name, from the Control Center's own setting.
+const accName = find(sidebar, ".account-name");
+if (!accName || accName.textContent !== "HW") {
+  throw new Error("the foot does not wear the owner's name: " + (accName && accName.textContent));
 }
 // The nav items are the destinations, each with an icon in front.
 for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "Network",
@@ -1054,9 +1069,11 @@ const names = rows.map((r) => r.textContent);
 if (!names[0].includes("ask") || !names[1].includes("busy")) {
   throw new Error("the order is not needs-you then running: " + names.join("/"));
 }
-// The hint says how much there is to do, not just that there is something.
-if (!names[0].includes("1 approval")) {
-  throw new Error("the hint does not say how much waits: " + names[0]);
+// The badge says how much there is to do, not just that there is something.
+const badge0 = walk(rows[0]).find((c) => hasClass(c, "nav-badge"));
+if (!badge0 || badge0.textContent !== "1"
+  || !String(badge0.getAttribute("title") || "").includes("1 approval")) {
+  throw new Error("the badge does not say how much waits: " + names[0]);
 }
 if (rows[0].getAttribute("href") !== "#/agent/ask") {
   throw new Error("an agent row does not open its agent page: " + rows[0].getAttribute("href"));
@@ -1207,13 +1224,14 @@ if (!logouted) throw new Error("the button did not reach onLogout");
   }
 }
 
-// The foot wears the signed-in face: a name, the initials it reduces to, and
-// the small second line naming what the menu holds.
+// The foot wears the signed-in face: the owner's name from the Control
+// Center's own setting, the initials it reduces to, and the small second
+// line naming what the menu holds.
 {
   const foot = find(sidebar, ".account");
-  if (!hasText(foot, "You")) throw new Error("the browser foot does not say who is signed in: " + foot.textContent);
+  if (!hasText(foot, "HW")) throw new Error("the foot does not wear the owner's name: " + foot.textContent);
   const av = find(foot, ".avatar");
-  if (!av || av.textContent !== "Y") throw new Error("the avatar is not the name's initials: " + (av && av.textContent));
+  if (!av || av.textContent !== "HW") throw new Error("the avatar is not the name's initials: " + (av && av.textContent));
   if (!hasText(foot, "Devices · Sign-in")) throw new Error("the foot does not name its menu: " + foot.textContent);
 
   const m4 = document.createElement("body");
@@ -1222,6 +1240,12 @@ if (!logouted) throw new Error("the button did not reach onLogout");
   if (!hasText(foot4, "My Phone")) throw new Error("a paired device does not show its own name");
   const av4 = find(foot4, ".avatar");
   if (av4.textContent !== "MP") throw new Error("the device avatar is " + av4.textContent);
+}
+// With no name readable - an unreachable Control Center, or none set - the
+// browser face is "You".
+{
+  const foot3 = find(mount3, ".account");
+  if (!hasText(foot3, "You")) throw new Error("a Control Center without a name does not say You: " + foot3.textContent);
 }
 console.log("OK");
 `

@@ -218,6 +218,8 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("POST /api/runners/{runner}/install", s.startRunnerInstall)
 	mux.HandleFunc("GET /api/runner-version", s.runnerVersion)
 	mux.HandleFunc("GET /api/version", s.version)
+	mux.HandleFunc("GET /api/account", s.accountGet)
+	mux.HandleFunc("PUT /api/account", s.accountSet)
 	mux.HandleFunc("POST /api/kill", s.killAll)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/agents", s.agents)
