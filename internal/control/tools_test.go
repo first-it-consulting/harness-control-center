@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -122,7 +123,10 @@ func TestToolCacheThroughTheUI(t *testing.T) {
 // the owner looking at the wrong machine.
 func TestToolCacheWhenTheRunnerIsDown(t *testing.T) {
 	ts := newTestServer(t)
-	addRunner(t, ts, "down", "/nonexistent/hcc.sock")
+	// A path that is absolute and clean on every platform but never exists,
+	// so the runner reads as down: "/nonexistent/..." is not absolute on
+	// Windows and the Control Center would reject it before it could be down.
+	addRunner(t, ts, "down", filepath.Join(t.TempDir(), "hcc.sock"))
 
 	var views []RunnerView
 	if code := ts.do(http.MethodGet, "/api/runners", nil, &views); code != http.StatusOK {
