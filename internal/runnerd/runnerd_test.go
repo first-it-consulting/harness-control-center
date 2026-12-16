@@ -119,7 +119,7 @@ func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (san
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
 		Provider:      testProvider{},
-		Images:        []string{"base"},
+		Images:        []string{"base", "claude-code"},
 		MaxConcurrent: 2,
 		Console:       ConsoleFunc(state, log),
 		Results:       ResultsFunc(state),
@@ -649,7 +649,7 @@ func TestHistorySurvivesRestart(t *testing.T) {
 func TestInfo(t *testing.T) {
 	d := startDaemon(t)
 	st, err := d.client.Info(context.Background())
-	if err != nil || st.Target != "local" || !slices.Equal(st.Images, []string{"base"}) || st.MaxConcurrent != 2 || st.Killed {
+	if err != nil || st.Target != "local" || !slices.Equal(st.Images, []string{"base", "claude-code"}) || st.MaxConcurrent != 2 || st.Killed {
 		t.Fatalf("Info = %+v, %v", st, err)
 	}
 	if err := d.client.KillAll(context.Background()); err != nil {
@@ -722,7 +722,7 @@ func TestApprovalAPI(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	approvers := make(chan runner.Approver, 1)
 	r, err := runner.New(runner.Config{
-		Provider: testProvider{}, Images: []string{"base"},
+		Provider: testProvider{}, Images: []string{"base", "claude-code"},
 		Egress: func(ej runner.EgressJob) (sandbox.Proxy, error) {
 			approvers <- ej.Approve
 			return nopProxy{}, nil

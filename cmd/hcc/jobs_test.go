@@ -68,7 +68,7 @@ func startTestRunner(t *testing.T) string {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
 		Provider: cliProvider{},
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) {
 			return cliNoProxy{}, nil
 		},

@@ -57,7 +57,7 @@ metadata: {name: m}
 spec:
   runtime: claude-code
   prompt: block
-  sandbox: {image: base}
+  sandbox: {image: claude-code}
   mcp:
     servers: [{name: gh, plugin: gh-mcp}]
   approvals: {requireFor: [mcp.gh.delete_repo]}
@@ -68,7 +68,7 @@ func TestMCPPluginRelay(t *testing.T) {
 	var mu sync.Mutex
 	ejs := map[string]EgressJob{}
 	sp := &scriptProvider{specs: map[string]sandbox.Spec{}}
-	r, err := New(Config{Provider: sp, Images: []string{"base"}, MCP: fm, ApprovalTimeout: time.Minute,
+	r, err := New(Config{Provider: sp, Images: []string{"base", "claude-code"}, MCP: fm, ApprovalTimeout: time.Minute,
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			mu.Lock()
 			ejs[ej.JobID] = ej
@@ -153,7 +153,7 @@ func TestMCPPluginRelay(t *testing.T) {
 }
 
 func TestMCPPluginMustBeInstalled(t *testing.T) {
-	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, MCP: &fakeMCP{},
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, MCP: &fakeMCP{},
 		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestMCPPluginMustBeInstalled(t *testing.T) {
 	if _, err := r.Submit(h); err == nil || !strings.Contains(err.Error(), "MCP server gh") {
 		t.Errorf("Submit = %v", err)
 	}
-	r2, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, // no MCP plugins at all
+	r2, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, // no MCP plugins at all
 		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestMCPRelayRefusesAmbiguousCalls(t *testing.T) {
 	fm := &fakeMCP{}
 	var mu sync.Mutex
 	ejs := map[string]EgressJob{}
-	r, err := New(Config{Provider: &scriptProvider{specs: map[string]sandbox.Spec{}}, Images: []string{"base"}, MCP: fm,
+	r, err := New(Config{Provider: &scriptProvider{specs: map[string]sandbox.Spec{}}, Images: []string{"base", "claude-code"}, MCP: fm,
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			mu.Lock()
 			ejs[ej.JobID] = ej
@@ -256,7 +256,7 @@ func startRelay(t *testing.T, doc string, fm MCPPlugins) func(body string) strin
 	t.Helper()
 	var mu sync.Mutex
 	ejs := map[string]EgressJob{}
-	r, err := New(Config{Provider: &scriptProvider{specs: map[string]sandbox.Spec{}}, Images: []string{"base"}, MCP: fm,
+	r, err := New(Config{Provider: &scriptProvider{specs: map[string]sandbox.Spec{}}, Images: []string{"base", "claude-code"}, MCP: fm,
 		ApprovalTimeout: time.Minute,
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			mu.Lock()

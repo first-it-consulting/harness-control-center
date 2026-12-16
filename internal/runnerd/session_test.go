@@ -32,7 +32,7 @@ func startSessionDaemon(t *testing.T) *Client {
 	dir := shortTempDir(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
-		Provider: testProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+		Provider: testProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
 	})
 	if err != nil {
@@ -193,7 +193,7 @@ func TestEndSessionIgnoresTheBody(t *testing.T) {
 	dir := shortTempDir(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
-		Provider: testProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+		Provider: testProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
 	})
 	if err != nil {

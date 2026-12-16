@@ -41,6 +41,38 @@ func TestParseMinimalAppliesSafeDefaults(t *testing.T) {
 	}
 }
 
+// TestParseAgentRuntimeDefaultsToAgentImage pins hcc-uw16: runtime
+// claude-code with no image named runs the claude-code image, not the
+// empty base one. A base VM finds no agent and the run ends without one,
+// so the defaults - the single source, the UI names no image for the
+// agent runtime - pair the runtime with an image that carries it.
+func TestParseAgentRuntimeDefaultsToAgentImage(t *testing.T) {
+	h, err := Parse([]byte(minimal))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Sandbox.Image != RuntimeClaudeCode {
+		t.Errorf("image = %q, want the agent image %q", h.Spec.Sandbox.Image, RuntimeClaudeCode)
+	}
+	// The image written down stays as written, agent image or not.
+	h2, err := Parse([]byte(minimal + "  sandbox: {image: claude-code}\n"))
+	if err != nil {
+		t.Fatalf("Parse with the image named: %v", err)
+	}
+	if h2.Spec.Sandbox.Image != RuntimeClaudeCode {
+		t.Errorf("image = %q, want %q", h2.Spec.Sandbox.Image, RuntimeClaudeCode)
+	}
+	// A runtime that is not the agent carries no such promise: it keeps
+	// the plain default.
+	h3, err := Parse([]byte(strings.Replace(minimal, "runtime: claude-code", "runtime: plugin", 1)))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h3.Spec.Sandbox.Image != DefaultImage {
+		t.Errorf("image = %q, want the default %q", h3.Spec.Sandbox.Image, DefaultImage)
+	}
+}
+
 func TestParseFull(t *testing.T) {
 	doc := minimal + `
   target: server:homelab-01
@@ -108,6 +140,8 @@ func TestParseRejects(t *testing.T) {
 		{"negative timeout", minimal + "  sandbox: {timeout: -1m}\n", "spec.sandbox.timeout"},
 		{"bad duration", minimal + "  sandbox: {timeout: forever}\n", "invalid duration"},
 		{"image traversal", minimal + "  sandbox: {image: base/../../etc}\n", "spec.sandbox.image"},
+		// hcc-uw16: the agent runtime on the image with no agent in it.
+		{"agent runtime on the empty image", minimal + "  sandbox: {image: base}\n", "needs an image that carries an agent"},
 		{"too many cpus", minimal + "  sandbox: {cpus: 999}\n", "spec.sandbox.cpus"},
 		{"budget too high", minimal + "  budget: {maxCostUSD: 100000}\n", "maxCostUSD"},
 		{"negative budget", minimal + "  budget: {maxCostUSD: -1}\n", "maxCostUSD"},

@@ -573,7 +573,7 @@ func startRunnerTuned(t *testing.T, tune func(runner.Config) runner.Config) stri
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	cfg := tune(runner.Config{Provider: uiProvider{}, Images: []string{"base"}, MaxConcurrent: 2,
+	cfg := tune(runner.Config{Provider: uiProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 2,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state)})
 	r, err := runner.New(cfg)
 	if err != nil {
@@ -1048,7 +1048,7 @@ func startSessionRunnerJob(t *testing.T) (string, *runner.Runner) {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	r, err := runner.New(runner.Config{Provider: uiProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+	r, err := runner.New(runner.Config{Provider: uiProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state),
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
 	if err != nil {

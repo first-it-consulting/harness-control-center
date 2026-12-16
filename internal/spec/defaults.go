@@ -74,7 +74,16 @@ func (h *Harness) ApplyDefaults() {
 		s.Target = DefaultTarget
 	}
 	if s.Sandbox.Image == "" {
-		s.Sandbox.Image = DefaultImage
+		// An agent runtime needs an image that carries it: runtime
+		// claude-code with no image named runs the claude-code image, not
+		// the empty base one. A base VM finds no agent and the run ends
+		// without one (hcc-uw16); Validate refuses the combination when
+		// it is written down instead of defaulted.
+		if s.Runtime == RuntimeClaudeCode {
+			s.Sandbox.Image = RuntimeClaudeCode
+		} else {
+			s.Sandbox.Image = DefaultImage
+		}
 	}
 	if s.Sandbox.CPUs == 0 {
 		s.Sandbox.CPUs = DefaultCPUs

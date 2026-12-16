@@ -23,7 +23,7 @@ func newCacheRunner(t *testing.T, mirror *mirrorFixture, cache *tools.Cache) *Ru
 	}
 	cfg := Config{
 		Provider: newFakeProvider(),
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Tools:    map[string]*tools.Catalog{"base": cat},
 	}
 	if mirror != nil {
@@ -164,7 +164,7 @@ func TestToolCacheStatusWhenTheMirrorIsDown(t *testing.T) {
 	}
 	r, err := New(Config{
 		Provider:    newFakeProvider(),
-		Images:      []string{"base"},
+		Images:      []string{"base", "claude-code"},
 		Tools:       map[string]*tools.Catalog{"base": cat},
 		ToolSources: map[string]tools.Source{"base": {Mirror: "https://mirror.invalid/alpine", Repos: []string{"main"}, Keys: t.TempDir()}},
 		ToolCache:   cache,

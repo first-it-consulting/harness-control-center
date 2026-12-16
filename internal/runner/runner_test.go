@@ -87,7 +87,7 @@ metadata: {name: hello}
 spec:
   runtime: claude-code
   prompt: hi
-  sandbox: {image: base, cpus: 2, memoryMiB: 512, timeout: 10m}
+  sandbox: {image: claude-code, cpus: 2, memoryMiB: 512, timeout: 10m}
 `
 
 func harness(t *testing.T, extra string) *spec.Harness {
@@ -104,7 +104,7 @@ func newRunner(t *testing.T, p *fakeProvider, maxConcurrent int) *Runner {
 	var n atomic.Int32
 	r, err := New(Config{
 		Provider:      p,
-		Images:        []string{"base"},
+		Images:        []string{"base", "claude-code"},
 		MaxConcurrent: maxConcurrent,
 		NewID:         func() string { return fmt.Sprintf("job-%d", n.Add(1)) },
 	})
@@ -169,7 +169,7 @@ func TestSubmitRunsToSuccessWithFullEventTrail(t *testing.T) {
 
 	s := p.startedSpecs()[0]
 	if s.ID != id || s.CPUs != 2 || s.MemoryMiB != 512 || s.Timeout != 10*time.Minute ||
-		s.Image != "base" || len(s.BootArgs) != 0 {
+		s.Image != "claude-code" || len(s.BootArgs) != 0 {
 		t.Errorf("sandbox spec = %+v", s)
 	}
 }
@@ -223,7 +223,7 @@ func toolsRunner(t *testing.T, p *fakeProvider) *Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(Config{Provider: p, Images: []string{"base", "plain"}, Tools: map[string]*tools.Catalog{"base": cat}})
+	r, err := New(Config{Provider: p, Images: []string{"base", "plain", "claude-code"}, Tools: map[string]*tools.Catalog{"claude-code": cat}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestToolsComeFromTheImageCatalog(t *testing.T) {
 	if task.Tools == nil || !slices.Equal(task.Tools.Packages, want.Packages) || !slices.Equal(task.Tools.Files, want.Files) {
 		t.Errorf("task tools = %+v, want %+v", task.Tools, want)
 	}
-	if got := r.Status().Tools; !slices.Equal(got["base"], []string{"make@4.4.1-r2", "python3@3.12.8-r1"}) || len(got) != 1 {
+	if got := r.Status().Tools; !slices.Equal(got["claude-code"], []string{"make@4.4.1-r2", "python3@3.12.8-r1"}) || len(got) != 1 {
 		t.Errorf("status tools = %v", got)
 	}
 
@@ -395,7 +395,7 @@ func TestKillSwitch(t *testing.T) {
 func TestShutdown(t *testing.T) {
 	p := newFakeProvider()
 	p.block = true
-	r, err := New(Config{Provider: p, Images: []string{"base"}})
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestWaitingTransitions(t *testing.T) {
 func TestJobReportsSession(t *testing.T) {
 	// A session needs a model, a model needs the egress proxy, so this
 	// runner has one (a nop proxy: the job never starts a real network).
-	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, MaxConcurrent: 2,
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, MaxConcurrent: 2,
 		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -560,7 +560,7 @@ func TestRejectsOtherTargets(t *testing.T) {
 		t.Errorf("local runner accepted a remote harness: %v", err)
 	}
 
-	remote, err := New(Config{Provider: p, Target: "server:homelab-01", Images: []string{"base"}})
+	remote, err := New(Config{Provider: p, Target: "server:homelab-01", Images: []string{"base", "claude-code"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +587,7 @@ func TestConsoleIsClosedWhenJobEnds(t *testing.T) {
 	rec := &closeRecorder{Writer: io.Discard}
 	r, err := New(Config{
 		Provider: newFakeProvider(),
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Console:  func(string) io.Writer { return rec },
 	})
 	if err != nil {
@@ -670,7 +670,7 @@ func TestNetworkGetsPerJobProxy(t *testing.T) {
 	var asked []string
 	r, err := New(Config{
 		Provider: p,
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			asked = append(asked, ej.Harness.Metadata.Name+"/"+ej.JobID)
 			return nopProxy{job: ej.JobID}, nil
@@ -707,7 +707,7 @@ func TestNetworkGetsPerJobProxy(t *testing.T) {
 func TestEgressFactoryErrorRejectsJob(t *testing.T) {
 	r, err := New(Config{
 		Provider: newFakeProvider(),
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(EgressJob) (sandbox.Proxy, error) {
 			return nil, errors.New("no subnet")
 		},
@@ -735,7 +735,7 @@ func TestTaskReachesTheSandbox(t *testing.T) {
 	p := newFakeProvider()
 	r, err := New(Config{
 		Provider: p,
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress:   func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
 	})
 	if err != nil {
@@ -805,7 +805,7 @@ func TestAgentExitStatusDecidesTheOutcome(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			r, err := New(Config{Provider: consoleProvider{out: tt.console}, Images: []string{"base"}})
+			r, err := New(Config{Provider: consoleProvider{out: tt.console}, Images: []string{"base", "claude-code"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -876,7 +876,7 @@ func TestBudgetStopsTheJob(t *testing.T) {
 	meters := make(chan *budget.Meter, 1)
 	r, err := New(Config{
 		Provider: budgetProvider{},
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			meters <- ej.Meter
 			return nopProxy{}, nil
@@ -929,7 +929,7 @@ func diskHarness(t *testing.T, mib int) *spec.Harness {
 
 func resultsRunner(t *testing.T, p *fakeProvider, store func(string, io.Reader, int64) (results.Summary, error)) *Runner {
 	t.Helper()
-	r, err := New(Config{Provider: p, Images: []string{"base"}, Results: store, MaxDiskMiB: 4096,
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, Results: store, MaxDiskMiB: 4096,
 		NewID: func() string { return "job-1" }})
 	if err != nil {
 		t.Fatal(err)
@@ -1050,7 +1050,7 @@ func (s *memStore) get(id string) Job {
 func TestJobsArePersistedOnEveryChange(t *testing.T) {
 	store := newMemStore()
 	p := newFakeProvider()
-	r, err := New(Config{Provider: p, Images: []string{"base"}, Store: store, NewID: func() string { return "job-1" }})
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, Store: store, NewID: func() string { return "job-1" }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1077,7 +1077,7 @@ func TestLoadMarksUnfinishedJobsFailedAndRecovers(t *testing.T) {
 		Job{ID: "../bad", State: StateSucceeded},
 	)
 	var recovered []string
-	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, Store: store,
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Store: store,
 		Recover: func(_ context.Context, ids []string) error { recovered = append(recovered, ids...); return nil },
 		NewID:   func() string { return "job-old" }, // collides with a stored job at first
 	})
@@ -1133,7 +1133,7 @@ func TestPrune(t *testing.T) {
 	}
 	stored = append(stored, Job{ID: "job-running", State: StateRunning, Created: now.Add(-30 * 24 * time.Hour)})
 	store := newMemStore(stored...)
-	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, Store: store, Now: func() time.Time { return now }})
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Store: store, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1195,7 +1195,7 @@ func TestSecretsReachOnlyTheTask(t *testing.T) {
 	asked := 0
 	r, err := New(Config{
 		Provider: p,
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Console: func(string) io.Writer {
 			return writerFunc(func(b []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return console.Write(b) })
 		},
@@ -1332,7 +1332,7 @@ func TestToolsDenyListReadsTheConfiguredFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(Config{Provider: p, Images: []string{"base"}, Tools: map[string]*tools.Catalog{"base": cat},
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, Tools: map[string]*tools.Catalog{"claude-code": cat},
 		ToolsDenyFile: file})
 	if err != nil {
 		t.Fatal(err)
@@ -1458,9 +1458,9 @@ func toolsAllowCatalogAndMirror(t *testing.T, oldTool string) {
 	p := newFakeProvider()
 	r, err := New(Config{
 		Provider:    p,
-		Images:      []string{"base"},
-		Tools:       map[string]*tools.Catalog{"base": cat},
-		ToolSources: map[string]tools.Source{"base": mirror.Source()},
+		Images:      []string{"base", "claude-code"},
+		Tools:       map[string]*tools.Catalog{"claude-code": cat},
+		ToolSources: map[string]tools.Source{"claude-code": mirror.Source()},
 		ToolCache:   cache,
 	})
 	if err != nil {

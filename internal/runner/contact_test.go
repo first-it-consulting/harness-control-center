@@ -13,7 +13,7 @@ func contactEnv(t *testing.T, timeout time.Duration, last time.Time, save func(t
 	clock := &fakeClock{}
 	clock.set("2026-10-25 10:30")
 	r, err := New(Config{
-		Provider: newFakeProvider(), Images: []string{"base"}, Now: clock.Now,
+		Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Now: clock.Now,
 		ContactTimeout: timeout, LastContact: last, SaveContact: save,
 	})
 	if err != nil {

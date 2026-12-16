@@ -40,7 +40,7 @@ func startSettingsRunner(t *testing.T, provider uiProvider) (sock, config string
 	}
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	r, err := runner.New(runner.Config{Provider: provider, Images: []string{"base"}, MaxConcurrent: 1,
+	r, err := runner.New(runner.Config{Provider: provider, Images: []string{"base", "claude-code"}, MaxConcurrent: 1,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state),
 		ToolsDenyFile: cfg.ToolsDenyFile})
 	if err != nil {
@@ -147,7 +147,7 @@ func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
 	}
 
 	// A job asking for jq gets as far as the runner and is stopped there.
-	wants := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  sandbox: {image: base}\n  permissions: {tools: {install: [jq]}}", 1)
+	wants := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  sandbox: {image: claude-code}\n  permissions: {tools: {install: [jq]}}", 1)
 	submit := func() int {
 		var out map[string]any
 		return ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}, &out)
