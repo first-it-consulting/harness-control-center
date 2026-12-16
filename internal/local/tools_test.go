@@ -372,3 +372,99 @@ func TestFillToolsSourceNothingToDo(t *testing.T) {
 		t.Errorf("a half-written config was left: %v", err)
 	}
 }
+
+// TestUpgrade repairs an install set up before the mirror was configured
+// (hcc-l8zw): its runner.yaml names only the catalog drive, and the keys
+// directory does not exist. A newer hcc starting over it must add the
+// pinned keys and the mirror without the user re-running setup, without
+// touching what the file already says, and without downloading anything.
+func TestUpgrade(t *testing.T) {
+	l := Layout{Dir: t.TempDir()}
+	old := "# Written by \"hcc local up\"; change it in the Control Center.\n" +
+		"target: local\n" +
+		"runnerUser: agent\n" +
+		"maxConcurrent: 3\n" +
+		"stateDir: " + l.path("state") + "\n" +
+		"provider: vz\n" +
+		"vz:\n" +
+		"  stagingDir: " + l.path("staging") + "\n" +
+		"  imageRoot: " + l.images() + "\n" +
+		"credentials: " + l.credentials() + "\n" +
+		"network:\n" +
+		"  proxyPort: 3128\n" +
+		"images:\n" +
+		"  base:\n" +
+		"    kernel: " + l.kernel() + "\n" +
+		"    rootfs: " + l.baseRootFS() + "\n" +
+		"  claude-code:\n" +
+		"    kernel: " + l.kernel() + "\n" +
+		"    rootfs: " + l.claudeRootFS() + "\n" +
+		"    tools:\n" +
+		"      drive: " + l.tools() + "\n" +
+		"      packages: " + l.toolsList() + "\n"
+	if err := os.WriteFile(l.Config(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(l.keys()); !os.IsNotExist(err) {
+		t.Fatalf("the keys directory should not exist yet: %v", err)
+	}
+
+	changed, err := l.Upgrade()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("an old config was left without a mirror")
+	}
+	got, err := os.ReadFile(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	for _, want := range []string{
+		"mirror: " + mirrorURL(), "arch: aarch64", "keys: " + l.keys(),
+		// What the file already said stays.
+		"runnerUser: agent", "maxConcurrent: 3", "proxyPort: 3128",
+		"drive: " + l.tools(), "packages: " + l.toolsList(),
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the repaired config lacks %q:\n%s", want, s)
+		}
+	}
+	for _, r := range mirrorRepos {
+		if !strings.Contains(s, "- "+r+"\n") {
+			t.Errorf("no %s repository:\n%s", r, s)
+		}
+	}
+	// The pinned keys are on disk, where the runner reads them.
+	entries, err := os.ReadDir(l.keys())
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("the keys directory was not written: %v", err)
+	}
+	// The repaired file is one the runner accepts, and it now names a
+	// mirror for its tools.
+	c, err := runnerd.LoadConfig(l.Config())
+	if err != nil {
+		t.Fatalf("the repaired config does not load: %v\n%s", err, s)
+	}
+	if src := c.ToolSources()["claude-code"]; src.Mirror == "" {
+		t.Error("the repaired config still has no mirror")
+	}
+
+	// Running it again changes nothing.
+	if again, err := l.Upgrade(); err != nil || again {
+		t.Errorf("a repaired config was changed again: %v, %v", again, err)
+	}
+
+	// A layout that was never set up is left alone: no config, no keys.
+	fresh := Layout{Dir: t.TempDir()}
+	if changed, err := fresh.Upgrade(); err != nil || changed {
+		t.Errorf("Upgrade on a fresh layout = %v, %v, want nothing to do", changed, err)
+	}
+	if _, err := os.Stat(fresh.Config()); !os.IsNotExist(err) {
+		t.Error("Upgrade wrote a config where none existed")
+	}
+	if _, err := os.Stat(fresh.keys()); !os.IsNotExist(err) {
+		t.Error("Upgrade wrote keys where none were asked for")
+	}
+}

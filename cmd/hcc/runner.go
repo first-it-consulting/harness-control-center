@@ -12,12 +12,14 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/credentials"
 	"github.com/first-it-consulting/harness-control-center/internal/egress"
+	"github.com/first-it-consulting/harness-control-center/internal/local"
 	"github.com/first-it-consulting/harness-control-center/internal/plugins"
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
@@ -63,12 +65,51 @@ func cmdServe(args []string, stderr io.Writer) int {
 	return exitOK
 }
 
+// upgradeLocalConfig repairs the local Mac runner's files when a newer hcc
+// starts over an older one (hcc-l8zw): a runner.yaml an older "hcc local
+// up" wrote names only the catalog drive, and the pinned keys have no
+// directory at all. The repair is idempotent, adds only what is missing
+// and downloads nothing; the runner starts either way - a repair that
+// fails leaves the image's own catalog working, so it is said, not fatal.
+func upgradeLocalConfig(configPath string, log *slog.Logger) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	l, err := local.DefaultLayout()
+	if err != nil {
+		return
+	}
+	upgradeLocal(l, configPath, log)
+}
+
+// upgradeLocal is upgradeLocalConfig's testable half: it repairs l's own
+// files when configPath is the config this runner serves, and leaves any
+// other config alone.
+func upgradeLocal(l local.Layout, configPath string, log *slog.Logger) {
+	abs, err := filepath.Abs(configPath)
+	if err != nil {
+		return
+	}
+	want, err := filepath.Abs(l.Config())
+	if err != nil || abs != want {
+		return
+	}
+	changed, err := l.Upgrade()
+	switch {
+	case err != nil:
+		log.Warn("the local runner's tool settings could not be repaired; only the image's own catalog is on offer", "err", err)
+	case changed:
+		log.Info("added the package mirror and keys to the local runner's settings (they were missing from an older setup)")
+	}
+}
+
 func serve(configPath string, log *slog.Logger) error {
 	// The runner itself never needs root; only the jailer does (via the
 	// sandbox Host). Refusing root keeps that boundary real.
 	if os.Geteuid() == 0 {
 		return errors.New("refusing to run as root: run the runner as an unprivileged user")
 	}
+	upgradeLocalConfig(configPath, log)
 	cfg, err := runnerd.LoadConfig(configPath)
 	if err != nil {
 		return err

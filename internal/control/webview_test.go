@@ -4012,6 +4012,113 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// TestToolsPickerWhenNoMirrorIsConfigured: a runner whose runner.yaml
+// names no mirror at all (an install set up before on-demand tools, or
+// one whose setup lost the keys) is not a mirror that is down. Saying
+// "not answering" sends the owner looking at the network; the fact is the
+// setup, and the fix is different (hcc-l8zw). A typed name can never
+// resolve without a mirror, so it is not offered.
+func TestToolsPickerWhenNoMirrorIsConfigured(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: { "claude-code": ["git@2.47-r0"] } } }];
+  if (path.startsWith("/api/runners/local/tools/available")) return { names: ["git"], mirror: "none" };
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+await settle(); await settle();
+const text = root.textContent || "";
+// The catalog's tools are still offered...
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a missing mirror took the runner's own tools away");
+}
+// ...and the page says the mirror is not configured, not that it is down.
+if (!text.includes("has no package mirror configured")) {
+  throw new Error("the page does not say the mirror is unconfigured: " + text.slice(0, 400));
+}
+if (text.includes("its package mirror is not answering")) {
+  throw new Error("the page calls an unconfigured mirror down: " + text.slice(0, 400));
+}
+// A typed name can never resolve without a mirror: it is not offered.
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "nosuchtool";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (byClass("picker-free").length !== 0) {
+  throw new Error("a typed name is offered although no mirror could ever resolve it");
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestToolsPickerWhenTheMirrorWasNeverAsked: a configured mirror this
+// runner has not contacted yet is not "not answering" either - calling a
+// mirror that was never asked unreachable would be a lie (the runner's
+// own words for this state).
+func TestToolsPickerWhenTheMirrorWasNeverAsked(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: { "claude-code": ["git@2.47-r0"] } } }];
+  if (path.startsWith("/api/runners/local/tools/available")) return { names: ["git"], mirror: "untried" };
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") {
+    return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
+      maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: [],
+      defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
+  }
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" }, spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  return {};
+};
+const root = document.createElement("div");
+const appendKids = (el, kids) => { for (const c of kids.flat()) { if (c === undefined || c === null || c === false) continue; el.append(c); } };
+const ui = { h, api,
+  set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
+  show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
+  fail: (e) => { throw e; },
+  say: () => {}, runDialog: () => {}, checkBlock: () => [] };
+await harnessEditor(ui, "", "");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+await settle(); await settle();
+const text = root.textContent || "";
+if (!text.includes("has not been asked yet")) {
+  throw new Error("the page does not say the mirror was never asked: " + text.slice(0, 400));
+}
+if (text.includes("its package mirror is not answering")) {
+  throw new Error("the page calls an unasked mirror down: " + text.slice(0, 400));
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 // TestRunnersLocalFirst checks the runners page's order and the one card
 // for this Mac: its runner comes first and the others by name; while it
 // is not ready a setup card stands in its place; once ready, its card

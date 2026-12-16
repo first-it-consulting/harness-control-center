@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/local"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
@@ -403,5 +404,57 @@ func TestRunSupervisorBundle(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestUpgradeLocalRepairsTheLocalConfig pins the upgrade path of hcc-l8zw:
+// a Mac runner whose runner.yaml an older "hcc local up" wrote (only the
+// catalog drive, no mirror, no keys directory) gets the pinned mirror and
+// keys the first time a newer hcc serves it - and a config that is not the
+// local one is left alone.
+func TestUpgradeLocalRepairsTheLocalConfig(t *testing.T) {
+	dir := t.TempDir()
+	l := local.Layout{Dir: dir}
+	images := filepath.Join(dir, "images")
+	old := "target: local\nrunnerUser: agent\nprovider: vz\n" +
+		"stateDir: " + filepath.Join(dir, "state") + "\n" +
+		"vz:\n" +
+		"  stagingDir: " + filepath.Join(dir, "staging") + "\n" +
+		"  imageRoot: " + images + "\n" +
+		"images:\n" +
+		"  claude-code:\n" +
+		"    kernel: " + filepath.Join(images, "kernel", "Image") + "\n" +
+		"    rootfs: " + filepath.Join(images, "claude-code", "rootfs.ext4") + "\n" +
+		"    tools:\n" +
+		"      drive: " + filepath.Join(images, "claude-code", "tools.ext4") + "\n" +
+		"      packages: " + filepath.Join(images, "claude-code", "tools.txt") + "\n"
+	if err := os.WriteFile(l.Config(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.DiscardHandler)
+	upgradeLocal(l, l.Config(), log)
+	c, err := runnerd.LoadConfig(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := c.ToolSources()["claude-code"]
+	if src.Mirror == "" || len(src.Repos) == 0 || src.Keys == "" {
+		t.Errorf("the local config was not repaired: %+v", src)
+	}
+	if _, err := os.Stat(l.Config() + ".new"); !os.IsNotExist(err) {
+		t.Error("a half-written config was left")
+	}
+
+	// A runner served from another config is not the local one: it is
+	// never touched, wherever it lives.
+	other := local.Layout{Dir: t.TempDir()}
+	otherOld := "target: server:hcc-dev\n"
+	if err := os.WriteFile(other.Config(), []byte(otherOld), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	upgradeLocal(l, other.Config(), log)
+	got, err := os.ReadFile(other.Config())
+	if err != nil || string(got) != otherOld {
+		t.Errorf("another config was changed: %q, %v", got, err)
 	}
 }

@@ -1194,21 +1194,29 @@ function tools(ed) {
     // What the listing is missing, in one plain line. A mirror whose
     // repositories partly answered (ADR-0027) is not the same fact as one
     // that is not answering at all: some tools are on offer and some are
-    // not, and saying either word alone would hide half of it.
+    // not, and saying either word alone would hide half of it. Nor is a
+    // mirror that was never configured the same as one that is down
+    // (hcc-l8zw): the first is a fact about the runner's setup, the
+    // second about the network, and the fixes are different.
     const listing = answer.mirror === "partial"
       ? h("p", { class: "muted" }, "Some of this runner's package repositories did not answer, so tools they carry are missing from the list. You can still type a name; it is checked when the run starts.")
-      : answer.mirror !== "" && answer.mirror !== "ok"
-        ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: its package mirror is not answering.")
-        : null;
+      : answer.mirror === "none"
+        ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: this runner has no package mirror configured.")
+        : answer.mirror === "untried"
+          ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: its package mirror has not been asked yet.")
+          : answer.mirror !== "" && answer.mirror !== "ok"
+            ? h("p", { class: "muted" }, "Only the tools this runner's own image carries are listed: its package mirror is not answering.")
+            : null;
     // A name the runner did not list can still be added, but only when the
     // listing is incomplete: with every repository answering, the names the
     // runner listed are the names that can be installed, and offering a name
     // it did not list would be offering a run that fails. When a repository
     // is down - all of them, or only community - the listing is missing
     // something, so a typed name is worth offering and the run is what checks
-    // it.
+    // it. With no mirror configured at all a typed name can never resolve,
+    // so it is not offered.
     const listed = answer.mirror === "ok";
-    const free = wanted !== "" && !listed && !rows.includes(wanted) && !chosen.includes(wanted)
+    const free = wanted !== "" && !listed && answer.mirror !== "none" && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
           h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " - checked when the run starts"))
       : null;

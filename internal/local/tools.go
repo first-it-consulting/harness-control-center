@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -147,6 +148,33 @@ func (l Layout) fillToolsSource() (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Upgrade repairs the local runner's own files when a newer hcc starts
+// over an older one (hcc-l8zw): the pinned Alpine keys, and - in a
+// runner.yaml an older "hcc local up" wrote - the package mirror the
+// tools are fetched from. Both are idempotent and neither widens what
+// the admin set: fillToolsSource adds only the keys that are missing, and
+// the keys are pinned by this binary. Nothing is downloaded: the images
+// stay what they are. It reports whether the config changed.
+//
+// A layout that was never set up (no runner.yaml) is left alone: there
+// is nothing to repair, and "hcc local up" writes the file.
+func (l Layout) Upgrade() (bool, error) {
+	if _, err := os.Stat(l.Config()); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := writeAlpineKeys(l.keys()); err != nil {
+		return false, err
+	}
+	changed, err := l.fillToolsSource()
+	if err != nil {
+		return false, err
+	}
+	return changed, nil
 }
 
 func yamlScalar(s string) *yaml.Node {
