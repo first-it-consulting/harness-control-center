@@ -1136,7 +1136,7 @@ function tools(ed) {
     for (const t of (r.status.tools || {})[image] || []) offered.set(t.split("@")[0], t);
   }
 
-  const chips = h("div", {});
+  const chosenBox = h("div", {});
   const sets = h("div", {});
   const query = h("input", { type: "search", placeholder: "Search tools to add", "aria-label": "Search tools", autocomplete: "off" });
   const list = h("div", { class: "picker-list" });
@@ -1144,6 +1144,10 @@ function tools(ed) {
   let seq = 0; // which search is the newest; an older answer is dropped
   let timer = null;
   let answer = { names: null, mirror: "", failed: "" };
+  // What the last add said it did ("tree added"), shown in the chosen
+  // block: a tool that appears in a list nobody was watching needs a word
+  // that it arrived (hcc-qkxf).
+  let feedback = "";
 
   const chosenNames = () => (get(ed.doc, "spec.permissions.tools.install") || []).map((t) => t.split("@")[0]);
 
@@ -1152,6 +1156,7 @@ function tools(ed) {
     if (n === "" || chosenNames().includes(n)) return;
     put(ed.doc, "spec.permissions.tools.install", [...chosenNames(), n]);
     changed(ed);
+    feedback = n + " added";
     typed = "";
     query.value = "";
     render();
@@ -1159,6 +1164,7 @@ function tools(ed) {
   const drop = (name) => {
     put(ed.doc, "spec.permissions.tools.install", chosenNames().filter((n) => n !== name));
     changed(ed);
+    feedback = "";
     render();
   };
   // Adding a set is adding its tools one by one, minus the ones already
@@ -1169,16 +1175,26 @@ function tools(ed) {
     if (next.length === have.length) return;
     put(ed.doc, "spec.permissions.tools.install", next);
     changed(ed);
+    feedback = "";
     render();
   };
 
   const render = () => {
     const chosen = chosenNames();
-    set(chips, chosen.length === 0
-      ? h("p", { class: "muted" }, "No tools chosen.")
-      : h("ul", { class: "chips" }, chosen.map((n) => h("li", { class: "policy-chip" },
-          toolLabel(offered.get(n) || n),
-          h("button", { type: "button", "aria-label": "Remove " + n, onclick: () => drop(n) }, "×")))));
+    // The chosen tools are the answer to "what will this sandbox have":
+    // a labelled block of rows with their own Remove buttons, not a handful
+    // of chips that hide above the search (hcc-qkxf: the user added tree,
+    // saved, and could not find it again).
+    set(chosenBox, h("div", { class: "tool-chosen" },
+      h("div", { class: "tool-chosen-head" },
+        h("strong", {}, "Installed in this sandbox"),
+        h("span", { class: "muted" }, " (" + chosen.length + ")")),
+      feedback ? h("p", { class: "muted tool-feedback" }, feedback) : null,
+      chosen.length === 0
+        ? h("p", { class: "muted" }, "No tools yet. Search below or start from a set.")
+        : h("ul", { class: "tool-chosen-list" }, chosen.map((n) => h("li", {},
+            h("span", {}, toolLabel(offered.get(n) || n)),
+            h("button", { type: "button", class: "tool-remove", "aria-label": "Remove " + n, onclick: () => drop(n) }, "Remove"))))));
 
     // A set whose tools are all chosen is not offered: a button that does
     // nothing when pressed is worse than one that is gone.
@@ -1189,8 +1205,12 @@ function tools(ed) {
           open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
             h("b", {}, s.name), h("span", { class: "muted" }, " - Add")))));
 
-    const rows = (answer.names || []).filter((n) => !chosen.includes(n));
+    const all = answer.names || [];
     const wanted = typed.trim();
+    // An exact name match comes first and is highlighted: what the person
+    // typed is what they mean (hcc-qkxf). The sort is stable, so the rest
+    // keep the order the runner answered in.
+    const rows = [...all].sort((a, b) => (a === wanted ? -1 : b === wanted ? 1 : 0));
     // What the listing is missing, in one plain line. A mirror whose
     // repositories partly answered (ADR-0027) is not the same fact as one
     // that is not answering at all: some tools are on offer and some are
@@ -1220,28 +1240,46 @@ function tools(ed) {
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
           h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " - checked when the run starts"))
       : null;
-    set(list,
-      answer.failed
-        ? h("p", { class: "muted" }, answer.failed + " You can still type a name; it is checked when the run starts.")
-        : null,
-      listing,
-      answer.names !== null && answer.names.length === 0 && answer.mirror === "none"
-        ? h("p", { class: "muted" }, "The image " + image + " carries no tools, and this runner has no package mirror configured.")
-        : null,
-      rows.length === 0 && free === null && answer.failed === "" && answer.names === null
-        ? h("p", { class: "muted" }, "Looking for tools...")
-        : null,
-      rows.length === 0 && free === null && answer.names !== null && answer.names.length > 0
-        ? h("p", { class: "muted" }, "Every tool matching is already chosen.")
-        : null,
+    // One row per name the runner answered with. A chosen tool stays
+    // visible and says "added" instead of hiding: searching for a name that
+    // is already installed must show it, not look like it vanished
+    // (hcc-qkxf). The exact name match is highlighted and pressable first.
+    const rowOf = (n) => {
+      const exact = wanted !== "" && n === wanted;
+      const cls = "picker-row" + (exact ? " picker-exact" : "");
+      if (chosen.includes(n)) {
+        return h("div", { class: cls + " picker-added", "data-tool": n },
+          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - added"));
+      }
+      return h("button", { type: "button", class: cls + " picker-add", "data-tool": n, onclick: () => add(n) },
+        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - Add"));
+    };
+    const kids = [];
+    if (answer.failed) {
+      kids.push(h("p", { class: "muted" }, answer.failed + " You can still type a name; it is checked when the run starts."));
+    }
+    if (listing) kids.push(listing);
+    if (wanted === "") {
+      // An empty query is not a search: the whole mirror is not the answer
+      // (hcc-qkxf). The hint says what the box is for; the sets above are
+      // the other way in.
+      kids.push(h("p", { class: "muted" }, "Type a name to search the tools this runner can install."));
+    } else {
+      if (answer.names !== null && answer.names.length === 0 && answer.mirror === "none") {
+        kids.push(h("p", { class: "muted" }, "The image " + image + " carries no tools, and this runner has no package mirror configured."));
+      }
+      if (answer.names === null && !answer.failed) {
+        kids.push(h("p", { class: "muted" }, "Looking for tools..."));
+      }
       // Nothing matched and there is no way to add it anyway, so saying
       // nothing would leave the owner staring at an empty box.
-      wanted !== "" && answer.names !== null && answer.names.length === 0 && free === null
-        ? h("p", { class: "muted" }, "Nothing the runner lists matches " + wanted + ".")
-        : null,
-      rows.map((n) => h("button", { type: "button", class: "picker-row", onclick: () => add(n) },
-        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - Add"))),
-      free);
+      if (answer.names !== null && answer.names.length === 0 && free === null) {
+        kids.push(h("p", { class: "muted" }, "Nothing the runner lists matches " + wanted + "."));
+      }
+      for (const n of rows) kids.push(rowOf(n));
+      if (free) kids.push(free);
+    }
+    set(list, ...kids);
   };
 
   const search = async () => {
@@ -1265,24 +1303,32 @@ function tools(ed) {
 
   query.addEventListener("input", () => {
     typed = query.value;
+    feedback = "";
     clearTimeout(timer);
     timer = setTimeout(search, TOOLS_SEARCH_WAIT);
   });
   query.addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
     // Enter is a browser's submit inside a form; adding what is typed is
-    // what this search box means by it.
+    // what this search box means by it: the exact name when it is on offer
+    // (hcc-qkxf), otherwise the first row the search shows.
     e.preventDefault();
-    const first = walkAll(list).find((c) => c.classList && c.classList.contains("picker-row"));
-    if (first) first.click();
-    else if (typed.trim() !== "") add(typed);
+    const w = typed.trim();
+    // The rows that can be added: a name row or the typed-name row, never
+    // one marked "added" (a class, not a tag: the view tests' DOM stub
+    // keeps tags the case they were made with).
+    const pressable = walkAll(list).filter((c) => c.classList && (c.classList.contains("picker-add") || c.classList.contains("picker-free")));
+    const exact = w !== "" ? pressable.find((c) => c.getAttribute("data-tool") === w) : null;
+    const pick = exact || pressable[0];
+    if (pick) pick.click();
+    else if (w !== "") add(w);
   });
 
   render();
   search();
   return [
     help(h, "Installed into the sandbox before the agent starts. The agent cannot install anything else."),
-    chips,
+    chosenBox,
     sets,
     h("div", { class: "picker" }, query, list),
   ];

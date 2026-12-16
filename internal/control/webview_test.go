@@ -3702,7 +3702,9 @@ const api = async (method, path) => {
   if (path.startsWith("/api/runners/local/tools/available")) {
     asked.push(path);
     const q = new URL("http://x" + path).searchParams.get("q") || "";
-    const all = ["git", "make", "ripgrep"];
+    // The runner's order puts tree-doc before tree on purpose: the picker
+    // must put the exact match first whatever order the answer came in.
+    const all = ["tree-doc", "tree", "git", "make"];
     return { names: all.filter((n) => n.startsWith(q)), mirror: "ok" };
   }
   if (path === "/api/providers") return { providers: [] };
@@ -3731,54 +3733,79 @@ const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push
 const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
 const text = () => root.textContent || "";
 
-// The search asks the runner, and the answer becomes rows.
+// Mounting asks the runner once, so the mirror's state is known, but an
+// empty query shows the hint, not the whole mirror (hcc-qkxf).
 await settle(); await settle();
 if (asked.length === 0) throw new Error("the picker never asked the runner what it can offer");
-// Two kinds of row share a class: a name the runner offered, and the one
-// row that adds whatever was typed. Counting them together would hide
-// whether the suggestion list is right, so each is counted on its own.
-const rows = () => byClass("picker-row").filter((r) => !byClass("picker-free").includes(r));
+// Three kinds of row share a class: a name the runner offered and can be
+// added (picker-add), one already installed (picker-added), and the one
+// row that adds whatever was typed (picker-free). Counting them together
+// would hide whether the suggestion list is right, so each is counted on
+// its own.
+const rows = () => byClass("picker-add");
 const freeRows = () => byClass("picker-free");
-if (rows().length !== 3) throw new Error("the picker shows " + rows().length + " rows, want the 3 the runner offered");
-if (!text().includes("No tools chosen.")) throw new Error("an empty choice is not said");
-
-// Choosing one makes a chip that can be taken back off.
-rows().find((r) => (r.textContent || "").includes("make")).click();
-if (!text().includes("make")) throw new Error("the chosen tool is not shown");
-const chip = byClass("policy-chip").find((c) => (c.textContent || "").includes("make"));
-if (!chip) throw new Error("the chosen tool is not a chip");
-if (!text().includes("git (2.47)")) throw new Error("the version the runner reported is not shown");
-// A tool already chosen is not offered again.
-if (rows().some((r) => (r.textContent || "").includes("make"))) throw new Error("a chosen tool is still offered");
-
-// Taking it off puts it back in the list.
-walk(chip).find((c) => c.tagName === "button").click();
-if (text().includes("No tools chosen.") === false) throw new Error("taking the tool off did not empty the choice");
-if (!rows().some((r) => (r.textContent || "").includes("make"))) throw new Error("taking a tool off did not offer it again");
+if (rows().length !== 0) throw new Error("an empty query shows " + rows().length + " rows, want the hint");
+if (!text().includes("Type a name to search")) throw new Error("an empty query does not say what to do");
+// The chosen block says what it is, even when it is empty.
+if (!text().includes("Installed in this sandbox (0)")) throw new Error("the chosen block is not labelled");
+if (!text().includes("No tools yet. Search below or start from a set.")) throw new Error("an empty choice does not say how to fill it");
+if (!text().includes("Start from a set")) throw new Error("the sets are not offered");
 
 // Typing asks the runner again, with the prefix, and waits before it does.
 const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
-search.value = "rip";
+search.value = "tree";
 search.fire("input");
 if (asked.length !== 1) throw new Error("typing asked the runner " + (asked.length - 1) + " more times at once");
 await new Promise((r) => setTimeout(r, 400));
 await settle();
 if (asked.length !== 2) throw new Error("the typed prefix was never searched for");
-if (!asked[1].includes("q=rip")) throw new Error("the search did not carry the prefix: " + asked[1]);
-if (rows().length !== 1) throw new Error("the search for rip shows " + rows().length + " rows");
-if (!rows()[0].textContent.includes("ripgrep")) throw new Error("the search for rip did not offer ripgrep");
+if (!asked[1].includes("q=tree")) throw new Error("the search did not carry the prefix: " + asked[1]);
+// Both matches show, and the exact name comes first, highlighted: the
+// runner listed tree-doc first, but what the person typed is tree.
+if (rows().length !== 2) throw new Error("the search for tree shows " + rows().length + " rows");
+if (rows()[0].getAttribute("data-tool") !== "tree") throw new Error("the exact match is not first: " + rows()[0].textContent);
+if (!byClass("picker-exact").includes(rows()[0])) throw new Error("the exact match is not highlighted");
+if (!rows().some((r) => r.getAttribute("data-tool") === "tree-doc")) throw new Error("tree-doc is missing from the results");
 // The mirror is answering, so the names it listed are the names that can be
-// installed: "rip" is offered as a match and as nothing else.
+// installed: "tree" is offered as a match and as nothing else.
 if (freeRows().length !== 0) throw new Error("a prefix offers " + freeRows().length + " typed names although the mirror is answering");
 
-// A typed name that the runner did offer is offered once, as a match.
-search.value = "ripgrep";
+// Enter adds the exact match - not the first name the runner listed, which
+// is tree-doc and used to be what Enter grabbed (hcc-qkxf).
+search.fire("keydown", { key: "Enter", preventDefault: () => {} });
+if (!text().includes("Installed in this sandbox (1)")) throw new Error("Enter did not add the exact match");
+if (!text().includes("tree added")) throw new Error("the add is not said out loud");
+if (!byClass("tool-remove").some((b) => b.getAttribute("aria-label") === "Remove tree")) throw new Error("the chosen tool has no Remove button");
+if (search.value !== "") throw new Error("the search box kept the typed name");
+if (!text().includes("Type a name to search")) throw new Error("after adding, the box does not show its hint");
+
+// Searching the chosen name again shows it, marked as added, instead of
+// hiding it - this is the bug where tree "vanished" (hcc-qkxf).
+search.value = "tree";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
 await settle();
-if (rows().length !== 1 || freeRows().length !== 0) {
-  throw new Error("a name the runner listed is offered " + rows().length + " times as a match and " + freeRows().length + " times as a typed name");
-}
+const added = byClass("picker-added");
+if (added.length !== 1 || !added[0].textContent.includes("tree")) throw new Error("the chosen tool is hidden from its own search");
+if (rows().some((r) => r.getAttribute("data-tool") === "tree")) throw new Error("the chosen tool is offered as if it could be added again");
+if (!rows().some((r) => r.getAttribute("data-tool") === "tree-doc")) throw new Error("tree-doc went missing from the results");
+
+// Taking it off puts it back in the list.
+byClass("tool-remove").find((b) => b.getAttribute("aria-label") === "Remove tree").click();
+if (!text().includes("Installed in this sandbox (0)")) throw new Error("taking the tool off did not empty the chosen block");
+if (!text().includes("No tools yet. Search below or start from a set.")) throw new Error("an emptied choice does not say how to fill it");
+search.value = "tree";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!rows().some((r) => r.getAttribute("data-tool") === "tree")) throw new Error("taking a tool off did not offer it again");
+
+// The version the runner reported shows beside the name.
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!text().includes("git (2.47)")) throw new Error("the version the runner reported is not shown");
 
 // A name the runner does not list cannot be added while its mirror is
 // answering, and the box must say so rather than sit there empty.
@@ -3794,7 +3821,7 @@ console.log("OK");
 }
 
 // TestToolSets checks that a set is only a way to type several names at
-// once: it adds ordinary chips, and the harness stores the tools and never
+// once: it adds rows in the chosen block, and the harness stores the tools and never
 // the set it came from.
 func TestToolSets(t *testing.T) {
 	runViewTest(t, `
@@ -3840,12 +3867,13 @@ if (!text().includes("Start from a set")) throw new Error("no sets are offered")
 if (!setBtn("C toolchain")) throw new Error("the C toolchain set is not offered");
 if (!text().includes(" - Add")) throw new Error("a set button does not say it adds");
 
-// Choosing one adds its tools as ordinary chips.
+// Choosing one adds its tools as rows in the chosen block, each with a
+// Remove button of its own.
+const has = (n) => byClass("tool-remove").some((b) => b.getAttribute("aria-label") === "Remove " + n);
+const count = () => byClass("tool-remove").length;
 setBtn("C toolchain").click();
 for (const n of ["gcc", "g++", "make", "musl-dev"]) {
-  const chip = byClass("policy-chip").find((c) => (c.textContent || "").startsWith(n));
-  if (!chip) throw new Error("the C toolchain set did not add " + n);
-  if (!walk(chip).some((c) => c.tagName === "button")) throw new Error(n + " is a chip that cannot be taken off");
+  if (!has(n)) throw new Error("the C toolchain set did not add " + n);
 }
 
 // The harness stores the tools and never the set they came from.
@@ -3854,19 +3882,18 @@ if (!stored().includes('"gcc"') || !stored().includes('"make"')) throw new Error
 
 // Taking one of its tools off and choosing the set again puts that one back
 // and does not add the three that are still there.
-walk(byClass("policy-chip").find((c) => (c.textContent || "").startsWith("make"))).find((c) => c.tagName === "button").click();
-if (byClass("policy-chip").length !== 3) throw new Error("taking make off left " + byClass("policy-chip").length + " chips, want 3");
+byClass("tool-remove").find((b) => b.getAttribute("aria-label") === "Remove make").click();
+if (count() !== 3) throw new Error("taking make off left " + count() + " tools, want 3");
 setBtn("C toolchain").click();
-const makes = byClass("policy-chip").filter((c) => (c.textContent || "").startsWith("make"));
-if (makes.length !== 1) throw new Error("make appears " + makes.length + " times after choosing the set twice");
-if (byClass("policy-chip").length !== 4) throw new Error("choosing the set again added " + byClass("policy-chip").length + " chips, want 4");
+if (!has("make")) throw new Error("choosing the set again did not put make back");
+if (count() !== 4) throw new Error("choosing the set again added " + count() + " tools, want 4");
 
 // A set whose tools are all chosen is not offered; one still missing is.
 if (!setBtn("Python")) throw new Error("a set with nothing chosen is not offered");
 setBtn("Python").click();
 setBtn("Node").click();
 // gcc, g++, make, musl-dev, then python3 and py3-pip, then nodejs and npm.
-if (byClass("policy-chip").length !== 8) throw new Error("the three sets left " + byClass("policy-chip").length + " tools, want 8");
+if (count() !== 8) throw new Error("the three sets left " + count() + " tools, want 8");
 const node = byClass("chip").find((c) => (c.textContent || "").startsWith("Node"));
 if (node) throw new Error("a set that is fully chosen is still offered");
 
@@ -3876,13 +3903,11 @@ if (node) throw new Error("a set that is fully chosen is still offered");
 if (!setBtn("Go development")) throw new Error("the Go set is not offered");
 setBtn("Go development").click();
 for (const n of ["go", "git", "make"]) {
-  if (!byClass("policy-chip").some((c) => (c.textContent || "").startsWith(n))) {
-    throw new Error("the Go set did not add " + n);
-  }
+  if (!has(n)) throw new Error("the Go set did not add " + n);
 }
 // make is already chosen from the C toolchain, so the set adds go and git
 // and leaves make alone: 8 + 2.
-if (byClass("policy-chip").length !== 10) throw new Error("the Go set left " + byClass("policy-chip").length + " tools, want 10");
+if (count() !== 10) throw new Error("the Go set left " + count() + " tools, want 10");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -3920,21 +3945,26 @@ await harnessEditor(ui, "", "");
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 await settle(); await settle();
+// The page says in one line that the mirror is not answering, before
+// anyone types: the state is about the runner, not about a search.
 const text = root.textContent || "";
-// The tools it does have are still offered...
-if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
-  throw new Error("a mirror that is down took the runner's own tools away");
-}
-// ...and the page says in one line that they are all there is.
 if (!text.includes("Only the tools this runner's own image carries are listed")) {
   throw new Error("the page does not say the mirror is not answering: " + text.slice(0, 400));
+}
+// The tools it does have are offered when searched for...
+const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a mirror that is down took the runner's own tools away");
 }
 
 // With the listing incomplete, a name the runner did not list can still be
 // added: the run is what checks it, and hiding the field would hide that
 // failure instead of showing it.
-const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
-const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
 search.value = "nosuchtool";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
@@ -3985,21 +4015,27 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
 await settle(); await settle();
+// The page says only some of them are missing, before anyone types: the
+// state is about the runner, not about a search.
 const text = root.textContent || "";
-// What the answering repository carries is still offered...
-if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
-  throw new Error("a repository that is down took the others' tools away");
-}
-// ...and the page says only some of them are missing.
 if (!text.includes("Some of this runner's package repositories did not answer")) {
   throw new Error("the page does not say a repository is missing: " + text.slice(0, 400));
 }
 if (text.includes("its package mirror is not answering")) {
   throw new Error("the page calls a partly answering mirror down: " + text.slice(0, 400));
 }
+// What the answering repository carries is still offered when searched
+// for...
+const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a repository that is down took the others' tools away");
+}
 // A name only the missing repository carries can still be typed: the run is
 // what checks it.
-const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
 search.value = "go";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
@@ -4049,20 +4085,25 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const byClass = (cls) => walk(root).filter((c) => (c.className || "").toString().split(" ").includes(cls));
 await settle(); await settle();
+// The page says the mirror is not configured, not that it is down, before
+// anyone types: the state is about the runner, not about a search.
 const text = root.textContent || "";
-// The catalog's tools are still offered...
-if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
-  throw new Error("a missing mirror took the runner's own tools away");
-}
-// ...and the page says the mirror is not configured, not that it is down.
 if (!text.includes("has no package mirror configured")) {
   throw new Error("the page does not say the mirror is unconfigured: " + text.slice(0, 400));
 }
 if (text.includes("its package mirror is not answering")) {
   throw new Error("the page calls an unconfigured mirror down: " + text.slice(0, 400));
 }
-// A typed name can never resolve without a mirror: it is not offered.
+// The catalog's tools are still offered when searched for...
 const search = walk(byClass("picker")[0]).find((c) => c.tagName === "input");
+search.value = "git";
+search.fire("input");
+await new Promise((r) => setTimeout(r, 400));
+await settle();
+if (!walk(root).some((c) => c.tagName === "button" && (c.textContent || "").includes("git"))) {
+  throw new Error("a missing mirror took the runner's own tools away");
+}
+// A typed name can never resolve without a mirror: it is not offered.
 search.value = "nosuchtool";
 search.fire("input");
 await new Promise((r) => setTimeout(r, 400));
