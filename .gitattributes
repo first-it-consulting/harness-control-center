@@ -1,0 +1,7 @@
+# The Alpine release keys under internal/local/keys are embedded byte for
+# byte (go:embed keys/*.pub) and pinned by sha256 in internal/local/tools.go:
+# a checkout that rewrote their line endings would change the embedded bytes
+# and break the pin (Windows checkouts with core.autocrlf do). Git keeps
+# them exactly as committed. They are the only embedded files whose bytes
+# are pinned; the embedded web/ tree is parsed, not hashed.
+internal/local/keys/** -text
