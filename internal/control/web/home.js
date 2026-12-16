@@ -250,8 +250,18 @@ export function homeView(deps, opts) {
     onclick: () => setModelOpen(modelPop.hidden),
   });
   const modelPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-  const whenSel = h("select", { "aria-label": "When it runs" },
-    WHEN.map(([id, label]) => h("option", { value: id }, label)));
+  // When is not a native select either: a select is as wide as its longest
+  // choice, so the caret would sit far from the value it follows. The chip
+  // wears the chosen words and the open list holds the choices, exactly as
+  // the Model chip does.
+  const whenValue = { id: "once", label: "Once now" };
+  const whenBtn = h("button", {
+    type: "button", class: "chip-value when-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false",
+    "aria-label": "When it runs",
+    onclick: () => setWhenOpen(whenPop.hidden),
+  });
+  const whenPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
   const cronBox = h("input", {
     type: "text", class: "home-cron", placeholder: "15 4 * * 1", hidden: true,
     "aria-label": "Cron expression, in UTC on the runner",
@@ -271,8 +281,30 @@ export function homeView(deps, opts) {
   };
   box.addEventListener("input", grow);
 
-  whenSel.addEventListener("change", () => { cronBox.hidden = whenSel.value !== "cron"; });
   provSel.addEventListener("change", () => fillModels());
+
+  // setWhenOpen opens and closes the When list; picking a choice closes it
+  // again, and "Custom cron" is the one choice that shows the cron box.
+  function setWhenOpen(open) {
+    whenPop.hidden = !open;
+    whenBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function drawWhenList() {
+    whenBtn.textContent = whenValue.label;
+    whenBtn.title = whenValue.label;
+    whenPop.replaceChildren(...WHEN.map(([id, label]) => h("button", {
+      type: "button", class: "pop-item" + (id === whenValue.id ? " on" : ""),
+      role: "option", "aria-selected": id === whenValue.id ? "true" : "false",
+      onclick: () => {
+        whenValue.id = id;
+        whenValue.label = label;
+        cronBox.hidden = id !== "cron";
+        setWhenOpen(false);
+        drawWhenList();
+      },
+    }, label)));
+  }
+  drawWhenList();
 
   // setModelOpen opens and closes the model list; picking a name closes it
   // again, because the chip now wears the name and the list has done its job.
@@ -436,7 +468,7 @@ export function homeView(deps, opts) {
         : h("span", { class: "chip chip-model" },
           h("span", { class: "chip-label" }, "Model"),
           ...modelHint()),
-      choice("when", "When", whenSel, cronBox, caret()),
+      choice("when", "When", whenBtn, whenPop, cronBox, caret()),
       // Home's agent gets no tools: the chip says so in plain words, like
       // every other chip value, and one press opens the form, where tools
       // are chosen from the runner's own catalog. A button, not a link: a
@@ -696,9 +728,9 @@ export function homeView(deps, opts) {
 
   function whenText(doc) {
     if (!doc.spec.trigger) return "Once now";
-    const row = WHEN.find((w) => w[0] === whenSel.value);
+    const row = WHEN.find((w) => w[0] === whenValue.id);
     const cron = doc.spec.trigger.schedule;
-    if (row && row[3] && whenSel.value !== "cron") return row[3];
+    if (row && row[3] && whenValue.id !== "cron") return row[3];
     return 'Custom cron "' + cron + '" (UTC on the runner)';
   }
 
@@ -732,7 +764,7 @@ export function homeView(deps, opts) {
       target: picked.target,
       provider,
       model,
-      when: whenSel.value,
+      when: whenValue.id,
       cron: cronBox.value,
     });
     // The name comes from the first words, so two similar sentences collide.

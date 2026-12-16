@@ -1876,8 +1876,13 @@ const modelPop = byTag(root, "div").find((d) => String(d.className || "").split(
 if (!modelPop || !byTag(modelPop, "button").some((b) => b.textContent === "claude-x")) {
   throw new Error("the connection's models were not offered: " + (modelPop ? byTag(modelPop, "button").map((b) => b.textContent) : "no list"));
 }
-if (!sels.some((o) => o.includes("Once now") && o.includes("Every morning") && o.includes("Custom cron"))) {
-  throw new Error("the when choices are incomplete: " + sels.join(" | "));
+// When is not a native select either: the chip wears the chosen words and
+// the open list holds the choices, so the caret follows the value directly.
+const whenPop = byTag(root, "div").find((d) => String(d.className || "").split(" ").includes("model-pop")
+  && byTag(d, "button").some((b) => b.textContent === "Custom cron"));
+if (!whenPop || !byTag(whenPop, "button").some((b) => b.textContent === "Once now")
+  || !byTag(whenPop, "button").some((b) => b.textContent === "Every morning")) {
+  throw new Error("the when choices are incomplete");
 }
 // The cards, with what they say: every waiting agent gets its own row, with
 // a link to its page.
