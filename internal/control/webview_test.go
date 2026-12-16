@@ -1641,6 +1641,10 @@ create.click();
 await new Promise((r) => setTimeout(r, 0));
 if (!confirmed) throw new Error("nothing was confirmed before starting");
 if (!calls.includes("POST /api/harness/encode")) throw new Error("the file was never written by the server");
+// The dialog carries the document's own name for the title's fallback.
+if (confirmed.handlers.name !== "check-the-nightly-backups") {
+  throw new Error("the dialog does not carry the document's name: " + JSON.stringify(confirmed.handlers.name));
+}
 if (confirmed.c.explain[0] !== CHECK.explain[0]) throw new Error("the confirmation does not carry the explanation");
 
 // A second click while the server is still writing the file cannot start a
@@ -1679,6 +1683,24 @@ if (!hasText(body, "Once now")) throw new Error("when it runs is missing");
 const folded = byTag(body, "details")[0];
 if (!folded) throw new Error("the rest is not folded under a heading");
 if (!hasText(folded, "Runs the claude-code agent")) throw new Error("the full explanation is not in the fold");
+
+// A check that failed carries no name of its own (the server could not
+// parse the document to read one): the title falls back to the name the
+// page built the document with, never "undefined" (hcc-0oei).
+const failedCheck = {
+  valid: false, name: "", risk: "", trigger: "", reasons: [], explain: [],
+  errors: ["kind: must be \"Harness\", got \"Agent\""],
+  reach: { hosts: [] }, maxTokens: 0, maxCostUSD: 0,
+};
+const badBody = confirmBody(deps, {
+  check: failedCheck, name: "check-the-backups", facts: FACTS,
+  onStart: () => {}, onEdit: () => {}, onBack: () => {},
+});
+if (!hasText(badBody, "Start \"check-the-backups\"?")) {
+  throw new Error("a failed check does not name the agent: " + badBody.textContent.slice(0, 160));
+}
+if (badBody.textContent.includes("undefined")) throw new Error("the dialog says undefined");
+if (!hasText(badBody, "cannot be started")) throw new Error("the failed check does not say why it cannot start");
 
 // A schedule says when, in the clock it is written in.
 const dailyBody = confirmBody(deps, {

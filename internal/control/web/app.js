@@ -511,6 +511,7 @@ function notFoundView() {
 function homeConfirm(c, extra) {
   set(dialog, confirmBody({ h, badge }, {
     check: c,
+    name: extra.name,
     facts: extra.facts,
     onStart: extra.onStart,
     onEdit: extra.onEdit,
