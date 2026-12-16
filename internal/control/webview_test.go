@@ -3072,6 +3072,39 @@ console.log("OK");
 `, map[string]string{"SESSION_JS": "session.js"})
 }
 
+// TestSessionViewEndConverges pins hcc-khdp: after "End session" the controls
+// follow the click at once, but the State card keeps refreshing until the job
+// is terminal, so it converges with the header instead of freezing on the last
+// polled state ("waiting").
+func TestSessionViewEndConverges(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+let jobState = "waiting";
+const api = async (method, path) => {
+  if (method === "POST" && path.endsWith("/end")) { jobState = "succeeded"; return {}; }
+  if (method === "GET" && path.includes("/session")) return { events: [] };
+  if (method === "GET") return { runner: "r", model: "m", state: jobState, usage: null };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s, remote: false },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "waiting", usage: null });
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const endBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+const input = walk(root).find((c) => c.tagName === "textarea");
+if (!endBtn || !input) throw new Error("the session view lost its controls");
+endBtn.click();
+await new Promise((r) => setTimeout(r, 0));
+// The controls follow the click at once.
+if (!input.disabled) throw new Error("the input is still live after End");
+if (input.placeholder !== "This session has ended.") throw new Error("the input does not say the session ended: " + input.placeholder);
+// The job refresh keeps running until the job is terminal, so the State card
+// converges instead of staying on the stale "waiting".
+await timers[1]();
+if (!root.textContent.includes("succeeded")) throw new Error("the State card froze on a stale state: " + root.textContent);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
 // TestDevicesPage checks the "Reach from other devices" page: the
 // listener state, the paired device with its Remove button, and that
 // Remove really deletes and says so.
