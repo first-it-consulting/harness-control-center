@@ -629,6 +629,7 @@ globalThis.document = {
   body: new El("body"),
   getElementById: () => null,
   createElement: (tag) => new El(tag),
+  createElementNS: (_ns, tag) => new El(tag),
   createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); },
 };
@@ -2954,6 +2955,25 @@ const again = initTheme();
 if (again.get() !== "light") throw new Error("a remembered theme was not restored: " + again.get());
 console.log("OK");
 `, map[string]string{"THEME_JS": "theme.js"})
+}
+
+// TestIconsAreBuiltNotParsed pins that icons are built with createElementNS
+// from fixed path data (never parsed from a string) and take currentColor so
+// they read in both themes.
+func TestIconsAreBuiltNotParsed(t *testing.T) {
+	runViewTest(t, `
+const { icon, ICON_NAMES } = await import(new URL("__ICONS_JS__"));
+for (const name of ["home", "agents", "search", "moon", "stop"]) {
+  if (!ICON_NAMES.includes(name)) throw new Error(name + " is not an icon name");
+  const svg = icon(name);
+  if (svg.tagName !== "svg") throw new Error(name + " is not an svg: " + svg.tagName);
+  if (svg.getAttribute("stroke") !== "currentColor") throw new Error(name + " does not take currentColor");
+  const path = svg.childNodes[0];
+  if (!path || path.tagName !== "path" || !path.getAttribute("d")) throw new Error(name + " has no path data");
+}
+if (icon("nope").childNodes[0].getAttribute("d") === "") throw new Error("an unknown icon has no fallback");
+console.log("OK");
+`, map[string]string{"ICONS_JS": "icons.js"})
 }
 
 // TestNoticeToast checks the toast (hcc-nb9k): a success shows and leaves on
