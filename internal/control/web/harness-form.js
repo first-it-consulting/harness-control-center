@@ -339,6 +339,16 @@ function basics(ed) {
   if (!get(ed.doc, "spec.sandbox.image") && get(ed.doc, "spec.runtime")) {
     put(ed.doc, "spec.sandbox.image", "claude-code");
   }
+  // Only images that carry an agent are offered. The empty base image
+  // holds none and validation refuses the combination anyway, so offering
+  // it is a dead end. A stored harness that still names base keeps it on
+  // screen - greyed out, not selectable - until the person picks the agent
+  // image; the stored file is not rewritten behind their back.
+  const savedImage = get(ed.doc, "spec.sandbox.image") || "";
+  const imageOpts = images.filter((i) => i !== "base").map((i) => [i, IMAGE_LABELS[i] || i]);
+  if (savedImage === "base") {
+    imageOpts.unshift(["base", IMAGE_LABELS.base, { disabled: true }]);
+  }
   return [
     h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-agent" }),
       help(h, "Lowercase letters, digits and '-'. Saving under a new name makes a copy.")),
@@ -346,7 +356,7 @@ function basics(ed) {
     h("div", { class: "row" },
       h("label", {}, "Runs on", target,
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
-      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", images.map((i) => [i, IMAGE_LABELS[i] || i]), {}, true),
+      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", imageOpts, {}, true),
         help(h, "claude-code has the agent; base is an empty Linux."))),
     imageWarning(ed),
   ];
@@ -359,14 +369,15 @@ const IMAGE_LABELS = {
   base: "base (empty Linux, no agent)",
 };
 
-// imageWarning speaks when an agent is combined with the empty image:
-// the harness would start and never run its agent.
+// imageWarning speaks when a stored agent still names the empty image:
+// the dropdown no longer offers base, so the file has to move to the
+// agent image before this agent can run. One plain line, not a warning
+// box: the dropdown right above it already shows where it is headed.
 function imageWarning(ed) {
   const { h } = ed.ui;
   const image = get(ed.doc, "spec.sandbox.image") || "";
-  const runtime = get(ed.doc, "spec.runtime") || "";
-  if (image !== "base" || !runtime) return null;
-  return h("div", { class: "warn-box" }, "base has no agent inside; this agent cannot run its agent.");
+  if (image !== "base") return null;
+  return h("div", { class: "muted" }, "This agent needs the claude-code image.");
 }
 
 function runnerNames(ed, target) {

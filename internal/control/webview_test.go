@@ -5375,12 +5375,17 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
-// TestImageField checks the sandbox image field: a visible label, options
-// that say what each image holds, the default following the agent, and the
-// warning when an agent is combined with the empty image.
+// TestImageField checks the sandbox image field: a visible label, only the
+// images that carry an agent on offer, the default following the agent, and
+// a stored agent that still names the empty base image - shown greyed out
+// with a plain line, not rewritten behind the person's back until they touch
+// the dropdown.
 func TestImageField(t *testing.T) {
 	runViewTest(t, `
 const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+// spec is the decoded document's spec; the stored-base case re-decodes with
+// an image already named, as a harness saved before base was dropped would.
+let spec = { runtime: "claude-code", prompt: "hi" };
 const api = async (method, path) => {
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code", "base"] } }];
   if (path === "/api/providers") return { providers: [] };
@@ -5391,7 +5396,7 @@ const api = async (method, path) => {
       defaults: { image: "claude-code", cpus: 2, memoryMiB: 2048, diskMiB: 4096, timeout: "30m", maxCostUSD: 1, maxTokens: 1000000 } };
   }
   if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
-    spec: { runtime: "claude-code", prompt: "hi" } }, valid: true };
+    spec }, valid: true };
   if (path === "/api/harness/encode") return { yaml: "kind: Harness", check: { valid: true, name: "t", risk: "low", explain: [], reach: { hosts: [] } } };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/variables") return { variables: [] };
@@ -5404,18 +5409,41 @@ const ui = { h, api,
   show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
   fail: (e) => { throw e; },
   say: () => {}, runDialog: () => {}, checkBlock: () => [] };
-await harnessEditor(ui, "", "");
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const text = (el) => walk(el).map((c) => c.textContent || "").join("");
-const all = text(root);
-if (!all.includes("Sandbox image")) throw new Error("the image field has no visible label");
-const sel = walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+const imageSelect = () => walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+const option = (sel, v) => walk(sel).find((o) => o.tagName === "option" && o.getAttribute("value") === v);
+const LINE = "This agent needs the claude-code image.";
+
+// A fresh harness: the agent's image is on offer and selected, and the empty
+// base image is not on offer at all.
+await harnessEditor(ui, "", "");
+if (!text(root).includes("Sandbox image")) throw new Error("the image field has no visible label");
+let sel = imageSelect();
 if (!sel) throw new Error("no image select with the new labels");
-if (walk(sel).some((o) => o.tagName === "option" && (o.textContent || "").startsWith("Default"))) throw new Error("the Default option is still offered");
+if (option(sel, "base")) throw new Error("the empty base image is offered to a fresh harness");
 if (sel.value !== "claude-code") throw new Error("the default does not follow the agent: " + sel.value);
-sel.value = "base";
+
+// A stored agent that still names base: the line says where it is headed,
+// base shows greyed out and unselectable beside the agent image, and the
+// stored file is not rewritten behind the person's back - the line is there
+// only while the file still says base.
+spec = { runtime: "claude-code", prompt: "hi", sandbox: { image: "base" } };
+await harnessEditor(ui, "", "");
+sel = imageSelect();
+if (!sel) throw new Error("no image select for the stored agent");
+if (!text(root).includes(LINE)) throw new Error("the stored base agent shows no line: " + text(root));
+const baseOpt = option(sel, "base");
+if (!baseOpt) throw new Error("the stored base image is not shown at all");
+if (baseOpt.getAttribute("disabled") === null) throw new Error("the stored base image is selectable");
+if (!option(sel, "claude-code")) throw new Error("the agent image is not offered beside the stored base");
+
+// Touching the dropdown moves the agent to the image that carries it: the
+// line goes, and base is no longer shown.
+sel.value = "claude-code";
 for (const fn of sel.listeners.change || []) fn({});
-if (!text(root).includes("base has no agent inside; this agent cannot run its agent.")) throw new Error("no warning for an agent on the empty image");
+if (text(root).includes(LINE)) throw new Error("the line stayed after the agent moved to claude-code");
+if (option(imageSelect(), "base")) throw new Error("base is shown again after the move");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
