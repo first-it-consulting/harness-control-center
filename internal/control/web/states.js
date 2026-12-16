@@ -99,6 +99,50 @@ function decodePart(part) {
   }
 }
 
+// FIELD_LABELS turns a spec path into the label the form shows for it, so a
+// validation error reads "Sandbox image: ..." instead of "spec.sandbox.image:
+// ...". Built from the labels harness-form.js actually shows; a path that is
+// not here stays raw. The backend strings are left alone: the CLI and
+// "hcc explain" print them, and they are what a bug report quotes.
+const FIELD_LABELS = [
+  ["metadata.name", "Name"],
+  ["metadata.description", "Description"],
+  ["spec.target", "Runs on"],
+  ["spec.sandbox.image", "Sandbox image"],
+  ["spec.prompt", "What should the agent do?"],
+  ["spec.model", "Model"],
+  ["spec.permissions.tools.install", "Tools"],
+  ["spec.trigger", "When it runs"],
+  ["spec.sandbox.timeout", "Longest run time"],
+  ["spec.sandbox.cpus", "CPUs"],
+  ["spec.sandbox.memoryMiB", "Memory"],
+  ["spec.sandbox.diskMiB", "Results it can hand back (MiB)"],
+  ["spec.budget.maxCostUSD", "Most money (USD)"],
+  ["spec.budget.maxTokens", "Most tokens"],
+  ["spec.permissions.subagents.max", "Helper agents it may start"],
+  ["spec.supervisor", "Supervised by"],
+];
+
+// fieldLabel is the label for path, or null: an exact key, else the longest
+// dotted prefix (so spec.model.cpus is "Model").
+function fieldLabel(path) {
+  let best = null;
+  for (const [key, label] of FIELD_LABELS) {
+    if (path === key) return label;
+    if (path.startsWith(key + ".") && (best === null || key.length > best[0].length)) best = [key, label];
+  }
+  return best === null ? null : best[1];
+}
+
+// labelProblem turns "spec.x.y: message" into "Label: message" when the form
+// has a label for x.y; anything else is returned as it is.
+function labelProblem(line) {
+  const i = line.indexOf(": ");
+  if (i <= 0) return line;
+  const label = fieldLabel(line.slice(0, i));
+  return label === null ? line : label + ": " + line.slice(i + 2);
+}
+
 // problemItems turns the reasons a harness file is not valid into list items:
 // the sentence a person acts on first, and under it, quietly, what the YAML
 // library said - which is what they paste into a bug report, not what they fix.
@@ -106,6 +150,6 @@ export function problemItems(h, errors) {
   return (errors || []).map((e) => {
     const lines = String(e).split("\n");
     const rest = lines.slice(1).map((l) => l.trim()).filter(Boolean);
-    return h("li", {}, lines[0].trim(), ...rest.map((l) => h("div", { class: "muted" }, l)));
+    return h("li", {}, labelProblem(lines[0].trim()), ...rest.map((l) => h("div", { class: "muted" }, l)));
   });
 }

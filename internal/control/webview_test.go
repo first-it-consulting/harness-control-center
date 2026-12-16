@@ -2986,6 +2986,34 @@ func TestSaveActionsSay(t *testing.T) {
 	}
 }
 
+// TestProblemItemsLabels checks the validation-error relabelling: a spec path
+// the form has a label for reads as that label, and a path it does not stay
+// raw (the backend strings are unchanged for the CLI and hcc explain).
+func TestProblemItemsLabels(t *testing.T) {
+	runViewTest(t, `
+const { problemItems } = await import(new URL("__STATES_JS__"));
+const items = problemItems(h, [
+  "spec.sandbox.image: runtime claude-code needs an image that carries an agent",
+  "spec.prompt: must not be empty",
+  "spec.model.cpus: must be at most 4",
+  "spec.permissions.tools.install: is not a tool name",
+  "spec.runtime: must name an agent runtime",
+]);
+const text = items.map((li) => li.textContent).join("\n");
+for (const want of [
+  "Sandbox image: runtime claude-code needs an image that carries an agent",
+  "What should the agent do?: must not be empty",
+  "Model: must be at most 4",
+  "Tools: is not a tool name",
+]) {
+  if (!text.includes(want)) throw new Error("missing " + want + " in:\n" + text);
+}
+// A path with no form label stays raw.
+if (!text.includes("spec.runtime: must name an agent runtime")) throw new Error("an unknown path was relabelled:\n" + text);
+console.log("OK");
+`, map[string]string{"STATES_JS": "states.js"})
+}
+
 func TestSessionViewGoneSession(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));
