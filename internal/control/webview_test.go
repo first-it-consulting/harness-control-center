@@ -565,6 +565,25 @@ class El {
     return c;
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  // children: the element children only, the way a browser's
+  // HTMLCollection works (the settings form iterates prices.children).
+  get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
+  // querySelector: the simple ".class" form the views use, searched
+  // depth-first like a browser's.
+  querySelector(sel) {
+    if (!sel.startsWith(".")) throw new Error("the stub's querySelector only knows .class: " + sel);
+    const want = sel.slice(1);
+    const walk = (el) => {
+      for (const c of el.childNodes) {
+        if (c.nodeType !== 1) continue;
+        if ((c.className || "").split(" ").includes(want)) return c;
+        const deeper = walk(c);
+        if (deeper) return deeper;
+      }
+      return null;
+    };
+    return walk(this);
+  }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   // A browser fires nothing on a disabled control.
   click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
@@ -2808,6 +2827,73 @@ statusCard(up, overSsh, "2.0.0");
 if (text(up).includes("does not answer")) throw new Error("an answering runner is said to be down: " + text(up));
 if (!text(up).includes("claude-code")) throw new Error("the facts are gone: " + text(up));
 if (!text(up).includes("Version 2.0.0 is available.")) throw new Error("the version note is gone: " + text(up));
+console.log("OK");
+`, map[string]string{"SETTINGS_JS": "settings.js"})
+}
+
+// TestSettingsSaveTakesTheTypedDenyName is hcc-0mox: a name typed into
+// the deny box but never added used to be dropped by "Save and restart",
+// so the list was saved empty and the brake the person meant to set was
+// not set. Saving now adds the typed name itself; a name that is not a
+// tool name stops the save with its reason shown.
+func TestSettingsSaveTakesTheTypedDenyName(t *testing.T) {
+	runViewTest(t, `
+const { settingsPanel } = await import(new URL("__SETTINGS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
+const tick = () => new Promise((res) => setTimeout(res, 0));
+
+const settings = { maxConcurrent: 2, maxPluginVMs: 1, maxDiskMiB: 4096, retentionJobs: 50,
+  retentionAge: "720h", approvalTimeout: "30m", minScheduleInterval: "15m", contactTimeout: "72h",
+  pricing: {}, toolsDeny: [] };
+const bounds = { maxConcurrent: 8, maxPluginVMs: 8, maxDiskMiB: 16384 };
+const puts = [];
+const api = async (method, path, body) => {
+  if (method === "GET") return { settings, bounds };
+  puts.push(body);
+  return {};
+};
+let saved = 0, finished = 0;
+const ui = { h, api, canUpdate: () => false,
+  set: (el, ...kids) => { el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+    } },
+  say: () => { saved++; } };
+const box = settingsPanel(ui, { name: "mac" }, () => { finished++; });
+await tick();
+
+const form = walk(box).find((c) => c.tagName === "form");
+if (!form) throw new Error("the settings form is not on the page");
+const denyInput = walk(box).find((c) => c.tagName === "input" && c.getAttribute("aria-label") === "Tool no agent may install");
+if (!denyInput) throw new Error("the deny input is not on the page");
+
+// A name typed but not added is added by the save itself.
+denyInput.value = "tree";
+form.fire("submit", { preventDefault() {} });
+await tick();
+eq(puts.length, 1, "the save after typing a name");
+const sent = puts[0].settings.toolsDeny;
+if (!sent.includes("tree")) throw new Error("the typed name was not saved: " + JSON.stringify(sent));
+eq(denyInput.value, "", "the box after the save took the name");
+const chip = walk(box).find((c) => (c.className || "").split(" ").includes("policy-chip") && (c.textContent || "").includes("tree"));
+if (!chip) throw new Error("the added name shows no chip");
+eq(finished, 1, "done() after the save");
+eq(saved, 1, "the save was said");
+
+// A name that is not a tool name stops the save, with its reason shown
+// in the deny box: the list is never saved without the name the person
+// typed.
+denyInput.value = "not a tool name";
+form.fire("submit", { preventDefault() {} });
+await tick();
+eq(puts.length, 1, "the save with an invalid typed name");
+const problem = walk(box).find((c) => (c.className || "").split(" ").includes("error-box") && !c.hidden);
+if (!problem || !(problem.textContent || "").includes("is not a tool name")) {
+  throw new Error("the invalid name shows no reason: " + (problem && problem.textContent));
+}
+
 console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js"})
 }

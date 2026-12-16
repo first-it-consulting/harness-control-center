@@ -115,6 +115,14 @@ function settingsForm(ui, r, v, done) {
   const help = (text) => h("span", { class: "muted note" }, text);
 
   const read = () => {
+    // A name typed but not added is added now: pressing "Save and restart"
+    // with a name in the box means the person wants it refused (hcc-0mox).
+    // A name that is not a tool name stops the save instead, with its
+    // reason shown in the deny box, so the list is never saved without it.
+    if (denyInput.value.trim() !== "") {
+      addDeny();
+      if (!denyProblem.hidden) return null;
+    }
     const out = {};
     for (const [k, input] of Object.entries(f)) {
       out[k] = input.type === "number" ? Number(input.value) : input.value.trim();
@@ -131,7 +139,9 @@ function settingsForm(ui, r, v, done) {
   return h("form", { onsubmit: async (ev) => {
     ev.preventDefault();
     set(problem);
-    const req = { settings: read() };
+    const settings = read();
+    if (settings === null) return; // the deny box shows why
+    const req = { settings };
     if (!pwBox.hidden && pw.value !== "") req.sudoPassword = pw.value;
     pw.value = "";
     try {
