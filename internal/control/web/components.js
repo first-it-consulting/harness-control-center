@@ -58,3 +58,133 @@ export function dot(h, kind) {
 export function emptyState(h, text) {
   return h("div", { class: "empty" }, text);
 }
+
+// byProblem puts the rows that need a person first and keeps the order of
+// everything else: a list of runs or agents reads top-down as "what is
+// wrong, then what is not". The page says what a problem is, because only
+// the page knows the shape of its rows.
+export function byProblem(rows, isProblem) {
+  const bad = [];
+  const good = [];
+  for (const r of rows || []) (isProblem(r) ? bad : good).push(r);
+  return bad.concat(good);
+}
+
+// listTable is the table every list page wears: a search box, the page's
+// filters, sortable headers, rows of 25 and a footer that says how many
+// there are and which page is shown. Search, sorting and paging happen
+// here, on the rows the page hands over; a filter narrows through the
+// match(row, value) the page supplies, and tells the page what was picked.
+// A long name wraps in its cell: a cut name is a name you cannot read.
+export function listTable(h, opts) {
+  const cols = opts.columns || [];
+  const state = {
+    q: String(opts.search || "").trim().toLowerCase(),
+    page: opts.page || 1,
+    size: opts.pageSize || 25,
+    sort: opts.sort ? { key: opts.sort.key, dir: opts.sort.dir } : null,
+    filters: (opts.filters || []).map((f) => ({ id: f.id, label: f.label, options: f.options, value: f.value, onPick: f.onPick, match: f.match })),
+  };
+
+  const search = h("input", {
+    class: "table-search", type: "search", placeholder: "Search", value: opts.search || "",
+    "aria-label": "Search",
+    oninput: () => { state.q = search.value.trim().toLowerCase(); state.page = 1; draw(); },
+  });
+  const filters = state.filters.map((f) => {
+    const sel = h("select", {
+      class: "table-filter", "aria-label": f.label,
+      onchange: () => {
+        f.value = sel.value;
+        if (f.onPick) f.onPick(f.value);
+        state.page = 1;
+        draw();
+      },
+    }, (f.options || []).map((o) => h("option", { value: o.id, selected: o.id === f.value ? "" : undefined }, o.label)));
+    sel.value = f.value;
+    return h("label", { class: "table-filter-wrap" }, h("span", {}, f.label), sel);
+  });
+  const tools = h("div", { class: "table-tools" }, search, ...filters);
+
+  const head = h("thead", {}, h("tr", {}, cols.map((c) => h("th", {},
+    c.sortable
+      ? h("button", {
+          class: "th-sort", type: "button",
+          title: "Sort by " + c.label,
+          onclick: () => {
+            const cur = state.sort;
+            state.sort = cur && cur.key === c.key
+              ? { key: c.key, dir: cur.dir === "asc" ? "desc" : "asc" }
+              : { key: c.key, dir: "asc" };
+            if (opts.onSort) opts.onSort(state.sort.key, state.sort.dir);
+            draw();
+          },
+        }, c.label)
+      : c.label))));
+  const tbody = h("tbody");
+  const table = h("table", { class: "list-table" }, head, tbody);
+
+  const count = h("span", { class: "page-count" });
+  const size = h("select", {
+    class: "page-size", "aria-label": "Rows per page",
+    onchange: () => { state.size = Number(size.value) || 25; state.page = 1; draw(); },
+  }, [25, 50, 100].map((n) => h("option", { value: String(n) }, String(n))));
+  size.value = String(state.size);
+  const prev = h("button", {
+    class: "page-btn page-prev", type: "button",
+    onclick: () => { state.page--; draw(); },
+  }, "Prev");
+  const next = h("button", {
+    class: "page-btn page-next", type: "button",
+    onclick: () => { state.page++; draw(); },
+  }, "Next");
+  const pageOf = h("span", { class: "page-of" });
+  const foot = h("div", { class: "table-foot" },
+    h("label", { class: "table-filter-wrap" }, h("span", {}, "Rows per page"), size),
+    count, pageOf, prev, next);
+
+  const wrap = h("div", { class: "table-wrap list-table" }, tools, table, foot);
+
+  // The cells of one row, built once and reused for the search text, the
+  // sort order and the page: a render is pure, so building it twice would
+  // only waste work.
+  const rowEls = (list) => list.map((r) => {
+    const attrs = { class: "row" };
+    if (opts.onRow) attrs.onclick = () => opts.onRow(r);
+    return { r, tr: h("tr", attrs, cols.map((c) => h("td", { class: "cell" },
+      c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "" : r[c.key])))) };
+  });
+
+  function draw() {
+    let list = (opts.rows || []).slice();
+    for (const f of state.filters) {
+      if (f.match) list = list.filter((r) => f.match(r, f.value));
+    }
+    let built = rowEls(list);
+    if (state.q) built = built.filter((x) => x.tr.textContent.toLowerCase().includes(state.q));
+    if (state.sort) {
+      const dir = state.sort.dir === "desc" ? -1 : 1;
+      built = built
+        .map((x, i) => ({ x, i, t: x.tr.textContent }))
+        .sort((a, b) => (a.t < b.t ? -dir : a.t > b.t ? dir : a.i - b.i))
+        .map((o) => o.x);
+    }
+    const total = built.length;
+    const pages = Math.max(1, Math.ceil(total / state.size));
+    if (state.page > pages) state.page = pages;
+    if (state.page < 1) state.page = 1;
+    const start = (state.page - 1) * state.size;
+    const shown = built.slice(start, start + state.size);
+    tbody.replaceChildren(...(shown.length
+      ? shown.map((x) => x.tr)
+      : [h("tr", {}, h("td", { class: "table-empty", colspan: String(cols.length) }, opts.empty || "Nothing here."))]));
+    count.textContent = total === 0
+      ? "No rows"
+      : "Showing " + (start + 1) + "–" + (start + shown.length) + " of " + total;
+    pageOf.textContent = "Page " + state.page + " of " + pages;
+    prev.disabled = state.page <= 1;
+    next.disabled = state.page >= pages;
+  }
+  draw();
+  return wrap;
+}

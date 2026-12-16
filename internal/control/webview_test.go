@@ -5412,6 +5412,122 @@ if (!hasClass(empty, "empty") || empty.textContent !== "No agents yet.") throw n
 console.log("OK");
 `
 
+// TestListTableSearchFilterSortPage: the list table narrows by search and
+// by filter, re-orders when a sortable header is clicked, pages at 25 with
+// a count that says so, and wraps a long name instead of cutting it.
+func TestListTableSearchFilterSortPage(t *testing.T) {
+	runViewTest(t, listTableBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+const listTableBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const findOne = (el, sel) => walk(el).find((c) => hasClass(c, sel));
+
+const LONG = "L".repeat(120);
+const rows = [];
+for (let i = 0; i < 30; i++) rows.push({ name: "run-" + i, state: i % 3 === 0 ? "failed" : "ok" });
+rows.push({ name: LONG, state: "ok" });
+
+let sorts = 0;
+let pickedRow = null;
+let pickedFilter = null;
+const el = C.listTable(h, {
+  columns: [
+    { key: "name", label: "Name", sortable: true, render: (r) => r.name },
+    { key: "state", label: "State", render: (r) => r.state },
+  ],
+  rows,
+  pageSize: 25,
+  sort: { key: "name", dir: "asc" },
+  onSort: () => { sorts++; },
+  onRow: (r) => { pickedRow = r; },
+  filters: [{
+    id: "state", label: "State",
+    options: [{ id: "all", label: "All" }, { id: "failed", label: "Failed" }],
+    value: "all",
+    onPick: (v) => { pickedFilter = v; },
+    match: (r, v) => v === "all" || r.state === v,
+  }],
+  empty: "Nothing here.",
+});
+
+const bodyRows = () => {
+  const tb = walk(el).find((c) => c.tagName === "tbody");
+  return tb.childNodes.filter((c) => c.tagName === "tr");
+};
+const count = () => findOne(el, "page-count").textContent;
+
+// Pages of 25, and the footer says how many there are.
+if (bodyRows().length !== 25) throw new Error("the first page shows " + bodyRows().length + " rows");
+if (!count().includes("1–25") || !count().includes("of 31")) throw new Error("the count is wrong: " + count());
+
+// A long name is whole, and nothing cuts it with an ellipsis.
+const longCell = walk(el).find((c) => c.tagName === "td" && c.textContent === LONG);
+if (!longCell) throw new Error("the long name is not whole in a cell");
+for (const bad of ["ellipsis", "truncate", "nav-name"]) {
+  if (hasClass(longCell, bad)) throw new Error("the long name cell carries " + bad);
+}
+
+// Typing narrows, and the count follows.
+const search = findOne(el, "table-search");
+search.value = "run-3";
+search.fire("input");
+if (bodyRows().length !== 1 || bodyRows()[0].textContent.indexOf("run-3") < 0) {
+  throw new Error("the search left " + bodyRows().length + " rows");
+}
+if (!count().includes("of 1")) throw new Error("the count did not follow the search: " + count());
+search.value = "";
+search.fire("input");
+
+// A filter narrows, and the page is told what was picked.
+const sel = findOne(el, "table-filter");
+sel.value = "failed";
+sel.fire("change");
+if (pickedFilter !== "failed") throw new Error("the filter did not reach the page");
+if (bodyRows().length !== 10) throw new Error("the filter left " + bodyRows().length + " rows, want 10");
+if (!count().includes("of 10")) throw new Error("the count did not follow the filter: " + count());
+sel.value = "all";
+sel.fire("change");
+
+// A sortable header re-orders, and the page is told. The list starts
+// ascending, so the first click turns it around: "run-9" sorts after
+// "run-29" as text, and the long name (an upper-case L) sorts first of
+// all when ascending.
+const first = () => bodyRows()[0].textContent;
+const head = walk(el).find((c) => c.tagName === "button" && hasClass(c, "th-sort"));
+if (!head) throw new Error("a sortable column has no header button");
+head.click();
+if (sorts !== 1) throw new Error("the sort did not reach the page");
+if (first().indexOf("run-9") !== 0) throw new Error("descending starts with " + first().slice(0, 6));
+head.click();
+if (first().indexOf(LONG.slice(0, 6)) !== 0) throw new Error("ascending starts with " + first().slice(0, 6));
+
+// Paging: the next page holds the rest, and the count says so.
+const next = findOne(el, "page-next");
+next.click();
+if (bodyRows().length !== 6) throw new Error("the second page shows " + bodyRows().length + " rows");
+if (!count().includes("26–31")) throw new Error("the second page count is wrong: " + count());
+
+// A row reaches the page that drew it.
+bodyRows()[0].click();
+if (!pickedRow || typeof pickedRow.name !== "string") throw new Error("a row click did not reach the page");
+
+// Problems first, in the order they came.
+const mixed = [{ n: 1, bad: false }, { n: 2, bad: true }, { n: 3, bad: false }, { n: 4, bad: true }];
+const ordered = C.byProblem(mixed, (r) => r.bad).map((r) => r.n);
+if (ordered.join() !== "2,4,1,3") throw new Error("byProblem ordered " + ordered.join());
+
+// An empty result says so, in the page's own words.
+search.value = "nothing matches this";
+search.fire("input");
+if (!findOne(el, "table-empty") || findOne(el, "table-empty").textContent !== "Nothing here.") {
+  throw new Error("an empty table does not say why");
+}
+console.log("OK");
+`
+
 // TestSigninStorage checks the book a session lives in - the part
 // app.js owns: the staying book only for a stay session, the tab's book
 // for a link or a plain sign-in, and both wiped on logout. app.js
