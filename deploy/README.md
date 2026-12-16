@@ -186,7 +186,7 @@ HCC_TOOLS_DENY="" ./install-runner.sh ...
 ```
 
 From the Control Center's runner page, the same list is set in the runner's
-Settings card ("Tools no agent may install"). There it is written to the
+Settings card ("Blocked tools"). There it is written to the
 file the runner's configuration names as `toolsDenyFile` - `/etc/hcc/
 tools-deny` by default, and inside the layout's own directory for the Mac's
 runner, where nothing runs as root. The runner reads that file again for

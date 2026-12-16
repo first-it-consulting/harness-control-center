@@ -69,15 +69,15 @@ function settingsForm(ui, r, v, done) {
   const deny = { names: [...(s.toolsDeny || [])] };
   const denyChips = h("ul", { class: "chips" });
   const denyInput = h("input", {
-    type: "text", placeholder: "e.g. jq", "aria-label": "Tool no agent may install",
+    type: "text", placeholder: "e.g. jq", "aria-label": "Tool to block",
     autocomplete: "off", spellcheck: "false",
   });
   const denyProblem = h("div", { class: "error-box", hidden: true });
   const renderDeny = () => {
     set(denyChips, deny.names.length === 0
-      ? h("li", { class: "muted" }, "Nothing is refused.")
+      ? h("li", { class: "muted" }, "No tools are blocked.")
       : deny.names.map((n) => h("li", { class: "policy-chip" }, n,
-          h("button", { type: "button", "aria-label": "Allow " + n + " again", onclick: () => {
+          h("button", { type: "button", "aria-label": "Unblock " + n, onclick: () => {
             deny.names = deny.names.filter((x) => x !== n);
             renderDeny();
           } }, "×"))));
@@ -188,8 +188,8 @@ function settingsForm(ui, r, v, done) {
       h("thead", {}, h("tr", {}, h("th", {}, "Model"), h("th", {}, "Input"), h("th", {}, "Output"), h("th", {}, ""))),
       prices)),
     h("div", { class: "actions" }, h("button", { type: "button", onclick: () => priceRow("", { input: 0, output: 0 }) }, "Add a price")),
-    h("h2", {}, "Tools no agent may install"),
-    h("p", { class: "muted" }, "A tool listed here is refused for every agent on this runner, before its virtual machine starts. An agent that asks for one is stopped with that reason."),
+    h("h2", {}, "Blocked tools"),
+    h("p", { class: "muted" }, "Agents on this runner can never install these tools, even if a harness asks for them. A run that asks for one is stopped before its VM starts."),
     denyChips,
     h("div", { class: "row add-pick" }, denyInput,
       h("button", { type: "button", onclick: addDeny }, "Add")),

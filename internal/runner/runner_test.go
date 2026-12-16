@@ -1299,7 +1299,7 @@ func TestToolsDenyList(t *testing.T) {
 	r := toolsRunner(t, p)
 	t.Setenv("HCC_TOOLS_DENY", "python3")
 	_, err := r.Submit(harness(t, "  permissions: {tools: {install: [python3]}}\n"))
-	if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+	if err == nil || !strings.Contains(err.Error(), "is blocked on this runner") {
 		t.Fatalf("Submit = %v, want the admin's refusal", err)
 	}
 	if len(p.startedSpecs()) != 0 {
@@ -1363,7 +1363,7 @@ func TestToolsDenyListReadsTheConfiguredFile(t *testing.T) {
 	}
 	// And a job asking for one is refused before it boots.
 	if _, err := r.Submit(harness(t, "  permissions: {tools: {install: [jq]}}\n")); err == nil ||
-		!strings.Contains(err.Error(), "refused by this runner's admin") {
+		!strings.Contains(err.Error(), "is blocked on this runner") {
 		t.Errorf("Submit = %v, want the admin's refusal", err)
 	}
 	if len(p.startedSpecs()) != 0 {
@@ -1398,7 +1398,7 @@ func TestToolsDenyListIgnoresTheVersion(t *testing.T) {
 			r := toolsRunner(t, p)
 			t.Setenv("HCC_TOOLS_DENY", tc.deny)
 			_, err := r.Submit(harness(t, "  permissions: {tools: {install: ["+tc.grant+"]}}\n"))
-			if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+			if err == nil || !strings.Contains(err.Error(), "is blocked on this runner") {
 				t.Fatalf("Submit(%s) with deny %q = %v, want the admin's refusal", tc.grant, tc.deny, err)
 			}
 			if len(p.startedSpecs()) != 0 {
@@ -1430,7 +1430,7 @@ func TestToolsDenyListLeavesOtherVersionsAlone(t *testing.T) {
 // catalog, which install-runner.sh writes. Every tool the image offered
 // was therefore also denied, and a harness could not ask for one:
 //
-//	hcc run: not started: runner: tool "go" is refused by this runner's admin
+//	hcc run: not started: runner: tool "go" is blocked on this runner (Settings > Blocked tools)
 //
 // With an empty deny list, and on a host an update has not finished
 // migrating - the old variable still in its environment - a catalog tool

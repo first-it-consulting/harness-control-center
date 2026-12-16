@@ -459,7 +459,7 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 	for _, g := range grants {
 		name, _, _ := strings.Cut(g, "@")
 		if deny[name] {
-			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is refused by this runner's admin", name)
+			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is blocked on this runner (Settings > Blocked tools)", name)
 		}
 	}
 	cat := r.cfg.Tools[h.Spec.Sandbox.Image]

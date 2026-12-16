@@ -2899,7 +2899,7 @@ await tick();
 
 const form = walk(box).find((c) => c.tagName === "form");
 if (!form) throw new Error("the settings form is not on the page");
-const denyInput = walk(box).find((c) => c.tagName === "input" && c.getAttribute("aria-label") === "Tool no agent may install");
+const denyInput = walk(box).find((c) => c.tagName === "input" && c.getAttribute("aria-label") === "Tool to block");
 if (!denyInput) throw new Error("the deny input is not on the page");
 
 // A name typed but not added is added by the save itself.
