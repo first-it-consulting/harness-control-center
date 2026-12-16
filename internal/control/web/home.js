@@ -236,7 +236,18 @@ export function homeView(deps, opts) {
   });
   const runnerSel = h("select", { "aria-label": "Which runner runs it" });
   const provSel = h("select", { "aria-label": "Which model connection it uses" });
-  const modelSel = h("select", { "aria-label": "Which model" });
+  // The model is never a native select: its closed face would cut the name,
+  // and a name a person cannot read is a name they cannot pick. The chip
+  // wears the whole selected name (wrapping allowed) and the open list is
+  // wide enough for the full names.
+  const modelValue = { name: "" };
+  const modelBtn = h("button", {
+    type: "button", class: "chip-value model-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false",
+    "aria-label": "Which model",
+    onclick: () => setModelOpen(modelPop.hidden),
+  });
+  const modelPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
   const whenSel = h("select", { "aria-label": "When it runs" },
     WHEN.map(([id, label]) => h("option", { value: id }, label)));
   const cronBox = h("input", {
@@ -252,9 +263,25 @@ export function homeView(deps, opts) {
 
   whenSel.addEventListener("change", () => { cronBox.hidden = whenSel.value !== "cron"; });
   provSel.addEventListener("change", () => fillModels());
-  // A long model name is cut by the select; its full name is the hover.
-  const titleModel = () => { modelSel.title = modelSel.value; };
-  modelSel.addEventListener("change", titleModel);
+
+  // setModelOpen opens and closes the model list; picking a name closes it
+  // again, because the chip now wears the name and the list has done its job.
+  function setModelOpen(open) {
+    modelPop.hidden = !open;
+    modelBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  // drawModelList wears the chosen name on the chip and rebuilds the open
+  // list around it, marking the one that is chosen.
+  function drawModelList() {
+    modelBtn.textContent = modelValue.name;
+    modelBtn.title = modelValue.name;
+    modelPop.replaceChildren(...models.map((m) => h("button", {
+      type: "button", class: "pop-item" + (m === modelValue.name ? " on" : ""),
+      role: "option", "aria-selected": m === modelValue.name ? "true" : "false",
+      onclick: () => { modelValue.name = m; setModelOpen(false); drawModelList(); },
+    }, m)));
+  }
 
   // A chip is one choice in a pill: its name beside its control, and the
   // row wraps rather than cutting when the window is narrow.
@@ -270,17 +297,20 @@ export function homeView(deps, opts) {
   const actions = h("div", { class: "home-actions" }, edit);
 
   // The hero is one panel, as the mockup has it: the question, the sentence
-  // that explains it, the box, the choices and the way out. The examples sit
-  // under the panel, on the page, because they are a shortcut and not part
-  // of the form.
+  // that explains it, and one bordered box holding the textarea, the choices
+  // and the way out under a divider. The examples sit under the panel, on
+  // the page, because they are a shortcut and not part of the form.
+  const boxWrap = h("div", { class: "home-boxwrap" },
+    box,
+    h("div", { class: "home-box-sep", "aria-hidden": "true" }),
+    chips,
+    actions);
   root.replaceChildren(
     h("div", { class: "card home-hero" },
       h("h1", { class: "home-title" }, "What should an agent do?"),
       h("p", { class: "home-desc muted" },
         "Describe a task. It runs in its own sandbox and can only use what you allow. You see everything before it starts."),
-      box,
-      chips,
-      actions),
+      boxWrap),
     h("div", { class: "home-examples" },
       ...EXAMPLES.map((t) => h("button", {
         class: "idea", type: "button",
@@ -363,8 +393,8 @@ export function homeView(deps, opts) {
         // This one did not answer; the next may.
       }
     }
-    modelSel.replaceChildren(...models.map((m) => h("option", { value: m }, m)));
-    titleModel();
+    if (!models.includes(modelValue.name)) modelValue.name = models[0] || "";
+    drawModelList();
     drawChoices();
   }
 
@@ -381,7 +411,7 @@ export function homeView(deps, opts) {
         : choice("runner", "Runs on", runnerSel),
       choice("provider", "Model connection", provSel),
       models.length > 0
-        ? choice("model", "Model", modelSel, ...modelExtras(),
+        ? choice("model", "Model", modelBtn, modelPop, ...modelExtras(),
           host ? h("span", { class: "chip-host muted" }, "on " + host) : null)
         : h("span", { class: "chip chip-model" },
           h("span", { class: "chip-label" }, "Model"),
@@ -550,11 +580,13 @@ export function homeView(deps, opts) {
     return svg;
   }
 
-  // jobDot is the colour of a run's state, in the sidebar's own mapping.
+  // jobDot is the colour of a run's state, in the sidebar's own mapping:
+  // yellow is "needs you" and nothing else - a run that is merely running is
+  // green, like every other run that is well.
   function jobDot(state) {
-    if (state === "succeeded") return "g";
+    if (state === "succeeded" || state === "running") return "g";
     if (["failed", "timed_out", "over_budget", "cancelled"].includes(state)) return "r";
-    if (!TERMINAL.has(state)) return "y";
+    if (state === "awaiting_approval" || state === "needs_you") return "y";
     return "n";
   }
 
@@ -652,7 +684,7 @@ export function homeView(deps, opts) {
       say("Add a model connection under Settings first, then come back here.", true);
       return;
     }
-    const model = modelSel.value.trim();
+    const model = modelValue.name.trim();
     if (!model) {
       say("This connection did not list its models, so Home cannot choose one.", true);
       return;

@@ -503,6 +503,12 @@ if (!modelChip || !modelChip.textContent.includes(LONGMODEL)) {
   throw new Error("the model chip cuts the name: " + (modelChip && modelChip.textContent));
 }
 if (!modelChip.textContent.includes("api.anthropic.com")) throw new Error("the model chip does not say where the model lives");
+// A 65-character name appears in full on the chip: nothing in this page may
+// cut a name, because a cut name is a name a person cannot check.
+const modelBtn = byTag(root, "button").find((b) => String(b.className || "").split(" ").includes("model-value"));
+if (!modelBtn || modelBtn.textContent !== LONGMODEL) {
+  throw new Error("the model chip cuts a long name: " + (modelBtn && modelBtn.textContent));
+}
 // The Tools chip says what Home grants - nothing - and points at the form.
 const tools = all(root, "chip-tools")[0];
 if (!tools || !tools.textContent.includes("none")) throw new Error("the Tools chip does not say none");
@@ -1786,9 +1792,15 @@ const provSel = byTag(root, "select")[1];
 provSel.value = "anth";
 for (const fn of provSel.listeners.change || []) fn({});
 await new Promise((r) => setTimeout(r, 0));
-const modelSel = byTag(root, "select")[2];
-if (!byTag(modelSel, "option").some((o) => o.textContent === "claude-x")) {
-  throw new Error("the connection's models were not offered: " + byTag(modelSel, "option").map((o) => o.textContent));
+// The model is not a native select: the chip wears the whole chosen name and
+// the open list holds the full names.
+const modelBtn = byTag(root, "button").find((b) => String(b.className || "").split(" ").includes("model-value"));
+if (!modelBtn || modelBtn.textContent !== "claude-x") {
+  throw new Error("the model chip does not wear the chosen name: " + (modelBtn && modelBtn.textContent));
+}
+const modelPop = byTag(root, "div").find((d) => String(d.className || "").split(" ").includes("model-pop"));
+if (!modelPop || !byTag(modelPop, "button").some((b) => b.textContent === "claude-x")) {
+  throw new Error("the connection's models were not offered: " + (modelPop ? byTag(modelPop, "button").map((b) => b.textContent) : "no list"));
 }
 if (!sels.some((o) => o.includes("Once now") && o.includes("Every morning") && o.includes("Custom cron"))) {
   throw new Error("the when choices are incomplete: " + sels.join(" | "));
@@ -2118,9 +2130,9 @@ mode = "labFails";
 const root9 = document.createElement("div");
 const view9 = homeView(deps, { root: root9 });
 await view9.load();
-const m9 = byTag(root9, "select")[2];
-if (!byTag(m9, "option").some((o) => o.textContent === "claude-x")) {
-  throw new Error("the next connection's models were not offered: " + byTag(m9, "option").map((o) => o.textContent));
+const m9 = byTag(root9, "button").find((b) => String(b.className || "").split(" ").includes("model-value"));
+if (!m9 || m9.textContent !== "claude-x") {
+  throw new Error("the next connection's models were not offered: " + (m9 && m9.textContent));
 }
 if (!hasText(root9, "anth")) throw new Error("it does not say which connection the models come from");
 if (!hasText(root9, "lab")) throw new Error("it does not say which connection did not answer");
