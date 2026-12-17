@@ -220,3 +220,34 @@ func TestStatusHasNoToolCacheWithoutOne(t *testing.T) {
 		t.Errorf("a runner with no cache reports %v, want none", st.ToolCache)
 	}
 }
+
+// TestToolCacheStatusReportsTheMirrorRelease: the page writes the release
+// the mirror serves in front of the mirror's state ("Alpine 3.24 · ok"). The
+// release is read from the mirror's own URL, and a URL that names no release
+// leaves it empty rather than guessing one.
+func TestToolCacheStatusReportsTheMirrorRelease(t *testing.T) {
+	for _, c := range []struct{ url, want string }{
+		{"https://dl-cdn.alpinelinux.org/alpine/v3.24", "3.24"},
+		{"https://dl-cdn.alpinelinux.org/alpine/v3.24/main", "3.24"},
+		{"https://mirror.example.org/alpine", ""},
+		{"https://mirror.example.org/v3.24x", ""},
+	} {
+		if got := mirrorRelease(c.url); got != c.want {
+			t.Errorf("mirrorRelease(%q) = %q, want %q", c.url, got, c.want)
+		}
+	}
+
+	mirror := newMirrorFixture(t, map[string]string{"ripgrep": "14.1-r0"})
+	cache, err := tools.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror.URL = "https://dl-cdn.alpinelinux.org/alpine/v3.24"
+	if got := status(t, newCacheRunner(t, mirror, cache)).Release; got != "3.24" {
+		t.Errorf("release = %q, want 3.24", got)
+	}
+	mirror.URL = "https://mirror.example.org/alpine"
+	if got := status(t, newCacheRunner(t, mirror, cache)).Release; got != "" {
+		t.Errorf("release = %q, want none from a URL that names no release", got)
+	}
+}

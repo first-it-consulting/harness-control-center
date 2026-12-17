@@ -291,9 +291,10 @@ export function mountShell(deps, mount) {
     try { d = await api("GET", "/api/agents"); last = d; } catch (err) {
       last = null;
       allCount.textContent = "";
+      // The fold lists agents and nothing else: when it cannot answer, it
+      // says so about the agent library, never about the runners.
       const why = err && err.status === 401 ? "Not signed in, so nothing to show yet."
-        : err && err.status >= 500 ? "The Control Center could not read its agent library."
-          : "No runner is reachable, so nothing to show yet.";
+        : "The Control Center could not read its agent library.";
       foldBox.replaceChildren(h("p", { class: "nav-note" }, why));
       busy = false;
       return;

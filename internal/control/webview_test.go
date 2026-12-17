@@ -1208,8 +1208,8 @@ if (!find(find(mount5, ".nav-fold-box"), ".nav-agent")) throw new Error("one dea
 const mount3 = document.createElement("body");
 const shell3 = mountShell({ ...deps, api: async () => { throw new Error("unreachable"); } }, mount3);
 await shell3.refreshAgents();
-if (!hasText(find(mount3, ".nav-fold-box"), "No runner is reachable")) {
-  throw new Error("an unreachable runner is not explained");
+if (!hasText(find(mount3, ".nav-fold-box"), "could not read its agent library")) {
+  throw new Error("an unreadable agent library is not explained");
 }
 // The fold is replaced by the sentence, so the old count is gone with it.
 const count3 = find(mount3, ".nav-count");
@@ -3293,7 +3293,7 @@ const now = new Date();
 const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
 const facts = { target: "server:local", running: 1, queued: 0, maxConcurrent: 2, schedules: 0,
   version: "v0.1.6", lastContact: ago(0), images: ["base", "claude-code"],
-  toolCache: { mirror: "ok", bytes: 10, cap: 100 } };
+  toolCache: { mirror: "ok", release: "3.24", bytes: 10, cap: 100 } };
 const me = { name: "local", socket: "/run/hcc/runner.sock", status: facts };
 const down = { name: "openclaw-agent-01", ssh: "oc", error: "connection refused", lastContact: ago(502) };
 const api = async (method, path) => {
@@ -3353,6 +3353,9 @@ const side = text(root);
 if (!side.includes("answering") || !side.includes("1 running, 0 waiting")) {
   throw new Error("the side column misses the state: " + side.slice(0, 400));
 }
+if (!side.includes("Alpine 3.24 · ok")) {
+  throw new Error("the side column misses the mirror's release: " + side.slice(0, 400));
+}
 if (!side.includes("write-me-poem") || !side.includes("succeeded ·")) {
   throw new Error("the recent runs miss a run: " + side.slice(0, 400));
 }
@@ -3370,16 +3373,38 @@ for (const word of ["Capacity", "Finished jobs", "Waiting for people", "Model pr
 if (!page.includes("Jobs at once") || !page.includes("each job is one VM")) {
   throw new Error("a field lost its explanation: " + page.slice(0, 400));
 }
+// The disk field wears its unit beside the value and keeps its bound in
+// the field, not in the hint; the prices are rows that fit the card.
+if (!page.includes("reserved for each job") || !page.includes("MiB")) {
+  throw new Error("the disk field lost its unit or its short hint: " + page.slice(0, 400));
+}
+const disk = byTag(panel("settings"), "input").find((i) => i.getAttribute("value") === "4096");
+if (!disk || disk.getAttribute("max") !== "8192") throw new Error("the disk field lost its bound");
+if (byTag(panel("settings"), "table").length !== 0) throw new Error("the prices are still a table");
+if (byTag(panel("settings"), "div").filter((d) => (d.className || "").split(" ").includes("price-row")).length < 1) {
+  throw new Error("the prices have no rows");
+}
 const bar = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("save-bar"));
 if (!bar) throw new Error("the settings have no save bar");
 if (!text(bar).includes("Save and restart")) throw new Error("the save bar's button: " + text(bar));
 if (bar.hidden) throw new Error("the save bar is hidden on the settings tab");
+// The sentence that says what saving means wears the bar's note, and the
+// bar offers its way out as soon as a field is touched.
+if (!text(bar).includes("Saving restarts the runner")) throw new Error("the save bar's note: " + text(bar));
+const discardBtn = byTag(root, "button").find((b) => (b.className || "").split(" ").includes("save-discard"));
+if (!discardBtn || !discardBtn.hidden) throw new Error("the clean save bar already offers Discard");
+byTag(panel("settings"), "form")[0].fire("input");
+if (discardBtn.hidden) throw new Error("Discard does not appear once a field changed");
 if (panel("settings").hidden || !panel("blocked").hidden) throw new Error("the settings panel does not show");
 
 // The Blocked tools tab wears the deny card; the settings tab gives it back.
 click("Blocked tools");
 const deny = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Tool to block");
 if (!deny) throw new Error("the blocked tools tab has no box to block a tool");
+if (deny.getAttribute("placeholder") !== "Tool to block, e.g. jq") {
+  throw new Error("the block box's placeholder: " + deny.getAttribute("placeholder"));
+}
+if (!byTag(root, "button").some((b) => b.textContent === "Block")) throw new Error("the block box has no Block button");
 if (bar.hidden) throw new Error("the save bar is hidden on the blocked tools tab");
 if (panel("blocked").hidden) throw new Error("the blocked tools panel is hidden");
 if (contains(panel("blocked"), deny) === false) throw new Error("the deny card is not on the blocked tools tab");

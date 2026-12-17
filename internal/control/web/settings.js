@@ -21,10 +21,12 @@ function short(d) {
 }
 
 // field is one row of a card: the label with its explanation under it at
-// the left, the value at the right of the row, as the mockup writes it.
-function field(h, label, why, input) {
+// the left, the value a column over, and the unit it is measured in beside
+// the value when it has one.
+function field(h, label, why, input, unit) {
   return h("div", { class: "field" },
-    h("label", {}, label, why && h("small", {}, why)), input);
+    h("label", {}, label, why && h("small", {}, why)),
+    unit ? h("div", { class: "field-val" }, input, h("span", { class: "muted" }, unit)) : input);
 }
 
 // settingsPanel shows a runner's settings as a form in the page (the
@@ -69,18 +71,18 @@ export function settingsCards(ui, r, v, done) {
     ev.preventDefault();
     await save();
   } });
+  // The sentence that says what saving means wears the save bar's note,
+  // the place the mockup keeps for it, and not a paragraph above the cards.
   const bar = saveBar(h, {
     saveLabel: "Save and restart",
-    cleanNote: "Nothing to save yet.",
+    cleanNote: "Saving restarts the runner, so it is only possible while no job runs or waits there. Its schedules, credentials and finished jobs stay.",
     onSave: () => save(),
     onDiscard: () => discard(),
   });
   // Any field touched makes the bar say so; the bar is the only save.
   form.addEventListener("input", () => bar.setDirty(true));
 
-  const paint = () => set(form,
-    h("p", { class: "muted" }, "Saving restarts the runner, so it is only possible while no job runs or waits there. Its schedules, credentials and finished jobs stay."),
-    ...cur.nodes, pwBox, problem);
+  const paint = () => set(form, ...cur.nodes, pwBox, problem);
   paint();
 
   async function save() {
@@ -133,13 +135,13 @@ export function settingsCards(ui, r, v, done) {
       minScheduleInterval: dur(s.minScheduleInterval, "15m"),
       contactTimeout: dur(s.contactTimeout, "72h"),
     };
-    const prices = h("tbody", {});
+    const prices = h("div", {});
     const priceRow = (model, p) => {
-      const row = h("tr", {},
-        h("td", {}, h("input", { class: "model", required: true, value: model, placeholder: "claude-opus-5-5", autocomplete: "off", pattern: "[A-Za-z0-9][A-Za-z0-9._:\\/@+\\-]{0,127}" })),
-        h("td", {}, h("input", { class: "in", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.input) })),
-        h("td", {}, h("input", { class: "out", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.output) })),
-        h("td", {}, h("button", { type: "button", onclick: () => { row.remove(); bar.setDirty(true); } }, "Remove")));
+      const row = h("div", { class: "price-row" },
+        h("input", { class: "model", required: true, value: model, placeholder: "claude-opus-5-5", autocomplete: "off", pattern: "[A-Za-z0-9][A-Za-z0-9._:\\/@+\\-]{0,127}" }),
+        h("input", { class: "in", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.input) }),
+        h("input", { class: "out", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.output) }),
+        h("button", { type: "button", onclick: () => { row.remove(); bar.setDirty(true); } }, "Remove"));
       prices.append(row);
     };
     Object.entries(s.pricing || {}).sort(([a], [b]) => a.localeCompare(b)).forEach(([m, p]) => priceRow(m, p));
@@ -151,7 +153,7 @@ export function settingsCards(ui, r, v, done) {
     const deny = { names: [...(s.toolsDeny || [])] };
     const denyChips = h("ul", { class: "chips" });
     const denyInput = h("input", {
-      type: "text", placeholder: "e.g. jq", "aria-label": "Tool to block",
+      type: "text", placeholder: "Tool to block, e.g. jq", "aria-label": "Tool to block",
       autocomplete: "off", spellcheck: "false",
     });
     const denyProblem = h("div", { class: "error-box", hidden: true });
@@ -225,14 +227,14 @@ export function settingsCards(ui, r, v, done) {
       deny: card(h, title("Blocked tools", "no agent on this runner may install these"),
         h("p", { class: "muted" }, "Agents on this runner can never install these tools, even if a harness asks for them. A run that asks for one is stopped before its VM starts."),
         denyChips,
-        h("div", { class: "row add-pick" }, denyInput,
-          h("button", { type: "button", onclick: addDeny }, "Add")),
+        h("div", { class: "add-pick deny-add" }, denyInput,
+          h("button", { type: "button", onclick: addDeny }, "Block")),
         denyProblem),
       nodes: [
         card(h, title("Capacity", "how much this runner may do at once"),
           field(h, "Jobs at once", "each job is one VM; at most " + b.maxConcurrent + " here", f.maxConcurrent),
           field(h, "Plugin VMs at once", "plugins run in VMs of their own", f.maxPluginVMs),
-          field(h, "Largest disk per agent", "reserved for each job, at most " + b.maxDiskMiB + " MiB", f.maxDiskMiB)),
+          field(h, "Largest disk per agent", "reserved for each job", f.maxDiskMiB, "MiB")),
         card(h, title("Finished jobs", "how long its history stays"),
           field(h, "Keep at most", "jobs, with their logs and results", f.retentionJobs),
           field(h, "Keep for", "e.g. 720h (30 days), at least 1h", f.retentionAge)),
@@ -242,9 +244,10 @@ export function settingsCards(ui, r, v, done) {
           field(h, "Schedules run at most every", "1m to 24h", f.minScheduleInterval)),
         card(h, title("Model prices", "in USD per million tokens"),
           h("p", { class: "muted" }, "An agent's cost budget (maxCostUSD) is enforced only for models with a price here; for the others only its token budget applies."),
-          h("div", { class: "table-wrap" }, h("table", {},
-            h("thead", {}, h("tr", {}, h("th", {}, "Model"), h("th", {}, "Input"), h("th", {}, "Output"), h("th", {}, ""))),
-            prices)),
+          h("div", { class: "prices" },
+            h("div", { class: "price-row price-head" },
+              h("span", {}, "Model"), h("span", {}, "Input"), h("span", {}, "Output"), h("span", {})),
+            prices),
           h("div", { class: "actions" }, h("button", { type: "button", onclick: () => priceRow("", { input: 0, output: 0 }) }, "Add a price"))),
       ],
     };

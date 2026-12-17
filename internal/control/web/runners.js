@@ -511,6 +511,14 @@ function statePill(h, r) {
   return h("span", { class: "pill " + kind }, dot(h, d), text);
 }
 
+// mirrorText is the tool mirror's state, with the Alpine release the mirror
+// serves in front of it when the runner names one ("Alpine 3.24 · ok").
+function mirrorText(st) {
+  if (!st.toolCache) return "—";
+  const state = st.toolCache.mirror === "ok" ? "ok" : st.toolCache.mirror;
+  return st.toolCache.release ? "Alpine " + st.toolCache.release + " · " + state : state;
+}
+
 // RUN_DOT is the dot a run wears in the recent-runs list and the Runs tab.
 const RUN_DOT = {
   succeeded: "g", failed: "r", timed_out: "r", over_budget: "r",
@@ -548,7 +556,9 @@ export async function runnerView(ui, name) {
   let settingsAsked = false;
 
   const pickSlot = h("div", { class: "runner-pick" });
-  const tabBar = h("div", {});
+  // The slot grows: the tab row's line runs to the "+ Add runner" at its
+  // end, as the mockup's row has it.
+  const tabBar = h("div", { class: "runner-tabs-slot" });
   const panels = {
     overview: h("div", { class: "stack runner-panel runner-panel-overview" }),
     settings: h("div", { class: "stack runner-panel runner-panel-settings" }),
@@ -556,9 +566,13 @@ export async function runnerView(ui, name) {
     images: h("div", { class: "stack runner-panel runner-panel-images" }),
     runs: h("div", { class: "stack runner-panel runner-panel-runs" }),
   };
-  const barSlot = h("div", {});
+  // The settings and the blocked tools each wear one block wrap: the save
+  // bar is sticky, and a sticky element can only move inside a parent
+  // taller than itself, which a grid row or an empty slot never gives it.
+  const settingsWrap = h("div", { class: "runner-wrap" });
+  const blockedWrap = h("div", { class: "runner-wrap" });
   const left = h("div", { class: "stack" }, panels.overview, panels.settings,
-    panels.blocked, panels.images, panels.runs, barSlot);
+    panels.blocked, panels.images, panels.runs);
   const statusEl = h("div", { class: "card" });
   const runsEl = h("div", { class: "card" });
   const side = h("div", { class: "stack runner-side" }, statusEl, runsEl);
@@ -576,12 +590,16 @@ export async function runnerView(ui, name) {
   const pick = (id) => {
     tab = id;
     for (const k of Object.keys(panels)) panels[k].hidden = k !== id;
-    barSlot.hidden = id !== "settings" && id !== "blocked";
-    // The deny card wears the Settings tab and the Blocked tools tab; one
-    // node cannot sit in two panels, so it moves between them.
+    // The deny card and the save bar wear the Settings tab and the Blocked
+    // tools tab; one node cannot sit in two panels, so they move between
+    // them, into the wrap that is tall enough for the bar to stick in.
     if (sc) {
-      set(panels.settings, sc.form, id === "settings" ? sc.deny() : null);
-      set(panels.blocked, id === "blocked" ? sc.deny() : null);
+      set(settingsWrap, sc.form, id === "settings" ? sc.deny() : null,
+        id === "settings" ? sc.bar.el : null);
+      set(blockedWrap, id === "blocked" ? sc.deny() : null,
+        id === "blocked" ? sc.bar.el : null);
+      set(panels.settings, settingsWrap);
+      set(panels.blocked, blockedWrap);
     }
     paintTabs();
   };
@@ -625,7 +643,6 @@ export async function runnerView(ui, name) {
     settingsAsked = true;
     api("GET", path + "/settings").then((v) => {
       sc = settingsCards(ui, r, v, reload);
-      set(barSlot, sc.bar.el);
       pick(tab);
     }, (err) => {
       const notice = err.data && err.data.needUpdate
@@ -651,7 +668,7 @@ export async function runnerView(ui, name) {
         h("dt", {}, "State"), h("dd", {}, statePill(h, r)),
         h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting"),
         h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
-        h("dt", {}, "Tool mirror"), h("dd", {}, st.toolCache ? (st.toolCache.mirror === "ok" ? "ok" : st.toolCache.mirror) : "—"),
+        h("dt", {}, "Tool mirror"), h("dd", {}, mirrorText(st)),
         h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),
         h("dt", {}, "Last contact"), h("dd", {}, st.lastContact ? relTime(st.lastContact, fmtTime, true) : "—")));
   };
