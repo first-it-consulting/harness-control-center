@@ -2057,6 +2057,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   max-width: min(22rem, 92vw); background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; padding: 4px;
   display: grid; gap: 2px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
+/* The panel takes the focus so the arrows have somewhere to stand, but it
+   is not a control: no ring on it, however the menu was opened. The items
+   wear the keyboard's own ring once the arrows mark them. */
+.row-pop-layer:focus, .row-pop-layer:focus-visible { outline: none; }
 /* One action: a plain row - a glyph and the words, never a filled button.
    The destructive ones wear red text and a red glyph, after the divider
    that says they are a different kind of choice. */
