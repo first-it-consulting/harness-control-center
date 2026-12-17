@@ -1919,9 +1919,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 
 /* --- the runner's own page (runners.js): the header, the tab row,
    the setting's field rows and the runs in the side column. --- */
+/* The row once held a trailing action beside the tabs; the action moved to
+   the header, so the tabs keep their own 20px bottom margin, the same gap
+   the agent page's tabs wear. */
 .runner-tabs-row { display: flex; align-items: flex-end; gap: 14px; }
 .runner-tabs-slot { flex: 1; min-width: 0; }
-.runner-tabs-slot .tabs { margin-bottom: 0; }
 /* A setting is one row: the label with its explanation under it at the
    left, the value a column over, as the mockup's grid writes it. */
 .field { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 16px; padding: 6px 0; }

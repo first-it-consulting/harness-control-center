@@ -167,6 +167,10 @@ try {
     const yaml = ["apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: smoke-agent",
       "spec:", "  runtime: claude-code", "  prompt: Write a haiku.", "  sandbox:", "    image: claude-code", ""].join("\\n");
     const a = await fetch("/api/harnesses", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ yaml: yaml, replaces: "" }) });
+    // A second agent, so the crumb and the header can be watched when one
+    // detail page gives way to another the way the palette's jump walks.
+    const yaml2 = yaml.replace("smoke-agent", "smoke-agent-2");
+    await fetch("/api/harnesses", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ yaml: yaml2, replaces: "" }) });
     const post = (name, sock) => fetch("/api/runners", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ name: name, socket: sock }) });
     const rs = await Promise.all([post("smoke-runner", "/tmp/hcc-smoke-absent.sock"),
       post("smoke-runner-2", "/tmp/hcc-smoke-absent-2.sock"),
@@ -430,6 +434,42 @@ try {
       console.log("agents edit".padEnd(21) + theme.padEnd(9) + "clean");
     }
   }
+  // The crumb and the header follow the address when one detail page gives
+  // way to another: runner A then runner B, agent A then agent B, the hops
+  // the palette's jump walks without a reload between them.
+  phase = "detail crumb";
+  for (const theme of ["graphite", "light"]) {
+    await evalJS(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    const mark = problems.length;
+    const res = await evalJS(`(async () => {
+      const settle = (ms) => new Promise((r) => setTimeout(r, ms));
+      const bad = [];
+      const crumbLast = () => {
+        const here = document.querySelector(".crumbs .crumb-here");
+        return here ? (here.textContent || "").trim() : "";
+      };
+      const hop = async (from, to, want) => {
+        location.hash = from;
+        await settle(700);
+        location.hash = to;
+        await settle(700);
+        if (crumbLast() !== want) bad.push("the crumb ends " + crumbLast() + ", not " + want);
+        const h1 = document.querySelector("#view h1");
+        if (!h1 || h1.textContent !== want) bad.push("the header names " + (h1 ? h1.textContent : "nothing"));
+      };
+      await hop("#/runner/smoke-runner", "#/runner/smoke-runner-2", "smoke-runner-2");
+      await hop("#/agent/smoke-agent", "#/agent/smoke-agent-2", "smoke-agent-2");
+      return bad.length ? bad.join("; ") : "clean";
+    })()`, true);
+    const got = problems.slice(mark);
+    if (res !== "clean" || got.length) {
+      problems.push({ phase: "detail crumb (" + theme + ")", text: String(res) });
+      console.log("detail crumb".padEnd(21) + theme.padEnd(9) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    } else {
+      console.log("detail crumb".padEnd(21) + theme.padEnd(9) + "clean");
+    }
+  }
+
   // The row guard on the two lists whose rows open a page: the dots open
   // their menu and leave the hash alone, and the row's name opens the page
   // - the click that belongs to the row and the click that belongs to its
