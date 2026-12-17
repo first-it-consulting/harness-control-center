@@ -272,7 +272,9 @@ export function mountShell(deps, mount) {
     // under the account head where the sidebar keeps them too.
     const groups = () => [
       { head: "Pages", items: GROUPS.flatMap((g) => g.items).map((i) => ({ label: i.label, href: i.href, ico: i.ico })) },
-      { head: "Agents", items: ((last && last.agents) || []).map((a) => ({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name), dot: agentDot(a) })) },
+      // The agents in the order the sidebar's fold shows them, so the two
+      // lists never disagree about who comes first.
+      { head: "Agents", items: agentsInSidebarOrder((last && last.agents) || []).map((a) => ({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name), dot: agentDot(a) })) },
       { head: "Account", items: [
         { label: "Devices", href: "#/devices", ico: "devices" },
         { label: "Sign-in", href: "#/signin-settings", ico: "signin" },
@@ -371,9 +373,7 @@ export function mountShell(deps, mount) {
   // It also runs when the open page changes, so the lit row follows.
   function renderFold(list, errors) {
     allCount.textContent = " (" + list.length + ")";
-    const needs = list.filter((a) => a.status === "needs_you");
-    const running = list.filter((a) => a.status === "running");
-    const rest = list.filter((a) => a.status !== "needs_you" && a.status !== "running").sort(byNewest);
+    const { needs, running, rest } = sidebarOrder(list);
     const rows = needs.concat(running, rest.slice(0, MAX_RECENT)).map(row);
     // One runner out of five answering is not a reason to show nothing, and
     // it is not a fact worth hiding either. The line stays short - the full
@@ -496,6 +496,22 @@ export function mountShell(deps, mount) {
     else account.classList.remove("active");
     if (last) renderFold((last && last.agents) || [], (last && last.errors) || {});
   }
+}
+
+// The order the sidebar's fold shows agents in: what waits for a person
+// first, then what runs, then the rest newest first. Both the fold and the
+// palette ask for this, so the two lists never disagree about who comes
+// first; the fold caps the rest at MAX_RECENT, the palette lists them all.
+function sidebarOrder(list) {
+  const needs = list.filter((a) => a.status === "needs_you");
+  const running = list.filter((a) => a.status === "running");
+  const rest = list.filter((a) => a.status !== "needs_you" && a.status !== "running").sort(byNewest);
+  return { needs, running, rest };
+}
+
+function agentsInSidebarOrder(list) {
+  const { needs, running, rest } = sidebarOrder(list || []);
+  return needs.concat(running, rest);
 }
 
 function agentWords(a) {

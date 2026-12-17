@@ -6926,7 +6926,16 @@ func TestPaletteKeyboard(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 const mount = document.createElement("div");
-const AGENTS = Array.from({ length: 15 }, (_, i) => ({ name: "scout-" + i, status: i === 0 ? "running" : "idle" }));
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+// One agent in each state the sidebar's fold sorts by: waiting, running,
+// an agent with no status but a finished run (the mock's "summarizer"),
+// plain idles, and one scheduled for later with nothing to sort it by.
+const AGENTS = [
+  { name: "waiting-one", status: "needs_you" },
+  { name: "summarizer", runner: "pve1", job: "j4", jobState: "succeeded", finished: ago(3 * 3600e3) },
+  ...Array.from({ length: 15 }, (_, i) => ({ name: "scout-" + i, status: i === 0 ? "running" : "idle" })),
+  { name: "later-one", status: "scheduled", nextRun: ago(-6 * 3600e3) },
+];
 const shell = mountShell({ h, api: async () => ({ agents: AGENTS, errors: {} }), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
 await shell.refreshAgents();
 for (let i = 0; i < 100 && !shell.agentsNow(); i++) await new Promise((r) => setTimeout(r, 0));
@@ -6948,6 +6957,12 @@ if (heads().join(",") !== "Pages,Agents,Account") throw new Error("the palette h
 // Every agent is findable: no silent cap between the sidebar and the list.
 const agentRows = () => rows().filter((r) => String(r.getAttribute("href") || "").startsWith("#/agent/"));
 if (agentRows().length !== AGENTS.length) throw new Error("the palette lists " + agentRows().length + " of " + AGENTS.length + " agents");
+// And in the sidebar's order: waiting, running, then the rest newest
+// first, with the agents nothing can sort by last.
+const wantOrder = ["waiting-one", "scout-0", "summarizer",
+  ...Array.from({ length: 14 }, (_, i) => "scout-" + (i + 1)), "later-one"];
+const gotOrder = agentRows().map((r) => r.textContent.trim());
+if (gotOrder.join(",") !== wantOrder.join(",")) throw new Error("the palette's agents are in the wrong order: " + gotOrder.join(","));
 // The account pages are jumps like the others.
 const hrefs = rows().map((r) => String(r.getAttribute("href") || ""));
 if (!hrefs.includes("#/devices") || !hrefs.includes("#/signin-settings")) throw new Error("the palette has no Devices or Sign-in");
