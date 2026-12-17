@@ -361,7 +361,7 @@ a.card:hover { border-color: var(--muted); }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
 .agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head { margin-bottom: 0; }
-.agents-root .tabs, .models-root .tabs { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs, .credentials-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
 .models-root .table-search { flex: 0 1 300px; }
@@ -779,7 +779,10 @@ input.ports { max-width: 8rem; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
   white-space: pre-wrap; }
 .empty-box { text-align: center; padding: 1.5rem; }
-.link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+/* The quiet action: the accent colour and the hover underline a link in a
+   card wears, on a button so it stays a button. */
+.link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: none; cursor: pointer; font: inherit; }
+.link-button:hover, .link-button:focus-visible { text-decoration: underline; }
 fieldset.choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
 fieldset.choice legend { padding: 0 0.25rem; color: var(--muted); }
 .form-stack.nested { padding-left: 1rem; border-left: 2px solid var(--border); }
@@ -1718,6 +1721,13 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    nowrap (a count, a state) keeps its words on one line and its own
    width. */
 .table-wrap table.list-table td.cell.nowrap, .list-table .nowrap { white-space: nowrap; overflow-wrap: normal; }
+/* The dots column is as wide as its glyph: left to the table's layout the
+   last column takes a share of the width and the dots drift in from the
+   right edge instead of sitting at it. */
+.table-wrap table.list-table th.col-act, .table-wrap table.list-table td.col-act { width: 1%; }
+/* The used-as column keeps its words and its tint on one line: a tint after
+   a host is only inline if the column is wide enough for both. */
+.table-wrap table.list-table th.col-used, .table-wrap table.list-table td.col-used { min-width: 22rem; }
 /* The row's menu: a quiet button at the end of the row and a small list
    over it, as the mockup's "⋯" holds. */
 .row-menu-wrap { position: relative; }

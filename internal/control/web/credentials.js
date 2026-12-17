@@ -67,13 +67,13 @@ export async function credentialsView(ui, tab) {
     searchPlaceholder: "Search secrets…",
     columns: [
       { key: "name", label: "Secret", render: (c) => h("b", {}, c.name) },
-      { key: "used", label: "Used as", render: (c) => (c.kind === "secret"
+      { key: "used", label: "Used as", cls: "col-used", render: (c) => (c.kind === "secret"
         ? "The agent reads it"
         : h("span", {}, "Added to requests to " + c.hosts.join(", "),
           c.scheme === "http" ? h("span", { class: "risk-tag" }, "unencrypted") : null)) },
       { key: "runners", label: "On runners", render: (c) => copyCell(page, c) },
       { key: "updated", label: "Updated", cls: "nowrap", render: (c) => ago(c.updated) },
-      { key: "act", label: "", render: (c) => rowMenu(h, c.name, [
+      { key: "act", label: "", cls: "col-act", render: (c) => rowMenu(h, c.name, [
         { label: "Edit", fn: () => editSecret(page, c) },
         { label: "Remove", fn: () => removeSecret(page, c) },
       ]) },
@@ -93,9 +93,9 @@ export async function credentialsView(ui, tab) {
     searchPlaceholder: "Search variables…",
     columns: [
       { key: "name", label: "Variable", render: (v) => h("b", {}, v.name) },
-      { key: "value", label: "Value", render: (v) => v.value },
+      { key: "value", label: "Value", render: (v) => h("span", { class: "mono" }, v.value) },
       { key: "updated", label: "Updated", cls: "nowrap", render: (v) => ago(v.updated) },
-      { key: "act", label: "", render: (v) => rowMenu(h, v.name, [
+      { key: "act", label: "", cls: "col-act", render: (v) => rowMenu(h, v.name, [
         { label: "Edit", fn: () => editVariable(page, v) },
         { label: "Remove", fn: () => removeVariable(page, v) },
       ]) },
@@ -109,7 +109,7 @@ export async function credentialsView(ui, tab) {
       { key: "name", label: "Set", render: (s) => h("b", {}, s.name) },
       { key: "members", label: "Members", render: (s) => setSummary(s) },
       { key: "updated", label: "Updated", cls: "nowrap", render: (s) => ago(s.updated) },
-      { key: "act", label: "", render: (s) => rowMenu(h, s.name, [
+      { key: "act", label: "", cls: "col-act", render: (s) => rowMenu(h, s.name, [
         { label: "Edit", fn: () => editSet(page, s) },
         { label: "Remove", fn: () => removeSet(page, s) },
       ]) },
