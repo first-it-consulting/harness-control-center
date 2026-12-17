@@ -10,9 +10,11 @@
 // lives in the row's menu and on the runner's own page.
 
 import { ask } from "./ask.js";
-import { dot, listTable, statRow } from "./components.js";
+import { card, dot, listTable, pill, statRow, tabs } from "./components.js";
 import { fmtTime, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
+import { settingsCards } from "./settings.js";
+import { toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
 
@@ -247,9 +249,9 @@ function pathForInstall(r) {
 
 // runnersView renders the Runners list. deps come in as ui:
 // { h, api, say, fail, show, set, badge, every, updateTo, hasUpdateButton,
-//   setInstallable, deviceName }.
+//   deviceName }.
 export async function runnersView(ui) {
-  const { h, api, say, fail, show, set, every, updateTo, hasUpdateButton, setInstallable, deviceName } = ui;
+  const { h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName } = ui;
   runnerFields.h = h;
   try {
     sshHosts = (await api("GET", "/api/ssh-hosts")).hosts;
@@ -259,28 +261,7 @@ export async function runnersView(ui) {
   const statuses = new Map(); // runner name → what /api/runners/<name> last said
   const setupSlot = h("div", { hidden: true });
   const stats = h("div", {});
-  const openAdd = () => {
-    const fields = runnerFields(h, null, sshHosts);
-    const form = h("form", { class: "form-stack", onsubmit: async (ev) => {
-      ev.preventDefault();
-      const ref = fields.read();
-      try {
-        await api("POST", "/api/runners", ref);
-        say("Added runner " + ref.name + ".");
-        dialog.close();
-        runnersView(ui);
-      } catch (err) {
-        fail(err);
-      }
-    } },
-      h("h2", {}, "Add a runner"),
-      h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its row can install the runner for you, and when a newer version is available, update it."),
-      ...fields.labels,
-      h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner"),
-        h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
-    set(dialog, form);
-    dialog.showModal();
-  };
+  const openAdd = () => openAddDialog(ui, () => runnersView(ui));
 
   const menu = (s) => {
     const pop = h("div", { class: "row-pop", hidden: true });
@@ -425,8 +406,7 @@ export async function runnersView(ui) {
   const load = async () => {
     let runners;
     try {
-      const installable = await api("GET", "/api/runner-version").catch(() => null);
-      setInstallable(installable);
+      installable = await api("GET", "/api/runner-version").catch(() => null);
       runners = await api("GET", "/api/runners?status=false");
       const l = await api("GET", "/api/local").catch(() => null);
       local = l && !l.supported ? l : null;
@@ -450,4 +430,340 @@ export async function runnersView(ui) {
   let local = null;
   await load();
   every(5000, load);
+}
+// openAddDialog is the "Add a runner" dialog: the fields, the promise, and
+// what happens after, so the page that added the runner can refresh.
+function openAddDialog(ui, after) {
+  const { h, api, say, fail, set } = ui;
+  const fields = runnerFields(h, null, sshHosts);
+  const form = h("form", { class: "form-stack", onsubmit: async (ev) => {
+    ev.preventDefault();
+    const ref = fields.read();
+    try {
+      await api("POST", "/api/runners", ref);
+      say("Added runner " + ref.name + ".");
+      dialog.close();
+      after();
+    } catch (err) {
+      fail(err);
+    }
+  } },
+    h("h2", {}, "Add a runner"),
+    h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its row can install the runner for you, and when a newer version is available, update it."),
+    ...fields.labels,
+    h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner"),
+      h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
+  set(dialog, form);
+  dialog.showModal();
+}
+
+// --- one runner's page ---
+
+// installable is the version an install or update would put on a server
+// ({version} or {error}), as the runners page last asked.
+let installable = null;
+
+// updateTo is the version r's runner can be updated to, if it runs another.
+export function updateTo(r) {
+  const v = installable && installable.version;
+  return r.ssh && r.status && v && v !== "unknown" && r.status.version !== v ? v : "";
+}
+
+// hasUpdateButton says whether the page offers r an "Update runner" button.
+// runnerActions draws it and settings.js points at it, so the two have to
+// agree on when it exists: a sentence that names a button the page does not
+// show sends its reader looking for something that is not there. It is a
+// function and not a value because installable and the runner's own version
+// both arrive after the page is built.
+export function hasUpdateButton(r) {
+  return !r.installing && !!(updateTo(r) || r.localUpdate);
+}
+
+// DOWN is what the runner page says when the runner does not answer. It is a
+// constant because the runner's own error is compared against it: an error
+// that reads the same as the summary would otherwise earn a Details
+// disclosure that opens onto the sentence already on the screen.
+const DOWN = "The runner does not answer.";
+
+// elapsed says how long ago an ISO time was, in minutes and seconds.
+function elapsed(since) {
+  const secs = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
+  return secs < 60 ? secs + " s" : Math.floor(secs / 60) + " min " + (secs % 60) + " s";
+}
+
+// installingNotice is the notice an installing or updating runner wears.
+function installingNotice(h, r) {
+  const st = r.status;
+  return r.installing && h("div", { class: "notice-box" },
+    h("p", {}, (st ? "Updating" : "Installing") + " for " + elapsed(r.installing.started) +
+      (st ? ". The runner restarts at the end." : ". Building the VM images can take several minutes.")),
+    r.installing.step && h("p", { class: "muted" }, "Now: " + r.installing.step));
+}
+
+// statePill is the state the side column wears: the words the list wears,
+// in the pill's shape, with the dot the mockup puts beside them.
+function statePill(h, r) {
+  const st = r.status;
+  let d = "g", text = "answering", kind = "ok";
+  if (r.installing) { d = "y"; text = st ? "updating…" : "installing…"; kind = "warn"; }
+  else if (!st) { d = "r"; text = "not answering"; kind = "bad"; }
+  else if (st.killed) { d = "n"; text = "stopped"; kind = "mute"; }
+  return h("span", { class: "pill " + kind }, dot(h, d), text);
+}
+
+// RUN_DOT is the dot a run wears in the recent-runs list and the Runs tab.
+const RUN_DOT = {
+  succeeded: "g", failed: "r", timed_out: "r", over_budget: "r",
+  running: "y", queued: "y", waiting: "y", provisioning: "y", scheduled: "y",
+};
+const runDot = (j) => RUN_DOT[j.state] || "n";
+const stateKind = (s) => (s === "succeeded" ? "ok"
+  : s === "failed" || s === "timed_out" || s === "over_budget" ? "bad"
+    : s === "cancelled" ? "mute" : "info");
+
+// runnerView is one runner's page: the fleet's picker, five tabs, the
+// settings in cards with the save bar under them, and the status and the
+// recent runs in the column at the right. The status parts follow the
+// runner; the forms stay as the person left them.
+export async function runnerView(ui, name) {
+  const { h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration } = ui;
+  let hosts = [];
+  try {
+    hosts = (await api("GET", "/api/ssh-hosts")).hosts;
+  } catch {
+    hosts = []; // only suggestions
+  }
+  const path = "/api/runners/" + encodeURIComponent(name);
+  let r;
+  try {
+    r = await api("GET", path);
+  } catch (err) {
+    fail(err);
+    return;
+  }
+
+  let tab = "overview";
+  let jobs = [];
+  let sc = null; // the settings cards, once the runner has answered them
+  let settingsAsked = false;
+
+  const pickSlot = h("div", { class: "runner-pick" });
+  const tabBar = h("div", {});
+  const panels = {
+    overview: h("div", { class: "stack runner-panel runner-panel-overview" }),
+    settings: h("div", { class: "stack runner-panel runner-panel-settings" }),
+    blocked: h("div", { class: "stack runner-panel runner-panel-blocked" }),
+    images: h("div", { class: "stack runner-panel runner-panel-images" }),
+    runs: h("div", { class: "stack runner-panel runner-panel-runs" }),
+  };
+  const barSlot = h("div", {});
+  const left = h("div", { class: "stack" }, panels.overview, panels.settings,
+    panels.blocked, panels.images, panels.runs, barSlot);
+  const statusEl = h("div", { class: "card" });
+  const runsEl = h("div", { class: "card" });
+  const side = h("div", { class: "stack runner-side" }, statusEl, runsEl);
+
+  const TABS = [
+    { id: "overview", label: "Overview" },
+    { id: "settings", label: "Settings" },
+    { id: "blocked", label: "Blocked tools" },
+    { id: "images", label: "Images & tools" },
+    { id: "runs", label: "Runs" },
+  ];
+  const paintTabs = () => {
+    set(tabBar, tabs(h, TABS.map((t) => (t.id === "runs" ? { id: t.id, label: "Runs (" + jobs.length + ")" } : t)), tab, pick));
+  };
+  const pick = (id) => {
+    tab = id;
+    for (const k of Object.keys(panels)) panels[k].hidden = k !== id;
+    barSlot.hidden = id !== "settings" && id !== "blocked";
+    // The deny card wears the Settings tab and the Blocked tools tab; one
+    // node cannot sit in two panels, so it moves between them.
+    if (sc) {
+      set(panels.settings, sc.form, id === "settings" ? sc.deny() : null);
+      set(panels.blocked, id === "blocked" ? sc.deny() : null);
+    }
+    paintTabs();
+  };
+
+  // The connection form is made once: a refresh must not undo what is being
+  // typed. The actions and the plugins follow the runner.
+  const fields = runnerFields(h, r, hosts);
+  const connProblem = h("div", {});
+  const connection = card(h, "Connection",
+    h("form", { onsubmit: async (ev) => {
+      ev.preventDefault();
+      set(connProblem);
+      const ref = fields.read();
+      try {
+        await api("PUT", path, ref);
+        say("Saved runner " + ref.name + ".");
+        if (ref.name !== name) location.hash = "#/runner/" + encodeURIComponent(ref.name);
+        else reload();
+      } catch (err) {
+        set(connProblem, h("div", { class: "error-box" }, err.message));
+      }
+    } },
+      h("p", { class: "muted" }, "How this Control Center reaches the runner. Agents address a runner by its target (" +
+        (r.status ? r.status.target : "set when it was installed") + "), which stays the same."),
+      h("div", { class: "form-stack" }, ...fields.labels),
+      connProblem,
+      h("div", { class: "actions" }, h("button", { class: "primary" }, "Save"))));
+  const actionsSlot = h("div", {});
+  const pluginsSlot = h("div", {});
+  panels.overview.replaceChildren(connection, actionsSlot, pluginsSlot);
+  panels.images.replaceChildren(h("div", {}));
+
+  const loadSettings = () => {
+    if (settingsAsked) return;
+    if (!r.status) {
+      const quiet = h("p", { class: "muted" }, "Settings can be changed while the runner answers.");
+      set(panels.settings, quiet);
+      set(panels.blocked, h("p", { class: "muted" }, "Settings can be changed while the runner answers."));
+      return;
+    }
+    settingsAsked = true;
+    api("GET", path + "/settings").then((v) => {
+      sc = settingsCards(ui, r, v, reload);
+      set(barSlot, sc.bar.el);
+      pick(tab);
+    }, (err) => {
+      const notice = err.data && err.data.needUpdate
+        ? h("div", { class: "notice-box" }, r.name + " runs an older version that cannot change its settings from here yet. " +
+          (hasUpdateButton(r) ? "Update it first (“Update runner” on the Overview tab)."
+            : "Update it on the machine that runs it first."))
+        : h("div", { class: "error-box" }, "Could not ask " + r.name + ": " + err.message);
+      set(panels.settings, notice);
+      set(panels.blocked, notice);
+    });
+  };
+
+  const paintSide = () => {
+    const st = r.status;
+    set(statusEl,
+      h("h3", { class: "card-title" }, "Status"),
+      installingNotice(h, r),
+      !st && h("p", { class: "muted" }, "not answering" +
+        (r.lastContact ? " since " + relTime(r.lastContact, fmtTime, true) : "") + "."),
+      !st && r.error && r.error !== DOWN && h("details", {}, h("summary", {}, "Details"),
+        h("div", { class: "error-box" }, r.error)),
+      st && h("dl", { class: "facts" },
+        h("dt", {}, "State"), h("dd", {}, statePill(h, r)),
+        h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting"),
+        h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
+        h("dt", {}, "Tool mirror"), h("dd", {}, st.toolCache ? (st.toolCache.mirror === "ok" ? "ok" : st.toolCache.mirror) : "—"),
+        h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),
+        h("dt", {}, "Last contact"), h("dd", {}, st.lastContact ? relTime(st.lastContact, fmtTime, true) : "—")));
+  };
+
+  const runLink = (j) => h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) }, j.harness);
+  const paintRuns = () => {
+    set(runsEl, h("h3", { class: "card-title" }, "Recent runs"),
+      jobs.length === 0 ? h("p", { class: "muted" }, "No runs on " + r.name + " yet.") : h("div", {},
+        jobs.slice(0, 5).map((j) => h("div", { class: "run-line" },
+          dot(h, runDot(j)),
+          h("span", {}, runLink(j), h("small", {},
+            j.state + (j.error ? ": " + j.error : "") + " · " + fmtWhen(j.started || j.created))))),
+        h("p", {}, h("a", { href: "#/runs/" + encodeURIComponent(r.name) }, "All runs on this runner"))));
+    set(panels.runs, h("div", { class: "card" },
+      h("h3", { class: "card-title" }, "Runs on " + r.name),
+      jobs.length === 0 ? h("p", { class: "muted" }, "No runs on " + r.name + " yet.") : h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Run"), h("th", {}, "State"), h("th", {}, "Started"))),
+        h("tbody", {}, jobs.map((j) => h("tr", {},
+          h("td", {}, runLink(j)),
+          h("td", {}, pill(h, j.state, stateKind(j.state))),
+          h("td", {}, fmtWhen(j.started || j.created)))))))));
+  };
+
+  const loadJobs = async () => {
+    let data;
+    try {
+      data = await api("GET", "/api/jobs");
+    } catch {
+      return;
+    }
+    jobs = data.jobs.filter((j) => j.runner === name);
+    paintRuns();
+    paintTabs();
+  };
+
+  // The picker is the fleet in miniature: one card a runner, the one this
+  // page is about lit, and the ones that do not answer saying so.
+  const loadPick = async () => {
+    let views;
+    try {
+      views = await api("GET", "/api/runners");
+    } catch {
+      return;
+    }
+    set(pickSlot, views.map((v) => h("button", {
+      class: "rc" + (v.name === name ? " sel" : ""), type: "button",
+      onclick: () => { location.hash = "#/runner/" + encodeURIComponent(v.name); },
+    },
+      h("span", { class: "n" }, dot(h, pickDot(v)), h("b", {}, v.name)),
+      h("small", {}, pickSub(v)))));
+  };
+  const pickDot = (v) => (!v.status && !v.installing ? "r" : v.installing ? "y" : v.status.killed ? "n" : "g");
+  const pickSub = (v) => {
+    const st = v.status;
+    if (!st && !v.installing) {
+      return "not answering" + (v.lastContact ? " since " + relTime(v.lastContact, fmtTime, true) : "");
+    }
+    if (v.installing) return "installing…";
+    if (st.killed) return "stopped";
+    return (v.ssh ? "Server over ssh" : "This Mac") + " · " +
+      (st.running + st.queued > 0 ? st.running + " of " + st.maxConcurrent + " busy" : "idle");
+  };
+
+  const paint = () => {
+    paintTabs();
+    paintSide();
+    paintRuns();
+    set(actionsSlot, card(h, "This runner",
+      h("div", { class: "row" }, ...runnerActions({ h, api, say, fail, updateTo, hasUpdateButton }, r, false, reload)),
+      h("div", { class: "row" }, h("button", { onclick: async () => {
+        if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
+        try {
+          await api("DELETE", path);
+          say("Removed " + r.name + " from this Control Center's list; the runner itself keeps running.");
+          location.hash = "#/runners";
+        } catch (err) {
+          fail(err);
+        }
+      } }, "Remove"))));
+    set(pluginsSlot, card(h, "Plugins",
+      (r.plugins || []).length === 0 ? h("p", { class: "muted" }, "No plugins installed.") : h("ul", { class: "explain" },
+        r.plugins.map((p) => h("li", {}, p.name + " " + p.version + " (" + p.type + ", risk " + p.risk + ")",
+          p.status && p.status.lastResult ? " – last run " + fmtWhen(p.status.lastRun) + ": " + p.status.lastResult : "")))));
+    set(panels.images.firstChild, toolCacheCard({ h, fmtBytes, fmtDuration, plural }, r));
+  };
+
+  const reload = async () => {
+    try {
+      r = await api("GET", path);
+    } catch (err) {
+      if (err.status === 404) location.hash = "#/runners";
+      return;
+    }
+    paint();
+    loadJobs();
+    loadPick();
+    loadSettings();
+  };
+
+  panels.overview.replaceChildren(connection, actionsSlot, pluginsSlot);
+  pick("overview");
+  show(
+    h("div", { class: "head" },
+      h("div", {}, h("h1", {}, "Runners"),
+        h("p", { class: "muted" }, "A runner is a machine that starts the sandboxes. Each one has its own limits, images and blocked tools."))),
+    pickSlot,
+    h("div", { class: "runner-tabs-row" }, tabBar,
+      h("button", { type: "button", onclick: () => openAddDialog(ui, loadPick) }, "+ Add runner")),
+    h("div", { class: "agent-split" }, left, side));
+  paint();
+  loadJobs();
+  loadPick();
+  loadSettings();
+  every(5000, reload);
 }

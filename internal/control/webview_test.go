@@ -3279,6 +3279,131 @@ console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
 }
 
+// TestRunnerDetailTabsAndSaveBar checks the runner's own page: the five
+// tabs with the runs count, the settings cards with the save bar under
+// them, the deny card moving to the Blocked tools tab and back, and the
+// words for a runner that does not answer in the picker and the side.
+func TestRunnerDetailTabsAndSaveBar(t *testing.T) {
+	runViewTest(t, `
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const facts = { target: "server:local", running: 1, queued: 0, maxConcurrent: 2, schedules: 0,
+  version: "v0.1.6", lastContact: ago(0), images: ["base", "claude-code"],
+  toolCache: { mirror: "ok", bytes: 10, cap: 100 } };
+const me = { name: "local", socket: "/run/hcc/runner.sock", status: facts };
+const down = { name: "openclaw-agent-01", ssh: "oc", error: "connection refused", lastContact: ago(502) };
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["oc"] };
+  if (path === "/api/runners/local") return me;
+  if (path === "/api/runners/openclaw-agent-01") return down;
+  if (path === "/api/runners") return [me, down];
+  if (path === "/api/jobs") return { jobs: [
+    { runner: "local", id: "j1", harness: "write-me-poem", state: "succeeded", started: ago(30) },
+    { runner: "local", id: "j2", harness: "tree-version", state: "failed", started: ago(60) },
+  ] };
+  if (path === "/api/runners/local/settings") return {
+    settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+      retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+      minScheduleInterval: "15m", pricing: {}, toolsDeny: ["tree", "nmap"] },
+    bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+  throw new Error("unexpected " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+const ui = { h, api, say: () => {}, fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+  plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+await runnerView(ui, "local");
+await new Promise((r) => setTimeout(r, 30));
+
+// The five tabs, the runs tab wearing the count of this runner's runs.
+const tabs = byTag(root, "button").filter((b) => (b.className || "").split(" ").includes("tab"));
+const labels = tabs.map((b) => b.textContent);
+if (labels.length !== 5 || !labels.includes("Runs (2)")) {
+  throw new Error("the tabs are not five with the runs count: " + labels.join(" | "));
+}
+const click = (word) => {
+  const b = tabs.find((x) => x.textContent.startsWith(word));
+  if (!b) throw new Error("no tab called " + word);
+  b.click();
+};
+
+// The picker: the one this page is about lit, the other saying it does not
+// answer and when it last did.
+const picks = byTag(root, "button").filter((b) => (b.className || "").startsWith("rc"));
+if (picks.length !== 2) throw new Error("the picker has " + picks.length + " cards");
+if (!picks[0].className.includes("sel")) throw new Error("the picker does not light this runner");
+if (!text(picks[1]).includes("not answering") || !text(picks[1]).includes("since")) {
+  throw new Error("the down card does not say so: " + text(picks[1]));
+}
+
+// The side column: the state, and the recent runs with their words.
+const side = text(root);
+if (!side.includes("answering") || !side.includes("1 running, 0 waiting")) {
+  throw new Error("the side column misses the state: " + side.slice(0, 400));
+}
+if (!side.includes("write-me-poem") || !side.includes("succeeded ·")) {
+  throw new Error("the recent runs miss a run: " + side.slice(0, 400));
+}
+
+// The panels wear their tab's name, so the test can ask which one shows.
+const panel = (id) => byTag(root, "div").find((d) => (d.className || "").split(" ").includes("runner-panel-" + id));
+const contains = (el, x) => walk(el).includes(x);
+
+// The Settings tab: the cards, and the save bar under them.
+click("Settings");
+const page = text(panel("settings"));
+for (const word of ["Capacity", "Finished jobs", "Waiting for people", "Model prices", "Blocked tools"]) {
+  if (!page.includes(word)) throw new Error("the settings lack " + word);
+}
+if (!page.includes("Jobs at once") || !page.includes("each job is one VM")) {
+  throw new Error("a field lost its explanation: " + page.slice(0, 400));
+}
+const bar = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("save-bar"));
+if (!bar) throw new Error("the settings have no save bar");
+if (!text(bar).includes("Save and restart")) throw new Error("the save bar's button: " + text(bar));
+if (bar.hidden) throw new Error("the save bar is hidden on the settings tab");
+if (panel("settings").hidden || !panel("blocked").hidden) throw new Error("the settings panel does not show");
+
+// The Blocked tools tab wears the deny card; the settings tab gives it back.
+click("Blocked tools");
+const deny = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Tool to block");
+if (!deny) throw new Error("the blocked tools tab has no box to block a tool");
+if (bar.hidden) throw new Error("the save bar is hidden on the blocked tools tab");
+if (panel("blocked").hidden) throw new Error("the blocked tools panel is hidden");
+if (contains(panel("blocked"), deny) === false) throw new Error("the deny card is not on the blocked tools tab");
+if (contains(panel("settings"), deny)) throw new Error("the deny card stays on the settings tab");
+click("Settings");
+if (!contains(panel("settings"), deny)) throw new Error("the settings tab lost the deny card");
+if (panel("settings").hidden) throw new Error("the settings panel is hidden again");
+
+// A runner that does not answer: its own page says so in words, keeps the
+// raw error in its Details, and says what the settings need.
+const root2 = document.createElement("div");
+const ui2 = { ...ui, show: (...kids) => set(root2, ...kids) };
+await runnerView(ui2, "openclaw-agent-01");
+await new Promise((r) => setTimeout(r, 30));
+const t2 = text(root2);
+if (!t2.includes("not answering")) throw new Error("the down runner's page does not say so: " + t2.slice(0, 300));
+if (!t2.includes("connection refused")) throw new Error("the down runner's raw error is lost: " + t2.slice(0, 300));
+if (!t2.includes("Settings can be changed while the runner answers.")) {
+  throw new Error("the settings say nothing about the quiet runner");
+}
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
+}
+
 // TestRunnerPageUpdateAndDown checks two things the runner page's own
 // screenshots got wrong.
 //
@@ -3297,7 +3422,7 @@ console.log("OK");
 // app.js cannot be imported here, so the page's update helpers and its
 // Status card are taken verbatim and run against the real DOM stub.
 func TestRunnerPageUpdateAndDown(t *testing.T) {
-	app, err := os.ReadFile("web/app.js")
+	app, err := os.ReadFile("web/runners.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3305,12 +3430,12 @@ func TestRunnerPageUpdateAndDown(t *testing.T) {
 	i := strings.Index(src, "let installable = null;")
 	j := strings.Index(src[i:], "// runnerView is one runner's page")
 	if i < 0 || j < 0 {
-		t.Fatal("app.js no longer holds the runner page's update helpers")
+		t.Fatal("runners.js no longer holds the runner page's update helpers")
 	}
 	taken := src[i : i+j]
-	for _, name := range []string{"hasUpdateButton", "statusCard", "installingNotice", "const DOWN"} {
+	for _, name := range []string{"hasUpdateButton", "installingNotice", "const DOWN", "updateTo"} {
 		if !strings.Contains(taken, name) {
-			t.Fatalf("the taken text lost %s - app.js changed shape", name)
+			t.Fatalf("the taken text lost %s - runners.js changed shape", name)
 		}
 	}
 	runViewTest(t, `
@@ -3389,29 +3514,6 @@ if (!said.includes("Update it on the machine that runs it first.")) {
   throw new Error("the notice does not say what to do instead: " + said);
 }
 
-// A runner that does not answer says so once, however its error reads.
-const refused = "dial unix /run/hcc/runner.sock: connect: connection refused";
-const down = document.createElement("div");
-statusCard(down, { name: "dev", ssh: "hcc-dev", error: refused }, "");
-// Counted on the card itself: its textContent is the whole subtree once,
-// where walking it would count every nested element again.
-eq(count(down.textContent, "The runner does not answer."), 1, "the down sentence on a dead runner");
-if (byTag(down, "details").length !== 1) throw new Error("a raw error that says something new has no Details");
-if (!text(down).includes("connection refused")) throw new Error("the raw error is lost: " + text(down));
-
-// An error that reads the same as the summary gets no disclosure that would
-// open onto the line already on the screen.
-const same = document.createElement("div");
-statusCard(same, { name: "dev", ssh: "hcc-dev", error: DOWN }, "");
-eq(byTag(same, "details").length, 0, "Details over the same sentence");
-eq(count(same.textContent, "The runner does not answer."), 1, "the down sentence when the error repeats it");
-
-// And a runner that answers keeps its facts and is not called down.
-const up = document.createElement("div");
-statusCard(up, overSsh, "2.0.0");
-if (text(up).includes("does not answer")) throw new Error("an answering runner is said to be down: " + text(up));
-if (!text(up).includes("claude-code")) throw new Error("the facts are gone: " + text(up));
-if (!text(up).includes("Version 2.0.0 is available.")) throw new Error("the version note is gone: " + text(up));
 console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js", "RUNNERS_JS": "runners.js"})
 }

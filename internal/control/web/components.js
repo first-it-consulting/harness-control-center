@@ -74,7 +74,7 @@ export function saveBar(h, opts) {
   const save = h("button", {
     class: "primary save-btn", type: "button",
     onclick: () => { if (!save.disabled && opts.onSave) opts.onSave(); },
-  }, "Save");
+  }, opts.saveLabel || "Save");
   const el = h("div", { class: "save-bar" }, note, discard, save);
   // The three states a form can be in, and the words and colours each wears.
   let state = "clean";

@@ -6,9 +6,8 @@ import { homeView, confirmBody, confirmActions, computerActCard } from "./home.j
 import { runConfirmBody } from "./runconfirm.js";
 import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
-import { runnersView, runnerFields, runnerActions } from "./runners.js";
+import { runnersView, runnerView, runnerFields, runnerActions, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
-import { settingsPanel } from "./settings.js";
 import { toolCacheCard } from "./toolcache.js";
 import { fmtBytes, fmtDuration, fmtTime, fmtWhen } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
@@ -496,8 +495,8 @@ function route() {
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
-    runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, setInstallable: (v) => { installable = v; }, deviceName }),
-    runner: (n) => runnerView(n),
+    runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName }),
+    runner: (n) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration }, n),
     credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
@@ -775,202 +774,6 @@ async function runDialog(doc) {
     onNo: () => dialog.close(),
   }));
   dialog.showModal();
-}
-
-// installable is the version an install or update would put on a server
-// ({version} or {error}), as the runners page last asked.
-let installable = null;
-
-// updateTo is the version r's runner can be updated to, if it runs another.
-function updateTo(r) {
-  const v = installable && installable.version;
-  return r.ssh && r.status && v && v !== "unknown" && r.status.version !== v ? v : "";
-}
-
-// hasUpdateButton says whether the page offers r an "Update runner" button.
-// runnerActions draws it and settings.js points at it, so the two have to
-// agree on when it exists: a sentence that names a button the page does not
-// show sends its reader looking for something that is not there. It is a
-// function and not a value because installable and the runner's own version
-// both arrive after the page is built.
-function hasUpdateButton(r) {
-  return !r.installing && !!(updateTo(r) || r.localUpdate);
-}
-
-// DOWN is what the runner page says when the runner does not answer. It is a
-// constant because the runner's own error is compared against it: an error
-// that reads the same as the summary would otherwise earn a Details
-// disclosure that opens onto the sentence already on the screen.
-const DOWN = "The runner does not answer.";
-
-// elapsed says how long ago an ISO time was, in minutes and seconds.
-function elapsed(since) {
-  const secs = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
-  return secs < 60 ? secs + " s" : Math.floor(secs / 60) + " min " + (secs % 60) + " s";
-}
-
-// runnerBadge shows a runner; pending while it has not answered yet.
-function runnerBadge(r, pending) {
-  const st = r.status;
-  if (r.installing) return badge(st ? "updating…" : "installing…", "queued", "installing");
-  if (pending) return badge("checking…", "queued", "checking");
-  if (!st) return badge("unreachable", "failed", "unreachable");
-  return st.killed ? badge("stopped", "killed", "killed") : badge("ready", "succeeded", "ready");
-}
-
-function installingNotice(r) {
-  const st = r.status;
-  return r.installing && h("div", { class: "notice-box" },
-    h("p", {}, (st ? "Updating" : "Installing") + " for " + elapsed(r.installing.started) +
-      (st ? ". The runner restarts at the end." : ". Building the VM images can take several minutes.")),
-    r.installing.step && h("p", { class: "muted" }, "Now: " + r.installing.step));
-}
-
-// statusCard paints the runner's Status card: what it is doing, or why it
-// cannot be asked. update is the version an update would bring, "" when
-// there is none. A function of its own so its rule can be run - app.js
-// cannot be imported in the view harness.
-function statusCard(el, r, update) {
-  const st = r.status;
-  // The runner's own words, and only when they say something the sentence
-  // above does not: a raw error that reads the same as the summary would
-  // open a disclosure onto the line already on the screen.
-  const detail = r.error && r.error !== DOWN ? r.error : "";
-  set(el, h("h2", {}, "Status"), installingNotice(r),
-    !st && h("p", { class: "muted" }, DOWN),
-    detail && h("details", {}, h("summary", {}, "Details"),
-      h("div", { class: "error-box" }, detail)),
-    st ? h("dl", { class: "facts" },
-      h("dt", {}, "Runs agents for"), h("dd", {}, st.target, h("span", { class: "muted note" }, "Agents choose this runner with this target.")),
-      h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting (at most " + st.maxConcurrent + " at once)"),
-      h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules), st.contactTimeout && h("span", { class: "muted note" },
-        "Paused if nobody contacts this runner for " + st.contactTimeout + "; this Control Center does every 5 minutes while it runs.")),
-      h("dt", {}, "Last contact"), h("dd", {}, fmtWhen(st.lastContact)),
-      h("dt", {}, "Sandbox images"), h("dd", {}, st.images.join(", ")),
-      h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && h("span", { class: "muted note" },
-        r.localUpdate ? "This Control Center is " + update + "; the runner still runs the older one until it is updated." : "Version " + update + " is available.")))
-      : null);
-}
-
-// runnerView is one runner's page: status, settings, connection, tools
-// and plugins. The status parts follow the runner; the forms stay as the
-// person left them.
-async function runnerView(name) {
-  let hosts = [];
-  try {
-    hosts = (await api("GET", "/api/ssh-hosts")).hosts;
-  } catch {
-    hosts = []; // only suggestions
-  }
-  const path = "/api/runners/" + encodeURIComponent(name);
-  let r;
-  try {
-    r = await api("GET", path);
-  } catch (err) {
-    fail(err);
-    return;
-  }
-  const head = h("div", { class: "head runner-head" });
-  const status = h("div", { class: "card" });
-  // The card brings its own frame (toolcache.js), so this is only the slot
-  // the page repaints into.
-  const tools = h("div", {});
-  const plugins = h("div", { class: "card" });
-  const jobs = h("div", { class: "card" }, h("h2", {}, "Recent jobs"), h("p", { class: "muted" }, "Loading…"));
-  const reload = async () => {
-    try {
-      r = await api("GET", path);
-    } catch (err) {
-      if (err.status === 404) location.hash = "#/runners";
-      return;
-    }
-    paint();
-    loadJobs();
-  };
-  // The runner's last jobs, newest first.
-  const loadJobs = async () => {
-    let data;
-    try {
-      data = await api("GET", "/api/jobs");
-    } catch {
-      return;
-    }
-    // A compact line, not the table: this page is about the runner, and the
-    // runs list lives on the runs page.
-    const mine = data.jobs.filter((j) => j.runner === name);
-    const last = mine[0];
-    set(jobs, h("h2", {}, "Recent jobs"),
-      last
-        ? h("p", {}, badge(last.state), " ",
-            h("a", { href: "#/job/" + encodeURIComponent(last.runner) + "/" + encodeURIComponent(last.id) }, last.harness),
-            h("span", { class: "muted" }, " · " + fmtWhen(last.started || last.created)))
-        : h("p", { class: "muted" }, "No runs on " + name + " yet."),
-      h("p", { class: "muted" }, mine.length + (mine.length === 1 ? " run" : " runs") + " on this runner — ",
-        h("a", { href: "#/runs/" + encodeURIComponent(name) }, "All runs on this runner")));
-  };
-  const paint = () => {
-    const update = updateTo(r) || r.localUpdate || "";
-    set(head,
-      h("div", {}, h("h1", {}, r.name, " ", runnerBadge(r, false)), h("p", { class: "muted" }, r.ssh ? "Reached over ssh: " + r.ssh : "On this computer: " + r.socket)),
-      h("div", { class: "actions" }, ...runnerActions({ h, api, say, fail, updateTo, hasUpdateButton }, r, false, reload),
-        h("button", { onclick: async () => {
-          if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
-          try {
-            await api("DELETE", path);
-            location.hash = "#/runners";
-          } catch (err) {
-            fail(err);
-          }
-        } }, "Remove"),
-        h("a", { class: "button", href: "#/runners" }, "Back")));
-    statusCard(status, r, update);
-    // What the runner holds, read-only. Choosing what an agent may install
-    // happens in the agent's own harness now (ADR-0026), so this card no
-    // longer maintains anything: rebuilding an image to change its catalog
-    // is obsolete once a harness can name a package the mirror carries.
-    set(tools, toolCacheCard({ h, fmtBytes, fmtDuration, plural }, r));
-    set(plugins, h("h2", {}, "Plugins"),
-      (r.plugins || []).length === 0 ? h("p", { class: "muted" }, "No plugins installed.") : h("ul", { class: "explain" },
-        r.plugins.map((p) => h("li", {}, p.name + " " + p.version + " (" + p.type + ", risk " + p.risk + ")",
-          p.status && p.status.lastResult ? " – last run " + fmtWhen(p.status.lastRun) + ": " + p.status.lastResult : ""))));
-  };
-  paint();
-  loadJobs();
-
-  // The forms are made once: a refresh must not undo what is being typed.
-  const settings = h("div", { class: "card" }, h("h2", {}, "Settings"),
-    r.status ? settingsPanel({ h, api, set, say, canUpdate: () => hasUpdateButton(r) }, r, reload)
-      : h("p", { class: "muted" }, "Settings can be changed while the runner answers."));
-  const fields = runnerFields(h, r, hosts);
-  const problem = h("div", {});
-  const connection = h("form", { class: "card", onsubmit: async (ev) => {
-    ev.preventDefault();
-    set(problem);
-    const ref = fields.read();
-    try {
-      await api("PUT", path, ref);
-      say("Saved runner " + ref.name + ".");
-      if (ref.name !== name) location.hash = "#/runner/" + encodeURIComponent(ref.name);
-      else reload();
-    } catch (err) {
-      set(problem, h("div", { class: "error-box" }, err.message));
-    }
-  } },
-  h("h2", {}, "Connection"),
-  h("p", { class: "muted" }, "How this Control Center reaches the runner. Agents address a runner by its target (" +
-    (r.status ? r.status.target : "set when it was installed") + "), which stays the same."),
-  h("div", { class: "form-stack" }, ...fields.labels),
-  problem,
-  h("div", { class: "actions" }, h("button", { class: "primary" }, "Save")));
-
-  // The agent form's shape: the editable cards in the wide left column,
-  // the read-only status and recent jobs in the narrow right one, sticky
-  // the way the agent page's side column is. On a phone the status comes
-  // first and the cards follow.
-  show(head, h("div", { class: "agent-split" },
-    h("div", { class: "stack" }, connection, tools, plugins, settings),
-    h("div", { class: "stack runner-side" }, status, jobs)));
-  every(5000, reload);
 }
 
 // --- approvals (shown on every page) ---

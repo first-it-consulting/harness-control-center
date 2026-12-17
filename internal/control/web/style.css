@@ -477,10 +477,10 @@ a.card:hover { border-color: var(--muted); }
    as a bar: the full width of the content column (the negative margins
    reach past the page's own padding), a panel background and a top edge,
    the state on the left and the way out on the right. --- */
-.save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 0.75rem;
-  margin-inline: -1.5rem; padding: 0.75rem 1.5rem;
-  background: var(--surface); border-top: 1px solid var(--border); }
-.save-note { margin-right: auto; color: var(--muted); font-size: 0.85rem; }
+.save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem;
+  margin-inline: -1.5rem; padding: 12px 1.5rem;
+  background: linear-gradient(transparent, var(--bg) 30%); }
+.save-note { color: var(--muted); font-size: 0.85rem; }
 .save-note.warn { color: var(--warning); }
 .save-note.ok { color: var(--good); }
 
@@ -696,7 +696,9 @@ details .table-wrap { margin-top: 0.5rem; }
 .steps .badge { min-width: 6.5rem; display: inline-block; text-align: center; }
 
 /* Credentials (credentials.js) */
-.stack { display: grid; gap: 1rem; }
+/* The min-0 track keeps a wide table inside its card instead of letting the
+   card's min-content push the column out from under its neighbour. */
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .card-head h2 { margin: 0; font-size: 1rem; }
 .form-stack .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
@@ -1596,6 +1598,36 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-problem.bad { color: var(--critical); }
 .runner-problem.warn { color: var(--warning); }
 .runner-problem.mute { color: var(--muted); }
+
+/* --- the runner's own page (runners.js): the fleet picker, the tab row,
+   the setting's field rows and the runs in the side column. --- */
+.runner-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.rc { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left;
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  color: inherit; font: inherit; cursor: pointer; }
+.rc .n { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.rc small { color: var(--muted); }
+.rc.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.runner-tabs-row { display: flex; align-items: flex-end; gap: 14px; }
+.runner-tabs-row .tabs { flex: 1; margin-bottom: 0; }
+/* A setting is one row: the label with its explanation under it at the
+   left, the value a column over, as the mockup's grid writes it. */
+.field { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 16px; padding: 6px 0; }
+.field label { display: flex; flex-direction: column; gap: 2px; }
+.field label small { color: var(--muted); font-size: 12px; }
+.field input { width: 120px; justify-self: start; }
+.card-title .card-why { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
+/* The runner page's mockup writes its section heads in ordinary words at
+   fifteen pixels with a line under them and the explanation at the right,
+   where the other pages wear the small caps title; its field rows sit one
+   line under another. */
+.runner-panel .card-title { font-size: 15px; font-weight: 650; letter-spacing: 0; text-transform: none;
+  color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px; }
+.runner-panel .card-title .card-why { font-size: 13px; margin-left: 0; }
+.runner-panel .field { padding: 10px 0; }
+.runner-panel .field + .field { border-top: 1px solid var(--border); }
+.run-line { display: flex; gap: 8px; padding: 6px 0; }
+.run-line small { display: block; color: var(--muted); }
 /* The risk tag: a tinted chip, red for the runs that can hurt, green for
    the ones that cannot. */
 .risk { font-size: 11px; border-radius: 6px; padding: 1px 7px;
