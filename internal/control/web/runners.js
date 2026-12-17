@@ -10,7 +10,7 @@
 // lives in the row's menu and on the runner's own page.
 
 import { ask } from "./ask.js";
-import { dot, listTable, pill, statRow } from "./components.js";
+import { dot, listTable, statRow } from "./components.js";
 import { fmtTime, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 
@@ -256,7 +256,8 @@ export async function runnersView(ui) {
     sshHosts = []; // only suggestions
   }
   const statuses = new Map(); // runner name → what /api/runners/<name> last said
-  const setupSlot = h("div", {});
+  const known = new Map(); // runner name → the last contact it answered with
+  const setupSlot = h("div", { hidden: true });
   const stats = h("div", {});
   const openAdd = () => {
     const fields = runnerFields(h, null, sshHosts);
@@ -344,7 +345,7 @@ export async function runnersView(ui) {
       },
     ],
     columns: [
-      { key: "dot", label: "", render: (s) => dot(h, dotOf(s)) },
+      { key: "dot", label: "", cls: "col-dot", render: (s) => dot(h, dotOf(s)) },
       {
         key: "name", label: "Name", sortable: true,
         render: (s) => {
@@ -359,11 +360,21 @@ export async function runnersView(ui) {
         key: "version", label: "Version", sortable: true,
         render: (s) => {
           const up = updOf(s);
-          return h("span", { class: "nowrap" }, h("span", { class: "mono" }, s.st ? s.st.version || "–" : "—"),
-            up && " ", up && pill(h, "update", "warn"));
+          const v = s.st && s.st.version;
+          // An empty cell wears the em dash in the cell's own font, as
+          // every other empty cell does; the mono face is for a version.
+          return h("span", { class: "nowrap" }, v ? h("span", { class: "mono" }, v) : "—",
+            up && " ", up && h("span", { class: "risk medium" }, "update"));
         },
       },
-      { key: "contact", label: "Last contact", sortable: true, render: (s) => s.st && s.st.lastContact ? relTime(s.st.lastContact, fmtTime) : "—" },
+      // The last contact the runner itself reported, in the runners
+      // table's word for the newest one ("just now"). A runner that does
+      // not answer still shows the last contact this page saw it answer
+      // with; the dash is only for one that never answered in sight.
+      { key: "contact", label: "Last contact", sortable: true, render: (s) => {
+          const at = (s.st && s.st.lastContact) || known.get(s.ref.name);
+          return at ? relTime(at, fmtTime, true) : "—";
+        } },
       { key: "menu", label: "", render: menu },
     ],
     rows: [],
@@ -403,6 +414,7 @@ export async function runnersView(ui) {
     api("GET", "/api/runners/" + encodeURIComponent(ref.name))
       .then((v) => {
         statuses.set(ref.name, v);
+        if (v.status && v.status.lastContact) known.set(ref.name, v.status.lastContact);
         const held = allRefs.find((r) => r.name === ref.name);
         if (held && JSON.stringify(held) !== key) return; // removed or changed meanwhile
         paint();
@@ -428,6 +440,9 @@ export async function runnersView(ui) {
     // Follow a running setup step by step; stop when the page is gone.
     if (parts && parts.running) setTimeout(() => load(), 1000);
     set(setupSlot, arranged.setup && h("div", { class: "card local" }, h("h3", {}, "This Mac"), ...parts.body));
+    // An empty slot would still take its share of the stack's gap; an
+    // empty card takes no room at all.
+    setupSlot.hidden = !arranged.setup;
     paint();
     allRefs.forEach(refresh);
   };

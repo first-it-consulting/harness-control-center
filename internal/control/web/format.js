@@ -54,13 +54,15 @@ export function fmtTime(s, locale) {
 // "now", "N min ago", a time of day, "yesterday", or the date. A dash for
 // nothing at all. The clock is a parameter so the page can hand over the
 // one it wears; the short dates are the mockup's ("Dec 11"), never a bare
-// ISO date.
-export function relTime(s, fmt) {
+// ISO date. justNow is the one word a page may choose: the runners table
+// writes "just now" for the last contact, where the agents table writes
+// "now", and the two mockups disagree on purpose.
+export function relTime(s, fmt, justNow) {
   const t = s ? new Date(s) : null;
   if (!t || Number.isNaN(t.getTime())) return "—";
   const now = new Date();
   const mins = (now - t) / 60000;
-  if (mins < 2) return "now";
+  if (mins < 2) return justNow ? "just now" : "now";
   if (mins < 60) return Math.round(mins) + " min ago";
   if (t.toDateString() === now.toDateString()) return fmt(s);
   const yesterday = new Date(now);

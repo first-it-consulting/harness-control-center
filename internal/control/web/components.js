@@ -183,7 +183,7 @@ export function listTable(h, opts) {
   // two-way arrow while the column is not the sort, the direction on the
   // one that is. Without it a header gives no sign that it sorts.
   const signs = cols.map((c) => (c.sortable ? h("span", { class: "th-sign", "aria-hidden": "true" }, "⇅") : null));
-  const head = h("thead", {}, h("tr", {}, cols.map((c, i) => h("th", {},
+  const head = h("thead", {}, h("tr", {}, cols.map((c, i) => h("th", { class: c.cls || undefined },
     c.sortable
       ? h("button", {
           class: "th-sort", type: "button",
@@ -272,7 +272,7 @@ export function listTable(h, opts) {
   const rowEls = (list) => list.map((r) => {
     const attrs = { class: "row" };
     if (opts.onRow) attrs.onclick = () => opts.onRow(r);
-    return { r, tr: h("tr", attrs, cols.map((c) => h("td", { class: "cell", "data-label": c.label },
+    return { r, tr: h("tr", attrs, cols.map((c) => h("td", { class: "cell" + (c.cls ? " " + c.cls : ""), "data-label": c.label },
       c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "" : r[c.key])))) };
   });
 

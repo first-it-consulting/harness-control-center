@@ -3149,6 +3149,20 @@ console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js"})
 }
 
+// TestRelTimeWords checks the two words for the newest moment: the agents
+// table writes "now", the runners table writes "just now", and both wear
+// the same words for everything older and for nothing at all.
+func TestRelTimeWords(t *testing.T) {
+	runViewTest(t, `
+const { relTime, fmtTime } = await import(new URL("__FORMAT_JS__"));
+const s = new Date().toISOString();
+if (relTime(s, fmtTime) !== "now") throw new Error("agents word: " + relTime(s, fmtTime));
+if (relTime(s, fmtTime, true) !== "just now") throw new Error("runners word: " + relTime(s, fmtTime, true));
+if (relTime(null, fmtTime, true) !== "—") throw new Error("nothing is not a dash");
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
 // TestRunnersListFiguresAndTable checks the Runners list: the figures over
 // the fleet, the rows in the mockup's order (the ones that do not answer
 // first, then the full ones, then the quiet), the update tag on a runner
@@ -3228,6 +3242,17 @@ if (!said[4].includes("hcc-dev")) throw new Error("row 4: " + said[4]);
 // The runner on an older version wears the tag, and its own version.
 if (!said[4].includes("update") || !said[4].includes("v0.1.5")) throw new Error("the old runner wears no tag: " + said[4]);
 if (said[3].includes("update")) throw new Error("a current runner wears the tag: " + said[3]);
+// The tag is the risk badge's shape - a tinted rectangle, not a pill -
+// and an empty cell is the em dash in the cell's own font.
+const tag = walk(rows()[4]).find((c) => (c.className || "") === "risk medium");
+if (!tag || tag.textContent !== "update") throw new Error("the update tag is not the risk-badge shape: " + said[4]);
+const cell = (tr, i) => tr.childNodes[i].textContent;
+if (cell(rows()[0], 4) !== "—") throw new Error("an empty version is not a dash: " + cell(rows()[0], 4));
+// The last contact: the dash for a runner that never answered in sight,
+// the runners table's "just now" for the one that answered this minute.
+if (cell(rows()[0], 5) !== "—") throw new Error("a down runner's contact: " + cell(rows()[0], 5));
+if (cell(rows()[3], 5) !== "just now") throw new Error("the local runner's contact: " + cell(rows()[3], 5));
+if (cell(rows()[4], 5) !== "3 min ago") throw new Error("hcc-dev's contact: " + cell(rows()[4], 5));
 
 // The search narrows, and clears again.
 const search = byTag(root, "input").find((i) => (i.className || "") === "table-search");
