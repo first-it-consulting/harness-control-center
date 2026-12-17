@@ -32,6 +32,19 @@ import { createNotifier } from "./notice.js";
 // render into what it hands back, and the approvals banner and the notice
 // live above them. The app's root holds the shell - and, between signing
 // out and signing back in, the bare sign-in page.
+// The shell is built while this module is still being evaluated: the
+// account foot reads deps.deviceName and the shell asks the API twice
+// before mountShell returns, so every binding those getters and callbacks
+// can reach must be initialized before the call. A `let` below it is a TDZ
+// crash in a real browser, and the stub tests - which build the shell with
+// deps of their own - never see it. The smoke check in hack/smoke-web.mjs
+// is what catches this class of bug now.
+let session = "";
+let sessionBook = sessionStorage; // which book the current session lives in
+let deviceMode = false;
+let deviceName = null;
+let fieldSeq = 0;
+
 const appRoot = document.getElementById("shell");
 const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
   onLogout: () => (deviceName !== null ? removeDevice() : logout()),
@@ -72,10 +85,6 @@ const STAY_KEY = "hcc-stay-session"; // localStorage: 30 days, sliding
 // and sends it in the same header. Same header, different store: the
 // server tells the two apart by which book holds the value.
 const DEVICE_KEY = "hcc-device-token";
-let session = "";
-let sessionBook = sessionStorage; // which book the current session lives in
-let deviceMode = false;
-let deviceName = null;
 
 // storeSession remembers a fresh session in the book it belongs to and
 // forgets it from the other one.
@@ -185,7 +194,6 @@ function h(tag, attrs, ...children) {
   append(el, children);
   return el;
 }
-let fieldSeq = 0;
 
 function append(el, children) {
   for (const c of children.flat()) {
@@ -910,6 +918,9 @@ async function startApp() {
     window.removeEventListener("hashchange", route);
     setBare(false);
   }
+  // The foot's name and version arrive now, once the session is read: at
+  // mount the shell does not know whether this face is signed in.
+  shell.startFoot();
   window.addEventListener("hashchange", route);
   route();
   loadApprovals();

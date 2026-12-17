@@ -150,26 +150,33 @@ export function mountShell(deps, mount) {
     accountAvatar.textContent = initials(name);
   }
   paintAccount();
-  // The owner's name is one setting the Sign-in page holds; reading it here
-  // keeps the foot in step with it without every page asking again.
-  api("GET", "/api/account").then((d) => {
-    if (d && d.name) {
-      ownerName = d.name;
-      paintAccount();
-    }
-  }).catch(() => {});
 
   // The badge wears the Control Center's own version, read from the API so
   // no build has to remember to update it. It sits under the name: at the
   // sidebar's width the name and a badge do not share one line. A version
   // that does not answer leaves the brand as it was.
   const brandVer = h("span", { class: "brand-ver", hidden: true });
-  api("GET", "/api/version").then((d) => {
-    const v = String((d && d.version) || "");
-    if (!v) return;
-    brandVer.textContent = v === "dev" ? "dev" : (v.charAt(0) === "v" ? v : "v" + v);
-    brandVer.hidden = false;
-  }).catch(() => {});
+  // The foot's two answers - the owner's name and the version - are read by
+  // startFoot(), which the app calls once it is signed in. At mount the
+  // session may not be read from its book yet, and a call that goes out
+  // anonymous answers 401: the name and the badge would then never arrive
+  // on a hard reload, and the login page would log two 401s it cannot use.
+  function startFoot() {
+    // The owner's name is one setting the Sign-in page holds; reading it
+    // here keeps the foot in step with it without every page asking again.
+    api("GET", "/api/account").then((d) => {
+      if (d && d.name) {
+        ownerName = d.name;
+        paintAccount();
+      }
+    }).catch(() => {});
+    api("GET", "/api/version").then((d) => {
+      const v = String((d && d.version) || "");
+      if (!v) return;
+      brandVer.textContent = v === "dev" ? "dev" : (v.charAt(0) === "v" ? v : "v" + v);
+      brandVer.hidden = false;
+    }).catch(() => {});
+  }
 
   // The brand is the mark, the short name and the version on one line: the
   // full name lives in the page title and the sign-in page, where there is
@@ -480,7 +487,7 @@ export function mountShell(deps, mount) {
   };
 
   return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow,
-    setBare, setAccountLabel, setBreadcrumb, setDeviceMode };
+    setBare, setAccountLabel, setBreadcrumb, setDeviceMode, startFoot };
 
   // setActiveNav lights the sidebar's row for a page. On one agent's page
   // the agent's own sub-row is lit and the "Agents" parent stays plain, as

@@ -1065,6 +1065,10 @@ const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => { 
 const mount = document.createElement("body");
 const shell = mountShell(deps, mount);
 await new Promise((r) => setTimeout(r, 0));
+// The foot's name and version arrive when the app is signed in - in the
+// real app, startApp() calls startFoot(); the test plays that part here.
+shell.startFoot();
+await new Promise((r) => setTimeout(r, 0));
 
 const sidebar = find(mount, ".sidebar");
 if (!sidebar) throw new Error("there is no sidebar");
@@ -7992,7 +7996,10 @@ func TestSigninStorage(t *testing.T) {
 	}
 	// The keys, the state and the four helpers, verbatim from app.js:
 	// the same text the page runs.
-	helpers := cut("const SESSION_KEY", "function storeSession") + "\n" +
+	// The state sits above the mount now (the shell reads it while it
+	// mounts), so the keys and the state are taken in two slices.
+	helpers := cut("let session", "const appRoot") + "\n" +
+		cut("const SESSION_KEY", "function storeSession") + "\n" +
 		cut("function storeSession", "function forgetSession") + "\n" +
 		cut("function forgetSession", "function loadSession") + "\n" +
 		cut("function loadSession", "function storeLinkSession") + "\n" +
