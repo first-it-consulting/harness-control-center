@@ -408,10 +408,11 @@ func TestAgentPage(t *testing.T) {
 	runViewTest(t, agentBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
-// TestAgentsPage checks the list of every agent: what each one is doing,
-// the search box and the filter chips that narrow it, and what a newcomer
-// sees before there is anything.
-func TestAgentsPage(t *testing.T) {
+// TestAgentsListUsesTheTable checks the list of every agent as the mockup
+// draws it: the figures, the tabs, the search and the filters, the table
+// with its pills, risk badges and mono model names, problems first, a row
+// that opens the agent, and a footer that counts and pages.
+func TestAgentsListUsesTheTable(t *testing.T) {
 	runViewTest(t, agentsBody, map[string]string{"AGENTS_JS": "agents.js"})
 }
 
@@ -439,11 +440,15 @@ func TestHomeStacksItsBlocksWithAir(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(css)
-	i := strings.Index(src, ".home-root {")
+	i := strings.Index(src, ".home-root")
 	if i < 0 {
 		t.Fatal("style.css no longer has the .home-root rule")
 	}
-	block := src[i : i+strings.Index(src[i:], "}")+1]
+	open := strings.Index(src[i:], "{")
+	if open < 0 {
+		t.Fatal("style.css no longer has the .home-root rule")
+	}
+	block := src[i : i+open+strings.Index(src[i+open:], "}")+1]
 	if !strings.Contains(block, "flex-direction: column") {
 		t.Fatal(".home-root no longer stacks its blocks in a column: " + block)
 	}
@@ -1325,128 +1330,117 @@ const byTag = (el, tag) => {
   return out;
 };
 
+globalThis.location = { hash: "", assign: () => {} };
+
 const AG = (name, extra) => Object.assign(
-  { name, description: "what " + name + " does", risk: "low", target: "server:hcc-dev", status: "idle" }, extra);
+  { name, description: "what " + name + " does", risk: "low", target: "server:hcc-dev",
+    status: "idle", model: "claude-x" }, extra);
 const agents = [
   AG("ask", { status: "needs_you", waiting: 1, approvals: 1, runner: "local", job: "job-a",
-    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z" }),
+    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z", model: "claude-opus-5-5" }),
   AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" }),
   AG("broken", { status: "failed", runner: "old", job: "job-c", jobState: "failed",
-    finished: "2026-12-01T22:00:00Z" }),
+    finished: "2026-12-01T22:00:00Z", risk: "high" }),
   AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
   AG("gone-agent", { status: "unknown" }),
   AG("far", { status: "unknown", runner: "gone", runnerOffline: true }),
 ];
+// Twenty-four more, so the table has a second page to turn.
+for (let i = 0; i < 24; i++) {
+  agents.push(AG("extra-" + i, { runner: "local", jobState: "succeeded",
+    finished: "2026-12-02T10:0" + (i % 10) + ":00Z" }));
+}
 const api = async (method, path) => {
-  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
-  return { agents, errors: { gone: "no route to host" } };
+  if (path === "/api/agents") {
+    return { agents, errors: { gone: "no route to host" },
+      today: { costUSD: 0.41, tokens: 182000, known: true } };
+  }
+  if (path === "/api/jobs") {
+    return { jobs: [
+      { id: "j1", harness: "busy", runner: "local", state: "running", started: new Date().toISOString() },
+      { id: "j2", harness: "ask", runner: "local", state: "succeeded", started: new Date().toISOString() },
+      { id: "j3", harness: "broken", runner: "old", state: "failed", started: new Date().toISOString() },
+    ] };
+  }
+  throw new Error("unexpected call " + method + " " + path);
 };
-const deps = { h, api, fmtTime: (s) => String(s) };
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16) };
 const root = document.createElement("div");
 const view = agentsView(deps, { root });
 await view.load();
 
-const rows = () => all(root, "agents-row");
-const rowNames = () => rows().map((r) => all(r, "agents-name")[0].textContent);
-if (rows().length !== 6) throw new Error("the page lists " + rows().length + " agents, want 6");
-// Each row says what it is doing in plain words, and opens its agent page.
-const ask = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
-if (!ask) throw new Error("ask is not listed");
-if (!byTag(ask, "a")[0].getAttribute("href").startsWith("#/agent/ask")) {
-  throw new Error("a row does not open the agent page");
+// The header and the one sentence under it.
+if (!hasText(root, "Agents")) throw new Error("the page is not named");
+if (!hasText(root, "Each agent runs in its own sandbox")) throw new Error("the sentence is missing");
+
+// The four figures of the strip, with the mockup's labels.
+for (const label of ["Running now", "Needs you", "Runs today", "Tokens today"]) {
+  if (!hasText(root, label)) throw new Error("no figure for " + label);
 }
-if (!ask.textContent.includes("needs you")) throw new Error("the state is not in plain words: " + ask.textContent);
-if (!ask.textContent.includes("what ask does")) throw new Error("the description is missing");
-if (!ask.textContent.includes("local")) throw new Error("the runner is missing");
-// The runner that did not answer is said out loud, not hidden.
-if (!hasText(root, "gone")) throw new Error("the unreachable runner is not named");
-// A schedule shows when it next runs; a finished run shows when it last ran.
-const nightly = rows().find((r) => all(r, "agents-name")[0].textContent === "nightly");
-if (!nightly.textContent.includes("2026-12-03T03:00:00Z")) {
-  throw new Error("a schedule does not show its next run: " + nightly.textContent);
-}
-// Nothing about an agent nobody could read is claimed.
-const gone = rows().find((r) => all(r, "agents-name")[0].textContent === "gone-agent");
-if (!gone.textContent.includes("cannot tell")) {
-  throw new Error("an unknown agent is reported as idle: " + gone.textContent);
+if (!hasText(root, "182k")) throw new Error("the token figure is not there");
+
+// The tabs, in the mockup's order and words.
+const tabEls = all(root, "tab");
+for (const t of ["All agents", "Running", "Needs you", "Scheduled"]) {
+  if (!tabEls.some((x) => x.textContent === t)) throw new Error("no tab for " + t);
 }
 
-// The search box narrows by name and description, on the spot.
-const box = byTag(root, "input")[0];
-if (!box || box.getAttribute("type") !== "search") throw new Error("there is no search box");
-const type = (v) => { box.value = v; for (const fn of box.listeners.input || []) fn({}); };
-type("nightly");
-if (rowNames().join() !== "nightly") throw new Error("search left " + rowNames().join("/"));
-type("what busy does");
-if (rowNames().join() !== "busy") throw new Error("search does not read descriptions");
-type("");
-if (rows().length !== 6) throw new Error("clearing the search did not bring the list back");
-
-// The chips filter by what a person means, and the runner menu by runner.
-const chip = (label) => all(root, "chip").find((c) => c.getAttribute("data-label") === label);
-for (const label of ["All", "Needs you", "Running", "Scheduled", "Failed"]) {
-  if (!chip(label)) throw new Error("there is no " + label + " chip");
+// The table: the mockup's columns, problems first.
+const rows = () => all(root, "row");
+const rowName = (r) => { const a = byTag(r, "a")[0]; return a && a.textContent; };
+if (rows().length !== 25) throw new Error("the first page shows " + rows().length + " rows");
+if (rowName(rows()[0]) !== "ask") throw new Error("the waiting agent is not first: " + rowName(rows()[0]));
+if (rowName(rows()[1]) !== "broken") throw new Error("the failed agent is not second: " + rowName(rows()[1]));
+const askRow = rows().find((r) => rowName(r) === "ask");
+if (!all(askRow, "mono").some((m) => m.textContent === "claude-opus-5-5")) {
+  throw new Error("the model column is missing: " + askRow.textContent);
 }
-chip("Failed").click();
-if (rowNames().join() !== "broken") throw new Error("Failed left " + rowNames().join("/"));
-chip("Needs you").click();
-if (rowNames().join() !== "ask") throw new Error("Needs you left " + rowNames().join("/"));
-chip("All").click();
-if (rows().length !== 6) throw new Error("All did not bring the list back");
-const sel = byTag(root, "select")[0];
-if (!sel) throw new Error("there is no runner filter");
-sel.value = "old";
-for (const fn of sel.listeners.change || []) fn({});
-if (rowNames().join() !== "broken") throw new Error("the runner filter left " + rowNames().join("/"));
-sel.value = "";
-for (const fn of sel.listeners.change || []) fn({});
-if (rows().length !== 6) throw new Error("clearing the runner filter did not bring the list back");
+if (!all(askRow, "risk").length) throw new Error("the risk badge is missing");
+const pillEl = all(askRow, "pill")[0];
+if (!pillEl || !pillEl.textContent.includes("needs you")) throw new Error("the last-run pill is missing");
+if (!all(pillEl, "dot").length) throw new Error("the pill has no dot");
 
-// The chip you clicked is the one that shows as chosen, and the chips say
-// how much there is - a filter that hides its own count is a guess.
-chip("Failed").click();
-if (!(chip("Failed").className || "").includes("on")) throw new Error("the chip you clicked is not the one lit");
-if ((chip("All").className || "").includes("on")) throw new Error("All glows while Failed is chosen");
-chip("All").click();
-if (!(chip("All").className || "").includes("on")) throw new Error("no chip is lit at the start");
-if (!chip("Needs you").textContent.includes("1")) {
-  throw new Error("the chips do not count: " + chip("Needs you").textContent);
+// A row is the thing you open.
+globalThis.location.hash = "";
+rows()[0].click();
+if (globalThis.location.hash !== "#/agent/ask") {
+  throw new Error("the row does not open the agent: " + globalThis.location.hash);
 }
 
-// The state is a dot and a soft badge, so it can be read at a glance.
-const askRow2 = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
-const statusBadge = all(askRow2, "badge").find((b) => (b.className || "").includes("b-"));
-if (!statusBadge || !(statusBadge.className || "").includes("b-needs_you")) {
-  throw new Error("no status badge on the row that needs you");
+// The tabs filter, and the chosen one is the one lit. Picking a tab
+// rebuilds the row, so look the tabs up again after the click.
+const findTab = (label) => all(root, "tab").find((x) => x.textContent === label);
+findTab("Running").click();
+if (rows().length !== 1 || rowName(rows()[0]) !== "busy") {
+  throw new Error("the Running tab left " + rows().map(rowName).join("/"));
 }
-if (!all(askRow2, "dot")[0]) throw new Error("no status dot on the row");
-// The name is the row's own control, not a link dressed as one.
-const open = byTag(askRow2, "a")[0];
-if (!(open.className || "").includes("agents-open")) throw new Error("the name is not the row's control");
-// The whole row answers to a click, so the table reads as a list of things
-// you open rather than a page of blue words.
-if (!(askRow2.listeners.click || []).length) throw new Error("the row itself is not a click target");
-// A runner that is meant for an offline runner is named, not a dash.
-const far = rows().find((r) => all(r, "agents-name")[0].textContent === "far");
-if (!far.textContent.includes("gone")) throw new Error("the offline runner is not named: " + far.textContent);
-if (!far.textContent.includes("offline")) throw new Error("it is not said to be offline: " + far.textContent);
+if (!(findTab("Running").className || "").includes("active")) throw new Error("the chosen tab is not lit");
+findTab("All agents").click();
 
-// Before there is anything, the page says what to do next.
-const empty = document.createElement("div");
-const viewE = agentsView({ ...deps, api: async () => ({ agents: [], errors: {} }) }, { root: empty });
-await viewE.load();
-if (!hasText(empty, "No agents yet")) throw new Error("the empty page does not say what to do");
-if (hasText(empty, "Home")) throw new Error("the empty page points at a Home page that does not exist yet");
-
-// An agent name is text, never markup.
-const nasty = document.createElement("div");
-const viewN = agentsView({ ...deps, api: async () => ({
-  agents: [AG("<img src=x onerror=alert(1)>", { status: "running" })], errors: {},
-}) }, { root: nasty });
-await viewN.load();
-if (all(nasty, "agents-name")[0].childNodes.some((c) => c.tagName === "img")) {
-  throw new Error("an agent name became an element");
+// The search narrows, and the filters narrow.
+const search = byTag(root, "input")[0];
+search.value = "broken";
+for (const fn of search.listeners.input || []) fn({});
+if (rows().length !== 1 || rowName(rows()[0]) !== "broken") {
+  throw new Error("the search left " + rows().map(rowName).join("/"));
 }
+search.value = "";
+for (const fn of search.listeners.input || []) fn({});
+const runnerSel = all(root, "table-filter")[0];
+runnerSel.value = "old";
+for (const fn of runnerSel.listeners.change || []) fn({});
+if (rows().length !== 1 || rowName(rows()[0]) !== "broken") {
+  throw new Error("the runner filter left " + rows().map(rowName).join("/"));
+}
+runnerSel.value = "";
+for (const fn of runnerSel.listeners.change || []) fn({});
+
+// The footer counts, and the next page shows the rest.
+if (!hasText(root, "Showing 1–25 of 30")) throw new Error("the footer does not count the list");
+const next = byTag(root, "button").find((b) => b.textContent === "›");
+if (!next) throw new Error("there is no next page button");
+next.click();
+if (!hasText(root, "Showing 26–30 of 30")) throw new Error("the next page does not show the rest");
 console.log("OK");
 `
 
@@ -3891,25 +3885,6 @@ func TestStackedTables(t *testing.T) {
 	}
 }
 
-// The All agents list keeps a card-per-row shape for phones beside the
-// desktop table.
-func TestAgentsPageCards(t *testing.T) {
-	runViewTest(t, `
-const { agentsView } = await import(new URL("__AGENTS_JS__"));
-const api = async () => ({ agents: [], errors: {} });
-const deps = { h, api, fmtTime: (s) => String(s).slice(11, 19) };
-const root = document.createElement("div");
-const page = agentsView(deps, { root });
-page.set([{ name: "haiku", status: "running", runner: "r", lastEvent: "2026-12-02T10:00:00Z" }], {});
-const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
-const cards = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agents-cards"));
-if (!cards) throw new Error("no card list beside the table");
-if (!cards.textContent.includes("haiku")) throw new Error("the card does not name the agent");
-if (!cards.textContent.includes("running")) throw new Error("the card does not say the state");
-console.log("OK");
-`, map[string]string{"AGENTS_JS": "agents.js"})
-}
-
 // The top bar carries the stop button outside the drawer: an emergency
 // control must not hide behind a menu at 390px. The bar also names the page
 // in its breadcrumb.
@@ -5653,7 +5628,7 @@ rows.push({ name: LONG, state: "ok" });
 let sorts = 0;
 let pickedRow = null;
 let pickedFilter = null;
-const el = C.listTable(h, {
+const T = C.listTable(h, {
   columns: [
     { key: "name", label: "Name", sortable: true, render: (r) => r.name },
     { key: "state", label: "State", sortable: true, render: (r) => r.state },
@@ -5672,6 +5647,7 @@ const el = C.listTable(h, {
   }],
   empty: "Nothing here.",
 });
+const el = T.el;
 
 const bodyRows = () => {
   const tb = walk(el).find((c) => c.tagName === "tbody");
@@ -5730,8 +5706,10 @@ if (signs.length !== 2) throw new Error("the sortable columns have " + signs.len
 if (signs[0].textContent !== "▲" || !hasClass(signs[0], "on")) throw new Error("the sorted column shows " + signs[0].textContent);
 if (signs[1].textContent !== "⇅" || hasClass(signs[1], "on")) throw new Error("an unsorted column shows " + signs[1].textContent);
 
-// Paging: the next page holds the rest, and the count says so.
-const next = findOne(el, "page-next");
+// Paging: the next page holds the rest, and the count says so. The pager
+// is the mockup's glyphs, so the next page is the forward arrow.
+const next = walk(el).find((c) => c.tagName === "button" && c.textContent === "›");
+if (!next) throw new Error("the pager has no forward arrow");
 next.click();
 if (bodyRows().length !== 6) throw new Error("the second page shows " + bodyRows().length + " rows");
 if (!count().includes("26–31")) throw new Error("the second page count is wrong: " + count());

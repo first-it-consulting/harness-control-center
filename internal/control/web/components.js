@@ -18,7 +18,7 @@ export function pageHeader(h, title, blurb) {
 export function statRow(h, stats) {
   return h("div", { class: "stats" }, (stats || []).map((s) => h("div", { class: "stat" },
     h("small", {}, s.label),
-    h("b", {}, s.value),
+    h("b", { class: s.cls || undefined }, s.value),
     s.sub ? h("small", { class: "stat-sub" }, s.sub) : null)));
 }
 
@@ -109,12 +109,17 @@ export function byProblem(rows, isProblem) {
   return bad.concat(good);
 }
 
-// listTable is the table every list page wears: a search box, the page's
-// filters, sortable headers, rows of 25 and a footer that says how many
-// there are and which page is shown. Search, sorting and paging happen
-// here, on the rows the page hands over; a filter narrows through the
-// match(row, value) the page supplies, and tells the page what was picked.
+// listTable is the table every list page wears: a lead node (the page's own
+// button, usually), a search box, the page's filters, sortable headers,
+// rows of 25 and a footer that says how many there are and pages through
+// them. Search, sorting and paging happen here, on the rows the page hands
+// over; a filter narrows through the match(row, value) the page supplies,
+// and tells the page what was picked, with the select it was picked in.
 // A long name wraps in its cell: a cut name is a name you cannot read.
+//
+// The page owns the rows: setRows hands over a new list (a poll, or a
+// filter of the page's own) and setOptions refills one filter's menu when
+// the world it lists has changed. Both redraw.
 export function listTable(h, opts) {
   const cols = opts.columns || [];
   const state = {
@@ -126,24 +131,27 @@ export function listTable(h, opts) {
   };
 
   const search = h("input", {
-    class: "table-search", type: "search", placeholder: "Search", value: opts.search || "",
-    "aria-label": "Search",
+    class: "table-search", type: "search",
+    placeholder: opts.searchPlaceholder || "Search", value: opts.search || "",
+    "aria-label": opts.searchPlaceholder || "Search",
     oninput: () => { state.q = search.value.trim().toLowerCase(); state.page = 1; draw(); },
   });
+  const sels = {};
   const filters = state.filters.map((f) => {
     const sel = h("select", {
       class: "table-filter", "aria-label": f.label,
       onchange: () => {
         f.value = sel.value;
-        if (f.onPick) f.onPick(f.value);
+        if (f.onPick) f.onPick(f.value, sel);
         state.page = 1;
         draw();
       },
     }, (f.options || []).map((o) => h("option", { value: o.id, selected: o.id === f.value ? "" : undefined }, o.label)));
     sel.value = f.value;
+    sels[f.id] = sel;
     return h("label", { class: "table-filter-wrap" }, h("span", {}, f.label), sel);
   });
-  const tools = h("div", { class: "table-tools" }, search, ...filters);
+  const tools = h("div", { class: "table-tools" }, opts.lead || null, search, ...filters);
 
   // The sign each sortable header wears, updated by draw(): a faint
   // two-way arrow while the column is not the sort, the direction on the
@@ -165,7 +173,7 @@ export function listTable(h, opts) {
         }, c.label, signs[i])
       : c.label))));
   const tbody = h("tbody");
-  const table = h("table", { class: "list-table" }, head, tbody);
+  const table = h("table", { class: "list-table stack-table" }, head, tbody);
 
   const count = h("span", { class: "page-count" });
   const size = h("select", {
@@ -173,18 +181,33 @@ export function listTable(h, opts) {
     onchange: () => { state.size = Number(size.value) || 25; state.page = 1; draw(); },
   }, [25, 50, 100].map((n) => h("option", { value: String(n) }, String(n))));
   size.value = String(state.size);
-  const prev = h("button", {
-    class: "page-btn page-prev", type: "button",
-    onclick: () => { state.page--; draw(); },
-  }, "Prev");
-  const next = h("button", {
-    class: "page-btn page-next", type: "button",
-    onclick: () => { state.page++; draw(); },
-  }, "Next");
-  const pageOf = h("span", { class: "page-of" });
+  // The pager as the mockup writes it: the count, then the glyphs - a back
+  // arrow, the page numbers with the chosen one lit, a forward arrow.
+  const pageBar = h("span", { class: "page-pages" });
   const foot = h("div", { class: "table-foot" },
-    h("label", { class: "table-filter-wrap" }, h("span", {}, "Rows per page"), size),
-    count, pageOf, prev, next);
+    h("label", { class: "table-filter-wrap" }, h("span", {}, "Rows per page:"), size),
+    count, h("span", { class: "page-gap" }, "·"), pageBar);
+
+  function pageBtn(label, n, on, dis) {
+    return h("button", {
+      class: "page-btn" + (on ? " on" : ""), type: "button",
+      disabled: dis || undefined,
+      onclick: () => { if (!dis) { state.page = n; draw(); } },
+    }, label);
+  }
+  function drawPages(total) {
+    const out = [pageBtn("‹", state.page - 1, false, state.page <= 1)];
+    const want = new Set([1, total, state.page - 1, state.page, state.page + 1]);
+    const list = [...want].filter((n) => n >= 1 && n <= total).sort((a, b) => a - b);
+    let prev = 0;
+    for (const n of list) {
+      if (prev && n - prev > 1) out.push(h("span", { class: "page-gap" }, "…"));
+      out.push(pageBtn(String(n), n, n === state.page, false));
+      prev = n;
+    }
+    out.push(pageBtn("›", state.page + 1, false, state.page >= total));
+    pageBar.replaceChildren(...out);
+  }
 
   const wrap = h("div", { class: "table-wrap list-table" }, tools, table, foot);
 
@@ -194,7 +217,7 @@ export function listTable(h, opts) {
   const rowEls = (list) => list.map((r) => {
     const attrs = { class: "row" };
     if (opts.onRow) attrs.onclick = () => opts.onRow(r);
-    return { r, tr: h("tr", attrs, cols.map((c) => h("td", { class: "cell" },
+    return { r, tr: h("tr", attrs, cols.map((c) => h("td", { class: "cell", "data-label": c.label },
       c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "" : r[c.key])))) };
   });
 
@@ -219,8 +242,8 @@ export function listTable(h, opts) {
         .map((o) => o.x);
     }
     const total = built.length;
-    const pages = Math.max(1, Math.ceil(total / state.size));
-    if (state.page > pages) state.page = pages;
+    const pagesCount = Math.max(1, Math.ceil(total / state.size));
+    if (state.page > pagesCount) state.page = pagesCount;
     if (state.page < 1) state.page = 1;
     const start = (state.page - 1) * state.size;
     const shown = built.slice(start, start + state.size);
@@ -230,10 +253,29 @@ export function listTable(h, opts) {
     count.textContent = total === 0
       ? "No rows"
       : "Showing " + (start + 1) + "–" + (start + shown.length) + " of " + total;
-    pageOf.textContent = "Page " + state.page + " of " + pages;
-    prev.disabled = state.page <= 1;
-    next.disabled = state.page >= pages;
+    drawPages(pagesCount);
   }
   draw();
-  return wrap;
+  return {
+    el: wrap,
+    setRows(rows) { opts.rows = rows; draw(); },
+    setValue(id, value) {
+      const f = state.filters.find((x) => x.id === id);
+      if (!f) return;
+      f.value = value;
+      if (sels[id]) sels[id].value = value;
+      state.page = 1;
+      draw();
+    },
+    setOptions(id, options) {
+      const f = state.filters.find((x) => x.id === id);
+      if (!f || !sels[id]) return;
+      f.options = options;
+      sels[id].replaceChildren(...options.map((o) => h("option", { value: o.id }, o.label)));
+      if (!options.some((o) => o.id === f.value)) f.value = options.length ? options[0].id : "";
+      sels[id].value = f.value;
+      state.page = 1;
+      draw();
+    },
+  };
 }

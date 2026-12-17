@@ -591,7 +591,10 @@ async function homePage() {
 async function agentsPage() {
   const root = h("div", {});
   show(root);
-  const page = agentsView({ h, api, fmtTime }, { root });
+  const page = agentsView({
+    h, api, fmtTime, say, fail,
+    crumb: (label) => shell.setBreadcrumb([{ label: "Agents" }, { label }]),
+  }, { root });
   // One fetch serves the sidebar and this page: the shell polls and hands
   // the same answer here. Two 5s polls of the same document would only
   // double the fan-out to every runner over ssh.
