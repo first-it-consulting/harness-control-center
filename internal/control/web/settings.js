@@ -231,7 +231,7 @@ export function settingsCards(ui, r, v, done) {
       // Settings tab and on the Blocked tools tab, and one node cannot sit
       // in two panels at once.
       deny: card(h, title("Blocked tools", "no agent on this runner may install these"),
-        h("p", { class: "muted" }, "Agents on this runner can never install these tools, even if a harness asks for them. A run that asks for one is stopped before its VM starts."),
+        h("p", { class: "muted" }, "Agents on this runner can never install these tools, even if their setup asks for them. A run that asks for one is stopped before its VM starts."),
         denyChips,
         h("div", { class: "add-pick deny-add" }, denyInput,
           h("button", { type: "button", onclick: addDeny }, "Block")),

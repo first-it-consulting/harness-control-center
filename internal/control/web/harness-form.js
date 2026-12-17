@@ -1376,7 +1376,7 @@ function supervising(ed) {
   const approveOn = Boolean(get(ed.doc, "spec.supervise.approve.enabled"));
   return [
     h("h3", {}, "Being supervised"),
-    help(h, "A supervisor is another agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
+    help(h, "A supervisor is another agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and — only if you allow that — answer the approvals it asks for."),
     supervisorSelect(ed),
     h("h3", {}, "Watching over others"),
     watchesLine(ed),
@@ -1415,7 +1415,7 @@ function supervisorSelect(ed) {
   if (current && !found) opts.push([current, current + " (not found)"]);
   return h("div", {},
     h("label", {}, "Supervised by", select(ed, "spec.supervisor", opts.map(([v, l, a]) => [v, l, a || {}]), {}, false),
-      help(h, "The agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
+      help(h, "The agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and — only if you allow that — answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
     current && !found && h("div", { class: "warn-box" },
       "The agent named here is not in the library any more: pick another, or it stays a name nothing answers to."));
 }

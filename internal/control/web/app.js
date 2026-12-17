@@ -44,7 +44,7 @@ const dialog = document.getElementById("dialog");
 const notice = document.getElementById("notice");
 const approvalsBox = document.getElementById("approvals");
 
-const TEMPLATE = `# A new harness. Everything not written here is denied:
+const TEMPLATE = `# A new agent. Everything not written here is denied:
 # no network, no credentials, no subagents, 30 minutes, $1.
 apiVersion: hcc/v1alpha1
 kind: Harness

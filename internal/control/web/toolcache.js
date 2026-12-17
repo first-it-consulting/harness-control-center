@@ -45,7 +45,7 @@ export function toolCacheCard(deps, r) {
   const cache = st && st.toolCache;
 
   const intro = h("p", { class: "muted" },
-    "Packages an agent may install into its sandbox. An agent installs only the tools its harness lists; the runner fetches the rest from its package mirror and keeps them for the next run.");
+    "Packages an agent may install into its sandbox. An agent installs only the tools its setup lists; the runner fetches the rest from its package mirror and keeps them for the next run.");
 
   // A runner that does not answer has no cache to show. Saying "empty" would
   // send the owner looking at the wrong machine.

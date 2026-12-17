@@ -27,7 +27,7 @@ export function localParts(ui, v, reload) {
     const [label, kind] = STATES[s.state] || [s.state, "queued"];
     let detail = s.state === "skipped" ? "" : s.detail || "";
     if (s.state === "running" && s.bytes) detail = (detail ? detail + ": " : "") + Math.round(s.bytes / (1 << 20)) + " MiB";
-    return h("li", {}, h("span", { class: "badge " + kind }, label), " ", s.title, detail && h("span", { class: "muted" }, " – " + detail));
+    return h("li", {}, h("span", { class: "badge " + kind }, label), " ", s.title, detail && h("span", { class: "muted" }, " — " + detail));
   };
 
   const setup = async () => {
@@ -74,7 +74,7 @@ export function localParts(ui, v, reload) {
     body = [
       h("p", {}, again
         ? "The runner on this Mac is set up but not running."
-        : "Run agents right here, without a server. Each agent gets its own VM with no network of its own; it reaches only what its harness allows."),
+        : "Run agents right here, without a server. Each agent gets its own VM with no network of its own; it reaches only what its setup allows."),
       !again && h("p", { class: "muted" }, "This downloads the VM images (about 210 MB) and Claude Code, and starts the runner in the background, as you. Nothing needs administrator rights."),
       st.error && h("div", { class: "error-box" }, st.error),
       steps,
@@ -117,7 +117,7 @@ export function localPanel(ui, compact) {
       return;
     }
     const body = p.ready
-      ? [h("p", {}, "Agents can run on this Mac: harnesses with ", h("code", {}, "target: local"), " run here, in VMs of Apple's own Virtualization framework."),
+      ? [h("p", {}, "Agents can run on this Mac: any agent set to ", h("code", {}, "target: local"), " runs here, in VMs of Apple's own Virtualization framework."),
         ...p.body, h("div", { class: "actions" }, ...p.actions)]
       : p.body;
     set(box, h("div", { class: "card local" }, h("h2", {}, "This Mac"), ...body));

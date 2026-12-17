@@ -775,7 +775,7 @@ export async function runnerView(ui, name, tab0) {
     set(pluginsSlot, card(h, "Plugins",
       (r.plugins || []).length === 0 ? h("p", { class: "muted" }, "No plugins installed.") : h("ul", { class: "explain" },
         r.plugins.map((p) => h("li", {}, p.name + " " + p.version + " (" + p.type + ", risk " + p.risk + ")",
-          p.status && p.status.lastResult ? " – last run " + fmtWhen(p.status.lastRun) + ": " + p.status.lastResult : "")))));
+          p.status && p.status.lastResult ? " — last run " + fmtWhen(p.status.lastRun) + ": " + p.status.lastResult : "")))));
     set(panels.images.firstChild, toolCacheCard({ h, fmtBytes, fmtDuration, plural }, r));
   };
 
