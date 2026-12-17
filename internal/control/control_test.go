@@ -808,6 +808,55 @@ func TestRunnerOneByOne(t *testing.T) {
 	}
 }
 
+// TestRunnerKeepsLastContactInMemory checks the Control Center's memory of
+// when a runner last answered: a runner that answered and then stopped
+// answering still reports its last time, and a runner never heard from
+// reports none. The memory is in memory only, so the test reaches it the
+// way the list does: point the runner at a socket that is not there.
+func TestRunnerKeepsLastContactInMemory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	sock := startRunner(t)
+	var out map[string]any
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "up", Socket: sock}, &out)
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "never", Socket: "/nonexistent/hcc.sock"}, &out)
+
+	var list []RunnerView
+	if code := ts.do(http.MethodGet, "/api/runners", nil, &list); code != http.StatusOK || len(list) != 2 ||
+		list[0].Status == nil || list[0].LastContact == nil {
+		t.Fatalf("first list: %d %+v", code, list)
+	}
+	// "up" stops answering: its socket is replaced by one that is not there.
+	if code := ts.do(http.MethodPut, "/api/runners/up", RunnerRef{Name: "up", Socket: "/nonexistent/hcc.sock"}, &out); code != http.StatusOK {
+		t.Fatalf("edit: %d %v", code, out)
+	}
+	// A fresh slice: decoding into the first one would leave the pointers
+	// the omitted fields carried, and the test would read the first list.
+	var after []RunnerView
+	if code := ts.do(http.MethodGet, "/api/runners", nil, &after); code != http.StatusOK || len(after) != 2 {
+		t.Fatalf("second list: %d %+v", code, after)
+	}
+	var up, never RunnerView
+	for i := range after {
+		if after[i].Name == "up" {
+			up = after[i]
+		} else {
+			never = after[i]
+		}
+	}
+	if up.Status != nil || up.Error == "" {
+		t.Errorf("up should not answer now: %+v", up)
+	}
+	if up.LastContact == nil {
+		t.Errorf("a runner that answered then failed lost its last contact: %+v", up)
+	}
+	if never.LastContact != nil {
+		t.Errorf("a runner never seen reports a last contact: %+v", never)
+	}
+}
+
 func TestEditRunner(t *testing.T) {
 	ts := newTestServer(t)
 	dir := t.TempDir()

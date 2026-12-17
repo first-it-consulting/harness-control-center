@@ -65,8 +65,9 @@ export function runnerFields(h, ref, hosts) {
 let sshHosts = [];
 
 // stateOf is what the list knows about one runner: its ref, its status
-// once it has answered, and whether it is still being asked.
-const stateOf = (statuses, ref) => ({ ref, st: (statuses.get(ref.name) || {}).status || null, v: statuses.get(ref.name) || null, pending: !statuses.has(ref.name) });
+// once it has answered, the last contact the Control Center remembers it
+// answering with, and whether it is still being asked.
+const stateOf = (statuses, ref) => ({ ref, st: (statuses.get(ref.name) || {}).status || null, lc: (statuses.get(ref.name) || {}).lastContact || null, v: statuses.get(ref.name) || null, pending: !statuses.has(ref.name) });
 
 // problemOf says what a row wears beside its name, in the mockup's words:
 // a runner that does not answer, one that is full or has waiting jobs, one
@@ -256,7 +257,6 @@ export async function runnersView(ui) {
     sshHosts = []; // only suggestions
   }
   const statuses = new Map(); // runner name → what /api/runners/<name> last said
-  const known = new Map(); // runner name → the last contact it answered with
   const setupSlot = h("div", { hidden: true });
   const stats = h("div", {});
   const openAdd = () => {
@@ -369,10 +369,11 @@ export async function runnersView(ui) {
       },
       // The last contact the runner itself reported, in the runners
       // table's word for the newest one ("just now"). A runner that does
-      // not answer still shows the last contact this page saw it answer
-      // with; the dash is only for one that never answered in sight.
+      // not answer now still shows the last contact the Control Center
+      // remembers it answering with; the dash is only for one it has
+      // never heard from.
       { key: "contact", label: "Last contact", sortable: true, render: (s) => {
-          const at = (s.st && s.st.lastContact) || known.get(s.ref.name);
+          const at = (s.st && s.st.lastContact) || s.lc;
           return at ? relTime(at, fmtTime, true) : "—";
         } },
       { key: "menu", label: "", render: menu },
@@ -414,7 +415,6 @@ export async function runnersView(ui) {
     api("GET", "/api/runners/" + encodeURIComponent(ref.name))
       .then((v) => {
         statuses.set(ref.name, v);
-        if (v.status && v.status.lastContact) known.set(ref.name, v.status.lastContact);
         const held = allRefs.find((r) => r.name === ref.name);
         if (held && JSON.stringify(held) !== key) return; // removed or changed meanwhile
         paint();

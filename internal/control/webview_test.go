@@ -3183,7 +3183,7 @@ const refs = [
   { name: "hcc-dev", ssh: "hcc-dev" },
 ];
 const statuses = {
-  "gpu-box-07": { name: "gpu-box-07", ssh: "gpu", error: "connection refused" },
+  "gpu-box-07": { name: "gpu-box-07", ssh: "gpu", error: "connection refused", lastContact: ago(50) },
   "openclaw-agent-01": { name: "openclaw-agent-01", ssh: "oc", error: "connection refused" },
   "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 4, queued: 3, maxConcurrent: 4, schedules: 1, version: "v0.1.6", lastContact: ago(1) } },
   "local": { name: "local", status: { target: "local", running: 1, queued: 0, maxConcurrent: 2, schedules: 0, version: "v0.1.6", lastContact: ago(0) } },
@@ -3248,9 +3248,11 @@ const tag = walk(rows()[4]).find((c) => (c.className || "") === "risk medium");
 if (!tag || tag.textContent !== "update") throw new Error("the update tag is not the risk-badge shape: " + said[4]);
 const cell = (tr, i) => tr.childNodes[i].textContent;
 if (cell(rows()[0], 4) !== "—") throw new Error("an empty version is not a dash: " + cell(rows()[0], 4));
-// The last contact: the dash for a runner that never answered in sight,
+// The last contact: the memory the Control Center keeps for a runner
+// that answered and then stopped, the dash for one never heard from, and
 // the runners table's "just now" for the one that answered this minute.
-if (cell(rows()[0], 5) !== "—") throw new Error("a down runner's contact: " + cell(rows()[0], 5));
+if (cell(rows()[0], 5) !== "50 min ago") throw new Error("a down runner's remembered contact: " + cell(rows()[0], 5));
+if (cell(rows()[1], 5) !== "—") throw new Error("a runner never seen wears a contact: " + cell(rows()[1], 5));
 if (cell(rows()[3], 5) !== "just now") throw new Error("the local runner's contact: " + cell(rows()[3], 5));
 if (cell(rows()[4], 5) !== "3 min ago") throw new Error("hcc-dev's contact: " + cell(rows()[4], 5));
 
