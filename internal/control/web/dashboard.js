@@ -354,9 +354,16 @@ export async function dashboardView(ui) {
       chart.append(hit);
     });
     const legend = h("div", { class: "legend" }, OUTCOMES.map((o) => h("span", {}, h("span", { class: "swatch o-" + o.id }), o.label)));
-    const table = h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, range.bucket === "hour" ? "Hour" : "Day"), h("th", {}, "Jobs"), OUTCOMES.map((o) => h("th", {}, o.label)))),
-      h("tbody", {}, bs.filter((_, i) => totals[i]).map((b) => h("tr", {}, h("td", {}, bucketLabel(b, range)), h("td", {}, String(OUTCOMES.reduce((s, o) => s + b.n[o.id], 0))),
-        OUTCOMES.map((o) => h("td", {}, String(b.n[o.id])))))));
+    // Stacked on a phone, every cell carries its column's name, so the
+    // table reads as labelled cards there instead of a sideways matrix.
+    const heads = [range.bucket === "hour" ? "Hour" : "Day", "Jobs", ...OUTCOMES.map((o) => o.label)];
+    const cell = (i, text) => h("td", { "data-label": heads[i] }, text);
+    const table = h("table", { class: "stack-table" },
+      h("thead", {}, h("tr", {}, heads.map((label) => h("th", {}, label)))),
+      h("tbody", {}, bs.filter((_, i) => totals[i]).map((b) => h("tr", {},
+        cell(0, bucketLabel(b, range)),
+        cell(1, String(OUTCOMES.reduce((s, o) => s + b.n[o.id], 0))),
+        OUTCOMES.map((o, i) => cell(i + 2, String(b.n[o.id])))))));
     if (jobs.length === 0) return h("p", { class: "muted" }, "No jobs in this range.");
     return h("div", {}, legend, h("div", { class: "chart-wrap" }, chart, tip), h("details", {}, h("summary", {}, "Show as table"), h("div", { class: "table-wrap" }, table)));
   }

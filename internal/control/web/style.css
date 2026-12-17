@@ -967,7 +967,13 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
   background: #ef444422; color: var(--bad); }
 .risk.low { background: #22c55e22; color: var(--ok); }
 .risk.medium { background: #eab30822; color: var(--warn); }
-.agent-split { grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
+/* The mockup's two columns, and only where there is room for them: as a
+   plain rule this outranked the container collapse above at every width,
+   so on a phone the editable column shrank to a sliver beside the 320px
+   status column. */
+@container page (min-width: 60rem) {
+  .agent-split { grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
+}
 /* A tab panel is a grid item: without min-width 0 the nowrap tool lines
    set its min-content and push the column wider than the grid gives it. */
 .agent-tabpanel { min-width: 0; }
@@ -1522,6 +1528,28 @@ a.agents-open {
      empty, labelled strip of its own. */
   .stack-table td.cell-act:empty { display: none; }
   .stack-table td:has(+ td.cell-act) { border-bottom: 0; }
+  /* The last stacked row of a card is the card's own edge: no divider
+     above the bottom border, whatever the act cell holds. The base table
+     rule carries two classes, so the plain cell-act rule above loses to
+     it; the last child of every row is named here instead. */
+  .stack-table tr td:last-child { border-bottom: 0; }
+
+  /* The home's three cards are one column here: side by side they ran
+     off the screen (the second card ended past the right edge). */
+  .home-cards { grid-template-columns: 1fr; }
+  /* The runner's tab row wraps instead of pushing the last tab off the
+     screen; the tabs inside it wrap the same way. */
+  .runner-tabs-row { flex-wrap: wrap; }
+  .runner-tabs-slot .tabs { flex-wrap: wrap; }
+
+  /* Touch: a thumb meets every button, tab, chip, card link, icon button
+     and field on these pages; each is at least 40px tall so a tap lands
+     on the first try. Inline link-buttons stay inline: min-height does
+     not apply to them, and a sentence should not gain a 40px gap. */
+  button, .button, .tab, .chip, .icon-button, select,
+  input:not([type="checkbox"]):not([type="radio"]) { min-height: 40px; }
+  .card-link { display: inline-flex; align-items: center; min-height: 40px; }
+  .nav-item { min-height: 40px; }
 
   /* Home: the question box full width, choices stacked. */
   .home-choices { grid-template-columns: 1fr; }
@@ -1743,6 +1771,17 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .prices { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 8px 10px; align-items: center; }
 .price-row, .price-rows { display: contents; }
 .price-head span { font-size: 12px; font-weight: 600; color: var(--muted); }
+/* The four columns do not fit a phone: the model column collapsed to
+   nothing and its input overlapped the price inputs. Three columns here,
+   the head's empty fourth cell gone so the head stays over the first
+   line, and Remove on a line of its own under Output. This block sits
+   after the rule above on purpose: a plain rule later in the file would
+   otherwise outrank it. */
+@media (max-width: 700px) {
+  .prices { grid-template-columns: minmax(0, 1fr) 90px 90px; }
+  .price-head > :last-child { display: none; }
+  .price-row > :last-child { grid-column: 3; justify-self: end; }
+}
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */
 .deny-add { display: flex; gap: 8px; }
