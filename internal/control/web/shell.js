@@ -274,6 +274,9 @@ export function mountShell(deps, mount) {
   let last = null;
   let lastKey = "";
   let busy = false;
+  // The agent whose page is open: on that page the mockup lights the
+  // agent's own sub-row, not the "Agents" parent above it.
+  let activeAgent = null;
   const subs = [];
   function subscribeAgents(fn) {
     subs.push(fn);
@@ -297,13 +300,16 @@ export function mountShell(deps, mount) {
     }
     busy = false;
     for (const fn of subs) fn(d);
-    const list = (d && d.agents) || [];
-    const errors = (d && d.errors) || {};
+    renderFold((d && d.agents) || [], (d && d.errors) || {});
+  }
+
+  // renderFold paints the sub-list from the last answer: what waits, what
+  // runs, then the most recently used - indented with a guide line and no
+  // group labels (the mockup). What waits or runs always shows; of the rest
+  // only the MAX_RECENT most recent do, and "All agents (N)" says the rest.
+  // It also runs when the open page changes, so the lit row follows.
+  function renderFold(list, errors) {
     allCount.textContent = " (" + list.length + ")";
-    // One sub-list under "Agents", in order: what waits, what runs, then the
-    // most recently used - indented with a guide line and no group labels
-    // (the mockup). What waits or runs always shows; of the rest only the
-    // MAX_RECENT most recent do, and "All agents (N)" says the rest.
     const needs = list.filter((a) => a.status === "needs_you");
     const running = list.filter((a) => a.status === "running");
     const rest = list.filter((a) => a.status !== "needs_you" && a.status !== "running").sort(byNewest);
@@ -324,7 +330,7 @@ export function mountShell(deps, mount) {
     }
     const sub = h("div", { class: "nav-sub" }, ...rows, allAgents);
     const kids = note ? [sub, note] : [sub];
-    const key = kids.map((k) => k.textContent + "#" + tips(k) + "#" + dots(k)).join("|");
+    const key = (activeAgent || "") + "|" + kids.map((k) => k.textContent + "#" + tips(k) + "#" + dots(k)).join("|");
     if (key !== lastKey) {
       foldBox.replaceChildren(...kids);
       lastKey = key;
@@ -346,18 +352,20 @@ export function mountShell(deps, mount) {
 
   function row(a) {
     // The mockup's count: a small round yellow badge with the number, at the
-    // row's right. The words behind it say what the number means.
+    // row's right. The words behind it say what the number means. The state
+    // itself rides in the dot alone: words beside the name squeeze the name
+    // into an ellipsis, and the mockup's sub-rows carry no words.
     const count = a.approvals > 0 ? String(a.approvals) : null;
     const words = a.approvals > 0
       ? a.approvals + (a.approvals === 1 ? " approval" : " approvals") + " waiting"
       : a.waiting > 0 ? "waits for you" : "";
     return h("a", {
-      class: "nav-item nav-agent", href: "#/agent/" + encodeURIComponent(a.name),
+      class: "nav-item nav-agent" + (a.name === activeAgent ? " active" : ""),
+      href: "#/agent/" + encodeURIComponent(a.name),
       title: a.name + " - " + agentWords(a), onclick: () => setOpen(false),
     }, h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
       h("span", { class: "nav-name" }, a.name),
-      count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count)
-        : words ? h("span", { class: "nav-hint" }, words) : null);
+      count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count) : null);
   }
 
   function setBare(bare) {
@@ -413,9 +421,17 @@ export function mountShell(deps, mount) {
   return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow,
     setBare, setAccountLabel, setBreadcrumb, setDeviceMode };
 
-  function setActiveNav(route) {
+  // setActiveNav lights the sidebar's row for a page. On one agent's page
+  // the agent's own sub-row is lit and the "Agents" parent stays plain, as
+  // the mockup has it: the agent is passed as the second argument.
+  function setActiveNav(route, agent) {
+    activeAgent = agent || null;
     const tab = TABS[route] || route || "home";
-    for (const a of links) a.className = "nav-item" + (a.getAttribute("data-nav") === tab ? " active" : "");
+    for (const a of links) {
+      const on = a.getAttribute("data-nav") === tab && !(activeAgent && tab === "agents");
+      a.className = "nav-item" + (on ? " active" : "");
+    }
+    if (last) renderFold((last && last.agents) || [], (last && last.errors) || {});
   }
 }
 
@@ -426,7 +442,9 @@ function agentWords(a) {
 }
 
 function agentDot(a) {
-  if (a.status === "needs_you") return "y";
+  // The same state the page's pill wears: waiting for a person is the
+  // yellow dot, on the sidebar's row as in its header.
+  if (a.status === "needs_you" || a.status === "waiting" || a.status === "awaiting_approval") return "y";
   if (a.status === "running") return "g";
   if (a.status === "failed") return "r";
   if (a.status === "idle" && a.jobState === "succeeded") return "g";

@@ -619,6 +619,8 @@ async function agentPage(harness, runner, id) {
   }
   const root = h("div", {});
   show(root);
+  // The sidebar lights this agent's own sub-row, as the mockup has it.
+  shell.setActiveNav("agents", harness);
   const page = agentView({ h, api, fail, say, badge, fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
     { harness, runner: runner || "", id: id || "", root });
   const tick = async () => {

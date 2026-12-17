@@ -55,6 +55,18 @@ function riskChip(h, risk) {
   return h("span", { class: "risk" + mid }, risk + " risk");
 }
 
+// fmtTimeout says a harness's time limit in words: the runner writes it as
+// "30m" or "1h", the budget card reads it as minutes or hours.
+function fmtTimeout(s) {
+  const m = /^(\d+)m$/.exec(s || "");
+  const hh = /^(\d+)h$/.exec(s || "");
+  const sec = /^(\d+)s$/.exec(s || "");
+  if (m) return m[1] + " min";
+  if (hh) return hh[1] + " h";
+  if (sec) return sec[1] + " s";
+  return s || "";
+}
+
 // toolsFromConsole reads the tools a run installed out of the console: the
 // guest prints one HCC-TOOLS line naming them, and that is the honest list -
 // the catalog would only say what could be installed.
@@ -325,13 +337,15 @@ export function agentView(deps, opts) {
 
     // The one line under the header: what it does, where it runs, when it
     // last ran and for how long, and how much it may touch. The runner's
-    // name is the one word on the line that is not muted.
+    // name is the one word on the line that is not muted. The last run is
+    // the agent's newest finished run, not this one: a run in progress has
+    // not finished, and the mockup's line speaks of the last time it ran.
     const parts = [description || null];
     parts.push(j || runner ? h("span", {}, "runs on ", h("b", {}, (j && j.runner) || runner)) : null);
-    const last = j && (j.finished || j.lastEvent);
-    parts.push(last
-      ? h("span", {}, "last run " + fmtTime(last) +
-        (j.started && j.finished ? ", took " + fmtDuration(j.started, j.finished) : ""))
+    const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
+    parts.push(lastRun
+      ? h("span", {}, "last run " + fmtTime(lastRun.finished) +
+        (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
       : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk));
     meta.replaceChildren(...parts.filter(Boolean).flatMap((p, i) => (i
@@ -450,20 +464,23 @@ export function agentView(deps, opts) {
           h("b", {}, used.toLocaleString() + " tokens"),
           h("span", { class: "muted" }, maxTokens ? "of " + maxTokens.toLocaleString() : "no limit written")),
         h("div", { class: "agent-bar" }, fill),
-        h("small", { class: "muted" }, maxCost
-          ? "$" + ((j && j.usage && j.usage.costKnown) ? j.usage.costUSD.toFixed(2) : "0.00") + " of $" + maxCost.toFixed(2)
-          : "no spend limit written in the harness")),
+        h("small", { class: "muted" }, [
+          maxCost
+            ? "$" + ((j && j.usage && j.usage.costKnown) ? j.usage.costUSD.toFixed(2) : "0.00") + " of $" + maxCost.toFixed(2)
+            : "no spend limit written in the harness",
+          hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
+        ].filter(Boolean).join(" · "))),
       card(h, "May reach",
         hosts.length === 0 && hasCheck
           ? h("p", { class: "muted" }, "It has no network.")
-          : h("div", {}, hosts.map((host) => tip(h("span", { class: "agent-tag" }, host.host),
+          : h("div", { class: "agent-tags" }, hosts.map((host) => tip(h("span", { class: "agent-tag" }, host.host),
             "It may connect to " + host.host + " on port " +
             (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
         !hasCheck ? h("p", { class: "muted" }, "Cannot tell: the stored harness could not be read.")
           : reach.private ? h("p", { class: "muted agent-note" }, "Nothing else on the internet. May also reach your own network.") : null),
       card(h, "Tools in the sandbox",
         toolsFromConsole(consoleText.textContent).length
-          ? h("div", {}, toolsFromConsole(consoleText.textContent).map((t) => h("span", { class: "agent-tag" }, t)))
+          ? h("div", { class: "agent-tags" }, toolsFromConsole(consoleText.textContent).map((t) => h("span", { class: "agent-tag" }, t)))
           : h("p", { class: "muted" }, "Nothing reported yet.")));
   }
 

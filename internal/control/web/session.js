@@ -145,10 +145,21 @@ export function sessionView(deps, jobPath, job, opts) {
       const colon = e.kind === "tool" ? line.indexOf(":") : -1;
       const name = colon > 0 ? line.slice(0, colon) : null;
       const rest = colon > 0 ? line.slice(colon + 1).trim() : line;
+      // The result's head is bolded the way the tool line bolds the tool
+      // name: the words that name what came back - the first word, plus any
+      // word after it that carries a number, as a version does.
+      const tokens = rest.split(/\s+/).filter(Boolean);
+      let head = 0;
+      while (head < tokens.length && (head === 0 || /\d/.test(tokens[head]))) head++;
+      const headText = e.kind === "tool_result" && head > 0 ? tokens.slice(0, head).join(" ") : null;
+      const tailText = headText ? tokens.slice(head).join(" ") : rest;
       d.append(h("summary", {},
         h("span", { class: "session-kind" }, e.kind === "tool" ? "used " : "result"),
         name ? h("b", {}, name) : null,
-        h("span", { class: "session-brief" }, rest ? " · " + brief(rest) : "")));
+        h("span", { class: "session-brief" },
+          headText
+            ? [" · ", h("b", {}, headText), tailText ? " " + brief(tailText) : ""]
+            : rest ? " · " + brief(rest) : "")));
       d.append(h("pre", { class: "session-full" }, e.text));
       return d;
     }

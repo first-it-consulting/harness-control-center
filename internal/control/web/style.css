@@ -155,8 +155,9 @@ code { overflow-wrap: anywhere; }
   display: grid; gap: 0; min-width: 0; }
 .nav-sub .nav-item { padding: 5px 8px; font-size: 13px; }
 .nav-note { margin: 0.4rem 0.5rem; font-size: 0.78rem; color: var(--muted); }
-.nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-hint { margin-left: auto; font-size: 0.7rem; color: var(--muted); }
+/* A name wraps, never an ellipsis: the sidebar's words are the agent's own
+   words, and they are allowed to take a second line. */
+.nav-name { min-width: 0; overflow-wrap: anywhere; }
 /* The mockup writes the whole link in one accent colour, count included:
    a grey number inside an accent sentence reads as two different things. */
 .nav-count { color: inherit; font-size: 13px; }
@@ -725,7 +726,9 @@ input.ports { max-width: 8rem; }
 .list-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .list-row > .actions { flex: 0 0 auto; margin: 0; }
 .small { font-size: 0.85rem; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+/* The mockup's mono is 12px everywhere it appears, table or card. */
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  white-space: pre-wrap; }
 .empty-box { text-align: center; padding: 1.5rem; }
 .link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 fieldset.choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
@@ -867,8 +870,11 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
 .agent-bar { height: 6px; border-radius: 4px; background: var(--border); overflow: hidden;
   margin: 6px 0 4px; }
 .agent-bar i { display: block; height: 100%; background: var(--accent); }
+/* The tags sit in one wrapping row with a six pixel gap: they break only
+   when the words no longer fit, never before they have to. */
+.agent-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .agent-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
-  border-radius: 6px; padding: 1px 7px; margin: 2px 4px 2px 0; }
+  border-radius: 6px; padding: 1px 7px; }
 .agent-yaml { margin: 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The conversation card: the mockup's chat and composer inside one card,
    so the card carries no padding of its own - the chat's padding is the
@@ -885,7 +891,7 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
    "you" message does. */
 .session-bare .session-row.user { background: var(--accent-bg); border-color: transparent;
   align-self: flex-end; max-width: 70%; }
-.session-bare .session-meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.session-bare .session-meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; gap: 0; }
 .session-bare .session-meta .session-who { color: var(--text); font-weight: 600; }
 /* The clock sits beside the name, as the mockup's who line has it, not at
    the far right of the box. */
@@ -899,13 +905,15 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
    tool's name, then what it was given or handed back. */
 .session-bare .session-row.tool, .session-bare .session-row.tool_result {
   background: transparent; border: 1px dashed var(--border); border-radius: 8px;
-  padding: 8px 12px; font: 12px var(--mono); color: var(--muted); }
+  padding: 7px 12px; font: 12px var(--mono); color: var(--muted); }
 .session-bare .session-row.tool > summary::before { content: "▸ "; }
 .session-bare .session-row.tool_result > summary::before { content: "◂ "; }
 /* One line with an ellipsis, as the mockup's tool lines are: the brief
-   shrinks instead of dropping to a second line. */
+   shrinks instead of dropping to a second line. The summary's margin is
+   the global details rule's: the mockup's line has none, and it is eight
+   pixels of a thirty-two. */
 .session-bare .session-row.tool > summary, .session-bare .session-row.tool_result > summary {
-  flex-wrap: nowrap; }
+  flex-wrap: nowrap; margin-top: 0; }
 .session-bare .session-row.tool summary b, .session-bare .session-row.tool_result summary b {
   color: var(--text); }
 .session-bare .session-row.tool .session-brief,
@@ -921,14 +929,6 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
   background: var(--bg); color: var(--text); }
 .session-bare .session-send-actions { display: flex; gap: 8px; flex: none; }
 
-/* The sidebar's agents area: a heading, its rows, and a hint that says how
-   much there is to do. */
-.nav-hint {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
 
 /* .chip-row is the filter row; .chips (above) is the badge list. */
 .chip-row {
