@@ -474,11 +474,11 @@ a.card:hover { border-color: var(--muted); }
 
 /* --- the save bar (components.js): the foot of a long form, pinned to the
    bottom of the window while the form is taller than the screen. It reads
-   as a bar: the full width of the content column (the negative margins
-   reach past the page's own padding), a panel background and a top edge,
-   the state on the left and the way out on the right. --- */
+   as a bar: exactly as wide as the cards above it, their left and right
+   edges flush, a panel background and a top edge, the state on the left
+   and the way out on the right. --- */
 .save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem;
-  margin-inline: -1.5rem; padding: 12px 1.5rem;
+  padding: 12px 0;
   background: var(--bg); border-top: 1px solid var(--border); }
 .save-bar button { white-space: nowrap; }
 .save-note { color: var(--muted); font-size: 0.85rem; }
