@@ -9010,7 +9010,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	for _, pair := range []struct{ name, base, override string }{
 		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
 		{"runner picker", ".chip.runner-pick-chip { display: none; }", ".chip.runner-pick-chip { display: inline-flex;"},
-		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act,"},
+		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act:not(.grp-cell),"},
 		{"runner tab row", ".runner-tabs-row { display: flex; align-items: flex-end;", ".runner-pickwrap > .runner-tabs-row { display: contents; }"},
 		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
 		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},

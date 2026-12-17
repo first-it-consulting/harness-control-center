@@ -417,7 +417,7 @@ export function listTable(h, opts) {
   // and is never filtered, searched or sorted like a row of its own; the
   // page opens one with a row that carries .group.
   function groupRowEl(g) {
-    return h("tr", { class: "grp-row" }, h("td", { colspan: String(cols.length) },
+    return h("tr", { class: "grp-row" }, h("td", { colspan: String(cols.length), class: "grp-cell" },
       h("b", {}, g.group),
       g.groupSmall ? h("small", {}, g.groupSmall) : null,
       g.groupLock ? h("span", { class: "grp-lock" }, "unencrypted") : null,

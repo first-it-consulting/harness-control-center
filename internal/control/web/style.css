@@ -1650,6 +1650,11 @@ a.agents-open {
   .stack-table td.col-act, .stack-table td.cell-act, .stack-table td:has(.row-menu-wrap) {
     width: auto; justify-content: flex-end; align-items: center;
   }
+  /* The group card is not an act row: its header reads left - the name,
+     the lock beside it, the small line under - while the group's dots
+     hang at the card's right end, kept apart by the cell's padding. */
+  .stack-table tr.grp-row td { justify-content: flex-start; align-items: baseline; text-align: left; }
+  .stack-table tr.grp-row td > * { text-align: left; }
   .stack-table td::before { max-width: 45%; text-align: left; flex: none; }
   .stack-table td { text-align: right; }
   .stack-table td > * { min-width: 0; text-align: right; }
@@ -2027,9 +2032,13 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    one-percent width and the table's 11px padding - the empty strip under
    the dots on every stacked card. */
 @media (max-width: 700px) {
-  .table-wrap table.list-table.stack-table td.col-act,
-  .table-wrap table.list-table.stack-table td.cell-act,
-  .table-wrap table.list-table.stack-table td:has(.row-menu-wrap) {
+  /* The group cell is not an act cell even though it holds the group's
+     dots: the act rule would strip its padding and push its name to the
+     right, and the small line would run under the dots. The group row is
+     named here so the table's own group padding keeps the strip. */
+  .table-wrap table.list-table.stack-table td.col-act:not(.grp-cell),
+  .table-wrap table.list-table.stack-table td.cell-act:not(.grp-cell),
+  .table-wrap table.list-table.stack-table td:has(.row-menu-wrap):not(.grp-cell) {
     width: auto; padding: 0.2rem 0; justify-content: flex-end; align-items: center;
   }
   /* The menu's rows take a finger's height on a phone, as every other
