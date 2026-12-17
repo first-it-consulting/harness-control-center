@@ -149,7 +149,8 @@ export function listTable(h, opts) {
     }, (f.options || []).map((o) => h("option", { value: o.id, selected: o.id === f.value ? "" : undefined }, o.label)));
     sel.value = f.value;
     sels[f.id] = sel;
-    return h("label", { class: "table-filter-wrap" }, h("span", {}, f.label), sel);
+    return h("label", { class: "table-filter-wrap" }, h("span", {}, f.label), sel,
+      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"));
   });
   const tools = h("div", { class: "table-tools" }, opts.lead || null, search, ...filters);
 
@@ -185,7 +186,8 @@ export function listTable(h, opts) {
   // arrow, the page numbers with the chosen one lit, a forward arrow.
   const pageBar = h("span", { class: "page-pages" });
   const foot = h("div", { class: "table-foot" },
-    h("label", { class: "table-filter-wrap" }, h("span", {}, "Rows per page:"), size),
+    h("label", { class: "table-filter-wrap" }, h("span", {}, "Rows per page:"), size,
+      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾")),
     count, h("span", { class: "page-gap" }, "·"), pageBar);
 
   function pageBtn(label, n, on, dis) {

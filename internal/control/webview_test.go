@@ -1133,10 +1133,11 @@ if (!badge0 || badge0.textContent !== "1"
 if (rows[0].getAttribute("href") !== "#/agent/ask") {
   throw new Error("an agent row does not open its agent page: " + rows[0].getAttribute("href"));
 }
-// The sub-list stays short so the sidebar fits one screen, and the cut is
-// said rather than hidden.
-if (rows.length !== 8) throw new Error("the sub-list shows " + rows.length + " rows, want 8");
-if (!hasText(sub, "+9 more")) throw new Error("the cut is not said: " + sub.textContent);
+// The sub-list stays short so the sidebar fits one screen: what waits and
+// what runs, then the five most recently used. "All agents (N)" says the
+// rest; there is no "+N more" line.
+if (rows.length !== 7) throw new Error("the sub-list shows " + rows.length + " rows, want 7");
+if (walk(sub).some((c) => hasClass(c, "nav-more"))) throw new Error("the fold still counts what it cut");
 
 // The total is agents, not runs, and it opens the agents page.
 if (find(sidebar, ".nav-count").textContent.trim() !== "(" + agents.length + ")") {
@@ -1238,16 +1239,17 @@ const shell6 = mountShell({
 await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
 if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
 
-// A wall of agents that all wait stays short too, and the cut is said.
+// A wall of agents that all wait shows every one of them: what waits is
+// what a person came here to see, and nothing is cut behind a count.
 const many = [];
 for (let i = 0; i < 12; i++) many.push(AG("wait " + i, { status: "needs_you", approvals: 1 }));
 const shell7 = mountShell({ ...deps, api: async () => ({ agents: many, errors: {} }) }, document.createElement("body"));
 await shell7.refreshAgents();
 const area7 = find(shell7.sidebar, ".nav-fold-box");
-if (subRows(area7).length !== 8) {
-  throw new Error("the fold is uncapped: " + subRows(area7).length + " rows");
+if (subRows(area7).length !== 12) {
+  throw new Error("the fold hides waiting agents: " + subRows(area7).length + " rows, want 12");
 }
-if (!hasText(area7, "+4 more")) throw new Error("the cut is not said: " + area7.textContent);
+if (walk(area7).some((c) => hasClass(c, "nav-more"))) throw new Error("the fold still counts what it cut");
 
 // The lit item follows the route: an agent page belongs to Agents, a runner
 // page to Runners.

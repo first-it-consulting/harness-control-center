@@ -42,8 +42,9 @@ const TABS = { runner: "runners", runners: "runners", models: "models", network:
   usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners",
   devices: "home" };
 
-// MAX_RECENT is how many agent rows the fold shows before "All agents".
-const MAX_RECENT = 8;
+// MAX_RECENT is how many of the recently used agents the fold shows after
+// the ones that wait or run, which always show.
+const MAX_RECENT = 5;
 
 let tipSeq = 0;
 
@@ -300,17 +301,13 @@ export function mountShell(deps, mount) {
     const errors = (d && d.errors) || {};
     allCount.textContent = " (" + list.length + ")";
     // One sub-list under "Agents", in order: what waits, what runs, then the
-    // rest - indented with a guide line and no group labels (the mockup). At
-    // most MAX_RECENT agent rows, then a "+N more" that opens the full list.
+    // most recently used - indented with a guide line and no group labels
+    // (the mockup). What waits or runs always shows; of the rest only the
+    // MAX_RECENT most recent do, and "All agents (N)" says the rest.
     const needs = list.filter((a) => a.status === "needs_you");
     const running = list.filter((a) => a.status === "running");
     const rest = list.filter((a) => a.status !== "needs_you" && a.status !== "running").sort(byNewest);
-    const ordered = needs.concat(running, rest);
-    const rows = ordered.slice(0, MAX_RECENT).map(row);
-    if (ordered.length > MAX_RECENT) {
-      rows.push(h("a", { class: "nav-item nav-more", href: "#/agents" },
-        "+" + (ordered.length - MAX_RECENT) + " more"));
-    }
+    const rows = needs.concat(running, rest.slice(0, MAX_RECENT)).map(row);
     // One runner out of five answering is not a reason to show nothing, and
     // it is not a fact worth hiding either. The line stays short - the full
     // sentence is the tooltip - because the sidebar has to stay scannable.
@@ -378,7 +375,7 @@ export function mountShell(deps, mount) {
       const piece = !last && c.href
         ? h("a", { href: c.href }, c.label)
         : h("span", last ? { class: "crumb-here" } : {}, c.label);
-      return i === 0 ? [piece] : [h("span", { class: "crumb-sep" }, "/"), piece];
+      return i === 0 ? [piece] : [h("span", { class: "crumb-sep" }, "›"), piece];
     }));
   }
 

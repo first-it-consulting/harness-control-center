@@ -58,7 +58,9 @@ function relTime(s, fmtTime) {
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
   if (t.toDateString() === yesterday.toDateString()) return "yesterday";
-  return t.toISOString().slice(0, 10);
+  // The mockup's old dates are short ("Dec 11"), never a bare ISO date.
+  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getMonth()] + " " + t.getDate();
 }
 
 function tokensWord(n) {
@@ -140,7 +142,10 @@ export function agentsView(deps, opts) {
     columns: [
       {
         key: "name", label: "Name", sortable: true,
-        render: (a) => h("a", { class: "agents-name", href: "#/agent/" + encodeURIComponent(a.name) }, a.name),
+        render: (a) => h("a", {
+          class: "agents-name" + (a.name.length > 24 ? " wrap-long" : ""),
+          href: "#/agent/" + encodeURIComponent(a.name),
+        }, a.name),
       },
       {
         key: "last", label: "Last run",
@@ -168,7 +173,7 @@ export function agentsView(deps, opts) {
       },
       {
         key: "used", label: "Last used",
-        render: (a) => relTime(a.lastEvent || a.finished, fmtTime),
+        render: (a) => h("span", { class: "nowrap" }, relTime(a.lastEvent || a.finished, fmtTime)),
       },
       { key: "menu", label: "", render: menu },
     ],
