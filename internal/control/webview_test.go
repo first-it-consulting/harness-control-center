@@ -4511,6 +4511,10 @@ console.log("OK");
 // jobs running, and that the row's click leaves the pill alone.
 func TestRunnerListUpdatePill(t *testing.T) {
 	runViewTest(t, `
+// The page's dialog, before the module reads it at import: the sudo case
+// hands itself to the runner page's install dialog, and this test opens it.
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
 const { runnersView } = await import(new URL("__RUNNERS_JS__"));
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
@@ -4591,15 +4595,33 @@ if (!busy || !busy.textContent.includes("updating")) throw new Error("the pill d
 if (busy.getAttribute("disabled") === null) throw new Error("the updating pill is not disabled");
 if ((busy.childNodes[0] || {}).className !== "spin") throw new Error("the updating pill wears no spinner");
 
-// Failed: the install answers with an error, and the pill turns red with
-// the reason in its title and in a notice.
+// Failed: the install answers with an error that is not the sudo case,
+// and the pill turns red with the reason in its title and in a notice.
 install.running = false;
-install.error = "sudo: a password is required";
+install.error = "the host refused the key exchange";
 await tick(2500);
 const bad = pillOf("hcc-dev");
 if (!bad || !bad.textContent.includes("update failed")) throw new Error("the failed pill is not there");
-if (!(bad.getAttribute("title") || "").includes("sudo: a password is required")) throw new Error("the failed pill hides the reason");
-if (!said.some((m) => m.includes("sudo: a password is required"))) throw new Error("the failure wears no notice");
+if (!(bad.getAttribute("title") || "").includes("the host refused the key exchange")) throw new Error("the failed pill hides the reason");
+if (!said.some((m) => m.includes("the host refused the key exchange"))) throw new Error("the failure wears no notice");
+
+// The sudo case does not die in a red pill: the attempt hands itself to
+// the runner page's dialog, which has the password field, and the pill
+// stands down to idle while it waits.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+install.error = "sudo needs your password: enter it and install again";
+pillOf("hcc-dev").fire("click");
+await tick(2500);
+const dlg = shown[shown.length - 1];
+if (!dlg) throw new Error("the sudo case opened no dialog");
+const pw = walk(dlg).find((el) => el.tagName === "input" && el.getAttribute("type") === "password");
+if (!pw) throw new Error("the dialog has no password field");
+if (!pillOf("hcc-dev") || pillOf("hcc-dev").textContent.trim() !== "update") throw new Error("the pill is not idle while the dialog waits");
+const close = walk(dlg).find((b) => b.tagName === "button" && (b.textContent || "").trim() === "Close");
+if (!close) throw new Error("the dialog has no Close");
+close.click();
+if (!pillOf("hcc-dev") || pillOf("hcc-dev").textContent.trim() !== "update") throw new Error("a cancel did not leave the pill idle");
 
 // Retried, and done: the install answers clean, the pill goes and the
 // notice says the version it brought.

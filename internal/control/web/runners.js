@@ -162,6 +162,12 @@ export function runnerActions(ui, r, pending, after) {
   }, it.label));
 }
 
+// needsSudoPassword says whether an install error is the host's sudo
+// asking for a password: the install script's own words, or its exit
+// code. The list has no field for a password, so such an attempt hands
+// itself to the runner page's dialog, which does.
+const needsSudoPassword = (msg) => /sudo needs your password|exit status 96/.test(String(msg || ""));
+
 // updateLocal restarts the Mac's own runner with this Control Center's
 // version. It asks first: a restart ends every job on the runner.
 async function updateLocal(ui, r, after) {
@@ -385,6 +391,15 @@ export async function runnersView(ui) {
       err = e;
     }
     if (!err) err = await followUpdate(name, local);
+    if (err && needsSudoPassword(err.message)) {
+      // The host's sudo wants a password this list cannot ask for. The
+      // attempt hands itself to the runner page's dialog, which has the
+      // field; a cancel leaves the pill idle, as if nothing ran.
+      upd.delete(name);
+      paint();
+      installRunner(ui, r, up, load);
+      return;
+    }
     if (err) {
       upd.set(name, { phase: "failed", reason: (err && err.message) || String(err) });
       say("Update of " + name + " failed: " + ((err && err.message) || err));
@@ -405,7 +420,7 @@ export async function runnersView(ui) {
     const name = s.ref.name;
     if (phase === "updating") {
       return h("button", {
-        class: "risk medium update-pill", type: "button", disabled: true,
+        class: "risk medium update-pill pill-hit", type: "button", disabled: true,
         title: "Updating " + name + "…",
       }, h("span", { class: "spin", "aria-hidden": "true" }), " updating…");
     }
@@ -413,14 +428,14 @@ export async function runnersView(ui) {
     if (phase === "failed") {
       const reason = (upd.get(name) || {}).reason || "the update did not answer";
       return h("button", {
-        class: "risk update-pill", type: "button",
+        class: "risk update-pill pill-hit", type: "button",
         title: "Update failed: " + reason + ". Click to try again",
         onclick: () => startUpdate(s),
       }, " update failed");
     }
     if (!up) return null;
     return h("button", {
-      class: "risk medium update-pill", type: "button",
+      class: "risk medium update-pill pill-hit", type: "button",
       title: "Update to " + up,
       onclick: () => startUpdate(s),
     }, " update");
@@ -871,7 +886,7 @@ export async function runnerView(ui, name, tab0) {
     pageHead(h, head, r.name,
       [statePill(h, r),
         update && h("button", {
-          class: "pill warn", type: "button",
+          class: "pill warn pill-hit", type: "button",
           title: "Update " + r.name + " to " + update,
           onclick: doUpdate,
         }, dot(h, "y"), " update " + update)],

@@ -19,6 +19,11 @@
   --danger-text: #ffffff;
   --ok: #22c55e;
   --warn: #eab308;
+  /* The update pill's ink: the tag's yellow reads on the dark tint as it
+     is; the failed tag takes a lighter red than the bare one, which the
+     dark tint would swallow. */
+  --pill-warn-ink: #eab308;
+  --pill-bad-ink: #f87171;
   --badge-bg: #242424;
   /* What a row turns into under the pointer: the card colour in graphite,
      a tint in Light, where the card is already white. */
@@ -53,6 +58,11 @@
   --danger-text: #ffffff;
   --ok: #22c55e;
   --warn: #eab308;
+  /* The same tags on the pale tint: the yellow and the red would sit a
+     shade under the reading threshold as they are, so the pill's words
+     take a darker ink of each; the tint stays the tag's. */
+  --pill-warn-ink: #7a5c00;
+  --pill-bad-ink: #991b1b;
   --badge-bg: #eef1f5;
   --hover: #eef1f5;
   --code-bg: #f0f2f5;
@@ -1070,7 +1080,14 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
    spinner a running update wears. The row's click leaves a button alone,
    so the pill never opens the runner's page by mistake. */
 button.update-pill { cursor: pointer; border: 0; font: inherit; font-size: 11px; margin-left: 6px; }
-button.update-pill[disabled] { cursor: default; }
+/* A running update stands down, not fades: the global disabled rule's
+   half opacity would dim the tint and the words alike, so the pill keeps
+   its full strength and the spinner and the resting cursor say it. */
+button.update-pill[disabled] { cursor: default; opacity: 1; }
+/* The pill's own ink, per theme: the tint is the tag's, the words are
+   the theme's, dark enough on the pale tint to read at 4.5:1. */
+button.update-pill.risk.medium { color: var(--pill-warn-ink); }
+button.update-pill.risk { color: var(--pill-bad-ink); }
 .spin { display: inline-block; width: 8px; height: 8px; border: 2px solid currentColor;
   border-right-color: transparent; border-radius: 50%; vertical-align: -1px; }
 /* The mockup's two columns, and only where there is room for them: as a
@@ -1753,8 +1770,11 @@ a.agents-open {
   /* The touch minimum belongs to the controls, not to a pill in a title
      row: the pill keeps the pill's height, and its tap target reaches
      past its box instead of stretching it. */
-  button.pill { min-height: 0; position: relative; }
-  button.pill::after { content: ""; position: absolute; inset: -8px; }
+  /* Every clickable pill wears pill-hit: the phone's 40px touch rule
+     would blow a pill up into a box, so the pill keeps its own height
+     and the ::after widens the hit area without changing its look. */
+  button.pill-hit { min-height: 0; position: relative; }
+  button.pill-hit::after { content: ""; position: absolute; inset: -8px; }
 
   /* Home: the question box full width, choices stacked. */
   .home-choices { grid-template-columns: 1fr; }
