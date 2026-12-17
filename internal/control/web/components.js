@@ -91,7 +91,7 @@ export function rowMenu(h, name, items) {
   const itemEls = () => (pop ? [...pop.querySelectorAll(".row-menu-item")] : []);
   function paintSel() {
     itemEls().forEach((el, i) => {
-      if (i === sel) { el.classList.add("sel"); el.focus(); } else el.classList.remove("sel");
+      if (i === sel) { el.classList.add("sel"); el.focus({ preventScroll: true }); } else el.classList.remove("sel");
     });
   }
   function open() {
@@ -121,7 +121,8 @@ export function rowMenu(h, name, items) {
     if (globalThis.addEventListener) globalThis.addEventListener("resize", close);
     openRowMenu = close;
     // The first item has the focus, and with it the selection: the arrows
-    // walk from where the eye already is.
+    // walk from where the eye already is. The focus never drags the page:
+    // the list sits where the button is, and the button is where the eye is.
     if (itemEls().length) { sel = 0; paintSel(); }
   }
   function place() {
@@ -171,7 +172,8 @@ export function rowMenu(h, name, items) {
     document.removeEventListener("keydown", onKey, true);
     if (globalThis.removeEventListener) globalThis.removeEventListener("resize", close);
     if (openRowMenu === close) openRowMenu = null;
-    btn.focus();
+    // The focus goes back to the dots without the page moving under it.
+    btn.focus({ preventScroll: true });
   }
   return h("span", { class: "row-menu-wrap" }, btn);
 }
