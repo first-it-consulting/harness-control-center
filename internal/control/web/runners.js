@@ -145,7 +145,9 @@ export function runnerActionItems(ui, r, pending, after) {
   if (r.installing && r.ssh) items.push({ label: "Show progress", icon: "external", primary: true, fn: () => installRunner(ui, r, update || (st && st.version), after) });
   if (!r.installing && r.ssh && !pending && !st) items.push({ label: "Install Runner", icon: "plus", primary: true, fn: () => installRunner(ui, r, undefined, after) });
   if (hasUpdateButton(r)) items.push({ label: "Update runner", icon: "up", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
-  if (st && !st.killed) items.push({ label: "Stop all jobs", icon: "stop", danger: true, fn: act("kill", "Stopping every job on " + r.name + ".") });
+  // Stopping is only an offer while there is something to stop: an idle
+  // runner's menu wears the other rows and not this one.
+  if (st && !st.killed && st.running + st.queued > 0) items.push({ label: "Stop all jobs", icon: "stop", danger: true, fn: act("kill", "Stopping every job on " + r.name + ".") });
   return items;
 }
 
@@ -281,14 +283,40 @@ export async function runnersView(ui) {
   const stats = h("div", {});
   const openAdd = () => openAddDialog(ui, () => runnersView(ui));
 
-  // The menu at the end of a row: whatever the runner itself offers
-  // (stopping it, accepting jobs again, installing or updating it), as menu
-  // rows. Opening the runner's page is the row itself, so the menu does not
-  // repeat it - and a runner with nothing to offer wears no dots at all.
+  // The menu at the end of a row, like the agents' one: Edit first, then
+  // whatever the runner itself offers (stopping it, accepting jobs again,
+  // installing or updating it), and Remove under the divider. Opening the
+  // runner's page is the row itself, so the menu does not repeat it - and
+  // every runner has an Edit, so every row wears the dots.
   const menu = (s) => {
-    const items = runnerActionItems(ui, s.v || s.ref, s.pending, load);
-    if (!items.length) return null;
-    return rowMenu(h, s.ref.name, items);
+    const r = s.v || s.ref;
+    const items = [{
+      label: "Edit", icon: "pencil",
+      fn: () => { location.hash = "#/runner/" + encodeURIComponent(r.name) + "/settings"; },
+    }];
+    for (const it of runnerActionItems(ui, r, s.pending, load)) {
+      // The update wears the pill in the version cell; the menu offers the
+      // same path once more, under its own word. Stopping is a calm row
+      // here: the divider belongs before Remove alone, as the list's menu
+      // draws it.
+      if (it.label === "Update runner") items.push({ ...it, fn: () => startUpdate(s) });
+      else if (it.label === "Stop all jobs") items.push({ ...it, danger: false });
+      else items.push(it);
+    }
+    items.push({
+      label: "Remove", icon: "trash", danger: true,
+      fn: async () => {
+        if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
+        try {
+          await api("DELETE", "/api/runners/" + encodeURIComponent(r.name));
+          say("Removed " + r.name + " from this Control Center's list; the runner itself keeps running.");
+          location.hash = "#/runners";
+        } catch (err) {
+          fail(err);
+        }
+      },
+    });
+    return rowMenu(h, r.name, items);
   };
 
   // updOf is the version a runner can be updated to: the ref from the list
@@ -296,6 +324,106 @@ export async function runnersView(ui) {
   const updOf = (s) => {
     const v = s.v || s.ref;
     return updateTo(v) || v.localUpdate;
+  };
+
+  // The pill's own memory of the updates this page started. The Control
+  // Center knows an update is running - the ref wears installing while one
+  // does - but a failed attempt leaves no record there, so the failure is
+  // the page's own news until the next attempt answers.
+  const upd = new Map(); // name → { phase: "updating" | "done" | "failed", reason }
+  const phaseOf = (s) => {
+    if (s.ref.installing) return "updating";
+    const m = upd.get(s.ref.name);
+    return m ? m.phase : null;
+  };
+
+  // Follows one attempt to its answer: the ssh install keeps its own state
+  // (whether it runs, and the error it ends with), the Mac's own runner its
+  // setup. Five minutes of not answering before the pill gives up.
+  const followUpdate = async (name, local) => {
+    for (let i = 0; i < 150; i++) {
+      await new Promise((res) => setTimeout(res, 2000));
+      try {
+        if (local) {
+          const l = await api("GET", "/api/local");
+          if (l && l.setup && !l.setup.running) return null;
+        } else {
+          const st = await api("GET", "/api/runners/" + encodeURIComponent(name) + "/install");
+          if (st && st.error) return new Error(st.error);
+          if (st && !st.running) return null;
+        }
+      } catch {
+        // The runner restarting, or a call failing while it does: keep
+        // waiting for the attempt to answer.
+      }
+    }
+    return new Error("the update did not answer within five minutes");
+  };
+
+  // The pill's click: the same two endpoints the runner page's update takes,
+  // with the guard in front - a runner with jobs running asks before it is
+  // restarted - and the pill wearing what happens while it runs.
+  const startUpdate = async (s) => {
+    const name = s.ref.name;
+    const r = s.v || s.ref;
+    const st = s.st;
+    const up = updOf(s);
+    if (!up || phaseOf(s) === "updating") return;
+    if (st && st.running + st.queued > 0) {
+      const ok = await ask("Jobs are running or queued on " + name + " (" + st.running + " running, "
+        + st.queued + " waiting). Updating restarts the runner and would end them. Update anyway?");
+      if (!ok) return;
+    }
+    const local = Boolean(r.localUpdate) || !r.ssh;
+    upd.set(name, { phase: "updating", reason: "" });
+    paint();
+    let err = null;
+    try {
+      if (local) await api("POST", "/api/local/setup");
+      else await api("POST", pathForInstall(r), { target: st ? st.target : "server:" + name, confirmed: true });
+    } catch (e) {
+      err = e;
+    }
+    if (!err) err = await followUpdate(name, local);
+    if (err) {
+      upd.set(name, { phase: "failed", reason: (err && err.message) || String(err) });
+      say("Update of " + name + " failed: " + ((err && err.message) || err));
+    } else {
+      upd.set(name, { phase: "done", reason: "" });
+      say("Updated " + name + " to " + up + ".");
+    }
+    paint();
+    load();
+  };
+
+  // The update pill: the mockup's yellow tag, as a button. It wears what the
+  // attempt is doing - nothing when none runs, "updating…" with a spinner
+  // while one does, the red and the reason when one failed - and the row's
+  // click leaves it alone, as it leaves every button in a row alone.
+  const updatePill = (s, up) => {
+    const phase = phaseOf(s);
+    const name = s.ref.name;
+    if (phase === "updating") {
+      return h("button", {
+        class: "risk medium update-pill", type: "button", disabled: true,
+        title: "Updating " + name + "…",
+      }, h("span", { class: "spin", "aria-hidden": "true" }), " updating…");
+    }
+    if (phase === "done") return null;
+    if (phase === "failed") {
+      const reason = (upd.get(name) || {}).reason || "the update did not answer";
+      return h("button", {
+        class: "risk update-pill", type: "button",
+        title: "Update failed: " + reason + ". Click to try again",
+        onclick: () => startUpdate(s),
+      }, " update failed");
+    }
+    if (!up) return null;
+    return h("button", {
+      class: "risk medium update-pill", type: "button",
+      title: "Update to " + up,
+      onclick: () => startUpdate(s),
+    }, " update");
   };
 
   const table = listTable(h, {
@@ -359,12 +487,16 @@ export async function runnersView(ui) {
       {
         key: "version", label: "Version", sortable: true,
         render: (s) => {
+          // A finished update wears nothing from the moment it finishes; the
+          // memory goes once the runner answers with the new version and
+          // there is no update left to wear.
+          const m = upd.get(s.ref.name);
+          if (m && m.phase === "done" && !updOf(s)) upd.delete(s.ref.name);
           const up = updOf(s);
           const v = s.st && s.st.version;
           // An empty cell wears the em dash in the cell's own font, as
           // every other empty cell does; the mono face is for a version.
-          return h("span", { class: "nowrap" }, v ? h("span", { class: "mono" }, v) : "—",
-            up && " ", up && h("span", { class: "risk medium" }, "update"));
+          return h("span", { class: "nowrap" }, v ? h("span", { class: "mono" }, v) : "—", updatePill(s, up));
         },
       },
       // The last contact the runner itself reported, in the runners

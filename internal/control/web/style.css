@@ -423,9 +423,9 @@ a.card:hover { border-color: var(--muted); }
    reads as "more strip this way" and not as a broken line. The classes
    come from scrollLeft against scrollWidth (agent.js); a strip that does
    not overflow wears none, and desktop never does. */
-.tabs.fade-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); }
-.tabs.fade-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px); }
-.tabs.fade-start.fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.tabs.fade-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px); mask-image: linear-gradient(to right, transparent, #000 48px); }
+.tabs.fade-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 48px); mask-image: linear-gradient(to left, transparent, #000 48px); }
+.tabs.fade-start.fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
 /* border-radius 0: the button rule's radius would round the ends of the
    underline and read as a box. */
 .tab { padding: 9px 14px; margin-bottom: -1px; background: none; border: 0; border-radius: 0;
@@ -1066,6 +1066,13 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
   background: #ef444422; color: var(--bad); }
 .risk.low { background: #22c55e22; color: var(--ok); }
 .risk.medium { background: #eab30822; color: var(--warn); }
+/* The list's update pill: the mockup's yellow tag as a button, with the
+   spinner a running update wears. The row's click leaves a button alone,
+   so the pill never opens the runner's page by mistake. */
+button.update-pill { cursor: pointer; border: 0; font: inherit; font-size: 11px; margin-left: 6px; }
+button.update-pill[disabled] { cursor: default; }
+.spin { display: inline-block; width: 8px; height: 8px; border: 2px solid currentColor;
+  border-right-color: transparent; border-radius: 50%; vertical-align: -1px; }
 /* The mockup's two columns, and only where there is room for them: as a
    plain rule this outranked the container collapse above at every width,
    so on a phone the editable column shrank to a sliver beside the 320px
@@ -1755,7 +1762,9 @@ a.agents-open {
 
 @media (prefers-reduced-motion: no-preference) {
   .agent-panel { will-change: transform; }
+  .spin { animation: hcc-spin 0.9s linear infinite; }
 }
+@keyframes hcc-spin { to { transform: rotate(1turn); } }
 
 /* --- sign-in --- */
 

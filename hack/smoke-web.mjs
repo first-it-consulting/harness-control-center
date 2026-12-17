@@ -368,6 +368,39 @@ try {
       console.log("#/runners row menu".padEnd(21) + theme.padEnd(9) + "clean");
     }
   }
+  // The list's update pill and the row menu: the smoke fleet has no update
+  // path, so no row wears the pill, and the row menu wears Edit and Remove
+  // like the agents' one instead of repeating the row's own click.
+  phase = "runners pill";
+  {
+    const mark = problems.length;
+    const res = await evalJS(`(async () => {
+      location.hash = "#/runners";
+      let rows = [];
+      for (let i = 0; i < 60 && !rows.length; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        rows = [...document.querySelectorAll("table.list-table tr.row")];
+      }
+      if (!rows.length) return "the list never filled";
+      const bad = [];
+      if (document.querySelectorAll("#view button.update-pill").length) bad.push("a seeded row wears the update pill");
+      rows[0].querySelector(".row-menu").click();
+      await new Promise((r) => setTimeout(r, 200));
+      const layer = document.body.querySelector(".row-pop-layer");
+      const items = layer ? [...layer.querySelectorAll(".row-menu-item")].map((b) => b.textContent) : [];
+      if (!items.some((t) => t.indexOf("Edit") >= 0)) bad.push("the row menu has no Edit: " + items.join(" | "));
+      if (!items.some((t) => t.indexOf("Remove") >= 0)) bad.push("the row menu has no Remove: " + items.join(" | "));
+      if (items.some((t) => t.indexOf("Open runner page") >= 0)) bad.push("the menu repeats the row click");
+      return bad.length ? bad.join("; ") : "clean";
+    })()`, true);
+    const got = problems.slice(mark);
+    if (res !== "clean" || got.length) {
+      problems.push({ phase: "runners pill", text: String(res) });
+      console.log("runners pill".padEnd(21) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    } else {
+      console.log("runners pill".padEnd(21) + "clean");
+    }
+  }
   // The Settings tab's YAML view in the real app: the textarea holds the
   // stored harness as the server encodes it - apiVersion, metadata, spec -
   // not the stub's one-line fixture.

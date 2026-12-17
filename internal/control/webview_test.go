@@ -4465,10 +4465,13 @@ if (!said[4].includes("hcc-dev")) throw new Error("row 4: " + said[4]);
 // The runner on an older version wears the tag, and its own version.
 if (!said[4].includes("update") || !said[4].includes("v0.1.5")) throw new Error("the old runner wears no tag: " + said[4]);
 if (said[3].includes("update")) throw new Error("a current runner wears the tag: " + said[3]);
-// The tag is the risk badge's shape - a tinted rectangle, not a pill -
-// and an empty cell is the em dash in the cell's own font.
-const tag = walk(rows()[4]).find((c) => (c.className || "") === "risk medium");
-if (!tag || tag.textContent !== "update") throw new Error("the update tag is not the risk-badge shape: " + said[4]);
+// The tag is a button now, wearing the yellow tint and the version it
+// would bring in its title; an empty cell is the em dash in the cell's
+// own font.
+const tag = walk(rows()[4]).find((c) => c.tagName === "button" && (c.className || "").split(" ").includes("update-pill"));
+if (!tag || tag.textContent.trim() !== "update") throw new Error("the update pill is not the button the row wears: " + said[4]);
+if (tag.getAttribute("title") !== "Update to v0.1.6") throw new Error("the idle pill does not name the version: " + (tag.getAttribute("title") || ""));
+if (tag.getAttribute("disabled") !== null) throw new Error("the idle pill is disabled");
 const cell = (tr, i) => tr.childNodes[i].textContent;
 if (cell(rows()[0], 4) !== "—") throw new Error("an empty version is not a dash: " + cell(rows()[0], 4));
 // The last contact: the memory the Control Center keeps for a runner
@@ -4495,9 +4498,118 @@ const down = byTag(root, "button").find((b) => (b.className || "").includes("pop
 down.click();
 if (rows().length !== 2) throw new Error("the status filter does not narrow: " + rows().length);
 
-// Every row carries the menu the mockup's "..." is: the quiet dots button.
+// Every row wears the dots: Edit is there for every runner, so the two
+// rows the filter left both carry a menu.
 const menus = byTag(root, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
 if (menus.length !== 2) throw new Error("the rows carry " + menus.length + " menus");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
+// TestRunnerListUpdatePill checks the list's update pill through its faces
+// - idle, updating, failed, done - the guard in front of a runner with
+// jobs running, and that the row's click leaves the pill alone.
+func TestRunnerListUpdatePill(t *testing.T) {
+	runViewTest(t, `
+const { runnersView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+globalThis.location = { hash: "" };
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const refs = [
+  { name: "build-12", ssh: "b" },
+  { name: "hcc-dev", ssh: "hcc-dev" },
+];
+const statuses = {
+  "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 4, queued: 3, maxConcurrent: 4, schedules: 0, version: "v0.1.5", lastContact: ago(1) } },
+  "hcc-dev": { name: "hcc-dev", ssh: "hcc-dev", status: { target: "server:hcc-dev", running: 0, queued: 0, maxConcurrent: 4, schedules: 0, version: "v0.1.5", lastContact: ago(3) } },
+};
+const calls = [];
+const install = { running: true, error: "" };
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: ["hcc-dev", "b"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  if (path === "/api/local") return { ready: true, registered: true, socket: "", setup: { running: false, steps: [] } };
+  if (path === "/api/runners/build-12/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/hcc-dev/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/build-12/install" || path === "/api/runners/hcc-dev/install") {
+    return { running: install.running, error: install.error };
+  }
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + path);
+};
+const said = [];
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+// The update rule the page hands over, over the version above.
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const rowOf = (name) => rows().find((tr) => text(tr).includes(name));
+const pillOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("update-pill"));
+
+// The idle pill: the yellow tag as a button, naming the version it would
+// bring in its title, and the row's click leaves it alone.
+const dev = pillOf("hcc-dev");
+if (!dev || dev.textContent.trim() !== "update") throw new Error("the idle pill is not there");
+if (dev.getAttribute("title") !== "Update to v0.1.6") throw new Error("the idle pill does not name the version");
+rowOf("hcc-dev").fire("click", { target: dev });
+if (globalThis.location.hash !== "") throw new Error("the pill's row navigated: " + globalThis.location.hash);
+
+// The guard: a runner with jobs running asks before it is restarted, and
+// a no leaves it alone.
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[1].click(); };
+pillOf("build-12").fire("click");
+await tick(30);
+if (calls.some((c) => c.includes("build-12/install"))) throw new Error("the guard did not hold: " + calls.join("; "));
+if (!pillOf("build-12")) throw new Error("the refused runner lost its pill");
+
+// Updating: the click starts the install and the pill wears the spinner.
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+pillOf("hcc-dev").fire("click");
+await tick(30);
+const busy = pillOf("hcc-dev");
+if (!busy || !busy.textContent.includes("updating")) throw new Error("the pill does not say updating");
+if (busy.getAttribute("disabled") === null) throw new Error("the updating pill is not disabled");
+if ((busy.childNodes[0] || {}).className !== "spin") throw new Error("the updating pill wears no spinner");
+
+// Failed: the install answers with an error, and the pill turns red with
+// the reason in its title and in a notice.
+install.running = false;
+install.error = "sudo: a password is required";
+await tick(2500);
+const bad = pillOf("hcc-dev");
+if (!bad || !bad.textContent.includes("update failed")) throw new Error("the failed pill is not there");
+if (!(bad.getAttribute("title") || "").includes("sudo: a password is required")) throw new Error("the failed pill hides the reason");
+if (!said.some((m) => m.includes("sudo: a password is required"))) throw new Error("the failure wears no notice");
+
+// Retried, and done: the install answers clean, the pill goes and the
+// notice says the version it brought.
+install.error = "";
+pillOf("hcc-dev").fire("click");
+await tick(30);
+if (!pillOf("hcc-dev").textContent.includes("updating")) throw new Error("the retry does not update");
+await tick(2500);
+if (pillOf("hcc-dev")) throw new Error("the finished update wears a pill");
+if (!said.some((m) => m.includes("Updated hcc-dev to v0.1.6"))) throw new Error("the success wears no notice: " + said.join(" | "));
 console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
 }
