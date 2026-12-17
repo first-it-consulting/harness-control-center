@@ -769,6 +769,22 @@ class El {
     };
     return walk(this);
   }
+  // querySelectorAll: the same ".class" form as querySelector, every
+  // match depth-first, in document order.
+  querySelectorAll(sel) {
+    if (!sel.startsWith(".")) throw new Error("the stub's querySelectorAll only knows .class: " + sel);
+    const want = sel.slice(1);
+    const out = [];
+    const walk = (el) => {
+      for (const c of el.childNodes) {
+        if (c.nodeType !== 1) continue;
+        if ((c.className || "").split(" ").includes(want)) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
   // A browser fires nothing on a disabled control.
   click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
@@ -6898,6 +6914,64 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
+// TestPaletteKeyboard walks the ⌘K palette the way a keyboard user does: the
+// shortcut opens it with the caret in the field, the arrows walk the hits
+// with the mark on one and wrap at the ends, Enter follows the marked hit, a
+// fresh query puts the mark back on the first, and a query nothing matches
+// says so in words instead of showing an empty list.
+func TestPaletteKeyboard(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const mount = document.createElement("div");
+const shell = mountShell({ h, api: async () => ({ agents: [], errors: {} }), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const fire = (el, kind, ev) => { for (const fn of el.listeners[kind] || []) fn(Object.assign({ preventDefault() {} }, ev)); };
+const dlg = walk(mount).find((c) => c.tagName === "dialog");
+if (!dlg) throw new Error("the palette dialog is not in the document");
+// The shortcut opens it, and the caret lands in the field.
+fire(document, "keydown", { key: "k", metaKey: true });
+if (!dlg.open) throw new Error("the palette did not open on the shortcut");
+const field = () => walk(dlg).find((c) => c.tagName === "input");
+if (document.activeElement !== field()) throw new Error("the palette field did not take the caret");
+const rows = () => walk(dlg).filter((c) => (c.className || "").includes("palette-row"));
+if (!rows().length) throw new Error("the open palette lists nothing");
+const marked = () => rows().findIndex((r) => (r.className || "").split(" ").includes("sel"));
+if (marked() !== 0) throw new Error("the first hit does not wear the mark");
+// The arrows walk the hits and wrap; the mark is a class on the row.
+fire(field(), "keydown", { key: "ArrowDown" });
+if (marked() !== 1) throw new Error("ArrowDown did not move the mark to the second hit");
+fire(field(), "keydown", { key: "ArrowUp" });
+if (marked() !== 0) throw new Error("ArrowUp did not bring the mark back");
+fire(field(), "keydown", { key: "ArrowUp" });
+if (marked() !== rows().length - 1) throw new Error("ArrowUp did not wrap to the last hit");
+// Enter follows the marked hit and closes the palette.
+fire(field(), "keydown", { key: "Enter" });
+if (dlg.open) throw new Error("Enter did not follow the marked hit");
+// The other hand's shortcut opens it again; a fresh query puts the mark
+// back on the first hit, and a query nothing matches says so in words.
+fire(document, "keydown", { key: "k", ctrlKey: true });
+if (!dlg.open) throw new Error("Ctrl+K did not open the palette");
+const input = field();
+input.value = "run";
+fire(input, "input", {});
+if (marked() !== 0) throw new Error("a fresh query did not reset the mark");
+fire(input, "keydown", { key: "ArrowDown" });
+if (marked() !== 1) throw new Error("the marked hit did not move on the second opening");
+input.value = "zzz";
+fire(input, "input", {});
+if (!walk(dlg).some((c) => c.tagName === "p" && c.textContent === "Nothing matches.")) {
+  throw new Error("the empty palette does not say nothing matches");
+}
+if (rows().length) throw new Error("the empty palette still lists rows");
+// Escape closes the palette, typed in or not: the page owns the key
+// because a browser build does not always run the dialog's own cancel.
+fire(document, "keydown", { key: "Escape" });
+if (dlg.open) throw new Error("Escape did not close the palette");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
 // TestShellGroupsAndAccountMenu checks the grouped sidebar and the account
 // menu: the group names are caps in order, the account button opens a menu
 // holding Devices / Sign-in / Log out, and device mode trims the sidebar to
@@ -8632,6 +8706,11 @@ func TestPhoneSweepRules(t *testing.T) {
 		// chip's display rule, which a single class cannot.
 		".chip.runner-pick-chip { display: none; }",
 		".chip.runner-pick-chip { display: inline-flex; margin: 0; }",
+		// The palette on a phone is the icon it already is, and the
+		// keyboard's mark wears the hover's background.
+		".palette-row:hover, .palette-row.sel { background: var(--badge-bg); }",
+		".palette span, .palette kbd { display: none; }",
+		".palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;",
 		// The agent's runs table fits its narrow column without a
 		// sideways scroll on a desktop.
 		".table-wrap table.list-table.runs-compact { width: 100%; }",
@@ -8656,6 +8735,7 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"runner tab row", ".runner-tabs-row { display: flex; align-items: flex-end;", ".runner-pickwrap > .runner-tabs-row { display: contents; }"},
 		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
 		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},
+		{"palette phone icon", ".palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px;", ".palette { width: 40px; height: 40px;"},
 	} {
 		i := strings.Index(src, pair.base)
 		j := strings.Index(src, pair.override)
@@ -8684,6 +8764,8 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/settings.js", "Input $/1M"},
 		{"web/agent.js", `empty: "No runs yet."`},
 		{"web/agent.js", `cls: "runs-compact"`},
+		{"web/shell.js", "mount.append(paletteDialog)"},
+		{"web/shell.js", `"aria-label": "Search or jump to"`},
 		{"web/runners.js", "runner-pickwrap"},
 		{"web/dashboard.js", `class: "stack-table"`},
 	} {

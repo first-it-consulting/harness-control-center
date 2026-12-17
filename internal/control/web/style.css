@@ -226,13 +226,16 @@ code { overflow-wrap: anywhere; }
   .stop { width: 32px; padding: 0; }
 }
 
-.palette-dialog { border: 0; padding: 0; background: transparent; max-width: none; }
+/* The palette wears its box's width: the plain dialog rule below gives
+   every dialog 640px, and the box would sit left-aligned inside it. */
+.palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;
+  width: min(30rem, 90vw); }
 .palette-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .palette-box { width: min(30rem, 90vw); background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem; }
 .palette-box input { width: 100%; padding: 0.5rem 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
 .palette-list { display: grid; gap: 2px; margin-top: 0.5rem; max-height: 50vh; overflow-y: auto; }
 .palette-row { display: block; padding: 0.4rem 0.5rem; border-radius: 6px; color: var(--text); text-decoration: none; }
-.palette-row:hover { background: var(--badge-bg); }
+.palette-row:hover, .palette-row.sel { background: var(--badge-bg); }
 
 .nav-scrim { display: none; }
 @media (max-width: 56rem) {
@@ -252,7 +255,12 @@ code { overflow-wrap: anywhere; }
   .sidebar.open { transform: none; visibility: visible; transition: transform 0.15s ease-out, visibility 0s 0s; }
   .nav-menu { display: flex; align-items: center; padding: 0.35rem 0.7rem; background: var(--surface);
     border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); cursor: pointer; }
-  .crumbs, .palette { display: none; }
+  .crumbs { display: none; }
+  /* The palette stays on a phone, as the icon it already is: there is no
+     keyboard to press ⌘K with, and the words would not fit the bar. The
+     square is 40px because every touch target here is. */
+  .palette { width: 40px; height: 40px; padding: 0; margin: 0; justify-content: center; }
+  .palette span, .palette kbd { display: none; }
 }
 
 main { max-width: 1200px; padding: 28px 32px; outline: none; }

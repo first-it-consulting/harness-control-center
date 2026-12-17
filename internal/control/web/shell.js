@@ -186,8 +186,11 @@ export function mountShell(deps, mount) {
     "aria-label": "Open the menu", onclick: () => setOpen(undefined, true),
   }, "Menu");
   const crumb = h("nav", { class: "crumbs", "aria-label": "Breadcrumb" });
+  // The name lives in an attribute, not only in the words: on a phone the
+  // words are hidden and the button wears only its icon.
   const paletteBtn = h("button", {
-    class: "palette", type: "button", onclick: () => openPalette(),
+    class: "palette", type: "button", "aria-label": "Search or jump to",
+    onclick: () => openPalette(),
   }, icon("search"), h("span", {}, "Search or jump to…"), h("kbd", {}, "⌘K"));
   const themeBtn = h("button", {
     class: "theme", type: "button", onclick: () => { theme.toggle(); paintTheme(); },
@@ -226,6 +229,11 @@ export function mountShell(deps, mount) {
   mount.append(parts);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && menuOpen) setOpen(false, true);
+    // The palette closes on Escape here as well: a browser build that has
+    // been typed in does not always run the dialog's own cancel, and a
+    // palette that will not close is a trap. The dialog's close puts the
+    // focus back where it was, as a person left it.
+    if (e.key === "Escape" && paletteDialog.open) { e.preventDefault(); paletteDialog.close(); }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
   });
 
@@ -247,7 +255,11 @@ export function mountShell(deps, mount) {
   }
 
   // --- the ⌘K palette: a small jump-to over the destinations and agents ---
+  // The dialog lives in the document from the start: showModal() on a
+  // detached dialog opens nothing a person can see, and the palette would
+  // be a button that does nothing.
   const paletteDialog = h("dialog", { class: "palette-dialog" });
+  mount.append(paletteDialog);
   function openPalette() {
     setAccountOpen(false);
     const input = h("input", { type: "search", placeholder: "Jump to a page or an agent…", "aria-label": "Jump to" });
@@ -257,6 +269,17 @@ export function mountShell(deps, mount) {
       for (const a of (last && last.agents) || []) out.push({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name) });
       return out;
     };
+    // The list answers to the keyboard too: the arrows walk the hits and
+    // Enter follows the one under the mark, so a person who lives on ⌘K
+    // never has to reach for the mouse.
+    let sel = 0;
+    function paintSel() {
+      const rs = [...list.querySelectorAll(".palette-row")];
+      rs.forEach((r, i) => {
+        if (i === sel) r.classList.add("sel"); else r.classList.remove("sel");
+      });
+      if (rs[sel] && rs[sel].scrollIntoView) rs[sel].scrollIntoView({ block: "nearest" });
+    }
     const render = () => {
       const q = input.value.trim().toLowerCase();
       const hits = entries().filter((e) => e.label.toLowerCase().includes(q)).slice(0, 12);
@@ -264,8 +287,22 @@ export function mountShell(deps, mount) {
         class: "palette-row", href: e.href, onclick: () => paletteDialog.close(),
       }, e.label)));
       if (hits.length === 0) list.append(h("p", { class: "muted" }, "Nothing matches."));
+      sel = 0;
+      paintSel();
     };
     input.addEventListener("input", render);
+    input.addEventListener("keydown", (e) => {
+      const rs = [...list.querySelectorAll(".palette-row")];
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!rs.length) return;
+        sel = (sel + (e.key === "ArrowDown" ? 1 : rs.length - 1)) % rs.length;
+        paintSel();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (rs[sel]) rs[sel].click();
+      }
+    });
     render();
     paletteDialog.replaceChildren(h("div", { class: "palette-box" }, input, list));
     if (typeof paletteDialog.showModal === "function" && !paletteDialog.open) paletteDialog.showModal();
