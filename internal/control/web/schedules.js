@@ -193,9 +193,9 @@ export async function schedulesView(ui) {
         key: "act", label: "", cls: "col-act",
         render: (s) => {
           const items = [];
-          if (s.state === "active") items.push({ label: "Pause", fn: act(s, "pause", "Paused") });
-          if (s.state === "paused") items.push({ label: "Resume", fn: act(s, "resume", "Resumed") });
-          items.push({ label: "Delete", fn: remove(s) });
+          if (s.state === "active") items.push({ label: "Pause", icon: "pause", fn: act(s, "pause", "Paused") });
+          if (s.state === "paused") items.push({ label: "Resume", icon: "play", fn: act(s, "resume", "Resumed") });
+          items.push({ label: "Delete", icon: "trash", danger: true, fn: remove(s) });
           return rowMenu(h, s.harness, items);
         },
       },

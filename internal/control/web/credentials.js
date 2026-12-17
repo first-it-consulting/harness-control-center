@@ -63,8 +63,8 @@ export async function credentialsView(ui, tab) {
       { key: "runners", label: "On runners", cls: "detail", render: (c) => copyCell(page, c) },
       { key: "updated", label: "Updated", cls: "nowrap", render: (c) => ago(c.updated) },
       { key: "act", label: "", cls: "col-act cell-act", render: (c) => rowMenu(h, c.name, [
-        { label: "Edit", fn: () => editSecret(page, c) },
-        { label: "Remove", fn: () => removeSecret(page, c) },
+        { label: "Edit", icon: "pencil", fn: () => editSecret(page, c) },
+        { label: "Remove", icon: "trash", danger: true, fn: () => removeSecret(page, c) },
       ]) },
     ],
     rows: [],
@@ -85,8 +85,8 @@ export async function credentialsView(ui, tab) {
       { key: "value", label: "Value", render: (v) => h("span", { class: "mono" }, v.value) },
       { key: "updated", label: "Updated", cls: "nowrap", render: (v) => ago(v.updated) },
       { key: "act", label: "", cls: "col-act cell-act", render: (v) => rowMenu(h, v.name, [
-        { label: "Edit", fn: () => editVariable(page, v) },
-        { label: "Remove", fn: () => removeVariable(page, v) },
+        { label: "Edit", icon: "pencil", fn: () => editVariable(page, v) },
+        { label: "Remove", icon: "trash", danger: true, fn: () => removeVariable(page, v) },
       ]) },
     ],
     rows: [],
@@ -99,8 +99,8 @@ export async function credentialsView(ui, tab) {
       { key: "members", label: "Members", render: (s) => setSummary(s) },
       { key: "updated", label: "Updated", cls: "nowrap", render: (s) => ago(s.updated) },
       { key: "act", label: "", cls: "col-act cell-act", render: (s) => rowMenu(h, s.name, [
-        { label: "Edit", fn: () => editSet(page, s) },
-        { label: "Remove", fn: () => removeSet(page, s) },
+        { label: "Edit", icon: "pencil", fn: () => editSet(page, s) },
+        { label: "Remove", icon: "trash", danger: true, fn: () => removeSet(page, s) },
       ]) },
     ],
     rows: [],

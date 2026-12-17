@@ -733,6 +733,9 @@ class El {
     // attribute: the page (and this stub's harness) assigns it directly.
     if (k === "open" && this.tagName === "details") { this.open = v !== false && v !== "false"; return; }
     this.attrs[k] = String(v);
+    // A browser reflects the class attribute onto className; icon() sets
+    // the class that way, and the stub's queries read className.
+    if (k === "class") this.className = String(v);
     // (kept for readability: the branch above returns early)
     // A browser reflects a few attributes onto the element: the views
     // read type back after setting it, like the eye button does. For a
@@ -786,14 +789,31 @@ class El {
     return out;
   }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
-  // A browser fires nothing on a disabled control.
-  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
+  // A browser fires nothing on a disabled control, and a click event
+  // carries the methods a view may call on it (the row menu's trigger
+  // stops its click from reaching the row underneath).
+  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {}, stopPropagation() {} }); }
   removeChild(c) {
     const i = this.childNodes.indexOf(c);
     if (i < 0) return c;
     this.childNodes.splice(i, 1);
     c.parent = null;
     return c;
+  }
+  // remove() detaches the element from its parent, the way a browser's
+  // does: the row menu lifts its list onto the body and takes it away.
+  remove() { if (this.parent) this.parent.removeChild(this); }
+  // contains(): is this element the one, or one of its descendants? The
+  // row menu asks it of a press that may have landed outside the list.
+  contains(n) {
+    if (n === this) return true;
+    return (this.childNodes || []).some((c) => c.contains && c.contains(n));
+  }
+  // getBoundingClientRect(): the measured box. A test gives an element one
+  // through _rect; without one the box is empty, and the views that place
+  // themselves (the row menu) do their arithmetic on it.
+  getBoundingClientRect() {
+    return this._rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
   }
   focus() { document.activeElement = this; }
   fire(k, ev) { for (const fn of this.listeners[k] || []) fn(ev || {}); }
@@ -833,6 +853,7 @@ globalThis.document = {
   createElementNS: (_ns, tag) => new El(tag),
   createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); },
+  removeEventListener(k, fn) { const a = this.listeners[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
 };
 // fireKey stands for a key pressed while nothing in particular has focus.
 const fireKey = (key) => {
@@ -1669,7 +1690,7 @@ if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the
 
 // Back on Models, the ⋯ of a row opens that connection's dialog.
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
-const dots = byTag(modelsPanel, "button").filter((b) => b.textContent === "⋯");
+const dots = byTag(modelsPanel, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
 if (dots.length !== 5) throw new Error("there are " + dots.length + " row menus, not 5");
 dots[0].click();
 if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("the row menu did not open the dialog");
@@ -1766,17 +1787,19 @@ if (!hasText(nas, "nas.lan:8443")) throw new Error("the port is not in the host"
 if (!hasText(nas, "own network")) throw new Error("the private policy does not say so");
 if (!hasText(rows[1], "not attached")) throw new Error("the unused policy does not say so");
 
-// The row's menu holds Change and Remove; Change opens the dialog.
+// The row's menu holds Change and Remove; Change opens the dialog. The
+// list is a layer on the body, never inside the table's card.
 const dots = byTag(table, "button").filter((b) => cls(b) === "row-menu");
 if (dots.length !== 3) throw new Error("there are " + dots.length + " row menus, not 3");
 dots[0].click();
-const pop = byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
 if (!pop) throw new Error("the row menu did not open");
 if (!byTag(pop, "button").some((b) => b.textContent === "Change") || !byTag(pop, "button").some((b) => b.textContent === "Remove")) {
   throw new Error("the row menu has no Change and Remove");
 }
 byTag(pop, "button").find((b) => b.textContent === "Change").click();
 if (!dialog.open || !hasText(dialog, "Change github")) throw new Error("Change did not open the dialog");
+if (document.body.querySelectorAll(".row-pop-layer").length) throw new Error("the menu stayed open after Change");
 dialog.close();
 
 // The Used filter narrows the rows to the ones no agent carries.
@@ -1797,6 +1820,150 @@ console.log("OK");
 
 func TestCredentialsPageLists(t *testing.T) {
 	runViewTest(t, credentialsBody, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}
+
+// rowMenuBody checks the row menu's own contract, component by component:
+// the list is a layer on the body and never inside the row (the rows sit
+// in cards that clip their overflow, and a clipped menu is a menu a person
+// cannot finish); the items are plain rows that wear their glyph, the
+// destructive ones after a divider and in the destructive colour; the
+// arrows walk them, Enter runs one, Escape, a press outside and a scroll
+// close it; the focus goes back to the trigger; and the place keeps the
+// list inside the viewport - below the button with its right edge on the
+// button's, flipped above when there is no room, shifted left when the
+// button sits at the edge.
+const rowMenuBody = `
+const { rowMenu } = await import(new URL("__COMPONENTS_JS__"));
+
+let opened = 0;
+const items = [
+  { label: "Open", icon: "external", fn: () => { opened += 1; } },
+  { label: "Stop", icon: "stop", danger: true, fn: () => { opened += 10; } },
+  { label: "Remove", icon: "trash", danger: true, fn: () => { opened += 100; } },
+];
+const wrap = rowMenu(h, "web-01", items);
+const btn = wrap.childNodes[0];
+if (btn.getAttribute("aria-label") !== "More for web-01") throw new Error("the trigger does not name its row");
+
+const layer = () => document.body.querySelectorAll(".row-pop-layer")[0];
+const fire = (k, ev) => { for (const fn of document.listeners[k] || []) fn(ev); };
+const esc = () => fire("keydown", { key: "Escape", preventDefault() {} });
+
+// Nothing lives inside the row until the menu opens.
+if (wrap.querySelectorAll(".row-pop-layer").length) throw new Error("the list lives inside the row");
+
+// Opening lifts the list onto the body.
+btn.click();
+const pop = layer();
+if (!pop) throw new Error("the menu did not open");
+if (!btn.classList.contains("open")) throw new Error("the trigger does not say the menu is open");
+const kids = pop.childNodes;
+if (kids.length !== 4) throw new Error("the list has " + kids.length + " children, not 4");
+if (kids[1].className !== "row-pop-div") throw new Error("there is no divider before the destructive rows");
+const itemBtns = pop.querySelectorAll(".row-menu-item");
+if (itemBtns.length !== 3) throw new Error("the list has " + itemBtns.length + " items, not 3");
+if (itemBtns.map((b) => b.textContent).join("|") !== "Open|Stop|Remove") {
+  throw new Error("the items are wrong: " + itemBtns.map((b) => b.textContent).join("|"));
+}
+if (itemBtns[0].classList.contains("danger")) throw new Error("Open wears the destructive colour");
+if (!itemBtns[1].classList.contains("danger") || !itemBtns[2].classList.contains("danger")) {
+  throw new Error("Stop and Remove are not destructive");
+}
+if (itemBtns.some((b) => b.getAttribute("role") !== "menuitem")) throw new Error("the items are not menu items");
+// Every item wears its glyph.
+if (pop.querySelectorAll(".row-menu-ico").length !== 3) throw new Error("an item has no glyph");
+// The first item has the focus, as the palette's list does.
+if (document.activeElement !== itemBtns[0]) throw new Error("the first item does not take the focus");
+
+// The arrows walk the items.
+fire("keydown", { key: "ArrowDown", preventDefault() {} });
+if (!itemBtns[1].classList.contains("sel") || document.activeElement !== itemBtns[1]) {
+  throw new Error("ArrowDown did not walk to Stop");
+}
+fire("keydown", { key: "ArrowUp", preventDefault() {} });
+if (!itemBtns[0].classList.contains("sel")) throw new Error("ArrowUp did not walk back");
+
+// Enter runs the chosen item, closes the list and gives the focus back.
+fire("keydown", { key: "Enter", preventDefault() {} });
+if (opened !== 1) throw new Error("Enter did not run the item: " + opened);
+if (layer()) throw new Error("Enter left the list open");
+if (document.activeElement !== btn) throw new Error("the focus did not go back to the trigger");
+if (btn.classList.contains("open")) throw new Error("the trigger still says open");
+
+// Escape closes without running anything.
+btn.click();
+if (!layer()) throw new Error("the menu did not reopen");
+esc();
+if (layer()) throw new Error("Escape left the list open");
+if (opened !== 1) throw new Error("Escape ran an item");
+
+// A press inside the list keeps it open; a press outside closes it. (The
+// items of the reopened menu are new elements: the ones from the first
+// opening belong to a list that is gone.)
+btn.click();
+fire("pointerdown", { target: layer().querySelectorAll(".row-menu-item")[0] });
+if (!layer()) throw new Error("a press inside the list closed it");
+fire("pointerdown", { target: document.createElement("div") });
+if (layer()) throw new Error("a press outside did not close the list");
+
+// So does scrolling: the list is placed from the button's box, and a
+// scrolled page moves that box out from under it.
+btn.click();
+fire("scroll", {});
+if (layer()) throw new Error("scrolling did not close the list");
+
+// Opening a second menu closes the first: two lists at once is two
+// answers to one question.
+const wrap2 = rowMenu(h, "web-02", items);
+const btn2 = wrap2.childNodes[0];
+btn.click();
+btn2.click();
+if (document.body.querySelectorAll(".row-pop-layer").length !== 1) throw new Error("two menus are open at once");
+document.body.querySelectorAll(".row-pop-layer")[0].querySelectorAll(".row-menu-item")[2].click();
+if (opened !== 101) throw new Error("the wrong menu ran the item: " + opened);
+
+// The place: below the button, its right edge on the button's.
+globalThis.innerWidth = 1280;
+globalThis.innerHeight = 800;
+const create = document.createElement;
+document.createElement = (tag) => {
+  const e = create(tag);
+  if (tag === "div") e._rect = { left: 0, top: 0, right: 220, bottom: 150, width: 220, height: 150 };
+  return e;
+};
+btn._rect = { left: 300, top: 400, right: 328, bottom: 424, width: 28, height: 24 };
+btn.click();
+let p = layer();
+if (!p) throw new Error("the menu did not open for the place check");
+if (p.style.left !== "108px" || p.style.top !== "428px") {
+  throw new Error("the menu opened at " + p.style.left + "," + p.style.top);
+}
+esc();
+// No room below: it flips above the button.
+globalThis.innerHeight = 500;
+btn.click();
+p = layer();
+if (p.style.top !== "246px") throw new Error("the menu did not flip: top " + p.style.top);
+esc();
+// No room at the right either: it shifts left to stay inside.
+globalThis.innerWidth = 250;
+globalThis.innerHeight = 800;
+btn.click();
+p = layer();
+if (p.style.left !== "22px") throw new Error("the menu did not shift inside: left " + p.style.left);
+esc();
+// A button at the very left edge keeps the list on screen.
+btn._rect = { left: 0, top: 400, right: 28, bottom: 424, width: 28, height: 24 };
+btn.click();
+p = layer();
+if (p.style.left !== "8px") throw new Error("the menu left the viewport: " + p.style.left);
+esc();
+document.createElement = create;
+console.log("OK");
+`
+
+func TestRowMenuLayer(t *testing.T) {
+	runViewTest(t, rowMenuBody, map[string]string{"COMPONENTS_JS": "components.js"})
 }
 
 //nolint:gosec // the name says what the fixture holds; no credential is in it
@@ -1896,17 +2063,19 @@ if (!byTag(gh, "span").some((s) => cls(s) === "risk-tag" && s.textContent === "u
 if (!hasText(runnerBox, "old-key") || !hasText(runnerBox, "hcc-dev")) throw new Error("the runner-only list is missing");
 if (!byTag(runnerBox, "button").some((b) => b.textContent === "Remove from hcc-dev")) throw new Error("the runner-only row has no remove");
 
-// The row's menu holds Edit and Remove; Edit opens the dialog.
+// The row's menu holds Edit and Remove; Edit opens the dialog. The list is
+// a layer on the body, never inside the table's card.
 const dots = byTag(table, "button").filter((b) => cls(b) === "row-menu");
 if (dots.length !== 2) throw new Error("there are " + dots.length + " row menus, not 2");
 dots[0].click();
-const pop = byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
 if (!pop) throw new Error("the row menu did not open");
 if (!byTag(pop, "button").some((b) => b.textContent === "Edit") || !byTag(pop, "button").some((b) => b.textContent === "Remove")) {
   throw new Error("the row menu has no Edit and Remove");
 }
 byTag(pop, "button").find((b) => b.textContent === "Edit").click();
 if (!dialog.open || !hasText(dialog, "Update secret db-password")) throw new Error("Edit did not open the dialog");
+if (document.body.querySelectorAll(".row-pop-layer").length) throw new Error("the menu stayed open after Edit");
 dialog.close();
 
 // Copy now asks before touching the runner that holds the older copy.
@@ -2114,7 +2283,7 @@ if (byTag(shelf, "span").some((s) => cls(s) === "muted" && s.textContent === "no
 const menus = byTag(table, "button").filter((b) => cls(b) === "row-menu");
 if (menus.length !== 5) throw new Error("there are " + menus.length + " row menus, not 5");
 menus[3].click();
-const pop = byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
 if (!pop) throw new Error("the row menu did not open");
 const items = byTag(pop, "button").map((b) => b.textContent);
 if (items.join("|") !== "Open runner page|Manage tools") throw new Error("the menu holds " + items.join("|"));
@@ -4015,8 +4184,8 @@ const down = byTag(root, "button").find((b) => (b.className || "").includes("pop
 down.click();
 if (rows().length !== 2) throw new Error("the status filter does not narrow: " + rows().length);
 
-// Every row carries the menu the mockup's "..." is.
-const menus = byTag(root, "button").filter((b) => b.textContent === "⋯");
+// Every row carries the menu the mockup's "..." is: the quiet dots button.
+const menus = byTag(root, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
 if (menus.length !== 2) throw new Error("the rows carry " + menus.length + " menus");
 console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
@@ -5101,7 +5270,7 @@ const menus = () => byTag(table, "button").filter((b) => cls(b) === "row-menu");
 if (menus().length !== 5) throw new Error("there are " + menus().length + " row menus, not 5");
 const openPop = (i) => {
   menus()[i].click();
-  return byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+  return document.body.querySelectorAll(".row-pop-layer")[0];
 };
 let pop = openPop(0);
 if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Pause|Delete") {

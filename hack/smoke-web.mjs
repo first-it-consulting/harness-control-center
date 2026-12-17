@@ -9,9 +9,10 @@
 //
 //   node hack/smoke-web.mjs [--bin bin/hcc] [--port N] [--dir DIR]
 //
-// The run seeds one agent and one runner through the API, so the agent and
-// runner routes render their real pages instead of a not-found; the runner
-// is a socket path that does not exist, so it answers as offline.
+// The run seeds one agent and three runners through the API, so the agent
+// and runner routes render their real pages instead of a not-found and the
+// runners list is the short table the row-menu check needs; the runners are
+// socket paths that do not exist, so they answer as offline.
 //
 // Needs node >= 21 (the global WebSocket and fetch this uses), like
 // hack/ui-snap.mjs. CHROME picks the browser; the default is the macOS one.
@@ -135,19 +136,23 @@ try {
   await call("Page.navigate", { url: loginURL });
   await sleep(2500);
 
-  // One agent and one runner, so the agent and runner routes render their
-  // real pages. The session token is read here from the page's own book and
-  // never leaves the browser as output.
+  // One agent and three runners, so the agent and runner routes render
+  // their real pages and the runners list is the short table the row-menu
+  // check needs. The session token is read here from the page's own book
+  // and never leaves the browser as output.
   phase = "seed";
   const seed = await evalJS(`(async () => {
     const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
     const yaml = ["apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: smoke-agent",
       "spec:", "  runtime: claude-code", "  prompt: Write a haiku.", "  sandbox:", "    image: claude-code", ""].join("\\n");
     const a = await fetch("/api/harnesses", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ yaml: yaml, replaces: "" }) });
-    const r = await fetch("/api/runners", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ name: "smoke-runner", socket: "/tmp/hcc-smoke-absent.sock" }) });
-    return { agent: a.status, runner: r.status };
+    const post = (name, sock) => fetch("/api/runners", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ name: name, socket: sock }) });
+    const rs = await Promise.all([post("smoke-runner", "/tmp/hcc-smoke-absent.sock"),
+      post("smoke-runner-2", "/tmp/hcc-smoke-absent-2.sock"),
+      post("smoke-runner-3", "/tmp/hcc-smoke-absent-3.sock")]);
+    return { agent: a.status, runner: rs.map((r) => r.status).join(",") };
   })()`, true);
-  console.log("seed: agent " + (seed && seed.agent) + ", runner " + (seed && seed.runner));
+  console.log("seed: agent " + (seed && seed.agent) + ", runners " + (seed && seed.runner));
   await sleep(500);
 
   for (const theme of ["graphite", "light"]) {
@@ -159,6 +164,57 @@ try {
       await sleep(1100);
       const got = problems.slice(mark);
       console.log(route.padEnd(21) + theme.padEnd(9) + (got.length ? "PROBLEMS " + JSON.stringify(got.map((p) => p.text)) : "clean"));
+    }
+  }
+  // The row menu on the last row of the runners list: the case the user
+  // hit - a short table whose last row sits at the card's edge, the menu
+  // clipped by the card's overflow. The list is a layer on the body now:
+  // every item's box has to be inside the viewport and on top of it
+  // (elementFromPoint at the item's centre returns the item), and the
+  // menu has to close again when the trigger is pressed a second time.
+  phase = "row menu";
+  for (const theme of ["graphite", "light"]) {
+    await evalJS(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    const mark = problems.length;
+    const res = await evalJS(`(async () => {
+      location.hash = "#/runners";
+      await new Promise((r) => setTimeout(r, 1400));
+      const rows = [...document.querySelectorAll("table.list-table tr.row")];
+      if (rows.length < 3) return "the runners list has " + rows.length + " rows, not 3";
+      const last = rows[rows.length - 1];
+      last.scrollIntoView({ block: "center" });
+      await new Promise((r) => setTimeout(r, 300));
+      const dots = last.querySelector("button.row-menu");
+      if (!dots) return "the last row has no menu";
+      dots.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const layer = document.querySelector(".row-pop-layer");
+      if (!layer) return "the menu did not open";
+      if (layer.parentElement !== document.body) return "the menu is not a layer on the body";
+      const bad = [];
+      const vw = innerWidth;
+      const vh = innerHeight;
+      const lr = layer.getBoundingClientRect();
+      if (lr.left < 0 || lr.top < 0 || lr.right > vw || lr.bottom > vh) bad.push("the layer is outside the viewport");
+      const items = [...layer.querySelectorAll(".row-menu-item")];
+      if (!items.length) return "the menu opened empty";
+      for (const it of items) {
+        const r = it.getBoundingClientRect();
+        if (r.left < 0 || r.top < 0 || r.right > vw || r.bottom > vh) { bad.push(it.textContent.trim() + " is outside the viewport"); continue; }
+        const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        if (!hit || !it.contains(hit)) bad.push(it.textContent.trim() + " is covered by something else");
+      }
+      dots.click();
+      await new Promise((r) => setTimeout(r, 200));
+      if (document.querySelector(".row-pop-layer")) bad.push("the menu did not close");
+      return bad.length ? bad.join("; ") : "clean";
+    })()`, true);
+    const got = problems.slice(mark);
+    if (res !== "clean" || got.length) {
+      problems.push({ phase: "row menu (" + theme + ")", text: String(res) });
+      console.log("#/runners row menu".padEnd(21) + theme.padEnd(9) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    } else {
+      console.log("#/runners row menu".padEnd(21) + theme.padEnd(9) + "clean");
     }
   }
   phase = "shutdown";

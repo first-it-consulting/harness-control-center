@@ -10,7 +10,7 @@
 // lives in the row's menu and on the runner's own page.
 
 import { ask } from "./ask.js";
-import { card, dot, listTable, pill, statRow, tabs } from "./components.js";
+import { card, dot, listTable, pill, rowMenu, statRow, tabs } from "./components.js";
 import { fmtTime, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 import { settingsCards } from "./settings.js";
@@ -117,10 +117,13 @@ const sev = (s) => {
   return 4;
 };
 
-// runnerActions are the buttons a runner offers wherever it is shown;
-// after is called once one of them changed something.
-export function runnerActions(ui, r, pending, after) {
-  const { h, api, say, fail, updateTo, hasUpdateButton } = ui;
+// runnerActionItems are the actions a runner offers, as the row menu wears
+// them: the words, the glyph, whether the action is destructive or primary,
+// and what running it does. after is called once one of them changed
+// something. runnerActions draws the same list as buttons for the places
+// that are not a menu (the runner page's own row).
+export function runnerActionItems(ui, r, pending, after) {
+  const { api, say, fail, updateTo, hasUpdateButton } = ui;
   const st = r.status;
   const update = updateTo(r) || r.localUpdate || "";
   const path = "/api/runners/" + encodeURIComponent(r.name);
@@ -133,13 +136,24 @@ export function runnerActions(ui, r, pending, after) {
       fail(err);
     }
   };
-  return [
-    st && !st.killed && h("button", { class: "danger", onclick: act("kill", "Stopping every job on " + r.name + ".") }, "Stop all jobs"),
-    st && st.killed && h("button", { onclick: act("resume", r.name + " accepts jobs again. Its schedules stay paused until you resume them.") }, "Accept jobs again"),
-    r.installing && r.ssh && h("button", { class: "primary", onclick: () => installRunner(ui, r, update || (st && st.version), after) }, "Show progress"),
-    !r.installing && r.ssh && !pending && !st && h("button", { class: "primary", onclick: () => installRunner(ui, r, undefined, after) }, "Install Runner"),
-    hasUpdateButton(r) && h("button", { class: "primary", onclick: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) }, "Update runner"),
-  ].filter(Boolean);
+  const items = [];
+  if (st && !st.killed) items.push({ label: "Stop all jobs", icon: "stop", danger: true, fn: act("kill", "Stopping every job on " + r.name + ".") });
+  if (st && st.killed) items.push({ label: "Accept jobs again", icon: "play", fn: act("resume", r.name + " accepts jobs again. Its schedules stay paused until you resume them.") });
+  if (r.installing && r.ssh) items.push({ label: "Show progress", icon: "external", primary: true, fn: () => installRunner(ui, r, update || (st && st.version), after) });
+  if (!r.installing && r.ssh && !pending && !st) items.push({ label: "Install Runner", icon: "plus", primary: true, fn: () => installRunner(ui, r, undefined, after) });
+  if (hasUpdateButton(r)) items.push({ label: "Update runner", icon: "play", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
+  return items;
+}
+
+// runnerActions are the buttons a runner offers wherever it is shown; the
+// runner page's row wears them as buttons, the list's menu wears the same
+// actions as menu rows.
+export function runnerActions(ui, r, pending, after) {
+  const { h } = ui;
+  return runnerActionItems(ui, r, pending, after).map((it) => h("button", {
+    class: it.danger ? "danger" : it.primary ? "primary" : undefined,
+    onclick: it.fn,
+  }, it.label));
 }
 
 // updateLocal restarts the Mac's own runner with this Control Center's
@@ -263,22 +277,13 @@ export async function runnersView(ui) {
   const stats = h("div", {});
   const openAdd = () => openAddDialog(ui, () => runnersView(ui));
 
-  const menu = (s) => {
-    const pop = h("div", { class: "row-pop", hidden: true });
-    pop.append(h("button", {
-      type: "button",
-      onclick: (ev) => { ev.stopPropagation(); pop.hidden = true; location.hash = "#/runner/" + encodeURIComponent(s.ref.name); },
-    }, "Open runner page"));
-    for (const b of runnerActions(ui, s.v || s.ref, s.pending, load)) {
-      pop.append(b);
-    }
-    const btn = h("button", {
-      class: "row-menu", type: "button", "aria-haspopup": "true",
-      "aria-label": "More for " + s.ref.name,
-      onclick: (ev) => { ev.stopPropagation(); pop.hidden = !pop.hidden; },
-    }, "⋯");
-    return h("span", { class: "row-menu-wrap" }, btn, pop);
-  };
+  // The menu at the end of a row: opening the runner's page, then whatever
+  // the runner itself offers (stopping it, accepting jobs again, installing
+  // or updating it), as menu rows.
+  const menu = (s) => rowMenu(h, s.ref.name, [
+    { label: "Open runner page", icon: "external", fn: () => { location.hash = "#/runner/" + encodeURIComponent(s.ref.name); } },
+    ...runnerActionItems(ui, s.v || s.ref, s.pending, load),
+  ]);
 
   // updOf is the version a runner can be updated to: the ref from the list
   // carries no status, so the answer the runner gave is what knows.

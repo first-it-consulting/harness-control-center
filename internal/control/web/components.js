@@ -4,7 +4,10 @@
 // Every piece takes the page's h() first and returns an element built with
 // it, so a name or an error that comes from an agent lands as text and
 // never as markup. Nothing here fetches, stores or touches the document
-// outside its own subtree: a page owns the wiring.
+// outside its own subtree: a page owns the wiring. The one exception is the
+// row menu, which lifts its list onto the body: a menu trapped inside a
+// card that clips its overflow is a menu a person cannot finish.
+import { icon } from "./icons.js";
 
 // pageHeader names the page and, when there is one, says what it is for.
 export function pageHeader(h, title, blurb) {
@@ -63,16 +66,114 @@ export function emptyState(h, text) {
 
 // rowMenu is the row's dots: the quiet glyph at the end of the row and the
 // row's own actions over it, as the Agents, Network and Tools lists wear
-// them. Each item is {label, fn}; picking one closes the menu and runs it.
+// them. Each item is {label, fn, icon?, danger?}; picking one closes the
+// menu and runs it. The list lives in a fixed layer on the body, never
+// inside the row: the rows sit in cards that clip their overflow, and a
+// menu clipped by its own card is a menu a person cannot finish. It opens
+// below the button with its right edge on the button's, flips above when
+// there is no room below, and shifts left to stay inside the viewport. It
+// closes on scroll, resize, an outside press and Esc; the arrows walk the
+// items, and the focus goes back to the dots.
+let openRowMenu = null;
+
 export function rowMenu(h, name, items) {
-  const pop = h("div", { class: "row-pop", hidden: true },
-    items.map((it) => h("button", { type: "button", onclick: () => { pop.hidden = true; it.fn(); } }, it.label)));
-  return h("span", { class: "row-menu-wrap" },
-    h("button", {
-      class: "row-menu", type: "button", "aria-haspopup": "true",
-      "aria-label": "More for " + name,
-      onclick: () => { pop.hidden = !pop.hidden; },
-    }, "⋯"), pop);
+  let pop = null;
+  let sel = -1;
+  const btn = h("button", {
+    class: "row-menu", type: "button", "aria-haspopup": "true", "aria-expanded": "false",
+    "aria-label": "More for " + name,
+    onclick: (ev) => {
+      ev.stopPropagation();
+      if (pop) close();
+      else open();
+    },
+  }, icon("dots", "row-menu-ico"));
+  const itemEls = () => (pop ? [...pop.querySelectorAll(".row-menu-item")] : []);
+  function paintSel() {
+    itemEls().forEach((el, i) => {
+      if (i === sel) { el.classList.add("sel"); el.focus(); } else el.classList.remove("sel");
+    });
+  }
+  function open() {
+    if (openRowMenu) openRowMenu();
+    const kids = [];
+    let divided = false;
+    for (const it of items) {
+      // A divider before the destructive items: they are a different kind
+      // of choice from the ones above, and the line says so.
+      if (it.danger && kids.length && !divided) {
+        kids.push(h("div", { class: "row-pop-div", "aria-hidden": "true" }));
+        divided = true;
+      }
+      kids.push(h("button", {
+        class: "row-menu-item" + (it.danger ? " danger" : ""), type: "button", role: "menuitem",
+        onclick: () => { close(); it.fn(); },
+      }, it.icon ? icon(it.icon, "row-menu-ico") : null, h("span", {}, it.label)));
+    }
+    pop = h("div", { class: "row-pop-layer", role: "menu" }, ...kids);
+    document.body.append(pop);
+    btn.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    place();
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("scroll", close, true);
+    document.addEventListener("keydown", onKey, true);
+    if (globalThis.addEventListener) globalThis.addEventListener("resize", close);
+    openRowMenu = close;
+    // The first item has the focus, and with it the selection: the arrows
+    // walk from where the eye already is.
+    if (itemEls().length) { sel = 0; paintSel(); }
+  }
+  function place() {
+    if (typeof btn.getBoundingClientRect !== "function" || typeof pop.getBoundingClientRect !== "function") return;
+    const r = btn.getBoundingClientRect();
+    const m = pop.getBoundingClientRect();
+    const vw = globalThis.innerWidth || 0;
+    const vh = globalThis.innerHeight || 0;
+    let left = r.right - m.width;
+    if (vw) left = Math.max(8, Math.min(left, vw - m.width - 8));
+    let top = r.bottom + 4;
+    if (vh && top + m.height > vh - 8) top = r.top - 4 - m.height;
+    if (top < 8) top = 8;
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+  function onDown(ev) {
+    // The press may land on the trigger's own glyph, so the trigger counts
+    // as itself: contains, not equality.
+    if (pop && !pop.contains(ev.target) && !btn.contains(ev.target)) close();
+  }
+  function onKey(ev) {
+    if (!pop) return;
+    const els = itemEls();
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      close();
+    } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (!els.length) return;
+      sel = (sel + (ev.key === "ArrowDown" ? 1 : els.length - 1)) % els.length;
+      paintSel();
+    } else if (ev.key === "Enter" && sel >= 0 && els[sel]) {
+      ev.preventDefault();
+      els[sel].click();
+    }
+  }
+  function close() {
+    if (!pop) return;
+    pop.remove();
+    pop = null;
+    sel = -1;
+    btn.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("scroll", close, true);
+    document.removeEventListener("keydown", onKey, true);
+    if (globalThis.removeEventListener) globalThis.removeEventListener("resize", close);
+    if (openRowMenu === close) openRowMenu = null;
+    btn.focus();
+  }
+  return h("span", { class: "row-menu-wrap" }, btn);
 }
 
 // saveBar is the bar at the foot of a long form: a primary Save that is

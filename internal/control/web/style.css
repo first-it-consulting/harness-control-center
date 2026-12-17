@@ -2026,18 +2026,48 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .table-wrap table.list-table.stack-table td:has(.row-menu-wrap) {
     width: auto; padding: 0.2rem 0; justify-content: flex-end; align-items: center;
   }
+  /* The menu's rows take a finger's height on a phone, as every other
+     touch target on the page does. */
+  .row-pop-layer .row-menu-item { min-height: 40px; }
 }
 /* The used-as column keeps its words and its tint on one line: a tint after
    a host is only inline if the column is wide enough for both. */
 .table-wrap table.list-table th.col-used, .table-wrap table.list-table td.col-used { min-width: 22rem; }
-/* The row's menu: a quiet button at the end of the row and a small list
-   over it, as the mockup's "⋯" holds. */
+/* The row's menu: a quiet button at the end of the row and the list over
+   it, as the mockup's "⋯" holds. */
 .row-menu-wrap { position: relative; }
-/* The row's dots are the mockup's glyph: the text character at the row's
-   own size and colour, not a faint icon. */
+/* The row's dots: an icon button with no frame of its own - a background
+   only on hover and while the menu is open, and the keyboard's own focus
+   ring (the global focus-visible rule) and nothing else. */
 .row-menu { background: none; border: 0; padding: 2px 6px; border-radius: 6px;
-  color: var(--text); font-size: 14px; line-height: 1; cursor: pointer; }
-.row-menu:hover { background: var(--hover); color: var(--text); }
+  color: var(--text); font-size: 14px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; }
+.row-menu:hover, .row-menu.open { background: var(--hover); }
+/* The menu itself: a fixed layer on the body, never inside the row - the
+   rows sit in cards that clip their overflow, and a menu clipped by its
+   own card is a menu a person cannot finish. It floats over everything,
+   its right edge on the button's, below it unless there is no room, then
+   above; place() in components.js keeps it inside the viewport. */
+.row-pop-layer { position: fixed; z-index: 40; min-width: 200px;
+  max-width: min(22rem, 92vw); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+  display: grid; gap: 2px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
+/* One action: a plain row - a glyph and the words, never a filled button.
+   The destructive ones wear red text and a red glyph, after the divider
+   that says they are a different kind of choice. */
+.row-pop-layer .row-menu-item { display: flex; align-items: center; gap: 0.5rem;
+  min-height: 34px; padding: 8px 10px; border: 0; border-radius: 6px;
+  background: none; color: var(--text); font: inherit; font-size: 14px;
+  text-align: left; white-space: nowrap; cursor: pointer; }
+.row-pop-layer .row-menu-item:hover, .row-pop-layer .row-menu-item.sel { background: var(--hover); }
+.row-pop-layer .row-menu-item.danger { color: var(--critical); }
+.row-pop-div { height: 1px; background: var(--border); margin: 3px 4px; }
+/* The glyph an item or the trigger wears: the line style the sidebar
+   wears, 16px, quiet - red only on the destructive rows. */
+.row-menu-ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.row-menu-item.danger .row-menu-ico { color: var(--critical); }
+/* The inline list that is not a row menu (the agent page's run row) keeps
+   its own small list, right-aligned over its button. */
 .row-pop { left: auto; right: 0; }
 .row-pop button { white-space: nowrap; }
 /* The Network rows stack a name over a description and hosts over chips;

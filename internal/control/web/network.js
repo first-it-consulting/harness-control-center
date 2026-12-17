@@ -1,5 +1,5 @@
 import { ask } from "./ask.js";
-import { listTable, statRow } from "./components.js";
+import { listTable, rowMenu, statRow } from "./components.js";
 // Network policies: named sets of hosts an agent may reach, defined once
 // and attached to harnesses. Attaching copies a policy's hosts into the
 // harness, so every runner enforces exactly what the harness says.
@@ -65,19 +65,13 @@ export async function networkView(ui) {
   // removed meanwhile opens nothing.
   function menu(p) {
     const open = (fn) => () => {
-      pop.hidden = true;
       const i = page.policies.indexOf(p);
       if (i >= 0) fn(page, i);
     };
-    const pop = h("div", { class: "row-pop", hidden: true },
-      h("button", { type: "button", onclick: open(editPolicy) }, "Change"),
-      h("button", { type: "button", onclick: open(removePolicy) }, "Remove"));
-    return h("span", { class: "row-menu-wrap" },
-      h("button", {
-        class: "row-menu", type: "button", "aria-haspopup": "true",
-        "aria-label": "More for " + p.name,
-        onclick: () => { pop.hidden = !pop.hidden; },
-      }, "⋯"), pop);
+    return rowMenu(h, p.name, [
+      { label: "Change", icon: "pencil", fn: open(editPolicy) },
+      { label: "Remove", icon: "trash", danger: true, fn: open(removePolicy) },
+    ]);
   }
 
   // The strip of numbers: how many policies there are and how many agents

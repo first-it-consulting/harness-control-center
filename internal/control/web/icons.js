@@ -45,6 +45,11 @@ const PATHS = {
   check: "M4 12l5 5L20 7",
   x: "M6 6l12 12M18 6L6 18",
   alert: "M12 3l10 18H2zM12 10v4M12 17h.01",
+  // The row menu's own glyphs, in the line style the sidebar wears: a
+  // pencil for edit, a trash can for remove and delete, two bars for pause.
+  pencil: "M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3",
+  trash: "M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+  pause: "M9 5v14M15 5v14",
 };
 
 export const ICON_NAMES = Object.keys(PATHS);

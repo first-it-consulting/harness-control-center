@@ -133,8 +133,8 @@ export async function toolsView(ui, tab) {
       {
         key: "act", label: "", cls: "col-act",
         render: (row) => rowMenu(h, row.v.name, [
-          { label: "Open runner page", fn: () => { location.hash = "#/runner/" + encodeURIComponent(row.v.name); } },
-          { label: "Manage tools", fn: () => { location.hash = "#/runner/" + encodeURIComponent(row.v.name) + "/images"; } },
+          { label: "Open runner page", icon: "external", fn: () => { location.hash = "#/runner/" + encodeURIComponent(row.v.name); } },
+          { label: "Manage tools", icon: "external", fn: () => { location.hash = "#/runner/" + encodeURIComponent(row.v.name) + "/images"; } },
         ]),
       },
     ],

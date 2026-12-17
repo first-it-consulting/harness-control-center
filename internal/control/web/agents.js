@@ -6,7 +6,7 @@
 // One call fills it: the Control Center asks the runners, not the browser.
 // The jobs call reads "what ran today", which the agents call does not say.
 
-import { byProblem, dot, listTable, pageHeader, statRow, tabs } from "./components.js";
+import { byProblem, dot, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
 import { ask, cancelQuestion } from "./ask.js";
 import { TERMINAL, why } from "./states.js";
 import { relTime } from "./format.js";
@@ -73,16 +73,13 @@ export function agentsView(deps, opts) {
   // The menu at the end of a row: what the mockup's "⋯" holds. Opening the
   // agent is always there; stopping a run is there while a run is alive.
   function menu(a) {
-    const pop = h("div", { class: "row-pop", hidden: true });
-    pop.append(h("button", {
-      type: "button",
-      onclick: () => { location.hash = "#/agent/" + encodeURIComponent(a.name); },
-    }, "Open agent page"));
+    const items = [
+      { label: "Open agent page", icon: "external", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name); } },
+    ];
     if (a.job && a.runner && !TERMINAL.has(a.jobState)) {
-      pop.append(h("button", {
-        type: "button",
-        onclick: async () => {
-          pop.hidden = true;
+      items.push({
+        label: "Cancel its run", icon: "stop", danger: true,
+        fn: async () => {
           if (!(await ask(cancelQuestion))) return;
           try {
             await api("POST", "/api/runners/" + encodeURIComponent(a.runner)
@@ -93,14 +90,9 @@ export function agentsView(deps, opts) {
             if (fail) fail(err);
           }
         },
-      }, "Cancel its run"));
+      });
     }
-    const btn = h("button", {
-      class: "row-menu", type: "button", "aria-haspopup": "true",
-      "aria-label": "More for " + a.name,
-      onclick: () => { pop.hidden = !pop.hidden; },
-    }, "⋯");
-    return h("span", { class: "row-menu-wrap" }, btn, pop);
+    return rowMenu(h, a.name, items);
   }
 
   const table = listTable(h, {

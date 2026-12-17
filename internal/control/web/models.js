@@ -1,6 +1,7 @@
 import { ask } from "./ask.js";
 import { dot, listTable, statRow, tabs } from "./components.js";
 import { NO_AGE } from "./format.js";
+import { icon } from "./icons.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
 // connection and then one of its models (harness form); here they are
@@ -57,8 +58,9 @@ export async function modelsView(ui) {
       { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, r) },
       { key: "used", label: "Used by", render: (r) => (r.state === "err" ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
       { key: "state", label: "Status", render: (r) => modelPill(h, r) },
-      // The row's dots as the Agents list wears them: the glyph at the
-      // row's own size, not a boxed icon, so the row keeps its height.
+      // The row's dots as every other list wears them: the same glyph, the
+      // same quiet button. This one acts at once - there is nothing to
+      // choose between - so it opens the connection's dialog itself.
       { key: "act", label: "", cls: "cell-act", render: (r) => h("span", { class: "row-menu-wrap" },
         h("button", {
           type: "button", class: "row-menu",
@@ -67,7 +69,7 @@ export async function modelsView(ui) {
             const i = page.providers.findIndex((p) => p.name === r.pname);
             if (i >= 0) editConnection(page, i);
           },
-        }, "⋯")) },
+        }, icon("dots", "row-menu-ico"))) },
     ],
     rows: [],
     filters: [
