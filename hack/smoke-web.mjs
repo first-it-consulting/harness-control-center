@@ -5,14 +5,21 @@
 // `control serve` on a free port, the login link kept in a variable and
 // never printed, headless Chrome, every route in both themes, and any
 // console error or uncaught exception fails the run. A favicon 404 is not
-// an error worth failing on; anything else is.
+// an error worth failing on, and neither is a 502 from a proxied call to
+// the deliberately absent seeded runners and connection; anything else is. Every
+// route also has to prove it rendered - its h1, its crumb, its lit sidebar
+// row and the seeded rows its list carries - because silence alone proved
+// nothing: the choose-a-password card was silent too.
 //
 //   node hack/smoke-web.mjs [--bin bin/hcc] [--port N] [--dir DIR]
 //
 // The run seeds one agent and three runners through the API, so the agent
 // and runner routes render their real pages instead of a not-found and the
 // runners list is the short table the row-menu check needs; the runners are
-// socket paths that do not exist, so they answer as offline.
+// socket paths that do not exist, so they answer as offline. It also sets a
+// password for the link session: without one the first view is the
+// choose-a-password card and the shell stays detached, so every route
+// below would render nothing but that card.
 //
 // Needs node >= 21 (the global WebSocket and fetch this uses), like
 // hack/ui-snap.mjs. CHROME picks the browser; the default is the macOS one.
@@ -103,7 +110,18 @@ try {
   // route visit. A problem outside every route slice still fails the run,
   // and without the phase it would be an anonymous line at the end.
   let phase = "login";
-  const note = (text) => { if (!/favicon/i.test(text)) problems.push({ phase, text: text.slice(0, 300) }); };
+  const note = (text) => {
+    if (/favicon/i.test(text)) return;
+    // The seeded runners are socket paths that do not exist and the seeded
+    // connection is a host that does not resolve, so every proxied call to
+    // them (the settings, credentials and provider-models handlers) answers
+    // 502 - the right answer to a dead upstream - and the browser logs that
+    // as a failed resource whatever the page makes of it. That is the
+    // fixture's condition, not a bug; a 502 anywhere else, or any other
+    // status on those names, still fails the run.
+    if (/502/.test(text) && (/api\/runners\/smoke-runner/.test(text) || /api\/providers\/smoke-conn\/models/.test(text))) return;
+    problems.push({ phase, text: text.slice(0, 300) });
+  };
   ws.addEventListener("message", (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
@@ -150,10 +168,94 @@ try {
     const rs = await Promise.all([post("smoke-runner", "/tmp/hcc-smoke-absent.sock"),
       post("smoke-runner-2", "/tmp/hcc-smoke-absent-2.sock"),
       post("smoke-runner-3", "/tmp/hcc-smoke-absent-3.sock")]);
-    return { agent: a.status, runner: rs.map((r) => r.status).join(",") };
+    // A link session with no password yet lands on the choose-a-password
+    // card and the shell stays detached; the password is set here so the
+    // reload below takes the signed-in path. The words are a fixture, not
+    // a secret: the server and its directory are thrown away with the run.
+    const pw = await fetch("/api/password", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ current: "", new: "smoke-not-a-secret-000000" }) });
+    // One row of seeded data for every list page that can carry one, so
+    // the render check below can ask for a visible row and not only for a
+    // title. Runs and schedules have no seed path - jobs and schedules
+    // belong to a live runner, and these runners are deliberately dead -
+    // so those two routes are checked for their honest empty state.
+    const pol = await fetch("/api/policies", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ policies: [{ name: "smoke-net", description: "The smoke run's own policy", hosts: [{ host: "smoke.example" }] }] }) });
+    const sec = await fetch("/api/credentials/smoke-secret", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "secret", hosts: [], scheme: "", port: 0, header: "", secret: "smoke-not-a-secret-000000" }) });
+    const prov = await fetch("/api/providers", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ providers: [{ name: "smoke-conn", type: "ollama", url: "http://smoke.invalid:11434" }] }) });
+    return { agent: a.status, runner: rs.map((r) => r.status).join(","), password: pw.status, policy: pol.status, secret: sec.status, provider: prov.status };
   })()`, true);
-  console.log("seed: agent " + (seed && seed.agent) + ", runners " + (seed && seed.runner));
-  await sleep(500);
+  console.log("seed: agent " + (seed && seed.agent) + ", runners " + (seed && seed.runner) + ", password " + (seed && seed.password)
+    + ", policy " + (seed && seed.policy) + ", secret " + (seed && seed.secret) + ", provider " + (seed && seed.provider));
+  // The reload leaves the choose-a-password card and mounts the shell: the
+  // session is in the tab's own book, and the password is set now.
+  await evalJS(`location.reload()`);
+  await sleep(2500);
+
+  // What each route must show once it has rendered: the h1 the page wears,
+  // the crumb's last piece, the sidebar row lit (the account button for the
+  // two pages with no row of their own), and the seeded data the list must
+  // carry. "No console error" alone proved nothing: a route that renders
+  // nothing at all - the shell detached, the choose-a-password card, a page
+  // that never mounted - is silent, and silence used to read as clean.
+  // The crumbs and the lit row are what the pages actually wear: Home has
+  // no sidebar group, so its crumb is the single product name; the agents
+  // page names its own narrowing ("All agents"); one agent's page lights
+  // the agent's own sub-row in the fold and leaves the parent plain, as
+  // the mockup has it.
+  const EXPECT = {
+    "#/":                    { h1: "What should an agent do?", crumb: "Harness Control Center", nav: "home" },
+    "#/agents":              { h1: "Agents",                   crumb: "All agents",         nav: "agents",      row: "smoke-agent" },
+    "#/agent/smoke-agent":   { h1: "smoke-agent",              crumb: "Agent",              agentRow: true },
+    "#/runs":                { h1: "Runs",                     crumb: "Runs",               nav: "runs",        empty: "No runs match this list." },
+    "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedule matches this list." },
+    "#/runners":             { h1: "Runners",                  crumb: "Runners",            nav: "runners",     rows: 3 },
+    "#/runner/smoke-runner": { h1: "Runners",                  crumb: "Runner",             nav: "runners",     text: "smoke-runner" },
+    "#/models":              { h1: "Models",                   crumb: "Models",             nav: "models",      row: "smoke-conn" },
+    "#/network":             { h1: "Network",                  crumb: "Network",            nav: "network",     row: "smoke-net" },
+    "#/credentials":         { h1: "Secrets & variables",      crumb: "Secrets & variables", nav: "credentials", row: "smoke-secret" },
+    "#/tools":               { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 1 },
+    "#/dashboard":           { h1: "Dashboard",                crumb: "Dashboard",          nav: "dashboard" },
+    "#/devices":             { h1: "Devices",                  crumb: "Devices",            nav: null },
+    "#/signin-settings":     { h1: "Sign-in",                  crumb: "Sign-in",            nav: null },
+  };
+  // renderCheck is the expression that proves a route rendered: it waits
+  // for the page to mount and its list to fill, then judges the h1, the
+  // crumb, the lit row and the seeded data, and answers with the h1 it
+  // found and whatever is wrong.
+  const renderCheck = (e) => `(async () => {
+    const e = ${JSON.stringify(e)};
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const rows = () => [...document.querySelectorAll("#view table.list-table tr.row")]
+      .filter((r) => r.getBoundingClientRect().height > 0);
+    const text = () => (document.querySelector("#view") || { textContent: "" }).textContent || "";
+    const ready = () => {
+      const h1 = document.querySelector("#view h1");
+      if (!h1 || h1.textContent.trim() !== e.h1) return false;
+      if (e.rows !== undefined && rows().length < e.rows) return false;
+      if (e.row !== undefined && !rows().some((r) => r.textContent.includes(e.row))) return false;
+      if (e.empty !== undefined && !text().includes(e.empty)) return false;
+      return true;
+    };
+    for (let i = 0; i < 40 && !ready(); i++) await wait(200);
+    const bad = [];
+    const h1 = document.querySelector("#view h1");
+    const h1t = h1 ? h1.textContent.trim() : "(no h1)";
+    const here = document.querySelector(".crumbs .crumb-here");
+    const crumbt = here ? here.textContent.trim() : "(no crumb)";
+    if (!document.querySelector(".sidebar")) bad.push("the shell is not attached");
+    else if (e.agentRow) {
+      if (!document.querySelector(".sidebar a.nav-agent.active")) bad.push("no agent row lit in the sidebar fold");
+    } else if (e.nav !== null && e.nav !== undefined) {
+      if (!document.querySelector('.sidebar a.nav-item.active[data-nav="' + e.nav + '"]')) bad.push("no sidebar row lit for " + e.nav);
+    } else if (!document.querySelector(".account.active")) bad.push("the account button is not lit");
+    if (h1t !== e.h1) bad.push("h1 is " + JSON.stringify(h1t) + ", not " + JSON.stringify(e.h1));
+    if (crumbt !== e.crumb) bad.push("crumb is " + JSON.stringify(crumbt) + ", not " + JSON.stringify(e.crumb));
+    const n = rows().length;
+    if (e.rows !== undefined && n < e.rows) bad.push(n + " visible rows, not " + e.rows);
+    if (e.row !== undefined && !rows().some((r) => r.textContent.includes(e.row))) bad.push("no visible row carries " + e.row);
+    if (e.text !== undefined && !text().includes(e.text)) bad.push("the page does not carry " + e.text);
+    if (e.empty !== undefined && !text().includes(e.empty)) bad.push("the page does not say " + JSON.stringify(e.empty));
+    return { h1: h1t, bad: bad };
+  })()`;
 
   for (const theme of ["graphite", "light"]) {
     await evalJS(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
@@ -162,8 +264,13 @@ try {
       const mark = problems.length;
       await evalJS(`location.hash = ${JSON.stringify(route)}`);
       await sleep(1100);
+      const res = await evalJS(renderCheck(EXPECT[route]), true);
       const got = problems.slice(mark);
-      console.log(route.padEnd(21) + theme.padEnd(9) + (got.length ? "PROBLEMS " + JSON.stringify(got.map((p) => p.text)) : "clean"));
+      const bad = (res && res.bad) || ["the render check answered nothing"];
+      if (bad.length || got.length) problems.push({ phase: route + " (" + theme + ")", text: bad.join("; ") });
+      console.log(route.padEnd(21) + theme.padEnd(9)
+        + (bad.length || got.length ? "PROBLEMS " + JSON.stringify(bad.concat(got.map((p) => p.text))) : "clean")
+        + "  h1=" + JSON.stringify(res && res.h1));
     }
   }
   // The row menu on the last row of the runners list: the case the user
@@ -177,10 +284,32 @@ try {
     await evalJS(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
     const mark = problems.length;
     const res = await evalJS(`(async () => {
+      let changes = 0;
+      const onHash = () => { changes += 1; };
+      window.addEventListener("hashchange", onHash);
+      const before = location.hash;
       location.hash = "#/runners";
-      await new Promise((r) => setTimeout(r, 1400));
-      const rows = [...document.querySelectorAll("table.list-table tr.row")];
-      if (rows.length < 3) return "the runners list has " + rows.length + " rows, not 3";
+      // The list fills after the view's first fetches; wait for the rows
+      // rather than guessing a delay, and say what the page holds if they
+      // never come.
+      let rows = [];
+      for (let i = 0; i < 60 && !rows.length; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        rows = [...document.querySelectorAll("table.list-table tr.row")];
+      }
+      window.removeEventListener("hashchange", onHash);
+      if (rows.length < 3) {
+        let apiSays = "?";
+        try {
+          const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
+          const resp = await fetch("/api/runners?status=false", { headers: { "X-HCC-Session": s } });
+          const body = await resp.json();
+          apiSays = resp.status + " with " + (Array.isArray(body) ? body.length : "?") + " refs";
+        } catch (e) { apiSays = "fetch failed: " + (e && e.message); }
+        return "hash went " + before + " -> " + location.hash + " (" + changes + " hashchange), "
+          + rows.length + " rows after 15s; api says " + apiSays + "; page says: "
+          + (document.body.innerText || "").replace(/\\s+/g, " ").slice(0, 220);
+      }
       const last = rows[rows.length - 1];
       last.scrollIntoView({ block: "center" });
       await new Promise((r) => setTimeout(r, 300));
