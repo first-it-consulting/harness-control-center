@@ -29,11 +29,14 @@ export async function networkView(ui) {
   const table = listTable(h, {
     searchPlaceholder: "Search policies…",
     columns: [
-      { key: "name", label: "Policy", render: (p) => h("div", {},
+      // The policy's own words and the host list are sentences and lists,
+      // not values: stacked on a phone they wear the label above and the
+      // full width under it, not a column beside a label.
+      { key: "name", label: "Policy", cls: "detail", render: (p) => h("div", {},
         h("b", {}, p.name),
         p.private ? h("span", { class: "risk-tag" }, "own network") : null,
         p.description ? h("div", { class: "muted small" }, p.description) : null) },
-      { key: "hosts", label: "Hosts", render: (p) => h("div", { class: "agent-tags" },
+      { key: "hosts", label: "Hosts", cls: "detail", render: (p) => h("div", { class: "agent-tags" },
         p.hosts.map((r) => h("span", { class: "agent-tag" }, hostText(r)))) },
       { key: "used", label: "Used by", cls: "nowrap", render: (p) => (p.usedBy.length === 0
         ? h("span", { class: "muted" }, "not attached")

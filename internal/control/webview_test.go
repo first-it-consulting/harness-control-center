@@ -8536,3 +8536,131 @@ if (!text(root).includes("Watches: loop, w.")) throw new Error("the watches line
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
+
+// TestPhoneSweepRules pins the phone sweep: the shared rules inside the
+// 700px media block, the three dedicated blocks that must sit after the
+// base rules they override (a plain rule later in the file beats an
+// earlier media rule of equal specificity, which is how the price grid,
+// the runner picker and the act row each regressed once), and the page
+// markup the CSS depends on.
+func TestPhoneSweepRules(t *testing.T) {
+	src := readStyleCSS(t)
+
+	for _, want := range []string{
+		// Tabs stay on one line and scroll sideways with no visible bar.
+		".tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }",
+		".tabs::-webkit-scrollbar { display: none; }",
+		".tab { white-space: nowrap; flex: none; }",
+		".runner-tabs-row { flex-direction: column; align-items: stretch; }",
+		// The head's button goes under the lead, the lead full width.
+		".head.head-side { flex-direction: column; align-items: flex-start; }",
+		// Search takes the line, the chips sit together under it.
+		".table-tools { flex-wrap: wrap; }",
+		".table-tools .table-search { flex: 1 1 100%; }",
+		// The chip is a 40px box: the outline is an inset shadow, not a
+		// border, so the 40px control inside it does not make it 42.
+		".chip, .chip.table-filter-wrap {",
+		"min-height: 40px; padding: 0 10px;",
+		"border: 0; box-shadow: inset 0 0 0 1px var(--border);",
+		".chip .chip-value, .chip select { min-height: 40px; padding: 0; }",
+		// The stat strip: no stray border at the grid's right edge, an
+		// odd last tile spans both columns.
+		".stats .stat:nth-child(2n) { border-right: 0; }",
+		".stats .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }",
+		// The stacked card: the dot column goes, the name cell carries
+		// its dot inline, the label never takes more than its share.
+		".stack-table td.col-dot { display: none; }",
+		".cell-dot-name .dot { display: inline-block; }",
+		".stack-table td::before { max-width: 45%; text-align: left; flex: none; }",
+		".stack-table td { text-align: right; }",
+		".stack-table td > * { min-width: 0; text-align: right; }",
+		".stack-table td.detail { text-align: left; }",
+		".stack-table td.detail > * { text-align: left; }",
+		".stack-table td.detail::before { display: block; }",
+		// The act row: right inside the card's padding, no divider
+		// above it, no empty strip, no divider under the last row.
+		".stack-table td.col-act, .stack-table td.cell-act, .stack-table td:has(.row-menu-wrap) {",
+		"width: auto; justify-content: flex-end; align-items: center;",
+		".stack-table td.cell-act { border-bottom: 0; justify-content: flex-end; }",
+		".stack-table td.cell-act:empty { display: none; }",
+		".stack-table tr td:last-child { border-bottom: 0; }",
+		// The save bar: the note a line, the buttons full width under it.
+		".save-bar { flex-direction: column; align-items: stretch; }",
+		".save-bar button { width: 100%; }",
+		// A card's subtitle goes under its title.
+		".card .card-title { flex-direction: column; align-items: flex-start; gap: 0.15rem; }",
+		".card-title .card-why { margin-left: 0; }",
+		// The composer: the field beside Send, End session its own line.
+		// The actions box dissolves so its two buttons are flex items of
+		// the wrapping bar itself.
+		".session-bare .session-send { flex-wrap: wrap; }",
+		".session-bare .session-send-actions { display: contents; }",
+		".session-bare .end-session { flex: 1 1 100%; }",
+		// Home: the actions keep the composer's padding, the approval
+		// buttons take the line under the question.
+		".home-boxwrap .home-actions { padding: 0.6rem 0.75rem; }",
+		".home-wait-row { flex-wrap: wrap; }",
+		".home-decide { flex: 1 1 100%; justify-content: flex-end; }",
+		// The models' group row: name and tag one line, details under.
+		".stack-table td:has(.grp-lock) { flex-wrap: wrap; }",
+		".stack-table td:has(.grp-lock) > b { order: 1; }",
+		".stack-table td:has(.grp-lock) > .grp-lock { order: 2; }",
+		".stack-table td:has(.grp-lock) > small { order: 3; flex-basis: 100%; }",
+		// The agent meta line: each item owns its separator, so a
+		// missing last item leaves no dangling dot; on a phone the
+		// gap separates the items and no separator leads a wrapped
+		// line as a stray bullet.
+		".agent-meta .meta-item { white-space: nowrap; }",
+		`.agent-meta .meta-item::before { content: "·\00a0";`,
+		".agent-meta .meta-item::before { content: none; }",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("style.css lost the phone rule %q", want)
+		}
+	}
+
+	// The three dedicated blocks must sit after the base rules they
+	// override: the base comes later in the file, and a plain rule
+	// later in the file beats an earlier media rule of equal
+	// specificity.
+	for _, pair := range []struct{ name, base, override string }{
+		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
+		{"runner picker", ".runner-pick-chip { display: none; }", ".runner-pick-chip { display: inline-flex;"},
+		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act,"},
+		{"runner tab row", ".runner-tabs-row { display: flex; align-items: flex-end;", ".runner-tabs-row { flex-direction: column; align-items: stretch;"},
+	} {
+		i := strings.Index(src, pair.base)
+		j := strings.Index(src, pair.override)
+		if i < 0 || j < 0 {
+			t.Errorf("style.css lost the %s rule %q or %q", pair.name, pair.base, pair.override)
+			continue
+		}
+		if j < i {
+			t.Errorf("the %s phone block sits before the base rule it overrides; a later plain rule would outrank it again", pair.name)
+		}
+	}
+
+	// The pages the CSS depends on: the name cell that carries its dot
+	// inline, the runner picker chip, the meta items that own their
+	// separator, the composer's own line, the detail cells that stack
+	// label over value, the labelled price inputs.
+	for _, pin := range []struct{ file, want string }{
+		{"web/runners.js", `class: "cell-dot-name"`},
+		{"web/runners.js", "runner-pick-chip"},
+		{"web/tools.js", `class: "cell-dot-name"`},
+		{"web/agent.js", `class: "meta-item"`},
+		{"web/session.js", "end-session"},
+		{"web/network.js", `cls: "detail"`},
+		{"web/credentials.js", `cls: "detail"`},
+		{"web/settings.js", "Input price per million tokens"},
+		{"web/dashboard.js", `class: "stack-table"`},
+	} {
+		b, err := os.ReadFile(pin.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), pin.want) {
+			t.Errorf("%s lost %q", pin.file, pin.want)
+		}
+	}
+}

@@ -111,10 +111,13 @@ export async function toolsView(ui, tab) {
       { key: "dot", label: "", cls: "col-dot", render: (row) => dot(h, dotOf(row.v)) },
       {
         key: "name", label: "Runner", sortable: true,
-        render: (row) => h("a", {
-          class: "tools-name" + (row.v.name.length > 24 ? " wrap-long" : ""),
-          href: "#/runner/" + encodeURIComponent(row.v.name),
-        }, row.v.name),
+        // The name cell carries its own dot for the phone, as the runners
+        // list does: stacked, a dot column would be a row of its own.
+        render: (row) => h("span", { class: "cell-dot-name" }, dot(h, dotOf(row.v)),
+          h("a", {
+            class: "tools-name" + (row.v.name.length > 24 ? " wrap-long" : ""),
+            href: "#/runner/" + encodeURIComponent(row.v.name),
+          }, row.v.name)),
       },
       { key: "mirror", label: "Mirror", render: (row) => mirrorCell(h, row.v) },
       {

@@ -58,7 +58,9 @@ export async function credentialsView(ui, tab) {
         ? "The agent reads it"
         : h("span", {}, "Added to requests to " + c.hosts.join(", "),
           c.scheme === "http" ? h("span", { class: "risk-tag" }, "unencrypted") : null)) },
-      { key: "runners", label: "On runners", render: (c) => copyCell(page, c) },
+      // The runner list is a list, not a value: stacked on a phone it wears
+      // the label above and the full width under it.
+      { key: "runners", label: "On runners", cls: "detail", render: (c) => copyCell(page, c) },
       { key: "updated", label: "Updated", cls: "nowrap", render: (c) => ago(c.updated) },
       { key: "act", label: "", cls: "col-act cell-act", render: (c) => rowMenu(h, c.name, [
         { label: "Edit", fn: () => editSecret(page, c) },

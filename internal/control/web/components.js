@@ -89,6 +89,9 @@ export function saveBar(h, opts) {
     class: "primary save-btn", type: "button",
     onclick: () => { if (!save.disabled && opts.onSave) opts.onSave(); },
   }, opts.saveLabel || "Save");
+  // On a phone the note takes a line of its own and the buttons the one
+  // under it, full width: beside the note they squeezed it to a column of
+  // five lines.
   const el = h("div", { class: "save-bar" }, note, discard, save);
   // The three states a form can be in, and the words and colours each wears.
   let state = "clean";

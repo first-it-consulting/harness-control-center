@@ -507,6 +507,12 @@ a.card:hover { border-color: var(--muted); }
    against another's. */
 .table-wrap table.list-table th.col-dot, .table-wrap table.list-table td.col-dot {
   width: 45px; min-width: 0; padding: 0 14px; }
+/* The name cell can carry its own dot: on a phone the dot column is
+   hidden and the dot sits inline before the name instead of standing on
+   a row of its own above it. On the wide screen the column wears the dot
+   and this one stays out of the way. */
+.cell-dot-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.cell-dot-name .dot { display: none; }
 .table-wrap table.list-table tr:last-child td { border-bottom: 0; }
 /* The models table groups its rows under their connection: the group row
    is the header of the rows below it - the connection's name, what it is
@@ -958,6 +964,11 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
 /* The mockup's run button wears its play glyph; it rides in the sheet so
    the button's own words stay the words the tests and readers use. */
 .agent-top .actions button.primary::before { content: "▶ "; }
+/* Each meta item is one nowrap unit with the separator drawn before it
+   inside its own box: a line breaks before the whole item, never after a
+   stray "·" at the end of one. */
+.agent-meta .meta-item { white-space: nowrap; }
+.agent-meta .meta-item::before { content: "·\00a0"; color: var(--muted); }
 .agent-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
   color: var(--muted); margin: 4px 0 18px; }
 .agent-meta b { color: var(--text); font-weight: 600; }
@@ -1537,10 +1548,83 @@ a.agents-open {
   /* The home's three cards are one column here: side by side they ran
      off the screen (the second card ended past the right edge). */
   .home-cards { grid-template-columns: 1fr; }
-  /* The runner's tab row wraps instead of pushing the last tab off the
-     screen; the tabs inside it wrap the same way. */
-  .runner-tabs-row { flex-wrap: wrap; }
-  .runner-tabs-slot .tabs { flex-wrap: wrap; }
+  /* Tabs stay on one line: the row scrolls sideways with no visible
+     scrollbar instead of breaking the words inside the buttons. */
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { white-space: nowrap; flex: none; }
+  /* The head's button goes under the lead: beside it the lead is squeezed
+     to a few words per line (Models, Network, Secrets). */
+  .head.head-side { flex-direction: column; align-items: flex-start; }
+  /* The search takes the whole line and the chips sit together under it. */
+  .table-tools { flex-wrap: wrap; }
+  .table-tools .table-search { flex: 1 1 100%; }
+  /* A chip is 40px, the touch minimum and not a box: the filter chip's own
+     rule carries two classes, so it is named here too. The outline is an
+     inset shadow and not a border, so the 40px box holds the 40px control
+     inside it and the chip is 40 and not 42. */
+  .chip, .chip.table-filter-wrap {
+    min-height: 40px; padding: 0 10px;
+    border: 0; box-shadow: inset 0 0 0 1px var(--border);
+  }
+  .chip .chip-value, .chip select { min-height: 40px; padding: 0; }
+  /* The stat strip is two columns here: the right column's border sits on
+     the frame's own border and reads as a stray segment, and an odd last
+     tile spans both columns instead of sitting alone in half a row. */
+  .stats .stat:nth-child(2n) { border-right: 0; }
+  .stats .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* The stacked card's own pieces: the dot column goes (the name cell
+     carries its dot inline), the act column keeps its width, and the
+     label column never takes more than its share so a long label wraps in
+     its own column while the value keeps the rest, right-aligned. */
+  .stack-table td.col-dot { display: none; }
+  .cell-dot-name .dot { display: inline-block; }
+  /* The act row: right inside the card's own padding on every page, at
+     its own height - the pages name the column differently (col-act,
+     cell-act, or none), so the row's contents are what is matched. */
+  .stack-table td.col-act, .stack-table td.cell-act, .stack-table td:has(.row-menu-wrap) {
+    width: auto; justify-content: flex-end; align-items: center;
+  }
+  .stack-table td::before { max-width: 45%; text-align: left; flex: none; }
+  .stack-table td { text-align: right; }
+  .stack-table td > * { min-width: 0; text-align: right; }
+  .stack-table td.detail { text-align: left; }
+  /* A detail cell's own children would otherwise take the right-alignment
+     above: the label is above and the value reads left under it. The label
+     is a block of its own, or an inline value would sit against it. */
+  .stack-table td.detail > * { text-align: left; }
+  .stack-table td.detail::before { display: block; }
+  /* The save bar: the note takes a line, the buttons the ones under it,
+     full width. */
+  .save-bar { flex-direction: column; align-items: stretch; }
+  .save-bar button { width: 100%; }
+  /* A card's subtitle goes under its title, not beside it squeezed. */
+  .card .card-title { flex-direction: column; align-items: flex-start; gap: 0.15rem; }
+  .card-title .card-why { margin-left: 0; }
+  /* The composer: the field takes the row beside Send, End session the
+     line under it. */
+  /* The bare composer: the field takes the row beside Send, End session
+     the line under it at full width. The actions box dissolves so its
+     two buttons are flex items of the bar itself, and the wrapped bar
+     puts the full-width one on the line under the field. */
+  .session-bare .session-send { flex-wrap: wrap; }
+  .session-bare .session-send-actions { display: contents; }
+  .session-bare .end-session { flex: 1 1 100%; }
+  /* Home: the actions keep padding inside the composer's frame, and an
+     approval's buttons take the line under the question. */
+  .home-boxwrap .home-actions { padding: 0.6rem 0.75rem; }
+  .home-wait-row { flex-wrap: wrap; }
+  .home-decide { flex: 1 1 100%; justify-content: flex-end; }
+  /* The models' group row: the name and its tag on one line, the details
+     at full width under it. */
+  .stack-table td:has(.grp-lock) { flex-wrap: wrap; }
+  .stack-table td:has(.grp-lock) > b { order: 1; }
+  .stack-table td:has(.grp-lock) > .grp-lock { order: 2; }
+  .stack-table td:has(.grp-lock) > small { order: 3; flex-basis: 100%; }
+  /* The meta line's separators go here: the gap already separates the
+     items, and a separator drawn before an item would lead a wrapped
+     line as a stray bullet. */
+  .agent-meta .meta-item::before { content: none; }
 
   /* Touch: a thumb meets every button, tab, chip, card link, icon button
      and field on these pages; each is at least 40px tall so a tap lands
@@ -1722,6 +1806,9 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* --- the runner's own page (runners.js): the fleet picker, the tab row,
    the setting's field rows and the runs in the side column. --- */
 .runner-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+/* The phone wears the chip instead of the cards (see the media block
+   after the price grid, which this rule's own width would outrank). */
+.runner-pick-chip { display: none; }
 .rc { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left;
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   color: inherit; font: inherit; cursor: pointer; }
@@ -1731,6 +1818,15 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-tabs-row { display: flex; align-items: flex-end; gap: 14px; }
 .runner-tabs-slot { flex: 1; min-width: 0; }
 .runner-tabs-slot .tabs { margin-bottom: 0; }
+/* The runner's tab row gives its trailing action its own line on a phone:
+   the tabs keep the line to themselves and the action goes under them,
+   left. This block sits after the row's own rule on purpose: a plain rule
+   later in the file would otherwise outrank it, and align-items: flex-end
+   right-aligned the slot and pushed the first tab off the screen. */
+@media (max-width: 700px) {
+  .runner-tabs-row { flex-direction: column; align-items: stretch; }
+  .runner-tabs-row > :last-child { align-self: flex-start; }
+}
 /* A setting is one row: the label with its explanation under it at the
    left, the value a column over, as the mockup's grid writes it. */
 .field { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 16px; padding: 6px 0; }
@@ -1778,9 +1874,20 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    after the rule above on purpose: a plain rule later in the file would
    otherwise outrank it. */
 @media (max-width: 700px) {
-  .prices { grid-template-columns: minmax(0, 1fr) 90px 90px; }
-  .price-head > :last-child { display: none; }
-  .price-row > :last-child { grid-column: 3; justify-self: end; }
+  /* Each price is a small stacked block: the model across the top, the
+     two prices side by side under it, Remove right-aligned under those.
+     Four columns side by side left the model input cut off at the edge. */
+  .prices { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .price-head { display: none; }
+  .price-row > :first-child { grid-column: 1 / -1; }
+  .price-row > :last-child { grid-column: 1 / -1; justify-self: end; }
+}
+/* The runner picker: the chip replaces the cards above the detail, which
+   push it a full screen down on a phone. This block sits after the cards'
+   own rule on purpose: a plain rule later in the file would outrank it. */
+@media (max-width: 700px) {
+  .runner-pick { display: none; }
+  .runner-pick-chip { display: inline-flex; margin: 0 0 0.75rem; }
 }
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */
@@ -1824,6 +1931,17 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    last column takes a share of the width and the dots drift in from the
    right edge instead of sitting at it. */
 .table-wrap table.list-table th.col-act, .table-wrap table.list-table td.col-act { width: 1%; }
+/* The stacked act row, after the rules above on purpose: a plain rule
+   later in the file outranks the phone block, and the act cell kept its
+   one-percent width and the table's 11px padding - the empty strip under
+   the dots on every stacked card. */
+@media (max-width: 700px) {
+  .table-wrap table.list-table.stack-table td.col-act,
+  .table-wrap table.list-table.stack-table td.cell-act,
+  .table-wrap table.list-table.stack-table td:has(.row-menu-wrap) {
+    width: auto; padding: 0.2rem 0; justify-content: flex-end; align-items: center;
+  }
+}
 /* The used-as column keeps its words and its tint on one line: a tint after
    a host is only inline if the column is wide enough for both. */
 .table-wrap table.list-table th.col-used, .table-wrap table.list-table td.col-used { min-width: 22rem; }

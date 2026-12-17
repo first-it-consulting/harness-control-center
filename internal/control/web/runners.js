@@ -331,8 +331,13 @@ export async function runnersView(ui) {
         key: "name", label: "Name", sortable: true,
         render: (s) => {
           const p = problemOf(s);
-          return h("span", { class: "nowrap" }, h("b", {}, s.ref.name),
-            p && h("span", { class: "runner-problem " + p[1] }, p[0]));
+          // The name cell carries its own dot for the phone: stacked, the
+          // row is one card and a dot column of its own would be a row of
+          // its own above the name. The column stays for the wide screen,
+          // where the dot keeps its own 45px and the names line up.
+          return h("span", { class: "cell-dot-name" }, dot(h, dotOf(s)),
+            h("span", { class: "nowrap" }, h("b", {}, s.ref.name),
+              p && h("span", { class: "runner-problem " + p[1] }, p[0])));
         },
       },
       { key: "kind", label: "Kind", sortable: true, render: (s) => s.ref.ssh ? "Server (ssh)" : "This Mac" },
@@ -705,6 +710,20 @@ export async function runnerView(ui, name, tab0) {
 
   // The picker is the fleet in miniature: one card a runner, the one this
   // page is about lit, and the ones that do not answer saying so.
+  // On a phone the cards above the detail push it a full screen down, so
+  // the chip wears the chosen runner and opens the same list over itself.
+  const pickPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  const pickValue = h("button", {
+    type: "button", class: "chip-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Which runner",
+  });
+  const pickChip = h("span", { class: "chip table-filter-wrap runner-pick-chip" },
+    h("span", { class: "chip-label" }, "Runner:"), pickValue,
+    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pickPop);
+  pickValue.addEventListener("click", () => {
+    pickPop.hidden = !pickPop.hidden;
+    pickValue.setAttribute("aria-expanded", pickPop.hidden ? "false" : "true");
+  });
   const loadPick = async () => {
     let views;
     try {
@@ -718,6 +737,12 @@ export async function runnerView(ui, name, tab0) {
     },
       h("span", { class: "n" }, dot(h, pickDot(v)), h("b", {}, v.name)),
       h("small", {}, pickSub(v)))));
+    pickValue.textContent = name;
+    pickPop.replaceChildren(...views.map((v) => h("button", {
+      class: "pop-item" + (v.name === name ? " on" : ""), type: "button",
+      role: "option", "aria-selected": v.name === name ? "true" : "false",
+      onclick: () => { pickPop.hidden = true; location.hash = "#/runner/" + encodeURIComponent(v.name); },
+    }, v.name)));
   };
   const pickDot = (v) => (!v.status && !v.installing ? "r" : v.installing ? "y" : v.status.killed ? "n" : "g");
   const pickSub = (v) => {
@@ -773,6 +798,7 @@ export async function runnerView(ui, name, tab0) {
     h("div", { class: "head" },
       h("div", {}, h("h1", {}, "Runners"),
         h("p", { class: "muted" }, "A runner is a machine that starts the sandboxes. Each one has its own limits, images and blocked tools."))),
+    pickChip,
     pickSlot,
     h("div", { class: "runner-tabs-row" }, tabBar,
       h("button", { type: "button", onclick: () => openAddDialog(ui, loadPick) }, "+ Add runner")),

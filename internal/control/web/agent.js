@@ -348,8 +348,11 @@ export function agentView(deps, opts) {
         (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
       : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk));
-    meta.replaceChildren(...parts.filter(Boolean).flatMap((p, i) => (i
-      ? [h("span", { class: "muted" }, "·"), p] : [p])));
+    // Each item is one nowrap unit with the separator drawn before it
+    // inside its own box: a line breaks before the whole item, never
+    // after a stray "·" at the end of one.
+    meta.replaceChildren(...parts.filter(Boolean).map((p, i) => (i
+      ? h("span", { class: "meta-item" }, p) : p)));
 
     paintTabs(mine);
     drawRuns(mine);

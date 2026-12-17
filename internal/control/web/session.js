@@ -44,7 +44,7 @@ export function sessionView(deps, jobPath, job, opts) {
     title: "Enter sends, Shift+Enter starts a new line.",
   });
   const sendBtn = h("button", { class: "primary", type: "submit" }, "Send");
-  const endBtn = h("button", { class: "button", type: "button", onclick: endSession }, "End session");
+  const endBtn = h("button", { class: "button end-session", type: "button", onclick: endSession }, "End session");
 
   const main = h("div", { class: "session-main" },
     bare ? null : h("h2", {}, "Conversation"),
