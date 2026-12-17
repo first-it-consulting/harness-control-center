@@ -3149,6 +3149,109 @@ console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js"})
 }
 
+// TestRunnersListFiguresAndTable checks the Runners list: the figures over
+// the fleet, the rows in the mockup's order (the ones that do not answer
+// first, then the full ones, then the quiet), the update tag on a runner
+// that runs an older version, and the search and status filters.
+func TestRunnersListFiguresAndTable(t *testing.T) {
+	runViewTest(t, `
+const { runnersView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const refs = [
+  { name: "gpu-box-07", ssh: "gpu" },
+  { name: "openclaw-agent-01", ssh: "oc" },
+  { name: "build-12", ssh: "b" },
+  { name: "local", socket: "/run/hcc/runner.sock" },
+  { name: "hcc-dev", ssh: "hcc-dev" },
+];
+const statuses = {
+  "gpu-box-07": { name: "gpu-box-07", ssh: "gpu", error: "connection refused" },
+  "openclaw-agent-01": { name: "openclaw-agent-01", ssh: "oc", error: "connection refused" },
+  "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 4, queued: 3, maxConcurrent: 4, schedules: 1, version: "v0.1.6", lastContact: ago(1) } },
+  "local": { name: "local", status: { target: "local", running: 1, queued: 0, maxConcurrent: 2, schedules: 0, version: "v0.1.6", lastContact: ago(0) } },
+  "hcc-dev": { name: "hcc-dev", ssh: "hcc-dev", status: { target: "server:hcc-dev", running: 0, queued: 0, maxConcurrent: 4, schedules: 2, version: "v0.1.5", lastContact: ago(3) } },
+};
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["hcc-dev"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  // This Mac's runner, set up and idle: the list puts it first, as the
+  // mockup does.
+  if (path === "/api/local") return { ready: true, registered: true, socket: "/run/hcc/runner.sock", setup: { running: 0, steps: [] } };
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+// The update rule the page hands over, over the version above.
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: () => {}, fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+
+// The figures, each in its own strip.
+const stats = byTag(root, "div").filter((d) => (d.className || "") === "stat");
+if (stats.length !== 4) throw new Error("the page has " + stats.length + " figures, not four");
+for (const [i, want] of [
+  ["Runners53 answering"],
+  ["Not answering2see the rows below"],
+  ["Jobs running5of 10 slots"],
+  ["Need an update1older than this Control Center"],
+].entries()) {
+  if (!text(stats[i]).includes(want)) throw new Error("figure " + i + " does not say " + want + ": " + text(stats[i]));
+}
+
+// The rows in the mockup's order, and what each wears beside its name.
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const said = rows().map((tr) => text(tr));
+if (said.length !== 5) throw new Error("the table has " + said.length + " rows: " + said.join(" | "));
+if (!said[0].includes("gpu-box-07") || !said[0].includes("not answering")) throw new Error("row 0: " + said[0]);
+if (!said[1].includes("openclaw-agent-01") || !said[1].includes("not answering")) throw new Error("row 1: " + said[1]);
+if (!said[2].includes("build-12") || !said[2].includes("full, 3 waiting")) throw new Error("row 2: " + said[2]);
+if (!said[3].includes("local")) throw new Error("row 3: " + said[3]);
+if (!said[4].includes("hcc-dev")) throw new Error("row 4: " + said[4]);
+// The runner on an older version wears the tag, and its own version.
+if (!said[4].includes("update") || !said[4].includes("v0.1.5")) throw new Error("the old runner wears no tag: " + said[4]);
+if (said[3].includes("update")) throw new Error("a current runner wears the tag: " + said[3]);
+
+// The search narrows, and clears again.
+const search = byTag(root, "input").find((i) => (i.className || "") === "table-search");
+search.value = "hcc";
+for (const f of search.listeners.input || []) f({});
+if (rows().length !== 1 || !text(rows()[0]).includes("hcc-dev")) throw new Error("search does not narrow: " + rows().length);
+search.value = "";
+for (const f of search.listeners.input || []) f({});
+if (rows().length !== 5) throw new Error("clearing the search does not bring the rows back");
+
+// The status filter narrows to the runners that do not answer.
+const chip = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "Status:");
+chip.click();
+const down = byTag(root, "button").find((b) => (b.className || "").includes("pop-item") && b.textContent === "not answering");
+down.click();
+if (rows().length !== 2) throw new Error("the status filter does not narrow: " + rows().length);
+
+// Every row carries the menu the mockup's "..." is.
+const menus = byTag(root, "button").filter((b) => b.textContent === "⋯");
+if (menus.length !== 2) throw new Error("the rows carry " + menus.length + " menus");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
 // TestRunnerPageUpdateAndDown checks two things the runner page's own
 // screenshots got wrong.
 //
@@ -3173,7 +3276,7 @@ func TestRunnerPageUpdateAndDown(t *testing.T) {
 	}
 	src := string(app)
 	i := strings.Index(src, "let installable = null;")
-	j := strings.Index(src[i:], "// runnerCard is a runner on the overview")
+	j := strings.Index(src[i:], "// runnerView is one runner's page")
 	if i < 0 || j < 0 {
 		t.Fatal("app.js no longer holds the runner page's update helpers")
 	}
@@ -3185,6 +3288,7 @@ func TestRunnerPageUpdateAndDown(t *testing.T) {
 	}
 	runViewTest(t, `
 const { settingsPanel } = await import(new URL("__SETTINGS_JS__"));
+const { runnerActions } = await import(new URL("__RUNNERS_JS__"));
 // append and set mirror app.js: nodes go in as they are, strings become
 // text nodes, and a null child (a part shown only sometimes) is skipped.
 const append = (el, kids) => {
@@ -3207,7 +3311,10 @@ const facts = { version: "1.0.0", target: "hcc-dev", running: 0, queued: 0, maxC
   schedules: 0, lastContact: "2026-12-06T00:00:00Z", images: ["claude-code"] };
 const overSsh = { name: "dev", ssh: "hcc-dev", status: facts };
 const onThisMac = { name: "mac", socket: "/tmp/hcc.sock", status: facts };
-const updates = (r) => runnerActions(r, false, () => {}).filter((b) => b && b.textContent === "Update runner").length;
+const api = async () => { throw new Error("no api in this harness"); };
+const say = () => {};
+const fail = (e) => { throw e; };
+const updates = (r) => runnerActions({ h, api, say, fail, updateTo, hasUpdateButton }, r, false, () => {}).filter((b) => b && b.textContent === "Update runner").length;
 
 // An ssh runner on an older version than this Control Center carries: the
 // button is on the page.
@@ -3279,7 +3386,7 @@ if (text(up).includes("does not answer")) throw new Error("an answering runner i
 if (!text(up).includes("claude-code")) throw new Error("the facts are gone: " + text(up));
 if (!text(up).includes("Version 2.0.0 is available.")) throw new Error("the version note is gone: " + text(up));
 console.log("OK");
-`, map[string]string{"SETTINGS_JS": "settings.js"})
+`, map[string]string{"SETTINGS_JS": "settings.js", "RUNNERS_JS": "runners.js"})
 }
 
 // TestSettingsSaveTakesTheTypedDenyName is hcc-0mox: a name typed into

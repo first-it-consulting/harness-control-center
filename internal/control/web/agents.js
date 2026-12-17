@@ -9,6 +9,7 @@
 import { byProblem, dot, listTable, pageHeader, statRow, tabs } from "./components.js";
 import { ask, cancelQuestion } from "./ask.js";
 import { TERMINAL, why } from "./states.js";
+import { relTime } from "./format.js";
 
 // TABS are the four ways the mockup lets a person narrow the list at a
 // glance; the status filter below the tabs says the same thing in one
@@ -41,25 +42,6 @@ function lastRun(a) {
   if (a.status === "scheduled") return ["info", "scheduled", "n"];
   if (a.status === "unknown") return ["mute", "cannot tell", "n"];
   return ["mute", "never ran", "n"];
-}
-
-// relTime says when something last happened in the words the mockup uses:
-// "now", "N min ago", a time of day, "yesterday", or the date. A dash for
-// nothing at all.
-function relTime(s, fmtTime) {
-  const t = s ? new Date(s) : null;
-  if (!t || Number.isNaN(t.getTime())) return "—";
-  const now = new Date();
-  const mins = (now - t) / 60000;
-  if (mins < 2) return "now";
-  if (mins < 60) return Math.round(mins) + " min ago";
-  if (t.toDateString() === now.toDateString()) return fmtTime(s);
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (t.toDateString() === yesterday.toDateString()) return "yesterday";
-  // The mockup's old dates are short ("Dec 11"), never a bare ISO date.
-  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getMonth()] + " " + t.getDate();
 }
 
 function tokensWord(n) {

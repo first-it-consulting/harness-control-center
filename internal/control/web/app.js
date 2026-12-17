@@ -6,6 +6,7 @@ import { homeView, confirmBody, confirmActions, computerActCard } from "./home.j
 import { runConfirmBody } from "./runconfirm.js";
 import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
+import { runnersView, runnerFields, runnerActions } from "./runners.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
 import { toolCacheCard } from "./toolcache.js";
@@ -495,7 +496,7 @@ function route() {
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
-    runners: () => runnersView(),
+    runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, setInstallable: (v) => { installable = v; }, deviceName }),
     runner: (n) => runnerView(n),
     credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
@@ -776,164 +777,6 @@ async function runDialog(doc) {
   dialog.showModal();
 }
 
-// --- runners ---
-
-// runnerFields returns the inputs for a runner entry, filled from ref, and
-// a function that reads them back.
-function runnerFields(ref) {
-  const name = h("input", { required: true, placeholder: "build-box", pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?" });
-  const kind = h("select", {}, h("option", { value: "ssh" }, "over ssh"), h("option", { value: "socket" }, "on this computer"));
-  // Over ssh, a host from your ssh configuration, or any other you type.
-  const other = ""; // no ssh alias is empty
-  const host = h("select", {}, ...sshHosts.map((v) => h("option", { value: v }, v)), h("option", { value: other }, "Other host…"));
-  const where = h("input", { autocomplete: "off" });
-  const sync = () => {
-    const ssh = kind.value === "ssh";
-    host.hidden = !ssh || sshHosts.length === 0;
-    where.hidden = ssh && !host.hidden && host.value !== other;
-    where.required = !where.hidden;
-    where.placeholder = ssh ? "ssh host, e.g. user@10.0.0.5" : "/run/hcc/runner.sock";
-  };
-  kind.addEventListener("change", () => {
-    where.value = kind.value === "socket" ? "/run/hcc/runner.sock" : "";
-    sync();
-  });
-  host.addEventListener("change", () => {
-    sync();
-    if (!where.hidden) where.focus();
-  });
-  if (ref) {
-    name.value = ref.name;
-    kind.value = ref.socket ? "socket" : "ssh";
-    where.value = ref.socket || ref.ssh;
-    host.value = sshHosts.includes(ref.ssh) ? ref.ssh : other;
-  } else if (sshHosts.length > 0) {
-    host.value = sshHosts[0];
-  }
-  sync();
-  const read = () => {
-    const out = { name: name.value };
-    out[kind.value] = kind.value === "ssh" && !host.hidden && host.value !== other ? host.value : where.value;
-    // Kept as it was: the UI does not show it.
-    if (kind.value === "ssh" && ref && ref.remoteSocket) out.remoteSocket = ref.remoteSocket;
-    return out;
-  };
-  return { labels: [h("label", {}, "Name", name), h("label", {}, "Reached", kind), h("label", {}, "Address", host, where)], read };
-}
-
-// Host aliases from ~/.ssh/config, loaded with the runners page.
-let sshHosts = [];
-
-async function runnersView() {
-  try {
-    sshHosts = (await api("GET", "/api/ssh-hosts")).hosts;
-  } catch {
-    sshHosts = []; // only suggestions
-  }
-  const list = h("div", { class: "grid" });
-  // The form lives in the shared dialog, opened from the top-right button:
-  // with many runners the list would otherwise push it far down. Stacked
-  // (form-stack), not the old inline row, so the address field's select and
-  // its input line up under one label instead of lifting it above the rest.
-  const openAdd = () => {
-    const fields = runnerFields();
-    const form = h("form", { class: "form-stack", onsubmit: async (ev) => {
-      ev.preventDefault();
-      const ref = fields.read();
-      try {
-        await api("POST", "/api/runners", ref);
-        say("Added runner " + ref.name + ".");
-        dialog.close();
-        runnersView();
-      } catch (err) {
-        fail(err);
-      }
-    } },
-      h("h2", {}, "Add a runner"),
-      h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its card can install the runner for you, and when a newer version is available, update it."),
-      ...fields.labels,
-      h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner"),
-        h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
-    set(dialog, form);
-    dialog.showModal();
-  };
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Runners"),
-        h("p", { class: "muted" }, "Machines that run agents. Runners enforce every limit themselves; this list only says how to reach them.")),
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: openAdd }, "Add a runner"))),
-    list);
-  // Every card shows at once and fills in when its runner answers, so a
-  // slow or unreachable runner holds up only its own card.
-  const cards = new Map(); // runner name → its card, while shown
-  const busy = new Set(); // runners being asked
-  // This Mac's runner (ADR-0016) is one card, always first: while it is
-  // not set up or not running, a setup card stands in its place; once it
-  // runs, its runner card carries the setup's own buttons.
-  let local = null; // GET /api/local, when this computer can run agents
-  let isLocal = () => false;
-  const extraFor = (r) => {
-    if (!isLocal(r)) return null;
-    const p = localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
-    return p.ready ? p : null;
-  };
-  const refresh = (ref) => {
-    if (busy.has(ref.name)) return;
-    busy.add(ref.name);
-    const key = JSON.stringify(ref);
-    api("GET", "/api/runners/" + encodeURIComponent(ref.name))
-      .then((v) => {
-        const old = cards.get(ref.name);
-        if (!old || old.dataset.ref !== key) return; // removed or changed meanwhile
-        const card = runnerCard(v, false, extraFor(v));
-        card.dataset.ref = old.dataset.ref;
-        old.replaceWith(card);
-        cards.set(ref.name, card);
-      })
-      .catch(() => {}) // the next round tries again
-      .finally(() => busy.delete(ref.name));
-  };
-  const load = async () => {
-    let runners;
-    try {
-      installable = await api("GET", "/api/runner-version").catch(() => null);
-      runners = await api("GET", "/api/runners?status=false");
-      const l = await api("GET", "/api/local").catch(() => null);
-      local = l && !l.supported ? l : null;
-    } catch (err) {
-      fail(err);
-      return;
-    }
-    const parts = local && localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
-    const arranged = arrangeRunners(runners, local, parts && parts.ready);
-    runners = arranged.runners;
-    isLocal = arranged.isLocal;
-    const setupCard = arranged.setup && h("div", { class: "card local" }, h("h3", {}, "This Mac"), ...parts.body);
-    // Follow a running setup step by step; stop when the page is gone.
-    if (parts && parts.running) setTimeout(() => list.isConnected && load(), 1000);
-    if (runners.length === 0) {
-      cards.clear();
-      set(list, setupCard || h("div", { class: "empty" }, "No runners yet. Add one below."));
-      return;
-    }
-    // Keep shown cards; add new runners as pending, drop removed ones.
-    const next = runners.map((ref) => {
-      const key = JSON.stringify(ref);
-      const card = cards.get(ref.name);
-      return card && card.dataset.ref === key ? card : runnerCard(ref, true, extraFor(ref));
-    });
-    cards.clear();
-    runners.forEach((ref, i) => {
-      next[i].dataset.ref = JSON.stringify(ref);
-      cards.set(ref.name, next[i]);
-    });
-    set(list, setupCard, ...next);
-    runners.forEach(refresh);
-  };
-  await load();
-  every(5000, load);
-}
-
 // installable is the version an install or update would put on a server
 // ({version} or {error}), as the runners page last asked.
 let installable = null;
@@ -966,7 +809,7 @@ function elapsed(since) {
   return secs < 60 ? secs + " s" : Math.floor(secs / 60) + " min " + (secs % 60) + " s";
 }
 
-// runnerCard shows a runner; pending while it has not answered yet.
+// runnerBadge shows a runner; pending while it has not answered yet.
 function runnerBadge(r, pending) {
   const st = r.status;
   if (r.installing) return badge(st ? "updating…" : "installing…", "queued", "installing");
@@ -1009,65 +852,15 @@ function statusCard(el, r, update) {
       : null);
 }
 
-// runnerActions are the buttons a runner offers wherever it is shown;
-// after is called once one of them changed something.
-function runnerActions(r, pending, after) {
-  const st = r.status;
-  const update = updateTo(r) || r.localUpdate || "";
-  const path = "/api/runners/" + encodeURIComponent(r.name);
-  const act = (what, msg) => async () => {
-    try {
-      await api("POST", path + "/" + what);
-      say(msg);
-      after();
-    } catch (err) {
-      fail(err);
-    }
-  };
-  return [
-    st && !st.killed && h("button", { class: "danger", onclick: act("kill", "Stopping every job on " + r.name + ".") }, "Stop all jobs"),
-    st && st.killed && h("button", { onclick: act("resume", r.name + " accepts jobs again. Its schedules stay paused until you resume them.") }, "Accept jobs again"),
-    r.installing && r.ssh && h("button", { class: "primary", onclick: () => installRunner(r, update || (st && st.version), after) }, "Show progress"),
-    !r.installing && r.ssh && !pending && !st && h("button", { class: "primary", onclick: () => installRunner(r, undefined, after) }, "Install Runner"),
-    hasUpdateButton(r) && h("button", { class: "primary", onclick: () => r.localUpdate ? updateLocal(r, after) : installRunner(r, update, after) }, "Update runner"),
-  ];
-}
-
-// runnerCard is a runner on the overview: the essentials, the actions,
-// and a click away from its page.
-// local: this Mac's setup parts (localParts) when r is this Mac's runner.
-function runnerCard(r, pending, local) {
-  const st = r.status;
-  const update = updateTo(r) || r.localUpdate || "";
-  const href = "#/runner/" + encodeURIComponent(r.name);
-  const card = h("div", { class: "card clickable" },
-    h("h3", {}, h("a", { href }, r.name), " ", runnerBadge(r, pending)),
-    h("p", { class: "muted" }, r.ssh ? "ssh " + r.ssh : local || (st && st.target === "local") ? "This Mac" : "On this computer",
-      local && " · runs agents in VMs of Apple's Virtualization framework, starts at login"),
-    installingNotice(r),
-    ...(local ? local.body : []),
-    st && h("dl", { class: "facts" },
-      h("dt", {}, "Target"), h("dd", {}, st.target),
-      h("dt", {}, "Jobs"), h("dd", {}, st.running + " of " + st.maxConcurrent + " running" + (st.queued ? ", " + st.queued + " waiting" : "")),
-      h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules)),
-      h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && " ", update && badge("update available", "queued", "update-available"))),
-    r.error && h("div", { class: "error-box" }, r.error),
-    h("div", { class: "actions" }, ...runnerActions(r, pending, runnersView), ...(local ? local.actions : []), h("a", { class: "button", href }, "Edit")));
-  // The whole card opens the runner's page, except its buttons and links.
-  card.addEventListener("click", (ev) => {
-    if (!ev.target.closest("button, a, input, select, textarea, summary")) location.hash = href;
-  });
-  return card;
-}
-
 // runnerView is one runner's page: status, settings, connection, tools
 // and plugins. The status parts follow the runner; the forms stay as the
 // person left them.
 async function runnerView(name) {
+  let hosts = [];
   try {
-    sshHosts = (await api("GET", "/api/ssh-hosts")).hosts;
+    hosts = (await api("GET", "/api/ssh-hosts")).hosts;
   } catch {
-    sshHosts = [];
+    hosts = []; // only suggestions
   }
   const path = "/api/runners/" + encodeURIComponent(name);
   let r;
@@ -1119,7 +912,7 @@ async function runnerView(name) {
     const update = updateTo(r) || r.localUpdate || "";
     set(head,
       h("div", {}, h("h1", {}, r.name, " ", runnerBadge(r, false)), h("p", { class: "muted" }, r.ssh ? "Reached over ssh: " + r.ssh : "On this computer: " + r.socket)),
-      h("div", { class: "actions" }, ...runnerActions(r, false, reload),
+      h("div", { class: "actions" }, ...runnerActions({ h, api, say, fail, updateTo, hasUpdateButton }, r, false, reload),
         h("button", { onclick: async () => {
           if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
           try {
@@ -1148,7 +941,7 @@ async function runnerView(name) {
   const settings = h("div", { class: "card" }, h("h2", {}, "Settings"),
     r.status ? settingsPanel({ h, api, set, say, canUpdate: () => hasUpdateButton(r) }, r, reload)
       : h("p", { class: "muted" }, "Settings can be changed while the runner answers."));
-  const fields = runnerFields(r);
+  const fields = runnerFields(h, r, hosts);
   const problem = h("div", {});
   const connection = h("form", { class: "card", onsubmit: async (ev) => {
     ev.preventDefault();
@@ -1178,128 +971,6 @@ async function runnerView(name) {
     h("div", { class: "stack" }, connection, tools, plugins, settings),
     h("div", { class: "stack runner-side" }, status, jobs)));
   every(5000, reload);
-}
-
-// updateLocal restarts the Mac's own runner with this Control Center's
-// hcc (it runs the same program file), after the usual setup checks.
-async function updateLocal(r, after = runnersView) {
-  const st = r.status;
-  if (st && st.running + st.queued > 0) {
-    fail(new Error("Jobs are running or queued on " + r.name + ". Updating restarts it and would end them: wait until they finish, or stop them first."));
-    return;
-  }
-  if (!(await ask("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay."))) return;
-  try {
-    await api("POST", "/api/local/setup");
-    say("Updating the runner on this Mac…");
-  } catch (err) {
-    fail(err);
-  }
-  after();
-}
-
-// installRunner asks before making system changes on an ssh host, then
-// follows the installer's progress without blocking the page. With
-// version, it updates the runner that answers there, keeping its target.
-function installRunner(r, version, after = runnersView) {
-  const st = version ? r.status : null;
-  const target = h("input", { required: true, pattern: "server:[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", value: st ? st.target : "server:" + r.name, autocomplete: "off", readonly: !!st });
-  const password = h("input", { type: "password", autocomplete: "off", placeholder: "only if sudo asks for one" });
-  const confirmBox = h("input", { type: "checkbox" });
-  const verb = st ? "Update" : "Install";
-  const start = h("button", { class: "primary", disabled: true }, st ? "Update runner" : "Install Runner");
-  const problem = h("div");
-  const log = h("pre", { class: "console", hidden: true });
-  let timer = null;
-  let succeeded = false;
-
-  const clearTimer = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-  };
-  dialog.addEventListener("close", () => {
-    clearTimer();
-    if (succeeded) after();
-  }, { once: true });
-  confirmBox.addEventListener("change", () => { start.disabled = !confirmBox.checked; });
-
-  const poll = async () => {
-    clearTimer();
-    let st;
-    try {
-      st = await api("GET", pathForInstall(r));
-    } catch (err) {
-      set(problem, h("div", { class: "error-box" }, err.message));
-      return;
-    }
-    if ((st.log || []).length > 0) {
-      log.hidden = false;
-      log.textContent = st.log.join("\n");
-      log.scrollTop = log.scrollHeight;
-    }
-    if (st.running) {
-      timer = setTimeout(poll, 2000);
-      return;
-    }
-    if (st.error) {
-      set(problem, h("div", { class: "error-box" }, st.error));
-      start.disabled = false;
-      return;
-    }
-    succeeded = true;
-    say(verb + "d the runner on " + r.ssh + ".");
-    set(problem, h("div", { class: "warn-box" }, verb + "d. Close this window to refresh the runner card."));
-  };
-
-  const form = h("form", { method: "dialog", onsubmit: async (ev) => {
-    ev.preventDefault();
-    start.disabled = true;
-    set(problem);
-    const body = { target: target.value.trim(), confirmed: true };
-    if (password.value !== "") body.sudoPassword = password.value;
-    password.value = "";
-    try {
-      await api("POST", pathForInstall(r), body);
-      log.hidden = false;
-      log.textContent = "Starting…";
-      poll();
-    } catch (err) {
-      start.disabled = false;
-      set(problem, h("div", { class: "error-box" }, err.message));
-    }
-  } },
-  h("h1", {}, verb + " runner on " + r.name),
-  // The install dialog no longer names tools: with on-demand packages
-  // (ADR-0026) an agent installs what its harness lists, and rebuilding an
-  // image to change a catalog is obsolete. The route refuses a tools field.
-  st
-    ? h("p", {}, "This updates the runner on ", h("code", {}, r.ssh), " from " + (st.version || "an unknown version") + " to " + version +
-      ": it replaces its programs, rebuilds the VM images if they changed, and restarts its service. Its credentials and settings stay.")
-    : h("p", {}, "This installs the Linux x86_64 runner on ", h("code", {}, r.ssh), ": it creates the unprivileged hcc-runner user, grants it one sudo rule for hcc-helper, builds the VM images, and starts its systemd service."),
-  st && st.running + st.queued > 0 && h("div", { class: "warn-box" },
-    "Jobs are running or queued there. Restarting would end them, so the update waits until they are done (or stopped)."),
-  h("p", { class: "muted" }, "Your ssh keys are used. The sudo password, if needed, is sent once over that ssh connection and is not stored. This first installer needs the Control Center to be the bin/hcc of an hcc source checkout (or HCC_SOURCE_DIR set to one)."),
-  h("div", { class: "form-stack" },
-    h("label", {}, "Target name used by agents", target),
-    h("label", {}, "Sudo password on " + r.ssh, password),
-    h("label", { class: "check" }, confirmBox, "I want to " + verb.toLowerCase() + " the runner and make these system changes on " + r.ssh + ".")),
-  problem,
-  log,
-  h("div", { class: "actions" }, start, h("button", { type: "button", onclick: () => dialog.close() }, "Close")));
-  set(dialog, form);
-  dialog.showModal();
-  // Already running (started earlier, or in another tab): follow it.
-  if (r.installing) {
-    confirmBox.checked = true;
-    confirmBox.disabled = true;
-    log.hidden = false;
-    log.textContent = "Following the " + verb.toLowerCase() + " in progress…";
-    poll();
-  }
-}
-
-function pathForInstall(r) {
-  return "/api/runners/" + encodeURIComponent(r.name) + "/install";
 }
 
 // --- approvals (shown on every page) ---

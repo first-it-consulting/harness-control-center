@@ -175,7 +175,9 @@ export function listTable(h, opts) {
     sels[f.id] = { set(value) { f.value = value; drawList(); } };
     return wrap;
   });
-  const tools = h("div", { class: "table-tools" }, opts.lead || null, search, ...filters);
+  // The trail is whatever the page puts at the right end of the tools row:
+  // the runners list says "Problems first" there, as its mockup does.
+  const tools = h("div", { class: "table-tools" }, opts.lead || null, search, ...filters, opts.trail || null);
 
   // The sign each sortable header wears, updated by draw(): a faint
   // two-way arrow while the column is not the sort, the direction on the
@@ -198,6 +200,10 @@ export function listTable(h, opts) {
       : c.label))));
   const tbody = h("tbody");
   const table = h("table", { class: "list-table stack-table" }, head, tbody);
+  // The mockups disagree about the sort signs: the agents list shows none
+  // until a header is hovered, the runners list wears a faint one on every
+  // sortable header. The page says which it wears.
+  if (opts.sortSigns) table.classList.add("sorted-heads");
 
   const count = h("span", { class: "page-count" });
   // The rows-per-page menu is the same chip as the filters: the chosen

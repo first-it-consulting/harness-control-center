@@ -458,6 +458,11 @@ a.card:hover { border-color: var(--muted); }
 .th-sign { color: var(--muted); font-size: 0.7rem; visibility: hidden; }
 .th-sort:hover .th-sign, .th-sort:focus-visible .th-sign, .th-sign.on { visibility: visible; }
 .th-sign.on { color: var(--text); }
+/* The runners list wears a faint sign on every sortable header, as its
+   mockup does; the agents list keeps the signs for a hovered header. */
+.sorted-heads .th-sign { visibility: visible; opacity: 0.5; }
+.sorted-heads .th-sort:hover .th-sign, .sorted-heads .th-sign.on { opacity: 1; }
+.table-tools .table-trail { margin-left: auto; color: var(--muted); }
 
 /* --- the save bar (components.js): the foot of a long form, pinned to the
    bottom of the window while the form is taller than the screen. It reads
@@ -1576,6 +1581,13 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .stat b.warn { color: var(--warning); }
 .stat-sub .good { color: var(--good); }
 .stat-sub .bad { color: var(--critical); }
+/* The runners list: the figure a problem wears its colour in, and the
+   words beside a runner's name that say what is wrong with it. */
+.stat b.bad { color: var(--critical); }
+.runner-problem { margin-left: 8px; font-size: 12px; }
+.runner-problem.bad { color: var(--critical); }
+.runner-problem.warn { color: var(--warning); }
+.runner-problem.mute { color: var(--muted); }
 /* The risk tag: a tinted chip, red for the runs that can hurt, green for
    the ones that cannot. */
 .risk { font-size: 11px; border-radius: 6px; padding: 1px 7px;
