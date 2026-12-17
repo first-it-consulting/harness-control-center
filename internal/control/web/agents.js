@@ -255,3 +255,14 @@ export function agentsView(deps, opts) {
 
   return { root, load, set };
 }
+
+// paintThenLoad is how the agents page starts: it paints the sidebar's
+// last answer first, if there is one, and then runs the page's own reads.
+// The poll carries the agents, but the jobs and the spend of today are the
+// page's, and only load() fetches them - painting from the cache and
+// returning there left the figures counting an empty list while the rows,
+// fed by the poll, showed runs of today.
+export async function paintThenLoad(page, cached) {
+  if (cached) page.set((cached.agents) || [], (cached.errors) || {});
+  await page.load();
+}

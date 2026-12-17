@@ -1,7 +1,7 @@
 // Harness Control Center UI.
 
 import { dashboardView } from "./dashboard.js";
-import { agentsView } from "./agents.js";
+import { agentsView, paintThenLoad } from "./agents.js";
 import { homeView, confirmBody, confirmActions, computerActCard } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
@@ -483,13 +483,8 @@ async function agentsPage() {
   // the same answer here. Two 5s polls of the same document would only
   // double the fan-out to every runner over ssh.
   onPageLeave(shell.subscribeAgents((d) => page.set((d && d.agents) || [], (d && d.errors) || {})));
-  const now = shell.agentsNow();
-  if (now) {
-    page.set((now.agents) || [], (now.errors) || {});
-    return;
-  }
   try {
-    await shell.refreshAgents();
+    await paintThenLoad(page, shell.agentsNow());
   } catch (err) {
     fail(err);
   }

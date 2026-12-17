@@ -60,6 +60,29 @@ let serveOut = "";
 serve.stdout.on("data", (d) => { serveOut += d; });
 serve.stderr.on("data", (d) => { serveOut += d; });
 
+// A fake runner on a Unix socket: it answers the runner's read-only API
+// with one job that finished today, so the Agents page's "Runs today"
+// figure has something true to count. Nothing is ever started on it.
+const http = await import("node:http");
+const fakeSock = dir + "/fake-runner.sock";
+const fake = http.createServer((req, res) => {
+  const send = (code, body) => {
+    res.writeHead(code, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (req.method === "GET" && req.url === "/v1/jobs") {
+    const at = new Date().toISOString();
+    return send(200, [{ id: "smoke-today-1", harness: "smoke-agent", state: "succeeded", created: at, started: at, finished: at }]);
+  }
+  if (req.method === "GET" && req.url === "/v1/schedules") return send(200, []);
+  if (req.method === "GET" && req.url === "/v1/approvals") return send(200, []);
+  if (req.method === "GET" && req.url === "/v1/info") {
+    return send(200, { target: "server:smoke-fake", images: [], maxConcurrent: 2, maxDiskMiB: 1024, running: 0, queued: 0, killed: false, schedules: 0, version: "v0.1.6" });
+  }
+  return send(404, { error: "no such path" });
+});
+await new Promise((r) => fake.listen(fakeSock, r));
+
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/network", "#/credentials",
   "#/tools", "#/dashboard", "#/devices", "#/signin-settings"];
@@ -503,6 +526,52 @@ try {
     }
   }
 
+  // The Agents page's figures count the jobs of today: the fake runner
+  // answers with one finished job of today, so "Runs today" has to read at
+  // least one. It read zero while the page painted its rows from the
+  // sidebar's cached payload and never fetched the jobs of its own.
+  phase = "agents figures";
+  {
+    const mark = problems.length;
+    // The fake runner joins only for this check and leaves again: while it
+    // is on the list the agent page fetches its job's details and the Runs
+    // page stops being empty, and neither belongs to the fleet the rest
+    // of the run walks. The path is a Node variable; this runs in the
+    // page, so it goes in as text.
+    await evalJS(`(async () => {
+      const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
+      const reg = await fetch("/api/runners", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ name: "smoke-fake", socket: ${JSON.stringify(fakeSock)} }) });
+      return reg.status;
+    })()`, true);
+    await sleep(2000);
+    const res = await evalJS(`(async () => {
+      location.hash = "#/agents";
+      let stats = [];
+      for (let i = 0; i < 60 && !stats.length; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        stats = [...document.querySelectorAll("#view .stat")];
+      }
+      if (!stats.length) return "the figures never rendered";
+      const runs = stats.map((s) => s.textContent || "").find((t) => t.indexOf("Runs today") >= 0);
+      const m = runs && runs.match(/Runs today(\\d+)/);
+      if (!m) return "no Runs today figure: " + runs;
+      if (Number(m[1]) < 1) return "Runs today reads " + m[1] + " with a finished job seeded today";
+      return "clean";
+    })()`, true);
+    await evalJS(`(async () => {
+      const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
+      const del = await fetch("/api/runners/smoke-fake", { method: "DELETE", headers: { "X-HCC-Session": s } });
+      return del.status;
+    })()`, true);
+    const got = problems.slice(mark);
+    if (res !== "clean" || got.length) {
+      problems.push({ phase: "agents figures", text: String(res) });
+      console.log("agents figures".padEnd(21) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    } else {
+      console.log("agents figures".padEnd(21) + "clean");
+    }
+  }
+
   // The row guard on the two lists whose rows open a page: the dots open
   // their menu and leave the hash alone, and the row's name opens the page
   // - the click that belongs to the row and the click that belongs to its
@@ -576,6 +645,7 @@ try {
     // the exit first and then retry a few times.
     await Promise.race([new Promise((r) => chrome.once("exit", r)), sleep(5000)]);
   }
+  fake.close();
   serve.kill();
   await sleep(500);
   try {

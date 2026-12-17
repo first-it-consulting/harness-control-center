@@ -432,6 +432,38 @@ func TestAgentsListUsesTheTable(t *testing.T) {
 	runViewTest(t, agentsBody, map[string]string{"AGENTS_JS": "agents.js"})
 }
 
+// TestAgentsPaintThenLoads pins the fix for the figures that counted an
+// empty list: the agents page paints the sidebar's last answer first and
+// then still runs its own reads, because the poll carries the agents but
+// only load() fetches the jobs and the spend of today.
+func TestAgentsPaintThenLoads(t *testing.T) {
+	body := `
+const { paintThenLoad } = await import(new URL("__AGENTS_JS__"));
+const calls = [];
+const page = {
+  set: (...a) => calls.push(["set", a]),
+  load: async () => calls.push(["load", []]),
+};
+const cached = { agents: [{ name: "warm" }], errors: { r: "unreachable" } };
+// A warm cache paints, and the page's own reads still run: skipping them
+// left "Runs today" at 0 while the rows, fed by the poll, showed runs.
+await paintThenLoad(page, cached);
+const order = calls.map((c) => c[0]).join(",");
+if (order !== "set,load") throw new Error("warm cache: wanted set,load got " + order);
+const painted = calls[0][1];
+if (painted.length !== 2 || painted[0].length !== 1 || painted[0][0].name !== "warm") {
+  throw new Error("the cache's agents are not what the set got");
+}
+if (painted[1] !== cached.errors) throw new Error("the set did not get the cache's errors");
+// A cold start loads without painting anything.
+calls.length = 0;
+await paintThenLoad(page, null);
+if (calls.map((c) => c[0]).join(",") !== "load") throw new Error("cold start painted or skipped the load");
+console.log("OK");
+`
+	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
 // TestHomePage checks the first page a new person sees: the one question,
 // the choices that decide what the agent may touch, and the safety promise
 // of the template it is built from.
