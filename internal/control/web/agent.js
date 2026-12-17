@@ -138,7 +138,7 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
   let tab = "conversation";
@@ -344,7 +344,7 @@ export function agentView(deps, opts) {
     parts.push(j || runner ? h("span", {}, "runs on ", h("b", {}, (j && j.runner) || runner)) : null);
     const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
     parts.push(lastRun
-      ? h("span", {}, "last run " + fmtTime(lastRun.finished) +
+      ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
         (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
       : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk));
@@ -367,7 +367,7 @@ export function agentView(deps, opts) {
       h("h3", { class: "card-title" }, "Runs"),
       h("ul", { class: "agent-runs" }, mine.slice(0, MAX_RUNS).map((k) => h("li", { class: "agent-run" },
         h("a", { href: agentHash(k) }, k.id),
-        h("span", { class: "muted" }, " " + plainState(k.state) + (k.finished ? " " + fmtTime(k.finished) : "")))))));
+        h("span", { class: "muted" }, " " + plainState(k.state) + (k.finished ? " " + fmtWhen(k.finished) : "")))))));
   }
 
   function drawMaydo(c, j, mine, scheds, hasCheck) {
@@ -421,7 +421,7 @@ export function agentView(deps, opts) {
       section("Schedule", scheds.length === 0 ? h("p", { class: "muted" }, "It runs when you start it.")
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
-          " " + sc.state + (sc.nextRun ? ", next " + fmtTime(sc.nextRun) : ""),
+          " " + sc.state + (sc.nextRun ? ", next " + fmtWhen(sc.nextRun) : ""),
           // Same warning as the Schedules page: this one will fail. A
           // finished schedule can not fire again, so it stays quiet.
           sc.offConnection && sc.state !== "finished"
@@ -454,7 +454,7 @@ export function agentView(deps, opts) {
           h("span", {}, "State"), h("span", {}, statePill(h, j ? j.state : "unknown")),
           h("span", {}, "Runner"), h("span", {}, (j && j.runner) || "unknown"),
           h("span", {}, "Model"), h("span", { class: "mono" }, (j && j.model) || "not known until a run reports it"),
-          h("span", {}, "Started"), h("span", {}, j && j.started ? fmtTime(j.started) : "-"),
+          h("span", {}, "Started"), h("span", {}, j && j.started ? fmtWhen(j.started) : "-"),
           // The mockup's card has no supervised case; when there is one, the
           // page still says who decides for this agent.
           j && j.supervisor ? h("span", {}, "Supervised by") : null,
@@ -613,7 +613,7 @@ export function agentView(deps, opts) {
       h("h2", {}, "It asks to: ", (a.actions || []).join(", ")),
       h("p", {}, h("code", {}, a.method + " " + a.host + a.path)),
       a.details && a.details.length > 0 && h("ul", {}, a.details.map((d) => h("li", {}, h("code", {}, d)))),
-      h("p", { class: "muted" }, "It refuses itself at " + fmtTime(a.expires) + " if nobody decides."),
+      h("p", { class: "muted" }, "It refuses itself at " + fmtWhen(a.expires) + " if nobody decides."),
       h("div", { class: "actions" },
         h("button", { class: "primary", type: "button", onclick: decide(true) }, "Approve"),
         h("button", { class: "danger", type: "button", onclick: decide(false) }, "Deny")));

@@ -49,3 +49,26 @@ export function fmtTime(s, locale) {
   const d = new Date(s);
   return isNaN(d) ? NO_AGE : d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
+
+// fmtWhen says a moment with as much date as it needs: today is the clock
+// alone ("9:00 AM"), the days around it name the day ("tomorrow 9:00 AM",
+// "Mon 9:00 AM"), and anything further out carries its short date
+// ("Dec 20, 9:00 AM"). A time that is not today must never lose its date,
+// and a time that is today must not wear one. `now` and `locale` are
+// parameters so a test can pin the answer; pages pass neither.
+export function fmtWhen(s, now, locale) {
+  if (!s) return NO_AGE;
+  const d = new Date(s);
+  if (isNaN(d)) return NO_AGE;
+  const at = now ? new Date(now) : new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const diff = Math.round((day(d) - day(at)) / 86400000);
+  const clock = fmtTime(d, locale);
+  if (diff === 0) return clock;
+  if (diff === 1 || diff === -1) {
+    const rel = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(diff, "day");
+    return rel + " " + clock;
+  }
+  if (diff > -7 && diff < 7) return d.toLocaleDateString(locale, { weekday: "short" }) + " " + clock;
+  return d.toLocaleDateString(locale, { month: "short", day: "numeric" }) + ", " + clock;
+}

@@ -9,9 +9,9 @@ import { ask } from "./ask.js";
 const SCHEDULE_COLUMNS = ["State", "Harness", "Runner", "When", "Runs", "Next run", "Last run", "Detail"];
 
 // schedulesView renders the page (ui.show) and keeps it fresh (ui.every).
-// deps come in as ui: { h, api, set, show, fail, badge, fmtTime, every }.
+// deps come in as ui: { h, api, set, show, fail, badge, fmtTime, fmtWhen = fmtTime, every }.
 export async function schedulesView(ui) {
-  const { h, api, set, show, fail, badge, fmtTime, every } = ui;
+  const { h, api, set, show, fail, badge, fmtTime, fmtWhen = fmtTime, every } = ui;
   const body = h("tbody");
   const errors = h("div");
   show(
@@ -46,7 +46,7 @@ export async function schedulesView(ui) {
 // at a switched-off connection will fail when it fires, so the row says so -
 // but a finished schedule can not fire again, and stays quiet.
 export function scheduleRow(ui, s) {
-  const { h, api, fail, badge, fmtTime } = ui;
+  const { h, api, fail, badge, fmtTime, fmtWhen = fmtTime } = ui;
   const path = "/api/runners/" + encodeURIComponent(s.runner) + "/schedules/" + encodeURIComponent(s.id);
   const act = (method, what, question) => async () => {
     if (question && !(await ask(question))) return;
@@ -69,9 +69,9 @@ export function scheduleRow(ui, s) {
     cell(2, s.runner),
     cell(3, when),
     cell(4, String(s.runs)),
-    cell(5, s.nextRun ? fmtTime(s.nextRun) : "–"),
+    cell(5, s.nextRun ? fmtWhen(s.nextRun) : "–"),
     cell(6, s.lastJob
-      ? h("span", {}, s.lastRunAt ? fmtTime(s.lastRunAt) + " - " : "",
+      ? h("span", {}, s.lastRunAt ? fmtWhen(s.lastRunAt) + " - " : "",
           h("a", { href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob) }, "open"))
       : "–"),
     h("td", { class: "detail", "data-label": "Detail" }, s.message || ""),

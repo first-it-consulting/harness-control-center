@@ -228,6 +228,7 @@ export function homeView(deps, opts) {
   let curve = [];
   let busyRunners = new Set();
   const fmtTime = deps.fmtTime || ((s) => String(s || "").slice(0, 16));
+  const fmtWhen = deps.fmtWhen || fmtTime;
 
   // The box wears no rows: the mockup's box is 78px until someone types, and
   // a rows attribute would make it taller than the mockup from the start.
@@ -694,7 +695,7 @@ export function homeView(deps, opts) {
   function recentWhen(j) {
     const t = new Date(j.started || j.created || 0);
     if (!Number.isNaN(t.getTime()) && Date.now() - t.getTime() < 2 * 60e3) return "now";
-    return fmtTime(j.started || j.created);
+    return fmtWhen(j.started || j.created);
   }
 
   // Said out loud when the models on offer did not come from the connection

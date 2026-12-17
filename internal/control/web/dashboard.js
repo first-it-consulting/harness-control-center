@@ -105,7 +105,7 @@ function bucketLabel(b, range) {
 }
 
 export async function dashboardView(ui) {
-  const { h, api, set, show, every, fail, badge, fmtTime, fmtDuration, localPanel } = ui;
+  const { h, api, set, show, every, fail, badge, fmtTime, fmtWhen = fmtTime, fmtDuration, localPanel } = ui;
   const prefs = loadPrefs();
   let range = RANGES.find((r) => r.id === prefs.range) || RANGES[0];
   let runnerFilter = prefs.runner || "";
@@ -435,7 +435,7 @@ export async function dashboardView(ui) {
             : badge("ready", "succeeded", "ready"))
           : badge("unreachable", "failed", "unreachable")),
           h("td", { class: "num" }, st ? st.running + " of " + st.maxConcurrent + (st.queued ? " (+" + st.queued + " queued)" : "") : "–"),
-          h("td", {}, st ? fmtTime(st.lastContact) : "–"));
+          h("td", {}, st ? fmtWhen(st.lastContact) : "–"));
       }))));
   }
 
@@ -445,7 +445,7 @@ export async function dashboardView(ui) {
     if (next.length === 0) return h("p", { class: "muted" }, "Nothing scheduled.");
     return h("div", { class: "table-wrap" }, h("table", {},
       h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Harness"), h("th", {}, "Runner"))),
-      h("tbody", {}, next.map((s) => h("tr", {}, h("td", {}, fmtTime(s.nextRun)), h("td", {}, s.harness), h("td", {}, s.runner))))));
+      h("tbody", {}, next.map((s) => h("tr", {}, h("td", {}, fmtWhen(s.nextRun)), h("td", {}, s.harness), h("td", {}, s.runner))))));
   }
 
   await load();

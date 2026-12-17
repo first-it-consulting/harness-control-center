@@ -38,9 +38,9 @@ export function runsURL(state, runner) {
 }
 
 // jobsView renders the runs page. deps come in as ui:
-// { h, api, set, show, fail, badge, fmtTime, fmtDuration, fmtUsage, plural, every }.
+// { h, api, set, show, fail, badge, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtUsage, plural, every }.
 export async function jobsView(ui, filter, runnerParam) {
-  const { h, api, set, show, fail, badge, fmtTime, fmtDuration, fmtUsage, plural, every } = ui;
+  const { h, api, set, show, fail, badge, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtUsage, plural, every } = ui;
   const { state, runner } = runsSplit(filter, runnerParam);
   const chosen = JOB_FILTERS.find(([id]) => id === state) || JOB_FILTERS[0];
   const show_ = h("select", { name: "jobs-filter", "aria-label": "Show", onchange: (e) => { location.hash = runsURL(e.target.value, runner); } },
@@ -95,7 +95,7 @@ export async function jobsView(ui, filter, runnerParam) {
           h("td", { "data-label": JOB_COLUMNS[0] }, badge(j.state)),
           h("td", { "data-label": JOB_COLUMNS[1] }, h("a", { href }, j.harness), j.parent && h("div", { class: "muted" }, "helper of " + j.parent)),
           h("td", { "data-label": JOB_COLUMNS[2] }, j.runner),
-          h("td", { "data-label": JOB_COLUMNS[3] }, fmtTime(j.started || j.created)),
+          h("td", { "data-label": JOB_COLUMNS[3] }, fmtWhen(j.started || j.created)),
           h("td", { "data-label": JOB_COLUMNS[4] }, fmtDuration(j.started, j.finished)),
           h("td", { "data-label": JOB_COLUMNS[5], title: j.usage ? undefined : "No usage recorded: the job used no model, or the runner no longer has its details" }, fmtUsage(j.usage)),
           h("td", { "data-label": JOB_COLUMNS[6], title: j.results && j.results.files > 0 ? undefined : "No files handed back" }, j.results && j.results.files > 0 ? plural(j.results.files, "file") : "–"),

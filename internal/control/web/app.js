@@ -9,7 +9,7 @@ import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
 import { toolCacheCard } from "./toolcache.js";
-import { fmtBytes, fmtDuration, fmtTime } from "./format.js";
+import { fmtBytes, fmtDuration, fmtTime, fmtWhen } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
@@ -490,8 +490,8 @@ function route() {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
     agents: () => agentsPage(),
-    runs: (f, r) => jobsView({ h, api, set, show, fail, badge, fmtTime, fmtDuration, fmtUsage, plural, every }, f, r),
-    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtDuration, localPanel, remote: deviceName !== null }),
+    runs: (f, r) => jobsView({ h, api, set, show, fail, badge, fmtTime, fmtWhen, fmtDuration, fmtUsage, plural, every }, f, r),
+    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtWhen, fmtDuration, localPanel, remote: deviceName !== null }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
@@ -501,7 +501,7 @@ function route() {
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     tools: () => toolsView(),
-    schedules: () => schedulesView({ h, api, set, show, fail, badge, fmtTime, every }),
+    schedules: () => schedulesView({ h, api, set, show, fail, badge, fmtTime, fmtWhen, every }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
@@ -565,7 +565,7 @@ async function homePage() {
   const root = h("div", {});
   show(root);
   const page = homeView({
-    h, api, say, fail, plural, badge, fmtTime,
+    h, api, say, fail, plural, badge, fmtTime, fmtWhen,
     openConfirm: homeConfirm,
     go: (hash) => { location.hash = hash; },
     agentsNow: shell.agentsNow,
@@ -615,7 +615,7 @@ async function agentPage(harness, runner, id) {
   show(root);
   // The sidebar lights this agent's own sub-row, as the mockup has it.
   shell.setActiveNav("agents", harness);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
     { harness, runner: runner || "", id: id || "", root });
   const tick = async () => {
     await page.load();
@@ -1002,7 +1002,7 @@ function statusCard(el, r, update) {
       h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting (at most " + st.maxConcurrent + " at once)"),
       h("dt", {}, "Schedules"), h("dd", {}, String(st.schedules), st.contactTimeout && h("span", { class: "muted note" },
         "Paused if nobody contacts this runner for " + st.contactTimeout + "; this Control Center does every 5 minutes while it runs.")),
-      h("dt", {}, "Last contact"), h("dd", {}, fmtTime(st.lastContact)),
+      h("dt", {}, "Last contact"), h("dd", {}, fmtWhen(st.lastContact)),
       h("dt", {}, "Sandbox images"), h("dd", {}, st.images.join(", ")),
       h("dt", {}, "Version"), h("dd", {}, st.version || "–", update && h("span", { class: "muted note" },
         r.localUpdate ? "This Control Center is " + update + "; the runner still runs the older one until it is updated." : "Version " + update + " is available.")))
@@ -1110,7 +1110,7 @@ async function runnerView(name) {
       last
         ? h("p", {}, badge(last.state), " ",
             h("a", { href: "#/job/" + encodeURIComponent(last.runner) + "/" + encodeURIComponent(last.id) }, last.harness),
-            h("span", { class: "muted" }, " · " + fmtTime(last.started || last.created)))
+            h("span", { class: "muted" }, " · " + fmtWhen(last.started || last.created)))
         : h("p", { class: "muted" }, "No runs on " + name + " yet."),
       h("p", { class: "muted" }, mine.length + (mine.length === 1 ? " run" : " runs") + " on this runner — ",
         h("a", { href: "#/runs/" + encodeURIComponent(name) }, "All runs on this runner")));
@@ -1139,7 +1139,7 @@ async function runnerView(name) {
     set(plugins, h("h2", {}, "Plugins"),
       (r.plugins || []).length === 0 ? h("p", { class: "muted" }, "No plugins installed.") : h("ul", { class: "explain" },
         r.plugins.map((p) => h("li", {}, p.name + " " + p.version + " (" + p.type + ", risk " + p.risk + ")",
-          p.status && p.status.lastResult ? " – last run " + fmtTime(p.status.lastRun) + ": " + p.status.lastResult : ""))));
+          p.status && p.status.lastResult ? " – last run " + fmtWhen(p.status.lastRun) + ": " + p.status.lastResult : ""))));
   };
   paint();
   loadJobs();
@@ -1397,7 +1397,7 @@ function approvalCard(a) {
     h("p", {}, h("code", {}, a.method + " " + a.host + a.path)),
     a.details && a.details.length > 0 && h("ul", {}, a.details.map((d) => h("li", {}, h("code", {}, d)))),
     h("p", { class: "muted" }, "Job ", h("a", { href: jobHref }, a.harness), " on " + a.runner +
-      ". Refused automatically at " + fmtTime(a.expires) + " unless you decide."),
+      ". Refused automatically at " + fmtWhen(a.expires) + " unless you decide."),
     h("div", { class: "actions" },
       h("button", { class: "primary", onclick: decide(true) }, "Approve"),
       h("button", { class: "danger", onclick: decide(false) }, "Deny")));

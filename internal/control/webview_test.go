@@ -3126,6 +3126,29 @@ console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js"})
 }
 
+// TestFmtWhen checks that a moment carries as much date as it needs: today
+// is the clock alone, the days around it name the day, and anything further
+// out carries its short date. A fixed noon stands in for the machine's clock
+// so the day boundaries do not move with it.
+func TestFmtWhen(t *testing.T) {
+	runViewTest(t, `
+const { fmtWhen, NO_AGE } = await import(new URL("__FORMAT_JS__"));
+const now = new Date(2026, 11, 17, 12, 0, 0);
+const at = (d) => new Date(2026, 11, d, 9, 0, 0);
+if (fmtWhen(at(17), now, "en-US") !== "9:00 AM") throw new Error("today wears a date: " + fmtWhen(at(17), now, "en-US"));
+if (fmtWhen(at(18), now, "en-US") !== "tomorrow 9:00 AM") throw new Error("tomorrow: " + fmtWhen(at(18), now, "en-US"));
+if (fmtWhen(at(16), now, "en-US") !== "yesterday 9:00 AM") throw new Error("yesterday: " + fmtWhen(at(16), now, "en-US"));
+if (fmtWhen(at(20), now, "en-US") !== "Sun 9:00 AM") throw new Error("weekday: " + fmtWhen(at(20), now, "en-US"));
+if (fmtWhen(at(14), now, "en-US") !== "Mon 9:00 AM") throw new Error("past weekday: " + fmtWhen(at(14), now, "en-US"));
+if (fmtWhen(at(27), now, "en-US") !== "Dec 27, 9:00 AM") throw new Error("far future: " + fmtWhen(at(27), now, "en-US"));
+if (fmtWhen(at(7), now, "en-US") !== "Dec 7, 9:00 AM") throw new Error("far past: " + fmtWhen(at(7), now, "en-US"));
+if (fmtWhen("", now, "en-US") !== NO_AGE || fmtWhen("not a time", now, "en-US") !== NO_AGE) {
+  throw new Error("nothing or nonsense is not a dash");
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
 // TestRunnerPageUpdateAndDown checks two things the runner page's own
 // screenshots got wrong.
 //
@@ -3172,6 +3195,7 @@ const append = (el, kids) => {
 };
 const set = (el, ...kids) => { el.replaceChildren(); append(el, kids); };
 const fmtTime = (s) => String(s);
+const fmtWhen = (s) => String(s);
 `+taken+`
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
