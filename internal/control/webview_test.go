@@ -130,7 +130,8 @@ const cr = (parts) => crumbFor(parts).map((c) => c.label).join(" › ");
 eq(cr([""]), "Home", "the bare address's crumb");
 eq(cr(["home"]), "Home", "the home address's crumb");
 eq(cr(["runners"]), "Setup › Runners", "a setup page's crumb");
-eq(cr(["agent", "r1"]), "Agents › Agent", "an agent page's crumb");
+eq(cr(["agent", "r1"]), "Agents › r1", "an agent page's crumb names the agent");
+eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
 eq(cr(["devices"]), "Account › Devices", "the account's crumb");
 eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
 console.log("OK");
@@ -723,6 +724,13 @@ class El {
       this.className = parts.join(" ");
     },
     contains: (c) => (this.className || "").split(" ").includes(c),
+    // toggle(name, force) as a browser's does: force says the state, and
+    // without it the class flips.
+    toggle: (c, force) => {
+      const on = force === undefined ? !this.classList.contains(c) : Boolean(force);
+      if (on) this.classList.add(c); else this.classList.remove(c);
+      return on;
+    },
   };
 
   get value() {
@@ -1502,8 +1510,8 @@ const delItem = items.find((b) => b.textContent === "Delete");
 if (!(delItem.className || "").includes("danger")) throw new Error("Delete is not marked dangerous");
 if (!layer.querySelectorAll(".row-pop-div").length) throw new Error("there is no divider before Delete");
 items.find((b) => b.textContent === "Edit").click();
-if (globalThis.location.hash !== "#/harness/ask") {
-  throw new Error("Edit did not open the form: " + globalThis.location.hash);
+if (globalThis.location.hash !== "#/agent/ask/settings") {
+  throw new Error("Edit did not open the settings tab: " + globalThis.location.hash);
 }
 
 // The tabs filter, and the chosen one is the one lit. Picking a tab
@@ -3373,6 +3381,7 @@ console.log("OK");
 const agentBody = `
 const { agentView, agentHash, deadLink } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
 
 const CHECK = {
   valid: true, name: "my agent", target: "server:hcc-dev", risk: "medium", reasons: ["it can connect to 1 named host"],
@@ -3520,7 +3529,7 @@ if (!posted.some((p) => p.startsWith("POST /api/runners/r/approvals/ap1"))) {
 
 // The actions.
 if (!button(view.root, "Run now")) throw new Error("there is no Run now");
-if (!linkTo(view.root, "#/harness/")) throw new Error("there is no way to edit the agent");
+if (linkTo(view.root, "#/harness/")) throw new Error("the header still wears an Edit button");
 if (!button(view.root, "Cancel run")) throw new Error("a session that runs offers no way to cancel it");
 
 // A running job that is not a session: its console, no input, Stop offered.
@@ -3855,6 +3864,7 @@ func TestAgentPageTabsAndRightColumn(t *testing.T) {
 const agentTabsBody = `
 const { agentView } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
 
 const CHECK = {
   valid: true, name: "my agent", target: "server:hcc-dev", risk: "high",
@@ -3867,6 +3877,15 @@ function job(state, extra) {
     created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
     usage: { inputTokens: 20000, outputTokens: 2055, costUSD: 0.0, costKnown: true } }, extra || {});
 }
+// DOC is what the Control Center's decoder answers: the stored harness as
+// the form reads it.
+const DOC = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness",
+  metadata: { name: "my agent" },
+  spec: { runtime: "claude-code", prompt: "Print the installed tree version.",
+    sandbox: { image: "claude-code" },
+    model: { provider: "anthropic", name: "claude-opus-5-5", endpoint: "https://api.anthropic.com" } },
+};
 const runs = [];
 // /api/jobs answers newest first, so the list runs that way too.
 for (let i = 0; i < 14; i++) runs.push(job("succeeded", { id: "job-" + (13 - i) }));
@@ -3892,6 +3911,19 @@ const api = async (method, path, body) => {
     ] };
   }
   if (path.endsWith("/jobs/job-1")) return job("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
+  // The Settings tab wears the edit form, and the form reads the world:
+  // these are the answers it needs to mount without a Control Center.
+  if (path === "/api/runners") return [];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harness/decode") return { doc: DOC };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness\nname: my agent\n", check: CHECK };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses") return [];
+  if (method === "PUT" && path === "/api/harnesses") return { name: "my agent" };
   return {};
 };
 const deps = {
@@ -3916,7 +3948,7 @@ const head = find(root, ".agent-top");
 if (!head) throw new Error("there is no header");
 if (!say(head).includes("my agent")) throw new Error("the header does not name the agent: " + say(head));
 if (!byClass(head, "pill").length) throw new Error("the header has no state pill");
-if (!linkTo(root, "#/harness/")) throw new Error("the header has no Edit");
+if (linkTo(root, "#/harness/")) throw new Error("the header still wears an Edit button");
 if (!button(root, "Run now")) throw new Error("the header has no Run now");
 if (!walk(root).some((c) => (c.className || "").toString().split(" ").includes("row-menu-wrap"))) {
   throw new Error("the header has no row menu");
@@ -3930,7 +3962,7 @@ const tabEls = byClass(root, "tab");
 const labels = tabEls.map((t) => t.textContent);
 if (labels.length !== 4) throw new Error("the tabs are " + labels.join("/"));
 if (labels[0] !== "Conversation" || labels[1].indexOf("Runs (14") !== 0
-  || labels[2] !== "What it may do" || labels[3] !== "Definition") {
+  || labels[2] !== "What it may do" || labels[3] !== "Settings") {
   throw new Error("the tabs are " + labels.join("/"));
 }
 
@@ -3941,10 +3973,69 @@ if (panels.filter((p) => p.hidden !== true).length !== 1) throw new Error("more 
 if (panels[0].hidden !== false) throw new Error("the conversation does not show first");
 if (!find(panels[0], ".session-send")) throw new Error("a live session has no way to answer it");
 
-// Definition holds the stored YAML as text.
+// The Settings tab wears the edit form: the cards, the Form / YAML switch
+// and the save bar, dead until something changes.
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 tabEls[3].click();
-if (panels[0].hidden !== true || panels[3].hidden !== false) throw new Error("Definition did not switch");
-if (panels[3].textContent.indexOf("kind: Harness") < 0) throw new Error("Definition does not hold the YAML");
+if (panels[0].hidden !== true || panels[3].hidden !== false) throw new Error("Settings did not switch");
+await tick(10); await tick(10);
+const bar = byClass(panels[3], "save-bar")[0];
+if (!bar) throw new Error("the Settings tab has no save bar");
+const saveBtn = byClass(bar, "save-btn")[0];
+if (!saveBtn || saveBtn.disabled !== true) throw new Error("the save bar saves before anything changed");
+const switchBox = byClass(panels[3], "segmented")[0];
+if (!switchBox) throw new Error("there is no Form / YAML switch");
+const sw = (word) => [...switchBox.childNodes].find((b) => b.textContent === word);
+sw("YAML").click();
+await tick(10);
+const ta = byClass(panels[3], "yaml")[0];
+if (!ta || ta.hidden !== false) throw new Error("the YAML view does not show");
+if ((ta.value || "").indexOf("kind: Harness") < 0) throw new Error("the YAML view is empty");
+sw("Form").click();
+await tick(10);
+// A change makes the bar say so, and a save answers it.
+if (!byClass(panels[3], "form-section").length) throw new Error("the Settings tab has no form");
+const firstInput = walk(panels[3]).find((c) => c.tagName === "input" && (c.listeners.input || []).length);
+if (!firstInput) throw new Error("the form has no field to change");
+firstInput.value = "changed";
+for (const fn of firstInput.listeners.input || []) fn({});
+await tick(10);
+if (saveBtn.disabled !== false) throw new Error("a change did not wake the save bar");
+if ((byClass(bar, "save-note")[0].textContent || "").indexOf("Unsaved") < 0) throw new Error("the bar does not say what changed");
+// Leaving with changes asks: a No keeps the page, a Yes walks on.
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[1].click(); };
+tabEls[0].click();
+await tick(10);
+if (panels[3].hidden !== false) throw new Error("a No left the Settings tab");
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+tabEls[0].click();
+await tick(10);
+if (panels[3].hidden !== true) throw new Error("a Yes did not leave the Settings tab");
+// Back on the form: Discard puts it back, and a save answers the bar.
+tabEls[3].click();
+await tick(10);
+const bar2 = byClass(panels[3], "save-bar")[0];
+if (!bar2) throw new Error("the Settings tab lost its save bar");
+const save2 = byClass(bar2, "save-btn")[0];
+if (save2.disabled !== false) throw new Error("the changes did not stay across the tab");
+byClass(bar2, "save-discard")[0].click();
+await tick(10); await tick(10);
+if (save2.disabled !== true) throw new Error("Discard did not put the form back");
+const inp2 = walk(panels[3]).find((c) => c.tagName === "input" && (c.listeners.input || []).length);
+inp2.value = "changed again";
+for (const fn of inp2.listeners.input || []) fn({});
+await tick(10);
+save2.click();
+await tick(10); await tick(10);
+if ((byClass(bar2, "save-note")[0].textContent || "").indexOf("Saved") < 0) throw new Error("the save did not answer the bar");
+// The address names the tab: a deep link opens on it.
+globalThis.location.hash = "#/agent/my agent/settings";
+const root2 = document.createElement("div");
+const view2 = agentView(deps, { harness: "my agent", tab: "settings", root: root2 });
+await view2.load();
+await tick(10); await tick(10);
+const panels2 = byClass(root2, "agent-tabpanel");
+if (panels2.length !== 4 || panels2[3].hidden !== false) throw new Error("the settings deep link did not open the tab");
 
 // Runs holds the last runs, as links to them.
 tabEls[1].click();
@@ -4759,7 +4850,7 @@ console.log("OK");
 // as excluded; a new silent save trips this test.
 func TestSaveActionsSay(t *testing.T) {
 	excluded := []string{"/signout", "/signin", "/password", "/download", "/messages",
-		`/end"`, "/models", "/test", "/decode", "/encode", "/api/sessions"}
+		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/api/sessions"}
 	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
 	entries, err := os.ReadDir("web")
 	if err != nil {

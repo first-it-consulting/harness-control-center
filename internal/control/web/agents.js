@@ -86,7 +86,7 @@ export function agentsView(deps, opts) {
           getKnown: () => (a.job && a.runner ? { runner: a.runner } : null),
         }).runNow(),
       },
-      { label: "Edit", icon: "pencil", fn: () => { location.hash = "#/harness/" + encodeURIComponent(a.name); } },
+      { label: "Edit", icon: "pencil", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name) + "/settings"; } },
       { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, fail }, a.name) },
     ]);
   }

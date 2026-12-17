@@ -60,7 +60,7 @@ let serveOut = "";
 serve.stdout.on("data", (d) => { serveOut += d; });
 serve.stderr.on("data", (d) => { serveOut += d; });
 
-const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/runs", "#/schedules",
+const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/network", "#/credentials",
   "#/tools", "#/dashboard", "#/devices", "#/signin-settings"];
 
@@ -210,7 +210,10 @@ try {
   const EXPECT = {
     "#/":                    { h1: "What should an agent do?", crumb: "Home", nav: "home" },
     "#/agents":              { h1: "Agents",                   crumb: "All agents",         nav: "agents",      row: "smoke-agent" },
-    "#/agent/smoke-agent":   { h1: "smoke-agent",              crumb: "Agent",              agentRow: true },
+    "#/agent/smoke-agent":   { h1: "smoke-agent",              crumb: "smoke-agent",        agentRow: true },
+    // The Settings tab deep link: the page wears the edit form, whose save
+    // bar says so before anything changed.
+    "#/agent/smoke-agent/settings": { h1: "smoke-agent",       crumb: "smoke-agent",        agentRow: true, text: "Nothing to save yet." },
     "#/runs":                { h1: "Runs",                     crumb: "Runs",               nav: "runs",        empty: "No runs match this list." },
     "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedule matches this list." },
     "#/runners":             { h1: "Runners",                  crumb: "Runners",            nav: "runners",     rows: 3 },

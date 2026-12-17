@@ -1,5 +1,7 @@
 import { ask } from "./ask.js";
 import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.js";
+import { saveBar } from "./components.js";
+import { problemItems } from "./states.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -56,8 +58,13 @@ function endpointOf(url) {
 
 // --- the editor ---
 
-export async function harnessEditor(ui, name, template) {
+export async function harnessEditor(ui, name, template, opts) {
   const { h, api, set, show, fail } = ui;
+  // opts.embed wears the editor inside another page - the agent's Settings
+  // tab: the page provides the container and hears about every change, and
+  // the sticky save bar under the form is the only save there. Without it
+  // the editor is its own page, with its own head.
+  const embed = Boolean(opts && opts.embed);
   let yamlText = template;
   if (name) {
     try {
@@ -91,7 +98,10 @@ export async function harnessEditor(ui, name, template) {
   }
 
   const ed = { ui, name, ctx, doc, yaml: yamlText, mode: "form", check: null, seq: 0, timer: null,
-    pickerOpen: false, pickerHost: null,
+    pickerOpen: false, pickerHost: null, template, embed,
+    // The page that embeds the editor hears about every change of its own,
+    // and the save bar wears the same word.
+    onDirty: (opts && opts.onDirty) || null, bar: null,
     // Where a person left the "Advanced" section (advUser: they touched
     // it at all). Until then it opens by itself when the harness names
     // MCP servers or A2A agents: a chosen list of allowed tools must not
@@ -108,23 +118,40 @@ export async function harnessEditor(ui, name, template) {
   ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Agent (YAML)", hidden: true });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
-  const tabForm = h("button", { type: "button", class: "tab active", onclick: () => switchMode(ed, "form") }, "Form");
-  const tabYAML = h("button", { type: "button", class: "tab", onclick: () => switchMode(ed, "yaml") }, "YAML");
+  const tabForm = h("button", { type: "button", class: embed ? undefined : "tab active", "aria-pressed": "true", onclick: () => switchMode(ed, "form") }, "Form");
+  const tabYAML = h("button", { type: "button", class: embed ? undefined : "tab", "aria-pressed": "false", onclick: () => switchMode(ed, "yaml") }, "YAML");
   ed.tabs = { form: tabForm, yaml: tabYAML };
   ed.text.addEventListener("input", () => {
     ed.yaml = ed.text.value;
+    if (ed.bar) ed.bar.setDirty(true);
+    if (ed.onDirty) ed.onDirty(true);
     schedule(ed, () => checkYAML(ed));
   });
-
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, name || "New agent"),
-        h("p", { class: "muted" }, "Say what the agent should do and what it may use. Everything you do not allow is denied; the right side says in plain words what it may do.")),
-      h("div", { class: "actions" }, ed.saveBtn, ed.runBtn,
-        name && h("button", { onclick: () => remove(ed) }, "Delete"),
-        h("a", { class: "button", href: "#/agents" }, "Back"))),
-    h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
-    h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
+  // Embedded, the save bar under the form is the only save: the head with
+  // its own buttons belongs to the standalone page alone.
+  if (embed) {
+    ed.bar = saveBar(h, {
+      saveLabel: "Save",
+      cleanNote: "Nothing to save yet.",
+      onSave: () => save(ed),
+      onDiscard: () => discard(ed),
+    });
+    opts.embed(h("div", { class: "settings-editor" },
+      h("div", { class: "editor-switch" },
+        h("div", { class: "segmented" }, tabForm, tabYAML)),
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel),
+      ed.bar.el), ed);
+  } else {
+    show(
+      h("div", { class: "head" },
+        h("div", {}, h("h1", {}, name || "New agent"),
+          h("p", { class: "muted" }, "Say what the agent should do and what it may use. Everything you do not allow is denied; the right side says in plain words what it may do.")),
+        h("div", { class: "actions" }, ed.saveBtn, ed.runBtn,
+          name && h("button", { onclick: () => remove(ed) }, "Delete"),
+          h("a", { class: "button", href: "#/agents" }, "Back"))),
+      h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
+  }
 
   await loadCredentials(ed);
   render(ed);
@@ -138,6 +165,8 @@ function schedule(ed, fn) {
 
 // changed is called by every field: the form's data changed.
 function changed(ed, rerender) {
+  if (ed.bar) ed.bar.setDirty(true);
+  if (ed.onDirty) ed.onDirty(true);
   if (rerender) render(ed);
   schedule(ed, () => encode(ed));
 }
@@ -167,9 +196,27 @@ async function checkYAML(ed) {
 
 function showCheck(ed, c) {
   ed.check = c;
-  ed.ui.set(ed.panel, ...ed.ui.checkBlock(c));
+  ed.ui.set(ed.panel, ...(ed.ui.checkBlock ? ed.ui.checkBlock(c) : defaultCheckBlock(ed.ui, c)));
   ed.runBtn.disabled = !c.valid;
   ed.saveBtn.disabled = !c.valid;
+}
+
+// defaultCheckBlock is the plain-words summary under the form for pages
+// that bring no checkBlock of their own: what the harness may do, or why
+// it is not valid yet. A page with a badge (the app shell) passes one and
+// gets the coloured word; without it the risk is spelled out.
+function defaultCheckBlock(ui, c) {
+  const h = ui.h;
+  if (!c.valid) {
+    return [h("h2", {}, "Not valid yet"), h("ul", { class: "explain errors" }, problemItems(h, c.errors))];
+  }
+  return [
+    h("h2", {}, "What it may do"),
+    h("p", {}, "Risk: ", ui.badge ? ui.badge(c.risk, c.risk) : String(c.risk || "unknown")),
+    (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
+    h("ul", { class: "explain" }, (c.explain || []).map((l) => h("li", {}, l))),
+    (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
+  ];
 }
 
 async function switchMode(ed, mode) {
@@ -194,6 +241,11 @@ async function switchMode(ed, mode) {
   ed.text.hidden = mode !== "yaml";
   ed.tabs.form.classList.toggle("active", mode === "form");
   ed.tabs.yaml.classList.toggle("active", mode === "yaml");
+  // The segmented switch wears its choice in the attribute, the way every
+  // other segmented control does; the .tab class wears it for the
+  // standalone page's underlined tabs.
+  ed.tabs.form.setAttribute("aria-pressed", String(mode === "form"));
+  ed.tabs.yaml.setAttribute("aria-pressed", String(mode === "yaml"));
 }
 
 async function save(ed) {
@@ -213,10 +265,43 @@ async function save(ed) {
       if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return;
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
+    if (ed.bar) ed.bar.setSaved();
+    if (ed.onDirty) ed.onDirty(false);
     say("Saved " + r.name + ".");
-    if (r.name !== ed.name) location.hash = "#/harness/" + encodeURIComponent(r.name);
+    // Embedded, a renamed agent keeps its place: the new name's Settings
+    // tab is where the form now lives.
+    if (r.name !== ed.name) {
+      location.hash = ed.embed
+        ? "#/agent/" + encodeURIComponent(r.name) + "/settings"
+        : "#/harness/" + encodeURIComponent(r.name);
+    }
   } catch (err) {
     fail(err);
+  }
+}
+
+// discard puts the form back to what the server holds: the same read the
+// page made when it opened, so "Discard" means what it says.
+async function discard(ed) {
+  try {
+    const yaml = ed.name
+      ? (await ed.ui.api("GET", "/api/harnesses/" + encodeURIComponent(ed.name))).yaml
+      : ed.template;
+    ed.yaml = yaml;
+    ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml })).doc;
+    ed.mode = "form";
+    ed.formBox.hidden = false;
+    ed.text.hidden = true;
+    ed.tabs.form.classList.add("active");
+    ed.tabs.yaml.classList.remove("active");
+    ed.tabs.form.setAttribute("aria-pressed", "true");
+    ed.tabs.yaml.setAttribute("aria-pressed", "false");
+    render(ed);
+    await encode(ed);
+    if (ed.bar) ed.bar.setDirty(false);
+    if (ed.onDirty) ed.onDirty(false);
+  } catch (err) {
+    ed.ui.fail(err);
   }
 }
 
@@ -227,6 +312,7 @@ export async function deleteAgent(ui, name) {
   if (!(await ask("Delete the agent " + name + "? Jobs that already ran are kept."))) return;
   try {
     await ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(name));
+    ui.say("Deleted " + name + ".");
     location.hash = "#/agents";
   } catch (err) {
     ui.fail(err);

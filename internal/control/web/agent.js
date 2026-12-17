@@ -15,6 +15,7 @@ import { TERMINAL, plainState } from "./states.js";
 import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, approvalQuestion, cancelQuestion } from "./ask.js";
+import { harnessEditor } from "./harness-form.js";
 
 const MAX_RUNS = 10;
 
@@ -28,8 +29,32 @@ const TABS = [
   { id: "conversation", label: "Conversation" },
   { id: "runs", label: "Runs" },
   { id: "maydo", label: "What it may do" },
-  { id: "definition", label: "Definition" },
+  { id: "settings", label: "Settings" },
 ];
+
+// TAB_IDS are the tabs an address can name: #/agent/<name>/<tab> wears one
+// of them, and a runner or a job id that happens to be spelled like a tab
+// would read as the tab - the addresses keep their own words for a reason.
+export const TAB_IDS = TABS.map((t) => t.id);
+
+// leaveGuard is the mounted agent page's word on a navigation that would
+// lose unsaved work: one slot, replaced by each mount, so a page that is
+// gone never answers for a page that is not.
+let leaveGuard = null;
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("hashchange", () => { if (leaveGuard) leaveGuard(); });
+}
+
+// setKids replaces a node's children, skipping the empty ones: the editor
+// writes its check panel through the set() every page hands it (the app
+// shell has the same helper for its own pages).
+function setKids(el, ...children) {
+  el.replaceChildren();
+  for (const c of children.flat()) {
+    if (c === undefined || c === null || c === false) continue;
+    el.append(c);
+  }
+}
 
 // pillKind is the state of a run in the pill's colour: waiting is the one
 // that asks something of a person, over is the one that went wrong, and the
@@ -254,7 +279,6 @@ export function agentView(deps, opts) {
   const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
-  let tab = "conversation";
   let description = null; // read once: the harness description rarely moves
 
   const head = h("div", { class: "agent-top" });
@@ -268,10 +292,22 @@ export function agentView(deps, opts) {
     conversation: h("div", { class: "agent-tabpanel", hidden: true }),
     runs: h("div", { class: "agent-tabpanel", hidden: true }),
     maydo: h("div", { class: "agent-tabpanel", hidden: true }),
-    definition: h("div", { class: "agent-tabpanel", hidden: true }),
+    settings: h("div", { class: "agent-tabpanel", hidden: true }),
   };
-  panels.conversation.hidden = false;
-  const panelOrder = [panels.conversation, panels.runs, panels.maydo, panels.definition];
+  const panelOrder = [panels.conversation, panels.runs, panels.maydo, panels.settings];
+  // The address names the tab the page opens on: a deep link to the
+  // Settings tab wears the form, and the browser's back button walks the
+  // tabs the way it walks any address.
+  let tab = TAB_IDS.includes(opts.tab) ? opts.tab : "conversation";
+  for (const p of panelOrder) p.hidden = true;
+  panels[tab].hidden = false;
+  // The form's own changes: the save bar wears them and a leave asks.
+  let dirtySettings = false;
+  let settingsMounted = false;
+  let firstDraw = true;
+  let lastMine = [];
+  let lastGood = location.hash;
+  let restoring = false;
   // The right column: on a phone it is the sheet the Details button opens.
   const side = h("div", { class: "agent-side agent-panel" });
   const sheetScrim = h("div", { class: "sheet-scrim", "aria-hidden": "true", hidden: true,
@@ -383,13 +419,98 @@ export function agentView(deps, opts) {
   }
 
   function paintTabs(mine) {
+    lastMine = mine;
     tabBar.replaceChildren(tabs(h, TABS.map((t) => (t.id === "runs"
-      ? { id: t.id, label: "Runs (" + mine.length + ")" } : t)), tab, (pick) => {
-      tab = pick;
-      for (const p of panelOrder) p.hidden = true;
-      panels[tab].hidden = false;
-      paintTabs(mine);
-    }));
+      ? { id: t.id, label: "Runs (" + mine.length + ")" } : t)), tab, (pick) => setTab(pick)));
+  }
+
+  // On a phone the tab strip scrolls sideways: the tab the page is on comes
+  // into view when the page switches to it, so a deep link does not open on
+  // a strip whose active word sits off-screen.
+  function showActiveTab() {
+    const go = () => {
+      const list = (tabBar.childNodes || [])[0] || tabBar;
+      // childNodes is a NodeList in a browser: it has no find.
+      const act = Array.from(list.childNodes || []).find((c) => {
+        const cls = (c.className || "").split(" ");
+        return cls.includes("tab") && cls.includes("active");
+      });
+      if (act && act.scrollIntoView) act.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    go();
+    // The page can grow a scrollbar a tick later - the settings form mounts
+    // after its reads and makes the page tall - and a taller page narrows
+    // the strip, leaving the active word clipped: a second look once the
+    // layout settles.
+    setTimeout(go, 0);
+  }
+
+  // setTab is the one way onto another tab, from a click or from the
+  // address: a form with changes of its own asks before it lets go, and
+  // the address follows the tab so the back button walks them.
+  function setTab(pick) {
+    if (pick === tab) return;
+    if (dirtySettings && tab === "settings") {
+      ask("You have unsaved changes to this agent. Leave the Settings tab anyway?").then((ok) => {
+        if (ok) { dirtySettings = false; applyTab(pick); }
+      });
+      return;
+    }
+    applyTab(pick);
+  }
+
+  function applyTab(pick) {
+    tab = pick;
+    for (const p of panelOrder) p.hidden = true;
+    panels[tab].hidden = false;
+    if (tab === "settings") drawSettings();
+    paintTabs(lastMine);
+    const want = "#/agent/" + encodeURIComponent(harness) + "/" + tab;
+    if (location.hash !== want) {
+      // The route answers the hash with a setTab for the tab the page is
+      // already on, so nothing remounts; the flag keeps guardLeave quiet
+      // while the address catches up with the page.
+      restoring = true;
+      location.hash = want;
+      setTimeout(() => { restoring = false; }, 0);
+    }
+    lastGood = location.hash;
+    showActiveTab();
+  }
+
+  // guardLeave answers the address when the page would lose unsaved work:
+  // the navigation already happened by the time a hashchange fires, so the
+  // address goes back first and the question follows. A no keeps the page;
+  // a yes walks to where the address wanted to go.
+  function guardLeave() {
+    if (restoring || !dirtySettings) return;
+    const to = location.hash;
+    if (to === lastGood) return;
+    if (to.indexOf("#/agent/" + encodeURIComponent(harness)) === 0) { lastGood = to; return; }
+    restoring = true;
+    location.hash = lastGood;
+    ask("You have unsaved changes to this agent. Leave anyway?").then((ok) => {
+      restoring = false;
+      if (ok) { dirtySettings = false; location.hash = to; }
+    });
+  }
+  leaveGuard = guardLeave;
+
+  // drawSettings mounts the edit form once, the first time the Settings
+  // tab is worn: the form reads a dozen things and a person who never
+  // opens it should not pay for them.
+  function drawSettings() {
+    if (settingsMounted) return;
+    settingsMounted = true;
+    // The form makes the page tall once it mounts, and a tall page narrows
+    // the phone's tab strip: the active word gets a look once more after.
+    Promise.resolve(harnessEditor({
+      h, api, set: setKids, fail, say, badge,
+      show: (nodes) => panels.settings.replaceChildren(...(Array.isArray(nodes) ? nodes : [nodes])),
+    }, harness, null, {
+      embed: (body) => panels.settings.replaceChildren(body),
+      onDirty: (d) => { dirtySettings = d; },
+    })).then(showActiveTab, () => {});
   }
 
   // draw is the header, the meta and everything but the conversation.
@@ -417,9 +538,9 @@ export function agentView(deps, opts) {
     } else {
       runAct = h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now");
     }
-    // The mockup's row: Edit, the dots, and the run last at the right.
+    // The mockup's row: the dots and the run at the right. Editing lives on
+    // the Settings tab now, not in a button beside the run.
     const acts = [];
-    if (!remote) acts.push(h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"));
     acts.push(detailsBtn);
     // The dots hold what does not fit in the row: stopping a run that is
     // still alive, and ending a session from a phone, where the reply row
@@ -477,8 +598,15 @@ export function agentView(deps, opts) {
     paintTabs(mine);
     drawRuns(mine);
     drawMaydo(c, j, mine, scheds, hasCheck);
-    drawDefinition();
+    // The Settings tab wears the form, mounted the first time it shows.
+    if (tab === "settings") drawSettings();
     drawSide(c, j, hasCheck);
+    // The first draw answers the address: a deep link to a tab other than
+    // the first brings its word into view on the phone's scrolling strip.
+    if (firstDraw) {
+      firstDraw = false;
+      if (tab !== "conversation") showActiveTab();
+    }
   }
 
   // The runs tab is the Runs page's table in a narrow column: the same
@@ -583,13 +711,6 @@ export function agentView(deps, opts) {
           sc.offConnection && sc.state !== "finished"
             ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off"))
             : null)))));
-  }
-
-  function drawDefinition() {
-    panels.definition.replaceChildren(...(doc && doc.yaml
-      ? [h("div", { class: "card" }, h("h3", { class: "card-title" }, "Definition"),
-        h("pre", { class: "agent-yaml" }, doc.yaml))]
-      : [h("p", { class: "muted" }, "The stored agent could not be read, so there is no definition to show.")]));
   }
 
   // drawSide is the right column: the four cards the mockup stacks there.
@@ -824,5 +945,5 @@ export function agentView(deps, opts) {
     }
   }
 
-  return { root, load, settled };
+  return { root, load, settled, setTab };
 }

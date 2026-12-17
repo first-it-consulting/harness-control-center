@@ -743,6 +743,9 @@ pre.console {
   max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0;
 }
 
+/* The Form / YAML switch sits at the top right of the Settings tab, above
+   the form it switches: a segmented control, the width of its two words. */
+.editor-switch { display: flex; justify-content: flex-end; margin-bottom: 0.75rem; }
 .editor { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
 @media (max-width: 900px) { .editor { grid-template-columns: 1fr; } }
 textarea.yaml {

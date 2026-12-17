@@ -18,8 +18,8 @@ import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
 import { signinPage, choosePassword, signinState, signinSettingsView } from "./signin.js";
-import { agentView, agentHash, deadLink } from "./agent.js";
-import { TERMINAL, hashParts, problemItems, why } from "./states.js";
+import { agentView, agentHash, deadLink, TAB_IDS } from "./agent.js";
+import { TERMINAL, hashParts, why } from "./states.js";
 import { resolveRoute, crumbFor } from "./router.js";
 import { ask, approvalQuestion } from "./ask.js";
 import { createNotifier } from "./notice.js";
@@ -496,9 +496,26 @@ async function agentsPage() {
 }
 
 // agentPage is one agent's page: its newest run, or one run you linked to.
+// liveAgent is the agent page on screen: a tab in the address switches its
+// tab instead of mounting a second page over the first.
+let liveAgent = null;
+
 async function agentPage(harness, runner, id) {
   if (!harness) {
     location.replace("#/agents");
+    return;
+  }
+  // The address can name a tab: #/agent/<name>/<tab>. A runner or a job id
+  // spelled like a tab reads as the tab (TAB_IDS in agent.js says why).
+  const tabId = TAB_IDS.includes(runner) ? runner : "";
+  const r = tabId ? "" : (runner || "");
+  const j = tabId ? "" : (id || "");
+  const tab = tabId || "conversation";
+  if (liveAgent && liveAgent.harness === harness && liveAgent.root.isConnected) {
+    // The dispatch above lit the parent row and dropped the agent's own: a
+    // tab deep link on the page already mounted puts the light back.
+    shell.setActiveNav("agents", harness);
+    liveAgent.setTab(tab);
     return;
   }
   const root = h("div", {});
@@ -506,7 +523,8 @@ async function agentPage(harness, runner, id) {
   // The sidebar lights this agent's own sub-row, as the mockup has it.
   shell.setActiveNav("agents", harness);
   const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
-    { harness, runner: runner || "", id: id || "", root });
+    { harness, runner: r, id: j, tab, root });
+  liveAgent = { harness, root, setTab: page.setTab };
   const tick = async () => {
     await page.load();
     // A run that is over has nothing left to watch: stop asking every runner
@@ -572,20 +590,7 @@ async function harnessView(name) {
     for (let i = 2; taken.has(n); i++) n = "new-agent-" + i;
     template = TEMPLATE.replace("name: NAME", "name: " + n);
   }
-  return harnessEditor({ h, api, set, show, fail, say, runDialog, checkBlock }, name, template);
-}
-
-function checkBlock(c) {
-  if (!c.valid) {
-    return [h("h2", {}, "Not valid yet"), h("ul", { class: "explain errors" }, problemItems(h, c.errors))];
-  }
-  return [
-    h("h2", {}, "What it may do"),
-    h("p", {}, "Risk: ", badge(c.risk, c.risk)),
-    (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
-    h("ul", { class: "explain" }, c.explain.map((l) => h("li", {}, l))),
-    (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
-  ];
+  return harnessEditor({ h, api, set, show, fail, say, runDialog, badge }, name, template);
 }
 
 // runDialog shows exactly what will start and needs an explicit
