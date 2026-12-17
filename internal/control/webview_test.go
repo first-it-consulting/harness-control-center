@@ -3994,6 +3994,25 @@ const detailsEl = find(root, ".details-button");
 if (!sideEl || sideEl.hidden !== true) throw new Error("the session column shows on the Settings tab");
 if (!detailsEl || detailsEl.hidden !== true) throw new Error("the details button shows on the Settings tab");
 if ((detailsEl.textContent || "") !== "Session details") throw new Error("the details button does not say what it opens");
+// With the side column gone the split drops its side track, so the editor,
+// the switch and the save bar end together at the content's right edge.
+const split = find(root, ".agent-split");
+if (!split || !split.classList.contains("solo")) throw new Error("the split keeps its side track on the Settings tab");
+// The phone strip fades the edge it overflows past: the classes follow
+// scrollLeft against scrollWidth, repainted on scroll.
+const strip = find(root, ".tabs");
+if (!strip) throw new Error("there is no tab strip");
+strip.scrollWidth = 400; strip.clientWidth = 100; strip.scrollLeft = 0;
+strip.fire("scroll");
+if (strip.classList.contains("fade-start")) throw new Error("the strip fades its left edge at the start");
+if (!strip.classList.contains("fade-end")) throw new Error("the overflowing strip does not fade its right edge");
+strip.scrollLeft = 300;
+strip.fire("scroll");
+if (!strip.classList.contains("fade-start")) throw new Error("the scrolled strip does not fade its left edge");
+if (strip.classList.contains("fade-end")) throw new Error("the strip fades its right edge at the end");
+strip.scrollLeft = 0; strip.scrollWidth = 100;
+strip.fire("scroll");
+if (strip.classList.contains("fade-start") || strip.classList.contains("fade-end")) throw new Error("the strip fades an edge of a strip that does not overflow");
 // The check panel reads the reason the way the policy says it.
 if (panels[3].textContent.indexOf("Because it can connect to 2 named hosts") < 0) {
   throw new Error("the check panel does not read the reason: TAIL=" + panels[3].textContent.slice(-300));
@@ -4073,6 +4092,7 @@ tabEls[1].click();
 if (panels[1].hidden !== false) throw new Error("Runs did not switch");
 if (sideEl.hidden !== false) throw new Error("the session column does not come back");
 if (detailsEl.hidden !== false) throw new Error("the details button does not come back");
+if (split.classList.contains("solo")) throw new Error("the split keeps its solo column off the Settings tab");
 if (!linkTo(panels[1], "#/job/r/job-13")) throw new Error("Runs does not link the runs");
 
 // What it may do holds the reach and the limits.

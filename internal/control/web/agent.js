@@ -337,19 +337,22 @@ export function agentView(deps, opts) {
   // The session column belongs to the conversation: the Settings tab wears
   // the form at the full width, so the column and the button that opens
   // its sheet step aside while it is worn.
+  const split = h("div", { class: "agent-split" },
+    h("div", { class: "agent-col" }, remote ? [...panelOrder, asks] : [asks, ...panelOrder]),
+    side);
   function paintChrome() {
     const onSettings = tab === "settings";
     side.hidden = onSettings;
     detailsBtn.hidden = onSettings;
+    // The hidden side still wears its grid track, which would leave the
+    // settings editor overflowing a column narrower than its own minimum:
+    // the split drops to one column while the tab is worn.
+    split.classList.toggle("solo", onSettings);
     if (onSettings && sheetOpen) setSheet(false);
   }
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
-  root.replaceChildren(head, meta, offWarn, tabBar,
-    h("div", { class: "agent-split" },
-      h("div", { class: "agent-col" }, remote ? [...panelOrder, asks] : [asks, ...panelOrder]),
-      side),
-    sheetScrim);
+  root.replaceChildren(head, meta, offWarn, tabBar, split, sheetScrim);
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
@@ -431,6 +434,33 @@ export function agentView(deps, opts) {
     lastMine = mine;
     tabBar.replaceChildren(tabs(h, TABS.map((t) => (t.id === "runs"
       ? { id: t.id, label: "Runs (" + mine.length + ")" } : t)), tab, (pick) => setTab(pick)));
+    watchFade((tabBar.childNodes || [])[0] || tabBar);
+  }
+
+  // The edge fade: on a phone the strip overflows sideways, and a clipped
+  // word reads as a broken line. The faded edge says there is more strip
+  // that way. The classes follow scrollLeft against scrollWidth, repainted
+  // on scroll and on any change of the strip's width.
+  function paintFade() {
+    const list = (tabBar.childNodes || [])[0] || tabBar;
+    if (!list || !list.classList) return;
+    const left = list.scrollLeft || 0;
+    const over = (list.scrollWidth || 0) - (list.clientWidth || 0);
+    list.classList.toggle("fade-start", left > 1);
+    list.classList.toggle("fade-end", over - left > 1);
+  }
+  // One observer for the page, watching whichever strip is worn now: a
+  // repaint swaps the strip, and stacked observers would pile up behind it.
+  let fadeRO = null;
+  function watchFade(list) {
+    if (!list || !list.addEventListener) return;
+    list.addEventListener("scroll", paintFade);
+    if (typeof ResizeObserver !== "undefined") {
+      if (!fadeRO) fadeRO = new ResizeObserver(paintFade);
+      else fadeRO.disconnect();
+      fadeRO.observe(list);
+    }
+    paintFade();
   }
 
   // On a phone the tab strip scrolls sideways: the tab the page is on comes

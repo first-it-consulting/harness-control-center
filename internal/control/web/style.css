@@ -287,6 +287,11 @@ main { max-width: 1200px; padding: 28px 32px; outline: none; }
 main:has(.agent-split) { max-width: 1500px; container-type: inline-size; container-name: page; }
 .agent-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
 .agent-split { display: grid; grid-template-columns: minmax(0, 1fr) 17.5rem; gap: 0.75rem; align-items: start; }
+/* The Settings tab hides the side column, but a hidden grid item still
+   wears its track: the editor would overflow a column narrower than its
+   own minimum. While the tab is worn the split drops to one column
+   (agent.js toggles the class), so form, switch and save bar end together. */
+.agent-split.solo { grid-template-columns: minmax(0, 1fr); }
 .agent-col { display: grid; gap: 0.75rem; min-width: 0; }
 .agent-panel { display: grid; gap: 0.75rem; align-content: start; min-width: 0; }
 .agent-sec { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.85rem 1rem; }
@@ -410,6 +415,13 @@ a.card:hover { border-color: var(--muted); }
    picked, and every tab strip in the app wears this (components.js and the
    pages that grew their own before it). */
 .tabs { display: flex; gap: 4px; margin: 0 0 20px; border-bottom: 1px solid var(--border); }
+/* The phone strip fades the edge it overflows past, so a clipped word
+   reads as "more strip this way" and not as a broken line. The classes
+   come from scrollLeft against scrollWidth (agent.js); a strip that does
+   not overflow wears none, and desktop never does. */
+.tabs.fade-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); }
+.tabs.fade-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px); }
+.tabs.fade-start.fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 /* border-radius 0: the button rule's radius would round the ends of the
    underline and read as a box. */
 .tab { padding: 9px 14px; margin-bottom: -1px; background: none; border: 0; border-radius: 0;
