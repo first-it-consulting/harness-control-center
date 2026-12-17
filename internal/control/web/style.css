@@ -418,7 +418,14 @@ a.card:hover { border-color: var(--muted); }
 .schedules-root .table-wrap table.list-table th:first-child,
 .schedules-root .table-wrap table.list-table td:first-child { min-width: 0; }
 .schedules-root .table-wrap table.list-table th,
-.schedules-root .table-wrap table.list-table td { padding-inline: 12px; }
+.schedules-root .table-wrap table.list-table td { padding-inline: 10px; }
+/* The loop's two even lines: what the loop is, and how often it comes
+   round, each on a line of its own. */
+.sched-loop { display: flex; flex-direction: column; gap: 2px; }
+.sched-loop span { white-space: nowrap; }
+/* The notice is a block of the page's column: the section's 20px gap is
+   its air, so its own margins do not add to it. */
+.schedules-root .notice-box { margin: 0; }
 .empty { padding: 2rem 1rem; text-align: center; color: var(--muted);
   border: 1px dashed var(--border); border-radius: var(--radius); }
 

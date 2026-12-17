@@ -2781,7 +2781,7 @@ if (!hasText(bad, "host looks internal")) throw new Error("the reason it is not 
 // A model at a switched-off connection: the dialog says the sentence
 // out loud (not in a hover a phone cannot read) and Start stays off.
 const offBody = confirmBody(deps, {
-  check: { ...CHECK, offConnection: "lab", offWhy: "check-the-backups uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection." },
+  check: { ...CHECK, offConnection: "lab", offWhy: "check-the-backups uses the connection lab, which is switched off. Switch it on in Models > Connections, or edit the agent to use another connection." },
   facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {},
 });
 if (!hasText(offBody, "uses the connection lab, which is switched off")) {
@@ -3371,7 +3371,7 @@ if (!start || !start.includes('"runner":"r"')) {
 // Its connection switched off: Run now is off, the sentence stands on
 // the page (not in a hover), and clicking it starts nothing.
 posted.length = 0;
-const OFF_WHY = "my agent uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection.";
+const OFF_WHY = "my agent uses the connection lab, which is switched off. Switch it on in Models > Connections, or edit the agent to use another connection.";
 const offApi = async (method, path, body) => {
   posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
   if (path.startsWith("/api/harnesses/")) {
@@ -4877,14 +4877,14 @@ if (!hasText(stats, "2 active")) throw new Error("the stats do not say how many 
 if (!hasText(stats, "at a switched-off connection")) throw new Error("the stats do not explain the warning");
 if (!hasText(stats, "on nightly report")) throw new Error("the next run is not named");
 
-// The panel: the notice, then the (hidden) empty slot, then the table.
-const panel = root.childNodes[2];
-const notice = panel.childNodes[0];
+// The notice, the (hidden) empty slot and the table are blocks of the
+// page's own column, so the section's gap is the air between them.
+const notice = root.childNodes[2];
 if (notice.hidden) throw new Error("the unreachable runner is not said");
 if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")) {
   throw new Error("the notice does not name the runner: " + notice.textContent);
 }
-const table = panel.childNodes[2];
+const table = root.childNodes[4];
 if (!table || !hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
 const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
 let kept = rows();
@@ -4911,11 +4911,15 @@ if (warn.getAttribute("title") !== "nightly report uses the connection ollama, w
 }
 if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
 if (!hasText(r1, "0 7 * * *")) throw new Error("the cron is missing");
+if (!byTag(r1, "span").some((s) => cls(s).includes("mono") && s.textContent === "0 7 * * *")) {
+  throw new Error("the cron is not the table's shared muted mono");
+}
 if (!hasText(table, "When (UTC)")) throw new Error("the When column does not say its times are UTC");
 if (!hasText(r1, "12 runs")) throw new Error("the runs count is missing");
-if (!hasText(r1, "T[2026-12-02T07:00:00Z] - open")) throw new Error("the last run is missing");
+if (!hasText(r1, "T[2026-12-02T07:00:00Z] · open")) throw new Error("the last run is missing");
 const jobLink = byTag(r1, "a").find((a) => a.textContent === "open");
 if (!jobLink || jobLink.getAttribute("href") !== "#/job/hcc-dev/job-12") throw new Error("the job link is wrong");
+if (!cls(jobLink).includes("link-button")) throw new Error("the job link is not a quiet link");
 if (byTag(r1, "div").some((d) => cls(d) === "sched-msg")) {
   throw new Error("a schedule with no message wears one");
 }
@@ -4928,14 +4932,22 @@ const msg = byTag(r4, "div").find((d) => cls(d) === "sched-msg");
 if (!msg || msg.textContent !== "stopped: run 9 ended succeeded") {
   throw new Error("the finished schedule does not say why under its state");
 }
+// A message that repeats the pill's word is the pill said twice: the
+// paused schedule whose message is "paused" wears the pill alone.
+if (byTag(kept[2], "div").some((d) => cls(d) === "sched-msg")) {
+  throw new Error("a message that repeats the pill's word is said twice");
+}
 
 // The loop row: the loop in words, and no run yet.
 const r3 = kept[1];
-if (!hasText(r3, "loop, at most 5 runs, 30 min apart")) throw new Error("the loop is wrong: " + r3.textContent);
+if (!hasText(r3, "loop · 5 runs") || !hasText(r3, "every 30 min")) {
+  throw new Error("the loop is wrong: " + r3.textContent);
+}
 if (!hasText(r3, "0 runs")) throw new Error("the loop that never ran does not say so");
 
 // The old schedule (a job, no time): the link alone, one run, a dash next.
 const r5 = kept[4];
+if (!hasText(r5, "loop · 1 run")) throw new Error("a single-run loop is not singular: " + r5.textContent);
 const tds = byTag(r5, "td");
 if (tds[4].textContent !== "1 run") throw new Error("the old schedule's runs read: " + tds[4].textContent);
 if (tds[5].textContent.trim() !== "—") throw new Error("the old schedule's next run is not a dash");
@@ -5050,9 +5062,8 @@ await settle();
 const root2 = globalThis.__page;
 if (!root2 || !hasText(root2, "No schedules yet")) throw new Error("the empty page does not say there are no schedules");
 if (!hasText(root2, "when you start it")) throw new Error("the empty page does not say how a schedule comes to be");
-const panel2 = root2.childNodes[2];
-if (!panel2.childNodes[2].hidden) throw new Error("the empty page still shows its table");
-if (!panel2.childNodes[0].hidden) throw new Error("the empty page still shows a notice");
+if (!root2.childNodes[4].hidden) throw new Error("the empty page still shows its table");
+if (!root2.childNodes[2].hidden) throw new Error("the empty page still shows a notice");
 console.log("OK");
 `
 

@@ -42,7 +42,9 @@ function nextAt(s) {
 // server gave for a schedule that will fail, and the runner's own message
 // under it - why it paused or finished, or what happened at the last due
 // time. The message lives here rather than in a column of its own so the
-// row's actions stay on the screen at a laptop width.
+// row's actions stay on the screen at a laptop width, and it says itself
+// only when it adds something: a message that repeats the pill's word is
+// the pill said twice.
 function stateCell(h, s) {
   const [kind, dotKind] = STATE[s.state] || ["mute", "n"];
   const cell = h("div", { class: "sched-state" },
@@ -53,17 +55,22 @@ function stateCell(h, s) {
       title: s.offWhy || "Its model sits at a switched-off connection.",
     }, "will fail"));
   }
-  if (s.message) cell.append(h("div", { class: "sched-msg" }, s.message));
+  if (s.message && s.message !== s.state) cell.append(h("div", { class: "sched-msg" }, s.message));
   return cell;
 }
 
 // whenCell is the When column: the cron, or the loop in words. The column
 // says once in its header that the times are UTC; the cell does not repeat
-// it on every row.
+// it on every row. The cron is data: the table's shared muted mono.
 function whenCell(h, s) {
-  if (s.cron) return h("span", { class: "nowrap" }, h("code", {}, s.cron));
-  return "loop, at most " + s.maxRuns + " runs"
-    + (s.interval ? ", " + Math.round(s.interval / 6e10) + " min apart" : "");
+  if (s.cron) return h("span", { class: "mono nowrap" }, s.cron);
+  const runs = s.maxRuns === 1 ? "1 run" : s.maxRuns + " runs";
+  // The loop in two even lines rather than three ragged ones: a loop
+  // broken over "min" reads as three loops. The Agent column is the one
+  // that wraps; this column keeps its words whole.
+  const cell = h("div", { class: "sched-loop" }, h("span", {}, "loop · " + runs));
+  if (s.interval) cell.append(h("span", {}, "every " + Math.round(s.interval / 6e10) + " min"));
+  return cell;
 }
 
 // lastRunCell is the Last run column: when the last run started (in the
@@ -72,10 +79,11 @@ function whenCell(h, s) {
 function lastRunCell(h, fmtWhen, s) {
   if (!s.lastJob) return quiet(h, UNKNOWN);
   const link = h("a", {
+    class: "link-button",
     href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob),
   }, "open");
   if (!s.lastRunAt) return link;
-  return h("span", { class: "nowrap" }, fmtWhen(s.lastRunAt), " - ", link);
+  return h("span", { class: "nowrap" }, fmtWhen(s.lastRunAt), " · ", link);
 }
 
 // schedulesView renders the page (ui.show) and keeps it fresh (ui.every).
@@ -149,15 +157,18 @@ export async function schedulesView(ui) {
       {
         key: "runs", label: "Runs", sortable: true,
         // The sort key is the count, not the cell's words: "3 runs" must
-        // come before "12 runs", which the words would not.
+        // come before "12 runs", which the words would not. The words stay
+        // on one line: a count broken over two lines reads as two counts.
         sortValue: (s) => s.runs || 0,
-        render: (s) => plural(s.runs || 0, "run"),
+        render: (s) => h("span", { class: "nowrap" }, plural(s.runs || 0, "run")),
       },
       {
         key: "next", label: "Next run", sortable: true,
         // The due time as a number: the formatted words would not sort.
         sortValue: (s) => nextAt(s),
-        render: (s) => (s.nextRun ? fmtWhen(s.nextRun) : quiet(h, UNKNOWN)),
+        render: (s) => (s.nextRun
+          ? h("span", { class: "nowrap" }, fmtWhen(s.nextRun))
+          : quiet(h, UNKNOWN)),
       },
       { key: "last", label: "Last run", render: (s) => lastRunCell(h, fmtWhen, s) },
       {
@@ -178,10 +189,15 @@ export async function schedulesView(ui) {
   // message reads as "no schedules", which is not yet known to be true.
   table.el.hidden = true;
 
+  // The notice, the empty state and the table are blocks of the page's own
+  // column, so the section's 20px gap is the air between them: the notice
+  // does not sit on the tools row below it.
   show(h("section", { class: "schedules-root" },
     pageHeader(h, "Schedules", LEAD),
     stats,
-    h("div", {}, notice, emptySlot, table.el)));
+    notice,
+    emptySlot,
+    table.el));
 
   // --- the data ---
 

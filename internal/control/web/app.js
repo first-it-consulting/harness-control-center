@@ -463,6 +463,18 @@ const CRUMB = {
   settings: "Settings", "signin-settings": "Sign-in",
 };
 
+// GROUP_OF names the sidebar group each route lives in, so the breadcrumb
+// reads the way the sidebar does: group › page. A route outside the three
+// groups (the device page, an unknown address) keeps a single crumb.
+const GROUP_OF = {
+  home: "Agents", agents: "Agents", agent: "Agents", sessions: "Agents",
+  job: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
+  new: "Agents", schedules: "Agents", runs: "Agents",
+  runners: "Setup", runner: "Setup", models: "Setup", network: "Setup",
+  credentials: "Setup", tools: "Setup", settings: "Setup", "signin-settings": "Setup",
+  dashboard: "Observability", usage: "Observability",
+};
+
 let refresh = null; // the current view's timer
 
 function route() {
@@ -485,7 +497,9 @@ function route() {
   const parts = hashParts(location.hash);
   shell.setActiveNav(parts[0]);
   shell.setOpen(false);
-  shell.setBreadcrumb([{ label: CRUMB[parts[0]] || "Harness Control Center" }]);
+  const group = GROUP_OF[parts[0]];
+  const page = CRUMB[parts[0]] || "Harness Control Center";
+  shell.setBreadcrumb(group ? [{ label: group }, { label: page }] : [{ label: page }]);
   resolveRoute(location.hash, {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
