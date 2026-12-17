@@ -479,10 +479,15 @@ a.card:hover { border-color: var(--muted); }
 .chip.table-filter-wrap .chip-caret { color: inherit; margin-left: 0; font-size: 14px; }
 .table-wrap table.list-table { border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
   background: var(--card); border-collapse: separate; border-spacing: 0; }
+/* A table inside a card wears no frame of its own: the card is the frame. */
+.table-wrap table.list-table.bare { border: 0; border-radius: 0; }
 /* The mockup writes its column heads in ordinary words, not caps. */
 .table-wrap table.list-table th { text-align: left; font-size: 12px; font-weight: 600;
   color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border);
   text-transform: none; letter-spacing: 0; }
+/* A numeric head lines its words up with the numbers under them: the head
+   rule above sets every head left, and a bare th.num loses to it. */
+.table-wrap table.list-table th.num { text-align: right; }
 /* The mockup centres every cell on its row, and gives the name column the
    width its names need before anything wraps. */
 .table-wrap table.list-table td { padding: 11px 14px; border-bottom: 1px solid var(--border);
@@ -743,13 +748,17 @@ dialog .actions { margin-top: 1rem; }
 .chart-wrap { position: relative; }
 svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
 svg.chart .grid { stroke: var(--border); stroke-width: 1; }
-svg.chart .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* The axis text wears its size in the chart's own units, which the viewBox
+   scales: 12 units render at about 11px in the card the chart sits in, and
+   the chart's max-width keeps a wide screen from scaling it up. */
+svg.chart .axis { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 svg.chart .hit { fill: transparent; outline: none; }
 svg.chart .hit:hover, svg.chart .hit:focus-visible { fill: var(--text); fill-opacity: 0.05; }
 svg.heat rect:focus-visible, svg.heat rect:hover { stroke: var(--text); stroke-width: 1.5; outline: none; }
 .o-succeeded { fill: var(--good); background: var(--good); }
 .o-active { fill: var(--o-active); background: var(--o-active); }
-.o-stopped { fill: var(--warning); background: var(--warning); }
+/* Stopped is a person's decision, not a fault: grey, like the stopped pill. */
+.o-stopped { fill: var(--muted); background: var(--muted); }
 .o-failed { fill: var(--critical); background: var(--critical); }
 .q0 { fill: var(--badge-bg); background: var(--badge-bg); }
 .q1 { fill: var(--q1); background: var(--q1); } .q2 { fill: var(--q2); background: var(--q2); }
@@ -1764,6 +1773,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .agents-name, .tools-name, .sched-name, .runs-name, .dash-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
 .agents-name.wrap-long, .tools-name.wrap-long, .sched-name.wrap-long, .runs-name.wrap-long, .dash-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
 .agents-name:hover, .tools-name:hover, .sched-name:hover, .runs-name:hover, .dash-name:hover { text-decoration: underline; }
+/* Inside a card the accent rule for links (".card a") outranks the plain
+   name class, so the name wears its own colour again there: bold in the
+   text colour, a link only under the hand. */
+.card .agents-name, .card .tools-name, .card .sched-name, .card .runs-name, .card .dash-name { color: var(--text); }
 .list-table .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 /* A runner name is a hostname: it stays on one line, offline note and
    all, instead of breaking over the column's width. */

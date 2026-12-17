@@ -5689,10 +5689,15 @@ if (!has(head, "needs you")) throw new Error("the lead does not say what the pag
 const ranges = byTag(root, "button").filter((b) => b.getAttribute("aria-pressed") !== null);
 if (ranges.length !== 3) throw new Error("the range buttons are " + ranges.length);
 if (ranges[0].getAttribute("aria-pressed") !== "true") throw new Error("the first range is not pressed");
-const select = byTag(root, "select")[0];
-if (!select) throw new Error("the runner filter is missing");
-if (byTag(select, "option").map((o) => o.getAttribute("value")).join(",") !== ",hcc-dev,build-box,oc") {
-  throw new Error("the runner filter offers " + byTag(select, "option").map((o) => o.getAttribute("value")).join(","));
+// The runner filter is the Home chip: it wears its value, holds the
+// choices closed until the hand opens it, and offers every runner.
+const chipBtn = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "Runner:");
+if (!chipBtn) throw new Error("the runner filter chip is missing");
+if (chipBtn.textContent !== "all") throw new Error("the runner chip does not wear its value: " + chipBtn.textContent);
+const chipPop = chipBtn.parent.childNodes.find((n) => n.nodeType === 1 && cls(n).includes("model-pop"));
+if (!chipPop || !chipPop.hidden) throw new Error("the runner chip's list is missing or open");
+if (byTag(chipPop, "button").map((b) => b.textContent).join(",") !== "all,hcc-dev,build-box,oc") {
+  throw new Error("the runner chip offers " + byTag(chipPop, "button").map((b) => b.textContent).join(","));
 }
 
 // The notice: one approval, one unreachable runner, one failed job, one
@@ -5726,14 +5731,18 @@ if (!details || byTag(details, "summary")[0].textContent !== "Show as table") th
 if (byTag(details, "tr").length < 2) throw new Error("the fallback table has no rows");
 const heat = svgs.find((s) => s.getAttribute("aria-label") === "Model tokens per hour");
 if (!heat) throw new Error("the heatmap is missing or mislabelled");
-if (!has(root, "more tokens (most in one cell: 1,540)")) throw new Error("the heatmap scale does not say its most");
+if (!has(root, "busiest hour 1,540 tokens")) throw new Error("the heatmap scale does not say its busiest hour");
 
-// The four summary tables, as the system's lists.
+// The four summary tables, as the system's lists, in the system's words:
+// an agent is what runs a job, so the page never says "harness".
 if (!has(root, "Avg. time") || !has(root, "Input tokens")) throw new Error("a summary table is missing its head");
+if (!has(root, "By agent")) throw new Error("the first summary table is not titled By agent");
+if (has(root, "Harness")) throw new Error("the page still says harness");
 const agentLink = byTag(root, "a").find((a) => (a.getAttribute("href") || "").startsWith("#/agent/"));
 if (!agentLink || agentLink.getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the harness table does not link its first row");
 if (!has(root, "(not recorded)")) throw new Error("the model table does not say what it has no model for");
-if (!has(root, "unreachable")) throw new Error("the runner table does not say the down runner");
+if (!has(root, "unreachable")) throw new Error("the notice does not say the down runner");
+if (!has(root, "not answering")) throw new Error("the runner table does not wear the list's words");
 if (!has(root, "T[" + ago(-3600e3) + "]")) throw new Error("the next runs table does not say when");
 
 // The page refreshes itself on its own interval.
@@ -5748,12 +5757,17 @@ if (ranges[1].getAttribute("aria-pressed") !== "true" || ranges[0].getAttribute(
 if (!byTag(root, "svg").some((s) => s.getAttribute("aria-label") === "Jobs per day by outcome")) throw new Error("the chart did not change its buckets");
 if (!has(root, "Tokens by day and hour")) throw new Error("the heatmap did not change its title");
 
-// Filtering by runner narrows the notice and the strip.
-select.value = "build-box";
-select.fire("change");
+// Filtering by runner narrows the notice and the strip: open the chip,
+// pick build-box from its list.
+chipBtn.click();
+await settle();
+const pick = byTag(chipPop, "button").find((b) => b.textContent === "build-box");
+if (!pick) throw new Error("the runner chip lost its choices");
+pick.click();
 await settle();
 const notice2 = byTag(root, "div").find((d) => cls(d).includes("notice-box"));
-if (!has(notice2, "1 job failed in this range.")) throw new Error("the filtered notice lost the failed job");
+// The timed-out job counts as failed in this ruling, so the week holds two.
+if (!has(notice2, "2 jobs failed in this range.")) throw new Error("the filtered notice lost the failed jobs");
 if (has(notice2, "unreachable")) throw new Error("the filtered notice kept another runner's problem");
 const stats2 = byTag(root, "div").find((d) => cls(d).includes("stats"));
 // The range is the week by now, so build-box's timed-out job from a day

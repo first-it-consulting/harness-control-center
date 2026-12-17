@@ -22,12 +22,15 @@ const RANGES = [
 ];
 
 // Outcomes, in stacking order (bottom up). The order keeps the red and
-// green of the status palette apart, for color-blind readers.
+// green of the status palette apart, for color-blind readers. A job that
+// timed out or ran over its budget failed: it wears the same red as any
+// other failure. Only a person stopping it is "stopped", and that is grey:
+// stopping is a decision, not a fault.
 const OUTCOMES = [
   { id: "succeeded", label: "Succeeded", states: ["succeeded"] },
   { id: "active", label: "Running or queued", states: ["queued", "provisioning", "running", "waiting", "awaiting_approval"] },
-  { id: "stopped", label: "Stopped (cancelled, timed out, over budget)", states: ["cancelled", "timed_out", "over_budget"] },
-  { id: "failed", label: "Failed", states: ["failed"] },
+  { id: "stopped", label: "Stopped (cancelled by a person)", states: ["cancelled"] },
+  { id: "failed", label: "Failed", states: ["failed", "timed_out", "over_budget"] },
 ];
 const OUTCOME_OF = Object.fromEntries(OUTCOMES.flatMap((o) => o.states.map((s) => [s, o.id])));
 
@@ -129,11 +132,40 @@ export async function dashboardView(ui) {
     savePrefs({ range: range.id, runner: runnerFilter });
     render();
   } }, r.label));
-  const runnerSelect = h("select", { name: "runner", "aria-label": "Runner", onchange: () => {
-    runnerFilter = runnerSelect.value;
-    savePrefs({ range: range.id, runner: runnerFilter });
-    render();
-  } });
+  // The runner filter is the Home chip, not a native select: a select is as
+  // wide as its longest name, so the caret sits far from the value it
+  // follows. The chip wears the chosen name sized to it, with the mockup's
+  // small triangle after, as every list's filters do.
+  const runnerBtn = h("button", {
+    type: "button", class: "chip-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Runner:",
+  });
+  const runnerPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  const runnerChip = h("span", { class: "chip table-filter-wrap" },
+    h("span", { class: "chip-label" }, "Runner:"), runnerBtn,
+    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), runnerPop);
+  const drawRunnerList = () => {
+    const options = [{ id: "", label: "all" }, ...(data ? data.runners.map((r) => ({ id: r.name, label: r.name })) : [])];
+    const cur = options.find((o) => o.id === runnerFilter);
+    runnerBtn.textContent = cur ? cur.label : runnerFilter;
+    runnerPop.replaceChildren(...options.map((o) => h("button", {
+      type: "button", class: "pop-item" + (o.id === runnerFilter ? " on" : ""),
+      role: "option", "aria-selected": o.id === runnerFilter ? "true" : "false",
+      onclick: () => {
+        runnerPop.hidden = true;
+        runnerBtn.setAttribute("aria-expanded", "false");
+        runnerFilter = o.id;
+        savePrefs({ range: range.id, runner: runnerFilter });
+        drawRunnerList();
+        render();
+      },
+    }, o.label)));
+  };
+  runnerBtn.addEventListener("click", () => {
+    runnerPop.hidden = !runnerPop.hidden;
+    runnerBtn.setAttribute("aria-expanded", runnerPop.hidden ? "false" : "true");
+  });
+  drawRunnerList();
 
   const notice = h("div", { class: "notice-box", hidden: true });
   const statsSlot = h("div", {});
@@ -149,7 +181,7 @@ export async function dashboardView(ui) {
     localPanel ? localPanel(ui, true) : null,
     h("div", { class: "dash-filters" },
       h("div", { class: "segmented", role: "group", "aria-label": "Time range" }, ...rangeButtons),
-      runnerSelect),
+      runnerChip),
     notice,
     statsSlot,
     chartsRow,
@@ -170,8 +202,7 @@ export async function dashboardView(ui) {
     }
     const names = data.runners.map((r) => r.name);
     if (runnerFilter && !names.includes(runnerFilter)) runnerFilter = "";
-    set(runnerSelect, h("option", { value: "" }, "All runners"), ...names.map((n) => h("option", { value: n }, n)));
-    runnerSelect.value = runnerFilter;
+    drawRunnerList();
     render();
   };
 
@@ -190,7 +221,7 @@ export async function dashboardView(ui) {
       card(h, range.hours > 24 * 7 ? "Tokens by weekday and hour" : "Tokens by day and hour", heatmap(jobs, now)));
     // The four summary tables take a row each: side by side they clip
     // their columns at a laptop width, and a clipped column hides a number.
-    set(harnessSlot, card(h, "By harness", byHarness(jobs)));
+    set(harnessSlot, card(h, "By agent", byAgent(jobs)));
     set(modelSlot, card(h, "By model", byModel(jobs)));
     set(runnersSlot, card(h, "Runners", runnerTable(runners)));
     set(nextSlot, card(h, "Next scheduled runs", nextRuns()));
@@ -208,7 +239,7 @@ export async function dashboardView(ui) {
       if (!r.status) items.push(["critical", "Runner " + r.name + " is unreachable.", "#/runner/" + encodeURIComponent(r.name)]);
       else if (r.status.killed) items.push(["critical", "Runner " + r.name + " is stopped (kill switch): it refuses new jobs.", "#/runner/" + encodeURIComponent(r.name)]);
     }
-    const failed = jobs.filter((j) => j.state === "failed").length;
+    const failed = jobs.filter((j) => OUTCOME_OF[j.state] === "failed").length;
     if (failed > 0) items.push(["critical", failed + (failed === 1 ? " job" : " jobs") + " failed in this range.", "#/runs/failed"]);
     const paused = data.schedules.filter((s) => mine2(s) && s.state === "paused").length;
     if (paused > 0) items.push(["warning", paused + (paused === 1 ? " schedule is" : " schedules are") + " paused.", "#/schedules"]);
@@ -224,7 +255,7 @@ export async function dashboardView(ui) {
       h("ul", { class: "dash-notice-list" }, items.map(([level, text, href]) => h("li", {},
         dot(h, level === "critical" ? "r" : "y"),
         h("span", { class: "sr-only" }, level === "critical" ? "Problem: " : "Note: "),
-        href ? h("a", { href }, text) : text))));
+        href ? h("a", { class: "link-button", href }, text) : text))));
     notice.hidden = false;
   }
 
@@ -240,8 +271,8 @@ export async function dashboardView(ui) {
     const slots = runners.reduce((n, r) => n + (r.status ? r.status.maxConcurrent : 0), 0);
     const finished = jobs.filter((j) => OUTCOME_OF[j.state] && OUTCOME_OF[j.state] !== "active");
     const ok = finished.filter((j) => j.state === "succeeded").length;
-    const failed = finished.filter((j) => j.state === "failed").length;
-    const stopped = finished.length - ok - failed; // timed out, over budget, cancelled
+    const failed = finished.filter((j) => OUTCOME_OF[j.state] === "failed").length;
+    const stopped = finished.filter((j) => OUTCOME_OF[j.state] === "stopped").length;
     const t = jobs.map(tokens).reduce((a, b) => ({ in: a.in + b.in, out: a.out + b.out, cost: a.cost + (b.priced ? b.cost : 0), unpriced: a.unpriced + (b.priced ? 0 : 1) }), { in: 0, out: 0, cost: 0, unpriced: 0 });
     const scheduled = jobs.filter((j) => j.schedule).length;
     return [
@@ -267,12 +298,16 @@ export async function dashboardView(ui) {
     const max = Math.max(1, ...totals);
     const step = max <= 4 ? 1 : Math.ceil(max / 4);
     const top = step * Math.ceil(max / step);
-    const W = 640, H = 200, L = 32, B = 22, T = 8;
+    // The viewBox is about the width the chart renders at in a half-width
+    // card, so the axis text keeps its size instead of shrinking with the
+    // scale; max-width keeps it from growing past that on a wide screen.
+    const W = 480, H = 200, L = 32, B = 22, T = 8;
     const plotW = W - L - 4, plotH = H - B - T;
     const slot = plotW / bs.length;
     const bar = Math.min(24, slot * 0.7);
     const y = (v) => T + plotH - (v / top) * plotH;
     const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Jobs per " + range.bucket + " by outcome" });
+    chart.style.maxWidth = W + "px"; // CSSOM, which the CSP allows
     for (let v = 0; v <= top; v += step) {
       chart.append(svg("line", { x1: L, x2: W - 4, y1: y(v), y2: y(v), class: "grid" }));
       chart.append(svg("text", { x: L - 6, y: y(v) + 4, class: "axis", "text-anchor": "end" }, String(v)));
@@ -365,9 +400,10 @@ export async function dashboardView(ui) {
     if (max === 0) return h("p", { class: "muted" }, "No model usage in this range.");
     // Six steps of one hue, light to dark; zero is the empty cell.
     const level = (v) => (v === 0 ? 0 : 1 + Math.min(5, Math.floor((v / max) * 6)));
-    const cell = 18, gap = 3, L = 52, T = 16;
+    const cell = 16, gap = 2, L = 52, T = 16;
     const W = L + 24 * (cell + gap), H = T + rows.length * (cell + gap);
     const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart heat", role: "img", "aria-label": "Model tokens per hour" });
+    chart.style.maxWidth = W + "px";
     for (const hr of [0, 6, 12, 18]) chart.append(svg("text", { x: L + hr * (cell + gap), y: 11, class: "axis" }, String(hr).padStart(2, "0")));
     const tip = h("div", { class: "tooltip", hidden: true });
     rows.forEach((r, ri) => {
@@ -393,7 +429,11 @@ export async function dashboardView(ui) {
         chart.append(c);
       });
     });
-    const scale = h("div", { class: "legend" }, "Fewer", ...[1, 2, 3, 4, 5, 6].map((q) => h("span", { class: "swatch q" + q, "aria-hidden": "true" })), "more tokens (most in one cell: " + max.toLocaleString() + ")");
+    // One line: the scale, then the busiest hour it hides, as one flex
+    // item so the words never wrap away from their swatches.
+    const scale = h("div", { class: "legend" }, h("span", {}, "Fewer",
+      ...[1, 2, 3, 4, 5, 6].map((q) => h("span", { class: "swatch q" + q, "aria-hidden": "true" })),
+      "More · busiest hour " + max.toLocaleString() + " tokens"));
     return h("div", {}, h("div", { class: "chart-wrap" }, chart, tip), scale,
       h("p", { class: "muted small" }, "A job's tokens count in the hour it started; a helper agent's count with its parent."));
   }
@@ -408,7 +448,7 @@ export async function dashboardView(ui) {
       const u = tokens(j);
       s.runs++;
       if (j.state === "succeeded") s.ok++;
-      if (j.state === "failed") s.failed++;
+      if (OUTCOME_OF[j.state] === "failed") s.failed++;
       if (OUTCOME_OF[j.state] === "stopped") s.stopped++;
       s.in += u.in;
       s.out += u.out;
@@ -429,11 +469,11 @@ export async function dashboardView(ui) {
     return fmtDuration(new Date(0).toISOString(), new Date(ms).toISOString());
   }
 
-  function byHarness(jobs) {
+  function byAgent(jobs) {
     const rows = summarize(jobs, (j) => j.harness);
     return listTable(h, {
       columns: [
-        { key: "harness", label: "Harness", render: (s) => h("a", {
+        { key: "harness", label: "Agent", render: (s) => h("a", {
           class: "dash-name" + (s.name.length > 24 ? " wrap-long" : ""),
           href: "#/agent/" + encodeURIComponent(s.name),
         }, s.name) },
@@ -448,6 +488,7 @@ export async function dashboardView(ui) {
       rows,
       empty: "No jobs in this range.",
       chrome: false,
+      bare: true,
     }).el;
   }
 
@@ -465,6 +506,7 @@ export async function dashboardView(ui) {
       rows,
       empty: "No jobs in this range.",
       chrome: false,
+      bare: true,
     });
     return rows.some((s) => s.name === "(not recorded)")
       ? h("div", {}, table.el, h("p", { class: "muted small" }, "Jobs from before this version have no model recorded."))
@@ -481,9 +523,10 @@ export async function dashboardView(ui) {
           class: "dash-name" + (r.name.length > 24 ? " wrap-long" : ""),
           href: "#/runner/" + encodeURIComponent(r.name),
         }, r.name) },
+        // The Runners list's own words for a state, in the pill's shape.
         { key: "state", label: "State", render: (r) => (r.status
-          ? (r.status.killed ? pill(h, "stopped", "mute") : pill(h, "ready", "ok"))
-          : pill(h, "unreachable", "bad")) },
+          ? (r.status.killed ? pill(h, "stopped", "mute") : pill(h, "answering", "ok"))
+          : pill(h, "not answering", "bad")) },
         { key: "busy", label: "Busy", cls: "num", render: (r) => (r.status
           ? r.status.running + " of " + r.status.maxConcurrent + (r.status.queued ? " (+" + r.status.queued + " queued)" : "")
           : UNKNOWN) },
@@ -492,6 +535,7 @@ export async function dashboardView(ui) {
       rows: runners,
       empty: "No runners.",
       chrome: false,
+      bare: true,
     }).el;
   }
 
@@ -501,12 +545,13 @@ export async function dashboardView(ui) {
     return listTable(h, {
       columns: [
         { key: "when", label: "When", render: (s) => fmtWhen(s.nextRun) },
-        { key: "harness", label: "Harness", render: (s) => s.harness },
+        { key: "harness", label: "Agent", render: (s) => s.harness },
         { key: "runner", label: "Runner", render: (s) => s.runner },
       ],
       rows: next,
       empty: "Nothing scheduled.",
       chrome: false,
+      bare: true,
     }).el;
   }
 

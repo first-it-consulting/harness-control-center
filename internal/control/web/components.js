@@ -213,7 +213,9 @@ export function listTable(h, opts) {
         }, c.label, signs[i])
       : c.label))));
   const tbody = h("tbody");
-  const table = h("table", { class: "list-table stack-table" }, head, tbody);
+  // A table that lives inside a card wears no frame of its own (bare): the
+  // card is the frame, and a border inside it is a frame within a frame.
+  const table = h("table", { class: "list-table stack-table" + (opts.bare ? " bare" : "") }, head, tbody);
   // The mockups disagree about the sort signs: the agents list shows none
   // until a header is hovered, the runners list wears a faint one on every
   // sortable header. The page says which it wears.
