@@ -6918,13 +6918,19 @@ console.log("OK");
 // shortcut opens it with the caret in the field, the arrows walk the hits
 // with the mark on one and wrap at the ends, Enter follows the marked hit, a
 // fresh query puts the mark back on the first, and a query nothing matches
-// says so in words instead of showing an empty list.
+// says so in words instead of showing an empty list. It also pins the
+// palette's shape: a head per group, every agent findable with no silent
+// cap, the account pages in, the status dot on an agent's row, and the
+// keyboard footer under the list.
 func TestPaletteKeyboard(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 const mount = document.createElement("div");
-const shell = mountShell({ h, api: async () => ({ agents: [], errors: {} }), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
-await new Promise((r) => setTimeout(r, 0));
+const AGENTS = Array.from({ length: 15 }, (_, i) => ({ name: "scout-" + i, status: i === 0 ? "running" : "idle" }));
+const shell = mountShell({ h, api: async () => ({ agents: AGENTS, errors: {} }), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
+await shell.refreshAgents();
+for (let i = 0; i < 100 && !shell.agentsNow(); i++) await new Promise((r) => setTimeout(r, 0));
+if (!shell.agentsNow()) throw new Error("the shell never loaded its agents");
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const fire = (el, kind, ev) => { for (const fn of el.listeners[kind] || []) fn(Object.assign({ preventDefault() {} }, ev)); };
 const dlg = walk(mount).find((c) => c.tagName === "dialog");
@@ -6936,6 +6942,24 @@ const field = () => walk(dlg).find((c) => c.tagName === "input");
 if (document.activeElement !== field()) throw new Error("the palette field did not take the caret");
 const rows = () => walk(dlg).filter((c) => (c.className || "").includes("palette-row"));
 if (!rows().length) throw new Error("the open palette lists nothing");
+// The palette wears the sidebar's shape: a head per group, in order.
+const heads = () => walk(dlg).filter((c) => (c.className || "").includes("palette-head")).map((c) => c.textContent);
+if (heads().join(",") !== "Pages,Agents,Account") throw new Error("the palette heads are " + heads().join(","));
+// Every agent is findable: no silent cap between the sidebar and the list.
+const agentRows = () => rows().filter((r) => String(r.getAttribute("href") || "").startsWith("#/agent/"));
+if (agentRows().length !== AGENTS.length) throw new Error("the palette lists " + agentRows().length + " of " + AGENTS.length + " agents");
+// The account pages are jumps like the others.
+const hrefs = rows().map((r) => String(r.getAttribute("href") || ""));
+if (!hrefs.includes("#/devices") || !hrefs.includes("#/signin-settings")) throw new Error("the palette has no Devices or Sign-in");
+// An agent's row wears its status dot, as the sidebar's does.
+const dotOf = (r) => walk(r).find((c) => (c.className || "").split(" ").includes("dot"));
+const scout0 = rows().find((r) => String(r.getAttribute("href") || "") === "#/agent/scout-0");
+if (!scout0) throw new Error("the running agent has no palette row");
+const d0 = dotOf(scout0);
+if (!d0 || !String(d0.className).split(" ").includes("g")) throw new Error("the running agent's row wears no green dot");
+// The footer names the keys, under the list.
+const foot = walk(dlg).find((c) => (c.className || "").includes("palette-foot"));
+if (!foot || foot.textContent !== "↑↓ to move · Enter to open · Esc to close") throw new Error("the palette has no keyboard footer");
 const marked = () => rows().findIndex((r) => (r.className || "").split(" ").includes("sel"));
 if (marked() !== 0) throw new Error("the first hit does not wear the mark");
 // The arrows walk the hits and wrap; the mark is a class on the row.
@@ -8711,6 +8735,18 @@ func TestPhoneSweepRules(t *testing.T) {
 		".palette-row:hover, .palette-row.sel { background: var(--badge-bg); }",
 		".palette span, .palette kbd { display: none; }",
 		".palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;",
+		// The palette's shape: the group heads, the flex row with its
+		// page icon, the 60vh scroll frame, the keyboard footer - and
+		// on a phone the anchored dialog, the finger-sized row and no
+		// footer.
+		".palette-list { display: grid; gap: 2px; margin-top: 0.5rem; max-height: 60vh; overflow-y: auto; }",
+		".palette-head { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;",
+		".palette-row { display: flex; align-items: center; gap: 0.5rem;",
+		".palette-row .palette-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }",
+		".palette-foot { font-size: 12px; color: var(--muted);",
+		".palette-dialog { margin: calc(var(--bar-h) + 12px) auto auto; }",
+		".palette-row { min-height: 40px; }",
+		".palette-foot { display: none; }",
 		// The agent's runs table fits its narrow column without a
 		// sideways scroll on a desktop.
 		".table-wrap table.list-table.runs-compact { width: 100%; }",
@@ -8736,6 +8772,11 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
 		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},
 		{"palette phone icon", ".palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px;", ".palette { width: 40px; height: 40px;"},
+		// The phone palette rules override the base ones, so the base
+		// rules must sit before the phone block in the file.
+		{"palette dialog anchor", ".palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;", ".palette-dialog { margin: calc(var(--bar-h) + 12px) auto auto; }"},
+		{"palette row touch", ".palette-row { display: flex;", ".palette-row { min-height: 40px; }"},
+		{"palette foot", ".palette-foot { font-size: 12px;", ".palette-foot { display: none; }"},
 	} {
 		i := strings.Index(src, pair.base)
 		j := strings.Index(src, pair.override)
@@ -8766,6 +8807,8 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/agent.js", `cls: "runs-compact"`},
 		{"web/shell.js", "mount.append(paletteDialog)"},
 		{"web/shell.js", `"aria-label": "Search or jump to"`},
+		{"web/shell.js", `class: "palette-head"`},
+		{"web/shell.js", `class: "palette-foot"`},
 		{"web/runners.js", "runner-pickwrap"},
 		{"web/dashboard.js", `class: "stack-table"`},
 	} {

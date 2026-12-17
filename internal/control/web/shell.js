@@ -10,6 +10,7 @@
 // control.
 
 import { plainState } from "./states.js";
+import { dot } from "./components.js";
 import { icon, logoMark } from "./icons.js";
 import { initTheme } from "./theme.js";
 
@@ -264,11 +265,19 @@ export function mountShell(deps, mount) {
     setAccountOpen(false);
     const input = h("input", { type: "search", placeholder: "Jump to a page or an agent…", "aria-label": "Jump to" });
     const list = h("div", { class: "palette-list" });
-    const entries = () => {
-      const out = GROUPS.flatMap((g) => g.items).map((i) => ({ label: i.label, href: i.href }));
-      for (const a of (last && last.agents) || []) out.push({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name) });
-      return out;
-    };
+    // The palette wears the sidebar's own shape: a head per group, the
+    // page's icon beside its words, the agent's dot beside its name. Every
+    // agent is findable - the list scrolls inside its frame instead of
+    // capping itself - and Devices and Sign-in are pages like the others,
+    // under the account head where the sidebar keeps them too.
+    const groups = () => [
+      { head: "Pages", items: GROUPS.flatMap((g) => g.items).map((i) => ({ label: i.label, href: i.href, ico: i.ico })) },
+      { head: "Agents", items: ((last && last.agents) || []).map((a) => ({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name), dot: agentDot(a) })) },
+      { head: "Account", items: [
+        { label: "Devices", href: "#/devices", ico: "devices" },
+        { label: "Sign-in", href: "#/signin-settings", ico: "signin" },
+      ] },
+    ];
     // The list answers to the keyboard too: the arrows walk the hits and
     // Enter follows the one under the mark, so a person who lives on ⌘K
     // never has to reach for the mouse.
@@ -282,11 +291,22 @@ export function mountShell(deps, mount) {
     }
     const render = () => {
       const q = input.value.trim().toLowerCase();
-      const hits = entries().filter((e) => e.label.toLowerCase().includes(q)).slice(0, 12);
-      list.replaceChildren(...hits.map((e) => h("a", {
-        class: "palette-row", href: e.href, onclick: () => paletteDialog.close(),
-      }, e.label)));
-      if (hits.length === 0) list.append(h("p", { class: "muted" }, "Nothing matches."));
+      const kids = [];
+      let total = 0;
+      for (const g of groups()) {
+        const rows = g.items.filter((e) => e.label.toLowerCase().includes(q));
+        if (!rows.length) continue;
+        total += rows.length;
+        kids.push(h("div", { class: "palette-head" }, g.head));
+        for (const e of rows) {
+          kids.push(h("a", {
+            class: "palette-row", href: e.href, onclick: () => paletteDialog.close(),
+          }, e.ico ? icon(e.ico, "palette-ico") : null,
+            e.dot ? dot(h, e.dot) : null, h("span", {}, e.label)));
+        }
+      }
+      if (total === 0) kids.push(h("p", { class: "muted" }, "Nothing matches."));
+      list.replaceChildren(...kids);
       sel = 0;
       paintSel();
     };
@@ -304,7 +324,8 @@ export function mountShell(deps, mount) {
       }
     });
     render();
-    paletteDialog.replaceChildren(h("div", { class: "palette-box" }, input, list));
+    paletteDialog.replaceChildren(h("div", { class: "palette-box" }, input, list,
+      h("div", { class: "palette-foot" }, "↑↓ to move · Enter to open · Esc to close")));
     if (typeof paletteDialog.showModal === "function" && !paletteDialog.open) paletteDialog.showModal();
     input.focus();
   }

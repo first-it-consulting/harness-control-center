@@ -227,15 +227,25 @@ code { overflow-wrap: anywhere; }
 }
 
 /* The palette wears its box's width: the plain dialog rule below gives
-   every dialog 640px, and the box would sit left-aligned inside it. */
+   every dialog 640px, and the box would sit left-aligned inside it. Its
+   top is anchored, not centred: a centred dialog grows upwards as the
+   list fills, and the field would jump under the person's fingers while
+   they type. */
 .palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;
-  width: min(30rem, 90vw); }
+  width: min(30rem, 90vw); margin: 15vh auto auto; }
 .palette-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .palette-box { width: min(30rem, 90vw); background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem; }
 .palette-box input { width: 100%; padding: 0.5rem 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
-.palette-list { display: grid; gap: 2px; margin-top: 0.5rem; max-height: 50vh; overflow-y: auto; }
-.palette-row { display: block; padding: 0.4rem 0.5rem; border-radius: 6px; color: var(--text); text-decoration: none; }
+.palette-list { display: grid; gap: 2px; margin-top: 0.5rem; max-height: 60vh; overflow-y: auto; }
+/* The rows wear the sidebar's shape: a group head above them, the page's
+   own icon or the agent's status dot at the left, so the palette reads as
+   the page it jumps to. */
+.palette-head { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--muted); padding: 0.45rem 0.5rem 0.2rem; }
+.palette-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.5rem; border-radius: 6px; color: var(--text); text-decoration: none; }
+.palette-row .palette-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }
 .palette-row:hover, .palette-row.sel { background: var(--badge-bg); }
+.palette-foot { font-size: 12px; color: var(--muted); padding: 0.5rem 0.5rem 0.1rem; }
 
 .nav-scrim { display: none; }
 @media (max-width: 56rem) {
@@ -261,6 +271,12 @@ code { overflow-wrap: anywhere; }
      square is 40px because every touch target here is. */
   .palette { width: 40px; height: 40px; padding: 0; margin: 0; justify-content: center; }
   .palette span, .palette kbd { display: none; }
+  /* On a phone the palette sits just under the bar it was opened from, its
+     rows are finger-sized, and the keyboard hint goes: there is no
+     keyboard. */
+  .palette-dialog { margin: calc(var(--bar-h) + 12px) auto auto; }
+  .palette-row { min-height: 40px; }
+  .palette-foot { display: none; }
 }
 
 main { max-width: 1200px; padding: 28px 32px; outline: none; }
