@@ -270,11 +270,22 @@ export function listTable(h, opts) {
   // sort order and the page: a render is pure, so building it twice would
   // only waste work.
   const rowEls = (list) => list.map((r) => {
-    const attrs = { class: "row" };
+    const attrs = { class: "row" + (r && r.dim ? " dim" : "") };
     if (opts.onRow) attrs.onclick = () => opts.onRow(r);
     return { r, tr: h("tr", attrs, cols.map((c) => h("td", { class: "cell" + (c.cls ? " " + c.cls : ""), "data-label": c.label },
       c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "" : r[c.key])))) };
   });
+
+  // A group row is the header of the rows below it: the group's name, a
+  // small line of what it is, and an optional lock. It wears the width of
+  // the table and is never filtered, searched or sorted like a row of its
+  // own; the page opens one with a row that carries .group.
+  function groupRowEl(g) {
+    return h("tr", { class: "grp-row" }, h("td", { colspan: String(cols.length) },
+      h("b", {}, g.group),
+      g.groupSmall ? h("small", {}, g.groupSmall) : null,
+      g.groupLock ? h("span", { class: "grp-lock" }, "unencrypted") : null));
+  }
 
   function draw() {
     cols.forEach((c, i) => {
@@ -283,27 +294,61 @@ export function listTable(h, opts) {
       signs[i].textContent = on ? (state.sort.dir === "asc" ? "▲" : "▼") : "⇅";
       signs[i].className = "th-sign" + (on ? " on" : "");
     });
-    let list = (opts.rows || []).slice();
-    for (const f of state.filters) {
-      if (f.match) list = list.filter((r) => f.match(r, f.value));
+    // A grouped table keeps its rows under their group: a row with .group
+    // opens one and the rows after it belong to it until the next opener.
+    // Filters and search narrow the members; a group left without members
+    // is not drawn at all. Sorting stays off on a grouped table, because
+    // sorting would pull a group's rows apart.
+    const list = (opts.rows || []).slice();
+    const grouped = list.some((r) => r && r.group);
+    let members = list;
+    let heads = [];
+    if (grouped) {
+      const groups = [];
+      let cur = null;
+      for (const r of list) {
+        if (r && r.group) { cur = { head: r, rows: [] }; groups.push(cur); }
+        else {
+          if (!cur) { cur = { head: null, rows: [] }; groups.push(cur); }
+          cur.rows.push(r);
+        }
+      }
+      members = [];
+      for (const g of groups) {
+        let rows = g.rows;
+        for (const f of state.filters) if (f.match) rows = rows.filter((r) => f.match(r, f.value));
+        for (const r of rows) { members.push(r); heads.push(g.head); }
+      }
+    } else {
+      for (const f of state.filters) {
+        if (f.match) members = members.filter((r) => f.match(r, f.value));
+      }
     }
-    let built = rowEls(list);
-    if (state.q) built = built.filter((x) => x.tr.textContent.toLowerCase().includes(state.q));
-    if (state.sort) {
+    const built = rowEls(members);
+    let order = built.map((_, i) => i);
+    if (state.q) order = order.filter((i) => built[i].tr.textContent.toLowerCase().includes(state.q));
+    if (!grouped && state.sort) {
       const dir = state.sort.dir === "desc" ? -1 : 1;
-      built = built
-        .map((x, i) => ({ x, i, t: x.tr.textContent }))
-        .sort((a, b) => (a.t < b.t ? -dir : a.t > b.t ? dir : a.i - b.i))
-        .map((o) => o.x);
+      order.sort((a, b) => {
+        const ta = built[a].tr.textContent;
+        const tb = built[b].tr.textContent;
+        return ta < tb ? -dir : ta > tb ? dir : a - b;
+      });
     }
-    const total = built.length;
+    const total = order.length;
     const pagesCount = Math.max(1, Math.ceil(total / state.size));
     if (state.page > pagesCount) state.page = pagesCount;
     if (state.page < 1) state.page = 1;
     const start = (state.page - 1) * state.size;
-    const shown = built.slice(start, start + state.size);
-    tbody.replaceChildren(...(shown.length
-      ? shown.map((x) => x.tr)
+    const shown = order.slice(start, start + state.size);
+    const kids = [];
+    let lastHead;
+    for (const i of shown) {
+      if (grouped && heads[i] && heads[i] !== lastHead) { kids.push(groupRowEl(heads[i])); lastHead = heads[i]; }
+      kids.push(built[i].tr);
+    }
+    tbody.replaceChildren(...(kids.length
+      ? kids
       : [h("tr", {}, h("td", { class: "table-empty", colspan: String(cols.length) }, opts.empty || "Nothing here."))]));
     count.textContent = total === 0
       ? "No rows"

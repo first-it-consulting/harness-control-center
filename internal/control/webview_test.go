@@ -1462,6 +1462,165 @@ func TestConnectionsHideModels(t *testing.T) {
 	runViewTest(t, modelsBody, map[string]string{"MODELS_JS": "models.js"})
 }
 
+// TestModelsPageGroupsAndTabs checks the Models page as its mockup draws
+// it: the head with its add button, the bordered strip of four stats, the
+// three tabs, and the Models tab's table grouped under its connections -
+// a group row per connection saying what it is, with the lock when it
+// speaks plain http, the models under it with their price, their users
+// and their status, a connection that does not answer wearing a quiet row
+// of its own, and the foot counting the models. The Connections tab wears
+// the connection rows, the Prices tab what the runners charge.
+func TestModelsPageGroupsAndTabs(t *testing.T) {
+	runViewTest(t, modelsPageBody, map[string]string{"MODELS_JS": "models.js"})
+}
+
+const modelsPageBody = `
+const { modelsView } = await import(new URL("__MODELS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+// The stub's h() wears a class as the className property, not an
+// attribute, so the tests read it there.
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const PROVIDERS = [
+  { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [], usedModels: [] },
+  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [], usedModels: [] },
+  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [], usedModels: [] },
+];
+const MODELS = {
+  "mlx-server": [{ id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" }, { id: "mlx-community/gemma-4-12b-it-4bit" }],
+  "litellm-claude": [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }],
+};
+const api = async (method, path) => {
+  if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/harnesses") return [
+    { name: "daily-report", model: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" },
+    { name: "write-me-poem", model: "claude-opus-5-5" },
+    { name: "tree-version", model: "claude-opus-5-5" },
+  ];
+  if (path === "/api/agents") return { today: { costUSD: 0.41, tokens: 1200, known: true } };
+  if (path === "/api/runners") return [{ name: "mac" }, { name: "server" }];
+  if (path === "/api/runners/mac/settings") return { pricing: { "claude-opus-5-5": { input: 5, output: 25 } } };
+  if (path === "/api/runners/server/settings") return {
+    pricing: { "claude-opus-5-5": { input: 5, output: 25 }, "claude-sonnet-5-5": { input: 3, output: 15 } },
+  };
+  if (method === "POST" && path === "/api/providers/omlx/models") throw new Error("connection refused");
+  const m = /^\/api\/providers\/([^/]+)\/models$/.exec(path);
+  if (method === "POST" && m) return { models: MODELS[m[1]] || [] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__kids = flat;
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await modelsView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+// The head: the title, the lead, and the add button at its right. The
+// head is the section's sibling, as app.js's show() puts it.
+const head = globalThis.__kids[0];
+const h1 = byTag(head, "h1")[0];
+if (!h1 || h1.textContent !== "Models") throw new Error("the head is not titled Models");
+if (!hasText(head, "The language models your agents may think with")) throw new Error("the head has no lead");
+if (!byTag(head, "button").some((b) => b.textContent === "+ Add connection")) throw new Error("the head has no add button");
+
+// The stats: connections on and off, models offered and used, the
+// unencrypted ones in the warn colour, and today's spend.
+const stats = root.childNodes[0];
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join("/") !== "3/4/2/$0.41") throw new Error("the stats read " + vals.join("/"));
+if (cls(byTag(stats, "b")[2]) !== "warn") throw new Error("the unencrypted stat does not warn");
+for (const sub of ["2 on, 1 switched off", "used by 3 agents", "http in your own network", "on models with a price"]) {
+  if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
+}
+
+// The tabs, with Models the one picked.
+const tabBar = root.childNodes[1];
+const tabBtns = byTag(tabBar, "button").map((b) => b.textContent);
+if (tabBtns.join("/") !== "Models/Connections/Prices") throw new Error("the tabs read " + tabBtns.join("/"));
+if (!cls(byTag(tabBar, "button")[0]).includes("active")) throw new Error("Models is not the picked tab");
+const modelsPanel = root.childNodes[2];
+const connPanel = root.childNodes[3];
+const pricesPanel = root.childNodes[4];
+
+// The Models tab: a group row per connection, the models under it, the
+// unanswered connection wearing a quiet row of its own, and the foot
+// counting the models.
+if (!byTag(modelsPanel, "input").some((i) => i.getAttribute("placeholder") === "Search models…")) {
+  throw new Error("the table has no search box");
+}
+const trs = byTag(modelsPanel, "tr");
+const grp = trs.filter((t) => cls(t).includes("grp-row"));
+if (grp.length !== 3) throw new Error("there are " + grp.length + " group rows, not 3");
+if (!hasText(grp[0], "mlx-server") || !hasText(grp[0], "LiteLLM · http://mac.home:11234 · your network")) {
+  throw new Error("the first group row does not say what it is");
+}
+if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the http connection has no lock");
+if (byTag(grp[1], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the https connection wears a lock");
+if (!hasText(grp[2], "switched off")) throw new Error("the switched-off group does not say so");
+const rows = trs.filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (rows.length !== 5) throw new Error("there are " + rows.length + " model rows, not 5");
+if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the unanswered row is not dimmed");
+if (!hasText(rows[4], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
+if (!hasText(modelsPanel, "$5.00 / $25.00")) throw new Error("the priced model has no price");
+if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
+if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
+if (!hasText(modelsPanel, "answering") || !hasText(modelsPanel, "not answering")) throw new Error("the status column does not say");
+if (!hasText(modelsPanel, "Showing 1–5 of 5")) throw new Error("the foot does not count the models");
+
+// The Connections tab wears the connection rows with their switches.
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+if (modelsPanel.hidden !== true || connPanel.hidden !== false) throw new Error("the Connections tab did not open");
+if (!hasText(connPanel, "Edit")) throw new Error("the Connections tab has no Edit buttons");
+if (!byTag(connPanel, "input").some((i) => cls(i) === "switch")) throw new Error("the connection rows have no switch");
+
+// The Prices tab wears what the runners charge.
+byTag(tabBar, "button").find((b) => b.textContent === "Prices").click();
+if (pricesPanel.hidden !== false) throw new Error("the Prices tab did not open");
+if (!hasText(pricesPanel, "claude-opus-5-5") || !hasText(pricesPanel, "mac, server")) throw new Error("the prices miss a model or its runners");
+if (!hasText(pricesPanel, "$3.00") || !hasText(pricesPanel, "$15.00")) throw new Error("the prices miss a price");
+
+// Back on Models, the ⋯ of a row opens that connection's dialog.
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+const dots = byTag(modelsPanel, "button").filter((b) => b.textContent === "⋯");
+if (dots.length !== 5) throw new Error("there are " + dots.length + " row menus, not 5");
+dots[0].click();
+if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("the row menu did not open the dialog");
+console.log("OK");
+`
+
 // TestHarnessFormHiddenModel checks the harness form's model picker: a
 // model the connection hides is not in its list, and a harness that
 // already uses one keeps it, named with "(hidden)" and a note - not the
