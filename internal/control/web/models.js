@@ -56,20 +56,23 @@ export async function modelsView(ui) {
       { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, r) },
       { key: "used", label: "Used by", render: (r) => (r.state === "err" ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
       { key: "state", label: "Status", render: (r) => modelPill(h, r) },
-      { key: "act", label: "", render: (r) => h("button", {
-        type: "button", class: "icon-button",
-        title: "Edit the connection " + r.pname, "aria-label": "Edit the connection " + r.pname,
-        onclick: () => {
-          const i = page.providers.findIndex((p) => p.name === r.pname);
-          if (i >= 0) editConnection(page, i);
-        },
-      }, "⋯") },
+      // The row's dots as the Agents list wears them: the glyph at the
+      // row's own size, not a boxed icon, so the row keeps its height.
+      { key: "act", label: "", render: (r) => h("span", { class: "row-menu-wrap" },
+        h("button", {
+          type: "button", class: "row-menu",
+          title: "Edit the connection " + r.pname, "aria-label": "Edit the connection " + r.pname,
+          onclick: () => {
+            const i = page.providers.findIndex((p) => p.name === r.pname);
+            if (i >= 0) editConnection(page, i);
+          },
+        }, "⋯")) },
     ],
     rows: [],
     filters: [
-      { id: "conn", label: "Connection", value: "all", options: [{ id: "all", label: "all" }],
+      { id: "conn", label: "Connection:", value: "all", options: [{ id: "all", label: "all" }],
         match: (r, v) => v === "all" || r.pname === v },
-      { id: "used", label: "Used", value: "all",
+      { id: "used", label: "Used:", value: "all",
         options: [{ id: "all", label: "all" }, { id: "used", label: "used" }, { id: "unused", label: "unused" }],
         match: (r, v) => v === "all" || (v === "used" ? r.used > 0 : r.used === 0) },
     ],
@@ -102,11 +105,14 @@ export async function modelsView(ui) {
     panels.connections.hidden = tab !== "connections";
     panels.prices.hidden = tab !== "prices";
   };
-  show(
+  // The blocks stack with the Agents page's air between them (20px, and
+  // the head's and the tabs' own bottom margins out of the way), as its
+  // mockup's rhythm has them.
+  show(h("section", { class: "models-root" },
     h("div", { class: "head head-side" },
       h("div", {}, h("h1", {}, "Models"), h("p", { class: "muted" }, LEAD)),
       h("button", { class: "primary", onclick: () => editConnection(page, -1) }, "+ Add connection")),
-    h("section", { class: "stack" }, stats, tabBar, panels.models, panels.connections, panels.prices));
+    stats, tabBar, panels.models, panels.connections, panels.prices));
   pick("models");
 
   // paintStats is the bordered strip of numbers above the tabs: how many
@@ -184,6 +190,8 @@ export async function modelsView(ui) {
     pricesTable.setRows(priceRows());
     paintConnections();
   }
+  // save() repaints through the page, so the repaint is part of it.
+  page.paint = paint;
 
   page.reload = async () => {
     let pv, creds, lib, ag;
@@ -239,12 +247,15 @@ function priceCell(h, r) {
 
 // priceMap collects what every runner charges per model: the model name
 // to the list of {runner, input, output} that price it, in runner order.
+// The settings answer is the runner's envelope - {settings, bounds} - so
+// the pricing table sits one level down.
 function priceMap(runners, settings) {
   const out = new Map();
   (Array.isArray(runners) ? runners : []).forEach((r, i) => {
     const v = settings[i];
-    if (!v || !v.pricing) return;
-    for (const [m, p] of Object.entries(v.pricing || {})) {
+    const s = v && v.settings;
+    if (!s || !s.pricing) return;
+    for (const [m, p] of Object.entries(s.pricing)) {
       if (!out.has(m)) out.set(m, []);
       out.get(m).push({ runner: r.name, input: Number(p.input) || 0, output: Number(p.output) || 0 });
     }
@@ -308,7 +319,9 @@ async function save(page, next) {
   try {
     const res = await page.ui.api("PUT", "/api/providers", { providers: next });
     page.providers = res.providers;
-    page.render();
+    // The rows read the connections, so a repaint is all a switch or a
+    // save needs; the page refetches its models when it must.
+    page.paint();
     const said = scheduleNote(res.schedules);
     if (said) page.ui.say(said);
     return null;

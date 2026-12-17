@@ -1491,6 +1491,7 @@ const byTag = (el, tag) => {
 // attribute, so the tests read it there.
 const cls = (el) => el.className || "";
 const settle = () => new Promise((r) => setTimeout(r, 0));
+let putBody = null;
 
 const PROVIDERS = [
   { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [], usedModels: [] },
@@ -1501,7 +1502,7 @@ const MODELS = {
   "mlx-server": [{ id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" }, { id: "mlx-community/gemma-4-12b-it-4bit" }],
   "litellm-claude": [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }],
 };
-const api = async (method, path) => {
+const api = async (method, path, body) => {
   if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/harnesses") return [
@@ -1511,10 +1512,20 @@ const api = async (method, path) => {
   ];
   if (path === "/api/agents") return { today: { costUSD: 0.41, tokens: 1200, known: true } };
   if (path === "/api/runners") return [{ name: "mac" }, { name: "server" }];
-  if (path === "/api/runners/mac/settings") return { pricing: { "claude-opus-5-5": { input: 5, output: 25 } } };
+  // The settings answer is the runner's envelope: settings and bounds.
+  if (path === "/api/runners/mac/settings") return { settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 } } }, bounds: {} };
   if (path === "/api/runners/server/settings") return {
-    pricing: { "claude-opus-5-5": { input: 5, output: 25 }, "claude-sonnet-5-5": { input: 3, output: 15 } },
+    settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 }, "claude-sonnet-5-5": { input: 3, output: 15 } } },
+    bounds: {},
   };
+  if (path === "/api/providers" && method === "PUT") {
+    putBody = body;
+    for (const p of body.providers) {
+      const held = PROVIDERS.find((x) => x.name === p.name);
+      if (held) held.disabled = Boolean(p.disabled);
+    }
+    return { providers: PROVIDERS.map((p) => ({ ...p })) };
+  }
   if (method === "POST" && path === "/api/providers/omlx/models") throw new Error("connection refused");
   const m = /^\/api\/providers\/([^/]+)\/models$/.exec(path);
   if (method === "POST" && m) return { models: MODELS[m[1]] || [] };
@@ -1549,8 +1560,8 @@ const root = globalThis.__page;
 if (!root) throw new Error("the view never showed its page");
 
 // The head: the title, the lead, and the add button at its right. The
-// head is the section's sibling, as app.js's show() puts it.
-const head = globalThis.__kids[0];
+// head is the first block of the page's own column.
+const head = root.childNodes[0];
 const h1 = byTag(head, "h1")[0];
 if (!h1 || h1.textContent !== "Models") throw new Error("the head is not titled Models");
 if (!hasText(head, "The language models your agents may think with")) throw new Error("the head has no lead");
@@ -1558,7 +1569,7 @@ if (!byTag(head, "button").some((b) => b.textContent === "+ Add connection")) th
 
 // The stats: connections on and off, models offered and used, the
 // unencrypted ones in the warn colour, and today's spend.
-const stats = root.childNodes[0];
+const stats = root.childNodes[1];
 const vals = byTag(stats, "b").map((b) => b.textContent);
 if (vals.join("/") !== "3/4/2/$0.41") throw new Error("the stats read " + vals.join("/"));
 if (cls(byTag(stats, "b")[2]) !== "warn") throw new Error("the unencrypted stat does not warn");
@@ -1567,13 +1578,13 @@ for (const sub of ["2 on, 1 switched off", "used by 3 agents", "http in your own
 }
 
 // The tabs, with Models the one picked.
-const tabBar = root.childNodes[1];
+const tabBar = root.childNodes[2];
 const tabBtns = byTag(tabBar, "button").map((b) => b.textContent);
 if (tabBtns.join("/") !== "Models/Connections/Prices") throw new Error("the tabs read " + tabBtns.join("/"));
 if (!cls(byTag(tabBar, "button")[0]).includes("active")) throw new Error("Models is not the picked tab");
-const modelsPanel = root.childNodes[2];
-const connPanel = root.childNodes[3];
-const pricesPanel = root.childNodes[4];
+const modelsPanel = root.childNodes[3];
+const connPanel = root.childNodes[4];
+const pricesPanel = root.childNodes[5];
 
 // The Models tab: a group row per connection, the models under it, the
 // unanswered connection wearing a quiet row of its own, and the foot
@@ -1611,6 +1622,20 @@ byTag(tabBar, "button").find((b) => b.textContent === "Prices").click();
 if (pricesPanel.hidden !== false) throw new Error("the Prices tab did not open");
 if (!hasText(pricesPanel, "claude-opus-5-5") || !hasText(pricesPanel, "mac, server")) throw new Error("the prices miss a model or its runners");
 if (!hasText(pricesPanel, "$3.00") || !hasText(pricesPanel, "$15.00")) throw new Error("the prices miss a price");
+
+// A switch on the Connections tab saves and repaints: the connection
+// comes on, its models answer again, and the stats follow.
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+const sw = byTag(connPanel, "input").filter((i) => cls(i) === "switch")[2];
+sw.checked = true;
+sw.fire("change");
+await settle();
+if (!putBody) throw new Error("the switch did not save");
+if (!hasText(stats, "3 on")) throw new Error("the stats did not follow the switch");
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
+const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
 
 // Back on Models, the ⋯ of a row opens that connection's dialog.
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();

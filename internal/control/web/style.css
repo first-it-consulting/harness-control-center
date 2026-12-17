@@ -354,11 +354,14 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head { margin-bottom: 0; }
-.agents-root .tabs { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs { margin-bottom: 0; }
+/* The models mockup's search box is the mockup's 300px, not the list's
+   260: its lead and its table are the mockup's own. */
+.models-root .table-search { flex: 0 1 300px; }
 .page-head { margin: 0 0 1rem; }
 .page-head h1 { margin: 0 0 0.25rem; }
 .page-blurb { margin: 0; color: var(--muted); }
