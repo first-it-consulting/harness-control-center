@@ -26,7 +26,7 @@
   --code-bg: #0d0d0d;
   --code-text: #d7dde6;
   --radius: 8px;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --mono: ui-monospace, monospace;
   /* Status (fixed in both modes) and chart colors; see dashboard.js. */
   --good: #22c55e;
   --warning: #eab308;
@@ -57,7 +57,7 @@
   --hover: #eef1f5;
   --code-bg: #f0f2f5;
   --code-text: #16191d;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --mono: ui-monospace, monospace;
   --good: #22c55e;
   --warning: #eab308;
   --critical: #ef4444;
@@ -76,7 +76,7 @@ body {
   background: var(--bg);
   color: var(--text);
   /* The mockup's base: 14px on a 1.45 line, copied from its CSS, not by eye. */
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
 }
 a { color: var(--accent); }
 h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
@@ -398,17 +398,12 @@ a.card:hover { border-color: var(--muted); }
 /* The filter and the rows-per-page menu are the Home's chips: a bordered
    pill sized to its words, the caret 4px after the value it follows. The
    .chip rule's own gap and label margin are out here: the words sit one
-   space apart, not one chip's worth. */
-/* The chip's words are the search box's words: the same size and colour,
-   so the two sit on one line at the same height. */
+   space apart, not one chip's worth. The chip's words are the search box's
+   words - the same stack, size and colour, on the same fill - so the two
+   sit on one line at the same height. */
 .chip.table-filter-wrap { position: relative; display: inline-flex; align-items: center;
   gap: 4px; border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--card); padding: 7px 12px; color: var(--muted); font-size: 14px; }
-/* The chip's words are the mockup's words: its font stack first (system-ui
-   renders a hair narrower than -apple-system), and the label and the caret
-   at the same 14px as the value - Home's chip sets them smaller, which
-   would make this chip's text a different size from the search box's. */
-.chip.table-filter-wrap { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  background: var(--bg); padding: 7px 12px; color: var(--muted); font-size: 14px; }
 .chip.table-filter-wrap .chip-label { margin-right: 0; font-size: 14px; }
 .chip.table-filter-wrap .chip-value { background: none; border: 0; padding: 0; color: inherit;
   font: inherit; cursor: pointer; }
