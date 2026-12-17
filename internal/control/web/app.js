@@ -4,7 +4,6 @@ import { dashboardView } from "./dashboard.js";
 import { agentsView } from "./agents.js";
 import { homeView, confirmBody, confirmActions, computerActCard } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
-import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { runnersView, runnerView, runnerFields, runnerActions, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
@@ -18,7 +17,7 @@ import { toolsView } from "./tools.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
-import { signinPage, choosePassword, signinState } from "./signin.js";
+import { signinPage, choosePassword, signinState, signinSettingsView } from "./signin.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
 import { resolveRoute } from "./router.js";
@@ -340,108 +339,6 @@ async function removeDevice() {
   });
 }
 
-// signinSettingsView is Settings > Sign-in: change the password (the
-// current one asked for, unless this session came through the link),
-// and sign every browser out - the paired devices stay.
-async function signinSettingsView() {
-  const body = h("div", { class: "muted" }, "Asking the Control Center…");
-  show(h("div", { class: "signin-settings" }, h("h1", {}, "Sign-in"), body));
-  let st, me;
-  try {
-    [st, me] = await Promise.all([
-      signinState(api),
-      api("GET", "/api/session"),
-    ]);
-  } catch (err) {
-    fail(err);
-    return;
-  }
-  if (st.remote) {
-    // The phone face has no password door of its own: say so, rather
-    // than offer a form the listener refuses.
-    set(body, h("p", { class: "muted" },
-      "The password is this computer's own: a phone pairs with the Control Center instead (Devices, on this computer)."));
-    return;
-  }
-  // Signed in now, and the paired devices: which browsers hold a session
-  // and how to end them, and where the devices that pair are managed.
-  const signed = h("div", {});
-  const paired = h("div", {});
-  const loadSigned = () => api("GET", "/api/sessions").then((data) => {
-    set(signed, signedInBlock({ h }, data, async (id) => {
-      if (!(await ask("Sign out this browser? Its session ends at once."))) return;
-      try {
-        await api("DELETE", "/api/sessions/" + encodeURIComponent(id));
-      } catch (err) {
-        fail(err);
-        return;
-      }
-      loadSigned();
-    }, async () => {
-      if (!(await ask("Sign out every other browser? This one stays signed in."))) return;
-      for (const row of data.sessions || []) {
-        if (row.id === data.current) continue;
-        try {
-          await api("DELETE", "/api/sessions/" + encodeURIComponent(row.id));
-        } catch (err) {
-          fail(err);
-          return;
-        }
-      }
-      loadSigned();
-    }));
-  }).catch((err) => set(signed, h("div", { class: "error-box" }, err.message)));
-  loadSigned();
-  api("GET", "/api/devices").then((d) => {
-    set(paired, pairedBlock({ h }, (d.devices || []).map((x) => x.name)));
-  }).catch(() => set(paired));
-  const mode = !st.passwordSet ? "choose" : me.viaLink ? "link-change" : "change";
-  // The owner's name is one setting: the sidebar wears it beside the avatar.
-  // Empty until set, and a label - never a secret, and never in a sandbox.
-  const nameBox = h("input", { type: "text", "aria-label": "Your name", maxlength: "60" });
-  api("GET", "/api/account").then((d) => { nameBox.value = (d && d.name) || ""; }).catch(() => {});
-  const nameBlock = h("div", { class: "card" },
-    h("h3", {}, "Your name"),
-    h("p", { class: "muted" }, "The name the sidebar wears beside the avatar. It stays on this computer."),
-    h("div", { class: "actions" }, nameBox, h("button", {
-      class: "button", type: "button",
-      onclick: async () => {
-        try {
-          await api("PUT", "/api/account", { name: nameBox.value });
-          say("Name saved: the sidebar wears it.");
-        } catch (err) {
-          fail(err);
-        }
-      },
-    }, "Save name")));
-  set(body,
-    h("p", { class: "muted" }, st.passwordSet
-      ? "The password that signs you in, and a way to end every browser session at once."
-      : "No password is set yet: choose one, and this is how you sign in from now on."),
-    nameBlock,
-    choosePassword({ h, api, mode, onDone: () => {} }),
-    signed,
-    paired,
-    h("h2", {}, "Sign out everywhere"),
-    h("p", { class: "muted" }, "Ends every browser session on this Control Center - your paired devices stay."),
-    h("div", { class: "actions" }, h("button", {
-      class: "button", type: "button",
-      onclick: async () => {
-        if (!(await ask("Sign every browser out of the Control Center? Your paired devices stay."))) return;
-        try {
-          await api("POST", "/api/signout-all");
-        } catch (err) {
-          fail(err);
-          return;
-        }
-        // This browser was one of them: the sign-in page follows.
-        forgetSession();
-        signedOut = false;
-        showSignin();
-      },
-    }, "Sign out everywhere")));
-}
-
 // --- routing ---
 
 // CRUMB names each route in the top bar's breadcrumb.
@@ -508,7 +405,10 @@ function route() {
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
-    signinSettings: () => signinSettingsView(),
+    signinSettings: () => signinSettingsView({
+      h, api, set, show, fail, say,
+      onSignedOut: () => { forgetSession(); signedOut = false; showSignin(); },
+    }),
     notFound: notFoundView,
   });
   (bare ? bareView : view).focus();

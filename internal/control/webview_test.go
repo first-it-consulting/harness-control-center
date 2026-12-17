@@ -4636,6 +4636,10 @@ await devicesView(ui);
 await new Promise((r) => setTimeout(r, 0));
 if (calls.some((c) => c.includes("/api/remote"))) throw new Error("the phone asked for the desktop settings");
 if (calls.some((c) => c.includes("/api/service"))) throw new Error("the phone asked for the stay-up switch");
+const section = [...root.childNodes].find((e) => e.tagName === "section");
+if (!section || !(section.className || "").includes("devices-root")) throw new Error("the phone face does not wear the column");
+const h1 = [...section.childNodes].flatMap((n) => [...n.childNodes]).find((e) => e.tagName === "h1");
+if (!h1 || h1.textContent !== "Devices") throw new Error("the phone face is not titled Devices");
 const text = root.textContent;
 if (!text.includes("Pixel 8 (this device)")) throw new Error("this device is not marked: " + text);
 if (!text.includes("Office Mac")) throw new Error("the other device is missing");
@@ -4650,6 +4654,108 @@ if (!said.includes("unpaired")) throw new Error("no word about the removal: " + 
 if (assigned !== "/pair") throw new Error("after removing itself the phone should go to /pair, got " + assigned);
 console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestDevicesPageOnTheNewShell checks the Devices page wears the column:
+// the section, the head, the cards in their order, and the paired devices
+// as one list table without a frame of its own inside its card.
+func TestDevicesPageOnTheNewShell(t *testing.T) {
+	runViewTest(t, `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/remote") {
+    return { listen: "192.168.1.10:7443", hosts: ["hcc.test"], running: true, ownCA: true,
+      fingerprint: "AA:BB", effectiveHosts: ["192.168.1.10:7443", "hcc.test", "mac.local"] };
+  }
+  if (path === "/api/devices") {
+    return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" }] };
+  }
+  if (path === "/api/service") return { supported: true, installed: false };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: () => {},
+};
+await devicesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => el.textContent || "";
+const section = walk(root).find((e) => e.tagName === "section");
+if (!section || !(section.className || "").includes("devices-root")) throw new Error("the page does not wear the column: " + (section && section.className));
+const h1 = walk(root).find((e) => e.tagName === "h1");
+if (!h1 || h1.textContent !== "Devices") throw new Error("the head is not titled");
+if (!text(root).includes("never port-forward")) throw new Error("the lead does not warn about the internet");
+for (const t of ["Remote access", "Always within reach", "The certificate a phone must trust",
+  "Add a device", "This address answers to", "Paired devices"]) {
+  if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
+}
+const table = walk(root).find((e) => e.tagName === "table" && (e.className || "").includes("list-table"));
+if (!table) throw new Error("the paired devices are not a list table");
+if (!(table.className || "").includes("bare")) throw new Error("the paired table wears a second frame inside its card");
+if (!text(table).includes("Pixel")) throw new Error("the paired device is not listed");
+if (!text(root).includes("AA:BB")) throw new Error("the CA fingerprint is missing");
+if (!text(root).includes("mac.local")) throw new Error("the answers-to list is missing");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Remove")) throw new Error("no Remove button");
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestSigninSettingsOnTheNewShell checks Settings > Sign-in on the column:
+// the head, the name card, the password card, the sessions list with its
+// marked browser, the pointer to the Devices page, and the one act that
+// ends every browser at once.
+func TestSigninSettingsOnTheNewShell(t *testing.T) {
+	runViewTest(t, `
+const { signinSettingsView } = await import(new URL("__SIGNIN_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/signin/state") return { passwordSet: true };
+  if (path === "/api/session") return { viaLink: false };
+  if (path === "/api/sessions") return { current: "s2", sessions: [
+    { id: "s1", browser: "Chrome on macOS", listener: "local", createdAt: "2026-12-01T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" },
+    { id: "s2", browser: "Safari on this Mac", listener: "local", createdAt: "2026-12-04T08:00:00Z", lastSeen: "2026-12-05T09:10:00Z" },
+  ] };
+  if (path === "/api/devices") return { devices: [{ name: "Pixel" }] };
+  if (path === "/api/account") return { name: "HW" };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+let said = "";
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: (m) => { said = m; },
+  onSignedOut: () => { said = "signed out"; },
+};
+await signinSettingsView(ui);
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => el.textContent || "";
+const section = walk(root).find((e) => e.tagName === "section");
+if (!section || !(section.className || "").includes("signin-root")) throw new Error("the page does not wear the column: " + (section && section.className));
+const h1 = walk(root).find((e) => e.tagName === "h1");
+if (!h1 || h1.textContent !== "Sign-in") throw new Error("the head is not titled");
+for (const t of ["Your name", "Change password", "Signed in now", "Paired devices", "Sign out everywhere"]) {
+  if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
+}
+const name = walk(root).find((e) => e.tagName === "input" && e.attrs && e.attrs.type === "text");
+if (!name || name.value !== "HW") throw new Error("the name box does not wear the saved name");
+const marked = walk(root).filter((e) => e.tagName === "tr" && text(e).includes("This browser"));
+if (marked.length !== 1) throw new Error("exactly one browser is marked as this one");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Sign out all others")) throw new Error("no way to end the others at once");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Sign out")) throw new Error("no way to end one browser");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Change password")) throw new Error("no password form");
+const link = walk(root).find((e) => e.tagName === "a" && (e.getAttribute("href") || "").includes("/devices"));
+if (!link) throw new Error("no way to the Devices page");
+if (!text(root).includes("Pixel")) throw new Error("the paired device is not named");
+console.log("OK");
+`, map[string]string{"SIGNIN_JS": "signin.js"})
 }
 
 // On a phone the agent page: no Edit link, a Details button that opens the
@@ -7227,22 +7333,32 @@ console.log("OK");
 	if !strings.Contains(signin, "width: min(100% - 2rem, 26rem)") {
 		t.Error("the sign-in card no longer has its centered measure")
 	}
-	// The tile and the page: app.js holds both; a drift in either name
-	// fails here before the browser finds it.
+	// The tile lives in app.js and the page in signin.js; a drift in
+	// either name fails here before the browser finds it.
 	app, err := os.ReadFile("web/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(app)
 	for _, want := range []string{
 		`href: "#/signin-settings"`,
 		"Your password, and signing out every browser.",
-		"signinSettings: () => signinSettingsView()",
-		`h("h1", {}, "Sign-in")`,
+		"signinSettings: () => signinSettingsView({",
+	} {
+		if !strings.Contains(string(app), want) {
+			t.Errorf("app.js no longer contains %q", want)
+		}
+	}
+	page, err := os.ReadFile("web/signin.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"export async function signinSettingsView",
+		`pageHeader(h, "Sign-in"`,
 		"Sign out everywhere",
 	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("app.js no longer contains %q", want)
+		if !strings.Contains(string(page), want) {
+			t.Errorf("signin.js no longer contains %q", want)
 		}
 	}
 }

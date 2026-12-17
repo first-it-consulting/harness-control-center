@@ -357,10 +357,10 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
@@ -1619,14 +1619,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .agent-panel .agent-row { grid-template-columns: 1fr; }
 }
 
-/* Settings > Sign-in: the password form stays a readable measure; the
-   signed-in list and the paired block sit under it. */
-.signin-settings form { max-width: 28rem; }
-.signed-in-row {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
-  margin: 0.3rem 0;
-}
-.signed-in-row .badge { justify-self: start; }
 .paired a { display: inline-block; margin-top: 0.25rem; }
 
 /* The environment card is ONE grid: every row's label and value share
@@ -1643,21 +1635,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .agent-sec:has(.agent-row) { grid-template-columns: 1fr; }
 }
 
-/* The signed-in list: a small table, and cards under a phone width. */
-.signed-table { width: 100%; border-collapse: collapse; }
-.signed-table th, .signed-table td { text-align: left; padding: 0.5rem 0.75rem; vertical-align: middle; }
-.signed-table th { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
-.signed-table .signed-act { white-space: nowrap; }
-@media (max-width: 600px) {
-  .signed-table thead { display: none; }
-  .signed-table, .signed-table tbody, .signed-table tr, .signed-table td { display: block; }
-  .signed-table tr {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); margin-bottom: 0.5rem; padding: 0.4rem 0.6rem;
-  }
-  .signed-table td { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.15rem 0; }
-  .signed-table td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); }
-}
 
 /* The connect rows: host, badge, source and the act on one baseline,
    the act right-aligned; under a phone width the host takes the first
