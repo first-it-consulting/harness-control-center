@@ -5594,6 +5594,188 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
+func TestDashboardPageOnTheNewShell(t *testing.T) {
+	runViewTest(t, dashBody, map[string]string{"DASHBOARD_JS": "dashboard.js"})
+}
+
+// dashBody drives the dashboard above end to end against a mocked API: the
+// page wears the column and the head, the filters and the strip of numbers,
+// the notice of what needs a person, the two charts with their legends and
+// table fallbacks, and the four summary tables. Then it moves the range,
+// filters by runner and empties the jobs, so the re-rendered page and its
+// empty words are pinned too.
+const dashBody = `
+const { dashboardView } = await import(new URL("__DASHBOARD_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const has = (el, s) => (el.textContent || "").includes(s);
+
+globalThis.location = { hash: "" };
+
+// Jobs inside and outside the last 24 hours, with and without usage, a
+// helper (its usage counts with its parent), one from a schedule.
+const now = Date.now();
+const ago = (ms) => new Date(now - ms).toISOString();
+let JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", model: "claude-opus-5-5", state: "succeeded",
+    created: ago(3600e3), started: ago(3600e3 - 5000), finished: ago(3600e3 - 240e3),
+    usage: { inputTokens: 1200, outputTokens: 340, costUSD: 0.0123, costKnown: true } },
+  { id: "j2", runner: "build-box", harness: "flake hunter", state: "failed",
+    created: ago(7200e3), started: ago(7200e3), finished: ago(7140e3),
+    error: "the agent said: I cannot reach the network" },
+  { id: "j3", runner: "hcc-dev", harness: "helper run", state: "running",
+    created: ago(60e3), started: ago(60e3), parent: "j1" },
+  { id: "j4", runner: "mac-mini", harness: "issue triage", state: "waiting",
+    created: ago(120e3), started: ago(120e3), schedule: "s1" },
+  // Outside the 24h range: it must not reach the strip or the charts.
+  { id: "j5", runner: "build-box", harness: "old cleanup", state: "timed_out",
+    created: ago(26 * 3600e3), started: ago(26 * 3600e3), finished: ago(25 * 3600e3) },
+];
+let RUNNERS = [
+  { name: "hcc-dev", status: { running: 1, queued: 0, maxConcurrent: 2 } },
+  { name: "build-box", status: { running: 0, queued: 0, maxConcurrent: 2 } },
+  { name: "oc" },
+];
+let SCHEDULES = [
+  { id: "s1", harness: "issue triage", runner: "mac-mini", state: "paused" },
+  { id: "s2", harness: "nightly report", runner: "hcc-dev", state: "active", nextRun: ago(-3600e3) },
+];
+let APPROVALS = [{ id: "a1" }];
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/schedules") return { schedules: SCHEDULES.map((s) => ({ ...s })), errors: {} };
+  if (path === "/api/approvals") return { approvals: APPROVALS.map((a) => ({ ...a })), errors: {} };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); for (const k of kids.flat()) { if (k === undefined || k === null || k === false) continue; el.append(k.nodeType === 1 ? k : document.createTextNode(String(k))); } },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push([ms, fn]); },
+  fmtTime: (s) => "T[" + s + "]",
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  localPanel: () => null,
+};
+
+await dashboardView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("dash-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head says what the page is.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Dashboard") throw new Error("the head is not titled");
+if (!has(head, "needs you")) throw new Error("the lead does not say what the page is for");
+
+// The filters: three ranges, the first pressed, and a runner choice.
+const ranges = byTag(root, "button").filter((b) => b.getAttribute("aria-pressed") !== null);
+if (ranges.length !== 3) throw new Error("the range buttons are " + ranges.length);
+if (ranges[0].getAttribute("aria-pressed") !== "true") throw new Error("the first range is not pressed");
+const select = byTag(root, "select")[0];
+if (!select) throw new Error("the runner filter is missing");
+if (byTag(select, "option").map((o) => o.getAttribute("value")).join(",") !== ",hcc-dev,build-box,oc") {
+  throw new Error("the runner filter offers " + byTag(select, "option").map((o) => o.getAttribute("value")).join(","));
+}
+
+// The notice: one approval, one unreachable runner, one failed job, one
+// paused schedule - all four in their own words.
+const notice = byTag(root, "div").find((d) => cls(d).includes("notice-box"));
+if (!notice) throw new Error("the notice of what needs a person is missing");
+for (const s of ["1 request waits for your decision", "Runner oc is unreachable.", "1 job failed in this range.", "1 schedule is paused."]) {
+  if (!has(notice, s)) throw new Error("the notice does not say: " + s);
+}
+
+// The strip of numbers: two running, four jobs in the range, half of the
+// finished ones succeeded, 1540 tokens, one cent.
+const stats = byTag(root, "div").find((d) => cls(d).includes("stats"));
+if (!stats) throw new Error("the strip of numbers is missing");
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join(",") !== "2,4,50%,1.5K,$0.01") throw new Error("the strip reads " + vals.join(","));
+for (const s of ["0 queued · 4 slots", "1 started by schedules", "1 of 2 succeeded · 1 failed", "1.2K in · 340 out", "all models priced"]) {
+  if (!has(stats, s)) throw new Error("the strip does not say: " + s);
+}
+
+// The charts: a stacked column chart per hour with its legend and its
+// table fallback, and the heatmap with its scale.
+const svgs = byTag(root, "svg");
+const chart = svgs.find((s) => s.getAttribute("aria-label") === "Jobs per hour by outcome");
+if (!chart) throw new Error("the jobs chart is missing or mislabelled");
+if (!has(chart.parent.parent, "Succeeded") || !has(chart.parent.parent, "Failed")) {
+  throw new Error("the chart legend does not name the outcomes");
+}
+const details = byTag(root, "details")[0];
+if (!details || byTag(details, "summary")[0].textContent !== "Show as table") throw new Error("the table fallback is missing");
+if (byTag(details, "tr").length < 2) throw new Error("the fallback table has no rows");
+const heat = svgs.find((s) => s.getAttribute("aria-label") === "Model tokens per hour");
+if (!heat) throw new Error("the heatmap is missing or mislabelled");
+if (!has(root, "more tokens (most in one cell: 1,540)")) throw new Error("the heatmap scale does not say its most");
+
+// The four summary tables, as the system's lists.
+if (!has(root, "Avg. time") || !has(root, "Input tokens")) throw new Error("a summary table is missing its head");
+const agentLink = byTag(root, "a").find((a) => (a.getAttribute("href") || "").startsWith("#/agent/"));
+if (!agentLink || agentLink.getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the harness table does not link its first row");
+if (!has(root, "(not recorded)")) throw new Error("the model table does not say what it has no model for");
+if (!has(root, "unreachable")) throw new Error("the runner table does not say the down runner");
+if (!has(root, "T[" + ago(-3600e3) + "]")) throw new Error("the next runs table does not say when");
+
+// The page refreshes itself on its own interval.
+if (cycles.length !== 1 || cycles[0][0] !== 15000) throw new Error("the page does not refresh every 15 seconds");
+
+// Moving the range re-renders in days.
+ranges[1].click();
+await settle();
+if (ranges[1].getAttribute("aria-pressed") !== "true" || ranges[0].getAttribute("aria-pressed") !== "false") {
+  throw new Error("the pressed range did not move");
+}
+if (!byTag(root, "svg").some((s) => s.getAttribute("aria-label") === "Jobs per day by outcome")) throw new Error("the chart did not change its buckets");
+if (!has(root, "Tokens by day and hour")) throw new Error("the heatmap did not change its title");
+
+// Filtering by runner narrows the notice and the strip.
+select.value = "build-box";
+select.fire("change");
+await settle();
+const notice2 = byTag(root, "div").find((d) => cls(d).includes("notice-box"));
+if (!has(notice2, "1 job failed in this range.")) throw new Error("the filtered notice lost the failed job");
+if (has(notice2, "unreachable")) throw new Error("the filtered notice kept another runner's problem");
+const stats2 = byTag(root, "div").find((d) => cls(d).includes("stats"));
+// The range is the week by now, so build-box's timed-out job from a day
+// and a half ago is inside it: two jobs, none succeeded.
+const vals2 = byTag(stats2, "b").map((b) => b.textContent);
+if (vals2.join(",") !== "0,2,0%,0,$0.00") throw new Error("the filtered strip reads " + vals2.join(","));
+
+// With no jobs at all, every block says so in its own words, and the
+// success rate wears the dash rather than a blank or a zero. The page
+// keeps what the last load said, so the refresh cycle runs first.
+JOBS = [];
+await cycles[0][1]();
+await settle();
+ranges[2].click();
+await settle();
+const stats3 = byTag(root, "div").find((d) => cls(d).includes("stats"));
+if (byTag(stats3, "b")[2].textContent !== "—") throw new Error("the empty success rate is not a dash");
+if (!has(root, "No jobs in this range.")) throw new Error("the empty page does not say so");
+if (!has(root, "No model usage in this range.")) throw new Error("the empty heatmap does not say so");
+console.log("OK");
+`
+
 // TestStackedTables checks the narrow-screen swap is real: the tables wear
 // the class the stylesheet stacks, and the stylesheet stacks it only under
 // the phone width, where the row's own buttons would otherwise sit off to

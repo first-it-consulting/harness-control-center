@@ -278,7 +278,11 @@ export function listTable(h, opts) {
     pageBar.replaceChildren(...out);
   }
 
-  const wrap = h("div", { class: "table-wrap list-table" }, tools, table, foot);
+  // A summary table (the dashboard's four) is not a list to search or to
+  // page through: chrome: false takes the search row and the footer off
+  // it, and every list keeps them by default.
+  const chrome = opts.chrome !== false;
+  const wrap = h("div", { class: "table-wrap list-table" }, chrome ? tools : null, table, chrome ? foot : null);
 
   // The cells of one row, built once and reused for the search text, the
   // sort order and the page: a render is pure, so building it twice would

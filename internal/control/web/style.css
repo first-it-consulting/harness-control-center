@@ -357,10 +357,10 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
@@ -387,6 +387,11 @@ a.card:hover { border-color: var(--muted); }
   border-bottom: 2px solid transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+/* The hover rule below outranks .tab.active on the border (button:hover is
+   a class plus a pseudo-class), so the pressed tab keeps its underline
+   while a person hovers it. The label does not dim on hover, so the color
+   needs no help here. */
+.tab.active:hover { border-bottom-color: var(--text); }
 /* The mockup's card titles are 12px, not a rem below it: both mockups
    write them at 12. */
 .card .card-title { margin: 0 0 0.5rem; display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem;
@@ -716,32 +721,24 @@ dialog .actions { margin-top: 1rem; }
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 
 /* --- dashboard --- */
-.filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
+/* The range buttons and the runner choice ride in one row under the head. */
+.dash-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .segmented button { border: 0; border-radius: 0; background: var(--surface); }
 .segmented button + button { border-left: 1px solid var(--border); }
 .segmented button[aria-pressed="true"] { background: var(--badge-bg); font-weight: 600; }
-.dash { display: grid; gap: 0.75rem; }
-.dash > * { min-width: 0; }
-.dash .card h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+/* The charts and the three summary tables sit in rows of cards that fit
+   their content: two wide, then three narrow. */
 .dash-row { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); }
 .dash-row > .card { min-width: 0; }
-.dash-row.three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
-.dash td.num, .dash th.num { white-space: nowrap; }
-.tiles { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
-.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.85rem 1rem; }
-.tile-label { color: var(--muted); font-size: 0.85rem; }
-.tile-value { font-size: 1.75rem; font-weight: 600; line-height: 1.2; margin: 0.15rem 0; font-variant-numeric: tabular-nums; }
-.tile-sub { font-size: 0.8rem; }
-.attention { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: var(--radius); padding: 0.75rem 1rem; }
-.attention h2 { margin: 0 0 0.4rem; font-size: 1rem; }
-.attention ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
-.attention li { display: flex; gap: 0.5rem; align-items: center; }
-.attention.ok { border-left-color: var(--good); display: flex; gap: 0.5rem; align-items: center; }
-.status-dot { display: inline-grid; place-items: center; width: 1.15rem; height: 1.15rem; border-radius: 50%; font-size: 0.7rem; font-weight: 700; flex: none; }
-.status-dot.good { background: var(--good); color: #fff; }
-.status-dot.warning { background: var(--warning); color: #1a1a19; }
-.status-dot.critical { background: var(--critical); color: #fff; }
+.dash-root .notice-box { margin: 0; }
+/* The notice's list: one line a problem, its dot at the left. */
+.dash-notice-list { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.35rem; }
+.dash-notice-list li { display: flex; gap: 0.5rem; align-items: baseline; }
+/* All clear is a notice too, in the good colour. */
+.notice-box.dash-clear { border-left-color: var(--good); }
+.dash-ok { display: flex; gap: 0.5rem; align-items: center; }
+.dash-root th.num, .dash-root td.num { white-space: nowrap; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .chart-wrap { position: relative; }
 svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
@@ -1764,9 +1761,9 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* A name stays on one line; only a name too long for the column wraps, and
    then anywhere, so a hyphen never cuts a short name. The Tools list wears
    the same link for a runner's name. */
-.agents-name, .tools-name, .sched-name, .runs-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
-.agents-name.wrap-long, .tools-name.wrap-long, .sched-name.wrap-long, .runs-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
-.agents-name:hover, .tools-name:hover, .sched-name:hover, .runs-name:hover { text-decoration: underline; }
+.agents-name, .tools-name, .sched-name, .runs-name, .dash-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
+.agents-name.wrap-long, .tools-name.wrap-long, .sched-name.wrap-long, .runs-name.wrap-long, .dash-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
+.agents-name:hover, .tools-name:hover, .sched-name:hover, .runs-name:hover, .dash-name:hover { text-decoration: underline; }
 .list-table .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 /* A runner name is a hostname: it stays on one line, offline note and
    all, instead of breaking over the column's width. */

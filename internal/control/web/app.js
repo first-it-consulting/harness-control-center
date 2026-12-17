@@ -494,7 +494,7 @@ function route() {
     home: () => homePage(),
     agents: () => agentsPage(),
     runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural }, f, r),
-    usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtWhen, fmtDuration, localPanel, remote: deviceName !== null }),
+    usage: () => dashboardView({ h, api, set, show, every, fail, fmtTime, fmtWhen, fmtDuration, localPanel }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
