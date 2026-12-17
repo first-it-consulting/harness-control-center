@@ -13,7 +13,7 @@
 // hundred runner calls every five seconds is waste.
 
 import { dot, emptyState, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
-import { mirrorText } from "./toolcache.js";
+import { MIRROR_PLAIN, mirrorText } from "./toolcache.js";
 import { TOOL_SETS } from "./harness-form.js";
 
 const LEAD = "An agent installs only the tools it asks for; the runner fetches them from its package mirror and keeps them between runs.";
@@ -62,7 +62,10 @@ function mirrorCell(h, v) {
   if (!st) return quiet(h, UNKNOWN);
   if (!st.toolCache) return quiet(h, EMPTY);
   const m = st.toolCache.mirror;
-  const text = mirrorText(st);
+  // The state for a mirror that is not configured says so in full, in the
+  // plain words: a bare "none" in this column means the empty cell above,
+  // and the two must not wear the same word.
+  const text = m === "none" ? MIRROR_PLAIN.none : mirrorText(st);
   if (m === "unreachable" || m === "partial") return h("span", { class: "mirror-bad" }, text);
   if (m === "none" || m === "untried") return quiet(h, text);
   return text;

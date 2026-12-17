@@ -10,7 +10,7 @@ import { NO_AGE } from "./format.js";
 
 // MIRROR_PLAIN says the mirror's state the way you would over someone's
 // shoulder. The words come from the runner; the sentence is the page's.
-const MIRROR_PLAIN = {
+export const MIRROR_PLAIN = {
   ok: "answering",
   unreachable: "not answering",
   none: "none configured",

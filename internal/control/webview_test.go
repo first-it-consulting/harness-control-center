@@ -1969,7 +1969,7 @@ let VIEWS = [
   { name: "shelf-03", ssh: "shelf-03", status: {
     target: "shelf-03", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
     killed: false, lastContact: ISO,
-    toolCache: { packages: 3, bytes: 512, cap: 8192, mirror: "ok", release: "3.24" } } },
+    toolCache: { packages: 3, bytes: 512, cap: 8192, mirror: "none" } } },
 ];
 // The deny lists the settings endpoint answers with; mac-mini is down and
 // says nothing.
@@ -2016,7 +2016,7 @@ const head = root.childNodes[0];
 if (byTag(head, "h1")[0].textContent !== "Tools") throw new Error("the head is not titled");
 const stats = root.childNodes[1];
 const statVals = byTag(stats, "b").map((b) => b.textContent);
-if (statVals.join("/") !== "5/15/2 of 3") throw new Error("the stats read " + statVals.join("/"));
+if (statVals.join("/") !== "5/15/1 of 3") throw new Error("the stats read " + statVals.join("/"));
 if (!hasText(stats, "4 answering")) throw new Error("the stats do not say how many answer");
 if (!hasText(stats, "held across all runners")) throw new Error("the stats do not explain the packages");
 if (!byTag(stats, "span").some((s) => cls(s) === "bad" && s.textContent === "1 unreachable")) {
@@ -2076,6 +2076,16 @@ const bare = kept[2];
 const bareNones = byTag(bare, "span").filter((s) => cls(s) === "muted" && s.textContent === "none").length;
 if (bareNones !== 3) throw new Error("the cache-less runner has " + bareNones + " none cells, not 3");
 
+// A mirror that is not configured says so in full: the bare word "none"
+// belongs to the empty cell, not to the state.
+const shelf = kept[4];
+if (!byTag(shelf, "span").some((s) => cls(s) === "muted" && s.textContent === "none configured")) {
+  throw new Error("the unconfigured mirror does not say none configured");
+}
+if (byTag(shelf, "span").some((s) => cls(s) === "muted" && s.textContent === "none")) {
+  throw new Error("the unconfigured mirror wears the empty cell's word");
+}
+
 // The row's menu opens the runner's page or lands on its Images & tools tab.
 const menus = byTag(table, "button").filter((b) => cls(b) === "row-menu");
 if (menus.length !== 5) throw new Error("there are " + menus.length + " row menus, not 5");
@@ -2099,9 +2109,7 @@ if (kept.length !== 2) throw new Error("the problem filter kept " + kept.length)
 chip().click();
 option("ok").click();
 kept = rows();
-if (kept.length !== 2 || !hasText(kept[0], "hcc-dev") || !hasText(kept[1], "shelf-03")) {
-  throw new Error("the ok filter kept " + kept.length);
-}
+if (kept.length !== 1 || !hasText(kept[0], "hcc-dev")) throw new Error("the ok filter kept " + kept.length);
 chip().click();
 option("all").click();
 
