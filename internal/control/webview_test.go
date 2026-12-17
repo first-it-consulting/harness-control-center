@@ -4925,12 +4925,20 @@ if (byTag(r1, "div").some((d) => cls(d) === "sched-msg")) {
 }
 
 // A finished schedule keeps its warning quiet, and says why it stopped
-// under its state, where the reason belongs.
+// under its state in the short form, with the full sentence in the
+// pill's tooltip.
 const r4 = kept[3];
 if (byTag(r4, "span").some((s) => cls(s) === "pill bad")) throw new Error("a finished schedule still warns");
-const msg = byTag(r4, "div").find((d) => cls(d) === "sched-msg");
-if (!msg || msg.textContent !== "stopped: run 9 ended succeeded") {
-  throw new Error("the finished schedule does not say why under its state");
+const short = byTag(r4, "span").find((s) => cls(s) === "sched-msg-text");
+if (!short || short.textContent !== "after run 9") {
+  throw new Error("the finished schedule's short form is wrong: " + (short ? short.textContent : "none"));
+}
+if (hasText(r4, "stopped: run 9 ended succeeded")) {
+  throw new Error("the full sentence is in the cell, not the tooltip");
+}
+const pill4 = byTag(r4, "span").find((s) => cls(s) === "pill mute");
+if (!String(pill4.getAttribute("title") || "").includes("stopped: run 9 ended succeeded")) {
+  throw new Error("the pill's tooltip does not carry the full sentence");
 }
 // A message that repeats the pill's word is the pill said twice: the
 // paused schedule whose message is "paused" wears the pill alone.

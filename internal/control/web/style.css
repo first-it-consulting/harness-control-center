@@ -409,7 +409,12 @@ a.card:hover { border-color: var(--muted); }
    schedule will fail, the warning) instead of running them together, and
    the runner's own message sits under them on a line of its own. */
 .sched-state { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.sched-msg { flex-basis: 100%; color: var(--muted); font-size: 12px;
+/* The message under the pill wears at most two lines, whatever the runner
+   said: the short form keeps it to one, and the clamp is the net for a
+   message with no short form. The full sentence is in the pill's tooltip. */
+.sched-msg { flex-basis: 100%; }
+.sched-msg-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; color: var(--muted); font-size: 12px;
   max-width: 24ch; overflow-wrap: anywhere; }
 /* The schedules table carries eight columns at a laptop width, so its
    first column - a state, not a name - does not wear the 190px a name

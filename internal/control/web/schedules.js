@@ -37,25 +37,43 @@ function nextAt(s) {
   return Number.isNaN(t) ? Infinity : t;
 }
 
+// shortMsg is the runner's message in the fewest words that still say what
+// happened: the finished schedule's "stopped: run 9 ended succeeded"
+// becomes "after run 9". The full sentence lives in the pill's tooltip,
+// and the short line never wears more than two of them.
+function shortMsg(s) {
+  const m = /^stopped: run (\d+) ended/.exec(s.message);
+  if (m) return "after run " + m[1];
+  return s.message;
+}
+
 // stateCell is the State column: the state's pill with its sentence (the
-// word alone says nothing to a newcomer), the warning with the reason the
-// server gave for a schedule that will fail, and the runner's own message
-// under it - why it paused or finished, or what happened at the last due
-// time. The message lives here rather than in a column of its own so the
-// row's actions stay on the screen at a laptop width, and it says itself
-// only when it adds something: a message that repeats the pill's word is
-// the pill said twice.
+// word alone says nothing to a newcomer) and, when the runner said more,
+// that sentence behind it in the tooltip; the warning with the reason the
+// server gave for a schedule that will fail; and the runner's message under
+// the pill in its short form - why it paused or finished, or what happened
+// at the last due time. The message lives here rather than in a column of
+// its own so the row's actions stay on the screen at a laptop width, and it
+// says itself only when it adds something: a message that repeats the
+// pill's word is the pill said twice.
 function stateCell(h, s) {
   const [kind, dotKind] = STATE[s.state] || ["mute", "n"];
+  const said = Boolean(s.message) && s.message !== s.state;
   const cell = h("div", { class: "sched-state" },
-    h("span", { class: "pill " + kind, title: why(s.state) }, dot(h, dotKind), s.state));
+    h("span", {
+      class: "pill " + kind,
+      title: why(s.state) + (said ? " " + s.message : ""),
+    }, dot(h, dotKind), s.state));
   if (willFail(s)) {
     cell.append(h("span", {
       class: "pill bad",
       title: s.offWhy || "Its model sits at a switched-off connection.",
     }, "will fail"));
   }
-  if (s.message && s.message !== s.state) cell.append(h("div", { class: "sched-msg" }, s.message));
+  if (said) {
+    cell.append(h("div", { class: "sched-msg" },
+      h("span", { class: "sched-msg-text" }, shortMsg(s))));
+  }
   return cell;
 }
 

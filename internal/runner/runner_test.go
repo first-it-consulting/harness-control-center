@@ -1430,7 +1430,7 @@ func TestToolsDenyListLeavesOtherVersionsAlone(t *testing.T) {
 // catalog, which install-runner.sh writes. Every tool the image offered
 // was therefore also denied, and a harness could not ask for one:
 //
-//	hcc run: not started: tool "go" is blocked on this runner (Settings > Blocked tools)
+//	hcc run: not started: tool "go" is blocked on this runner (Runners > hcc-dev > Blocked tools)
 //
 // With an empty deny list, and on a host an update has not finished
 // migrating - the old variable still in its environment - a catalog tool
