@@ -7,7 +7,6 @@
 // The jobs call reads "what ran today", which the agents call does not say.
 
 import { byProblem, dot, listTable, pageHeader, statRow, tabs } from "./components.js";
-import { icon } from "./icons.js";
 import { ask, cancelQuestion } from "./ask.js";
 import { TERMINAL, why } from "./states.js";
 
@@ -118,7 +117,7 @@ export function agentsView(deps, opts) {
       class: "row-menu", type: "button", "aria-haspopup": "true",
       "aria-label": "More for " + a.name,
       onclick: () => { pop.hidden = !pop.hidden; },
-    }, icon("dots"));
+    }, "⋯");
     return h("span", { class: "row-menu-wrap" }, btn, pop);
   }
 

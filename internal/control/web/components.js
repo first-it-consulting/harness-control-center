@@ -136,21 +136,44 @@ export function listTable(h, opts) {
     "aria-label": opts.searchPlaceholder || "Search",
     oninput: () => { state.q = search.value.trim().toLowerCase(); state.page = 1; draw(); },
   });
+  // A filter is the Home chip, not a native select: a select is as wide as
+  // its longest choice, so the caret would sit far from the value it
+  // follows. The chip wears the chosen words, sized to them, with the
+  // mockup's small triangle 4px after, and the open list holds the choices.
   const sels = {};
   const filters = state.filters.map((f) => {
-    const sel = h("select", {
-      class: "table-filter", "aria-label": f.label,
-      onchange: () => {
-        f.value = sel.value;
-        if (f.onPick) f.onPick(f.value, sel);
-        state.page = 1;
-        draw();
-      },
-    }, (f.options || []).map((o) => h("option", { value: o.id, selected: o.id === f.value ? "" : undefined }, o.label)));
-    sel.value = f.value;
-    sels[f.id] = sel;
-    return h("label", { class: "table-filter-wrap" }, h("span", {}, f.label), sel,
-      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"));
+    const btn = h("button", {
+      type: "button", class: "chip-value",
+      "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": f.label,
+    });
+    const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+    const wrap = h("span", { class: "chip table-filter-wrap" },
+      h("span", { class: "chip-label" }, f.label), btn,
+      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
+    btn.addEventListener("click", () => {
+      pop.hidden = !pop.hidden;
+      btn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
+    });
+    function drawList() {
+      const cur = (f.options || []).find((o) => o.id === f.value);
+      btn.textContent = cur ? cur.label : f.value;
+      pop.replaceChildren(...(f.options || []).map((o) => h("button", {
+        type: "button", class: "pop-item" + (o.id === f.value ? " on" : ""),
+        role: "option", "aria-selected": o.id === f.value ? "true" : "false",
+        onclick: () => {
+          pop.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
+          f.value = o.id;
+          drawList();
+          if (f.onPick) f.onPick(f.value);
+          state.page = 1;
+          draw();
+        },
+      }, o.label)));
+    }
+    drawList();
+    sels[f.id] = { set(value) { f.value = value; drawList(); } };
+    return wrap;
   });
   const tools = h("div", { class: "table-tools" }, opts.lead || null, search, ...filters);
 
@@ -177,17 +200,41 @@ export function listTable(h, opts) {
   const table = h("table", { class: "list-table stack-table" }, head, tbody);
 
   const count = h("span", { class: "page-count" });
-  const size = h("select", {
-    class: "page-size", "aria-label": "Rows per page",
-    onchange: () => { state.size = Number(size.value) || 25; state.page = 1; draw(); },
-  }, [25, 50, 100].map((n) => h("option", { value: String(n) }, String(n))));
-  size.value = String(state.size);
+  // The rows-per-page menu is the same chip as the filters: the chosen
+  // number on its face, the choices in the list behind it.
+  const sizeBtn = h("button", {
+    type: "button", class: "chip-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Rows per page",
+  });
+  const sizePop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  sizeBtn.addEventListener("click", () => {
+    sizePop.hidden = !sizePop.hidden;
+    sizeBtn.setAttribute("aria-expanded", sizePop.hidden ? "false" : "true");
+  });
+  function drawSize() {
+    sizeBtn.textContent = String(state.size);
+    sizePop.replaceChildren(...[25, 50, 100].map((n) => h("button", {
+      type: "button", class: "pop-item" + (n === state.size ? " on" : ""),
+      role: "option", "aria-selected": n === state.size ? "true" : "false",
+      onclick: () => {
+        state.size = n;
+        sizePop.hidden = true;
+        sizeBtn.setAttribute("aria-expanded", "false");
+        drawSize();
+        state.page = 1;
+        draw();
+      },
+    }, String(n))));
+  }
+  drawSize();
   // The pager as the mockup writes it: the count, then the glyphs - a back
-  // arrow, the page numbers with the chosen one lit, a forward arrow.
+  // arrow, the page numbers with the chosen one lit, a forward arrow - in
+  // one tight run, single spaces between.
   const pageBar = h("span", { class: "page-pages" });
   const foot = h("div", { class: "table-foot" },
-    h("label", { class: "table-filter-wrap" }, h("span", {}, "Rows per page:"), size,
-      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾")),
+    h("span", { class: "chip table-filter-wrap" },
+      h("span", { class: "chip-label" }, "Rows per page:"), sizeBtn,
+      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), sizePop),
     count, h("span", { class: "page-gap" }, "·"), pageBar);
 
   function pageBtn(label, n, on, dis) {
@@ -264,8 +311,8 @@ export function listTable(h, opts) {
     setValue(id, value) {
       const f = state.filters.find((x) => x.id === id);
       if (!f) return;
-      f.value = value;
-      if (sels[id]) sels[id].value = value;
+      if (sels[id]) sels[id].set(value);
+      else f.value = value;
       state.page = 1;
       draw();
     },
@@ -273,9 +320,8 @@ export function listTable(h, opts) {
       const f = state.filters.find((x) => x.id === id);
       if (!f || !sels[id]) return;
       f.options = options;
-      sels[id].replaceChildren(...options.map((o) => h("option", { value: o.id }, o.label)));
       if (!options.some((o) => o.id === f.value)) f.value = options.length ? options[0].id : "";
-      sels[id].value = f.value;
+      sels[id].set(f.value);
       state.page = 1;
       draw();
     },

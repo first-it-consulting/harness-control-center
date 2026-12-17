@@ -395,20 +395,17 @@ a.card:hover { border-color: var(--muted); }
 /* The mockup's search box is a fixed 260px, not a stretching field. */
 .table-search { flex: 0 1 260px; min-width: 8rem; padding: 7px 12px; font: inherit; color: var(--text);
   background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
-.table-filter-wrap { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; color: var(--muted); font-size: 0.85rem; }
-.table-filter-wrap select { padding: 0.35rem 0.5rem; font: inherit; color: var(--text);
-  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
-  appearance: none; -webkit-appearance: none; }
-/* The caret is the chip's own glyph, in the chip's own colour. */
-.table-filter-wrap .chip-caret { color: inherit; margin-left: 0; }
-/* Over the table the filters are the mockup's chips: the label and the
-   chosen value in one bordered pill, the menu's own arrow inside it. */
-.table-tools .table-filter-wrap { gap: 6px; border: 1px solid var(--border);
-  border-radius: var(--radius); background: var(--card); padding: 7px 12px; }
-.table-tools .table-filter-wrap select { padding: 0; border: 0; background: none; color: var(--muted); }
-/* In the footer the rows-per-page menu is written like the mockup's text:
-   the value and the menu's own arrow, no box around them. */
-.table-foot .table-filter-wrap select { padding: 0 2px 0 6px; border: 0; background: none; }
+/* The filter and the rows-per-page menu are the Home's chips: a bordered
+   pill sized to its words, the caret 4px after the value it follows. The
+   .chip rule's own gap and label margin are out here: the words sit one
+   space apart, not one chip's worth. */
+.chip.table-filter-wrap { position: relative; display: inline-flex; align-items: center;
+  gap: 4px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--card); padding: 7px 12px; color: var(--muted); font-size: 13px; }
+.chip.table-filter-wrap .chip-label { margin-right: 0; }
+.chip.table-filter-wrap .chip-value { background: none; border: 0; padding: 0; color: inherit;
+  font: inherit; cursor: pointer; }
+.chip.table-filter-wrap .chip-caret { color: inherit; margin-left: 0; }
 .table-wrap table.list-table { border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
   background: var(--card); border-collapse: separate; border-spacing: 0; }
 /* The mockup writes its column heads in ordinary words, not caps. */
@@ -435,12 +432,14 @@ a.card:hover { border-color: var(--muted); }
 .table-foot .page-count { margin-left: auto; }
 /* The pager as the mockup writes it: plain glyphs in the footer's own
    colour, the chosen page the only one lit. */
-.page-btn { padding: 0 4px; font: inherit; color: inherit; cursor: pointer;
+/* One space between the glyphs, as the mockup's single text run has: a
+   quarter of an em per item, split over its two sides. */
+.page-btn { padding: 0; margin: 0 0.125em; font: inherit; color: inherit; cursor: pointer;
   background: none; border: 0; }
 .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .page-btn.on { color: var(--text); font-weight: 600; }
-.page-gap { color: var(--muted); }
-.page-pages { display: inline-flex; align-items: center; gap: 4px; }
+.page-gap { color: var(--muted); margin: 0 0.125em; }
+.page-pages { display: inline-flex; align-items: center; gap: 0; }
 .table-empty { color: var(--muted); text-align: center; padding: 1.5rem 1rem; }
 /* The sign a sortable header wears: a faint two-way arrow while the column
    is not the sort, the direction it sorts on the one that is. */
@@ -1496,9 +1495,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The row's menu: a quiet button at the end of the row and a small list
    over it, as the mockup's "⋯" holds. */
 .row-menu-wrap { position: relative; }
+/* The row's dots are the mockup's glyph: the text character at the row's
+   own size and colour, not a faint icon. */
 .row-menu { background: none; border: 0; padding: 2px 6px; border-radius: 6px;
-  color: var(--text); cursor: pointer; }
-.row-menu svg { width: 16px; height: 16px; display: block; }
+  color: var(--text); font-size: 14px; line-height: 1; cursor: pointer; }
 .row-menu:hover { background: var(--hover); color: var(--text); }
 .row-pop { left: auto; right: 0; }
 .row-pop button { white-space: nowrap; }

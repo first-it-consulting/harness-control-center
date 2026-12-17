@@ -1428,14 +1428,19 @@ if (rows().length !== 1 || rowName(rows()[0]) !== "broken") {
 }
 search.value = "";
 for (const fn of search.listeners.input || []) fn({});
-const runnerSel = all(root, "table-filter")[0];
-runnerSel.value = "old";
-for (const fn of runnerSel.listeners.change || []) fn({});
+// The filters are chips: open the list, pick the choice.
+const pick = (chip, label) => {
+  chip.click();
+  const item = all(chip.parent, "pop-item").find((o) => o.textContent === label);
+  if (!item) throw new Error("no option " + label + " in the list");
+  item.click();
+};
+const runnerChip = all(root, "chip-value")[0];
+pick(runnerChip, "old");
 if (rows().length !== 1 || rowName(rows()[0]) !== "broken") {
   throw new Error("the runner filter left " + rows().map(rowName).join("/"));
 }
-runnerSel.value = "";
-for (const fn of runnerSel.listeners.change || []) fn({});
+pick(runnerChip, "all");
 
 // The footer counts, and the next page shows the rest.
 if (!hasText(root, "Showing 1–25 of 30")) throw new Error("the footer does not count the list");
@@ -5679,15 +5684,18 @@ if (!count().includes("of 1")) throw new Error("the count did not follow the sea
 search.value = "";
 search.fire("input");
 
-// A filter narrows, and the page is told what was picked.
-const sel = findOne(el, "table-filter");
-sel.value = "failed";
-sel.fire("change");
+// A filter narrows, and the page is told what was picked. The filter is a
+// chip: open its list and pick the choice.
+const chip = findOne(el, "chip-value");
+chip.click();
+const failedOpt = walk(el).find((c) => hasClass(c, "pop-item") && c.textContent === "Failed");
+if (!failedOpt) throw new Error("the filter list has no Failed");
+failedOpt.click();
 if (pickedFilter !== "failed") throw new Error("the filter did not reach the page");
 if (bodyRows().length !== 10) throw new Error("the filter left " + bodyRows().length + " rows, want 10");
 if (!count().includes("of 10")) throw new Error("the count did not follow the filter: " + count());
-sel.value = "all";
-sel.fire("change");
+chip.click();
+walk(el).find((c) => hasClass(c, "pop-item") && c.textContent === "All").click();
 
 // A sortable header re-orders, and the page is told. The list starts
 // ascending, so the first click turns it around: "run-9" sorts after
