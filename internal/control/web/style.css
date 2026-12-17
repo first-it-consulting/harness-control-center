@@ -1833,6 +1833,9 @@ a.agents-open {
      and the ::after widens the hit area without changing its look. */
   button.pill-hit { min-height: 0; position: relative; }
   button.pill-hit::after { content: ""; position: absolute; inset: -8px; }
+  /* The open sessions line: the label takes the first line on its own and
+     the chips wrap under it, each chip keeping the pill's own height. */
+  .agent-open-line > span:first-child { flex: 1 0 100%; }
 
   /* Home: the question box full width, choices stacked. */
   .home-choices { grid-template-columns: 1fr; }

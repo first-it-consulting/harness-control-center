@@ -834,7 +834,7 @@ export function agentView(deps, opts) {
             title: "Show the conversation of the session that started " + at,
           }, dot(h, "y"), " " + at + (isShown ? " shown" : "")),
           h("button", {
-            class: "agent-open-end", type: "button",
+            class: "agent-open-end pill-hit", type: "button",
             "aria-label": "End the session that started " + at,
             title: "End the session that started " + at,
             onclick: () => endFromSheet(j),
