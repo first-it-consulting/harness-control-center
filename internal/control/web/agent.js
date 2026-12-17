@@ -401,9 +401,10 @@ export function agentView(deps, opts) {
       rows: mine.slice(0, MAX_RUNS),
       empty: "No runs yet.",
       chrome: false,
-      bare: true,
       // The agent column is narrower than the runs page: the compact
-      // cells let all six columns fit without a sideways scroll.
+      // cells let all six columns fit without a sideways scroll. The
+      // table wears the runs page's card frame, and its stacked rows and
+      // act row on a phone come with the standard table.
       cls: "runs-compact",
       onRow: (j) => { location.hash = runHash(j); },
     });

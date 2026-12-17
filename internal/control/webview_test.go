@@ -8627,12 +8627,17 @@ func TestPhoneSweepRules(t *testing.T) {
 		".about-only { display: none; }",
 		".col-about { display: none; }",
 		".runner-pickwrap { display: contents; }",
+		// The picker chip is a phone control: the desktop wears the cards.
+		// The selector carries the chip's own class so it outranks the
+		// chip's display rule, which a single class cannot.
+		".chip.runner-pick-chip { display: none; }",
+		".chip.runner-pick-chip { display: inline-flex; margin: 0; }",
 		// The agent's runs table fits its narrow column without a
 		// sideways scroll on a desktop.
 		".table-wrap table.list-table.runs-compact { width: 100%; }",
-		".table-wrap table.list-table.runs-compact .nowrap { white-space: normal; }",
+		".table-wrap table.list-table.runs-compact td:first-child { min-width: 0; }",
 		".agent-meta .meta-item { white-space: nowrap; }",
-		`.agent-meta .meta-item::before { content: "·\00a0";`,
+		`.agent-meta .meta-item::before { content: "·"; margin-right: 14px;`,
 		".agent-meta .meta-item::before { content: none; }",
 	} {
 		if !strings.Contains(src, want) {
@@ -8646,7 +8651,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	// specificity.
 	for _, pair := range []struct{ name, base, override string }{
 		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
-		{"runner picker", ".runner-pick-chip { display: none; }", ".runner-pick-chip { display: inline-flex;"},
+		{"runner picker", ".chip.runner-pick-chip { display: none; }", ".chip.runner-pick-chip { display: inline-flex;"},
 		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act,"},
 		{"runner tab row", ".runner-tabs-row { display: flex; align-items: flex-end;", ".runner-pickwrap > .runner-tabs-row { display: contents; }"},
 		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},

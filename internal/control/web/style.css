@@ -609,8 +609,12 @@ td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
 @media (min-width: 701px) {
   .table-wrap table.list-table.runs-compact { width: 100%; }
   .table-wrap table.list-table.runs-compact th,
-  .table-wrap table.list-table.runs-compact td { padding-left: 10px; padding-right: 10px; }
-  .table-wrap table.list-table.runs-compact .nowrap { white-space: normal; }
+  .table-wrap table.list-table.runs-compact td { padding-left: 8px; padding-right: 8px; }
+  /* The first column here is a state pill, not a name: the 190px the
+     first-child rule gives a name column would push the sixth column out
+     of the narrow card. */
+  .table-wrap table.list-table.runs-compact th:first-child,
+  .table-wrap table.list-table.runs-compact td:first-child { min-width: 0; }
 }
 
 .badge { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: var(--badge-bg); color: var(--muted); white-space: nowrap; }
@@ -979,9 +983,11 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
 .agent-top .actions button.primary::before { content: "▶ "; }
 /* Each meta item is one nowrap unit with the separator drawn before it
    inside its own box: a line breaks before the whole item, never after a
-   stray "·" at the end of one. */
+   stray "·" at the end of one. The flex gap sits before the dot and the
+   dot's own right margin after it, so the gap on both sides is the same
+   14px: one gap, dot, one gap. */
 .agent-meta .meta-item { white-space: nowrap; }
-.agent-meta .meta-item::before { content: "·\00a0"; color: var(--muted); }
+.agent-meta .meta-item::before { content: "·"; margin-right: 14px; color: var(--muted); }
 .agent-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
   color: var(--muted); margin: 4px 0 18px; }
 .agent-meta b { color: var(--text); font-weight: 600; }
@@ -1836,8 +1842,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    the setting's field rows and the runs in the side column. --- */
 .runner-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 /* The phone wears the chip instead of the cards (see the media block
-   after the price grid, which this rule's own width would outrank). */
-.runner-pick-chip { display: none; }
+   after the price grid). The selector carries the chip's own class: the
+   chip's display rule is more specific than a single class and would
+   otherwise show the chip on a desktop too, above the cards. */
+.chip.runner-pick-chip { display: none; }
 .rc { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left;
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   color: inherit; font: inherit; cursor: pointer; }
@@ -1940,7 +1948,7 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    own rule on purpose: a plain rule later in the file would outrank it. */
 @media (max-width: 700px) {
   .runner-pick { display: none; }
-  .runner-pick-chip { display: inline-flex; margin: 0; }
+  .chip.runner-pick-chip { display: inline-flex; margin: 0; }
 }
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */
