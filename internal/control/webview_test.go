@@ -82,7 +82,8 @@ const views = {
   agent: (r, j, s) => calls.push("agent " + r + " " + j + " " + s),
   job: (r, j) => calls.push("job " + r + " " + j),
   harness: (n) => calls.push("harness " + n),
-  runner: (n) => calls.push("runner " + n),
+  runner: (n, t) => calls.push("runner " + n + " " + t),
+  tools: (t) => calls.push("tools " + t),
   usage: () => calls.push("usage"),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
   signinSettings: () => calls.push("signinSettings"),
@@ -105,7 +106,10 @@ eq(at("#/runs"), "runs ", "runs without a filter");
 eq(at("#/runs/failed"), "runs failed", "runs with a filter");
 eq(at("#/new"), "harness ", "a new harness");
 eq(at("#/harness/abc"), "harness abc", "a named harness");
-eq(at("#/runner/local"), "runner local", "a runner");
+eq(at("#/runner/local"), "runner local undefined", "a runner");
+eq(at("#/runner/local/images"), "runner local images", "a runner's tab");
+eq(at("#/tools"), "tools undefined", "the tools page");
+eq(at("#/tools/sets"), "tools sets", "the tools sets tab");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "usage", "the dashboard route");
@@ -1915,6 +1919,207 @@ if (srows.length !== 1 || !hasText(srows[0], "Secret: db-password · Variable: D
 console.log("OK");
 `
 
+func TestToolsPageLists(t *testing.T) {
+	runViewTest(t, toolsBody, map[string]string{"TOOLS_JS": "tools.js"})
+}
+
+// toolsBody drives the Tools page: the runners table with its mirror cell,
+// held count, blocked tags and dots, the problems-first order, the Mirror
+// filter and the search, the row menu's two deep links, the fact that the
+// 5s refresh asks only the list (the deny lists are asked once per visit),
+// the Tool sets tab, and the no-runners page.
+const toolsBody = `
+const { toolsView } = await import(new URL("__TOOLS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+
+const ISO = new Date(Date.now() - 60e3).toISOString();
+// Three runners: one answering with a healthy mirror, one that does not
+// answer at all, and one whose mirror is not answering.
+let VIEWS = [
+  { name: "hcc-dev", ssh: "hcc-dev", status: {
+    target: "hcc-dev", images: ["claude-code"], maxConcurrent: 2, running: 0, queued: 0,
+    killed: false, lastContact: ISO,
+    toolCache: { packages: 12, bytes: 2048, cap: 8192, mirror: "ok", release: "3.24",
+      held: ["python3@3.12.8-r1"] },
+    tools: { "claude-code": ["nodejs@22.1.0"] } } },
+  { name: "mac-mini", error: "dial: connection refused" },
+  { name: "build-01", ssh: "build-01", status: {
+    target: "build-01", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
+    killed: false, lastContact: ISO,
+    toolCache: { packages: 0, bytes: 0, cap: 8192, mirror: "unreachable" } } },
+];
+// The deny lists the settings endpoint answers with; mac-mini is down and
+// says nothing.
+const DENIES = { "hcc-dev": ["jq", "nc"], "build-01": [] };
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (method !== "GET") throw new Error("unexpected call " + method + " " + path);
+  if (path === "/api/runners") return VIEWS.map((v) => ({ ...v }));
+  const m = path.match(/^\/api\/runners\/([^/]+)\/settings$/);
+  if (m) {
+    const name = decodeURIComponent(m[1]);
+    if (!(name in DENIES)) throw new Error("runner does not answer: " + name);
+    return { settings: { toolsDeny: DENIES[name] } };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The refresh the page hands to every(): kept so the test can run one cycle.
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push(fn); },
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await toolsView(ui, "runners");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("tools-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head and the tabs.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Tools") throw new Error("the head is not titled");
+const tabBar = root.childNodes[1];
+if (!byTag(tabBar, "button").some((b) => b.textContent === "Runners")) throw new Error("there is no Runners tab");
+if (!byTag(tabBar, "button").some((b) => b.textContent === "Tool sets")) throw new Error("there is no Tool sets tab");
+const runnersPanel = root.childNodes[2];
+const setsPanel = root.childNodes[3];
+
+// The runners table: problems first, by name, then the healthy runner.
+const table = runnersPanel.childNodes[1];
+if (!hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+let kept = rows();
+if (kept.length !== 3) throw new Error("there are " + kept.length + " runner rows, not 3");
+if (!hasText(kept[0], "build-01")) throw new Error("the problems are not first: " + kept[0].textContent);
+if (!hasText(kept[1], "mac-mini")) throw new Error("the down runner is not second");
+if (!hasText(kept[2], "hcc-dev")) throw new Error("the healthy runner is not last");
+
+// The healthy row: the mirror with its release, the held count, the blocked
+// tags, and the name that links to the runner's page.
+const dev = kept[2];
+if (!hasText(dev, "Alpine 3.24 · ok")) throw new Error("the mirror cell does not read: " + dev.textContent);
+if (!hasText(dev, "12 packages")) throw new Error("the held count is missing");
+const devTags = byTag(dev, "span").filter((s) => cls(s) === "tool-tag").map((s) => s.textContent);
+if (devTags.join(",") !== "jq,nc") throw new Error("the blocked tags are " + devTags.join(","));
+if (byTag(dev, "a")[0].getAttribute("href") !== "#/runner/hcc-dev") throw new Error("the name does not link to the runner");
+
+// The unreachable mirror wears red, the empty deny list says none.
+const bad = kept[0];
+if (!byTag(bad, "span").some((s) => cls(s) === "mirror-bad" && s.textContent === "unreachable")) {
+  throw new Error("the unreachable mirror is not red");
+}
+if (!hasText(bad, "0 packages")) throw new Error("the empty cache still counts");
+if (!byTag(bad, "span").some((s) => cls(s) === "muted" && s.textContent === "none")) {
+  throw new Error("an empty deny list does not say none");
+}
+
+// The down runner: no status, so the mirror and the deny list are dashes,
+// and its dot is red. The healthy runner's dot is green.
+const down = kept[1];
+if (!hasText(down, "—")) throw new Error("the down runner says nothing about its mirror");
+const dotKind = (tr) => {
+  const d = byTag(tr, "span").find((s) => cls(s).startsWith("dot "));
+  return d ? cls(d).slice(4) : "";
+};
+if (dotKind(dev) !== "g") throw new Error("the answering runner is not green");
+if (dotKind(down) !== "r") throw new Error("the down runner is not red");
+
+// The row's menu opens the runner's page or lands on its Images & tools tab.
+const menus = byTag(table, "button").filter((b) => cls(b) === "row-menu");
+if (menus.length !== 3) throw new Error("there are " + menus.length + " row menus, not 3");
+menus[2].click();
+const pop = byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+if (!pop) throw new Error("the row menu did not open");
+const items = byTag(pop, "button").map((b) => b.textContent);
+if (items.join("|") !== "Open runner page|Manage tools") throw new Error("the menu holds " + items.join("|"));
+byTag(pop, "button").find((b) => b.textContent === "Manage tools").click();
+if (globalThis.location.hash !== "#/runner/hcc-dev/images") {
+  throw new Error("Manage tools did not deep-link: " + globalThis.location.hash);
+}
+
+// The Mirror filter: problem keeps the two, ok keeps the healthy one.
+const chip = () => byTag(table, "button").find((b) => b.getAttribute("aria-label") === "Mirror:");
+const option = (label) => byTag(table, "button").find((b) => b.textContent === label);
+chip().click();
+option("problem").click();
+kept = rows();
+if (kept.length !== 2) throw new Error("the problem filter kept " + kept.length);
+chip().click();
+option("ok").click();
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "hcc-dev")) throw new Error("the ok filter kept " + kept.length);
+chip().click();
+option("all").click();
+
+// The search finds a runner by name.
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search runners…");
+search.value = "build";
+search.fire("input");
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "build-01")) throw new Error("the search found " + kept.length);
+search.value = "";
+search.fire("input");
+
+// The 5s refresh asks the list and nothing else: the deny lists are asked
+// once per visit, not on every cycle.
+calls.length = 0;
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (calls.join(";") !== "GET /api/runners") throw new Error("the cycle asked " + calls.join(";"));
+
+// The Tool sets tab: one row per set, its tools as tags, and the note that
+// says where the runner fetches them from.
+byTag(tabBar, "button").find((b) => b.textContent === "Tool sets").click();
+if (!runnersPanel.hidden || setsPanel.hidden) throw new Error("the panels did not follow the tab");
+if (history.url !== "#/tools/sets") throw new Error("the tab did not deep-link: " + history.url);
+const setsTable = setsPanel.childNodes[0];
+const srows = byTag(setsTable, "tr").filter((t) => cls(t).includes("row"));
+if (srows.length !== 5) throw new Error("there are " + srows.length + " sets, not 5");
+if (!hasText(srows[0], "Python") || !hasText(srows[0], "python3") || !hasText(srows[0], "py3-pip")) {
+  throw new Error("the Python set is wrong: " + srows[0].textContent);
+}
+if (!hasText(setsPanel, "The runner fetches these from its mirror when an agent asks for them.")) {
+  throw new Error("the sets note is missing");
+}
+
+// No runners at all: the page says so instead of showing an empty table.
+VIEWS = [];
+globalThis.__page = null;
+await toolsView(ui, "runners");
+await settle();
+const root2 = globalThis.__page;
+if (!root2 || !hasText(root2, "No runners yet")) throw new Error("the empty page does not say there are no runners");
+console.log("OK");
+`
+
 // TestHarnessFormHiddenModel checks the harness form's model picker: a
 // model the connection hides is not in its list, and a harness that
 // already uses one keeps it, named with "(hidden)" and a note - not the
@@ -3526,18 +3731,28 @@ console.log("OK");
 `, map[string]string{"TOOLCACHE_JS": "toolcache.js", "FORMAT_JS": "format.js"})
 
 	// The gate: the runner page shows this card and nothing else in its
-	// place, and the maintenance it replaced is gone.
+	// place, and the maintenance it replaced is gone. The card lives on the
+	// runner's page (runners.js); the Tools page (tools.js) lists what the
+	// runners hold and offers no maintenance either.
+	runners, err := os.ReadFile("web/runners.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(runners), "toolCacheCard(") {
+		t.Error("the runner page no longer shows the tool cache card")
+	}
 	app, err := os.ReadFile("web/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(app)
-	if !strings.Contains(src, "toolCacheCard(") {
-		t.Error("the runner page no longer shows the tool cache card")
+	toolsPage, err := os.ReadFile("web/tools.js")
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, gone := range []string{"changeTools", "Change the tools"} {
-		if strings.Contains(src, gone) {
-			t.Errorf("app.js still has %q: tool maintenance was meant to leave this page", gone)
+		if strings.Contains(src, gone) || strings.Contains(string(toolsPage), gone) {
+			t.Errorf("the app or the Tools page still has %q: tool maintenance was meant to leave these pages", gone)
 		}
 	}
 	// The page must use the formatter the test above ran, not one of its own.

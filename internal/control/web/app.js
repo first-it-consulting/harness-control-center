@@ -8,13 +8,13 @@ import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { runnersView, runnerView, runnerFields, runnerActions, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
-import { toolCacheCard } from "./toolcache.js";
 import { fmtBytes, fmtDuration, fmtTime, fmtWhen } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
 import { modelsView } from "./models.js";
 import { networkView } from "./network.js";
+import { toolsView } from "./tools.js";
 import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
@@ -496,11 +496,11 @@ function route() {
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
     runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName }),
-    runner: (n) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration }, n),
+    runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration }, n, t),
     credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
-    tools: () => toolsView(),
+    tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
     schedules: () => schedulesView({ h, api, set, show, fail, badge, fmtTime, fmtWhen, every }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
@@ -894,50 +894,6 @@ async function killEverything() {
   } catch (err) {
     fail(err);
   }
-}
-
-// --- tools ---
-
-// toolsView gathers, on one page, what each runner keeps between runs
-// (ADR-0026). Read-only, like the card on the runner page: it says what is
-// held and where the packages come from, and offers no way to free disk -
-// freeing it is a decision, and a page that refreshes every few seconds is
-// no place to make one.
-async function toolsView() {
-  const list = h("div", { class: "tools-list" });
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Tools"),
-        h("p", { class: "muted" }, "The packages each runner has fetched and keeps between runs. An agent installs only the tools its harness lists; the runner fetches the rest from its package mirror."))),
-    list);
-  const deps = { h, fmtBytes, fmtDuration, plural };
-  const load = async () => {
-    let runners;
-    try {
-      runners = await api("GET", "/api/runners?status=false");
-    } catch (err) {
-      fail(err);
-      return;
-    }
-    if (!runners || runners.length === 0) {
-      set(list, h("div", { class: "empty" }, "No runners yet. Add one on the Runners page."));
-      return;
-    }
-    // Each card fills in when its runner answers, so one slow or unreachable
-    // runner holds up only its own card.
-    const cards = await Promise.all(runners.map(async (ref) => {
-      let r = ref;
-      try {
-        r = await api("GET", "/api/runners/" + encodeURIComponent(ref.name));
-      } catch { /* the card says the runner does not answer */ }
-      return h("div", { class: "tools-entry" },
-        h("h2", { class: "tools-runner" }, r.name || ref.name),
-        toolCacheCard(deps, r));
-    }));
-    set(list, ...cards);
-  };
-  await load();
-  every(5000, load);
 }
 
 // --- settings ---

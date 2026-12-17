@@ -1115,7 +1115,9 @@ const TOOLS_SEARCH_WAIT = 250;
 // names a package this runner cannot reach is refused when the run starts,
 // which is the check that decides; that is a failure to avoid, not to rely
 // on.
-const TOOL_SETS = [
+//
+// The Tools page lists the same sets, so they are defined here once.
+export const TOOL_SETS = [
   { name: "Python", tools: ["python3", "py3-pip"] },
   { name: "Node", tools: ["nodejs", "npm"] },
   { name: "Go development", tools: ["go", "git", "make"] },

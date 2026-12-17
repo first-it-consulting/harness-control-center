@@ -11,7 +11,7 @@
 // lists the secrets a runner holds but this Control Center does not.
 
 import { addPicker, grantedRow } from "./pickers.js";
-import { listTable, pill, statRow, tabs } from "./components.js";
+import { listTable, pill, rowMenu, statRow, tabs } from "./components.js";
 
 const LEAD = "Reusable configuration your agents pick up by name: a secret is write-only and a runner gets one only when an agent that uses it starts there; a variable is plain text, for data that is not sensitive.";
 
@@ -41,19 +41,6 @@ function ago(t) {
     }
   }
   return "just now";
-}
-
-// rowMenu is the row's dots: the quiet glyph at the end of the row and the
-// row's own actions over it, as the Agents and Network lists wear them.
-function rowMenu(h, name, items) {
-  const pop = h("div", { class: "row-pop", hidden: true },
-    items.map((it) => h("button", { type: "button", onclick: () => { pop.hidden = true; it.fn(); } }, it.label)));
-  return h("span", { class: "row-menu-wrap" },
-    h("button", {
-      class: "row-menu", type: "button", "aria-haspopup": "true",
-      "aria-label": "More for " + name,
-      onclick: () => { pop.hidden = !pop.hidden; },
-    }, "⋯"), pop);
 }
 
 export async function credentialsView(ui, tab) {

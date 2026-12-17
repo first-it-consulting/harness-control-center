@@ -25,6 +25,17 @@ const MIRROR_PLAIN = {
 // is a list of what is there, and the versions are in the list below it.
 const bareName = (p) => String(p).split("@")[0];
 
+// mirrorText is the tool mirror's state, with the Alpine release the mirror
+// serves in front of it when the runner names one ("Alpine 3.24 · ok"). The
+// state stays the runner's own word; the page around it decides what the
+// word wears. A runner that has not answered (or keeps no cache) has no
+// mirror to describe, and the dash says so.
+export function mirrorText(st) {
+  if (!st || !st.toolCache) return "—";
+  const state = st.toolCache.mirror;
+  return st.toolCache.release ? "Alpine " + st.toolCache.release + " · " + state : state;
+}
+
 // toolCacheCard is the runner page's Tools card. It is a function of the
 // runner it was given and nothing else, so the page can call it again on
 // every refresh without keeping any state of its own.

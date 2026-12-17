@@ -357,11 +357,11 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head { margin-bottom: 0; }
-.agents-root .tabs, .models-root .tabs, .credentials-root .tabs { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
 .models-root .table-search { flex: 0 1 300px; }
@@ -923,9 +923,10 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
   margin: 6px 0 4px; }
 .agent-bar i { display: block; height: 100%; background: var(--accent); }
 /* The tags sit in one wrapping row with a six pixel gap: they break only
-   when the words no longer fit, never before they have to. */
-.agent-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.agent-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
+   when the words no longer fit, never before they have to. The Tools page
+   wears the same tag for a tool name, blocked or offered. */
+.agent-tags, .tool-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-tag, .tool-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; }
 .agent-yaml { margin: 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The conversation card: the mockup's chat and composer inside one card,
@@ -1635,6 +1636,9 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-problem.bad { color: var(--critical); }
 .runner-problem.warn { color: var(--warning); }
 .runner-problem.mute { color: var(--muted); }
+/* The Tools list: a mirror that is not answering, or only partly, wears the
+   same red a problem wears everywhere else. */
+.mirror-bad { color: var(--critical); }
 
 /* --- the runner's own page (runners.js): the fleet picker, the tab row,
    the setting's field rows and the runs in the side column. --- */
@@ -1710,10 +1714,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The name in a row is a link in the row's own words, bold: the row opens
    the agent, and the name is where the hand lands. */
 /* A name stays on one line; only a name too long for the column wraps, and
-   then anywhere, so a hyphen never cuts a short name. */
-.agents-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
-.agents-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
-.agents-name:hover { text-decoration: underline; }
+   then anywhere, so a hyphen never cuts a short name. The Tools list wears
+   the same link for a runner's name. */
+.agents-name, .tools-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
+.agents-name.wrap-long, .tools-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
+.agents-name:hover, .tools-name:hover { text-decoration: underline; }
 .list-table .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 /* A runner name is a hostname: it stays on one line, offline note and
    all, instead of breaking over the column's width. */

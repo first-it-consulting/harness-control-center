@@ -61,6 +61,20 @@ export function emptyState(h, text) {
   return h("div", { class: "empty" }, text);
 }
 
+// rowMenu is the row's dots: the quiet glyph at the end of the row and the
+// row's own actions over it, as the Agents, Network and Tools lists wear
+// them. Each item is {label, fn}; picking one closes the menu and runs it.
+export function rowMenu(h, name, items) {
+  const pop = h("div", { class: "row-pop", hidden: true },
+    items.map((it) => h("button", { type: "button", onclick: () => { pop.hidden = true; it.fn(); } }, it.label)));
+  return h("span", { class: "row-menu-wrap" },
+    h("button", {
+      class: "row-menu", type: "button", "aria-haspopup": "true",
+      "aria-label": "More for " + name,
+      onclick: () => { pop.hidden = !pop.hidden; },
+    }, "⋯"), pop);
+}
+
 // saveBar is the bar at the foot of a long form: a primary Save that is
 // dead until something changed, and a quiet word that says why. It sticks
 // to the bottom of the window while the form is longer than the screen,

@@ -14,7 +14,7 @@ import { card, dot, listTable, pill, statRow, tabs } from "./components.js";
 import { fmtTime, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 import { settingsCards } from "./settings.js";
-import { toolCacheCard } from "./toolcache.js";
+import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
 
@@ -511,14 +511,6 @@ function statePill(h, r) {
   return h("span", { class: "pill " + kind }, dot(h, d), text);
 }
 
-// mirrorText is the tool mirror's state, with the Alpine release the mirror
-// serves in front of it when the runner names one ("Alpine 3.24 · ok").
-function mirrorText(st) {
-  if (!st.toolCache) return "—";
-  const state = st.toolCache.mirror === "ok" ? "ok" : st.toolCache.mirror;
-  return st.toolCache.release ? "Alpine " + st.toolCache.release + " · " + state : state;
-}
-
 // RUN_DOT is the dot a run wears in the recent-runs list and the Runs tab.
 const RUN_DOT = {
   succeeded: "g", failed: "r", timed_out: "r", over_budget: "r",
@@ -532,8 +524,10 @@ const stateKind = (s) => (s === "succeeded" ? "ok"
 // runnerView is one runner's page: the fleet's picker, five tabs, the
 // settings in cards with the save bar under them, and the status and the
 // recent runs in the column at the right. The status parts follow the
-// runner; the forms stay as the person left them.
-export async function runnerView(ui, name) {
+// runner; the forms stay as the person left them. tab0 is the tab a deep
+// link named ("#/runner/<name>/images"); an unknown one falls back to the
+// first tab, as the router's parts are untrusted.
+export async function runnerView(ui, name, tab0) {
   const { h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration } = ui;
   let hosts = [];
   try {
@@ -550,7 +544,16 @@ export async function runnerView(ui, name) {
     return;
   }
 
-  let tab = "overview";
+  const TABS = [
+    { id: "overview", label: "Overview" },
+    { id: "settings", label: "Settings" },
+    { id: "blocked", label: "Blocked tools" },
+    { id: "images", label: "Images & tools" },
+    { id: "runs", label: "Runs" },
+  ];
+  // The tab a deep link named, when it names one of the page's tabs; an
+  // unknown tab falls back to the first.
+  let tab = TABS.some((t) => t.id === tab0) ? tab0 : TABS[0].id;
   let jobs = [];
   let sc = null; // the settings cards, once the runner has answered them
   let settingsAsked = false;
@@ -577,13 +580,6 @@ export async function runnerView(ui, name) {
   const runsEl = h("div", { class: "card" });
   const side = h("div", { class: "stack runner-side" }, statusEl, runsEl);
 
-  const TABS = [
-    { id: "overview", label: "Overview" },
-    { id: "settings", label: "Settings" },
-    { id: "blocked", label: "Blocked tools" },
-    { id: "images", label: "Images & tools" },
-    { id: "runs", label: "Runs" },
-  ];
   const paintTabs = () => {
     set(tabBar, tabs(h, TABS.map((t) => (t.id === "runs" ? { id: t.id, label: "Runs (" + jobs.length + ")" } : t)), tab, pick));
   };
@@ -769,7 +765,7 @@ export async function runnerView(ui, name) {
   };
 
   panels.overview.replaceChildren(connection, actionsSlot, pluginsSlot);
-  pick("overview");
+  pick(tab);
   show(
     h("div", { class: "head" },
       h("div", {}, h("h1", {}, "Runners"),
