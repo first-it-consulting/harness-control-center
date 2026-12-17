@@ -5740,6 +5740,10 @@ if (!has(root, "By agent")) throw new Error("the first summary table is not titl
 if (has(root, "Harness")) throw new Error("the page still says harness");
 const agentLink = byTag(root, "a").find((a) => (a.getAttribute("href") || "").startsWith("#/agent/"));
 if (!agentLink || agentLink.getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the harness table does not link its first row");
+// The next runs table links its agents the same way: two schedules, two links.
+if (byTag(root, "a").filter((a) => (a.getAttribute("href") || "").startsWith("#/agent/")).length < 2) {
+  throw new Error("the next runs table does not link its agents");
+}
 if (!has(root, "(not recorded)")) throw new Error("the model table does not say what it has no model for");
 if (!has(root, "unreachable")) throw new Error("the notice does not say the down runner");
 if (!has(root, "not answering")) throw new Error("the runner table does not wear the list's words");

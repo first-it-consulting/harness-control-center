@@ -9,7 +9,6 @@
 // numbers, the charts and the summary tables, each a block of its own.
 
 import { card, dot, listTable, pageHeader, pill, statRow } from "./components.js";
-import { fmtTime } from "./format.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -113,9 +112,12 @@ function buckets(range, now) {
   return out;
 }
 
+// bucketLabel names a bucket on the axis: the short hour ("9 PM"), not the
+// clock's full form, so the labels keep clear space between them; a day
+// takes its date.
 function bucketLabel(b, range) {
   return range.bucket === "hour"
-    ? fmtTime(b.from)
+    ? b.from.toLocaleTimeString([], { hour: "numeric" })
     : b.from.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
@@ -336,7 +338,7 @@ export async function dashboardView(ui) {
       // The hit target is the whole column slot.
       const hit = svg("rect", { x: L + i * slot, y: T, width: slot, height: plotH, class: "hit", tabindex: totals[i] ? 0 : -1 });
       const showTip = () => {
-        set(tip, h("div", { class: "tip-title" }, bucketLabel(b, range) + (range.bucket === "hour" ? "" : ", " + b.from.getFullYear())),
+        set(tip, h("div", { class: "tip-title" }, range.bucket === "hour" ? fmtTime(b.from) : bucketLabel(b, range) + ", " + b.from.getFullYear()),
           h("div", { class: "tip-row" }, h("strong", {}, String(totals[i])), " jobs"),
           ...OUTCOMES.filter((o) => b.n[o.id]).map((o) => h("div", { class: "tip-row" }, h("span", { class: "key o-" + o.id }), h("strong", {}, String(b.n[o.id])), " " + o.label.toLowerCase())));
         tip.hidden = false;
@@ -545,7 +547,11 @@ export async function dashboardView(ui) {
     return listTable(h, {
       columns: [
         { key: "when", label: "When", render: (s) => fmtWhen(s.nextRun) },
-        { key: "harness", label: "Agent", render: (s) => s.harness },
+        // The agent's name wears the same link as every other table's.
+        { key: "harness", label: "Agent", render: (s) => h("a", {
+          class: "dash-name" + (s.harness.length > 24 ? " wrap-long" : ""),
+          href: "#/agent/" + encodeURIComponent(s.harness),
+        }, s.harness) },
         { key: "runner", label: "Runner", render: (s) => s.runner },
       ],
       rows: next,
