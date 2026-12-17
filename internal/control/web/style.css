@@ -354,10 +354,10 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
@@ -1707,7 +1707,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .list-table .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 /* A runner name is a hostname: it stays on one line, offline note and
    all, instead of breaking over the column's width. */
-.list-table .nowrap { white-space: nowrap; }
+/* The list table's cell rule wears break-word; a column that asks for
+   nowrap (a count, a state) keeps its words on one line and its own
+   width. */
+.table-wrap table.list-table td.cell.nowrap, .list-table .nowrap { white-space: nowrap; overflow-wrap: normal; }
 /* The row's menu: a quiet button at the end of the row and a small list
    over it, as the mockup's "⋯" holds. */
 .row-menu-wrap { position: relative; }

@@ -1,7 +1,14 @@
 import { ask } from "./ask.js";
+import { listTable, pill, statRow } from "./components.js";
 // Network policies: named sets of hosts an agent may reach, defined once
 // and attached to harnesses. Attaching copies a policy's hosts into the
 // harness, so every runner enforces exactly what the harness says.
+//
+// The page wears the system's list: the head with its add button, a strip
+// of numbers (how many policies, how many host names they cover, how many
+// are in the person's own network), and one table of the policies - their
+// hosts in full, never cut, because a host you cannot read is a host you
+// cannot vouch for. The card's two buttons live in the row's ⋯ menu.
 
 // Templates for what agents commonly need.
 const TEMPLATES = [
@@ -17,36 +24,89 @@ const hostText = (r) => r.host + (r.ports && r.ports.length > 0 && !(r.ports.len
 
 export async function networkView(ui) {
   const { h, api, set, show, fail } = ui;
-  const list = h("div", { class: "grid" }, h("p", { class: "muted" }, "Loading…"));
-  const page = { ui, policies: [], render: null };
-  show(
-    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Network policies"),
-      h("p", { class: "muted" }, "An agent can reach nothing unless a harness allows it. A policy is a named set of hosts (\"GitHub\", \"Python packages\"); attach it to a harness instead of listing its hosts there each time.")),
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => editPolicy(page, -1) }, "Add a policy"))),
-    list);
-  page.render = () => set(list, ...(page.policies.length === 0
-    ? [h("div", { class: "empty" }, "No policies yet. Add one, or start from a template.")]
-    : page.policies.map((p, i) => policyCard(page, p, i))));
+  const page = { ui, policies: [] };
+  const stats = h("div", {});
+  const table = listTable(h, {
+    searchPlaceholder: "Search policies…",
+    columns: [
+      { key: "name", label: "Policy", render: (p) => h("div", {},
+        h("b", {}, p.name),
+        p.private ? pill(h, "own network", "info") : null,
+        p.description ? h("div", { class: "muted small" }, p.description) : null) },
+      { key: "hosts", label: "Hosts", render: (p) => h("ul", { class: "chips" },
+        p.hosts.map((r) => h("li", {}, hostText(r)))) },
+      { key: "used", label: "Used by", cls: "nowrap", render: (p) => (p.usedBy.length === 0
+        ? h("span", { class: "muted" }, "not attached")
+        : p.usedBy.length + (p.usedBy.length === 1 ? " agent" : " agents")) },
+      { key: "act", label: "", render: (p) => menu(p) },
+    ],
+    rows: [],
+    filters: [
+      { id: "used", label: "Used:", value: "all",
+        options: [{ id: "all", label: "all" }, { id: "used", label: "used" }, { id: "unused", label: "unused" }],
+        match: (p, v) => v === "all" || (v === "used" ? p.usedBy.length > 0 : p.usedBy.length === 0) },
+    ],
+    empty: "No policy matches.",
+  });
+
+  // The menu at the end of a row: the card's two buttons, as the Agents
+  // list wears them. The index is read at the click, so a row that was
+  // removed meanwhile opens nothing.
+  function menu(p) {
+    const open = (fn) => () => {
+      pop.hidden = true;
+      const i = page.policies.indexOf(p);
+      if (i >= 0) fn(page, i);
+    };
+    const pop = h("div", { class: "row-pop", hidden: true },
+      h("button", { type: "button", onclick: open(editPolicy) }, "Change"),
+      h("button", { type: "button", onclick: open(removePolicy) }, "Remove"));
+    return h("span", { class: "row-menu-wrap" },
+      h("button", {
+        class: "row-menu", type: "button", "aria-haspopup": "true",
+        "aria-label": "More for " + p.name,
+        onclick: () => { pop.hidden = !pop.hidden; },
+      }, "⋯"), pop);
+  }
+
+  // The strip of numbers: how many policies there are and how many agents
+  // carry one, how many host names they cover in all (names only - the
+  // egress rules accept host names, never addresses), and how many of the
+  // policies are in the person's own network.
+  function paintStats() {
+    const attached = page.policies.filter((p) => p.usedBy.length > 0).length;
+    const hosts = new Set();
+    for (const p of page.policies) for (const r of p.hosts) hosts.add(r.host);
+    const own = page.policies.filter((p) => p.private).length;
+    set(stats, statRow(h, [
+      { label: "Policies", value: String(page.policies.length),
+        sub: page.policies.length === 0 ? "none yet" : attached + " attached to agents" },
+      { label: "Hosts", value: String(hosts.size), sub: "names only, never addresses" },
+      { label: "Own network", value: String(own),
+        sub: own === 0 ? "none" : "harnesses allow their own network" },
+    ]));
+  }
+
+  function paint() {
+    paintStats();
+    table.setRows(page.policies);
+  }
+  // save() repaints through the page, so the repaint is part of it.
+  page.render = paint;
+
+  show(h("section", { class: "network-root" },
+    h("div", { class: "head head-side" },
+      h("div", {}, h("h1", {}, "Network"),
+        h("p", { class: "muted" }, "An agent can reach nothing unless a harness allows it. A policy is a named set of hosts (\"GitHub\", \"Python packages\"); attach it to a harness instead of listing its hosts there each time.")),
+      h("button", { class: "primary", onclick: () => editPolicy(page, -1) }, "+ Add policy")),
+    stats, table.el));
   try {
     page.policies = (await api("GET", "/api/policies")).policies;
   } catch (err) {
     fail(err);
     return;
   }
-  page.render();
-}
-
-function policyCard(page, p, index) {
-  const { h, badge } = page.ui;
-  return h("div", { class: "card" },
-    h("h3", {}, p.name, " ", p.private && badge("own network", "queued", "private-network")),
-    p.description && h("p", { class: "muted" }, p.description),
-    h("ul", { class: "chips" }, p.hosts.map((r) => h("li", {}, hostText(r)))),
-    h("p", { class: "muted" }, p.usedBy.length === 0 ? "Not attached to a harness." : ["Attached to ", ...p.usedBy.flatMap((n, j) =>
-      [j > 0 ? ", " : null, h("a", { href: "#/harness/" + encodeURIComponent(n) }, n)]), "."]),
-    h("div", { class: "actions" },
-      h("button", { onclick: () => editPolicy(page, index) }, "Change"),
-      h("button", { onclick: () => removePolicy(page, index) }, "Remove")));
+  paint();
 }
 
 const plain = (p) => {

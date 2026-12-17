@@ -1646,6 +1646,125 @@ if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("the ro
 console.log("OK");
 `
 
+// TestNetworkPageLists checks the Network page as the system's list wears
+// it: the head with its add button, the strip of numbers (policies, the
+// host names they cover, the ones in the person's own network), and the
+// table of policies - their hosts in full, never cut, a port wearing its
+// number, the used-by count or "not attached" - with the row's ⋯ holding
+// Change and Remove, and the Used filter narrowing the rows.
+func TestNetworkPageLists(t *testing.T) {
+	runViewTest(t, networkBody, map[string]string{"NETWORK_JS": "network.js"})
+}
+
+const networkBody = `
+const { networkView } = await import(new URL("__NETWORK_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const POLICIES = [
+  { name: "github", description: "GitHub: the site, its API and downloads",
+    hosts: ["github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com"].map((host) => ({ host })),
+    usedBy: ["daily-report", "tree-version"] },
+  { name: "python-packages", description: "Python packages from PyPI (pip)",
+    hosts: [{ host: "pypi.org" }, { host: "files.pythonhosted.org" }], usedBy: [] },
+  { name: "nas", hosts: [{ host: "nas.lan", ports: [8443] }], private: true, usedBy: ["backup-report"] },
+];
+const api = async (method, path) => {
+  if (path === "/api/policies" && method === "GET") return { policies: POLICIES.map((p) => ({ ...p })) };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { throw err; },
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await networkView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+// The head: the title and the add button at its right.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Network") throw new Error("the head is not titled Network");
+if (!byTag(head, "button").some((b) => b.textContent === "+ Add policy")) throw new Error("the head has no add button");
+
+// The strip: three policies, eight host names between them, one in the
+// person's own network.
+const stats = root.childNodes[1];
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join("/") !== "3/8/1") throw new Error("the stats read " + vals.join("/"));
+for (const sub of ["2 attached to agents", "names only, never addresses", "harnesses allow their own network"]) {
+  if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
+}
+
+// The table: every host in full, the port wearing its number, and the
+// used-by count or the quiet word.
+const table = root.childNodes[2];
+const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (rows.length !== 3) throw new Error("there are " + rows.length + " policy rows, not 3");
+const github = rows[0];
+if (byTag(github, "li").length !== 5) throw new Error("the github row does not list all its hosts");
+if (!hasText(github, "GitHub: the site, its API and downloads")) throw new Error("the github row has no description");
+if (!hasText(github, "2 agents")) throw new Error("the github row does not count its agents");
+const nas = rows[2];
+if (!hasText(nas, "nas.lan:8443")) throw new Error("the port is not in the host");
+if (!hasText(nas, "own network")) throw new Error("the private policy does not say so");
+if (!hasText(rows[1], "not attached")) throw new Error("the unused policy does not say so");
+
+// The row's menu holds Change and Remove; Change opens the dialog.
+const dots = byTag(table, "button").filter((b) => cls(b) === "row-menu");
+if (dots.length !== 3) throw new Error("there are " + dots.length + " row menus, not 3");
+dots[0].click();
+const pop = byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+if (!pop) throw new Error("the row menu did not open");
+if (!byTag(pop, "button").some((b) => b.textContent === "Change") || !byTag(pop, "button").some((b) => b.textContent === "Remove")) {
+  throw new Error("the row menu has no Change and Remove");
+}
+byTag(pop, "button").find((b) => b.textContent === "Change").click();
+if (!dialog.open || !hasText(dialog, "Change github")) throw new Error("Change did not open the dialog");
+dialog.close();
+
+// The Used filter narrows the rows to the ones no agent carries.
+byTag(table, "button").find((b) => b.getAttribute("aria-label") === "Used:").click();
+byTag(table, "button").find((b) => b.textContent === "unused").click();
+const kept = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (kept.length !== 1 || !hasText(kept[0], "python-packages")) throw new Error("the Used filter kept " + kept.length);
+
+// And the search box finds a policy by the hosts it names.
+byTag(table, "button").find((b) => b.textContent === "all").click();
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search policies…");
+search.value = "pypi";
+search.fire("input");
+const found = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (found.length !== 1 || !hasText(found[0], "python-packages")) throw new Error("the search found " + found.length);
+console.log("OK");
+`
+
 // TestHarnessFormHiddenModel checks the harness form's model picker: a
 // model the connection hides is not in its list, and a harness that
 // already uses one keeps it, named with "(hidden)" and a note - not the
