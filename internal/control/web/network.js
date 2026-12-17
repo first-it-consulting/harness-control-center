@@ -98,7 +98,7 @@ export async function networkView(ui) {
   show(h("section", { class: "network-root" },
     h("div", { class: "head head-side" },
       h("div", {}, h("h1", {}, "Network"),
-        h("p", { class: "muted" }, "An agent can reach nothing unless an agent's settings allow it. A policy is a named set of hosts (\"GitHub\", \"Python packages\"); attach it to an agent instead of listing its hosts there each time.")),
+        h("p", { class: "muted" }, "An agent can reach nothing unless its settings allow it. A policy is a named set of hosts (\"GitHub\", \"Python packages\"); attach it to an agent instead of listing its hosts there each time.")),
       h("button", { class: "primary", onclick: () => editPolicy(page, -1) }, "+ Add policy")),
     stats, table.el));
   try {

@@ -154,7 +154,10 @@ code { overflow-wrap: anywhere; }
 .nav-sub { margin: 2px 0 4px 26px; border-left: 1px solid var(--border); padding-left: 8px;
   display: grid; gap: 0; min-width: 0; }
 .nav-sub .nav-item { padding: 5px 8px; font-size: 13px; }
-.nav-note { margin: 0.4rem 0.5rem; font-size: 13px; color: var(--muted); }
+/* The fold's notes sit inside the fold, in the sub-rows' column: the nav's
+   10, the .nav-sub's 26 and its 8, and the row's own 8 - 43 in all, so the
+   words start under the agent names instead of beside the group labels. */
+.nav-note { margin: 0.4rem 0 0.4rem 43px; font-size: 13px; color: var(--muted); }
 /* A name wraps, never an ellipsis: the sidebar's words are the agent's own
    words, and they are allowed to take a second line. */
 .nav-name { min-width: 0; overflow-wrap: anywhere; }
