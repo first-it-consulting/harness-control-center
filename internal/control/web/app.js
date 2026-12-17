@@ -9,7 +9,7 @@ import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { credentialsView } from "./credentials.js";
 import { settingsPanel } from "./settings.js";
 import { toolCacheCard } from "./toolcache.js";
-import { fmtBytes, fmtDuration } from "./format.js";
+import { fmtBytes, fmtDuration, fmtTime } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
@@ -440,12 +440,6 @@ async function signinSettingsView() {
         showSignin();
       },
     }, "Sign out everywhere")));
-}
-
-function fmtTime(s) {
-  if (!s) return "–";
-  const d = new Date(s);
-  return isNaN(d) ? "–" : d.toLocaleString();
 }
 
 function fmtUsage(u) {

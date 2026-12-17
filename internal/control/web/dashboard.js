@@ -6,6 +6,8 @@
 // Like the rest of the UI it builds the DOM from text and attributes
 // only; job and harness names come from runners and agents.
 
+import { fmtTime } from "./format.js";
+
 const SVG = "http://www.w3.org/2000/svg";
 
 const RANGES = [
@@ -98,7 +100,7 @@ function buckets(range, now) {
 
 function bucketLabel(b, range) {
   return range.bucket === "hour"
-    ? b.from.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    ? fmtTime(b.from)
     : b.from.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 

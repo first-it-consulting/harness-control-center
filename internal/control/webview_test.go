@@ -3103,6 +3103,29 @@ console.log("OK");
 	}
 }
 
+// TestFmtTime checks the clock every page reads: one format for the whole
+// UI, in the locale the browser speaks. The test names the locale so the
+// answer does not move with the machine's, and the strings carry no zone so
+// the hour does not move with the machine's either.
+func TestFmtTime(t *testing.T) {
+	runViewTest(t, `
+const { fmtTime, NO_AGE } = await import(new URL("__FORMAT_JS__"));
+if (fmtTime("2026-12-17T21:05:00", "en-US") !== "9:05 PM") {
+  throw new Error("en-US evening is not 9:05 PM: " + fmtTime("2026-12-17T21:05:00", "en-US"));
+}
+if (fmtTime("2026-12-17T09:00:00", "en-US") !== "9:00 AM") {
+  throw new Error("en-US morning keeps a leading zero: " + fmtTime("2026-12-17T09:00:00", "en-US"));
+}
+if (fmtTime("2026-12-17T21:05:00", "de-DE") !== "21:05") {
+  throw new Error("de-DE is not 24-hour: " + fmtTime("2026-12-17T21:05:00", "de-DE"));
+}
+if (fmtTime("") !== NO_AGE || fmtTime("not a time", "en-US") !== NO_AGE) {
+  throw new Error("nothing or nonsense is not a dash");
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
 // TestRunnerPageUpdateAndDown checks two things the runner page's own
 // screenshots got wrong.
 //

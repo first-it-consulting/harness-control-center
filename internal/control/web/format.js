@@ -37,3 +37,15 @@ export function fmtDuration(from, to) {
   if (m < 60) return m + " min " + (s % 60) + " s";
   return Math.floor(m / 60) + " h " + (m % 60) + " min";
 }
+
+// fmtTime says a moment of the day the way a person reads it in the browser's
+// locale: "9:05 PM", never "09:05" and never a date - a date belongs to the
+// callers that print one (relTime, the tables), not to the clock. Every page
+// takes this one function, so one line never shows two formats side by side.
+// The locale is a parameter only so a test can pin the answer; pages pass
+// none and get the browser's.
+export function fmtTime(s, locale) {
+  if (!s) return NO_AGE;
+  const d = new Date(s);
+  return isNaN(d) ? NO_AGE : d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+}
