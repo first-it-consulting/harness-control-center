@@ -230,11 +230,19 @@ function defaultCheckBlock(ui, c) {
   if (!c.valid) {
     return [h("h2", {}, "Not valid yet"), h("ul", { class: "explain errors" }, problemItems(h, c.errors))];
   }
+  // The reasons and the explanation are two different readings: the
+  // reasons say why the risk is what it is and belong in the open, the
+  // explanation is the whole story in lines and belongs in a fold, closed
+  // by default, so the panel never runs below the save bar.
   return [
     h("h2", {}, "What it may do"),
     h("p", {}, "Risk: ", ui.badge ? ui.badge(c.risk, c.risk) : String(c.risk || "unknown")),
+    (c.reasons || []).length > 0 && h("h3", { class: "check-why" },
+      "Why " + (c.risk === "high" ? "high risk" : "this risk")),
     (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
-    h("ul", { class: "explain" }, (c.explain || []).map((l) => h("li", {}, l))),
+    (c.explain || []).length > 0 && h("details", { class: "check-details" },
+      h("summary", {}, "Details"),
+      h("ul", { class: "explain" }, (c.explain || []).map((l) => h("li", {}, l)))),
     (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
   ];
 }
@@ -367,20 +375,20 @@ async function loadCredentials(ed) {
 function render(ed) {
   const { h, set } = ed.ui;
   set(ed.formBox,
-    section(ed, "Basics", basics(ed)),
-    section(ed, "Task", task(ed)),
-    section(ed, "Model", model(ed)),
-    section(ed, "When it runs", trigger(ed)),
-    section(ed, "Safety limits", limits(ed)),
-    section(ed, "Internet and network", network(ed)),
+    section(ed, "Basics", basics(ed), "name, where it runs"),
+    section(ed, "Task", task(ed), "what the agent should do"),
+    section(ed, "Model", model(ed), "which model it thinks with"),
+    section(ed, "When it runs", trigger(ed), "now, on a schedule, or on a loop"),
+    section(ed, "Safety limits", limits(ed), "time, tokens and money it may spend"),
+    section(ed, "Internet and network", network(ed), "where it may connect"),
     section(ed, "Secrets and variables", [
       ...setsPart(ed),
       h("h3", {}, "Secrets the agent reads"), ...secrets(ed),
       h("h3", {}, "Secrets added to web requests"), ...credentials(ed),
-      h("h3", {}, "Variables"), ...variablesPart(ed)]),
-    section(ed, "Tools", tools(ed)),
-    section(ed, "Ask me first", approvals(ed)),
-    section(ed, "Supervising", supervising(ed)),
+      h("h3", {}, "Variables"), ...variablesPart(ed)], "what it may read and what it may add"),
+    section(ed, "Tools", tools(ed), "packages it may install"),
+    section(ed, "Ask me first", approvals(ed), "decisions that wait for you"),
+    section(ed, "Supervising", supervising(ed), "who watches it and what it watches"),
     (() => {
       const d = h("details", { class: "form-section card" },
         h("summary", {}, "Advanced: helper agents, MCP servers, other agents"), ...advanced(ed));
@@ -394,9 +402,15 @@ function render(ed) {
     })());
 }
 
-function section(ed, title, children) {
+// section is one card of the form: the runner page's card header (the
+// words at fifteen pixels, the explanation at the right, a line under
+// them) over the fields. The hint is short on purpose - it names what the
+// card is for, not how it works.
+function section(ed, title, children, hint) {
   const { h } = ed.ui;
-  return h("section", { class: "card form-section" }, h("h2", {}, title), h("div", { class: "form-stack" }, ...children));
+  return h("section", { class: "card form-section" },
+    h("h3", { class: "card-title" }, [h("span", {}, title), h("small", { class: "card-why" }, hint || "")]),
+    h("div", { class: "form-stack" }, ...children));
 }
 
 const help = (h, t) => h("span", { class: "muted note" }, t);

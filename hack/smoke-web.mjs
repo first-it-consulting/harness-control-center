@@ -578,8 +578,11 @@ try {
       const textOf = (tr) => tr.textContent || "";
       const q = rows.find((tr) => textOf(tr).includes("smoke-queued"));
       if (!q) return "no queued row";
-      const want = "waiting for a free slot on smoke-fake: 1 of 2 in use by smoke-agent (session waiting for you).";
-      if (!textOf(q).includes(want)) return "queued row wears no slot story: " + textOf(q).slice(0, 240);
+      if (textOf(q).includes("waiting for a free slot")) return "the queued row still wears the story inline: " + textOf(q).slice(0, 240);
+      const sub = rows.find((tr) => (tr.className || "").includes("row-sub") && textOf(tr).includes("smoke-fake"));
+      if (!sub) return "no slot story line under the queued row";
+      const want = "waiting for a free slot on smoke-fake · 1 of 2 in use by smoke-agent (1 session waiting for you)";
+      if (!textOf(sub).includes(want)) return "slot story line wears no short story: " + textOf(sub).slice(0, 240);
       const w = rows.find((tr) => textOf(tr).includes("waits for you"));
       if (!w) return "no waiting session row";
       const menu = [...w.querySelectorAll("button")].find((b) => String(b.getAttribute("aria-label") || "").startsWith("More for"));

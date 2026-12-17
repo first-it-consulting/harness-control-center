@@ -546,13 +546,30 @@ const ui = {
 };
 await jobsView(ui, "", "");
 await new Promise((r) => setTimeout(r, 10));
-const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td"
+  && !(tr.className || "").toString().split(" ").includes("row-sub"));
 if (rows().length !== 3) throw new Error("the list has " + rows().length + " rows");
-// The queued run wears the slot story: the runner is full, and the two
-// runs holding it are the agent's open sessions, named as such.
+// The queued run's slot story is a full-width line under its row: the
+// names linked and grouped, the open sessions said once at the end.
+const subs = () => byTag(root, "tr").filter((tr) => (tr.className || "").toString().split(" ").includes("row-sub"));
+if (subs().length !== 1) throw new Error("the list has " + subs().length + " sub-rows");
+const sub = subs()[0];
+const wantShort = "waiting for a free slot on local · 2 of 2 in use by tree-version ×2 (2 sessions waiting for you)";
+if (!text(sub).includes(wantShort)) throw new Error("the sub-row wears no short slot story: " + text(sub));
+const subLinks = byTag(sub, "a");
+if (subLinks.length !== 1 || subLinks[0].getAttribute("href") !== "#/agent/tree-version") {
+  throw new Error("the sub-row's name does not link to the agent");
+}
+// The long story stays in the pill's title, and the queued pill is grey:
+// green reads as working, and a queued run is not working yet.
 const q = rows().find((tr) => text(tr).includes("third"));
-const want = "waiting for a free slot on local: 2 of 2 in use by tree-version (session waiting for you), tree-version (session waiting for you).";
-if (!text(q).includes(want)) throw new Error("the queued run wears no slot story: " + text(q));
+const pillEl = byTag(q, "span").find((s) => (s.className || "").toString().split(" ").includes("pill"));
+if (!pillEl) throw new Error("the queued row wears no pill");
+if (!(pillEl.className || "").toString().split(" ").includes("mute")) throw new Error("the queued pill is not grey: " + pillEl.className);
+const wantLong = "waiting for a free slot on local: 2 of 2 in use by tree-version ×2 (session waiting for you).";
+if (!String(pillEl.getAttribute("title") || "").includes(wantLong)) {
+  throw new Error("the pill's title wears no long story: " + pillEl.getAttribute("title"));
+}
 // The open sessions wear the waiting word and the act that ends them.
 const s1 = rows().find((tr) => text(tr).includes("tree-version") && text(tr).includes("waits for you"));
 if (!s1) throw new Error("no waiting session row: " + rows().map(text).join(" | "));
@@ -570,9 +587,10 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
-// TestAgentPageOpenSessions checks the agent page's open sessions card:
-// every session of the agent that waits for a person is listed, each with
-// its way into the conversation and the act that ends that one.
+// TestAgentPageOpenSessions checks the agent page's open sessions line:
+// every session of the agent that waits for a person is named by its start
+// time, the one the conversation shows is marked, and each wears its own
+// act that ends it.
 func TestAgentPageOpenSessions(t *testing.T) {
 	runViewTest(t, `
 const { agentView } = await import(new URL("__AGENT_JS__"));
@@ -587,6 +605,7 @@ const api = async (method, path) => {
   if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
   if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval")], errors: {} };
   if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 2, waiting: 2 } }];
+  if (path === "/api/runners/r/jobs/s1") return J("s1", "waiting");
   if (path === "/api/approvals") return { approvals: [] };
   if (path === "/api/approvals/decisions") return { decisions: [] };
   if (path === "/api/schedules") return { schedules: [] };
@@ -607,15 +626,17 @@ const deps = {
 const view = agentView(deps, { harness: "my agent", root });
 await view.load();
 await new Promise((r) => setTimeout(r, 10));
-const card = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-open"));
-if (!card) throw new Error("no open sessions card: " + root.textContent.slice(0, 300));
-const rowsIn = byTag(card, "div").filter((d) => (d.className || "").toString().split(" ").includes("agent-open-row"));
-if (rowsIn.length !== 2) throw new Error("the card lists " + rowsIn.length + " sessions");
-const ends = byTag(card, "button").filter((b) => b.textContent === "End session");
-if (ends.length !== 2) throw new Error("the card carries " + ends.length + " End session acts");
-const links = byTag(card, "a").filter((a) => a.textContent === "Open the conversation");
-if (links.length !== 2) throw new Error("the card carries " + links.length + " ways into the conversation");
+const line = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-open-line"));
+if (!line) throw new Error("no open sessions line: " + root.textContent.slice(0, 300));
+if (!line.textContent.includes("2 open sessions: ")) throw new Error("the line does not count the sessions: " + line.textContent);
+const links = byTag(line, "a");
+if (links.length !== 2) throw new Error("the line carries " + links.length + " ways into the conversations");
 if (links[0].getAttribute("href") !== "#/agent/my%20agent/r/s1") throw new Error("the link goes to " + links[0].getAttribute("href"));
+// The session the conversation below shows is the one marked.
+if (!links[0].textContent.includes("(shown)")) throw new Error("the shown session is not marked: " + links[0].textContent);
+if (links[1].textContent.includes("(shown)")) throw new Error("the other session is marked shown too: " + links[1].textContent);
+const ends = byTag(line, "button").filter((b) => b.textContent === "End");
+if (ends.length !== 2) throw new Error("the line carries " + ends.length + " End acts");
 // Ending the second session ends that session, and only that one.
 ends[1].click();
 await new Promise((r) => setTimeout(r, 10));
@@ -6461,12 +6482,14 @@ if (!hasText(r1, "3 files")) throw new Error("the results are missing");
 if (!hasText(r1, "T[2026-12-16T07:00:05Z]")) throw new Error("the started time is missing");
 if (!hasText(r1, "4 min")) throw new Error("the duration is missing");
 if (byTag(r1, "div").some((d) => cls(d) === "runs-msg")) throw new Error("a run with no error wears one");
-// The row's own link opens the job: a keyboard reaches it with Tab, and
-// Enter goes to the run without a mouse.
-const open1 = byTag(r1, "a").find((a) => a.textContent === "open");
-if (!open1) throw new Error("there is no open link in the row");
-if (!cls(open1).includes("link-button")) throw new Error("the open link is not a quiet link");
-if (open1.getAttribute("href") !== "#/job/hcc-dev/j1") throw new Error("the open link does not open the job: " + open1.getAttribute("href"));
+// The row itself is the way into the run: it wears the navrow's Tab and
+// Enter of its own, so the table carries no column of a link beside it -
+// a ninth column is what pushed the table past its card at 1280.
+if (!cls(r1).includes("navrow")) throw new Error("the run row is not navigable");
+if (r1.getAttribute("tabindex") !== "0") throw new Error("the run row is not in the tab order");
+globalThis.location.hash = "";
+r1.click();
+if (globalThis.location.hash !== "#/job/hcc-dev/j1") throw new Error("the row does not open the job: " + globalThis.location.hash);
 
 // The failed run: its error under the state, the full sentence in the tooltip.
 const r2 = kept[2];
@@ -6674,7 +6697,7 @@ eq(unkRows.length, 2, "an unknown runner shows every run");
 const table = byTag(one, "table")[0];
 if (!cls(table).includes("stack-table")) throw new Error("the runs table does not stack on a narrow screen: " + cls(table));
 eq(rows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
-  "State,Agent,Runner,Started,Duration,Usage,Results,,", "a run row's column names");
+  "State,Agent,Runner,Started,Duration,Usage,Results,", "a run row's column names");
 console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }

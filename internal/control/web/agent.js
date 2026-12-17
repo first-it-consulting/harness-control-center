@@ -15,8 +15,8 @@ import { TERMINAL, plainState } from "./states.js";
 import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
-import { freeSlots, openSessions, queuedReason } from "./slots.js";
-import { harnessEditor } from "./harness-form.js";
+import { freeSlots, openSessions, queuedReasonPlain } from "./slots.js";
+import { deleteAgent, harnessEditor } from "./harness-form.js";
 
 const MAX_RUNS = 10;
 
@@ -62,7 +62,10 @@ function setKids(el, ...children) {
 // rest are quiet.
 function pillKind(state) {
   if (state === "waiting" || state === "needs_you" || state === "awaiting_approval") return "warn";
-  if (state === "succeeded" || state === "running" || state === "queued" || state === "provisioning" || state === "starting") return "ok";
+  // Queued wears the neutral grey: green reads as working, and a run that
+  // waits for a slot is not working yet.
+  if (state === "queued") return "mute";
+  if (state === "succeeded" || state === "running" || state === "provisioning" || state === "starting") return "ok";
   if (state === "failed" || state === "timed_out" || state === "over_budget" || state === "cancelled") return "bad";
   if (state === "scheduled") return "info";
   return "mute";
@@ -384,7 +387,7 @@ export function agentView(deps, opts) {
   }
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
-  root.replaceChildren(head, meta, offWarn, qWarn, openSlot, tabBar, split, sheetScrim);
+  root.replaceChildren(head, meta, openSlot, offWarn, qWarn, tabBar, split, sheetScrim);
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
@@ -600,13 +603,17 @@ export function agentView(deps, opts) {
     const acts = [];
     acts.push(detailsBtn);
     // The dots hold what does not fit in the row: stopping a run that is
-    // still alive, and ending a session from a phone, where the reply row
-    // carries no End. The bordered trigger and the menu are the ones the
-    // runner's header wears, so both pages' dots look alike.
+    // still alive, ending a session from a phone, where the reply row
+    // carries no End, and deleting the agent - which never depends on
+    // what is running, so the dots are always there, the way the runner's
+    // header always wears its own. Both detail headers then read
+    // [dots][primary], and the danger item wears the divider rowMenu
+    // draws before it.
     const items = [];
     if (!done && j) items.push({ label: "Cancel run", fn: () => stop(j) });
     if (remote && j && j.session && !TERMINAL.has(j.state)) items.push({ label: "End session", fn: () => endFromSheet(j) });
-    if (items.length) acts.push(rowMenu(h, harness, items, { bordered: true }));
+    items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail }, harness) });
+    acts.push(rowMenu(h, harness, items, { bordered: true }));
     acts.push(runAct);
     pageHead(h, head, harness, [statePill(h, state)], acts);
     // Said out loud under the actions, where a phone reads it too.
@@ -618,8 +625,8 @@ export function agentView(deps, opts) {
       : []));
     // A queued run wears the reason it is queued under the header: which
     // runner is full and who holds its slots, so the wait is a story and
-    // not a word.
-    const qReason = j && j.state === "queued" ? queuedReason(j, mine, runnerStatuses[j.runner]) : "";
+    // not a word. The short form, as the runs table wears it under its row.
+    const qReason = j && j.state === "queued" ? queuedReasonPlain(j, mine, runnerStatuses[j.runner]) : "";
     qWarn.replaceChildren(...(qReason ? [h("p", { class: "muted agent-qreason" }, qReason)] : []));
     drawOpen(mine);
 
@@ -805,25 +812,33 @@ export function agentView(deps, opts) {
           : h("p", { class: "muted" }, "Nothing reported yet.")));
   }
 
-  // drawOpen wears the agent's own open sessions: every run of this agent
-  // that waits for a person, newest first, each with its way into the
-  // conversation and the act that ends it. A session that waits holds a
-  // slot and owes a sentence; the card says both.
+  // drawOpen wears the agent's open sessions as one slim line under the
+  // header meta: each session's start time links to its conversation, the
+  // one the conversation below shows is marked "(shown)", and each wears
+  // its own End. A card between the header and the tabs pushed the tabs
+  // down, and two identical rows could not be told apart.
   function drawOpen(mine) {
     const open = openSessions(mine, harness);
-    openSlot.replaceChildren(...(open.length ? [openSessionsCard(open)] : []));
-  }
-
-  function openSessionsCard(open) {
-    return h("div", { class: "card agent-open" },
-      h("h2", {}, "Open sessions"),
-      h("p", { class: "muted" },
-        "These runs are up and waiting for you. Each holds a slot on its runner until it is answered or ended; ending one closes its agent and finishes the job with its results."),
-      ...open.map((j) => h("div", { class: "agent-open-row" },
-        pill(h, [dot(h, "y"), " " + plainState(j.state)], "warn"),
-        h("a", { href: agentHash({ harness, runner: j.runner, id: j.id }) }, "Open the conversation"),
-        h("span", { class: "muted" }, j.lastEvent ? "last said " + fmtWhen(j.lastEvent) : "nothing said yet"),
-        h("button", { type: "button", onclick: () => endFromSheet(j) }, "End session"))));
+    if (!open.length) { openSlot.replaceChildren(); return; }
+    const shown = known && known.id ? known.id : "";
+    openSlot.replaceChildren(h("p", { class: "agent-open-line" },
+      open.length + (open.length === 1 ? " open session: " : " open sessions: "),
+      ...open.flatMap((j, i) => {
+        const at = fmtWhen(j.started || j.created);
+        return [
+          i > 0 ? " · " : null,
+          h("a", {
+            href: agentHash({ harness, runner: j.runner, id: j.id }),
+            title: "Show the conversation of the session that started " + at,
+          }, at + (j.id === shown ? " (shown)" : "")),
+          h("button", {
+            class: "agent-open-end", type: "button",
+            "aria-label": "End the session that started " + at,
+            title: "End the session that started " + at,
+            onclick: () => endFromSheet(j),
+          }, "End"),
+        ];
+      })));
   }
 
   function drawConversation(j) {

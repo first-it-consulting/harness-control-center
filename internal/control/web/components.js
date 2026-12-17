@@ -481,6 +481,14 @@ export function listTable(h, opts) {
     }
     const tr = h("tr", attrs, cols.map((c) => h("td", { class: "cell" + (c.cls ? " " + c.cls : ""), "data-label": c.label },
       c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "" : r[c.key]))));
+    // A row may wear a full-width line under itself: the runs table uses it
+    // for the story a queued run tells, which the State column's pill width
+    // would cut into eight wrapped lines. The line is part of the row for
+    // the search, and stacks as the card's own foot on a phone.
+    const subEl = opts.subrow ? opts.subrow(r) : null;
+    const subTr = subEl
+      ? h("tr", { class: "row-sub" }, h("td", { colspan: String(cols.length) }, subEl))
+      : null;
     if (opts.onRow) {
       // Enter opens the row, and a key that lands on the row's own controls
       // is not a key on the row. The listener rides on the element itself:
@@ -489,7 +497,7 @@ export function listTable(h, opts) {
         if (ev.key === "Enter" && !fromControl(ev)) opts.onRow(r);
       });
     }
-    return { r, tr };
+    return { r, tr, subTr };
   });
 
   // A group row is the header of the rows below it: the group's name, a
@@ -546,7 +554,10 @@ export function listTable(h, opts) {
     }
     const built = rowEls(members);
     let order = built.map((_, i) => i);
-    if (state.q) order = order.filter((i) => built[i].tr.textContent.toLowerCase().includes(state.q));
+    if (state.q) {
+      order = order.filter((i) => (built[i].tr.textContent + " " + (built[i].subTr ? built[i].subTr.textContent : ""))
+        .toLowerCase().includes(state.q));
+    }
     if (!grouped && state.sort) {
       const dir = state.sort.dir === "desc" ? -1 : 1;
       // A column may bring its own sort key: a count must sort as a number,
@@ -574,6 +585,7 @@ export function listTable(h, opts) {
     for (const i of shown) {
       if (grouped && heads[i] && heads[i] !== lastHead) { kids.push(groupRowEl(heads[i])); lastHead = heads[i]; }
       kids.push(built[i].tr);
+      if (built[i].subTr) kids.push(built[i].subTr);
     }
     tbody.replaceChildren(...(kids.length
       ? kids

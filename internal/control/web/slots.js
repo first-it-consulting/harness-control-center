@@ -39,17 +39,45 @@ export function holders(jobs, runner) {
   return (jobs || []).filter((j) => j.runner === runner && HOLDING.has(j.state));
 }
 
-// queuedReason says why a queued run is queued: the runner it waits for is
-// full, and who holds its slots. The runner reports no reason of its own,
-// so the jobs list and the runner's own limits are read here; a runner
-// whose limits are not known leaves the reason unsaid rather than guessed.
-export function queuedReason(j, jobs, status) {
-  if (!j || j.state !== "queued") return "";
-  if (!status || !status.maxConcurrent) return "";
+// queuedWhy is the slot story in its parts: the runner that is full, how
+// many of its slots are held, the runs holding them grouped by name with
+// their counts, and how many of them are sessions waiting for a person.
+// The UI links the names and the pill's title wears the plain sentence;
+// null when the runner's limits are not known, so nothing is guessed.
+export function queuedWhy(j, jobs, status) {
+  if (!j || j.state !== "queued" || !status || !status.maxConcurrent) return null;
   const occ = holders(jobs, j.runner);
-  const who = occ.map((x) => x.harness + (isOpenSession(x) ? " (session waiting for you)" : ""));
-  return "waiting for a free slot on " + j.runner + ": " + occ.length + " of " + status.maxConcurrent +
-    " in use" + (who.length ? " by " + who.join(", ") : "") + ".";
+  const byName = new Map();
+  let open = 0;
+  for (const x of occ) {
+    const e = byName.get(x.harness) || { n: 0, open: 0 };
+    e.n += 1;
+    if (isOpenSession(x)) { e.open += 1; open += 1; }
+    byName.set(x.harness, e);
+  }
+  return { runner: j.runner, busy: occ.length, max: status.maxConcurrent, holders: [...byName.entries()], open };
+}
+
+// queuedReason is the slot story as one plain sentence, the long form the
+// pill's title wears: every holder named, the open sessions named as such.
+export function queuedReason(j, jobs, status) {
+  const w = queuedWhy(j, jobs, status);
+  if (!w) return "";
+  const who = w.holders.map(([name, e]) =>
+    name + (e.n > 1 ? " ×" + e.n : "") + (e.open ? " (session waiting for you)" : ""));
+  return "waiting for a free slot on " + w.runner + ": " + w.busy + " of " + w.max +
+    " in use by " + who.join(", ") + ".";
+}
+
+// queuedReasonPlain is the short form the row's line and the agent page
+// wear: the names grouped, the open sessions said once at the end.
+export function queuedReasonPlain(j, jobs, status) {
+  const w = queuedWhy(j, jobs, status);
+  if (!w) return "";
+  const who = w.holders.map(([name, e]) => name + (e.n > 1 ? " ×" + e.n : ""));
+  return "waiting for a free slot on " + w.runner + " · " + w.busy + " of " + w.max +
+    " in use by " + who.join(", ") +
+    (w.open ? " (" + w.open + (w.open === 1 ? " session" : " sessions") + " waiting for you)" : "");
 }
 
 // freeSlots says how many of a runner's slots a new run would find free:

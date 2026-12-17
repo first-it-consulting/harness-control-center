@@ -11,7 +11,7 @@
 
 import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./components.js";
 import { TERMINAL, plainState, why } from "./states.js";
-import { OPEN, isOpenSession, queuedReason, startedAt } from "./slots.js";
+import { OPEN, isOpenSession, queuedReason, queuedWhy, startedAt } from "./slots.js";
 import { ask } from "./ask.js";
 
 const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
@@ -26,7 +26,10 @@ const UNKNOWN = "—";
 // the same everywhere.
 function pillKind(state) {
   if (state === "waiting" || state === "needs_you" || state === "awaiting_approval") return "warn";
-  if (state === "succeeded" || state === "running" || state === "queued" || state === "provisioning" || state === "starting") return "ok";
+  // Queued wears the neutral grey: green reads as working, and a run that
+  // waits for a slot is not working yet.
+  if (state === "queued") return "mute";
+  if (state === "succeeded" || state === "running" || state === "provisioning" || state === "starting") return "ok";
   // The runs that ended badly wear red. A run a person stopped is not one
   // of them: its pill stays quiet, as the ended-badly count keeps it out.
   if (state === "failed" || state === "timed_out" || state === "over_budget") return "bad";
@@ -79,22 +82,17 @@ export function runsURL(state, runner) {
 // stateCell is the State column: the state's pill with its sentence (the
 // word alone says nothing to a newcomer) and, when the run has an error,
 // that error under the pill - why it ended, in the row's own words, with
-// the full sentence in the pill's tooltip. A queued run wears the reason
-// it is queued in the same place: which runner is full and who holds its
-// slots, so a queue is never a word without a story. The message lives
-// here rather than in a column of its own so the row stays one line of
-// pills and words at a laptop width, and it never wears more than one.
+// the full sentence in the pill's tooltip. A queued run's slot story is
+// not here: the column is a pill's width and the story needs a line of
+// its own, so the table wears it under the row (subrow) and the pill's
+// title carries the plain sentence.
 function stateCell(h, j, reason) {
   const kind = pillKind(j.state);
-  const said = j.error || reason || "";
+  const said = j.error || "";
   const cell = h("div", { class: "runs-state" },
-    h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + said : "") },
+    h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + said : "") + (reason ? " " + reason : "") },
       dot(h, DOT_KIND[kind] || "n"), " " + plainState(j.state)));
-  // The queued reason wears no clamp: a slot story cut in half says
-  // nothing, and the row's height is the price of the sentence. An error
-  // keeps the clamp, as it always has.
-  if (said) cell.append(h("div", { class: "runs-msg" + (reason && !j.error ? " runs-why" : "") },
-    h("span", { class: "runs-msg-text" }, said)));
+  if (said) cell.append(h("div", { class: "runs-msg" }, h("span", { class: "runs-msg-text" }, said)));
   return cell;
 }
 
@@ -133,6 +131,24 @@ export async function jobsView(ui, filter, runnerParam) {
   // conversation both hang off it.
   const apiPath = (j) => "/api/runners/" + encodeURIComponent(j.runner) +
     "/jobs/" + encodeURIComponent(j.id);
+
+  // queuedSub is the slot story as a full-width line under its row: the
+  // State column is a pill's width, and a story cut into eight wrapped
+  // lines is a story nobody reads. The names link to the agents, the
+  // repeats are grouped, and the open sessions are said once at the end.
+  const queuedSub = (j) => {
+    const w = queuedWhy(j, list, statuses[j.runner]);
+    if (!w) return null;
+    return h("span", { class: "runs-why-line" },
+      "waiting for a free slot on ", h("b", {}, w.runner), " · ", String(w.busy), " of ", String(w.max),
+      " in use by ",
+      ...w.holders.flatMap(([name, e], i) => [
+        i > 0 ? ", " : null,
+        h("a", { href: "#/agent/" + encodeURIComponent(name) }, name),
+        e.n > 1 ? " ×" + e.n : null,
+      ]),
+      w.open ? " (" + w.open + (w.open === 1 ? " session" : " sessions") + " waiting for you)" : null);
+  };
 
   // endSession ends an open session from the list: the same question and
   // the same call the agent page asks, so the act means the same from here
@@ -177,11 +193,17 @@ export async function jobsView(ui, filter, runnerParam) {
     columns: [
       { key: "state", label: "State", render: (j) => stateCell(h, j, queuedReason(j, list, statuses[j.runner])) },
       { key: "harness", label: "Agent", sortable: true, render: (j) => agentCell(h, j) },
-      // The runner's name is an identifier, not a sentence: it never wraps.
-      { key: "runner", label: "Runner", sortable: true, render: (j) => h("span", { class: "nowrap" }, j.runner) },
+      // The runner's name is an identifier, not a sentence: it holds its
+      // line, and breaks at its hyphens only when the column has no room
+      // - a hostname cut in half is not a thing, a hostname wrapped at a
+      // hyphen is.
+      { key: "runner", label: "Runner", sortable: true, render: (j) => h("span", { class: "runner-id" }, j.runner) },
       {
         key: "started", label: "Started", sortable: true, sortValue: startedAt,
-        render: (j) => h("span", { class: "nowrap" }, fmtWhen(j.started || j.created)),
+        // The date wraps at its spaces when the column is narrow: the
+        // table fitting its card beats one line per cell at a laptop
+        // width, and at a wide one the column has the room to not wrap.
+        render: (j) => h("span", {}, fmtWhen(j.started || j.created)),
       },
       {
         key: "duration", label: "Duration", sortable: true, sortValue: durationMs,
@@ -189,12 +211,12 @@ export async function jobsView(ui, filter, runnerParam) {
       },
       {
         key: "usage", label: "Usage", sortable: true,
-        // The sort key is the token count, not the cell's words.
+        // The sort key is the token count, not the cell's words. The
+        // words wrap at their spaces for the same reason the date does.
         sortValue: (j) => (j.usage ? j.usage.inputTokens + j.usage.outputTokens : -1),
         render: (j) => (j.usage
-          ? h("span", { class: "nowrap" }, fmtUsage(j.usage))
+          ? h("span", {}, fmtUsage(j.usage))
           : h("span", {
-              class: "nowrap",
               title: "No usage recorded: the job used no model, or the runner no longer has its details",
             }, fmtUsage(j.usage))),
       },
@@ -208,22 +230,20 @@ export async function jobsView(ui, filter, runnerParam) {
       // The act a row of an open session carries: ending the session is a
       // decision a person can make from the list, without opening the run
       // first. The menu's click stops at the menu, so the row still opens
-      // the run for every other click.
+      // the run for every other click. The row itself is the way into the
+      // run - it wears the navrow's Tab and Enter of its own - so no
+      // column of its own: a ninth column is what pushed the table past
+      // its card at 1280.
       {
         key: "act", label: "", cls: "cell-act",
         render: (j) => (isOpenSession(j)
           ? rowMenu(h, j.harness, [{ label: "End session", icon: "stop", danger: true, fn: () => endSession(j) }])
           : null),
       },
-      // The row's own link, for a keyboard: Tab lands on it and Enter goes
-      // to the run. The click anywhere on the row does the same for a mouse.
-      {
-        key: "open", label: "", cls: "col-act",
-        render: (j) => h("a", { class: "link-button", href: jobPath(j) }, "open"),
-      },
     ],
     rows: [],
     empty: "No runs match this list.",
+    subrow: queuedSub,
     onRow: (j) => { location.hash = jobPath(j); },
   });
   // Until the first list has arrived the table says nothing: its empty
