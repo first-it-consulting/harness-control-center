@@ -84,7 +84,7 @@ export function mountShell(deps, mount) {
         class: "nav-item", href: item.href, "data-nav": item.id,
         onclick: () => setOpen(false),
       }, icon(item.ico, "nav-ico"), h("span", { class: "nav-label" }, item.label));
-      if (item.fold) a.append(icon("chevron", "nav-caret"));
+      if (item.fold) a.append(h("span", { class: "nav-caret", "aria-hidden": "true" }, "▾"));
       links.push(a);
       items.push(a);
       nav.append(a);
@@ -94,8 +94,11 @@ export function mountShell(deps, mount) {
   }
 
   const allCount = h("span", { class: "nav-count" });
+  // One sentence, one run of text with single spaces, as the mockup writes
+  // it: "All agents (23) →". Flex items would put the row's gap between the
+  // words, which is not what the sentence is.
   const allAgents = h("a", { class: "nav-item nav-all", href: "#/agents", onclick: () => setOpen(false) },
-    h("span", {}, "All agents"), allCount, h("span", {}, "→"));
+    h("span", {}, "All agents "), allCount, h("span", {}, " →"));
 
   // --- the account, at the foot of the sidebar ---
   const accountMenu = h("div", { class: "account-menu", hidden: true },
