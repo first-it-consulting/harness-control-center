@@ -91,7 +91,7 @@ function stateCell(h, j) {
 // and under it - for a helper - whose run it helps.
 function agentCell(h, j) {
   const link = h("a", {
-    class: "runs-name" + (j.harness.length > 24 ? " wrap-long" : ""),
+    class: "runs-name row-name" + (j.harness.length > 24 ? " wrap-long" : ""),
     href: "#/agent/" + encodeURIComponent(j.harness),
   }, j.harness);
   return j.parent ? [link, h("div", { class: "muted" }, "helper of " + j.parent)] : link;

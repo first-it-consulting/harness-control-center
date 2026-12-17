@@ -220,14 +220,21 @@ async function save(ed) {
   }
 }
 
-async function remove(ed) {
-  if (!(await ask("Delete the agent " + ed.name + "? Jobs that already ran are kept."))) return;
+// deleteAgent removes one agent, asking by name first: the form's Delete
+// button and the All agents list's row menu share this, so both ask the
+// same question and both land on the list afterwards.
+export async function deleteAgent(ui, name) {
+  if (!(await ask("Delete the agent " + name + "? Jobs that already ran are kept."))) return;
   try {
-    await ed.ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(ed.name));
+    await ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(name));
     location.hash = "#/agents";
   } catch (err) {
-    ed.ui.fail(err);
+    ui.fail(err);
   }
+}
+
+async function remove(ed) {
+  await deleteAgent(ed.ui, ed.name);
 }
 
 // --- what the runners offer ---

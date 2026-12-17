@@ -7,9 +7,10 @@
 // The jobs call reads "what ran today", which the agents call does not say.
 
 import { byProblem, dot, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
-import { ask, cancelQuestion } from "./ask.js";
-import { TERMINAL, why } from "./states.js";
+import { why } from "./states.js";
 import { relTime } from "./format.js";
+import { makeAgentRunner } from "./agent.js";
+import { deleteAgent } from "./harness-form.js";
 
 // TABS are the four ways the mockup lets a person narrow the list at a
 // glance; the status filter below the tabs says the same thing in one
@@ -50,7 +51,7 @@ function tokensWord(n) {
 }
 
 export function agentsView(deps, opts) {
-  const { h, api, fmtTime, say, fail, crumb } = deps;
+  const { h, api, fmtTime, say, fail, crumb, remote, confirmRun } = deps;
   const root = opts.root;
   // The blocks stack with air between them, as Home's do: the page owns
   // that stack inside its wrapper.
@@ -70,29 +71,24 @@ export function agentsView(deps, opts) {
     onclick: () => { location.hash = "#/new"; },
   }, "+ New agent");
 
-  // The menu at the end of a row: what the mockup's "⋯" holds. Opening the
-  // agent is always there; stopping a run is there while a run is alive.
+  // The menu at the end of a row: the three things a person does with an
+  // agent from the list - start it again, change it, remove it. Opening
+  // the agent is the row itself, so the menu does not repeat it. Run now
+  // goes through the agent page's own path, confirmation and all.
   function menu(a) {
-    const items = [
-      { label: "Open agent page", icon: "external", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name); } },
-    ];
-    if (a.job && a.runner && !TERMINAL.has(a.jobState)) {
-      items.push({
-        label: "Cancel its run", icon: "stop", danger: true,
-        fn: async () => {
-          if (!(await ask(cancelQuestion))) return;
-          try {
-            await api("POST", "/api/runners/" + encodeURIComponent(a.runner)
-              + "/jobs/" + encodeURIComponent(a.job) + "/cancel");
-            if (say) say("Stopping " + a.name + "...");
-            await load();
-          } catch (err) {
-            if (fail) fail(err);
-          }
-        },
-      });
-    }
-    return rowMenu(h, a.name, items);
+    return rowMenu(h, a.name, [
+      {
+        label: "Run now", icon: "play",
+        fn: () => makeAgentRunner({
+          api, say, fail, harness: a.name, remote, confirmRun,
+          // The runner the list last saw this agent on, if any: the same
+          // "where it runs now" the agent page reads from its own job.
+          getKnown: () => (a.job && a.runner ? { runner: a.runner } : null),
+        }).runNow(),
+      },
+      { label: "Edit", icon: "pencil", fn: () => { location.hash = "#/harness/" + encodeURIComponent(a.name); } },
+      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, fail }, a.name) },
+    ]);
   }
 
   const table = listTable(h, {
@@ -116,7 +112,7 @@ export function agentsView(deps, opts) {
       {
         key: "name", label: "Name", sortable: true,
         render: (a) => h("a", {
-          class: "agents-name" + (a.name.length > 24 ? " wrap-long" : ""),
+          class: "agents-name row-name" + (a.name.length > 24 ? " wrap-long" : ""),
           href: "#/agent/" + encodeURIComponent(a.name),
         }, a.name),
       },

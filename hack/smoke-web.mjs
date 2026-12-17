@@ -13,10 +13,13 @@
 //
 //   node hack/smoke-web.mjs [--bin bin/hcc] [--port N] [--dir DIR]
 //
-// The run seeds one agent and three runners through the API, so the agent
+// The run seeds one agent and four runners through the API, so the agent
 // and runner routes render their real pages instead of a not-found and the
-// runners list is the short table the row-menu check needs; the runners are
-// socket paths that do not exist, so they answer as offline. It also sets a
+// runners list is the short table the row-menu check needs. Three runners
+// are socket paths that do not exist, so they answer as offline; the fourth
+// is an ssh name that cannot resolve, and its row is the one that wears a
+// menu (Install Runner) for the row-menu and row-guard checks to click.
+// It also sets a
 // password for the link session: without one the first view is the
 // choose-a-password card and the shell stays detached, so every route
 // below would render nothing but that card.
@@ -119,7 +122,7 @@ try {
     // as a failed resource whatever the page makes of it. That is the
     // fixture's condition, not a bug; a 502 anywhere else, or any other
     // status on those names, still fails the run.
-    if (/502/.test(text) && (/api\/runners\/smoke-runner/.test(text) || /api\/providers\/smoke-conn\/models/.test(text))) return;
+    if (/502/.test(text) && (/api\/runners\/smoke-(runner|ssh)/.test(text) || /api\/providers\/smoke-conn\/models/.test(text))) return;
     problems.push({ phase, text: text.slice(0, 300) });
   };
   ws.addEventListener("message", (ev) => {
@@ -167,7 +170,10 @@ try {
     const post = (name, sock) => fetch("/api/runners", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ name: name, socket: sock }) });
     const rs = await Promise.all([post("smoke-runner", "/tmp/hcc-smoke-absent.sock"),
       post("smoke-runner-2", "/tmp/hcc-smoke-absent-2.sock"),
-      post("smoke-runner-3", "/tmp/hcc-smoke-absent-3.sock")]);
+      post("smoke-runner-3", "/tmp/hcc-smoke-absent-3.sock"),
+      // The ssh runner cannot resolve, so it answers as unreachable and
+      // its row wears a menu: the list's only row with one to click.
+      fetch("/api/runners", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ name: "smoke-ssh", ssh: "smoke.invalid" }) })]);
     // A link session with no password yet lands on the choose-a-password
     // card and the shell stays detached; the password is set here so the
     // reload below takes the signed-in path. The words are a fixture, not
@@ -310,11 +316,20 @@ try {
           + rows.length + " rows after 15s; api says " + apiSays + "; page says: "
           + (document.body.innerText || "").replace(/\\s+/g, " ").slice(0, 220);
       }
-      const last = rows[rows.length - 1];
-      last.scrollIntoView({ block: "center" });
+      // The menu sits on the ssh runner's row - the socket runners offer
+      // nothing, so they wear no dots - and the list re-renders as the
+      // statuses arrive, so look for the row afresh until it wears one.
+      let target = null;
+      for (let i = 0; i < 40 && !target; i++) {
+        const live = [...document.querySelectorAll("table.list-table tr.row")];
+        if (live.length >= 3) target = [...live].reverse().find((r) => r.querySelector("button.row-menu")) || null;
+        if (!target) await new Promise((r) => setTimeout(r, 250));
+      }
+      if (!target) return "no row wears a menu";
+      target.scrollIntoView({ block: "center" });
       await new Promise((r) => setTimeout(r, 300));
-      const dots = last.querySelector("button.row-menu");
-      if (!dots) return "the last row has no menu";
+      const dots = target.querySelector("button.row-menu");
+      if (!dots) return "the row lost its menu";
       dots.click();
       await new Promise((r) => setTimeout(r, 300));
       const layer = document.querySelector(".row-pop-layer");
@@ -344,6 +359,58 @@ try {
       console.log("#/runners row menu".padEnd(21) + theme.padEnd(9) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
     } else {
       console.log("#/runners row menu".padEnd(21) + theme.padEnd(9) + "clean");
+    }
+  }
+  // The row guard on the two lists whose rows open a page: the dots open
+  // their menu and leave the hash alone, and the row's name opens the page
+  // - the click that belongs to the row and the click that belongs to its
+  // control are never mistaken for one another.
+  phase = "row guard";
+  for (const [route, want] of [["#/agents", "#/agent/smoke-agent"], ["#/runners", "#/runner/"]]) {
+    const mark = problems.length;
+    const res = await evalJS(`(async () => {
+      location.hash = ${JSON.stringify(route)};
+      let rows = [];
+      for (let i = 0; i < 60 && !rows.length; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        rows = [...document.querySelectorAll("table.list-table tr.row")];
+      }
+      if (!rows.length) return "no rows on " + ${JSON.stringify(route)};
+      let row = rows[0];
+      if (${JSON.stringify(route)} === "#/runners") {
+        // The menu sits on the ssh runner's row; take that row for both
+        // halves of the check.
+        for (let i = 0; i < 40; i++) {
+          const hit = [...document.querySelectorAll("table.list-table tr.row")].find((r) => r.querySelector("button.row-menu"));
+          if (hit) { row = hit; break; }
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      const dots = row.querySelector("button.row-menu");
+      if (!dots) return "the row has no menu";
+      const before = location.hash;
+      dots.click();
+      await new Promise((r) => setTimeout(r, 250));
+      if (!document.querySelector(".row-pop-layer")) return "the menu did not open";
+      if (location.hash !== before) return "the dots navigated the row: " + before + " -> " + location.hash;
+      dots.click();
+      await new Promise((r) => setTimeout(r, 150));
+      if (document.querySelector(".row-pop-layer")) return "the menu did not close";
+      const name = row.querySelector(".row-name");
+      if (!name) return "the row has no name cell";
+      name.click();
+      await new Promise((r) => setTimeout(r, 350));
+      if (!location.hash.startsWith(${JSON.stringify(want)})) {
+        return "the name did not open the page: " + location.hash;
+      }
+      return "clean";
+    })()`, true);
+    const got = problems.slice(mark);
+    if (res !== "clean" || got.length) {
+      problems.push({ phase: "row guard (" + route + ")", text: String(res) });
+      console.log(("row guard " + route).padEnd(21) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    } else {
+      console.log(("row guard " + route).padEnd(21) + "clean");
     }
   }
   phase = "shutdown";

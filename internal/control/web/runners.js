@@ -280,13 +280,15 @@ export async function runnersView(ui) {
   const stats = h("div", {});
   const openAdd = () => openAddDialog(ui, () => runnersView(ui));
 
-  // The menu at the end of a row: opening the runner's page, then whatever
-  // the runner itself offers (stopping it, accepting jobs again, installing
-  // or updating it), as menu rows.
-  const menu = (s) => rowMenu(h, s.ref.name, [
-    { label: "Open runner page", icon: "external", fn: () => { location.hash = "#/runner/" + encodeURIComponent(s.ref.name); } },
-    ...runnerActionItems(ui, s.v || s.ref, s.pending, load),
-  ]);
+  // The menu at the end of a row: whatever the runner itself offers
+  // (stopping it, accepting jobs again, installing or updating it), as menu
+  // rows. Opening the runner's page is the row itself, so the menu does not
+  // repeat it - and a runner with nothing to offer wears no dots at all.
+  const menu = (s) => {
+    const items = runnerActionItems(ui, s.v || s.ref, s.pending, load);
+    if (!items.length) return null;
+    return rowMenu(h, s.ref.name, items);
+  };
 
   // updOf is the version a runner can be updated to: the ref from the list
   // carries no status, so the answer the runner gave is what knows.
@@ -344,7 +346,7 @@ export async function runnersView(ui) {
           // its own above the name. The column stays for the wide screen,
           // where the dot keeps its own 45px and the names line up.
           return h("span", { class: "cell-dot-name" }, dot(h, dotOf(s)),
-            h("span", { class: "nowrap" }, h("b", {}, s.ref.name),
+            h("span", { class: "nowrap" }, h("b", { class: "row-name" }, s.ref.name),
               p && h("span", { class: "runner-problem " + p[1] }, p[0])));
         },
       },

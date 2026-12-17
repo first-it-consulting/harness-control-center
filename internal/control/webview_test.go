@@ -819,6 +819,23 @@ class El {
     if (n === this) return true;
     return (this.childNodes || []).some((c) => c.contains && c.contains(n));
   }
+  // closest(): the nearest ancestor (or self) matching a simple selector -
+  // the row guard asks a click's target whether it landed inside one of
+  // the row's own controls. The selectors it knows: a tag, .class and
+  // [attr=value], comma separated.
+  closest(sel) {
+    const parts = String(sel).split(",").map((s) => s.trim()).filter(Boolean);
+    const hit = (el) => parts.some((p) => {
+      if (p.startsWith("[")) {
+        const m = /^\[([\w-]+)=([\w-]+)\]$/.exec(p);
+        return !!m && el.getAttribute(m[1]) === m[2];
+      }
+      if (p.startsWith(".")) return (el.className || "").split(" ").includes(p.slice(1));
+      return el.tagName === p.toLowerCase();
+    });
+    for (let n = this; n; n = n.parent) if (hit(n)) return n;
+    return null;
+  }
   // getBoundingClientRect(): the measured box. A test gives an element one
   // through _rect; without one the box is empty, and the views that place
   // themselves (the row menu) do their arithmetic on it.
@@ -1470,6 +1487,25 @@ if (globalThis.location.hash !== "#/agent/ask") {
   throw new Error("the row does not open the agent: " + globalThis.location.hash);
 }
 
+// The row's menu holds the real actions - start it again, change it,
+// remove it - and not the opening of the page the row itself does.
+const dots = all(askRow, "row-menu")[0];
+if (!dots) throw new Error("the row has no menu");
+dots.click();
+const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!layer) throw new Error("the menu did not open");
+const items = [...layer.querySelectorAll(".row-menu-item")];
+if (items.map((b) => b.textContent).join("|") !== "Run now|Edit|Delete") {
+  throw new Error("the menu holds " + items.map((b) => b.textContent).join("|"));
+}
+const delItem = items.find((b) => b.textContent === "Delete");
+if (!(delItem.className || "").includes("danger")) throw new Error("Delete is not marked dangerous");
+if (!layer.querySelectorAll(".row-pop-div").length) throw new Error("there is no divider before Delete");
+items.find((b) => b.textContent === "Edit").click();
+if (globalThis.location.hash !== "#/harness/ask") {
+  throw new Error("Edit did not open the form: " + globalThis.location.hash);
+}
+
 // The tabs filter, and the chosen one is the one lit. Picking a tab
 // rebuilds the row, so look the tabs up again after the click.
 const findTab = (label) => all(root, "tab").find((x) => x.textContent === label);
@@ -2016,6 +2052,72 @@ console.log("OK");
 
 func TestRowMenuLayer(t *testing.T) {
 	runViewTest(t, rowMenuBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+// TestListRowGuard checks the row's navigation leaves its own controls
+// alone: a click on the row's dots opens the menu and does not navigate,
+// a click on the row's link navigates through the link and not through the
+// row, and a click on the row's own body does navigate. The user's report
+// was a row navigating from under its menu.
+func TestListRowGuard(t *testing.T) {
+	runViewTest(t, `
+const { listTable, rowMenu } = await import(new URL("__COMPONENTS_JS__"));
+
+const nav = [];
+const table = listTable(h, {
+  columns: [
+    { key: "name", label: "Name", render: (r) => h("a", { class: "name-link", href: "#/x/" + r.name }, r.name) },
+    { key: "state", label: "State", render: () => h("span", { class: "pill ok" }, "idle") },
+    { key: "act", label: "", render: (r) => rowMenu(h, r.name, [{ label: "Open", icon: "external", fn: () => {} }]) },
+  ],
+  rows: [{ name: "web-01" }],
+  onRow: (r) => nav.push(r.name),
+});
+const tr = table.el.querySelectorAll(".row")[0];
+if (!tr) throw new Error("the list has no row");
+
+// A click walks the target's own handlers and then the row's, stopping
+// where a handler stops it - the way a browser walks the path.
+const bubble = (target) => {
+  const ev = { target, preventDefault() {}, stopPropagation() { ev.stopped = true; } };
+  for (const fn of target.listeners.click || []) { fn(ev); if (ev.stopped) break; }
+  if (!ev.stopped) for (const fn of tr.listeners.click || []) fn(ev);
+};
+
+const trg = tr.querySelectorAll(".row-menu")[0];
+if (!trg) throw new Error("the row has no dots");
+bubble(trg);
+if (nav.length !== 0) throw new Error("the dots navigated the row: " + nav.join(","));
+if (!document.body.querySelectorAll(".row-pop-layer")[0]) throw new Error("the dots did not open the menu");
+bubble(trg);
+if (document.body.querySelectorAll(".row-pop-layer")[0]) throw new Error("the dots did not close the menu");
+if (nav.length !== 0) throw new Error("closing the menu navigated the row: " + nav.join(","));
+
+// The row's own body navigates.
+bubble(tr.childNodes[1]);
+if (nav.join(",") !== "web-01") throw new Error("the row did not navigate: " + nav.join(","));
+
+// The row's link navigates through the link, not through the row.
+bubble(tr.querySelectorAll(".name-link")[0]);
+if (nav.join(",") !== "web-01") throw new Error("the link navigated the row as well: " + nav.join(","));
+
+// The navigating row wears the affordance: the nav class, a tab stop, and
+// Enter opens it - while Enter that lands on the row's own control does not.
+if (!tr.classList.contains("navrow")) throw new Error("the navigating row does not wear navrow");
+if (tr.getAttribute("tabindex") !== "0") throw new Error("the navigating row is not a tab stop");
+for (const fn of tr.listeners.keydown || []) fn({ key: "Enter", target: tr, preventDefault() {} });
+if (nav.join(",") !== "web-01,web-01") throw new Error("Enter did not open the row: " + nav.join(","));
+const linkEl = tr.querySelectorAll(".name-link")[0];
+for (const fn of tr.listeners.keydown || []) fn({ key: "Enter", target: linkEl, preventDefault() {} });
+if (nav.join(",") !== "web-01,web-01") throw new Error("Enter on the row's link navigated the row: " + nav.join(","));
+
+// A row that does not navigate wears none of it.
+const plain = listTable(h, { columns: [{ key: "name", label: "Name" }], rows: [{ name: "x" }] });
+const ptr = plain.el.querySelectorAll(".row")[0];
+if ((ptr.className || "").split(" ").includes("navrow")) throw new Error("a row that does not navigate wears navrow");
+if (ptr.getAttribute("tabindex")) throw new Error("a row that does not navigate is a tab stop");
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js"})
 }
 
 //nolint:gosec // the name says what the fixture holds; no credential is in it

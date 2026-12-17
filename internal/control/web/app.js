@@ -476,6 +476,7 @@ async function agentsPage() {
   show(root);
   const page = agentsView({
     h, api, fmtTime, say, fail,
+    remote: deviceName !== null, confirmRun,
     crumb: (label) => shell.setBreadcrumb([{ label: "Agents" }, { label }]),
   }, { root });
   // One fetch serves the sidebar and this page: the shell polls and hands

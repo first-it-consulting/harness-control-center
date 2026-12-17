@@ -64,6 +64,17 @@ export function emptyState(h, text) {
   return h("div", { class: "empty" }, text);
 }
 
+// fromControl says whether a click landed on one of a row's own controls -
+// the dots, a button, a link, a field, an open menu. Those carry their own
+// choices, so the row's navigation leaves them alone; the row handler asks
+// this before it navigates. A click with no target (a synthetic one) is not
+// on a control.
+function fromControl(ev) {
+  const t = ev && ev.target;
+  return !!(t && typeof t.closest === "function"
+    && t.closest("button, a, input, select, textarea, [role=menu], .row-menu"));
+}
+
 // rowMenu is the row's dots: the quiet glyph at the end of the row and the
 // row's own actions over it, as the Agents, Network and Tools lists wear
 // them. Each item is {label, fn, icon?, danger?}; picking one closes the
@@ -401,12 +412,31 @@ export function listTable(h, opts) {
 
   // The cells of one row, built once and reused for the search text, the
   // sort order and the page: a render is pure, so building it twice would
-  // only waste work.
+  // only waste work. A row that navigates ignores the clicks that land on
+  // its own controls: the dots, the buttons, the links and the fields are
+  // choices of their own, and a click on one of them is not a click on the
+  // row - the user's report was a row navigating from under its menu.
   const rowEls = (list) => list.map((r) => {
     const attrs = { class: "row" + (r && r.dim ? " dim" : "") };
-    if (opts.onRow) attrs.onclick = () => opts.onRow(r);
-    return { r, tr: h("tr", attrs, cols.map((c) => h("td", { class: "cell" + (c.cls ? " " + c.cls : ""), "data-label": c.label },
-      c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "" : r[c.key])))) };
+    if (opts.onRow) {
+      attrs.onclick = (ev) => { if (!fromControl(ev)) opts.onRow(r); };
+      // The row is the thing you open, and it says so: the pointer and the
+      // hover wear the style, and the keyboard gets the row as a stop that
+      // Enter opens.
+      attrs.class += " navrow";
+      attrs.tabindex = "0";
+    }
+    const tr = h("tr", attrs, cols.map((c) => h("td", { class: "cell" + (c.cls ? " " + c.cls : ""), "data-label": c.label },
+      c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "" : r[c.key]))));
+    if (opts.onRow) {
+      // Enter opens the row, and a key that lands on the row's own controls
+      // is not a key on the row. The listener rides on the element itself:
+      // h() wires only the four events a field or a button wears.
+      tr.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !fromControl(ev)) opts.onRow(r);
+      });
+    }
+    return { r, tr };
   });
 
   // A group row is the header of the rows below it: the group's name, a

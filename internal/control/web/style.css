@@ -621,8 +621,13 @@ table { width: 100%; border-collapse: collapse; background: var(--surface); bord
 th, td { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); font-weight: 600; }
 tr:last-child td { border-bottom: none; }
-tbody tr.link { cursor: pointer; }
-tbody tr.link:hover { background: var(--badge-bg); }
+/* A row that opens something says it is openable: the pointer, the hover
+   under the whole row, the focus ring for the keyboard, and the name
+   underlined the way a quiet link underlines when its row is hovered. */
+tbody tr.navrow { cursor: pointer; }
+tbody tr.navrow:hover { background: var(--hover); }
+tbody tr.navrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+tbody tr.navrow:hover .row-name, tbody tr.navrow:focus-visible .row-name { text-decoration: underline; }
 td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
 /* The network table's About column is a phone row: on a desktop the
    description rides under the policy's name in the name's own column. */

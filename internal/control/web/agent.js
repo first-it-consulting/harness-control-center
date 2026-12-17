@@ -98,6 +98,114 @@ export function agentHash(job) {
     encodeURIComponent(job.runner) + "/" + encodeURIComponent(job.id);
 }
 
+// makeAgentRunner is the "Run now" path, shared by the agent page's button
+// and the All agents list's row menu: the same reads, the same checks, the
+// same confirmation dialog and the same start, so a run begun from the list
+// is the run the page would have begun. getKnown answers the job the caller
+// last saw this agent on - the page reads its own, the list reads its row.
+export function makeAgentRunner(deps) {
+  const { api, say, fail, harness, remote, confirmRun, getKnown } = deps;
+
+  // get runs one call and answers fallback instead of throwing: one dead
+  // runner must not blank the answer.
+  async function get(fn, fallback) {
+    try {
+      return await fn();
+    } catch {
+      return fallback;
+    }
+  }
+
+  // pickRunner says where the run would go: the runner that runs it now, or
+  // the only reachable runner this harness fits. Where there is a real choice
+  // it says so and starts nothing - where your agent runs is not a guess.
+  async function pickRunner(c) {
+    const known = getKnown ? getKnown() : null;
+    if (known && known.runner) return known.runner;
+    const target = (c && c.target) || "";
+    const all = (await get(() => api("GET", "/api/runners"), [])) || [];
+    const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
+    if (fit.length === 1) return fit[0].name;
+    say(fit.length === 0
+      ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
+        "), so nothing was started."
+      : "More than one runner fits this agent (" + fit.map((x) => x.name).join(", ") +
+        "). Start it from its page, where you choose which one.", true);
+    return null;
+  }
+
+  // runNow starts this harness again. It only starts what it can say the
+  // runner will accept, and it shows the same explanation the harness page
+  // shows before anything is confirmed.
+  async function runNow() {
+    // Read again, here, now: what is confirmed has to be what is about to
+    // run, not what a poll fetched two seconds ago.
+    let d;
+    try {
+      d = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
+    } catch {
+      d = null;
+    }
+    // The phone never receives the stored YAML (it starts by name), so it
+    // must not demand it here; the desktop confirms exactly the text it read.
+    if (!d || !d.check || !d.check.valid || (!remote && !d.yaml)) {
+      say("The stored agent could not be read, or is not valid, so nothing was started.", true);
+      return;
+    }
+    if (d.check.trigger) {
+      say("This agent runs on its own; add its schedule from its page, where you confirm that.", true);
+      return;
+    }
+    // Read again means: the connection switch may have moved since the
+    // page was drawn. The run would refuse; say it instead of asking.
+    if (d.check.offConnection) {
+      say(d.check.offWhy, true);
+      return;
+    }
+    const where = await pickRunner(d.check);
+    if (!where) return;
+    if (remote && d.check.supervising) {
+      say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
+      return;
+    }
+    // The confirmation is the structured dialog (runconfirm.js), not one
+    // plain block of the engine's lines: what the person reads is what
+    // the engine said, grouped and with its warnings at the top.
+    if (!(await confirmRun(d.check, { runner: where, supervises: (d.check.supervises || []).slice() }))) return;
+    try {
+      // From a phone the run names the saved harness and the Control
+      // Center loads the file itself; from the desktop the confirmed
+      // text is sent as read.
+      const body = remote
+        ? { name: harness, runner: where, confirmed: true }
+        : { runner: where, yaml: d.yaml, confirmed: true };
+      // What starts must be what the confirmation named: a supervisor's
+      // run carries that list, and the Control Center refuses if the
+      // library changed since.
+      if (d.check.supervising) body.supervises = (d.check.supervises || []).slice();
+      const r = await api("POST", "/api/runs", body);
+      if (r.schedule) {
+        say("Added schedule " + r.schedule + " on " + r.runner + ".");
+        location.hash = "#/schedules";
+        return;
+      }
+      say("Started.");
+      location.hash = agentHash({ harness, runner: r.runner, id: r.id });
+    } catch (err) {
+      if (err && err.data && err.data.needPassword) {
+        // Its credentials are copied to the runner first, which may need a
+        // password this page does not have a field for.
+        say("Its credentials are copied to the runner first and that needs your password: " +
+          "start it from its page, which asks for it.", true);
+        return;
+      }
+      fail(err);
+    }
+  }
+
+  return { runNow };
+}
+
 // agentAnswer picks the agent's own words out of the console. The guest
 // prints HCC-RESULT-BEGIN before the agent runs and HCC-RESULT-END after it,
 // so everything outside them is the virtual machine starting and stopping.
@@ -205,6 +313,13 @@ export function agentView(deps, opts) {
   let doc = null;              // the stored harness: its YAML and its check
 
   let busy = false;
+
+  // The Run now path, shared with the All agents list's row menu: the page
+  // reads its own last job for where the run would go.
+  const { runNow } = makeAgentRunner({
+    api, say, fail, harness, remote, confirmRun,
+    getKnown: () => known,
+  });
 
   // load reads the page again. One at a time: a runner that answers slower
   // than the poll must not stack loads up behind it, or their answers arrive
@@ -687,92 +802,6 @@ export function agentView(deps, opts) {
     } catch (err) {
       fail(err);
     }
-  }
-
-  // runNow starts this harness again. It only starts what it can say the
-  // runner will accept, and it shows the same explanation the harness page
-  // shows before anything is confirmed.
-  async function runNow() {
-    // Read again, here, now: what is confirmed has to be what is about to
-    // run, not what a poll fetched two seconds ago.
-    let d;
-    try {
-      d = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
-    } catch {
-      d = null;
-    }
-    // The phone never receives the stored YAML (it starts by name), so it
-    // must not demand it here; the desktop confirms exactly the text it read.
-    if (!d || !d.check || !d.check.valid || (!remote && !d.yaml)) {
-      say("The stored agent could not be read, or is not valid, so nothing was started.", true);
-      return;
-    }
-    if (d.check.trigger) {
-      say("This agent runs on its own; add its schedule from its page, where you confirm that.", true);
-      return;
-    }
-    // Read again means: the connection switch may have moved since the
-    // page was drawn. The run would refuse; say it instead of asking.
-    if (d.check.offConnection) {
-      say(d.check.offWhy, true);
-      return;
-    }
-    const where = await pickRunner(d.check);
-    if (!where) return;
-    if (remote && d.check.supervising) {
-      say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
-      return;
-    }
-    // The confirmation is the structured dialog (runconfirm.js), not one
-    // plain block of the engine's lines: what the person reads is what
-    // the engine said, grouped and with its warnings at the top.
-    if (!(await confirmRun(d.check, { runner: where, supervises: (d.check.supervises || []).slice() }))) return;
-    try {
-      // From a phone the run names the saved harness and the Control
-      // Center loads the file itself; from the desktop the confirmed
-      // text is sent as read.
-      const body = remote
-        ? { name: harness, runner: where, confirmed: true }
-        : { runner: where, yaml: d.yaml, confirmed: true };
-      // What starts must be what the confirmation named: a supervisor's
-      // run carries that list, and the Control Center refuses if the
-      // library changed since.
-      if (d.check.supervising) body.supervises = (d.check.supervises || []).slice();
-      const r = await api("POST", "/api/runs", body);
-      if (r.schedule) {
-        say("Added schedule " + r.schedule + " on " + r.runner + ".");
-        location.hash = "#/schedules";
-        return;
-      }
-      say("Started.");
-      location.hash = agentHash({ harness, runner: r.runner, id: r.id });
-    } catch (err) {
-      if (err && err.data && err.data.needPassword) {
-        // Its credentials are copied to the runner first, which may need a
-        // password this page does not have a field for.
-        say("Its credentials are copied to the runner first and that needs your password: " +
-          "start it from its page, which asks for it.", true);
-        return;
-      }
-      fail(err);
-    }
-  }
-
-  // pickRunner says where the run would go: the runner that runs it now, or
-  // the only reachable runner this harness fits. Where there is a real choice
-  // it says so and starts nothing - where your agent runs is not a guess.
-  async function pickRunner(c) {
-    if (known && known.runner) return known.runner;
-    const target = (c && c.target) || "";
-    const all = (await get(() => api("GET", "/api/runners"), [])) || [];
-    const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
-    if (fit.length === 1) return fit[0].name;
-    say(fit.length === 0
-      ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
-        "), so nothing was started."
-      : "More than one runner fits this agent (" + fit.map((x) => x.name).join(", ") +
-        "). Start it from its page, where you choose which one.", true);
-    return null;
   }
 
   async function stop(j) {
