@@ -501,7 +501,7 @@ function route() {
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
-    schedules: () => schedulesView({ h, api, set, show, fail, badge, fmtTime, fmtWhen, every }),
+    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),

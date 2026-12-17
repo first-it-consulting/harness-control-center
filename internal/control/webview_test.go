@@ -4764,52 +4764,297 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
-// TestScheduleRow checks the Schedules row: the last run shows when it
-// started (in the reader's time) beside the link to the job it made, an old
-// schedule (saved before the time was kept) shows the link alone, and a
-// schedule with no job shows a dash. The "will fail: connection switched
-// off" badge is for a schedule that can still fire - active or paused - and
-// a finished one stays quiet.
-func TestScheduleRow(t *testing.T) {
-	runViewTest(t, `
-const { scheduleRow } = await import(new URL("__SCHEDULES_JS__"));
-const badge = (text, kind) => h("span", { class: "badge " + (kind || "") }, text);
-const fmtTime = (s) => (s ? "T[" + s + "]" : "–");
-const ui = { h, api: async () => ({}), fail: (e) => { throw e; }, badge, fmtTime };
-const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
-// textContent already aggregates the descendants, so take it from the root.
-const text = (el) => el.textContent || "";
-const cells = (row) => walk(row).filter((c) => c.tagName === "td");
-const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + ", want " + JSON.stringify(want)); };
-
-// A schedule that ran: the last-run cell (the 7th) holds the time and the link.
-const ran = cells(scheduleRow(ui, { id: "s1", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j1", lastRunAt: "2026-12-04T23:34:00Z" }));
-const lastRun = text(ran[6]);
-if (!lastRun.includes("T[2026-12-04T23:34:00Z]")) throw new Error("the last-run time is missing: " + lastRun);
-if (!lastRun.includes("open")) throw new Error("the job link is missing: " + lastRun);
-const link = walk(ran[6]).find((c) => c.tagName === "a");
-if (!link || !String(link.getAttribute("href")).includes("j1")) throw new Error("the link does not point at the job");
-
-// An old schedule (no lastRunAt): the link alone, no time, no stray dash.
-eq(text(cells(scheduleRow(ui, { id: "s2", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j2" }))[6]).trim(), "open", "an old schedule");
-
-// No job at all: a dash.
-eq(text(cells(scheduleRow(ui, { id: "s3", runner: "r", harness: "h", state: "active", runs: 0 }))[6]).trim(), "–", "a schedule that never ran");
-
-// The will-fail badge: active and paused carry it, finished does not.
-const off = (state) => text(scheduleRow(ui, { id: "s", runner: "r", harness: "h", state, runs: 0, offConnection: "conn" }));
-if (!off("active").includes("will fail")) throw new Error("an active schedule lost the warning");
-if (!off("paused").includes("will fail")) throw new Error("a paused schedule lost the warning");
-if (off("finished").includes("will fail")) throw new Error("a finished schedule kept the warning");
-
-// A narrow screen stacks the row as a card: the labelled cells carry
-// their column's names, the actions cell carries none.
-const labels = ran.map((c) => c.getAttribute("data-label"));
-eq(labels.slice(0, 8).join(","), "State,Harness,Runner,When,Runs,Next run,Last run,Detail", "a schedule row's column names");
-eq(labels[8], null, "the actions cell carries no column name");
-console.log("OK");
-`, map[string]string{"SCHEDULES_JS": "schedules.js"})
+// TestSchedulesPageLists drives the Schedules page on the new shell: the
+// stats strip, the unreachable-runner notice, the rows (the state pill with
+// its sentence and the runner's message under it, the will-fail warning a
+// finished schedule does not wear, the cron and the loop, the runs count,
+// the two times, the job link), the row menu's Pause/Resume/Delete with
+// Delete's question, the
+// State filter, the search, the Runs sort by count, the lead button and the
+// 5s cycle - and the no-schedules page.
+func TestSchedulesPageLists(t *testing.T) {
+	runViewTest(t, schedulesBody, map[string]string{"SCHEDULES_JS": "schedules.js"})
 }
+
+// schedulesBody drives the page above end to end against a mocked API.
+const schedulesBody = `
+const { schedulesView } = await import(new URL("__SCHEDULES_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+
+// ask's dialog is kept, not answered on show: the test presses its buttons,
+// as a person would.
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+
+// The notices the page says after its actions.
+const notices = [];
+
+// Five schedules: an active one that will fail at a switched-off connection,
+// a paused one with a message, an active loop that never ran, a finished one
+// that keeps its warning quiet, and an old paused one (a job, no time).
+let SCHEDULES = [
+  { id: "sch-1", runner: "hcc-dev", harness: "nightly report", state: "active",
+    cron: "0 7 * * *", runs: 12, nextRun: "2026-12-03T07:00:00Z",
+    lastJob: "job-12", lastRunAt: "2026-12-02T07:00:00Z",
+    offConnection: "ollama", offWhy: "nightly report uses the connection ollama, which is switched off." },
+  { id: "sch-2", runner: "mac-mini", harness: "issue triage", state: "paused",
+    cron: "*/30 * * * *", runs: 3, message: "paused" },
+  { id: "sch-3", runner: "build-01", harness: "flake hunter", state: "active",
+    maxRuns: 5, interval: 1800000000000, runs: 0 },
+  { id: "sch-4", runner: "hcc-dev", harness: "old cleanup", state: "finished",
+    cron: "0 1 * * *", runs: 9, lastJob: "job-9", lastRunAt: "2026-11-30T01:00:00Z",
+    offConnection: "gone", offWhy: "old cleanup uses the connection gone, which is switched off.",
+    message: "stopped: run 9 ended succeeded" },
+  { id: "sch-5", runner: "shelf-03", harness: "weekly digest", state: "paused",
+    maxRuns: 1, runs: 1, lastJob: "job-5" },
+];
+let ERRORS = { "cache-02": "dial: connection refused" };
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (method === "GET" && path === "/api/schedules") {
+    return { schedules: SCHEDULES.map((s) => ({ ...s })), errors: ERRORS };
+  }
+  if (method === "POST" && /^\/api\/runners\/[^/]+\/schedules\/sch-\d\/(pause|resume)$/.test(path)) return {};
+  if (method === "DELETE" && /^\/api\/runners\/[^/]+\/schedules\/sch-\d$/.test(path)) return {};
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The refresh the page hands to every(): kept so the test can run one cycle.
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  say: (msg) => { notices.push(msg); },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await schedulesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("schedules-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head says what schedules are.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Schedules") throw new Error("the head is not titled");
+if (!hasText(head, "run on their own")) throw new Error("the lead does not say what a schedule does");
+
+// The strip of numbers: five schedules, one that will fail, and the next
+// run named.
+const stats = root.childNodes[1];
+const statVals = byTag(stats, "b").map((b) => b.textContent);
+if (statVals[0] !== "5" || statVals[1] !== "1" || statVals[2] !== "T[2026-12-03T07:00:00Z]") {
+  throw new Error("the stats read " + statVals.join("/"));
+}
+if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "1")) {
+  throw new Error("the will-fail count does not wear its warning");
+}
+if (!hasText(stats, "2 active")) throw new Error("the stats do not say how many are active");
+if (!hasText(stats, "at a switched-off connection")) throw new Error("the stats do not explain the warning");
+if (!hasText(stats, "on nightly report")) throw new Error("the next run is not named");
+
+// The panel: the notice, then the (hidden) empty slot, then the table.
+const panel = root.childNodes[2];
+const notice = panel.childNodes[0];
+if (notice.hidden) throw new Error("the unreachable runner is not said");
+if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")) {
+  throw new Error("the notice does not name the runner: " + notice.textContent);
+}
+const table = panel.childNodes[2];
+if (!table || !hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+let kept = rows();
+if (kept.length !== 5) throw new Error("there are " + kept.length + " rows, not 5");
+// The will-fail row first; the rest have no next run, so by name.
+const order = ["nightly report", "flake hunter", "issue triage", "old cleanup", "weekly digest"];
+order.forEach((name, i) => {
+  if (!hasText(kept[i], name)) throw new Error("row " + i + " is not " + name + ": " + kept[i].textContent);
+});
+
+// The will-fail row: the state pill with its sentence, the warning pill
+// with the reason, the agent link, the cron, the runs, both times, the job
+// link, and the empty detail as a dash.
+const r1 = kept[0];
+const statePill = byTag(r1, "span").find((s) => cls(s) === "pill ok");
+if (!statePill || !hasText(statePill, "active")) throw new Error("the state pill is missing");
+if (!String(statePill.getAttribute("title") || "").includes("on its own")) {
+  throw new Error("the state pill does not explain itself: " + statePill.getAttribute("title"));
+}
+const warn = byTag(r1, "span").find((s) => cls(s) === "pill bad");
+if (!warn || warn.textContent !== "will fail") throw new Error("the will-fail warning is missing");
+if (warn.getAttribute("title") !== "nightly report uses the connection ollama, which is switched off.") {
+  throw new Error("the warning does not carry the reason");
+}
+if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
+if (!hasText(r1, "0 7 * * *")) throw new Error("the cron is missing");
+if (!hasText(table, "When (UTC)")) throw new Error("the When column does not say its times are UTC");
+if (!hasText(r1, "12 runs")) throw new Error("the runs count is missing");
+if (!hasText(r1, "T[2026-12-02T07:00:00Z] - open")) throw new Error("the last run is missing");
+const jobLink = byTag(r1, "a").find((a) => a.textContent === "open");
+if (!jobLink || jobLink.getAttribute("href") !== "#/job/hcc-dev/job-12") throw new Error("the job link is wrong");
+if (byTag(r1, "div").some((d) => cls(d) === "sched-msg")) {
+  throw new Error("a schedule with no message wears one");
+}
+
+// A finished schedule keeps its warning quiet, and says why it stopped
+// under its state, where the reason belongs.
+const r4 = kept[3];
+if (byTag(r4, "span").some((s) => cls(s) === "pill bad")) throw new Error("a finished schedule still warns");
+const msg = byTag(r4, "div").find((d) => cls(d) === "sched-msg");
+if (!msg || msg.textContent !== "stopped: run 9 ended succeeded") {
+  throw new Error("the finished schedule does not say why under its state");
+}
+
+// The loop row: the loop in words, and no run yet.
+const r3 = kept[1];
+if (!hasText(r3, "loop, at most 5 runs, 30 min apart")) throw new Error("the loop is wrong: " + r3.textContent);
+if (!hasText(r3, "0 runs")) throw new Error("the loop that never ran does not say so");
+
+// The old schedule (a job, no time): the link alone, one run, a dash next.
+const r5 = kept[4];
+const tds = byTag(r5, "td");
+if (tds[4].textContent !== "1 run") throw new Error("the old schedule's runs read: " + tds[4].textContent);
+if (tds[5].textContent.trim() !== "—") throw new Error("the old schedule's next run is not a dash");
+if (tds[6].textContent.trim() !== "open") throw new Error("the old schedule's last run is not the link alone");
+if (byTag(tds[6], "a")[0].getAttribute("href") !== "#/job/shelf-03/job-5") throw new Error("the old schedule's job link is wrong");
+
+// The row menus: the active rows offer Pause, the paused ones Resume, and
+// every row offers Delete.
+const menus = () => byTag(table, "button").filter((b) => cls(b) === "row-menu");
+if (menus().length !== 5) throw new Error("there are " + menus().length + " row menus, not 5");
+const openPop = (i) => {
+  menus()[i].click();
+  return byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+};
+let pop = openPop(0);
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Pause|Delete") {
+  throw new Error("the active row's menu is wrong");
+}
+byTag(pop, "button").find((b) => b.textContent === "Pause").click();
+await settle();
+if (!calls.includes("POST /api/runners/hcc-dev/schedules/sch-1/pause")) {
+  throw new Error("Pause did not act: " + calls.join(";"));
+}
+if (!notices.includes("Paused nightly report.")) {
+  throw new Error("Pause did not say so: " + notices.join(";"));
+}
+pop = openPop(2);
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Resume|Delete") {
+  throw new Error("the paused row's menu is wrong");
+}
+byTag(pop, "button").find((b) => b.textContent === "Resume").click();
+await settle();
+if (!calls.includes("POST /api/runners/mac-mini/schedules/sch-2/resume")) {
+  throw new Error("Resume did not act: " + calls.join(";"));
+}
+
+// Delete asks first: Cancel sends nothing, Yes deletes.
+dialogs.length = 0;
+calls.length = 0;
+pop = openPop(0);
+byTag(pop, "button").find((b) => b.textContent === "Delete").click();
+await settle();
+if (dialogs.length !== 1) throw new Error("Delete did not ask");
+const dlg = dialogs[0];
+if (!hasText(dlg, "Delete this schedule?")) throw new Error("the question is missing");
+if (!hasText(dlg, "Its past jobs are kept")) throw new Error("the question does not say what is kept");
+let btns = dlg.childNodes[1].childNodes;
+btns[1].click();
+await settle();
+if (calls.some((c) => c.startsWith("DELETE"))) throw new Error("Cancel still deleted");
+pop = openPop(0);
+byTag(pop, "button").find((b) => b.textContent === "Delete").click();
+await settle();
+btns = dialogs[dialogs.length - 1].childNodes[1].childNodes;
+btns[0].click();
+await settle();
+if (!calls.includes("DELETE /api/runners/hcc-dev/schedules/sch-1")) {
+  throw new Error("Yes did not delete: " + calls.join(";"));
+}
+if (!notices.includes("Deleted nightly report.")) {
+  throw new Error("Delete did not say so: " + notices.join(";"));
+}
+
+// The State filter: paused keeps the two paused schedules.
+const chip = () => byTag(table, "button").find((b) => b.getAttribute("aria-label") === "State:");
+const option = (label) => byTag(table, "button").find((b) => b.textContent === label);
+chip().click();
+option("paused").click();
+kept = rows();
+if (kept.length !== 2 || !hasText(kept[0], "issue triage") || !hasText(kept[1], "weekly digest")) {
+  throw new Error("the paused filter kept " + kept.length);
+}
+chip().click();
+option("all").click();
+kept = rows();
+if (kept.length !== 5) throw new Error("the filter did not come back");
+
+// The search finds a schedule by name.
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search schedules…");
+search.value = "digest";
+search.fire("input");
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "weekly digest")) throw new Error("the search found " + kept.length);
+search.value = "";
+search.fire("input");
+
+// The Runs header sorts by the count, not by the words.
+byTag(table, "button").find((b) => b.getAttribute("title") === "Sort by Runs").click();
+kept = rows();
+if (!hasText(kept[0], "flake hunter")) throw new Error("the runs sort does not start at zero");
+if (!hasText(kept[4], "nightly report")) throw new Error("the runs sort does not end at twelve");
+
+// The lead button lands on the agents.
+const lead = byTag(table, "button").find((b) => b.textContent === "Choose an agent to schedule");
+if (!lead) throw new Error("there is no lead button");
+lead.click();
+if (globalThis.location.hash !== "#/agents") throw new Error("the lead button did not deep-link");
+
+// The 5s refresh asks the list and nothing else.
+calls.length = 0;
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (calls.join(";") !== "GET /api/schedules") throw new Error("the cycle asked " + calls.join(";"));
+
+// No schedules at all: the page says so instead of showing an empty table.
+SCHEDULES = [];
+ERRORS = {};
+globalThis.__page = null;
+await schedulesView(ui);
+await settle();
+const root2 = globalThis.__page;
+if (!root2 || !hasText(root2, "No schedules yet")) throw new Error("the empty page does not say there are no schedules");
+if (!hasText(root2, "when you start it")) throw new Error("the empty page does not say how a schedule comes to be");
+const panel2 = root2.childNodes[2];
+if (!panel2.childNodes[2].hidden) throw new Error("the empty page still shows its table");
+if (!panel2.childNodes[0].hidden) throw new Error("the empty page still shows a notice");
+console.log("OK");
+`
 
 // TestAskDialog checks the app's own question (ask.js), which stands in
 // for window.confirm: yes answers true, Cancel and Escape answer false,
@@ -5027,10 +5272,12 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
-// TestStackedTables checks the narrow-screen swap is real: the runs and
-// schedules tables wear the class the stylesheet stacks, and the
-// stylesheet stacks it only under the phone width, where the row's own
-// buttons would otherwise sit off to the right of a sideways scroll.
+// TestStackedTables checks the narrow-screen swap is real: the tables wear
+// the class the stylesheet stacks, and the stylesheet stacks it only under
+// the phone width, where the row's own buttons would otherwise sit off to
+// the right of a sideways scroll. The redesigned pages wear it through
+// listTable, which builds every new-shell table as "list-table
+// stack-table"; the runs table is the last of the old shell's own tables.
 func TestStackedTables(t *testing.T) {
 	css, err := os.ReadFile("web/style.css")
 	if err != nil {
@@ -5045,7 +5292,14 @@ func TestStackedTables(t *testing.T) {
 	if !strings.Contains(src[rule:], ".stack-table td[data-label]::before { content: attr(data-label);") {
 		t.Error("the stacked cells do not carry their column's name")
 	}
-	for _, f := range []string{"web/schedules.js", "web/runs.js"} {
+	comp, err := os.ReadFile("web/components.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(comp), `class: "list-table stack-table"`) {
+		t.Error("listTable does not wear the stacking class")
+	}
+	for _, f := range []string{"web/runs.js"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
