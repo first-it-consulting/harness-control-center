@@ -798,10 +798,15 @@ export async function runnerView(ui, name, tab0) {
     h("div", { class: "head" },
       h("div", {}, h("h1", {}, "Runners"),
         h("p", { class: "muted" }, "A runner is a machine that starts the sandboxes. Each one has its own limits, images and blocked tools."))),
-    pickChip,
-    pickSlot,
-    h("div", { class: "runner-tabs-row" }, tabBar,
-      h("button", { type: "button", onclick: () => openAddDialog(ui, loadPick) }, "+ Add runner")),
+    // The picker chip and the tab row wear one wrapper: on a phone the
+    // chip and the "+ Add runner" at the end of the tab row share a line,
+    // and the wrapper is what lays that line out. On a desktop it wears
+    // display: contents, so the children sit where they always did.
+    h("div", { class: "runner-pickwrap" },
+      pickChip,
+      pickSlot,
+      h("div", { class: "runner-tabs-row" }, tabBar,
+        h("button", { type: "button", onclick: () => openAddDialog(ui, loadPick) }, "+ Add runner"))),
     h("div", { class: "agent-split" }, left, side));
   paint();
   loadJobs();

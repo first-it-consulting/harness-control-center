@@ -20,6 +20,10 @@ const TEMPLATES = [
   { name: "rust-crates", description: "Rust crates from crates.io", hosts: ["crates.io", "index.crates.io", "static.crates.io"] },
 ];
 
+// The dash: a cell whose value does not exist says so, and never sits
+// blank where a value would be.
+const UNKNOWN = "—";
+
 const hostText = (r) => r.host + (r.ports && r.ports.length > 0 && !(r.ports.length === 1 && r.ports[0] === 443) ? ":" + r.ports.join(",") : "");
 
 export async function networkView(ui) {
@@ -29,13 +33,17 @@ export async function networkView(ui) {
   const table = listTable(h, {
     searchPlaceholder: "Search policies…",
     columns: [
-      // The policy's own words and the host list are sentences and lists,
-      // not values: stacked on a phone they wear the label above and the
-      // full width under it, not a column beside a label.
-      { key: "name", label: "Policy", cls: "detail", render: (p) => h("div", {},
-        h("b", {}, p.name),
-        p.private ? h("span", { class: "risk-tag" }, "own network") : null,
-        p.description ? h("div", { class: "muted small" }, p.description) : null) },
+      // The policy's name is the card's title: bold, on the label's line.
+      // The description and the host list are sentences and lists, not
+      // values: stacked on a phone they wear the label above and the full
+      // width under it, not a column beside a label. The description rides
+      // in the name column on a desktop, where the About column is hidden.
+      { key: "name", label: "Policy", render: (p) => h("div", {},
+        h("span", { class: "policy-name" },
+          h("b", {}, p.name),
+          p.private ? h("span", { class: "risk-tag" }, "own network") : null),
+        p.description ? h("div", { class: "muted small about-only" }, p.description) : null) },
+      { key: "about", label: "About", cls: "detail col-about", render: (p) => p.description || h("span", { class: "muted" }, UNKNOWN) },
       { key: "hosts", label: "Hosts", cls: "detail", render: (p) => h("div", { class: "agent-tags" },
         p.hosts.map((r) => h("span", { class: "agent-tag" }, hostText(r)))) },
       { key: "used", label: "Used by", cls: "nowrap", render: (p) => (p.usedBy.length === 0

@@ -3158,9 +3158,11 @@ if (!hosts[0].getAttribute("title") || !hosts[0].getAttribute("aria-describedby"
 if (!say(view.root).includes("your own network")) throw new Error("private-network access is not said out loud");
 if (!say(view.root).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(view.root).slice(0, 90));
 if (!say(view.root).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(view.root).slice(0, 120));
-const runRows = byClass(view.root, "agent-run");
+// The runs tab is the Runs page's table: its rows are the table's rows,
+// and the "open" link wears the Runs page's own hash.
+const runRows = walk(view.root).filter((c) => c.tagName === "tr" && walk(c).some((x) => x.tagName === "td"));
 if (runRows.length !== 10) throw new Error("Runs shows " + runRows.length + " rows, want the last 10");
-if (!linkTo(runRows[0], "#/agent/my%20agent/r/")) throw new Error("a run in the panel is not a link to that run");
+if (!linkTo(runRows[0], "#/job/r/")) throw new Error("a run in the panel is not a link to that run");
 
 // An approval of THIS run is decided here, not in a banner elsewhere.
 const cards = byClass(view.root, "approval");
@@ -3604,7 +3606,7 @@ if (panels[3].textContent.indexOf("kind: Harness") < 0) throw new Error("Definit
 // Runs holds the last runs, as links to them.
 tabEls[1].click();
 if (panels[1].hidden !== false) throw new Error("Runs did not switch");
-if (!linkTo(panels[1], "#/agent/my%20agent/r/job-13")) throw new Error("Runs does not link the runs");
+if (!linkTo(panels[1], "#/job/r/job-13")) throw new Error("Runs does not link the runs");
 
 // What it may do holds the reach and the limits.
 tabEls[2].click();
@@ -4794,6 +4796,7 @@ const ASK = { id: "ap1", jobId: "job-1", runner: "r", harness: "my agent", actio
 const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
+  fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
   confirmRun: async () => true,
 };
@@ -5288,6 +5291,7 @@ const api = async (method, path, body) => {
 const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
+  fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
   confirmRun: async () => true,
 };
@@ -8229,6 +8233,7 @@ const deps = {
   },
   fail: () => {}, badge: (t, k) => h("span", { class: "badge " + (k || t) }, t), say: () => {},
   fmtTime: (s) => String(s), fmtBytes: (n) => n + " B",
+  fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w, sessionView, remote: false,
   confirmRun: async () => true,
 };
@@ -8551,7 +8556,10 @@ func TestPhoneSweepRules(t *testing.T) {
 		".tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }",
 		".tabs::-webkit-scrollbar { display: none; }",
 		".tab { white-space: nowrap; flex: none; }",
-		".runner-tabs-row { flex-direction: column; align-items: stretch; }",
+		// The phone's picker line: the chip and the tab row's trailing
+		// action share it, the tabs take the line under them.
+		".runner-pickwrap { display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 0.75rem; }",
+		".runner-pickwrap > .runner-tabs-row > :last-child { grid-column: 2; grid-row: 1; justify-self: end; }",
 		// The head's button goes under the lead, the lead full width.
 		".head.head-side { flex-direction: column; align-items: flex-start; }",
 		// Search takes the line, the chips sit together under it.
@@ -8562,7 +8570,7 @@ func TestPhoneSweepRules(t *testing.T) {
 		".chip, .chip.table-filter-wrap {",
 		"min-height: 40px; padding: 0 10px;",
 		"border: 0; box-shadow: inset 0 0 0 1px var(--border);",
-		".chip .chip-value, .chip select { min-height: 40px; padding: 0; }",
+		".chip select, .chip button.chip-value { min-height: 40px; padding: 0; }",
 		// The stat strip: no stray border at the grid's right edge, an
 		// odd last tile spans both columns.
 		".stats .stat:nth-child(2n) { border-right: 0; }",
@@ -8610,6 +8618,19 @@ func TestPhoneSweepRules(t *testing.T) {
 		// missing last item leaves no dangling dot; on a phone the
 		// gap separates the items and no separator leads a wrapped
 		// line as a stray bullet.
+		// The bare table inside a card: the rows are lines inside the
+		// card's frame, a divider between them and no border of their
+		// own; the network's About column is a phone row and the
+		// description under the name a desktop one.
+		".stack-table.bare tr {",
+		".stack-table.bare tr + tr { border-top: 1px solid var(--border); }",
+		".about-only { display: none; }",
+		".col-about { display: none; }",
+		".runner-pickwrap { display: contents; }",
+		// The agent's runs table fits its narrow column without a
+		// sideways scroll on a desktop.
+		".table-wrap table.list-table.runs-compact { width: 100%; }",
+		".table-wrap table.list-table.runs-compact .nowrap { white-space: normal; }",
 		".agent-meta .meta-item { white-space: nowrap; }",
 		`.agent-meta .meta-item::before { content: "·\00a0";`,
 		".agent-meta .meta-item::before { content: none; }",
@@ -8627,7 +8648,9 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
 		{"runner picker", ".runner-pick-chip { display: none; }", ".runner-pick-chip { display: inline-flex;"},
 		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act,"},
-		{"runner tab row", ".runner-tabs-row { display: flex; align-items: flex-end;", ".runner-tabs-row { flex-direction: column; align-items: stretch;"},
+		{"runner tab row", ".runner-tabs-row { display: flex; align-items: flex-end;", ".runner-pickwrap > .runner-tabs-row { display: contents; }"},
+		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
+		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},
 	} {
 		i := strings.Index(src, pair.base)
 		j := strings.Index(src, pair.override)
@@ -8650,9 +8673,13 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/tools.js", `class: "cell-dot-name"`},
 		{"web/agent.js", `class: "meta-item"`},
 		{"web/session.js", "end-session"},
-		{"web/network.js", `cls: "detail"`},
+		{"web/network.js", `cls: "detail col-about"`},
 		{"web/credentials.js", `cls: "detail"`},
 		{"web/settings.js", "Input price per million tokens"},
+		{"web/settings.js", "Input $/1M"},
+		{"web/agent.js", `empty: "No runs yet."`},
+		{"web/agent.js", `cls: "runs-compact"`},
+		{"web/runners.js", "runner-pickwrap"},
 		{"web/dashboard.js", `class: "stack-table"`},
 	} {
 		b, err := os.ReadFile(pin.file)

@@ -10,12 +10,17 @@
 // here, not in a banner somewhere else, because the question is about this
 // run.
 
-import { card, dot, pill, tabs } from "./components.js";
+import { card, dot, listTable, pill, tabs } from "./components.js";
 import { TERMINAL, plainState } from "./states.js";
+import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, approvalQuestion, cancelQuestion } from "./ask.js";
 
 const MAX_RUNS = 10;
+
+// The dash: a cell whose value does not exist says so, and never sits
+// blank where a value would be.
+const UNKNOWN = "—";
 
 // TABS are the four ways the mockup lets a person look at one agent; the
 // runs tab wears the count of this agent's runs in its label.
@@ -361,16 +366,48 @@ export function agentView(deps, opts) {
     drawSide(c, j, hasCheck);
   }
 
+  // The runs tab is the Runs page's table in a narrow column: the same
+  // columns, the same pills, the same "open" - a bullet list was the one
+  // place on the page that never went through the shared table. The link
+  // is the Runs page's own hash, not the API path jobPath() serves.
+  const runHash = (j) => "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
+
   function drawRuns(mine) {
-    if (mine.length === 0) {
-      panels.runs.replaceChildren(h("p", { class: "muted" }, "No runs to show."));
-      return;
-    }
-    panels.runs.replaceChildren(h("div", { class: "card" },
-      h("h3", { class: "card-title" }, "Runs"),
-      h("ul", { class: "agent-runs" }, mine.slice(0, MAX_RUNS).map((k) => h("li", { class: "agent-run" },
-        h("a", { href: agentHash(k) }, k.id),
-        h("span", { class: "muted" }, " " + plainState(k.state) + (k.finished ? " " + fmtWhen(k.finished) : "")))))));
+    const table = listTable(h, {
+      columns: [
+        { key: "state", label: "State", render: (j) => statePill(h, j.state) },
+        { key: "started", label: "Started", render: (j) => h("span", { class: "nowrap" }, fmtWhen(j.started || j.created)) },
+        { key: "duration", label: "Duration", render: (j) => h("span", { class: "nowrap" }, fmtDuration(j.started, j.finished)) },
+        {
+          key: "usage", label: "Usage",
+          render: (j) => (j.usage
+            ? h("span", { class: "nowrap" }, fmtUsage(j.usage))
+            : h("span", {
+                class: "muted nowrap",
+                title: "No usage recorded: the job used no model, or the runner no longer has its details",
+              }, UNKNOWN)),
+        },
+        {
+          key: "results", label: "Results",
+          render: (j) => (j.results && j.results.files > 0
+            ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
+            : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
+        },
+        {
+          key: "open", label: "", cls: "col-act",
+          render: (j) => h("a", { class: "link-button", href: runHash(j) }, "open"),
+        },
+      ],
+      rows: mine.slice(0, MAX_RUNS),
+      empty: "No runs yet.",
+      chrome: false,
+      bare: true,
+      // The agent column is narrower than the runs page: the compact
+      // cells let all six columns fit without a sideways scroll.
+      cls: "runs-compact",
+      onRow: (j) => { location.hash = runHash(j); },
+    });
+    panels.runs.replaceChildren(table.el);
   }
 
   function drawMaydo(c, j, mine, scheds, hasCheck) {

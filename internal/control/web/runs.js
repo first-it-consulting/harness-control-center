@@ -294,7 +294,7 @@ export async function jobsView(ui, filter, runnerParam) {
     // here falls back to "all runners", and the notice explains. The chip
     // is rebuilt only when the runners change, so the 3s cycle never
     // resets the reader's page.
-    const key = names.join(" ");
+    const key = names.join("\u0000");
     if (key !== namesKey) {
       namesKey = key;
       table.setOptions("runner", [{ id: "", label: "all" }, ...names.map((n) => ({ id: n, label: n }))]);

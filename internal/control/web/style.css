@@ -594,11 +594,24 @@ tr:last-child td { border-bottom: none; }
 tbody tr.link { cursor: pointer; }
 tbody tr.link:hover { background: var(--badge-bg); }
 td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
+/* The network table's About column is a phone row: on a desktop the
+   description rides under the policy's name in the name's own column. */
+.col-about { display: none; }
 /* A table may be wider than the card that holds it; it scrolls inside its
    own wrapper instead of pushing the page sideways. Grid items size to
    their content unless told otherwise, so every link in that chain needs
    min-width: 0. */
 .table-wrap { overflow-x: auto; min-width: 0; }
+/* The agent page's runs table lives in a column narrower than the runs
+   page's: on a desktop its cells give up their nowrap and four pixels a
+   side of padding so all six columns fit without a sideways scroll. On a
+   phone the table stacks and keeps the padding it was verified with. */
+@media (min-width: 701px) {
+  .table-wrap table.list-table.runs-compact { width: 100%; }
+  .table-wrap table.list-table.runs-compact th,
+  .table-wrap table.list-table.runs-compact td { padding-left: 10px; padding-right: 10px; }
+  .table-wrap table.list-table.runs-compact .nowrap { white-space: normal; }
+}
 
 .badge { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: var(--badge-bg); color: var(--muted); white-space: nowrap; }
 .badge.succeeded, .badge.low { color: var(--ok); }
@@ -1567,12 +1580,28 @@ a.agents-open {
     min-height: 40px; padding: 0 10px;
     border: 0; box-shadow: inset 0 0 0 1px var(--border);
   }
-  .chip .chip-value, .chip select { min-height: 40px; padding: 0; }
+  /* The tap minimum belongs to the controls, not to the words: a span
+     value with a 40px min-height puts its words at the top of the box
+     while a button value centres them, and the chip's label and value
+     then sit on two baselines. */
+  .chip select, .chip button.chip-value { min-height: 40px; padding: 0; }
   /* The stat strip is two columns here: the right column's border sits on
      the frame's own border and reads as a stray segment, and an odd last
      tile spans both columns instead of sitting alone in half a row. */
   .stats .stat:nth-child(2n) { border-right: 0; }
   .stats .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* A bare table inside a card: the card is already the frame, so the
+     rows are lines inside it - a divider between them, no border and no
+     radius of their own. */
+  .stack-table.bare tr {
+    background: none; border: 0; border-radius: 0; margin-bottom: 0;
+    padding: 0.4rem 0;
+  }
+  .stack-table.bare tr + tr { border-top: 1px solid var(--border); }
+  /* The policy's description: on a phone it is its own labelled row; on
+     a desktop the About column is hidden and the description rides under
+     the name, where it has always ridden. */
+  .about-only { display: none; }
   /* The stacked card's own pieces: the dot column goes (the name cell
      carries its dot inline), the act column keeps its width, and the
      label column never takes more than its share so a long label wraps in
@@ -1818,14 +1847,21 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-tabs-row { display: flex; align-items: flex-end; gap: 14px; }
 .runner-tabs-slot { flex: 1; min-width: 0; }
 .runner-tabs-slot .tabs { margin-bottom: 0; }
-/* The runner's tab row gives its trailing action its own line on a phone:
-   the tabs keep the line to themselves and the action goes under them,
-   left. This block sits after the row's own rule on purpose: a plain rule
-   later in the file would otherwise outrank it, and align-items: flex-end
-   right-aligned the slot and pushed the first tab off the screen. */
+/* The picker chip and the tab row wear one wrapper: on a phone the chip
+   and the tab row's trailing action share a line - the chip at the left,
+   "+ Add runner" at the right - and the tabs take the line under them.
+   The wrapper is a grid here and display: contents on a desktop, where
+   the children sit where they always did. This block sits after the row's
+   own rules on purpose: a plain rule later in the file would otherwise
+   outrank it, and align-items: flex-end right-aligned the slot and pushed
+   the first tab off the screen. */
+.runner-pickwrap { display: contents; }
 @media (max-width: 700px) {
-  .runner-tabs-row { flex-direction: column; align-items: stretch; }
-  .runner-tabs-row > :last-child { align-self: flex-start; }
+  .runner-pickwrap { display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 0.75rem; }
+  .runner-pickwrap > .runner-pick-chip { grid-column: 1; grid-row: 1; justify-self: start; }
+  .runner-pickwrap > .runner-tabs-row { display: contents; }
+  .runner-pickwrap > .runner-tabs-row > :last-child { grid-column: 2; grid-row: 1; justify-self: end; }
+  .runner-pickwrap > .runner-tabs-row > :first-child { grid-column: 1 / -1; grid-row: 2; }
 }
 /* A setting is one row: the label with its explanation under it at the
    left, the value a column over, as the mockup's grid writes it. */
@@ -1839,6 +1875,16 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 0 12px; }
 .field-val input { border: 0; background: none; padding: 7px 0; width: 100%; min-width: 0; }
 .field-val span { flex: none; color: var(--muted); }
+/* The setting rows on a phone: beside the 220px label column a 120px
+   field ran past the card's right edge (measured: the input to x=385
+   against a card edge at x=375); here the field goes under its label at
+   full width, inside the card's own padding. This block sits after the
+   field's own rules on purpose: a plain rule later in the file would
+   otherwise outrank it. */
+@media (max-width: 700px) {
+  .field { grid-template-columns: 1fr; gap: 6px; }
+  .field input, .field-val { width: 100%; justify-self: stretch; }
+}
 .card-title .card-why { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
 /* The runner page's mockup writes its section heads in ordinary words at
    fifteen pixels with a line under them and the explanation at the right,
@@ -1865,6 +1911,9 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* One grid for the head row and the price rows together, so the column
    names sit over the fields they name. */
 .prices { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 8px 10px; align-items: center; }
+/* The head row labels the columns on a desktop; a phone hides the head,
+   and there each field wears its name above it instead. */
+.price-label { display: none; }
 .price-row, .price-rows { display: contents; }
 .price-head span { font-size: 12px; font-weight: 600; color: var(--muted); }
 /* The four columns do not fit a phone: the model column collapsed to
@@ -1879,7 +1928,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
      Four columns side by side left the model input cut off at the edge. */
   .prices { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .price-head { display: none; }
-  .price-row > :first-child { grid-column: 1 / -1; }
+  .price-label { display: block; font-size: 12px; color: var(--muted); }
+  .price-row > .price-label { grid-column: 1 / -1; }
+  .price-row > .price-label-in { grid-column: 1; }
+  .price-row > .price-label-out { grid-column: 2; }
+  .price-row > .model { grid-column: 1 / -1; }
   .price-row > :last-child { grid-column: 1 / -1; justify-self: end; }
 }
 /* The runner picker: the chip replaces the cards above the detail, which
@@ -1887,7 +1940,7 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    own rule on purpose: a plain rule later in the file would outrank it. */
 @media (max-width: 700px) {
   .runner-pick { display: none; }
-  .runner-pick-chip { display: inline-flex; margin: 0 0 0.75rem; }
+  .runner-pick-chip { display: inline-flex; margin: 0; }
 }
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */

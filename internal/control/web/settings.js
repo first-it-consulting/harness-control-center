@@ -139,8 +139,12 @@ export function settingsCards(ui, r, v, done) {
     const priceRow = (model, p) => {
       const row = h("div", { class: "price-row" },
         // The head row is hidden on a phone, where each price is its own
-        // stacked block; the names live on the fields themselves there.
+        // stacked block; there each field wears its name above it, so a
+        // price never reads as two bare numbers.
+        h("span", { class: "price-label price-label-model" }, "Model"),
         h("input", { class: "model", required: true, value: model, placeholder: "claude-opus-5-5", autocomplete: "off", "aria-label": "Model", pattern: "[A-Za-z0-9][A-Za-z0-9._:\\/@+\\-]{0,127}" }),
+        h("span", { class: "price-label price-label-in" }, "Input $/1M"),
+        h("span", { class: "price-label price-label-out" }, "Output $/1M"),
         h("input", { class: "in", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.input), "aria-label": "Input price per million tokens" }),
         h("input", { class: "out", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.output), "aria-label": "Output price per million tokens" }),
         h("button", { type: "button", onclick: () => { row.remove(); bar.setDirty(true); } }, "Remove"));
