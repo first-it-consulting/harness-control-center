@@ -9,6 +9,7 @@
 import { problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
+import { NO_AGE } from "./format.js";
 
 const WHEN = [
   ["once", "Once now", "", "Once now"],
@@ -525,7 +526,7 @@ export function homeView(deps, opts) {
           : null);
     });
     const silent = Object.keys(errors || {}).length > 0;
-    const spendNum = today && today.known ? "$" + today.costUSD.toFixed(2) : "–";
+    const spendNum = today && today.known ? "$" + today.costUSD.toFixed(2) : NO_AGE;
     const tokens = today && today.tokens > 0
       ? (today.tokens >= 1000 ? Math.round(today.tokens / 1000) + "k" : String(today.tokens)) + " tokens"
       : "";

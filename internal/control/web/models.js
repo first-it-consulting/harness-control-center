@@ -1,5 +1,6 @@
 import { ask } from "./ask.js";
 import { dot, listTable, statRow, tabs } from "./components.js";
+import { NO_AGE } from "./format.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
 // connection and then one of its models (harness form); here they are
@@ -134,7 +135,7 @@ export async function modelsView(ui) {
       { label: "Unencrypted", value: String(plain), cls: plain > 0 ? "warn" : undefined,
         sub: plain > 0 ? "http in your own network" : "every https" },
       { label: "Spent today",
-        value: page.today && page.today.known ? "$" + page.today.costUSD.toFixed(2) : "–",
+        value: page.today && page.today.known ? "$" + page.today.costUSD.toFixed(2) : NO_AGE,
         sub: page.today && page.today.known ? "on models with a price" : "a model has no price" },
     ]));
   }
