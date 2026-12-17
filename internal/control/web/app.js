@@ -8,7 +8,7 @@ import { signedInBlock, pairedBlock } from "./sessions.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { runnersView, runnerView, runnerFields, runnerActions, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
-import { fmtBytes, fmtDuration, fmtTime, fmtWhen } from "./format.js";
+import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, plural } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
@@ -440,17 +440,6 @@ async function signinSettingsView() {
         showSignin();
       },
     }, "Sign out everywhere")));
-}
-
-function fmtUsage(u) {
-  if (!u) return "—";
-  let out = (u.inputTokens + u.outputTokens).toLocaleString() + " tokens";
-  if (u.costKnown) out += " ($" + u.costUSD.toFixed(4) + ")";
-  return out;
-}
-
-function plural(n, word) {
-  return n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
 }
 
 // --- routing ---

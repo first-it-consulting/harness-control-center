@@ -97,3 +97,19 @@ export function fmtWhen(s, now, locale) {
   if (diff > -7 && diff < 7) return d.toLocaleDateString(locale, { weekday: "short" }) + " " + clock;
   return d.toLocaleDateString(locale, { month: "short", day: "numeric" }) + ", " + clock;
 }
+
+// fmtUsage says a job's metered usage the way every page wears it: the
+// tokens, and the money beside them when the model has a price. A job with
+// no usage recorded says so with the dash, never with a blank.
+export function fmtUsage(u) {
+  if (!u) return "—";
+  let out = (u.inputTokens + u.outputTokens).toLocaleString() + " tokens";
+  if (u.costKnown) out += " ($" + u.costUSD.toFixed(4) + ")";
+  return out;
+}
+
+// plural counts in the words the tables wear: the number, the word, and
+// the s only when there is more than one.
+export function plural(n, word) {
+  return n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
+}
