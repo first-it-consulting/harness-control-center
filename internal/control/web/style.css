@@ -357,10 +357,10 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root, .credentials-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
@@ -1739,3 +1739,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    air above the chips put them on the name's baseline, with "Used by" and
    the dots, which the top alignment already shares. */
 .network-root .table-wrap table.list-table td .agent-tags { margin-top: 2px; }
+/* The runner copies of a secret: the name as a chip, its state, and the
+   button that brings an older copy up to date - one pair per runner, in a
+   wrapping row so a runner with many copies still reads top-down. */
+.run-copies { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.run-copy { display: inline-flex; align-items: center; gap: 6px; }
+/* The card under the secrets table appears only when a runner holds a
+   secret this page does not; the air above it is the column's own. */
+.runner-box:not(:empty) { margin-top: 20px; }

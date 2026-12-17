@@ -823,6 +823,8 @@ globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes
 // A view may add a window listener (hashchange); the stub keeps them.
 globalThis.window = { _l: {}, addEventListener(k, fn) { (this._l[k] = this._l[k] || []).push(fn); },
   removeEventListener(k, fn) { const a = this._l[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
+// A page deep-links its tab through the hash; the stub records the last one.
+globalThis.history = { url: null, replaceState(_s, _t, u) { this.url = u; } };
 // theme.js reads and writes localStorage. Without a stub, node's experimental
 // localStorage prints a warning to stderr, which lands in the captured output
 // and breaks the "stdout is exactly OK" check. A test that needs its own book
@@ -1762,6 +1764,154 @@ search.value = "pypi";
 search.fire("input");
 const found = byTag(table, "tr").filter((t) => cls(t).includes("row"));
 if (found.length !== 1 || !hasText(found[0], "python-packages")) throw new Error("the search found " + found.length);
+console.log("OK");
+`
+
+func TestCredentialsPageLists(t *testing.T) {
+	runViewTest(t, credentialsBody, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}
+
+//nolint:gosec // the name says what the fixture holds; no credential is in it
+const credentialsBody = `
+const { credentialsView } = await import(new URL("__CREDENTIALS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const ISO = new Date(Date.now() - 3600e3).toISOString();
+const SECRETS = [
+  { name: "db-password", kind: "secret", hosts: [], scheme: "", port: 0, header: "", prefix: "",
+    runners: { "hcc-dev": "current", "hcc-dev2": "older" }, updated: ISO },
+  { name: "gh-token", kind: "web", hosts: ["api.github.com"], scheme: "http", port: 443,
+    header: "Authorization", prefix: "", runners: {}, updated: ISO },
+];
+const VARIABLES = [{ name: "DB_HOST", value: "db.lan", updated: ISO }];
+const SETS = [{ name: "homelab", secrets: ["db-password"], variables: ["DB_HOST"], updated: ISO }];
+const api = async (method, path) => {
+  if (method !== "GET") throw new Error("unexpected call " + method + " " + path);
+  if (path === "/api/credentials") return { credentials: SECRETS.map((c) => ({ ...c, runners: { ...c.runners } })) };
+  if (path === "/api/variables") return { variables: VARIABLES.map((v) => ({ ...v })) };
+  if (path === "/api/sets") return { sets: SETS.map((s) => ({ ...s })) };
+  if (path === "/api/runners?status=false") return [{ name: "hcc-dev", ssh: "hcc-dev" }, { name: "hcc-dev2", ssh: "hcc-dev2" }];
+  if (path === "/api/runners/hcc-dev/credentials") return { credentials: [{ name: "old-key", kind: "secret", hosts: [], runners: {}, updated: ISO }] };
+  if (path === "/api/runners/hcc-dev2/credentials") return { credentials: [] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { throw err; },
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await credentialsView(ui, "secrets");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("credentials-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head: the title and the add button of the open tab.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Secrets & variables") throw new Error("the head is not titled");
+if (!byTag(head, "button").some((b) => b.textContent === "+ New secret")) throw new Error("the head has no add button");
+
+// The strip: two secrets, one variable, one set.
+const stats = root.childNodes[1];
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join("/") !== "2/1/1") throw new Error("the stats read " + vals.join("/"));
+for (const sub of ["write-only, never shown again", "shown as plain text", "members given in one step"]) {
+  if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
+}
+
+// The tabs, and the secrets table: what each secret is used for, the copies
+// on the runners with their state, and the plain-http secret in the warn tint.
+const tabBar = root.childNodes[2];
+const secretsPanel = root.childNodes[3];
+const variablesPanel = root.childNodes[4];
+const setsPanel = root.childNodes[5];
+const table = secretsPanel.childNodes[0];
+const runnerBox = secretsPanel.childNodes[1];
+const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (rows.length !== 2) throw new Error("there are " + rows.length + " secret rows, not 2");
+const db = rows[0];
+if (!hasText(db, "The agent reads it")) throw new Error("the read secret does not say so");
+if (!hasText(db, "hcc-dev") || !hasText(db, "current") || !hasText(db, "older version")) throw new Error("the copies are not listed");
+if (!byTag(db, "button").some((b) => b.textContent === "copy now")) throw new Error("an older copy has no copy now");
+if (!hasText(db, "1 hour ago")) throw new Error("the row does not say when it changed");
+const gh = rows[1];
+if (!hasText(gh, "Added to requests to api.github.com")) throw new Error("the web secret does not name its hosts");
+if (!byTag(gh, "span").some((s) => cls(s) === "risk-tag" && s.textContent === "unencrypted")) throw new Error("plain http is not in the warn tint");
+
+// The runner-only list: a secret a runner holds but this page does not.
+if (!hasText(runnerBox, "old-key") || !hasText(runnerBox, "hcc-dev")) throw new Error("the runner-only list is missing");
+if (!byTag(runnerBox, "button").some((b) => b.textContent === "Remove from hcc-dev")) throw new Error("the runner-only row has no remove");
+
+// The row's menu holds Edit and Remove; Edit opens the dialog.
+const dots = byTag(table, "button").filter((b) => cls(b) === "row-menu");
+if (dots.length !== 2) throw new Error("there are " + dots.length + " row menus, not 2");
+dots[0].click();
+const pop = byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
+if (!pop) throw new Error("the row menu did not open");
+if (!byTag(pop, "button").some((b) => b.textContent === "Edit") || !byTag(pop, "button").some((b) => b.textContent === "Remove")) {
+  throw new Error("the row menu has no Edit and Remove");
+}
+byTag(pop, "button").find((b) => b.textContent === "Edit").click();
+if (!dialog.open || !hasText(dialog, "Update secret db-password")) throw new Error("Edit did not open the dialog");
+dialog.close();
+
+// Copy now asks before touching the runner that holds the older copy.
+byTag(db, "button").find((b) => b.textContent === "copy now").click();
+if (!dialog.open || !hasText(dialog, "Copy db-password to hcc-dev2?")) throw new Error("copy now did not open its dialog");
+dialog.close();
+
+// The Kind filter narrows to the web secrets, and the search finds by name.
+byTag(table, "button").find((b) => b.getAttribute("aria-label") === "Kind:").click();
+byTag(table, "button").find((b) => b.textContent === "web requests").click();
+let kept = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (kept.length !== 1 || !hasText(kept[0], "gh-token")) throw new Error("the Kind filter kept " + kept.length);
+byTag(table, "button").find((b) => b.textContent === "all").click();
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search secrets…");
+search.value = "db-";
+search.fire("input");
+kept = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (kept.length !== 1 || !hasText(kept[0], "db-password")) throw new Error("the search found " + kept.length);
+
+// The Variables tab: its own add button, its own table, the secrets panel away.
+byTag(tabBar, "button").find((b) => b.textContent === "Variables").click();
+if (!byTag(head, "button").some((b) => b.textContent === "+ New variable")) throw new Error("the head button did not follow the tab");
+if (!secretsPanel.hidden || variablesPanel.hidden) throw new Error("the panels did not follow the tab");
+if (history.url !== "#/credentials/variables") throw new Error("the tab did not deep-link: " + history.url);
+const vrows = byTag(variablesPanel.childNodes[0], "tr").filter((t) => cls(t).includes("row"));
+if (vrows.length !== 1 || !hasText(vrows[0], "DB_HOST") || !hasText(vrows[0], "db.lan")) throw new Error("the variable row is wrong");
+
+// The Sets tab: the summary and the note that says what a set does.
+byTag(tabBar, "button").find((b) => b.textContent === "Sets").click();
+if (!byTag(head, "button").some((b) => b.textContent === "+ New set")) throw new Error("the head button did not follow the tab");
+if (!hasText(setsPanel, "Choosing a set in an agent adds")) throw new Error("the sets note is missing");
+const srows = byTag(setsPanel.childNodes[1], "tr").filter((t) => cls(t).includes("row"));
+if (srows.length !== 1 || !hasText(srows[0], "Secret: db-password · Variable: DB_HOST")) throw new Error("the set summary is wrong");
 console.log("OK");
 `
 

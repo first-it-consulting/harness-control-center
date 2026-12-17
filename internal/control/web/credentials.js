@@ -1,11 +1,23 @@
 // Secrets and variables (ADR-0019, ADR-0020): reusable configuration kept
-// here and given to harnesses, laid out like GitHub's page of the same
-// name. Secrets are write-only and copied to a runner only when a harness
-// that uses them starts; the agent reads them, or (for API keys) never
-// sees them because the runner adds them to its requests. Variables are
-// not secret and shown as plain text.
+// here and given to agents. Secrets are write-only and copied to a runner
+// only when an agent that uses them starts; the agent reads them, or (for
+// API keys) never sees them because the runner adds them to its requests.
+// Variables are not secret and shown as plain text. Sets bundle the two
+// that are given together.
+//
+// The page wears the system's list: the head with the add button of the
+// open tab, a strip of numbers, and one table per tab - secrets, variables,
+// sets - each row's Edit and Remove in its dots. Below the secrets a card
+// lists the secrets a runner holds but this Control Center does not.
 
 import { addPicker, grantedRow } from "./pickers.js";
+import { listTable, pill, statRow, tabs } from "./components.js";
+
+const LEAD = "Reusable configuration your agents pick up by name: a secret is write-only and a runner gets one only when an agent that uses it starts there; a variable is plain text, for data that is not sensitive.";
+
+// The head's button and the tabs' ids, in the tabs' order.
+const TABS = [{ id: "secrets", label: "Secrets" }, { id: "variables", label: "Variables" }, { id: "sets", label: "Sets" }];
+const NEW_LABEL = { secrets: "+ New secret", variables: "+ New variable", sets: "+ New set" };
 
 // Presets for secrets the runner adds to web requests.
 const PRESETS = [
@@ -31,21 +43,132 @@ function ago(t) {
   return "just now";
 }
 
-const TABS = ["secrets", "variables", "sets"];
+// rowMenu is the row's dots: the quiet glyph at the end of the row and the
+// row's own actions over it, as the Agents and Network lists wear them.
+function rowMenu(h, name, items) {
+  const pop = h("div", { class: "row-pop", hidden: true },
+    items.map((it) => h("button", { type: "button", onclick: () => { pop.hidden = true; it.fn(); } }, it.label)));
+  return h("span", { class: "row-menu-wrap" },
+    h("button", {
+      class: "row-menu", type: "button", "aria-haspopup": "true",
+      "aria-label": "More for " + name,
+      onclick: () => { pop.hidden = !pop.hidden; },
+    }, "⋯"), pop);
+}
 
 export async function credentialsView(ui, tab) {
   const { h, set, show } = ui;
-  const page = { ui, tab: TABS.includes(tab) ? tab : "secrets", secrets: [], variables: [], sets: [] };
-  const body = h("div", {}, h("p", { class: "muted" }, "Loading…"));
-  const tabs = h("div", { class: "tabs", role: "tablist" });
-  show(
-    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Secrets and variables"),
-      h("p", { class: "muted" }, "Secrets and variables keep reusable configuration in one place for your harnesses. Secrets are for sensitive data: once saved they cannot be seen again here, they are kept readable only by you on this computer, and a runner gets one only when a harness that uses it starts there. Variables are shown as plain text and are for data that is not sensitive. Sets group secrets and variables you often give together, so a harness gets them in one step."))),
-    tabs, body);
+  const page = { ui, tab: TABS.some((t) => t.id === tab) ? tab : "secrets", secrets: [], variables: [], sets: [] };
+  const stats = h("div", {});
+  const tabBar = h("div", {});
+  const headBtn = h("button", { class: "primary", onclick: () => newFor(page) });
+
+  const secretsTable = listTable(h, {
+    searchPlaceholder: "Search secrets…",
+    columns: [
+      { key: "name", label: "Secret", render: (c) => h("b", {}, c.name) },
+      { key: "used", label: "Used as", render: (c) => (c.kind === "secret"
+        ? "The agent reads it"
+        : h("span", {}, "Added to requests to " + c.hosts.join(", "),
+          c.scheme === "http" ? h("span", { class: "risk-tag" }, "unencrypted") : null)) },
+      { key: "runners", label: "On runners", render: (c) => copyCell(page, c) },
+      { key: "updated", label: "Updated", cls: "nowrap", render: (c) => ago(c.updated) },
+      { key: "act", label: "", render: (c) => rowMenu(h, c.name, [
+        { label: "Edit", fn: () => editSecret(page, c) },
+        { label: "Remove", fn: () => removeSecret(page, c) },
+      ]) },
+    ],
+    rows: [],
+    filters: [
+      { id: "kind", label: "Kind:", value: "all",
+        options: [{ id: "all", label: "all" }, { id: "reads", label: "agent reads" }, { id: "web", label: "web requests" }],
+        match: (c, v) => v === "all" || (v === "reads" ? c.kind === "secret" : c.kind === "web") },
+    ],
+    empty: "No secret matches.",
+  });
+  // The secrets a runner holds but this page does not, filled once the
+  // runners have answered; empty until then, and then nothing at all.
+  const runnerBox = h("div", { class: "runner-box" });
+  const variablesTable = listTable(h, {
+    searchPlaceholder: "Search variables…",
+    columns: [
+      { key: "name", label: "Variable", render: (v) => h("b", {}, v.name) },
+      { key: "value", label: "Value", render: (v) => v.value },
+      { key: "updated", label: "Updated", cls: "nowrap", render: (v) => ago(v.updated) },
+      { key: "act", label: "", render: (v) => rowMenu(h, v.name, [
+        { label: "Edit", fn: () => editVariable(page, v) },
+        { label: "Remove", fn: () => removeVariable(page, v) },
+      ]) },
+    ],
+    rows: [],
+    empty: "No variable matches.",
+  });
+  const setsTable = listTable(h, {
+    searchPlaceholder: "Search sets…",
+    columns: [
+      { key: "name", label: "Set", render: (s) => h("b", {}, s.name) },
+      { key: "members", label: "Members", render: (s) => setSummary(s) },
+      { key: "updated", label: "Updated", cls: "nowrap", render: (s) => ago(s.updated) },
+      { key: "act", label: "", render: (s) => rowMenu(h, s.name, [
+        { label: "Edit", fn: () => editSet(page, s) },
+        { label: "Remove", fn: () => removeSet(page, s) },
+      ]) },
+    ],
+    rows: [],
+    empty: "No set matches.",
+  });
+  const panels = {
+    secrets: h("div", {}, secretsTable.el, runnerBox),
+    variables: h("div", {}, variablesTable.el),
+    sets: h("div", {},
+      h("p", { class: "muted" }, "Choosing a set in an agent adds each of its secrets and variables to that agent, one by one, as if chosen singly. The agent lists every one of them, and changing a set later does not change agents that already have its members."),
+      setsTable.el),
+  };
+  // The tab follows the hash and the head's button follows the tab, so the
+  // add button always adds what the open table lists.
+  const pick = (id) => {
+    page.tab = id;
+    set(tabBar, tabs(h, TABS, page.tab, pick));
+    panels.secrets.hidden = id !== "secrets";
+    panels.variables.hidden = id !== "variables";
+    panels.sets.hidden = id !== "sets";
+    set(headBtn, NEW_LABEL[id]);
+    history.replaceState(null, "", "#/credentials/" + id);
+  };
+  show(h("section", { class: "credentials-root" },
+    h("div", { class: "head head-side" },
+      h("div", {}, h("h1", {}, "Secrets & variables"), h("p", { class: "muted" }, LEAD)),
+      headBtn),
+    stats, tabBar, panels.secrets, panels.variables, panels.sets));
+  pick(page.tab);
+
+  function newFor(p) {
+    if (p.tab === "secrets") editSecret(p, null);
+    else if (p.tab === "variables") editVariable(p, null);
+    else editSet(p, null);
+  }
+
+  // The strip of numbers: how many of each there are, and the one fact a
+  // newcomer needs about each - a secret cannot be read back, a variable is
+  // plain text, a set is given in one step.
+  function paintStats() {
+    set(stats, statRow(h, [
+      { label: "Secrets", value: String(page.secrets.length),
+        sub: page.secrets.length === 0 ? "none yet" : "write-only, never shown again" },
+      { label: "Variables", value: String(page.variables.length),
+        sub: page.variables.length === 0 ? "none yet" : "shown as plain text" },
+      { label: "Sets", value: String(page.sets.length),
+        sub: page.sets.length === 0 ? "none yet" : "members given in one step" },
+    ]));
+  }
+
   page.render = () => {
-    set(tabs, ...TABS.map((t) => h("button", { type: "button", class: "tab" + (page.tab === t ? " active" : ""),
-      onclick: () => { page.tab = t; history.replaceState(null, "", "#/credentials/" + t); page.render(); } }, t[0].toUpperCase() + t.slice(1))));
-    set(body, page.tab === "secrets" ? secretsTab(page) : page.tab === "variables" ? variablesTab(page) : setsTab(page));
+    paintStats();
+    secretsTable.setRows(page.secrets);
+    variablesTable.setRows(page.variables);
+    setsTable.setRows(page.sets);
+    runnerBox.replaceChildren();
+    runnerOnly(page).then((el) => { if (el) runnerBox.append(el); });
   };
   page.reload = async () => {
     try {
@@ -54,7 +177,7 @@ export async function credentialsView(ui, tab) {
       page.variables = v.variables;
       page.sets = st.sets;
     } catch (err) {
-      set(body, h("div", { class: "error-box" }, err.message));
+      ui.fail(err);
       return;
     }
     page.render();
@@ -62,50 +185,19 @@ export async function credentialsView(ui, tab) {
   await page.reload();
 }
 
-// listBox is GitHub's box: a heading with its "New" button, rows, or an
-// empty state with the button.
-function listBox(ui, title, newLabel, onNew, rows, empty) {
-  const { h } = ui;
-  return h("section", { class: "stack" },
-    h("div", { class: "card-head" }, h("h2", {}, title), rows.length > 0 && h("button", { class: "primary", onclick: onNew }, newLabel)),
-    rows.length === 0
-      ? h("div", { class: "card empty-box" }, h("p", { class: "muted" }, empty), h("button", { class: "primary", onclick: onNew }, newLabel))
-      : h("div", { class: "card list" }, rows));
-}
-
-function secretsTab(page) {
-  const { ui } = page;
-  const { h, badge } = ui;
-  const rows = page.secrets.map((c) => h("div", { class: "list-row" },
-    h("div", { class: "list-main" },
-      h("strong", {}, c.name),
-      h("div", { class: "muted small" }, c.kind === "secret"
-        ? "The agent reads it (as a variable or a file, chosen in the harness)"
-        : ["Added to requests to ", c.hosts.join(", "), " — the agent never sees it", c.scheme === "http" ? " (unencrypted)" : ""].join("")),
-      Object.keys(c.runners).length > 0 && h("div", { class: "muted small" }, "On runners: ", Object.entries(c.runners).sort().flatMap(([r, state], i) =>
-        [i > 0 ? ", " : null, r, " ", state === "current" ? badge("current", "succeeded", "runner-current")
-            : [badge("older version", "queued", "runner-older"), " ",
-          h("button", { class: "link-button", onclick: () => copyNow(page, c, r) }, "copy now")]]))),
-    h("div", { class: "muted small" }, c.updated ? "Updated " + ago(c.updated) : ""),
-    h("div", { class: "actions" },
-      h("button", { title: "Change", onclick: () => editSecret(page, c) }, "Edit"),
-      h("button", { title: "Remove", onclick: () => removeSecret(page, c) }, "Remove"))));
-  const box = listBox(ui, "Secrets", "New secret", () => editSecret(page, null), rows, "There are no secrets yet.");
-  const others = h("div", {});
-  runnerOnly(page).then((card) => card && others.append(card));
-  return h("div", { class: "stack" }, box, others);
-}
-
-function variablesTab(page) {
-  const { ui } = page;
-  const { h } = ui;
-  const rows = page.variables.map((v) => h("div", { class: "list-row" },
-    h("div", { class: "list-main" }, h("strong", {}, v.name), h("div", { class: "muted small mono" }, v.value)),
-    h("div", { class: "muted small" }, "Updated " + ago(v.updated)),
-    h("div", { class: "actions" },
-      h("button", { onclick: () => editVariable(page, v) }, "Edit"),
-      h("button", { onclick: () => removeVariable(page, v) }, "Remove"))));
-  return listBox(ui, "Variables", "New variable", () => editVariable(page, null), rows, "There are no variables yet.");
+// copyCell lists the runner copies of a secret: the name as a chip, its
+// state, and - for a copy an agent has not picked up since - the button
+// that brings it up to date now.
+function copyCell(page, c) {
+  const { h } = page.ui;
+  const entries = Object.entries(c.runners).sort();
+  if (entries.length === 0) return h("span", { class: "muted" }, "none yet");
+  return h("div", { class: "run-copies" }, entries.map(([r, state]) => h("span", { class: "run-copy" },
+    h("span", { class: "prov" }, r),
+    state === "current"
+      ? pill(h, "current", "ok")
+      : h("span", {}, pill(h, "older version", "warn"), " ",
+        h("button", { class: "link-button", onclick: () => copyNow(page, c, r) }, "copy now")))));
 }
 
 function dialogForm(ui, title, fields, submit, submitLabel = "Save") {
@@ -149,7 +241,7 @@ function editSecret(page, existing) {
     h("label", {}, "Only to these hosts", hosts, help(h, "Exact host names, separated by commas. It is never sent anywhere else.")),
     h("div", { class: "row" }, h("label", {}, "Connection", scheme), h("label", {}, "Port", port)),
     h("div", { class: "row" }, h("label", {}, "Header", header), h("label", {}, "Before the value", prefix)));
-  const warn = h("div", { class: "warn-box" }, "The agent can read this secret, and a misled agent could send it to any host its harness may reach. Prefer a token that can do little.");
+  const warn = h("div", { class: "warn-box" }, "The agent can read this secret, and a misled agent could send it to any host its agent may reach. Prefer a token that can do little.");
   const fill = (p) => {
     hosts.value = p.hosts;
     scheme.value = p.scheme;
@@ -183,10 +275,10 @@ function editSecret(page, existing) {
   }
   sync();
   dialogForm(ui, existing ? "Update secret " + existing.name : "New secret", [
-    h("label", {}, "Name", name, help(h, "Lowercase letters, digits and '-'. Harnesses pick it by this name.")),
+    h("label", {}, "Name", name, help(h, "Lowercase letters, digits and '-'. Agents pick it by this name.")),
     h("label", {}, "Secret", value),
-    h("fieldset", { class: "choice" }, h("legend", {}, "How harnesses use it"),
-      h("label", { class: "check" }, reads, "The agent reads it: as an environment variable or a file, chosen in each harness"),
+    h("fieldset", { class: "choice" }, h("legend", {}, "How agents use it"),
+      h("label", { class: "check" }, reads, "The agent reads it: as an environment variable or a file, chosen in each agent"),
       h("label", { class: "check" }, requests, "Only add it to web requests to certain hosts: the agent never sees it (best for API keys)")),
     web, warn,
   ], async () => {
@@ -211,7 +303,7 @@ function removeSecret(page, c) {
   const { h, api, say } = ui;
   const runners = Object.keys(c.runners);
   dialogForm(ui, "Remove secret " + c.name + "?", [
-    h("p", {}, "Harnesses that use " + c.name + " can no longer get it."),
+    h("p", {}, "Agents that use " + c.name + " can no longer get it."),
     runners.length > 0 && h("p", { class: "muted" }, "The copies on " + runners.join(", ") + " stay until you remove them there (listed under \"Only on a runner\")."),
   ], async () => {
     await api("DELETE", "/api/credentials/" + encodeURIComponent(c.name));
@@ -246,7 +338,7 @@ function copyNow(page, c, runner) {
   const { h, api, say } = ui;
   const pw = passwordBox(ui, runner);
   dialogForm(ui, "Copy " + c.name + " to " + runner + "?", [
-    h("p", {}, runner + " has an older version. Harnesses copy it anyway when they start; this does it now, e.g. for its schedules."),
+    h("p", {}, runner + " has an older version. Agents copy it anyway when they start; this does it now, e.g. for its schedules."),
     pw.box,
   ], async () => {
     const body = { runner };
@@ -267,7 +359,7 @@ function copyNow(page, c, runner) {
 }
 
 // runnerOnly lists secrets a runner has but this Control Center does not
-// keep (added on the runner before).
+// keep (added on the runner before), as a card under the secrets table.
 async function runnerOnly(page) {
   const { ui } = page;
   const { h, api } = ui;
@@ -284,12 +376,13 @@ async function runnerOnly(page) {
     .catch(() => {})));
   if (found.length === 0) return null;
   found.sort((a, b) => (a.runner.name + a.c.name).localeCompare(b.runner.name + b.c.name));
-  return h("section", { class: "stack" },
-    h("h2", {}, "Only on a runner"),
-    h("p", { class: "muted" }, "Added on a runner before. Harnesses there can still use them. To keep one here instead, add a secret with the same name and its value; it then replaces the runner's copy."),
-    h("div", { class: "card list" }, found.map(({ runner, c }) => h("div", { class: "list-row" },
-      h("div", { class: "list-main" }, h("strong", {}, c.name), h("div", { class: "muted small" }, "on " + runner.name + (c.hosts.length > 0 ? ", for " + c.hosts.join(", ") : ""))),
-      h("div", { class: "actions" }, h("button", { onclick: () => removeFromRunner(page, runner, c) }, "Remove from " + runner.name))))));
+  return h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Only on a runner")),
+    h("p", { class: "muted" }, "Added on a runner before. Agents there can still use them. To keep one here instead, add a secret with the same name and its value; it then replaces the runner's copy."),
+    found.map(({ runner, c }) => h("div", { class: "list-row" },
+      h("div", { class: "list-main" }, h("strong", {}, c.name),
+        h("div", { class: "muted small" }, "on " + runner.name + (c.hosts.length > 0 ? ", for " + c.hosts.join(", ") : ""))),
+      h("div", { class: "actions" }, h("button", { class: "button", onclick: () => removeFromRunner(page, runner, c) }, "Remove from " + runner.name)))));
 }
 
 function removeFromRunner(page, runner, c) {
@@ -297,7 +390,7 @@ function removeFromRunner(page, runner, c) {
   const { h, api, say } = ui;
   const pw = passwordBox(ui, runner.ssh);
   dialogForm(ui, "Remove " + c.name + " from " + runner.name + "?", [
-    h("p", {}, "Harnesses on " + runner.name + " that use it will be refused until it is there again."),
+    h("p", {}, "Agents on " + runner.name + " that use it will be refused until it is there again."),
     pw.box,
   ], async () => {
     const body = {};
@@ -329,7 +422,7 @@ function editVariable(page, existing) {
   }
   dialogForm(ui, existing ? "Update variable " + existing.name : "New variable", [
     h("label", {}, "Name", name, help(h, "As the agent sees it: letters, digits and _, e.g. DB_HOST.")),
-    h("label", {}, "Value", value, help(h, "Not secret: shown here and in every harness that uses it. Use a secret for passwords and tokens.")),
+    h("label", {}, "Value", value, help(h, "Not secret: shown here and in every agent that uses it. Use a secret for passwords and tokens.")),
   ], async () => {
     await api("PUT", "/api/variables/" + encodeURIComponent(name.value), { value: value.value });
     say((existing ? "Updated " : "Added ") + name.value + ".");
@@ -341,7 +434,7 @@ function removeVariable(page, v) {
   const { ui } = page;
   const { h, api, say } = ui;
   dialogForm(ui, "Remove variable " + v.name + "?", [
-    h("p", {}, "Harnesses that use it keep their copy until you change them."),
+    h("p", {}, "Agents that use it keep their copy until you change them."),
   ], async () => {
     await api("DELETE", "/api/variables/" + encodeURIComponent(v.name));
     say("Removed " + v.name + ".");
@@ -349,25 +442,9 @@ function removeVariable(page, v) {
   }, "Remove");
 }
 
-// --- sets: a picking aid for harnesses ---
+// --- sets: a picking aid for agents ---
 
-function setsTab(page) {
-  const { ui } = page;
-  const { h } = ui;
-  const rows = page.sets.map((st) => h("div", { class: "list-row" },
-    h("div", { class: "list-main" },
-      h("strong", {}, st.name),
-      h("div", { class: "muted small" }, setSummary(st))),
-    h("div", { class: "muted small" }, "Updated " + ago(st.updated)),
-    h("div", { class: "actions" },
-      h("button", { onclick: () => editSet(page, st) }, "Edit"),
-      h("button", { onclick: () => removeSet(page, st) }, "Remove"))));
-  return h("div", { class: "stack" },
-    h("p", { class: "muted" }, "Choosing a set in a harness adds each of its secrets and variables to that harness, one by one, as if chosen singly. The harness lists every one of them, and changing a set later does not change harnesses that already have its members."),
-    listBox(ui, "Sets", "New set", () => editSet(page, null), rows, "There are no sets yet."));
-}
-
-// setSummary lists a set's members in one line.
+// setSummary lists a set's members in one line. Exported for its test.
 export function setSummary(st) {
   const parts = [];
   if (st.secrets.length > 0) parts.push((st.secrets.length === 1 ? "Secret: " : "Secrets: ") + st.secrets.join(", "));
@@ -375,6 +452,8 @@ export function setSummary(st) {
   return parts.join(" · ");
 }
 
+// editSet is exported for its test: the set dialog's pickers and its
+// password-manager opt-out are pinned there, not here.
 export function editSet(page, existing) {
   const { ui } = page;
   const { h, api, say } = ui;
@@ -447,7 +526,7 @@ function removeSet(page, st) {
   const { ui } = page;
   const { h, api, say } = ui;
   dialogForm(ui, "Remove set " + st.name + "?", [
-    h("p", {}, "Its secrets and variables stay, and so do harnesses that were given them."),
+    h("p", {}, "Its secrets and variables stay, and so do agents that were given them."),
   ], async () => {
     await api("DELETE", "/api/sets/" + encodeURIComponent(st.name));
     say("Removed the set " + st.name + ".");
