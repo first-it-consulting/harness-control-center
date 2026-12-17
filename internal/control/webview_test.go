@@ -2296,7 +2296,7 @@ if (!rows[0].textContent.includes("I wrote <b>answer.txt</b>")) {
   throw new Error("the agent's text is not shown as text: " + rows[0].textContent);
 }
 if (rows[1].tagName !== "details") throw new Error("a tool call must be one line that opens");
-if (!rows[2].textContent.includes("you")) throw new Error("a message is not labelled: " + rows[2].textContent);
+if (!rows[2].textContent.includes("You")) throw new Error("a message is not labelled: " + rows[2].textContent);
 // A second poll with nothing new must not repeat anything.
 await timers[0]();
 if (log.childNodes.length !== 4) throw new Error("rows were duplicated: " + log.childNodes.length);
@@ -2425,7 +2425,7 @@ if (!say(find(view.root, ".session-send-actions")).includes("End session")) {
 const dcol = find(view.root, ".agent-col");
 const dcls = (c) => (c.className || "").toString();
 const dAsk = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-asks"));
-const dMid = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-main"));
+const dMid = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-tabpanel"));
 if (!(dAsk >= 0 && dAsk < dMid)) throw new Error("the desktop moved the asks below the conversation");
 
 // The panel: what it runs on, what it may reach, what it may spend, and what
@@ -2437,17 +2437,17 @@ if (!say(panel).includes("opus")) throw new Error("the panel does not say which 
 const said = (el) => (el.childNodes || [])
   .filter((c) => !(c.className || "").split(" ").includes("tip"))
   .map((c) => c.textContent || "").join("").trim();
-const hosts = byClass(panel, "agent-host");
+const hosts = byClass(view.root, "agent-host");
 if (hosts.length !== 2 || said(hosts[0]) !== "api.example.com") {
   throw new Error("May reach is wrong: " + hosts.map((x) => said(x)).join("/"));
 }
 if (!hosts[0].getAttribute("title") || !hosts[0].getAttribute("aria-describedby")) {
   throw new Error("a host is listed without saying what it is about it");
 }
-if (!say(panel).includes("your own network")) throw new Error("private-network access is not said out loud");
-if (!say(panel).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(panel).slice(0, 90));
-if (!say(panel).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(panel).slice(0, 120));
-const runRows = byClass(panel, "agent-run");
+if (!say(view.root).includes("your own network")) throw new Error("private-network access is not said out loud");
+if (!say(view.root).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(view.root).slice(0, 90));
+if (!say(view.root).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(view.root).slice(0, 120));
+const runRows = byClass(view.root, "agent-run");
 if (runRows.length !== 10) throw new Error("Runs shows " + runRows.length + " rows, want the last 10");
 if (!linkTo(runRows[0], "#/agent/my%20agent/r/")) throw new Error("a run in the panel is not a link to that run");
 
@@ -2509,7 +2509,7 @@ CONSOLE_LINES.push("2026-11-18T20:30.15 [job-1:main] Successfully started microv
   "HCC-RESULT-BEGIN", "HCC-RESULT-END exit=0", "reboot: Power down");
 view = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
 if (!say(view.root).includes("The agent printed nothing.")) {
-  throw new Error("an empty answer is not said: " + say(find(view.root, ".agent-main")).slice(0, 120));
+  throw new Error("an empty answer is not said: " + say(find(view.root, ".agent-tabpanel")).slice(0, 120));
 }
 CONSOLE_LINES.length = 0;
 CONSOLE_LINES.push(...full);
@@ -2560,9 +2560,9 @@ if (say(panelH).includes("It has no network")) {
 }
 if (!say(panelH).includes("Cannot tell")) throw new Error("the panel does not say it does not know: " + say(panelH));
 
-// What the panel describes is the stored harness, which a person may have
-// edited since this run started. It has to say so.
-if (!say(find(view.root, ".agent-panel")).includes("stored harness")) {
+// What the page describes is the stored harness, which a person may have
+// edited since this run started. The tab that shows it has to say so.
+if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("stored harness")) {
   throw new Error("the panel does not say what it describes");
 }
 
@@ -2584,8 +2584,12 @@ const viewT = agentView({ ...deps, api: withTrigger },
   { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
 await viewT.load();
 if (button(viewT.root, "Run now")) throw new Error("a scheduled harness offers Run now, which would add a schedule under a plain yes");
-const schedLink = linkTo(viewT.root, "#/harness/");
-if (!schedLink || !say(schedLink).toLowerCase().includes("schedule")) {
+// The Edit link also points at the harness page: the schedule link is the
+// one whose own words say schedule.
+const schedLink = walk(viewT.root).find((c) => c.tagName === "a" &&
+  String(c.getAttribute("href") || "").startsWith("#/harness/") &&
+  (c.textContent || "").toLowerCase().includes("schedule"));
+if (!schedLink) {
   throw new Error("a scheduled harness gives no way to add its schedule where that is confirmed");
 }
 
@@ -2729,7 +2733,11 @@ if (agentHash({ harness: "a b", runner: "r/x", id: "job 1" }) !== "#/agent/a%20b
 // A supervised agent names who watches it, and an answered gate says who
 // decided it, and why.
 view = await render("waiting", { session: true, supervisor: "boss" });
-if (!say(find(view.root, ".agent-panel")).includes("Supervised by: boss")) {
+// The card's facts are a label column and a value column, as the mockup's
+// card is: the pair, not one run of words.
+const supKv = (byClass(find(view.root, ".agent-panel"), "agent-kv")[0].childNodes || [])
+  .map((c) => (c.textContent || "").trim());
+if (!supKv.includes("Supervised by") || !supKv.includes("boss")) {
   throw new Error("the panel does not say who supervises this agent: " + say(find(view.root, ".agent-panel")));
 }
 const asksText = say(find(view.root, ".agent-asks"));
@@ -2746,7 +2754,9 @@ view = await render("waiting", { session: true, supervise: {
   approvalsAt: [new Date(Date.now() - day * 2).toISOString(), new Date(Date.now() - day / 2).toISOString()],
   maxPerDay: 5,
 } });
-const ptext = say(find(view.root, ".agent-panel"));
+// The count lives in the tab that says what the harness allows, not in the
+// right column of facts.
+const ptext = say(byClass(view.root, "agent-tabpanel")[2]);
 if (!ptext.includes("Approved in the last day: 1 of 5")) {
   throw new Error("the panel does not count the approvals: " + ptext);
 }
@@ -2760,7 +2770,7 @@ if (!posted.some((p) => p === "POST /api/runners/r/jobs/job-1/revoke-approve")) 
 }
 view = await render("waiting", { session: true, supervise: { approveRevoked: true, maxPerDay: 5 } });
 if (button(view.root, "Take away approving")) throw new Error("approving already taken away is offered again");
-if (!say(find(view.root, ".agent-panel")).includes("taken away")) {
+if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("taken away")) {
   throw new Error("the panel does not say approving was taken away");
 }
 
@@ -2774,6 +2784,132 @@ if (say(find(view.root, ".agent-panel")).includes("Approved in the last day")) {
   throw new Error("the panel counts approvals that cannot exist");
 }
 
+console.log("OK");
+`
+
+// TestAgentPageTabsAndRightColumn checks the agent page as the mockup draws
+// it: a header with the name, its state in a pill and the ways to act, a
+// one-line meta, four tabs of which one shows at a time, and a right column
+// of four cards - the session, the budget with its bar, the reach and the
+// tools - beside the conversation.
+func TestAgentPageTabsAndRightColumn(t *testing.T) {
+	runViewTest(t, agentTabsBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+const agentTabsBody = `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+
+const CHECK = {
+  valid: true, name: "my agent", target: "server:hcc-dev", risk: "high",
+  reasons: ["it can connect to 2 named hosts"], explain: ["It may reach 2 addresses."], trigger: "",
+  reach: { hosts: [{ host: "api.example.com", ports: [443] }, { host: "*.files.example.com", ports: [443] }], private: true },
+  maxCostUSD: 1.0, maxTokens: 1000000,
+};
+function job(state, extra) {
+  return Object.assign({ id: "job-1", harness: "my agent", runner: "r", state: state, model: "opus",
+    created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
+    usage: { inputTokens: 20000, outputTokens: 2055, costUSD: 0.0, costKnown: true } }, extra || {});
+}
+const runs = [];
+// /api/jobs answers newest first, so the list runs that way too.
+for (let i = 0; i < 14; i++) runs.push(job("succeeded", { id: "job-" + (13 - i) }));
+const api = async (method, path, body) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness\nname: my agent\n", check: CHECK };
+  if (path === "/api/agents") {
+    return { agents: [{ name: "my agent", description: "Prints the installed tree version", status: "waiting", runner: "r" }], errors: {} };
+  }
+  if (path === "/api/jobs") return { jobs: runs, errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path.endsWith("/console")) {
+    return { text: "HCC-TOOLS installed: tree, make\nHCC-RESULT-BEGIN\nhi\nHCC-RESULT-END exit=0" };
+  }
+  if (path.endsWith("/session")) {
+    return { events: [
+      { seq: 1, at: "2026-12-02T00:05:00Z", kind: "text", author: "user", text: "tree --version" },
+      { seq: 2, at: "2026-12-02T00:05:01Z", kind: "tool", author: "agent", text: "Bash: tree --version" },
+      { seq: 3, at: "2026-12-02T00:05:02Z", kind: "tool_result", author: "agent", text: "tree v2.3.2" },
+      { seq: 4, at: "2026-12-02T00:05:03Z", kind: "text", author: "agent", text: "The installed version is tree v2.3.2." },
+      { seq: 5, at: "2026-12-02T00:05:04Z", kind: "turn_end", author: "system", text: "" },
+    ] };
+  }
+  if (path.endsWith("/jobs/job-1")) return job("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "17 s", fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
+  confirmRun: async () => true,
+};
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (el, cls) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const button = (el, text) => walk(el).find((c) => c.tagName === "button" && c.textContent === text) || null;
+const linkTo = (el, hrefStart) =>
+  walk(el).find((c) => c.tagName === "a" && String(c.getAttribute("href") || "").startsWith(hrefStart)) || null;
+
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+await view.load();
+
+// The header: the name, its state in a pill, and the ways to act.
+const head = find(root, ".agent-top");
+if (!head) throw new Error("there is no header");
+if (!say(head).includes("my agent")) throw new Error("the header does not name the agent: " + say(head));
+if (!byClass(head, "pill").length) throw new Error("the header has no state pill");
+if (!linkTo(root, "#/harness/")) throw new Error("the header has no Edit");
+if (!button(root, "Run now")) throw new Error("the header has no Run now");
+if (!walk(root).some((c) => (c.className || "").toString().split(" ").includes("row-menu-wrap"))) {
+  throw new Error("the header has no row menu");
+}
+// The one-line meta under it says what it does and where it runs.
+if (!hasText(root, "runs on r")) throw new Error("the meta does not say where it runs");
+if (!hasText(root, "Prints the installed tree version")) throw new Error("the meta does not say what it does");
+
+// The four tabs, in the mockup's order, and the Runs tab counts the runs.
+const tabEls = byClass(root, "tab");
+const labels = tabEls.map((t) => t.textContent);
+if (labels.length !== 4) throw new Error("the tabs are " + labels.join("/"));
+if (labels[0] !== "Conversation" || labels[1].indexOf("Runs (14") !== 0
+  || labels[2] !== "What it may do" || labels[3] !== "Definition") {
+  throw new Error("the tabs are " + labels.join("/"));
+}
+
+// One panel at a time, and the conversation is the one that shows first.
+const panels = byClass(root, "agent-tabpanel");
+if (panels.length !== 4) throw new Error("there are " + panels.length + " tab panels");
+if (panels.filter((p) => p.hidden !== true).length !== 1) throw new Error("more than one panel shows");
+if (panels[0].hidden !== false) throw new Error("the conversation does not show first");
+if (!find(panels[0], ".session-send")) throw new Error("a live session has no way to answer it");
+
+// Definition holds the stored YAML as text.
+tabEls[3].click();
+if (panels[0].hidden !== true || panels[3].hidden !== false) throw new Error("Definition did not switch");
+if (panels[3].textContent.indexOf("kind: Harness") < 0) throw new Error("Definition does not hold the YAML");
+
+// Runs holds the last runs, as links to them.
+tabEls[1].click();
+if (panels[1].hidden !== false) throw new Error("Runs did not switch");
+if (!linkTo(panels[1], "#/agent/my%20agent/r/job-13")) throw new Error("Runs does not link the runs");
+
+// What it may do holds the reach and the limits.
+tabEls[2].click();
+if (panels[2].hidden !== false) throw new Error("What it may do did not switch");
+if (panels[2].textContent.indexOf("api.example.com") < 0) throw new Error("What it may do does not say the reach");
+if (panels[2].textContent.indexOf("$1.00") < 0) throw new Error("What it may do does not say the spend limit");
+
+// The right column: the four cards, as the mockup stacks them.
+const side = find(root, ".agent-side");
+if (!side) throw new Error("there is no right column");
+for (const t of ["This session", "Budget", "May reach", "Tools in the sandbox"]) {
+  if (!hasText(side, t)) throw new Error("the right column has no " + t + " card");
+}
+if (say(side).indexOf("opus") < 0) throw new Error("the right column does not say the model");
+if (!byClass(side, "agent-bar").length) throw new Error("the budget has no bar");
+if (!byClass(side, "agent-tag").length) throw new Error("the right column has no tags");
 console.log("OK");
 `
 
@@ -3544,7 +3680,7 @@ if ((panel.className || "").toString().split(" ").includes("sheet-open")) throw 
 // reads as the last thing in the column, not as a header over it.
 const col = el((c) => (c.className || "").toString().split(" ").includes("agent-col"));
 const cls = (c) => (c.className || "").toString();
-const midIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-main"));
+const midIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-tabpanel"));
 const askIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-asks"));
 if (!(midIdx >= 0 && askIdx > midIdx)) throw new Error("the phone put the approval above the conversation");
 // The reply row replies; it does not end sessions.
@@ -3553,9 +3689,12 @@ if (!sendRow) throw new Error("no reply row");
 if (walk(sendRow).some((c) => c.tagName === "button" && c.textContent === "End session")) {
   throw new Error("End session sits in the phone reply row");
 }
-// Details carries it instead, and it works.
-const end = walk(panel).find((c) => c.tagName === "button" && c.textContent === "End session");
-if (!end) throw new Error("no End session in the phone Details sheet");
+// The dots menu in the header carries it instead, and it works.
+const menu = el((c) => c.tagName === "button" && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+if (!menu) throw new Error("the phone header has no dots menu");
+menu.click();
+const end = walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+if (!end) throw new Error("no End session in the phone dots menu");
 end.click();
 await new Promise((r) => setTimeout(r, 0));
 if (!posted.includes("POST /api/runners/r/jobs/job-1/end")) throw new Error("End session posted nothing");
@@ -6179,15 +6318,15 @@ const deps = {
   plural: (n, w) => n + " " + w, sessionView, remote: false,
   confirmRun: async () => true,
 };
-for (const [risk, cls] of [["low", "badge low"], ["medium", "badge medium"], ["high", "badge high"]]) {
+// The meta line wears the mockup's risk tag: its words and its level in the
+// class, so the colour follows the level.
+for (const [risk, cls] of [["low", "risk low"], ["medium", "risk medium"], ["high", "risk"]]) {
   CHECK = { valid: true, name: "my agent", target: "server:r", risk, reasons: [], explain: ["Runs the agent on r."] };
   const root = document.createElement("div");
   const view = agentView(deps, { harness: "my agent", runner: "r", id: "j1", root });
   if (view.load) await view.load();
-  const row = walk(root).find((c) => c.className === "agent-row" && (c.childNodes[0].textContent || "").startsWith("Risk:"));
-  if (!row) throw new Error("no Risk row for " + risk);
-  const span = walk(row).find((c) => c.tagName === "span");
-  if (!span || span.className !== cls) throw new Error(risk + " badge class: " + (span && span.className));
+  const chip = walk(root).find((c) => c.className === cls && (c.textContent || "") === risk + " risk");
+  if (!chip) throw new Error("no risk tag for " + risk);
 }
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})

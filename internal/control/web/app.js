@@ -619,7 +619,7 @@ async function agentPage(harness, runner, id) {
   }
   const root = h("div", {});
   show(root);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
     { harness, runner: runner || "", id: id || "", root });
   const tick = async () => {
     await page.load();

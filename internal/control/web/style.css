@@ -370,8 +370,10 @@ a.card:hover { border-color: var(--muted); }
   border-bottom: 2px solid transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+/* The mockup's card titles are 12px, not a rem below it: both mockups
+   write them at 12. */
 .card .card-title { margin: 0 0 0.5rem; display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem;
-  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .card .card-title a { color: var(--accent); font-weight: 500; letter-spacing: 0; text-transform: none; }
 /* A link in a card is accent coloured and ununderlined, like the mockup;
    the underline comes back on hover and focus, where a person looks. */
@@ -827,6 +829,97 @@ dialog .form-stack > *, dialog .form-stack { min-width: 0; }
    message. */
 textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-bg); }
 .session-send-actions { display: flex; gap: 0.5rem; }
+
+/* --- the agent page (the mockup's agent page): the header with its pill
+   and actions, the one meta line, and the split of a conversation card
+   beside a right column of four cards. --- */
+.agent-top { margin-bottom: 6px; }
+.agent-top h1 { font-size: 22px; margin: 0; }
+.agent-head-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.agent-head-pill { margin-top: 4px; }
+.agent-top .actions { gap: 8px; }
+/* The mockup's run button wears its play glyph; it rides in the sheet so
+   the button's own words stay the words the tests and readers use. */
+.agent-top .actions button.primary::before { content: "▶ "; }
+.agent-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  color: var(--muted); margin: 4px 0 18px; }
+.agent-meta b { color: var(--text); font-weight: 600; }
+/* The mockup's risk tag: a small tinted rectangle, not the pill badges
+   wear. */
+.risk { display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 7px;
+  background: #ef444422; color: var(--bad); }
+.risk.low { background: #22c55e22; color: var(--ok); }
+.risk.medium { background: #eab30822; color: var(--warn); }
+.agent-split { grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
+/* A tab panel is a grid item: without min-width 0 the nowrap tool lines
+   set its min-content and push the column wider than the grid gives it. */
+.agent-tabpanel { min-width: 0; }
+.agent-side { display: flex; flex-direction: column; gap: 14px; }
+/* The right column's quiet sentences are a size under the body, as the
+   mockup's cards write them. */
+.agent-side .agent-note { font-size: 13px; }
+.agent-kv { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; }
+.agent-kv span:nth-child(odd) { color: var(--muted); }
+/* The model is a value, not a label: it keeps the text colour even in the
+   mono face. */
+.agent-kv .mono { color: var(--text); }
+.agent-budget-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.agent-bar { height: 6px; border-radius: 4px; background: var(--border); overflow: hidden;
+  margin: 6px 0 4px; }
+.agent-bar i { display: block; height: 100%; background: var(--accent); }
+.agent-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
+  border-radius: 6px; padding: 1px 7px; margin: 2px 4px 2px 0; }
+.agent-yaml { margin: 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The conversation card: the mockup's chat and composer inside one card,
+   so the card carries no padding of its own - the chat's padding is the
+   card's padding, and the composer's border is the card's divider. */
+.agent-chat { padding: 0; overflow: hidden; }
+.session-bare { display: flex; flex-direction: column; }
+.session-bare .session-log { display: flex; flex-direction: column; padding: 16px; gap: 12px;
+  max-height: 470px; border: 0; border-radius: 0; background: transparent; }
+.session-bare .session-row { border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 14px; background: var(--bg); }
+.session-bare .session-row.agent, .session-bare .session-row.message,
+.session-bare .session-row.supervisor { border-left: 1px solid var(--border); }
+/* Your own words sit at the right, in the accent wash, as the mockup's
+   "you" message does. */
+.session-bare .session-row.user { background: var(--accent-bg); border-color: transparent;
+  align-self: flex-end; max-width: 70%; }
+.session-bare .session-meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.session-bare .session-meta .session-who { color: var(--text); font-weight: 600; }
+/* The clock sits beside the name, as the mockup's who line has it, not at
+   the far right of the box. */
+.session-bare .session-meta .session-at { margin-left: 0; }
+/* Your own words in the body face; the agent's keep the mono one. */
+.session-bare .session-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-bare .session-meta .session-who::after { content: "·"; margin: 0 4px;
+  font-weight: 400; color: var(--muted); }
+.session-bare .session-text, .session-bare .session-full { font-size: 13px; }
+/* Tool calls are one compact grey line: the glyph the mockup writes, the
+   tool's name, then what it was given or handed back. */
+.session-bare .session-row.tool, .session-bare .session-row.tool_result {
+  background: transparent; border: 1px dashed var(--border); border-radius: 8px;
+  padding: 8px 12px; font: 12px var(--mono); color: var(--muted); }
+.session-bare .session-row.tool > summary::before { content: "▸ "; }
+.session-bare .session-row.tool_result > summary::before { content: "◂ "; }
+/* One line with an ellipsis, as the mockup's tool lines are: the brief
+   shrinks instead of dropping to a second line. */
+.session-bare .session-row.tool > summary, .session-bare .session-row.tool_result > summary {
+  flex-wrap: nowrap; }
+.session-bare .session-row.tool summary b, .session-bare .session-row.tool_result summary b {
+  color: var(--text); }
+.session-bare .session-row.tool .session-brief,
+.session-bare .session-row.tool_result .session-brief { flex: 0 1 auto; }
+.session-bare .session-line { font-size: 12px; }
+/* The composer: one row, the field growing, the buttons at the right. The
+   field wears the same tokens as every other input on the page: the
+   mockup's composer field is one of them. */
+.session-bare .session-send { border-top: 1px solid var(--border); padding: 12px 16px;
+  display: flex; gap: 10px; align-items: flex-end; }
+.session-bare .session-send textarea { flex: 1; width: auto; min-height: 42px; resize: none;
+  font: inherit; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); }
+.session-bare .session-send-actions { display: flex; gap: 8px; flex: none; }
 
 /* The sidebar's agents area: a heading, its rows, and a hint that says how
    much there is to do. */
