@@ -318,7 +318,7 @@ export function agentView(deps, opts) {
     // so, and Escape is the way back out.
     side.setAttribute("role", "dialog");
     side.setAttribute("aria-modal", "true");
-    side.setAttribute("aria-label", "Agent details");
+    side.setAttribute("aria-label", "Session details");
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && sheetOpen) setSheet(false);
     });
@@ -327,13 +327,22 @@ export function agentView(deps, opts) {
     sheetOpen = on;
     side.className = "agent-side agent-panel" + (on ? " sheet-open" : "");
     sheetScrim.hidden = !on;
-    detailsBtn.textContent = on ? "Close details" : "Details";
+    detailsBtn.textContent = on ? "Close session details" : "Session details";
     detailsBtn.setAttribute("aria-expanded", on ? "true" : "false");
   }
   const detailsBtn = h("button", {
     class: "details-button", type: "button", "aria-expanded": "false",
     onclick: () => setSheet(!sheetOpen),
-  }, "Details");
+  }, "Session details");
+  // The session column belongs to the conversation: the Settings tab wears
+  // the form at the full width, so the column and the button that opens
+  // its sheet step aside while it is worn.
+  function paintChrome() {
+    const onSettings = tab === "settings";
+    side.hidden = onSettings;
+    detailsBtn.hidden = onSettings;
+    if (onSettings && sheetOpen) setSheet(false);
+  }
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
   root.replaceChildren(head, meta, offWarn, tabBar,
@@ -435,7 +444,15 @@ export function agentView(deps, opts) {
         const cls = (c.className || "").split(" ");
         return cls.includes("tab") && cls.includes("active");
       });
-      if (act && act.scrollIntoView) act.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (act && act.scrollIntoView) {
+        act.scrollIntoView({ block: "nearest", inline: "nearest" });
+        // Not flush against the edge: the active word keeps a breath of
+        // padding, so the strip never reads as cut off mid-word.
+        const lr = list.getBoundingClientRect();
+        const ar = act.getBoundingClientRect();
+        if (ar.right > lr.right - 16) list.scrollLeft += ar.right - (lr.right - 16);
+        else if (ar.left < lr.left + 16) list.scrollLeft -= (lr.left + 16) - ar.left;
+      }
     };
     go();
     // The page can grow a scrollbar a tick later - the settings form mounts
@@ -463,6 +480,7 @@ export function agentView(deps, opts) {
     tab = pick;
     for (const p of panelOrder) p.hidden = true;
     panels[tab].hidden = false;
+    paintChrome();
     if (tab === "settings") drawSettings();
     paintTabs(lastMine);
     const want = "#/agent/" + encodeURIComponent(harness) + "/" + tab;
@@ -601,6 +619,7 @@ export function agentView(deps, opts) {
     // The Settings tab wears the form, mounted the first time it shows.
     if (tab === "settings") drawSettings();
     drawSide(c, j, hasCheck);
+    paintChrome();
     // The first draw answers the address: a deep link to a tab other than
     // the first brings its word into view on the phone's scrolling strip.
     if (firstDraw) {

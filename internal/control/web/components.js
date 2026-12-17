@@ -216,8 +216,11 @@ export function saveBar(h, opts) {
   const el = h("div", { class: "save-bar" }, note, discard, save);
   // The three states a form can be in, and the words and colours each wears.
   let state = "clean";
+  // A form can also be blocked: a field the server would refuse (a name it
+  // cannot hold) keeps Save dead however dirty the form is.
+  let blocked = false;
   function paint() {
-    save.disabled = state !== "dirty";
+    save.disabled = state !== "dirty" || blocked;
     discard.hidden = state !== "dirty";
     note.textContent = state === "dirty" ? "Unsaved changes"
       : state === "saved" ? "✓ Saved"
@@ -232,8 +235,12 @@ export function saveBar(h, opts) {
     state = "saved";
     paint();
   }
+  function setBlocked(on) {
+    blocked = Boolean(on);
+    paint();
+  }
   setDirty(Boolean(opts.dirty));
-  return { el, setDirty, setSaved };
+  return { el, setDirty, setSaved, setBlocked };
 }
 
 // byProblem puts the rows that need a person first and keeps the order of

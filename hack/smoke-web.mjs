@@ -364,6 +364,72 @@ try {
       console.log("#/runners row menu".padEnd(21) + theme.padEnd(9) + "clean");
     }
   }
+  // The Settings tab's YAML view in the real app: the textarea holds the
+  // stored harness as the server encodes it - apiVersion, metadata, spec -
+  // not the stub's one-line fixture.
+  phase = "settings yaml";
+  for (const theme of ["graphite", "light"]) {
+    await evalJS(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    const mark = problems.length;
+    const res = await evalJS(`(async () => {
+      location.hash = "#/agent/smoke-agent/settings";
+      await new Promise((r) => setTimeout(r, 900));
+      const sw = [...document.querySelectorAll("#view .segmented button")].find((b) => b.textContent === "YAML");
+      if (!sw) return "no Form / YAML switch";
+      sw.click();
+      await new Promise((r) => setTimeout(r, 400));
+      const ta = document.querySelector("#view textarea.yaml");
+      if (!ta || ta.hidden) return "no yaml view";
+      const v = ta.value || "";
+      const bad = [];
+      for (const word of ["apiVersion:", "metadata:", "spec:"]) {
+        if (v.indexOf(word) < 0) bad.push("the yaml lacks " + word);
+      }
+      return bad.length ? bad.join("; ") : "clean";
+    })()`, true);
+    const got = problems.slice(mark);
+    if (res !== "clean" || got.length) {
+      problems.push({ phase: "settings yaml (" + theme + ")", text: String(res) });
+      console.log("settings yaml".padEnd(21) + theme.padEnd(9) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    } else {
+      console.log("settings yaml".padEnd(21) + theme.padEnd(9) + "clean");
+    }
+  }
+  // The agents row menu's Edit lands on the agent's Settings tab.
+  phase = "agents edit";
+  for (const theme of ["graphite", "light"]) {
+    await evalJS(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    const mark = problems.length;
+    const res = await evalJS(`(async () => {
+      location.hash = "#/agents";
+      await new Promise((r) => setTimeout(r, 700));
+      const row = [...document.querySelectorAll("table.list-table tr.row")]
+        .find((r) => (r.textContent || "").includes("smoke-agent"));
+      if (!row) return "no smoke-agent row";
+      const dots = row.querySelector("button.row-menu");
+      if (!dots) return "the row wears no menu";
+      dots.click();
+      await new Promise((r) => setTimeout(r, 250));
+      const layer = document.body.querySelector(".row-pop-layer");
+      if (!layer) return "the menu did not open";
+      const edit = [...layer.querySelectorAll(".row-menu-item")].find((b) => (b.textContent || "") === "Edit");
+      if (!edit) return "the menu has no Edit";
+      edit.click();
+      await new Promise((r) => setTimeout(r, 700));
+      const bad = [];
+      if (location.hash !== "#/agent/smoke-agent/settings") bad.push("Edit landed on " + location.hash);
+      const act = document.querySelector("#view .tab.active");
+      if (!act || act.textContent !== "Settings") bad.push("the active tab is " + (act && act.textContent));
+      return bad.length ? bad.join("; ") : "clean";
+    })()`, true);
+    const got = problems.slice(mark);
+    if (res !== "clean" || got.length) {
+      problems.push({ phase: "agents edit (" + theme + ")", text: String(res) });
+      console.log("agents edit".padEnd(21) + theme.padEnd(9) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    } else {
+      console.log("agents edit".padEnd(21) + theme.padEnd(9) + "clean");
+    }
+  }
   // The row guard on the two lists whose rows open a page: the dots open
   // their menu and leave the hash alone, and the row's name opens the page
   // - the click that belongs to the row and the click that belongs to its

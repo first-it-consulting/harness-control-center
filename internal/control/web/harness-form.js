@@ -155,6 +155,7 @@ export async function harnessEditor(ui, name, template, opts) {
 
   await loadCredentials(ed);
   render(ed);
+  validateName(ed);
   await encode(ed);
 }
 
@@ -169,6 +170,25 @@ function changed(ed, rerender) {
   if (ed.onDirty) ed.onDirty(true);
   if (rerender) render(ed);
   schedule(ed, () => encode(ed));
+}
+
+// NAME_RE is the server's syntax for metadata.name (internal/spec/validate.go):
+// 1-63 lowercase letters, digits or '-', starting and ending with a letter
+// or digit. The form answers it as it is typed: a name the server would
+// refuse says so under the field at once and keeps Save dead.
+const NAME_RE = /^[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?$/;
+
+function validateName(ed) {
+  const name = get(ed.doc, "metadata.name") || "";
+  const ok = NAME_RE.test(name);
+  if (ed.nameErr) {
+    ed.nameErr.hidden = ok;
+    ed.nameErr.textContent = ok ? "" : (name === ""
+      ? "Give the agent a name."
+      : "Names are 1-63 lowercase letters, digits or '-', starting and ending with a letter or digit.");
+  }
+  if (ed.bar) ed.bar.setBlocked(!ok);
+  return ok;
 }
 
 async function encode(ed) {
@@ -299,6 +319,7 @@ async function discard(ed) {
     render(ed);
     await encode(ed);
     if (ed.bar) ed.bar.setDirty(false);
+    validateName(ed);
     if (ed.onDirty) ed.onDirty(false);
   } catch (err) {
     ed.ui.fail(err);
@@ -442,8 +463,11 @@ function basics(ed) {
   if (savedImage === "base") {
     imageOpts.unshift(["base", IMAGE_LABELS.base, { disabled: true }]);
   }
+  const nameEl = text(ed, "metadata.name", { required: true, pattern: NAME_RE.source, placeholder: "my-agent" });
+  ed.nameErr = h("p", { class: "field-error", hidden: true });
+  nameEl.addEventListener("input", () => validateName(ed));
   return [
-    h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-agent" }),
+    h("label", {}, "Name", nameEl, ed.nameErr,
       help(h, "Lowercase letters, digits and '-'. Saving under a new name makes a copy.")),
     h("label", {}, "Description", text(ed, "metadata.description", { placeholder: "What this agent is for (optional)" })),
     h("div", { class: "row" },

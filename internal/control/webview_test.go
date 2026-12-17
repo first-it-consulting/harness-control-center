@@ -3449,7 +3449,7 @@ const api = async (method, path, body) => {
   return {};
 };
 const deps = {
-  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  h, api, fail: (e) => { globalThis.__fail = String((e && e.message) || e); }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
   confirmRun: async () => true,
@@ -3868,7 +3868,9 @@ globalThis.location = { hash: "", assign: () => {} };
 
 const CHECK = {
   valid: true, name: "my agent", target: "server:hcc-dev", risk: "high",
-  reasons: ["it can connect to 2 named hosts"], explain: ["It may reach 2 addresses."], trigger: "",
+  // The real reasons start with the verb (internal/policy/explain.go): the
+  // panel prefixes "Because it ".
+  reasons: ["can connect to 2 named hosts"], explain: ["It may reach 2 addresses."], trigger: "",
   reach: { hosts: [{ host: "api.example.com", ports: [443] }, { host: "*.files.example.com", ports: [443] }], private: true },
   maxCostUSD: 1.0, maxTokens: 1000000,
 };
@@ -3889,7 +3891,9 @@ const DOC = {
 const runs = [];
 // /api/jobs answers newest first, so the list runs that way too.
 for (let i = 0; i < 14; i++) runs.push(job("succeeded", { id: "job-" + (13 - i) }));
+const calls = [];
 const api = async (method, path, body) => {
+  calls.push(method + " " + path);
   if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness\nname: my agent\n", check: CHECK };
   if (path === "/api/agents") {
     return { agents: [{ name: "my agent", description: "Prints the installed tree version", status: "waiting", runner: "r" }], errors: {} };
@@ -3983,6 +3987,18 @@ const bar = byClass(panels[3], "save-bar")[0];
 if (!bar) throw new Error("the Settings tab has no save bar");
 const saveBtn = byClass(bar, "save-btn")[0];
 if (!saveBtn || saveBtn.disabled !== true) throw new Error("the save bar saves before anything changed");
+// The session column belongs to the conversation: on Settings it and the
+// button that opens its sheet step aside.
+const sideEl = find(root, ".agent-side");
+const detailsEl = find(root, ".details-button");
+if (!sideEl || sideEl.hidden !== true) throw new Error("the session column shows on the Settings tab");
+if (!detailsEl || detailsEl.hidden !== true) throw new Error("the details button shows on the Settings tab");
+if ((detailsEl.textContent || "") !== "Session details") throw new Error("the details button does not say what it opens");
+// The check panel reads the reason the way the policy says it.
+if (panels[3].textContent.indexOf("Because it can connect to 2 named hosts") < 0) {
+  throw new Error("the check panel does not read the reason: TAIL=" + panels[3].textContent.slice(-300));
+}
+if (panels[3].textContent.indexOf("it it") >= 0) throw new Error("the check panel doubles the it");
 const switchBox = byClass(panels[3], "segmented")[0];
 if (!switchBox) throw new Error("there is no Form / YAML switch");
 const sw = (word) => [...switchBox.childNodes].find((b) => b.textContent === word);
@@ -4002,6 +4018,19 @@ for (const fn of firstInput.listeners.input || []) fn({});
 await tick(10);
 if (saveBtn.disabled !== false) throw new Error("a change did not wake the save bar");
 if ((byClass(bar, "save-note")[0].textContent || "").indexOf("Unsaved") < 0) throw new Error("the bar does not say what changed");
+// A name the server would refuse says so under the field at once and keeps
+// Save dead; fixing it puts both back.
+firstInput.value = "my agent";
+for (const fn of firstInput.listeners.input || []) fn({});
+await tick(10);
+const nameErr = byClass(panels[3], "field-error")[0];
+if (!nameErr || nameErr.hidden !== false) throw new Error("a name with a space shows no error");
+if (saveBtn.disabled !== true) throw new Error("an invalid name does not keep Save dead");
+firstInput.value = "my-agent";
+for (const fn of firstInput.listeners.input || []) fn({});
+await tick(10);
+if (nameErr.hidden !== true) throw new Error("a fixed name keeps the error");
+if (saveBtn.disabled !== false) throw new Error("a fixed name does not wake Save");
 // Leaving with changes asks: a No keeps the page, a Yes walks on.
 globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[1].click(); };
 tabEls[0].click();
@@ -4022,12 +4051,14 @@ byClass(bar2, "save-discard")[0].click();
 await tick(10); await tick(10);
 if (save2.disabled !== true) throw new Error("Discard did not put the form back");
 const inp2 = walk(panels[3]).find((c) => c.tagName === "input" && (c.listeners.input || []).length);
-inp2.value = "changed again";
+inp2.value = "changed-again";
 for (const fn of inp2.listeners.input || []) fn({});
 await tick(10);
+const errNow = byClass(panels[3], "field-error")[0];
+if (errNow.hidden !== true) throw new Error("validateName did not answer: nlisteners=" + (inp2.listeners.input || []).length + " errText=" + (errNow.textContent || "") );
 save2.click();
 await tick(10); await tick(10);
-if ((byClass(bar2, "save-note")[0].textContent || "").indexOf("Saved") < 0) throw new Error("the save did not answer the bar");
+if ((byClass(bar2, "save-note")[0].textContent || "").indexOf("Saved") < 0) throw new Error("the save did not answer the bar: " + (globalThis.__fail || "no fail") + " note=" + (byClass(bar2, "save-note")[0].textContent || "") + " calls=" + calls.join(",") + " disabled=" + save2.disabled + " errHidden=" + (byClass(panels[3], "field-error")[0] || {}).hidden + " errText=" + ((byClass(panels[3], "field-error")[0] || {}).textContent || "") + " inp2val=" + inp2.value + " inp2isName=" + (inp2.getAttribute("name") || "?"));
 // The address names the tab: a deep link opens on it.
 globalThis.location.hash = "#/agent/my agent/settings";
 const root2 = document.createElement("div");
@@ -4040,6 +4071,8 @@ if (panels2.length !== 4 || panels2[3].hidden !== false) throw new Error("the se
 // Runs holds the last runs, as links to them.
 tabEls[1].click();
 if (panels[1].hidden !== false) throw new Error("Runs did not switch");
+if (sideEl.hidden !== false) throw new Error("the session column does not come back");
+if (detailsEl.hidden !== false) throw new Error("the details button does not come back");
 if (!linkTo(panels[1], "#/job/r/job-13")) throw new Error("Runs does not link the runs");
 
 // What it may do holds the reach and the limits.
@@ -5240,12 +5273,12 @@ const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", ro
 await view.load();
 const el = (pred) => walk(root).find(pred);
 if (el((c) => c.tagName === "a" && c.textContent === "Edit")) throw new Error("a phone offers to edit a harness");
-const details = el((c) => c.tagName === "button" && c.textContent === "Details");
-if (!details) throw new Error("no Details button on the phone agent page");
+const details = el((c) => c.tagName === "button" && c.textContent === "Session details");
+if (!details) throw new Error("no Session details button on the phone agent page");
 details.click();
 const panel = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-panel"));
 if (!panel || !(panel.className || "").toString().split(" ").includes("sheet-open")) throw new Error("Details did not open the sheet");
-if (details.textContent !== "Close details") throw new Error("the button did not follow the sheet");
+if (details.textContent !== "Close session details") throw new Error("the button did not follow the sheet");
 details.click();
 if ((panel.className || "").toString().split(" ").includes("sheet-open")) throw new Error("the sheet did not close");
 // The conversation is the page: it comes first, and the pending approval
