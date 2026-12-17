@@ -399,9 +399,11 @@ a.card:hover { border-color: var(--muted); }
    pill sized to its words, the caret 4px after the value it follows. The
    .chip rule's own gap and label margin are out here: the words sit one
    space apart, not one chip's worth. */
+/* The chip's words are the search box's words: the same size and colour,
+   so the two sit on one line at the same height. */
 .chip.table-filter-wrap { position: relative; display: inline-flex; align-items: center;
   gap: 4px; border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--card); padding: 7px 12px; color: var(--muted); font-size: 13px; }
+  background: var(--card); padding: 7px 12px; color: var(--muted); font-size: 14px; }
 .chip.table-filter-wrap .chip-label { margin-right: 0; }
 .chip.table-filter-wrap .chip-value { background: none; border: 0; padding: 0; color: inherit;
   font: inherit; cursor: pointer; }
@@ -425,11 +427,16 @@ a.card:hover { border-color: var(--muted); }
 /* break-word, not anywhere: a long name still wraps, but a short cell
    (a price, a runner) keeps its width and never breaks mid-number. */
 .table-wrap table.list-table td.cell { white-space: normal; overflow-wrap: break-word; }
-.table-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 4px;
+/* The foot is one run: the count and the pager sit together at the right
+   with single spaces, so the flex gap is zero and the margins space it. */
+.table-foot { display: flex; align-items: center; gap: 0; flex-wrap: wrap; padding: 12px 4px;
   color: var(--muted); font-size: 14px; }
 /* The count and the pager sit together at the right, as the mockup puts
    them; the rows-per-page menu alone stays at the left. */
-.table-foot .page-count { margin-left: auto; }
+.table-foot .page-count { margin: 0 0.125em 0 auto; }
+/* The footer's rows-per-page menu is plain text in the mockup: no border,
+   no fill, the footer's own size and colour, the same list behind it. */
+.table-foot .table-filter-wrap { border: 0; background: none; padding: 0; font-size: 14px; }
 /* The pager as the mockup writes it: plain glyphs in the footer's own
    colour, the chosen page the only one lit. */
 /* One space between the glyphs, as the mockup's single text run has: a
@@ -438,7 +445,7 @@ a.card:hover { border-color: var(--muted); }
   background: none; border: 0; }
 .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .page-btn.on { color: var(--text); font-weight: 600; }
-.page-gap { color: var(--muted); margin: 0 0.125em; }
+.page-gap { color: var(--muted); margin: 0 0.125em; white-space: nowrap; }
 .page-pages { display: inline-flex; align-items: center; gap: 0; }
 .table-empty { color: var(--muted); text-align: center; padding: 1.5rem 1rem; }
 /* The sign a sortable header wears: a faint two-way arrow while the column
