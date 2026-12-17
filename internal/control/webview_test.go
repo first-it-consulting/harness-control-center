@@ -2182,7 +2182,17 @@ const table = root.childNodes[2];
 const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
 if (rows.length !== 3) throw new Error("there are " + rows.length + " policy rows, not 3");
 const github = rows[0];
-if (byTag(github, "span").filter((x) => cls(x) === "agent-tag").length !== 5) throw new Error("the github row does not list all its hosts");
+// The chip cap: three hosts in the cell, the rest behind "+2 more", which
+// opens the whole list - the column keeps its width, the list stays whole.
+const ghTags = byTag(github, "span").filter((x) => cls(x) === "agent-tag").map((x) => x.textContent);
+if (ghTags.length !== 3) throw new Error("the github row wears " + ghTags.length + " host chips, not 3");
+const ghMore = byTag(github, "button").find((b) => cls(b).includes("chip-more"));
+if (!ghMore || ghMore.textContent !== "+2 more") throw new Error("the github row has no +2 more button");
+ghMore.click();
+if (!dialog.open) throw new Error("+2 more did not open the list");
+if (byTag(dialog, "span").filter((x) => cls(x) === "agent-tag").length !== 5) throw new Error("the opened list is not whole");
+if (byTag(dialog, "input").length) throw new Error("a five-host list is too short to search");
+dialog.close();
 if (!hasText(github, "GitHub: the site, its API and downloads")) throw new Error("the github row has no description");
 if (!hasText(github, "2 agents")) throw new Error("the github row does not count its agents");
 const nas = rows[2];
@@ -2443,6 +2453,53 @@ const plain = listTable(h, { columns: [{ key: "name", label: "Name" }], rows: [{
 const ptr = plain.el.querySelectorAll(".row")[0];
 if ((ptr.className || "").split(" ").includes("navrow")) throw new Error("a row that does not navigate wears navrow");
 if (ptr.getAttribute("tabindex")) throw new Error("a row that does not navigate is a tab stop");
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+// TestWebChipCap pins the chip cap: a cell wears at most three chips and a
+// "+N more" that opens the whole list, and a list long enough to be worth
+// searching wears a search in the dialog.
+func TestWebChipCap(t *testing.T) {
+	runViewTest(t, `
+const { chipCap } = await import(new URL("__COMPONENTS_JS__"));
+const cls = (el) => el.className || "";
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const ui = { h, say: () => {}, fail: (e) => { throw e; } };
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const chip = (x) => h("span", { class: "agent-tag" }, x);
+
+// Three or fewer: the chips and no button at all.
+const few = chipCap(h, ui, ["a", "b", "c"], chip, {});
+if (byTag(few, "span").filter((x) => cls(x) === "agent-tag").length !== 3) throw new Error("three chips are not worn");
+if (byTag(few, "button").length) throw new Error("a short list has no +N more");
+
+// More than three: three chips and a button that opens the whole list.
+const many = chipCap(h, ui, Array.from({ length: 12 }, (_, i) => "tool-" + i), chip,
+  { title: "Tools", name: (x) => x });
+if (byTag(many, "span").filter((x) => cls(x) === "agent-tag").length !== 3) throw new Error("the cell wears more than three chips");
+const more = byTag(many, "button")[0];
+if (more.textContent !== "+9 more") throw new Error("the button reads " + more.textContent);
+more.click();
+if (!dialog.open) throw new Error("+9 more did not open the list");
+if (byTag(dialog, "span").filter((x) => cls(x) === "agent-tag").length !== 12) throw new Error("the opened list is not whole");
+const search = byTag(dialog, "input")[0];
+if (!search) throw new Error("a twelve-item list is worth searching");
+search.value = "tool-1";
+for (const fn of search.listeners.input || []) fn({});
+if (byTag(dialog, "span").filter((x) => cls(x) === "agent-tag").length !== 3) throw new Error("the search did not narrow to tool-1, tool-10, tool-11");
 console.log("OK");
 `, map[string]string{"COMPONENTS_JS": "components.js"})
 }

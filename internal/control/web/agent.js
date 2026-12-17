@@ -10,7 +10,7 @@
 // here, not in a banner somewhere else, because the question is about this
 // run.
 
-import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
+import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { TERMINAL, plainState } from "./states.js";
 import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
@@ -801,14 +801,16 @@ export function agentView(deps, opts) {
       card(h, "May reach",
         hosts.length === 0 && hasCheck
           ? h("p", { class: "muted" }, "It has no network.")
-          : h("div", { class: "agent-tags" }, hosts.map((host) => tip(h("span", { class: "agent-tag" }, host.host),
+          : chipCap(h, deps, hosts, (host) => tip(h("span", { class: "agent-tag" }, host.host),
             "It may connect to " + host.host + " on port " +
-            (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
+            (host.ports || [443]).join(", ") + ", and to nothing else it does not name."),
+            { title: "Hosts this agent may reach", name: (x) => x.host }),
         !hasCheck ? h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.")
           : reach.private ? h("p", { class: "muted agent-note" }, "Nothing else on the internet. May also reach your own network.") : null),
       card(h, "Tools in the sandbox",
         toolsFromConsole(consoleText.textContent).length
-          ? h("div", { class: "agent-tags" }, toolsFromConsole(consoleText.textContent).map((t) => h("span", { class: "agent-tag" }, t)))
+          ? chipCap(h, deps, toolsFromConsole(consoleText.textContent), (t) => h("span", { class: "agent-tag" }, t),
+            { title: "Tools reported in the sandbox", name: (x) => x })
           : h("p", { class: "muted" }, "Nothing reported yet.")));
   }
 

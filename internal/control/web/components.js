@@ -622,3 +622,44 @@ export function listTable(h, opts) {
     setEmpty(text) { opts.empty = text; draw(); },
   };
 }
+// chipCap lays a list of chips out the way a fleet reads: at most three,
+// then a "+N more" that opens the whole list - searchable once the list is
+// long enough to be worth searching. A cell that lists one chip per runner,
+// agent or host must not grow with the fleet; the list behind the button
+// is the same list, whole, so nothing is hidden, only folded.
+export function chipCap(h, ui, items, render, opts) {
+  const o = opts || {};
+  const shown = items.slice(0, 3);
+  const rest = items.length - shown.length;
+  return h("div", { class: "chip-cap" },
+    ...shown.map((x) => render(x)),
+    rest > 0 ? h("button", {
+      class: "link-button chip-more", type: "button",
+      title: "Show all " + items.length,
+      onclick: () => chipList(ui, o.title || "All", items, render, o.name),
+    }, "+" + rest + " more") : null);
+}
+
+// chipList is the whole list behind "+N more": every chip in one dialog,
+// and a search over the names once the list is long enough to be worth
+// searching. Exported for the pages that build their own list button.
+export function chipList(ui, title, items, render, nameOf) {
+  const { h } = ui;
+  const dialog = document.getElementById("dialog");
+  const name = nameOf || ((x) => String(x));
+  const search = items.length > 10
+    ? h("input", { type: "search", placeholder: "Filter…", "aria-label": "Filter", autocomplete: "off" })
+    : null;
+  const list = h("div", { class: "chip-cap-list" });
+  const paint = () => {
+    const q = search ? search.value.trim().toLowerCase() : "";
+    const keep = q ? items.filter((x) => name(x).toLowerCase().includes(q)) : items;
+    list.replaceChildren(...keep.map((x) => render(x)));
+  };
+  if (search) search.addEventListener("input", paint);
+  paint();
+  dialog.replaceChildren(h("div", { class: "form-stack" },
+    h("h1", {}, title), search, list,
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => dialog.close() }, "Close"))));
+  dialog.showModal();
+}

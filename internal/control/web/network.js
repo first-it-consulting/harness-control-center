@@ -1,5 +1,5 @@
 import { ask } from "./ask.js";
-import { listTable, rowMenu, statRow } from "./components.js";
+import { chipCap, listTable, rowMenu, statRow } from "./components.js";
 // Network policies: named sets of hosts an agent may reach, defined once
 // and attached to harnesses. Attaching copies a policy's hosts into the
 // harness, so every runner enforces exactly what the harness says.
@@ -44,8 +44,12 @@ export async function networkView(ui) {
           p.private ? h("span", { class: "risk-tag" }, "own network") : null),
         p.description ? h("div", { class: "muted small about-only" }, p.description) : null) },
       { key: "about", label: "About", cls: "detail col-about", render: (p) => p.description || h("span", { class: "muted" }, UNKNOWN) },
-      { key: "hosts", label: "Hosts", cls: "detail", render: (p) => h("div", { class: "agent-tags" },
-        p.hosts.map((r) => h("span", { class: "agent-tag" }, hostText(r)))) },
+      // A policy may name many hosts; the cell wears three of them and a
+      // "+N more" that opens the whole list, because a column that grows
+      // with the policy grows past its width.
+      { key: "hosts", label: "Hosts", cls: "detail", render: (p) => chipCap(h, ui, p.hosts,
+        (r) => h("span", { class: "agent-tag" }, hostText(r)),
+        { title: "Hosts " + p.name + " may reach", name: hostText }) },
       { key: "used", label: "Used by", cls: "nowrap", render: (p) => (p.usedBy.length === 0
         ? h("span", { class: "muted" }, "not attached")
         : p.usedBy.length + (p.usedBy.length === 1 ? " agent" : " agents")) },

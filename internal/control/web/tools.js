@@ -12,7 +12,7 @@
 // asked once per visit, not on every refresh: they change rarely, and a
 // hundred runner calls every five seconds is waste.
 
-import { dot, emptyState, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
+import { chipCap, dot, emptyState, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
 import { MIRROR_PLAIN, mirrorText } from "./toolcache.js";
 import { TOOL_SETS } from "./harness-form.js";
 
@@ -71,15 +71,19 @@ function mirrorCell(h, v) {
   return text;
 }
 
-// blockedCell is the Blocked tools column: the names as tags, all of them,
-// never cut - a blocked tool that is hidden is a brake nobody can see. A
-// runner that did not answer says nothing (a dash); a runner whose settings
-// could not be asked says nothing too, because a brake that was not read
-// is not a brake that is absent; a runner with an empty list says "none".
-function blockedCell(h, row) {
+// blockedCell is the Blocked tools column: the names as tags. A runner that
+// blocks forty tools still wears three and a "+N more" that opens the whole
+// list - a blocked tool that is hidden is a brake nobody can see, so the
+// list is never cut, only folded behind one click. A runner that did not
+// answer says nothing (a dash); a runner whose settings could not be asked
+// says nothing too, because a brake that was not read is not a brake that
+// is absent; a runner with an empty list says "none".
+function blockedCell(ui, row) {
+  const { h } = ui;
   if (!row.v.status || row.deny === undefined) return quiet(h, UNKNOWN);
   if (row.deny.length === 0) return quiet(h, EMPTY);
-  return h("div", { class: "tool-tags" }, row.deny.map((n) => h("span", { class: "tool-tag" }, n)));
+  return chipCap(h, ui, row.deny, (n) => h("span", { class: "tool-tag" }, n),
+    { title: "Tools blocked on " + row.v.name, name: (x) => x });
 }
 
 export async function toolsView(ui, tab) {
@@ -129,7 +133,7 @@ export async function toolsView(ui, tab) {
           ? plural(row.v.status.toolCache.packages, "package")
           : quiet(h, row.v.status ? EMPTY : UNKNOWN)),
       },
-      { key: "blocked", label: "Blocked tools", render: (row) => blockedCell(h, row) },
+      { key: "blocked", label: "Blocked tools", render: (row) => blockedCell(ui, row) },
       {
         key: "act", label: "", cls: "col-act",
         render: (row) => rowMenu(h, row.v.name, [
@@ -151,7 +155,8 @@ export async function toolsView(ui, tab) {
       { key: "name", label: "Set", render: (s) => h("b", {}, s.name) },
       {
         key: "tools", label: "Tools",
-        render: (s) => h("div", { class: "tool-tags" }, s.tools.map((t) => h("span", { class: "tool-tag" }, t))),
+        render: (s) => chipCap(h, ui, s.tools, (t) => h("span", { class: "tool-tag" }, t),
+          { title: "Tools in " + s.name, name: (x) => x }),
       },
     ],
     rows: TOOL_SETS,
