@@ -19,6 +19,14 @@ import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
 
+// waitingNote is the sentence a runner wears when some of its runs are
+// sessions waiting for a person. The runner counts those as running already
+// - their VM stays up until the session ends - so this says which they are,
+// and a full runner reads as two questions owed instead of busy work.
+const waitingNote = (st) => (st && st.waiting
+  ? " · " + st.waiting + (st.waiting === 1 ? " session" : " sessions") + " waiting for you"
+  : "");
+
 // runnerFields returns the inputs for a runner entry, filled from ref, and
 // a function that reads them back. The page passes its h() and the ssh
 // aliases it knows: the fields are built outside a view, so they cannot
@@ -80,7 +88,9 @@ function problemOf(s) {
   if (s.ref.installing) return ["installing…", "mute"];
   if (!s.st) return ["not answering", "bad"];
   if (s.st.killed) return ["stopped", "mute"];
-  if (s.st.queued > 0) return ["full, " + s.st.queued + " waiting", "warn"];
+  // Queued says its own word now: "waiting" belongs to the sessions that
+  // wait for a person, and a pill must not wear two meanings.
+  if (s.st.queued > 0) return ["full, " + s.st.queued + " queued", "warn"];
   if (s.st.maxConcurrent && s.st.running >= s.st.maxConcurrent) return ["full", "warn"];
   return null;
 }
@@ -453,7 +463,7 @@ export async function runnersView(ui) {
           { id: "all", label: "all" },
           { id: "answering", label: "answering" },
           { id: "down", label: "not answering" },
-          { id: "full", label: "full or waiting" },
+          { id: "full", label: "full or queued" },
         ],
         match: (s, v) => v === "all"
           || (v === "answering" && Boolean(s.st))
@@ -498,7 +508,7 @@ export async function runnersView(ui) {
       // The sort key is the count, not the words: "10 of 12" must not land
       // before "2 of 4" under the cell's text.
       { key: "jobs", label: "Jobs", sortable: true, sortValue: (s) => (s.st ? s.st.running : -1),
-        render: (s) => s.st ? s.st.running + " of " + s.st.maxConcurrent : "—" },
+        render: (s) => s.st ? s.st.running + " of " + s.st.maxConcurrent + waitingNote(s.st) : "—" },
       {
         key: "version", label: "Version", sortable: true,
         render: (s) => {
@@ -546,11 +556,17 @@ export async function runnersView(ui) {
     const down = states.filter((s) => Boolean(s.v) && !s.ref.installing && !s.st).length;
     const running = states.reduce((n, s) => n + (s.st ? s.st.running : 0), 0);
     const slots = states.reduce((n, s) => n + (s.st ? s.st.maxConcurrent : 0), 0);
+    const waiting = states.reduce((n, s) => n + (s.st && s.st.waiting ? s.st.waiting : 0), 0);
     const updates = states.filter((s) => updOf(s)).length;
     set(stats, statRow(h, [
       { label: "Runners", value: String(allRefs.length), sub: answered + " answering" },
       { label: "Not answering", value: String(down), cls: down ? "bad" : undefined, sub: down ? "see the rows below" : "none" },
-      { label: "Jobs running", value: String(running), sub: "of " + slots + " slots" },
+      {
+        label: "Jobs running", value: String(running),
+        sub: "of " + slots + " slots" + (waiting
+          ? " · " + waiting + (waiting === 1 ? " session" : " sessions") + " waiting for you"
+          : ""),
+      },
       { label: "Need an update", value: String(updates), cls: updates ? "warn" : undefined, sub: "older than this Control Center" },
     ]));
     table.el.hidden = allRefs.length === 0;
@@ -831,7 +847,8 @@ export async function runnerView(ui, name, tab0) {
         h("div", { class: "error-box" }, r.error)),
       st && h("dl", { class: "facts" },
         h("dt", {}, "State"), h("dd", {}, statePill(h, r)),
-        h("dt", {}, "Jobs"), h("dd", {}, st.running + " running, " + st.queued + " waiting"),
+        h("dt", {}, "Jobs"), h("dd", {},
+          st.running + " running, " + st.queued + " queued" + waitingNote(st)),
         h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
         h("dt", {}, "Tool mirror"), h("dd", {}, mirrorText(st)),
         h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),

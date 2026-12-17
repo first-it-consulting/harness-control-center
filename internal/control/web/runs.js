@@ -9,8 +9,10 @@
 // in the state pill's tooltip. The row opens its job - by a click anywhere
 // on it for a mouse, and by the quiet "open" link for a keyboard.
 
-import { dot, emptyState, listTable, pageHeader, statRow } from "./components.js";
+import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./components.js";
 import { TERMINAL, plainState, why } from "./states.js";
+import { OPEN, isOpenSession, queuedReason, startedAt } from "./slots.js";
+import { ask } from "./ask.js";
 
 const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
 
@@ -37,12 +39,14 @@ const DOT_KIND = { ok: "g", warn: "y", bad: "r", info: "n", mute: "n" };
 
 // STATE_OPTIONS are the state views the chip offers, in the words a person
 // uses; STATE_MATCH says which runs each one keeps. "stopped" gathers the
-// three ways a run can be stopped by its own limits.
+// three ways a run can be stopped by its own limits, and "needs_you" the
+// open sessions: the runs waiting for a person.
 const STATE_OPTIONS = [
   { id: "", label: "all" },
   { id: "failed", label: "failed" },
   { id: "stopped", label: "stopped" },
   { id: "active", label: "running or waiting" },
+  { id: "needs_you", label: "waiting for you" },
   { id: "succeeded", label: "finished" },
 ];
 const STATE_MATCH = {
@@ -50,6 +54,7 @@ const STATE_MATCH = {
   failed: (j) => j.state === "failed",
   stopped: (j) => ["timed_out", "over_budget", "cancelled"].includes(j.state),
   active: (j) => !TERMINAL.has(j.state),
+  needs_you: (j) => OPEN.has(j.state),
   succeeded: (j) => j.state === "succeeded",
 };
 
@@ -74,16 +79,22 @@ export function runsURL(state, runner) {
 // stateCell is the State column: the state's pill with its sentence (the
 // word alone says nothing to a newcomer) and, when the run has an error,
 // that error under the pill - why it ended, in the row's own words, with
-// the full sentence in the pill's tooltip. The error lives here rather
-// than in a column of its own so the row stays one line of pills and words
-// at a laptop width, and it never wears more than two of them.
-function stateCell(h, j) {
+// the full sentence in the pill's tooltip. A queued run wears the reason
+// it is queued in the same place: which runner is full and who holds its
+// slots, so a queue is never a word without a story. The message lives
+// here rather than in a column of its own so the row stays one line of
+// pills and words at a laptop width, and it never wears more than one.
+function stateCell(h, j, reason) {
   const kind = pillKind(j.state);
-  const said = Boolean(j.error);
+  const said = j.error || reason || "";
   const cell = h("div", { class: "runs-state" },
-    h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + j.error : "") },
+    h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + said : "") },
       dot(h, DOT_KIND[kind] || "n"), " " + plainState(j.state)));
-  if (said) cell.append(h("div", { class: "runs-msg" }, h("span", { class: "runs-msg-text" }, j.error)));
+  // The queued reason wears no clamp: a slot story cut in half says
+  // nothing, and the row's height is the price of the sentence. An error
+  // keeps the clamp, as it always has.
+  if (said) cell.append(h("div", { class: "runs-msg" + (reason && !j.error ? " runs-why" : "") },
+    h("span", { class: "runs-msg-text" }, said)));
   return cell;
 }
 
@@ -97,13 +108,6 @@ function agentCell(h, j) {
   return j.parent ? [link, h("div", { class: "muted" }, "helper of " + j.parent)] : link;
 }
 
-// startedAt is the sort key for the Started column: the moment as a
-// number, so the formatted words sort as times and not as sentences.
-function startedAt(j) {
-  const t = Date.parse(j.started || j.created);
-  return Number.isNaN(t) ? 0 : t;
-}
-
 // durationMs is the sort key for the Duration column: the milliseconds
 // the run took, and 0 for one with no finished time yet, so the unfinished
 // runs sort together at one end.
@@ -115,7 +119,7 @@ function durationMs(j) {
 // jobsView renders the runs page. deps come in as ui:
 // { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural }.
 export async function jobsView(ui, filter, runnerParam) {
-  const { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural } = ui;
+  const { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural, say } = ui;
   const { state, runner } = runsSplit(filter, runnerParam);
   const stats = h("div", {});
   const notice = h("div", { class: "notice-box", hidden: true });
@@ -124,6 +128,25 @@ export async function jobsView(ui, filter, runnerParam) {
   // jobPath is where a run lives: its job, which the router carries to the
   // agent's page with that run kept.
   const jobPath = (j) => "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
+
+  // apiPath is where a run's own API lives: the session's end and its
+  // conversation both hang off it.
+  const apiPath = (j) => "/api/runners/" + encodeURIComponent(j.runner) +
+    "/jobs/" + encodeURIComponent(j.id);
+
+  // endSession ends an open session from the list: the same question and
+  // the same call the agent page asks, so the act means the same from here
+  // as from there, and the list repaints from the runner's answer.
+  async function endSession(j) {
+    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
+    try {
+      await api("POST", apiPath(j) + "/end");
+      say("The session is ending.");
+      await load();
+    } catch (err) {
+      fail(err);
+    }
+  }
 
   const table = listTable(h, {
     lead: h("button", {
@@ -152,7 +175,7 @@ export async function jobsView(ui, filter, runnerParam) {
       },
     ],
     columns: [
-      { key: "state", label: "State", render: (j) => stateCell(h, j) },
+      { key: "state", label: "State", render: (j) => stateCell(h, j, queuedReason(j, list, statuses[j.runner])) },
       { key: "harness", label: "Agent", sortable: true, render: (j) => agentCell(h, j) },
       // The runner's name is an identifier, not a sentence: it never wraps.
       { key: "runner", label: "Runner", sortable: true, render: (j) => h("span", { class: "nowrap" }, j.runner) },
@@ -181,6 +204,16 @@ export async function jobsView(ui, filter, runnerParam) {
         render: (j) => (j.results && j.results.files > 0
           ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
           : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
+      },
+      // The act a row of an open session carries: ending the session is a
+      // decision a person can make from the list, without opening the run
+      // first. The menu's click stops at the menu, so the row still opens
+      // the run for every other click.
+      {
+        key: "act", label: "", cls: "cell-act",
+        render: (j) => (isOpenSession(j)
+          ? rowMenu(h, j.harness, [{ label: "End session", icon: "stop", danger: true, fn: () => endSession(j) }])
+          : null),
       },
       // The row's own link, for a keyboard: Tab lands on it and Enter goes
       // to the run. The click anywhere on the row does the same for a mouse.
@@ -212,6 +245,8 @@ export async function jobsView(ui, filter, runnerParam) {
   let loading = false;    // a list call is in flight; a cycle skips itself
   let namesKey = null;    // the runner list's last shape, so its chip is
                           // only rebuilt when the runners change
+  let statuses = {};      // each runner's own limits, read once on mount
+  let statusOnce = false; // the limits do not change on the 3s cycle
 
   // paintStats is the strip above the list: how many runs there are, how
   // many still go, how many ended badly, and when the last one ran.
@@ -286,6 +321,17 @@ export async function jobsView(ui, filter, runnerParam) {
       loading = false;
       fail(err);
       return;
+    }
+    // The slot story needs the runners' own limits, and the 3s cycle must
+    // not fan out to every runner twice: the limits are read once here,
+    // and the runs that hold a slot are counted from the jobs list, which
+    // carries the same count the runner's own running number does.
+    if (!statusOnce) {
+      statusOnce = true;
+      const full = await api("GET", "/api/runners").catch(() => []);
+      const byName = {};
+      (Array.isArray(full) ? full : []).forEach((r) => { if (r && r.status) byName[r.name] = r.status; });
+      statuses = byName;
     }
     loading = false;
     list = (data && data.jobs) || [];

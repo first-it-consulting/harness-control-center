@@ -464,6 +464,267 @@ console.log("OK");
 	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
 }
 
+// TestAgentsOpenSessionsLine checks the agents page's one line over the
+// figures: the open sessions across the whole list, counted, and a link
+// into the runs list narrowed to exactly them.
+func TestAgentsOpenSessionsLine(t *testing.T) {
+	body := `
+const { agentsView } = await import(new URL("__AGENTS_JS__"));
+globalThis.location = { hash: "#/agents" };
+const J = (id, state) => ({ id, harness: "tree-version", runner: "local", state,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z" });
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [{ name: "tree-version", status: "needs_you", runner: "local" }], errors: {} };
+  if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval")], errors: {} };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const root = document.createElement("div");
+const view = agentsView({
+  h, api, fmtTime: (s) => String(s || ""), say: () => {}, fail: (e) => { throw e; },
+  remote: false, confirmRun: async () => true, crumb: () => {},
+}, { root });
+await view.load();
+const link = walk(root).find((c) => c.tagName === "a" && (c.textContent || "").includes("open sessions"));
+if (!link) throw new Error("no open sessions line: " + root.textContent);
+if (link.textContent !== "2 open sessions →") throw new Error("the line says: " + link.textContent);
+if (link.getAttribute("href") !== "#/runs/needs_you") throw new Error("the link goes to " + link.getAttribute("href"));
+console.log("OK");
+`
+	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
+// TestRunsOpenSessionsAndQueuedReason checks the runs page's slot story:
+// the queued run wears why it is queued - which runner is full and who
+// holds its slots, the open sessions named as such - and every open
+// session's row carries the act that ends it.
+func TestRunsOpenSessionsAndQueuedReason(t *testing.T) {
+	runViewTest(t, `
+const { jobsView, runsURL } = await import(new URL("__RUNS_JS__"));
+globalThis.location = { hash: "#/runs" };
+const J = (id, harness, state, extra) => Object.assign({
+  id, harness, runner: "local", state,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z",
+}, extra || {});
+// Two open sessions of one agent hold the local runner's two slots; a
+// third run is queued behind them.
+const JOBS = [
+  J("s1", "tree-version", "waiting", { session: true, lastEvent: "2026-12-17T23:37:00Z" }),
+  J("s2", "tree-version", "awaiting_approval", { session: true }),
+  J("q1", "third", "queued", { started: "" }),
+];
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners?status=false") return [{ name: "local" }];
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", maxConcurrent: 2, running: 2, queued: 1, waiting: 2 } }];
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const root = document.createElement("div");
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+const ui = {
+  h, api,
+  set: (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+    }
+  },
+  show: (...kids) => { root.replaceChildren(...kids.flat().filter((k) => k && k.nodeType === 1)); },
+  fail: (err) => { throw err; },
+  every: () => {},
+  fmtWhen: (s) => (s ? "T" : "—"),
+  fmtDuration: () => "—",
+  fmtUsage: () => "—",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  say: () => {},
+};
+await jobsView(ui, "", "");
+await new Promise((r) => setTimeout(r, 10));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+if (rows().length !== 3) throw new Error("the list has " + rows().length + " rows");
+// The queued run wears the slot story: the runner is full, and the two
+// runs holding it are the agent's open sessions, named as such.
+const q = rows().find((tr) => text(tr).includes("third"));
+const want = "waiting for a free slot on local: 2 of 2 in use by tree-version (session waiting for you), tree-version (session waiting for you).";
+if (!text(q).includes(want)) throw new Error("the queued run wears no slot story: " + text(q));
+// The open sessions wear the waiting word and the act that ends them.
+const s1 = rows().find((tr) => text(tr).includes("tree-version") && text(tr).includes("waits for you"));
+if (!s1) throw new Error("no waiting session row: " + rows().map(text).join(" | "));
+const menu = byTag(s1, "button").find((b) => String(b.getAttribute("aria-label") || "").startsWith("More for"));
+if (!menu) throw new Error("an open session row carries no menu");
+menu.click();
+const end = byTag(document.body, "button").find((b) => b.textContent === "End session");
+if (!end) throw new Error("the menu carries no End session");
+end.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/local/jobs/s1/end")) throw new Error("End session posted nothing: " + posted.join(","));
+// The address the agents page links to is a real view of this list.
+if (runsURL("needs_you") !== "#/runs/needs_you") throw new Error("runsURL: " + runsURL("needs_you"));
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
+// TestAgentPageOpenSessions checks the agent page's open sessions card:
+// every session of the agent that waits for a person is listed, each with
+// its way into the conversation and the act that ends that one.
+func TestAgentPageOpenSessions(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const J = (id, state) => ({ id, harness: "my agent", runner: "r", state, session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z" });
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval")], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 2, waiting: 2 } }];
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.endsWith("/session")) return { events: [] };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const root = document.createElement("div");
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true,
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const card = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-open"));
+if (!card) throw new Error("no open sessions card: " + root.textContent.slice(0, 300));
+const rowsIn = byTag(card, "div").filter((d) => (d.className || "").toString().split(" ").includes("agent-open-row"));
+if (rowsIn.length !== 2) throw new Error("the card lists " + rowsIn.length + " sessions");
+const ends = byTag(card, "button").filter((b) => b.textContent === "End session");
+if (ends.length !== 2) throw new Error("the card carries " + ends.length + " End session acts");
+const links = byTag(card, "a").filter((a) => a.textContent === "Open the conversation");
+if (links.length !== 2) throw new Error("the card carries " + links.length + " ways into the conversation");
+if (links[0].getAttribute("href") !== "#/agent/my%20agent/r/s1") throw new Error("the link goes to " + links[0].getAttribute("href"));
+// Ending the second session ends that session, and only that one.
+ends[1].click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/r/jobs/s2/end")) throw new Error("End session posted nothing: " + posted.join(","));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestRunNowOpenSessionGate checks the decision a run now on an agent that
+// already has a session open is: continuing that session is the safe way
+// through and the first button, starting anyway says what it costs, and
+// cancel starts nothing.
+func TestRunNowOpenSessionGate(t *testing.T) {
+	runViewTest(t, `
+const { makeAgentRunner } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agents" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const S1 = { id: "s1", harness: "my agent", runner: "r", state: "waiting", session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z" };
+const posted = [];
+const api = async (method, path, body) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [S1], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 1 } }];
+  if (path === "/api/runs") return { id: "n1", runner: "r" };
+  return {};
+};
+let seen = null;
+globalThis.onShowModal = (d) => {
+  if (d.id !== "ask") return;
+  const btns = [...d.childNodes[d.childNodes.length - 1].childNodes];
+  seen = { labels: btns.map((b) => b.textContent), primary: btns[0].className, note: d.childNodes[0].textContent || "" };
+  const want = globalThis.__answer;
+  (btns.find((b) => b.textContent === want) || btns[0]).click();
+};
+const runner = makeAgentRunner({
+  h, api, say: () => {}, fail: (e) => { throw e; }, harness: "my agent", remote: false,
+  confirmRun: async () => true, getKnown: () => ({ runner: "r" }),
+});
+// The dialog says which, and the safe way through is the first button.
+globalThis.__answer = "Continue the open session";
+await runner.runNow();
+if (!seen || seen.labels.join("|") !== "Continue the open session|Start a new run anyway|Cancel") {
+  throw new Error("the dialog wears: " + JSON.stringify(seen));
+}
+if (seen.primary !== "primary") throw new Error("the first button is not the primary: " + seen.primary);
+if (!seen.note.includes("1 of 2 free on r")) throw new Error("the note says: " + seen.note);
+if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("continue jumped to " + location.hash);
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("continue started a run");
+// Starting anyway starts the run, through the ordinary confirmation.
+posted.length = 0; seen = null; location.hash = "#/agents";
+globalThis.__answer = "Start a new run anyway";
+await runner.runNow();
+if (!posted.includes("POST /api/runs")) throw new Error("start anyway posted nothing: " + posted.join(","));
+// Cancel starts nothing and moves nowhere.
+posted.length = 0; seen = null; location.hash = "#/agents";
+globalThis.__answer = "Cancel";
+await runner.runNow();
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("cancel started a run");
+if (location.hash !== "#/agents") throw new Error("cancel moved: " + location.hash);
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestHomeCountsOpenSessions checks Home's waiting card counts the
+// sessions and not the agents: two open sessions of one agent are two
+// rows, the number in the head, and the approval on the row that holds it.
+func TestHomeCountsOpenSessions(t *testing.T) {
+	runViewTest(t, `
+const { homeView } = await import(new URL("__HOME_JS__"));
+globalThis.location = { hash: "#/" };
+const S1 = { id: "s1", harness: "tree-version", runner: "r", state: "waiting", session: true,
+  created: "2026-12-17T23:37:00Z", started: "2026-12-17T23:37:00Z" };
+const S2 = { id: "s2", harness: "tree-version", runner: "r", state: "awaiting_approval", session: true,
+  created: "2026-12-17T23:40:00Z", started: "2026-12-17T23:40:00Z" };
+const ASK = { id: "ap1", jobId: "s2", runner: "r", harness: "tree-version", actions: ["http.post"],
+  method: "POST", host: "api.github.com", path: "/x", details: [], expires: "2026-12-18T01:00:00Z" };
+const api = async (method, path) => {
+  if (path === "/api/runners") return [];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/agents") return { agents: [{ name: "tree-version", status: "needs_you", job: "s2", runner: "r" }], errors: {} };
+  if (path === "/api/approvals") return { approvals: [ASK] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/jobs") return { jobs: [S1, S2], errors: {} };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const root = document.createElement("div");
+const deps = {
+  h, api, plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  openConfirm: async () => true, go: () => {}, say: () => {}, fail: (e) => { throw e; },
+};
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const head = byTag(root, "h2").find((c) => (c.textContent || "").includes("Waiting for you"));
+if (!head || !text(head).includes("· 2 sessions")) throw new Error("the head says: " + (head ? text(head) : "nothing"));
+const rowsIn = byTag(root, "div").filter((d) => (d.className || "").toString().split(" ").includes("home-wait-row"));
+if (rowsIn.length !== 2) throw new Error("the card lists " + rowsIn.length + " rows");
+const askRow = rowsIn.find((r) => text(r).includes("api.github.com"));
+if (!askRow || !text(askRow).includes("wants to reach")) throw new Error("no approval row");
+if (!byTag(askRow, "button").some((b) => b.textContent === "Allow")) throw new Error("the approval row carries no Allow");
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+}
+
 // TestHomePage checks the first page a new person sees: the one question,
 // the choices that decide what the agent may touch, and the safety promise
 // of the template it is built from.
@@ -4441,7 +4702,7 @@ const statuses = {
   "gpu-box-07": { name: "gpu-box-07", ssh: "gpu", error: "connection refused", lastContact: ago(50) },
   "openclaw-agent-01": { name: "openclaw-agent-01", ssh: "oc", error: "connection refused" },
   "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 4, queued: 3, maxConcurrent: 4, schedules: 1, version: "v0.1.6", lastContact: ago(1) } },
-  "local": { name: "local", status: { target: "local", running: 1, queued: 0, maxConcurrent: 2, schedules: 0, version: "v0.1.6", lastContact: ago(0) } },
+  "local": { name: "local", status: { target: "local", running: 1, queued: 0, waiting: 1, maxConcurrent: 2, schedules: 0, version: "v0.1.6", lastContact: ago(0) } },
   "hcc-dev": { name: "hcc-dev", ssh: "hcc-dev", status: { target: "server:hcc-dev", running: 0, queued: 0, maxConcurrent: 4, schedules: 2, version: "v0.1.5", lastContact: ago(3) } },
 };
 const api = async (method, path) => {
@@ -4479,7 +4740,7 @@ if (stats.length !== 4) throw new Error("the page has " + stats.length + " figur
 for (const [i, want] of [
   ["Runners53 answering"],
   ["Not answering2see the rows below"],
-  ["Jobs running5of 10 slots"],
+  ["Jobs running5of 10 slots · 1 session waiting for you"],
   ["Need an update1older than this Control Center"],
 ].entries()) {
   if (!text(stats[i]).includes(want)) throw new Error("figure " + i + " does not say " + want + ": " + text(stats[i]));
@@ -4491,7 +4752,7 @@ const said = rows().map((tr) => text(tr));
 if (said.length !== 5) throw new Error("the table has " + said.length + " rows: " + said.join(" | "));
 if (!said[0].includes("gpu-box-07") || !said[0].includes("not answering")) throw new Error("row 0: " + said[0]);
 if (!said[1].includes("openclaw-agent-01") || !said[1].includes("not answering")) throw new Error("row 1: " + said[1]);
-if (!said[2].includes("build-12") || !said[2].includes("full, 3 waiting")) throw new Error("row 2: " + said[2]);
+if (!said[2].includes("build-12") || !said[2].includes("full, 3 queued")) throw new Error("row 2: " + said[2]);
 if (!said[3].includes("local")) throw new Error("row 3: " + said[3]);
 if (!said[4].includes("hcc-dev")) throw new Error("row 4: " + said[4]);
 // The runner on an older version wears the tag, and its own version.
@@ -4506,6 +4767,11 @@ if (tag.getAttribute("title") !== "Update to v0.1.6") throw new Error("the idle 
 if (tag.getAttribute("disabled") !== null) throw new Error("the idle pill is disabled");
 const cell = (tr, i) => tr.childNodes[i].textContent;
 if (cell(rows()[0], 4) !== "—") throw new Error("an empty version is not a dash: " + cell(rows()[0], 4));
+// The Jobs column says which of a runner's runs are sessions waiting for
+// a person: the runner counts them as running, and the cell says so.
+const ji = byTag(root, "th").findIndex((t) => (t.textContent || "").trim().startsWith("Jobs"));
+if (ji < 0) throw new Error("the table has no Jobs column");
+if (cell(rows()[3], ji) !== "1 of 2 · 1 session waiting for you") throw new Error("the Jobs column: " + cell(rows()[3], ji));
 // The last contact: the memory the Control Center keeps for a runner
 // that answered and then stopped, the dash for one never heard from, and
 // the runners table's "just now" for the one that answered this minute.
@@ -4757,7 +5023,7 @@ dots.click();
 
 // The side column: the state, and the recent runs with their words.
 const side = text(root);
-if (!side.includes("answering") || !side.includes("1 running, 0 waiting")) {
+if (!side.includes("answering") || !side.includes("1 running, 0 queued")) {
   throw new Error("the side column misses the state: " + side.slice(0, 400));
 }
 if (!side.includes("Alpine 3.24 · ok")) {
@@ -5457,7 +5723,15 @@ func TestAgentPagePhone(t *testing.T) {
 const { agentView } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 globalThis.location = { hash: "", assign: () => {} };
-globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+// The ask dialog answers with its first button; the open-session dialog
+// answers with "Start a new run anyway", because this test's agent has an
+// open session and the run it expects is the one started anyway.
+globalThis.onShowModal = (d) => {
+  if (d.id !== "ask") return;
+  const btns = d.childNodes[d.childNodes.length - 1].childNodes;
+  const start = [...btns].find((b) => b.textContent === "Start a new run anyway");
+  (start || btns[0]).click();
+};
 const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
 const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting", session: true,
   created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", lastEvent: "2026-12-02T00:05:00Z" };
@@ -6395,12 +6669,12 @@ eq(unkRows.length, 2, "an unknown runner shows every run");
 
 // The table stacks its rows as cards on a narrow screen: it wears the
 // stacking class through listTable, and every cell carries its column's
-// name. The last column (the row's open link) has no name of its own, so
-// the list ends with the empty label it wears.
+// name. The last two columns (the row's menu and its open link) have no
+// name of their own, so the list ends with the two empty labels they wear.
 const table = byTag(one, "table")[0];
 if (!cls(table).includes("stack-table")) throw new Error("the runs table does not stack on a narrow screen: " + cls(table));
 eq(rows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
-  "State,Agent,Runner,Started,Duration,Usage,Results,", "a run row's column names");
+  "State,Agent,Runner,Started,Duration,Usage,Results,,", "a run row's column names");
 console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }

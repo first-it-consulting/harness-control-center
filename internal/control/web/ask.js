@@ -63,3 +63,62 @@ export function ask(question, yes = "Yes", no = "Cancel") {
     noBtn.focus();
   });
 }
+
+// askChoice is ask for a question with more than one way through it: the
+// buttons are [{ label, primary }], and the note is a muted sentence under
+// the question saying what a choice costs. It resolves to the label of the
+// button pressed, or null for Escape or another question taking its place.
+// The first button wears the accent and takes the focus, so the way through
+// a keyboard takes is the way through a mouse.
+export function askChoice(question, buttons, note) {
+  if (open) open(null);
+  return new Promise((resolve) => {
+    let dlg = document.getElementById("ask");
+    if (!dlg) {
+      dlg = document.createElement("dialog");
+      dlg.id = "ask";
+      document.body.append(dlg);
+    }
+    // The question and its note wear one box, so the dialog keeps the two
+    // children ask() wears - the words and the buttons - and every caller
+    // that walks the dialog by index keeps working.
+    const box = document.createElement("div");
+    const text = document.createElement("p");
+    text.className = "ask-text";
+    text.textContent = question;
+    box.append(text);
+    if (note) {
+      const n = document.createElement("p");
+      n.className = "ask-note";
+      n.textContent = note;
+      box.append(n);
+    }
+    const kids = [box];
+    const row = document.createElement("div");
+    row.className = "actions";
+    let done = false;
+    let first = null;
+    const finish = (answer) => {
+      if (done) return;
+      done = true;
+      open = null;
+      if (dlg.open) dlg.close();
+      resolve(answer);
+    };
+    open = finish;
+    (buttons || []).forEach((b, i) => {
+      const label = b && b.label ? b.label : "OK";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      if (b && b.primary) btn.className = "primary";
+      btn.textContent = label;
+      btn.addEventListener("click", () => finish(label));
+      row.append(btn);
+      if (i === 0) first = btn;
+    });
+    dlg.replaceChildren(...kids, row);
+    dlg.addEventListener("cancel", () => finish(null), { once: true });
+    dlg.showModal();
+    if (first) first.focus();
+  });
+}

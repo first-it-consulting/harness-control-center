@@ -72,12 +72,18 @@ const fake = http.createServer((req, res) => {
   };
   if (req.method === "GET" && req.url === "/v1/jobs") {
     const at = new Date().toISOString();
-    return send(200, [{ id: "smoke-today-1", harness: "smoke-agent", state: "succeeded", created: at, started: at, finished: at }]);
+    return send(200, [
+      { id: "smoke-today-1", harness: "smoke-agent", state: "succeeded", created: at, started: at, finished: at },
+      // An open session and the run queued behind it: the slot story the
+      // runs and the agents pages wear, seeded for the smoke to read.
+      { id: "smoke-session-1", harness: "smoke-agent", state: "waiting", session: true, created: at, started: at, lastEvent: at },
+      { id: "smoke-queued-1", harness: "smoke-queued", state: "queued", created: at },
+    ]);
   }
   if (req.method === "GET" && req.url === "/v1/schedules") return send(200, []);
   if (req.method === "GET" && req.url === "/v1/approvals") return send(200, []);
   if (req.method === "GET" && req.url === "/v1/info") {
-    return send(200, { target: "server:smoke-fake", images: [], maxConcurrent: 2, maxDiskMiB: 1024, running: 0, queued: 0, killed: false, schedules: 0, version: "v0.1.6" });
+    return send(200, { target: "server:smoke-fake", images: [], maxConcurrent: 2, maxDiskMiB: 1024, running: 1, queued: 1, waiting: 1, killed: false, schedules: 0, version: "v0.1.6" });
   }
   return send(404, { error: "no such path" });
 });
@@ -558,15 +564,46 @@ try {
       if (Number(m[1]) < 1) return "Runs today reads " + m[1] + " with a finished job seeded today";
       return "clean";
     })()`, true);
+    // The slot story on the runs page and the line on the agents page: the
+    // queued run wears why it is queued, the open session's row carries the
+    // menu that ends it, and the agents page counts the session.
+    const res2 = await evalJS(`(async () => {
+      location.hash = "#/runs";
+      let rows = [];
+      for (let i = 0; i < 60 && !rows.length; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        rows = [...document.querySelectorAll("#view table tbody tr")];
+      }
+      if (!rows.length) return "no run rows";
+      const textOf = (tr) => tr.textContent || "";
+      const q = rows.find((tr) => textOf(tr).includes("smoke-queued"));
+      if (!q) return "no queued row";
+      const want = "waiting for a free slot on smoke-fake: 1 of 2 in use by smoke-agent (session waiting for you).";
+      if (!textOf(q).includes(want)) return "queued row wears no slot story: " + textOf(q).slice(0, 240);
+      const w = rows.find((tr) => textOf(tr).includes("waits for you"));
+      if (!w) return "no waiting session row";
+      const menu = [...w.querySelectorAll("button")].find((b) => String(b.getAttribute("aria-label") || "").startsWith("More for"));
+      if (!menu) return "the waiting row carries no menu";
+      location.hash = "#/agents";
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        const link = [...document.querySelectorAll("#view a")].find((a) => (a.textContent || "").includes("open session"));
+        if (link) {
+          if (link.textContent.trim() !== "1 open session →") return "the agents line says: " + link.textContent;
+          return "clean";
+        }
+      }
+      return "no open sessions line on the agents page";
+    })()`, true);
     await evalJS(`(async () => {
       const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
       const del = await fetch("/api/runners/smoke-fake", { method: "DELETE", headers: { "X-HCC-Session": s } });
       return del.status;
     })()`, true);
     const got = problems.slice(mark);
-    if (res !== "clean" || got.length) {
-      problems.push({ phase: "agents figures", text: String(res) });
-      console.log("agents figures".padEnd(21) + "PROBLEMS " + JSON.stringify([res].concat(got.map((p) => p.text))));
+    if (res !== "clean" || res2 !== "clean" || got.length) {
+      problems.push({ phase: "agents figures", text: String(res) + " / " + String(res2) });
+      console.log("agents figures".padEnd(21) + "PROBLEMS " + JSON.stringify([res, res2].concat(got.map((p) => p.text))));
     } else {
       console.log("agents figures".padEnd(21) + "clean");
     }

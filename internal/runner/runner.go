@@ -1043,9 +1043,19 @@ func (r *Runner) Status() Status {
 			offered[name] = cat.Packages()
 		}
 	}
+	// A waiting session is inside Running already; counting it apart is
+	// what lets the UI say "2 of 2 · 2 sessions waiting for you" instead
+	// of a full runner with no explanation.
+	waiting := 0
+	for _, j := range r.jobs {
+		if j.State == StateWaiting || j.State == StateAwaitingApproval {
+			waiting++
+		}
+	}
 	st := Status{
 		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
-		Running: r.running, Queued: len(r.queue), Killed: r.killed, Schedules: len(r.schedules), Tools: offered,
+		Running: r.running, Queued: len(r.queue), Waiting: waiting,
+		Killed: r.killed, Schedules: len(r.schedules), Tools: offered,
 		LastContact: r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {

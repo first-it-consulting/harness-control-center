@@ -14,7 +14,8 @@ import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTab
 import { TERMINAL, plainState } from "./states.js";
 import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
-import { ask, approvalQuestion, cancelQuestion } from "./ask.js";
+import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
+import { freeSlots, openSessions, queuedReason } from "./slots.js";
 import { harnessEditor } from "./harness-form.js";
 
 const MAX_RUNS = 10;
@@ -193,6 +194,29 @@ export function makeAgentRunner(deps) {
       say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
       return;
     }
+    // An agent that already has a session open is a decision, not a start:
+    // continuing that session is usually what was meant, and a new run
+    // takes another slot. The dialog says which, and the way through a
+    // keyboard takes is the safe one.
+    const jd = await get(() => api("GET", "/api/jobs"), null);
+    const open = openSessions((jd && jd.jobs) || [], harness);
+    if (open.length) {
+      const all = await get(() => api("GET", "/api/runners"), []);
+      const st = ((Array.isArray(all) ? all : []).find((x) => x.name === where) || {}).status;
+      const free = freeSlots(st);
+      const pick = await askChoice(
+        harness + (open.length === 1 ? " already has an open session." : " already has " + open.length + " open sessions."),
+        [{ label: "Continue the open session", primary: true }, { label: "Start a new run anyway" }, { label: "Cancel" }],
+        "A new run takes another slot: " + (free === null
+          ? "how many are free is not known."
+          : free + " of " + st.maxConcurrent + " free on " + where) + ".");
+      if (pick === null || pick === "Cancel") return;
+      if (pick === "Continue the open session") {
+        const j = open[0];
+        location.hash = agentHash({ harness, runner: j.runner, id: j.id });
+        return;
+      }
+    }
     // The confirmation is the structured dialog (runconfirm.js), not one
     // plain block of the engine's lines: what the person reads is what
     // the engine said, grouped and with its warnings at the top.
@@ -285,6 +309,11 @@ export function agentView(deps, opts) {
   const meta = h("div", { class: "agent-meta" });
   // The switched-off-connection sentence, once, under the header.
   const offWarn = h("div", {});
+  // The queued run's reason and the agent's open sessions, each in its own
+  // block under the header: both are about the run above them, and both
+  // wear nothing when there is nothing to say.
+  const qWarn = h("div", {});
+  const openSlot = h("div", {});
   const tabBar = h("div", { class: "agent-tabs" });
   const asks = h("div", { class: "agent-asks" });
   // One panel per tab; the one that shows is the one not hidden.
@@ -306,6 +335,9 @@ export function agentView(deps, opts) {
   let settingsMounted = false;
   let firstDraw = true;
   let lastMine = [];
+  // The runners' own limits, read with the rest of the page: the sentence
+  // a queued run wears needs the runner it waits for.
+  let runnerStatuses = {};
   let lastGood = location.hash;
   let restoring = false;
   // The right column: on a phone it is the sheet the Details button opens.
@@ -352,7 +384,7 @@ export function agentView(deps, opts) {
   }
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
-  root.replaceChildren(head, meta, offWarn, tabBar, split, sheetScrim);
+  root.replaceChildren(head, meta, offWarn, qWarn, openSlot, tabBar, split, sheetScrim);
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
@@ -393,6 +425,9 @@ export function agentView(deps, opts) {
     doc = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
     const jobs = (await get(() => api("GET", "/api/jobs"), { jobs: [] })).jobs || [];
     const mine = jobs.filter((j) => j.harness === harness);
+    const allR = await get(() => api("GET", "/api/runners"), []);
+    runnerStatuses = {};
+    (Array.isArray(allR) ? allR : []).forEach((r) => { if (r && r.status) runnerStatuses[r.name] = r.status; });
     if (!runner || !id) {
       const newest = mine[0];   // /api/jobs is newest first
       if (newest) { runner = newest.runner; id = newest.id; }
@@ -581,6 +616,12 @@ export function agentView(deps, opts) {
       ? [h("div", { class: "warn-box" }, c.offWhy, " ",
         h("a", { href: "#/models" }, "Switch it on in Settings > Connections"))]
       : []));
+    // A queued run wears the reason it is queued under the header: which
+    // runner is full and who holds its slots, so the wait is a story and
+    // not a word.
+    const qReason = j && j.state === "queued" ? queuedReason(j, mine, runnerStatuses[j.runner]) : "";
+    qWarn.replaceChildren(...(qReason ? [h("p", { class: "muted agent-qreason" }, qReason)] : []));
+    drawOpen(mine);
 
     // The one line under the header: what it does, where it runs, when it
     // last ran and for how long, and how much it may touch. The runner's
@@ -762,6 +803,27 @@ export function agentView(deps, opts) {
         toolsFromConsole(consoleText.textContent).length
           ? h("div", { class: "agent-tags" }, toolsFromConsole(consoleText.textContent).map((t) => h("span", { class: "agent-tag" }, t)))
           : h("p", { class: "muted" }, "Nothing reported yet.")));
+  }
+
+  // drawOpen wears the agent's own open sessions: every run of this agent
+  // that waits for a person, newest first, each with its way into the
+  // conversation and the act that ends it. A session that waits holds a
+  // slot and owes a sentence; the card says both.
+  function drawOpen(mine) {
+    const open = openSessions(mine, harness);
+    openSlot.replaceChildren(...(open.length ? [openSessionsCard(open)] : []));
+  }
+
+  function openSessionsCard(open) {
+    return h("div", { class: "card agent-open" },
+      h("h2", {}, "Open sessions"),
+      h("p", { class: "muted" },
+        "These runs are up and waiting for you. Each holds a slot on its runner until it is answered or ended; ending one closes its agent and finishes the job with its results."),
+      ...open.map((j) => h("div", { class: "agent-open-row" },
+        pill(h, [dot(h, "y"), " " + plainState(j.state)], "warn"),
+        h("a", { href: agentHash({ harness, runner: j.runner, id: j.id }) }, "Open the conversation"),
+        h("span", { class: "muted" }, j.lastEvent ? "last said " + fmtWhen(j.lastEvent) : "nothing said yet"),
+        h("button", { type: "button", onclick: () => endFromSheet(j) }, "End session"))));
   }
 
   function drawConversation(j) {

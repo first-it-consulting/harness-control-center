@@ -11,6 +11,8 @@ import { why } from "./states.js";
 import { relTime } from "./format.js";
 import { makeAgentRunner } from "./agent.js";
 import { deleteAgent } from "./harness-form.js";
+import { runsURL } from "./runs.js";
+import { openSessions } from "./slots.js";
 
 // TABS are the four ways the mockup lets a person narrow the list at a
 // glance; the status filter below the tabs says the same thing in one
@@ -64,6 +66,10 @@ export function agentsView(deps, opts) {
 
   const head = pageHeader(h, "Agents",
     "Each agent runs in its own sandbox on a runner, with only what you allow.");
+  // The open sessions over the whole list, as one line above the figures:
+  // a person looking for a session that waits for them starts here, and
+  // the link is the runs list narrowed to exactly those runs.
+  const openSlot = h("div", { hidden: true });
   const stats = h("div", {});
   const tabBar = h("div", {});
   const newBtn = h("button", {
@@ -151,7 +157,7 @@ export function agentsView(deps, opts) {
     empty: "No agent matches this list.",
   });
 
-  root.replaceChildren(head, stats, tabBar, table.el);
+  root.replaceChildren(head, openSlot, stats, tabBar, table.el);
 
   // isProblem is what puts a row at the top: an agent that waits for a
   // person, and an agent whose newest run went wrong.
@@ -223,9 +229,24 @@ export function agentsView(deps, opts) {
   }
 
   function paint() {
+    paintOpen();
     paintStats();
     paintTabs();
     table.setRows(ordered());
+  }
+
+  // paintOpen wears the one line over the figures: how many sessions wait
+  // for a person across every agent, and the way to see exactly them.
+  function paintOpen() {
+    const open = openSessions(jobs);
+    openSlot.hidden = open.length === 0;
+    if (open.length === 0) {
+      openSlot.replaceChildren();
+      return;
+    }
+    openSlot.replaceChildren(h("p", { class: "open-sessions" },
+      h("a", { href: runsURL("needs_you") },
+        open.length + (open.length === 1 ? " open session" : " open sessions") + " →")));
   }
 
   async function load() {

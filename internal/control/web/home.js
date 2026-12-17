@@ -10,6 +10,7 @@ import { problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
 import { NO_AGE } from "./format.js";
+import { openSessions } from "./slots.js";
 
 const WHEN = [
   ["once", "Once now", "", "Once now"],
@@ -504,27 +505,56 @@ export function homeView(deps, opts) {
           h("p", { class: "muted" }, "The runners could not be read.")));
       return;
     }
-    // Every waiting agent gets its own row: the name links to its page, the
-    // reason says what is being asked, and the decision is one click away.
-    // Allow and Deny go to the same endpoint the agent page uses, so an
-    // answer means the same thing from here as from there.
+    // Every open session gets its own row: the count is the sessions and
+    // not the agents, because two sessions of one agent are two slots held
+    // and two sentences owed, and a person looking for one of them must
+    // find it here. The name links to its page, the reason says what is
+    // being asked, and the decision is one click away. Allow and Deny go
+    // to the same endpoint the agent page uses, so an answer means the
+    // same thing from here as from there, and hang off the session that
+    // holds the approval.
+    const open = openSessions(jobs);
     const waiting = agents.filter((x) => x.status === "needs_you");
-    const waitRows = waiting.map((a) => {
-      const ask = pendingFor(a);
-      const reason = ask && ask.host
-        ? "wants to reach " + ask.host + " — approve?"
-        : why(a.jobState || a.status) || "waits for a decision from you.";
-      return h("div", { class: "home-wait-row" },
-        dot(h, jobDot(a.jobState || a.status)),
-        h("div", { class: "home-wait-text" },
-          h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(a.name) }, a.name),
-          h("p", { class: "muted" }, reason)),
-        ask
-          ? h("div", { class: "home-decide" },
-            h("button", { type: "button", onclick: () => answer(ask, false) }, "Deny"),
-            h("button", { class: "primary", type: "button", onclick: () => answer(ask, true) }, "Allow"))
-          : null);
-    });
+    // The sessions are the rows when the jobs list can be read, and the
+    // agents' own status is the fallback when it cannot: the card never
+    // claims nothing waits while an agent says it does.
+    const waitRows = open.length > 0
+      ? open.map((j) => {
+        const ask = pendingFor(j);
+        // The card is about waiting for a person, so its rows wear the
+        // sentence for that state; the job's own state sentence stays on
+        // the runs, where the state is the subject.
+        const reason = ask && ask.host
+          ? "wants to reach " + ask.host + " — approve?"
+          : why("needs_you") || "waits for a decision from you.";
+        return h("div", { class: "home-wait-row" },
+          dot(h, jobDot(j.state)),
+          h("div", { class: "home-wait-text" },
+            h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(j.harness) }, j.harness),
+            h("p", { class: "muted" }, reason)),
+          ask
+            ? h("div", { class: "home-decide" },
+              h("button", { type: "button", onclick: () => answer(ask, false) }, "Deny"),
+              h("button", { class: "primary", type: "button", onclick: () => answer(ask, true) }, "Allow"))
+            : null);
+      })
+      : waiting.map((a) => {
+        const ask = pendingFor(a);
+        const reason = ask && ask.host
+          ? "wants to reach " + ask.host + " — approve?"
+          : why(a.jobState || a.status) || "waits for a decision from you.";
+        return h("div", { class: "home-wait-row" },
+          dot(h, jobDot(a.jobState || a.status)),
+          h("div", { class: "home-wait-text" },
+            h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(a.name) }, a.name),
+            h("p", { class: "muted" }, reason)),
+          ask
+            ? h("div", { class: "home-decide" },
+              h("button", { type: "button", onclick: () => answer(ask, false) }, "Deny"),
+              h("button", { class: "primary", type: "button", onclick: () => answer(ask, true) }, "Allow"))
+            : null);
+      });
+    const owed = open.length || waiting.length;
     const silent = Object.keys(errors || {}).length > 0;
     const spendNum = today && today.known ? "$" + today.costUSD.toFixed(2) : NO_AGE;
     const tokens = today && today.tokens > 0
@@ -535,10 +565,13 @@ export function homeView(deps, opts) {
       : (tokens || "no tokens counted");
     cards.replaceChildren(
       h("div", { class: "card" },
-        cardHead("Waiting for you", "#/agents", "All →"),
-        waiting.length === 0
-          ? h("p", { class: "muted" }, "Nothing waits for you.")
-          : h("div", { class: "home-wait-list" }, ...waitRows)),
+        cardHead(owed
+          ? h("span", {}, "Waiting for you ",
+            h("span", { class: "muted" }, "· " + owed + (owed === 1 ? " session" : " sessions")))
+          : "Waiting for you", "#/agents", "All →"),
+        waitRows.length > 0
+          ? h("div", { class: "home-wait-list" }, ...waitRows)
+          : h("p", { class: "muted" }, "Nothing waits for you.")),
       h("div", { class: "card" },
         cardHead("Today", "#/dashboard", "Dashboard →"),
         h("div", { class: "home-stats" },
@@ -571,8 +604,11 @@ export function homeView(deps, opts) {
   }
 
   // pendingFor is the decision waiting on an agent, if there is one.
+  // pendingFor finds the approval a run holds: an agent carries its newest
+  // job's id, a job carries its own, and the approval names both.
   function pendingFor(a) {
-    return approvals.find((x) => x.jobId === a.job && x.runner === a.runner) || null;
+    const id = a.job || a.id;
+    return approvals.find((x) => x.jobId === id && x.runner === a.runner) || null;
   }
 
   // answer decides one approval: the same call the agent page makes, and

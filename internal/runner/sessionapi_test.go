@@ -247,6 +247,26 @@ func TestSessionEndSession(t *testing.T) {
 	}
 }
 
+// TestStatusCountsWaitingSessions pins the waiting count: a session that
+// waits for a person holds its slot, and the status has to say how many of
+// the running jobs are those, so the UI can explain a full runner instead
+// of leaving a person looking for a run that is not there.
+func TestStatusCountsWaitingSessions(t *testing.T) {
+	r, eg, _ := sessionRunner(t, time.Hour)
+	a := startSession(t, r)
+	postEvents(t, eg.handler(t), resultLine)
+	waitState(t, r, a, StateWaiting)
+	if got := r.Status(); got.Waiting != 1 || got.Running != 1 {
+		t.Errorf("status with one open session: waiting %d running %d, want 1 and 1", got.Waiting, got.Running)
+	}
+	b := startSession(t, r)
+	postEvents(t, eg.handler(t), resultLine)
+	waitState(t, r, b, StateWaiting)
+	if got := r.Status(); got.Waiting != 2 || got.Running != 2 {
+		t.Errorf("status with two open sessions: waiting %d running %d, want 2 and 2", got.Waiting, got.Running)
+	}
+}
+
 // Review focus 4: cancelling a waiting session stops its idle timer and
 // leaves nothing behind.
 func TestSessionCancelWhileWaiting(t *testing.T) {

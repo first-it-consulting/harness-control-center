@@ -117,6 +117,13 @@ type Status struct {
 	MaxDiskMiB    int      `json:"maxDiskMiB"`
 	Running       int      `json:"running"`
 	Queued        int      `json:"queued"`
+	// Waiting counts the jobs that hold a slot while they wait for a
+	// person: a question asked or an approval held. They are inside
+	// Running already - their VM stays up until the session ends - so
+	// the count here says which of the running jobs are those, and a
+	// full runner does not read as busy work when it is two questions
+	// waiting on you.
+	Waiting int `json:"waiting"`
 	// Killed: the kill switch is engaged and new jobs are refused.
 	Killed    bool   `json:"killed"`
 	Schedules int    `json:"schedules"`

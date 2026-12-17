@@ -503,6 +503,9 @@ button.pill { cursor: pointer; background: transparent; font-family: inherit; }
 .runs-msg-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden; color: var(--muted); font-size: 12px;
   max-width: 24ch; overflow-wrap: anywhere; }
+/* The queued run's reason wears no clamp: a slot story cut in half says
+   nothing, and the row's height is the price of the sentence. */
+.runs-why .runs-msg-text { display: block; -webkit-line-clamp: unset; max-width: 30ch; }
 /* The runs table carries eight columns at a laptop width, so its first
    column - a state, not a name - does not wear the 190px a name column
    gets, and its cells breathe a little less than the schedules table's:
@@ -1851,7 +1854,24 @@ a.agents-open {
 /* The app's own yes/no question (ask.js): line breaks in the question
    are kept, so a harness's list of what it may do reads as a list. */
 dialog#ask { width: min(520px, 92vw); }
+/* The agents page's one line over the figures: the open sessions across
+   the whole list, as a link into the runs list narrowed to them. */
+.open-sessions { margin: 0 0 14px; }
+/* The agent page's open sessions card: one row per session that waits for
+   a person - the state, the way into its conversation, when it last said
+   anything, and the act that ends it. */
+.agent-open-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 0; border-top: 1px solid var(--border);
+}
+.agent-open-row > :first-child { margin-right: 2px; }
+/* The queued run's reason under the agent page's header: muted, and
+   allowed to break, because it carries runner and agent names. */
+.agent-qreason { margin: 6px 0 0; }
 .ask-text { white-space: pre-line; overflow-wrap: anywhere; margin-top: 0; }
+/* The sentence under a question that says what a choice costs: muted, and
+   allowed to break, because it carries runner names. */
+.ask-note { color: var(--muted); overflow-wrap: anywhere; margin-top: 0; }
 
 /* The run confirmation (hcc-lbk1): about 560px wide, scrolling inside on
    small screens, with its buttons pinned to the bottom of the dialog so
