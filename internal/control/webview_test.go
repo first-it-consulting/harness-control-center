@@ -628,13 +628,17 @@ await view.load();
 await new Promise((r) => setTimeout(r, 10));
 const line = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-open-line"));
 if (!line) throw new Error("no open sessions line: " + root.textContent.slice(0, 300));
-if (!line.textContent.includes("2 open sessions: ")) throw new Error("the line does not count the sessions: " + line.textContent);
+if (!line.textContent.includes("2 open sessions:")) throw new Error("the line does not count the sessions: " + line.textContent);
+const chips = byTag(line, "span").filter((c) => (c.className || "").toString().split(" ").includes("agent-open-chip"));
+if (chips.length !== 2) throw new Error("the line carries " + chips.length + " chips");
 const links = byTag(line, "a");
 if (links.length !== 2) throw new Error("the line carries " + links.length + " ways into the conversations");
 if (links[0].getAttribute("href") !== "#/agent/my%20agent/r/s1") throw new Error("the link goes to " + links[0].getAttribute("href"));
-// The session the conversation below shows is the one marked.
-if (!links[0].textContent.includes("(shown)")) throw new Error("the shown session is not marked: " + links[0].textContent);
-if (links[1].textContent.includes("(shown)")) throw new Error("the other session is marked shown too: " + links[1].textContent);
+// The session the conversation below shows is the one marked: its chip
+// wears the outline and the word inside it.
+const shownChip = chips.find((c) => (c.className || "").toString().split(" ").includes("shown"));
+if (!shownChip || !shownChip.textContent.includes("shown")) throw new Error("the shown session is not marked: " + line.textContent);
+if (links[1].textContent.includes("shown")) throw new Error("the other session is marked shown too: " + links[1].textContent);
 const ends = byTag(line, "button").filter((b) => b.textContent === "End");
 if (ends.length !== 2) throw new Error("the line carries " + ends.length + " End acts");
 // Ending the second session ends that session, and only that one.

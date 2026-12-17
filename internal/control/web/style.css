@@ -507,12 +507,15 @@ button.pill { cursor: pointer; background: transparent; font-family: inherit; }
    State column is a pill's width, and a story cut into eight wrapped
    lines is a story nobody reads. */
 .runs-why-line { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-/* The sub-row is its row's own foot: one cell spanning the columns, the
-   row above it wearing its divider only where the pair ends, and the
-   band following the pair as one row. */
-tbody tr.row-sub td { padding-top: 0; padding-bottom: 0.6rem; border-bottom: 1px solid var(--border); }
-tbody tr.row:has(+ tr.row-sub) td { border-bottom: 0; }
-tbody tr.row:has(+ tr.row-sub):hover td, tbody tr.row-sub:hover td { background: var(--hover); }
+/* The sub-row is its row's own foot: the row above it gives up its bottom
+   padding and its divider, the line sits flush under it with the table's
+   own 11px of air below, and the band follows the pair as one row -
+   hovering either half bands both, so the pair never reads as two rows. */
+tbody tr.row:has(+ tr.row-sub) td { border-bottom: 0; padding-bottom: 0; }
+tbody tr.row-sub td { padding-top: 0; padding-bottom: 11px; border-bottom: 1px solid var(--border); }
+tbody tr.row:has(+ tr.row-sub):hover td,
+tbody tr.row-sub:hover td,
+tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hover); }
 /* The runs table carries eight columns at a laptop width, so its first
    column - a state, not a name - does not wear the 190px a name column
    gets, and its cells breathe a little less than the schedules table's:
@@ -1703,8 +1706,9 @@ a.agents-open {
      it; the last child of every row is named here instead. */
   .stack-table tr td:last-child { border-bottom: 0; }
   /* A queued run's story is the card's own foot: the row above it loses
-     its bottom corners and its gap, and the line joins it as one card. */
-  .stack-table tr.row:has(+ tr.row-sub) { margin-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; }
+     its bottom corners, its gap and its bottom padding, and the line
+     joins it as one card. */
+  .stack-table tr.row:has(+ tr.row-sub) { margin-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: 0; }
   .stack-table tr.row-sub {
     background: var(--surface); border: 1px solid var(--border); border-top: 0;
     border-radius: 0 0 var(--radius) var(--radius); margin: 0 0 0.5rem; padding: 0 0.6rem 0.4rem;
@@ -1901,15 +1905,28 @@ dialog#ask { width: min(520px, 92vw); }
    the whole list, as a link into the runs list narrowed to them. */
 .open-sessions { margin: 0 0 14px; }
 /* The agent page's open sessions as one slim line under the header meta:
-   each session's start time links to its conversation, the one the
-   conversation below shows is marked, and each wears its own End. */
-.agent-open-line { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }
-button.agent-open-end {
-  background: none; border: 0; padding: 0; margin: 0 10px 0 4px;
-  color: var(--muted); font: inherit; font-size: 12px;
-  text-decoration: underline; cursor: pointer;
+   each session a chip - its start time linked to the conversation, the
+   one shown outlined with the word inside - and a small ghost End beside
+   it. Eight pixels of air between the entries, none between a chip and
+   its own button: the pair reads as one thing. */
+.agent-open-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere;
 }
-button.agent-open-end:hover { color: var(--text); }
+.agent-open-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 1px 2px 1px 9px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--surface);
+}
+.agent-open-chip.shown { border-color: var(--accent); }
+.agent-open-time { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; text-decoration: none; }
+.agent-open-time:hover, .agent-open-time:focus-visible { text-decoration: underline; }
+button.agent-open-end {
+  height: 24px; padding: 0 10px; border-radius: 6px;
+  background: none; border: 1px solid var(--border); color: var(--muted);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+button.agent-open-end:hover { color: var(--text); border-color: var(--muted); }
 /* The queued run's reason under the agent page's header: muted, and
    allowed to break, because it carries runner and agent names. */
 .agent-qreason { margin: 6px 0 0; }

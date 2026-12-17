@@ -813,31 +813,32 @@ export function agentView(deps, opts) {
   }
 
   // drawOpen wears the agent's open sessions as one slim line under the
-  // header meta: each session's start time links to its conversation, the
-  // one the conversation below shows is marked "(shown)", and each wears
-  // its own End. A card between the header and the tabs pushed the tabs
-  // down, and two identical rows could not be told apart.
+  // header meta: each session a chip - its start time linked to the
+  // conversation, the one the conversation shows outlined with the word
+  // "shown" inside - and a small End beside it that asks first, as the
+  // End session button does. A card between the header and the tabs
+  // pushed the tabs down, and two bare links could not be told apart.
   function drawOpen(mine) {
     const open = openSessions(mine, harness);
     if (!open.length) { openSlot.replaceChildren(); return; }
     const shown = known && known.id ? known.id : "";
     openSlot.replaceChildren(h("p", { class: "agent-open-line" },
-      open.length + (open.length === 1 ? " open session: " : " open sessions: "),
-      ...open.flatMap((j, i) => {
+      h("span", {}, open.length + (open.length === 1 ? " open session:" : " open sessions:")),
+      ...open.map((j) => {
         const at = fmtWhen(j.started || j.created);
-        return [
-          i > 0 ? " · " : null,
+        const isShown = j.id === shown;
+        return h("span", { class: "agent-open-chip" + (isShown ? " shown" : "") },
           h("a", {
+            class: "agent-open-time",
             href: agentHash({ harness, runner: j.runner, id: j.id }),
             title: "Show the conversation of the session that started " + at,
-          }, at + (j.id === shown ? " (shown)" : "")),
+          }, dot(h, "y"), " " + at + (isShown ? " shown" : "")),
           h("button", {
             class: "agent-open-end", type: "button",
             "aria-label": "End the session that started " + at,
             title: "End the session that started " + at,
             onclick: () => endFromSheet(j),
-          }, "End"),
-        ];
+          }, "End"));
       })));
   }
 
