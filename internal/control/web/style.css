@@ -543,7 +543,13 @@ a.card:hover { border-color: var(--muted); }
    in small words, and the lock when it speaks plain http - and a
    switched-off connection's rows wear a half opacity, so the table reads
    top-down as what answers first. */
-.table-wrap table.list-table tr.grp-row td { background: var(--surface); font-weight: 600; padding: 9px 14px; }
+.table-wrap table.list-table tr.grp-row td { background: var(--surface); font-weight: 600; padding: 9px 46px 9px 14px;
+  position: relative; }
+/* The group row's own dots, at its right end and out of the text's way: the
+   group is the header of the rows below it, and the menu that acts on the
+   whole group belongs to the group, not to its members. */
+.table-wrap table.list-table tr.grp-row .grp-act { position: absolute; right: 10px; top: 50%;
+  transform: translateY(-50%); }
 .table-wrap table.list-table tr.grp-row td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .table-wrap table.list-table .grp-lock { font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
   background: rgba(234, 179, 8, 0.13); color: var(--warning); }

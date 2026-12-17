@@ -410,14 +410,18 @@ export function listTable(h, opts) {
   });
 
   // A group row is the header of the rows below it: the group's name, a
-  // small line of what it is, and an optional lock. It wears the width of
-  // the table and is never filtered, searched or sorted like a row of its
-  // own; the page opens one with a row that carries .group.
+  // small line of what it is, an optional lock, and - when the page has
+  // actions for the whole group - the group's own dots at its right end.
+  // The rows below are members of the group; a menu on one of them would
+  // read as acting on that member alone. It wears the width of the table
+  // and is never filtered, searched or sorted like a row of its own; the
+  // page opens one with a row that carries .group.
   function groupRowEl(g) {
     return h("tr", { class: "grp-row" }, h("td", { colspan: String(cols.length) },
       h("b", {}, g.group),
       g.groupSmall ? h("small", {}, g.groupSmall) : null,
-      g.groupLock ? h("span", { class: "grp-lock" }, "unencrypted") : null));
+      g.groupLock ? h("span", { class: "grp-lock" }, "unencrypted") : null,
+      g.groupAct ? h("span", { class: "grp-act" }, g.groupAct) : null));
   }
 
   function draw() {

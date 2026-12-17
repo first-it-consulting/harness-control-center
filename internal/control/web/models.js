@@ -57,14 +57,10 @@ export async function modelsView(ui) {
       { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, r) },
       { key: "used", label: "Used by", render: (r) => (r.state === "err" ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
       { key: "state", label: "Status", render: (r) => modelPill(h, r) },
-      // The row's dots as every other list wears them: the same glyph, the
-      // same quiet button, opening the same kind of menu. The rows are the
-      // connection's models, so the menu acts on the connection: edit it,
-      // switch it, remove it.
-      { key: "act", label: "", cls: "cell-act", render: (r) => {
-        const i = page.providers.findIndex((p) => p.name === r.pname);
-        return i < 0 ? h("span", {}) : rowMenu(h, r.pname, connectionMenuItems(page, i));
-      } },
+      // No dots here: the rows are the connection's models, and a menu on
+      // one of them would read as acting on that model alone. The menu
+      // lives on the connection's group row, where its whole reach is
+      // visible - see modelRows.
     ],
     rows: [],
     filters: [
@@ -154,7 +150,13 @@ export async function modelsView(ui) {
     for (const p of page.providers) {
       const small = [typeOf(p.type).label, p.url, p.disabled ? "switched off" : p.private ? "your network" : null]
         .filter(Boolean).join(" · ");
-      rows.push({ group: p.name, groupSmall: small, groupLock: (p.url || "").startsWith("http://") });
+      // The connection's own dots live on its group row: every action the
+      // menu offers reaches the whole connection and the models under it,
+      // and the group row is where that reach is visible.
+      rows.push({
+        group: p.name, groupSmall: small, groupLock: (p.url || "").startsWith("http://"),
+        groupAct: rowMenu(h, p.name, connectionMenuItems(page, page.providers.indexOf(p))),
+      });
       const got = page.models.find((m) => m.name === p.name);
       if (!got || !got.ok) {
         rows.push({ dim: Boolean(p.disabled), id: "", pname: p.name, prices: [], used: 0, state: "err", err: got && got.err });
@@ -268,8 +270,10 @@ function toggle(ui, on, onChange, label) {
   return box;
 }
 
-// connectionMenuItems is what a connection's rows offer, as the row menu
-// wears them: edit it, switch it off or on, remove it. These are the
+// connectionMenuItems is what a connection's group row offers, as the row
+// menu wears them: edit the connection, switch it off or on, remove it.
+// The words name the connection's whole reach, because the menu sits on
+// the group and every model under the group goes with it. These are the
 // actions the page already has - the Connections tab's Edit button and
 // switch, the dialog's Delete - and nothing invented for the menu; the
 // destructive one wears red after the divider the menu draws itself.
@@ -282,8 +286,8 @@ function connectionMenuItems(page, index) {
   };
   return [
     { label: "Edit connection", icon: "pencil", fn: () => editConnection(page, index) },
-    { label: p.disabled ? "Switch on" : "Switch off", icon: "power", fn: flip },
-    { label: "Remove", icon: "trash", danger: true, fn: () => removeConnection(page, index) },
+    { label: p.disabled ? "Switch on connection" : "Switch off connection", icon: "power", fn: flip },
+    { label: "Remove connection", icon: "trash", danger: true, fn: () => removeConnection(page, index) },
   ];
 }
 

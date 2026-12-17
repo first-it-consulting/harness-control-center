@@ -1698,32 +1698,39 @@ if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on conne
 const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
 if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
 
-// Back on Models, the ⋯ of a row opens that connection's menu: edit it,
-// switch it, remove it - the actions the page already offers, and nothing
-// invented for the menu.
+// Back on Models, the menu lives on the connection's group row: the rows
+// below it are models, and a menu on one of them would read as acting on
+// that model alone - while every action the menu offers reaches the whole
+// connection and the models under it.
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
-const dots = byTag(modelsPanel, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
-if (dots.length !== 5) throw new Error("there are " + dots.length + " row menus, not 5");
+const groups = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
+if (groups.length !== 3) throw new Error("there are " + groups.length + " group rows, not 3");
+const dots = groups.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
+if (dots.some((d) => !d)) throw new Error("a group row wears no menu");
+// The model rows wear none.
+const modelRows = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("row"));
+if (modelRows.some((t) => byTag(t, "button").some((b) => (b.className || "").split(" ").includes("row-menu")))) {
+  throw new Error("a model row wears the menu");
+}
 dots[0].click();
 let pop = document.body.querySelectorAll(".row-pop-layer")[0];
 if (!pop) throw new Error("the row menu did not open");
 let labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
-if (labels.length !== 3 || labels[0] !== "Edit connection" || labels[2] !== "Remove") {
+if (labels.join("|") !== "Edit connection|Switch off connection|Remove connection") {
   throw new Error("the menu is wrong: " + labels.join("|"));
 }
-if (labels[1] !== "Switch on" && labels[1] !== "Switch off") throw new Error("the switch item is wrong: " + labels[1]);
-if (!pop.querySelectorAll(".row-pop-div").length) throw new Error("Remove sits above the divider");
-if (!pop.querySelectorAll(".row-menu-item")[2].classList.contains("danger")) throw new Error("Remove is not destructive");
+if (!pop.querySelectorAll(".row-pop-div").length) throw new Error("Remove connection sits above the divider");
+if (!pop.querySelectorAll(".row-menu-item")[2].classList.contains("danger")) throw new Error("Remove connection is not destructive");
 // The switch acts: it saves, the page repaints and the word flips to the
 // other one.
-const wasLabel = labels[1];
 pop.querySelectorAll(".row-menu-item")[1].click();
 await settle();
-const dots2 = byTag(modelsPanel, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
+const groups2 = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
+const dots2 = groups2.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
 dots2[0].click();
 pop = document.body.querySelectorAll(".row-pop-layer")[0];
 labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
-if (labels[1] === wasLabel) throw new Error("the switch did not flip: " + labels[1]);
+if (labels[1] !== "Switch on connection") throw new Error("the switch did not flip: " + labels[1]);
 // Edit opens the connection's dialog.
 pop.querySelectorAll(".row-menu-item")[0].click();
 if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
