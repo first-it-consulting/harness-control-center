@@ -73,7 +73,10 @@ export function emptyState(h, text) {
 // below the button with its right edge on the button's, flips above when
 // there is no room below, and shifts left to stay inside the viewport. It
 // closes on scroll, resize, an outside press and Esc; the arrows walk the
-// items, and the focus goes back to the dots.
+// items, and the focus goes back to the dots. Opening marks nothing: the
+// panel takes the focus and the first arrow key marks and moves - a menu
+// opened by mouse shows no selection, as the reference menus do, and the
+// keyboard's own ring stays a keyboard thing.
 let openRowMenu = null;
 
 export function rowMenu(h, name, items) {
@@ -110,7 +113,7 @@ export function rowMenu(h, name, items) {
         onclick: () => { close(); it.fn(); },
       }, it.icon ? icon(it.icon, "row-menu-ico") : null, h("span", {}, it.label)));
     }
-    pop = h("div", { class: "row-pop-layer", role: "menu" }, ...kids);
+    pop = h("div", { class: "row-pop-layer", role: "menu", tabindex: "-1" }, ...kids);
     document.body.append(pop);
     btn.classList.add("open");
     btn.setAttribute("aria-expanded", "true");
@@ -120,10 +123,11 @@ export function rowMenu(h, name, items) {
     document.addEventListener("keydown", onKey, true);
     if (globalThis.addEventListener) globalThis.addEventListener("resize", close);
     openRowMenu = close;
-    // The first item has the focus, and with it the selection: the arrows
-    // walk from where the eye already is. The focus never drags the page:
-    // the list sits where the button is, and the button is where the eye is.
-    if (itemEls().length) { sel = 0; paintSel(); }
+    // The panel takes the focus and nothing is marked: a menu opened by
+    // mouse shows no selection at all, and the first arrow key marks and
+    // moves from there. The focus never drags the page: the list sits where
+    // the button is, and the button is where the eye is.
+    pop.focus({ preventScroll: true });
   }
   function place() {
     if (typeof btn.getBoundingClientRect !== "function" || typeof pop.getBoundingClientRect !== "function") return;
@@ -153,7 +157,10 @@ export function rowMenu(h, name, items) {
     } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
       if (!els.length) return;
-      sel = (sel + (ev.key === "ArrowDown" ? 1 : els.length - 1)) % els.length;
+      // From an unmarked list the first arrow marks an end: down takes the
+      // first item, up the last, and from there the arrows walk.
+      if (sel < 0) sel = ev.key === "ArrowDown" ? 0 : els.length - 1;
+      else sel = (sel + (ev.key === "ArrowDown" ? 1 : els.length - 1)) % els.length;
       paintSel();
     } else if (ev.key === "Enter" && sel >= 0 && els[sel]) {
       ev.preventDefault();

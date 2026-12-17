@@ -1,7 +1,6 @@
 import { ask } from "./ask.js";
-import { dot, listTable, statRow, tabs } from "./components.js";
+import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
 import { NO_AGE } from "./format.js";
-import { icon } from "./icons.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
 // connection and then one of its models (harness form); here they are
@@ -59,17 +58,13 @@ export async function modelsView(ui) {
       { key: "used", label: "Used by", render: (r) => (r.state === "err" ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
       { key: "state", label: "Status", render: (r) => modelPill(h, r) },
       // The row's dots as every other list wears them: the same glyph, the
-      // same quiet button. This one acts at once - there is nothing to
-      // choose between - so it opens the connection's dialog itself.
-      { key: "act", label: "", cls: "cell-act", render: (r) => h("span", { class: "row-menu-wrap" },
-        h("button", {
-          type: "button", class: "row-menu",
-          title: "Edit the connection " + r.pname, "aria-label": "Edit the connection " + r.pname,
-          onclick: () => {
-            const i = page.providers.findIndex((p) => p.name === r.pname);
-            if (i >= 0) editConnection(page, i);
-          },
-        }, icon("dots", "row-menu-ico"))) },
+      // same quiet button, opening the same kind of menu. The rows are the
+      // connection's models, so the menu acts on the connection: edit it,
+      // switch it, remove it.
+      { key: "act", label: "", cls: "cell-act", render: (r) => {
+        const i = page.providers.findIndex((p) => p.name === r.pname);
+        return i < 0 ? h("span", {}) : rowMenu(h, r.pname, connectionMenuItems(page, i));
+      } },
     ],
     rows: [],
     filters: [
@@ -271,6 +266,25 @@ function toggle(ui, on, onChange, label) {
   const box = h("input", { type: "checkbox", class: "switch", checked: on, "aria-label": label });
   box.addEventListener("change", () => onChange(box.checked));
   return box;
+}
+
+// connectionMenuItems is what a connection's rows offer, as the row menu
+// wears them: edit it, switch it off or on, remove it. These are the
+// actions the page already has - the Connections tab's Edit button and
+// switch, the dialog's Delete - and nothing invented for the menu; the
+// destructive one wears red after the divider the menu draws itself.
+function connectionMenuItems(page, index) {
+  const p = page.providers[index];
+  const flip = () => {
+    const next = page.providers.map(plain);
+    next[index].disabled = !p.disabled || undefined;
+    save(page, next).then((err) => err && page.ui.fail(err));
+  };
+  return [
+    { label: "Edit connection", icon: "pencil", fn: () => editConnection(page, index) },
+    { label: p.disabled ? "Switch on" : "Switch off", icon: "power", fn: flip },
+    { label: "Remove", icon: "trash", danger: true, fn: () => removeConnection(page, index) },
+  ];
 }
 
 function connectionRow(page, p, index) {

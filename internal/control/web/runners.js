@@ -136,12 +136,15 @@ export function runnerActionItems(ui, r, pending, after) {
       fail(err);
     }
   };
+  // The calm actions first and the destructive one last: the row menu puts
+  // its divider before the destructive rows, and an update or an install
+  // belongs above that line, not under it with the things that end jobs.
   const items = [];
-  if (st && !st.killed) items.push({ label: "Stop all jobs", icon: "stop", danger: true, fn: act("kill", "Stopping every job on " + r.name + ".") });
   if (st && st.killed) items.push({ label: "Accept jobs again", icon: "play", fn: act("resume", r.name + " accepts jobs again. Its schedules stay paused until you resume them.") });
   if (r.installing && r.ssh) items.push({ label: "Show progress", icon: "external", primary: true, fn: () => installRunner(ui, r, update || (st && st.version), after) });
   if (!r.installing && r.ssh && !pending && !st) items.push({ label: "Install Runner", icon: "plus", primary: true, fn: () => installRunner(ui, r, undefined, after) });
-  if (hasUpdateButton(r)) items.push({ label: "Update runner", icon: "play", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
+  if (hasUpdateButton(r)) items.push({ label: "Update runner", icon: "up", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
+  if (st && !st.killed) items.push({ label: "Stop all jobs", icon: "stop", danger: true, fn: act("kill", "Stopping every job on " + r.name + ".") });
   return items;
 }
 

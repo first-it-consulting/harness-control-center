@@ -5,6 +5,39 @@
 // as arguments.
 import { hashParts } from "./states.js";
 
+// CRUMB names each route in the top bar's breadcrumb.
+const CRUMB = {
+  home: "Home", agents: "Agents", agent: "Agent", runs: "Runs", runners: "Runners",
+  runner: "Runner", models: "Models", network: "Network", credentials: "Secrets & variables",
+  tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", devices: "Devices",
+  settings: "Settings", "signin-settings": "Sign-in",
+};
+
+// GROUP_OF names the sidebar group each route lives in, so the breadcrumb
+// reads the way the sidebar does: group › page. A route outside the three
+// groups (the device page, an unknown address) keeps a single crumb. Home
+// keeps its single crumb too: the mockup draws the home page's crumb as the
+// word alone, and "#/" - the address the sidebar's Home wears - is home.
+const GROUP_OF = {
+  agents: "Agents", agent: "Agents", sessions: "Agents",
+  job: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
+  new: "Agents", schedules: "Agents", runs: "Agents",
+  runners: "Setup", runner: "Setup", models: "Setup", network: "Setup",
+  credentials: "Setup", tools: "Setup", settings: "Setup",
+  // Devices and Sign-in belong to the account, not to a sidebar group.
+  devices: "Account", "signin-settings": "Account",
+  dashboard: "Observability", usage: "Observability",
+};
+
+// crumbFor is the breadcrumb for a hash's parts: the page's own name, with
+// the sidebar's group in front of it when the route lives in one. The bare
+// address is Home alone; an unknown address keeps the product's name.
+export function crumbFor(parts) {
+  const group = GROUP_OF[parts[0]];
+  const page = CRUMB[parts[0]] || (parts[0] ? "Harness Control Center" : "Home");
+  return group ? [{ label: group }, { label: page }] : [{ label: page }];
+}
+
 // SETTINGS_HOME is where each old "#/settings/<page>" bookmark goes now that
 // the Settings hub is the sidebar's job. A plain object, checked with
 // Object.hasOwn, so "#/settings/toString" cannot reach a prototype member.

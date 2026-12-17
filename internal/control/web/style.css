@@ -2038,11 +2038,16 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .row-menu-wrap { position: relative; }
 /* The row's dots: an icon button with no frame of its own - a background
    only on hover and while the menu is open, and the keyboard's own focus
-   ring (the global focus-visible rule) and nothing else. */
+   ring (the global focus-visible rule) and nothing else. The glyph wears
+   the quiet colour at full opacity and reads at rest in both themes: the
+   dots take a heavier stroke than the line icons, because three 2px dots
+   at 16px are a smudge and a trigger a person cannot see is a trigger
+   they cannot find. */
 .row-menu { background: none; border: 0; padding: 2px 6px; border-radius: 6px;
-  color: var(--text); font-size: 14px; line-height: 1; cursor: pointer;
+  color: var(--muted); opacity: 1; font-size: 14px; line-height: 1; cursor: pointer;
   display: inline-flex; align-items: center; }
 .row-menu:hover, .row-menu.open { background: var(--hover); }
+.row-menu .row-menu-ico { stroke-width: 3; }
 /* The menu itself: a fixed layer on the body, never inside the row - the
    rows sit in cards that clip their overflow, and a menu clipped by its
    own card is a menu a person cannot finish. It floats over everything,

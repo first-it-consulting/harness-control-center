@@ -202,7 +202,7 @@ try {
   // the agent's own sub-row in the fold and leaves the parent plain, as
   // the mockup has it.
   const EXPECT = {
-    "#/":                    { h1: "What should an agent do?", crumb: "Harness Control Center", nav: "home" },
+    "#/":                    { h1: "What should an agent do?", crumb: "Home", nav: "home" },
     "#/agents":              { h1: "Agents",                   crumb: "All agents",         nav: "agents",      row: "smoke-agent" },
     "#/agent/smoke-agent":   { h1: "smoke-agent",              crumb: "Agent",              agentRow: true },
     "#/runs":                { h1: "Runs",                     crumb: "Runs",               nav: "runs",        empty: "No runs match this list." },

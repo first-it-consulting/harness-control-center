@@ -20,7 +20,7 @@ import { mountShell, tip } from "./shell.js";
 import { signinPage, choosePassword, signinState, signinSettingsView } from "./signin.js";
 import { agentView, agentHash, deadLink } from "./agent.js";
 import { TERMINAL, hashParts, problemItems, why } from "./states.js";
-import { resolveRoute } from "./router.js";
+import { resolveRoute, crumbFor } from "./router.js";
 import { ask, approvalQuestion } from "./ask.js";
 import { createNotifier } from "./notice.js";
 //
@@ -349,28 +349,6 @@ async function removeDevice() {
 
 // --- routing ---
 
-// CRUMB names each route in the top bar's breadcrumb.
-const CRUMB = {
-  home: "Home", agents: "Agents", agent: "Agent", runs: "Runs", runners: "Runners",
-  runner: "Runner", models: "Models", network: "Network", credentials: "Secrets & variables",
-  tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", devices: "Devices",
-  settings: "Settings", "signin-settings": "Sign-in",
-};
-
-// GROUP_OF names the sidebar group each route lives in, so the breadcrumb
-// reads the way the sidebar does: group › page. A route outside the three
-// groups (the device page, an unknown address) keeps a single crumb.
-const GROUP_OF = {
-  home: "Agents", agents: "Agents", agent: "Agents", sessions: "Agents",
-  job: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
-  new: "Agents", schedules: "Agents", runs: "Agents",
-  runners: "Setup", runner: "Setup", models: "Setup", network: "Setup",
-  credentials: "Setup", tools: "Setup", settings: "Setup",
-  // Devices and Sign-in belong to the account, not to a sidebar group.
-  devices: "Account", "signin-settings": "Account",
-  dashboard: "Observability", usage: "Observability",
-};
-
 let refresh = null; // the current view's timer
 
 function route() {
@@ -393,9 +371,7 @@ function route() {
   const parts = hashParts(location.hash);
   shell.setActiveNav(parts[0]);
   shell.setOpen(false);
-  const group = GROUP_OF[parts[0]];
-  const page = CRUMB[parts[0]] || "Harness Control Center";
-  shell.setBreadcrumb(group ? [{ label: group }, { label: page }] : [{ label: page }]);
+  shell.setBreadcrumb(crumbFor(parts));
   resolveRoute(location.hash, {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),

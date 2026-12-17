@@ -71,7 +71,7 @@ func TestRouterDispatch(t *testing.T) {
 		t.Fatal("app.js does not route through router.js")
 	}
 	runViewTest(t, `
-const { resolveRoute } = await import(new URL("__ROUTER_JS__"));
+const { resolveRoute, crumbFor } = await import(new URL("__ROUTER_JS__"));
 const calls = [];
 const views = {
   go: (h) => calls.push("go " + h),
@@ -123,6 +123,16 @@ eq(at("#/toString"), "notFound", "a prototype name");
 eq(at("#/hasOwnProperty"), "notFound", "another prototype name");
 eq(at("#/nope/deep/thing"), "notFound", "an unknown page");
 eq(at("#/%%/"), "notFound", "an undecodable part");
+// The breadcrumb names the page, with the sidebar's group in front when the
+// route lives in one. The bare address - and home - is the word Home alone,
+// as the mockup draws it; an unknown address keeps the product's name.
+const cr = (parts) => crumbFor(parts).map((c) => c.label).join(" › ");
+eq(cr([""]), "Home", "the bare address's crumb");
+eq(cr(["home"]), "Home", "the home address's crumb");
+eq(cr(["runners"]), "Setup › Runners", "a setup page's crumb");
+eq(cr(["agent", "r1"]), "Agents › Agent", "an agent page's crumb");
+eq(cr(["devices"]), "Account › Devices", "the account's crumb");
+eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
 }
@@ -1688,12 +1698,35 @@ if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on conne
 const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
 if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
 
-// Back on Models, the ⋯ of a row opens that connection's dialog.
+// Back on Models, the ⋯ of a row opens that connection's menu: edit it,
+// switch it, remove it - the actions the page already offers, and nothing
+// invented for the menu.
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
 const dots = byTag(modelsPanel, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
 if (dots.length !== 5) throw new Error("there are " + dots.length + " row menus, not 5");
 dots[0].click();
-if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("the row menu did not open the dialog");
+let pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the row menu did not open");
+let labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (labels.length !== 3 || labels[0] !== "Edit connection" || labels[2] !== "Remove") {
+  throw new Error("the menu is wrong: " + labels.join("|"));
+}
+if (labels[1] !== "Switch on" && labels[1] !== "Switch off") throw new Error("the switch item is wrong: " + labels[1]);
+if (!pop.querySelectorAll(".row-pop-div").length) throw new Error("Remove sits above the divider");
+if (!pop.querySelectorAll(".row-menu-item")[2].classList.contains("danger")) throw new Error("Remove is not destructive");
+// The switch acts: it saves, the page repaints and the word flips to the
+// other one.
+const wasLabel = labels[1];
+pop.querySelectorAll(".row-menu-item")[1].click();
+await settle();
+const dots2 = byTag(modelsPanel, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
+dots2[0].click();
+pop = document.body.querySelectorAll(".row-pop-layer")[0];
+labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (labels[1] === wasLabel) throw new Error("the switch did not flip: " + labels[1]);
+// Edit opens the connection's dialog.
+pop.querySelectorAll(".row-menu-item")[0].click();
+if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
 console.log("OK");
 `
 
@@ -1872,10 +1905,18 @@ if (!itemBtns[1].classList.contains("danger") || !itemBtns[2].classList.contains
 if (itemBtns.some((b) => b.getAttribute("role") !== "menuitem")) throw new Error("the items are not menu items");
 // Every item wears its glyph.
 if (pop.querySelectorAll(".row-menu-ico").length !== 3) throw new Error("an item has no glyph");
-// The first item has the focus, as the palette's list does.
-if (document.activeElement !== itemBtns[0]) throw new Error("the first item does not take the focus");
+// The panel takes the focus and nothing is marked: a menu opened by mouse
+// shows no selection, as the reference menus do, and the keyboard's ring
+// stays a keyboard thing.
+if (document.activeElement !== pop) throw new Error("the panel does not take the focus");
+if (itemBtns.some((b) => b.classList.contains("sel"))) throw new Error("an item is marked before any arrow key");
 
-// The arrows walk the items.
+// The arrows mark and walk: down from an unmarked list takes the first
+// item, up takes the last, and from there they walk.
+fire("keydown", { key: "ArrowDown", preventDefault() {} });
+if (!itemBtns[0].classList.contains("sel") || document.activeElement !== itemBtns[0]) {
+  throw new Error("ArrowDown did not mark the first item");
+}
 fire("keydown", { key: "ArrowDown", preventDefault() {} });
 if (!itemBtns[1].classList.contains("sel") || document.activeElement !== itemBtns[1]) {
   throw new Error("ArrowDown did not walk to Stop");
@@ -1901,6 +1942,10 @@ if (opened !== 1) throw new Error("Escape ran an item");
 // items of the reopened menu are new elements: the ones from the first
 // opening belong to a list that is gone.)
 btn.click();
+fire("keydown", { key: "ArrowUp", preventDefault() {} });
+if (!layer().querySelectorAll(".row-menu-item")[2].classList.contains("sel")) {
+  throw new Error("ArrowUp from an unmarked list did not mark the last item");
+}
 fire("pointerdown", { target: layer().querySelectorAll(".row-menu-item")[0] });
 if (!layer()) throw new Error("a press inside the list closed it");
 fire("pointerdown", { target: document.createElement("div") });
