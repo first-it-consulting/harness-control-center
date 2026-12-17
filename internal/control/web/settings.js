@@ -135,7 +135,7 @@ export function settingsCards(ui, r, v, done) {
       minScheduleInterval: dur(s.minScheduleInterval, "15m"),
       contactTimeout: dur(s.contactTimeout, "72h"),
     };
-    const prices = h("div", {});
+    const prices = h("div", { class: "price-rows" });
     const priceRow = (model, p) => {
       const row = h("div", { class: "price-row" },
         h("input", { class: "model", required: true, value: model, placeholder: "claude-opus-5-5", autocomplete: "off", pattern: "[A-Za-z0-9][A-Za-z0-9._:\\/@+\\-]{0,127}" }),

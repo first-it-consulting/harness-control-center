@@ -479,7 +479,8 @@ a.card:hover { border-color: var(--muted); }
    the state on the left and the way out on the right. --- */
 .save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem;
   margin-inline: -1.5rem; padding: 12px 1.5rem;
-  background: linear-gradient(transparent, var(--bg) 30%); }
+  background: var(--bg); border-top: 1px solid var(--border); }
+.save-bar button { white-space: nowrap; }
 .save-note { color: var(--muted); font-size: 0.85rem; }
 .save-note.warn { color: var(--warning); }
 .save-note.ok { color: var(--good); }
@@ -1614,10 +1615,15 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* A setting is one row: the label with its explanation under it at the
    left, the value a column over, as the mockup's grid writes it. */
 .field { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 16px; padding: 6px 0; }
-.field label { display: flex; flex-direction: column; gap: 2px; font-weight: 600; }
+.field label { display: flex; flex-direction: column; gap: 2px; font-weight: 600; color: var(--text); }
 .field label small { color: var(--muted); font-size: 12px; font-weight: 400; }
 .field input { width: 120px; justify-self: start; }
-.field-val { display: flex; align-items: center; gap: 6px; }
+/* The unit wears its box: the wrapper is the field the input base would
+   draw, and the input inside it gives up its own border and background. */
+.field-val { display: flex; align-items: center; gap: 6px; width: 120px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 0 12px; }
+.field-val input { border: 0; background: none; padding: 7px 0; width: 100%; min-width: 0; }
+.field-val span { flex: none; color: var(--muted); }
 .card-title .card-why { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
 /* The runner page's mockup writes its section heads in ordinary words at
    fifteen pixels with a line under them and the explanation at the right,
@@ -1632,12 +1638,19 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-panel .field + .field { border-top: 1px solid var(--border); }
 .runner-side dl.facts { grid-template-columns: 120px 1fr; }
 /* The wrap keeps the space between what it holds: the form's cards, the
-   deny card and the save bar, one under another as the stack would. */
-.runner-wrap > * + * { margin-top: 1rem; }
+   deny card and the save bar, one under another as the stack would, at the
+   same 20px the cards wear between themselves. An empty problem box wears
+   no row: it would add a gap of its own between the last card and the deny
+   card. */
+.runner-panel form { gap: 20px; }
+.runner-wrap > * + * { margin-top: 20px; }
+.runner-wrap form > div:empty { display: none; }
 /* The price rows: three columns that fit the card with the Remove beside
    them; the head row wears the column names. */
-.prices { display: grid; gap: 8px; }
-.price-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 10px; align-items: center; }
+/* One grid for the head row and the price rows together, so the column
+   names sit over the fields they name. */
+.prices { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 8px 10px; align-items: center; }
+.price-row, .price-rows { display: contents; }
 .price-head span { font-size: 12px; font-weight: 600; color: var(--muted); }
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */
