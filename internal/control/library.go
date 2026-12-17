@@ -35,6 +35,10 @@ type Entry struct {
 	Runtime     string `json:"runtime,omitempty"`
 	Target      string `json:"target,omitempty"`
 	Risk        string `json:"risk,omitempty"`
+	// Model is the identifier of the model the harness runs, so a list of
+	// agents can say which model each one uses without reading every file
+	// a second time.
+	Model string `json:"model,omitempty"`
 	// Supervisor names the harness that watches this one (ADR-0023), so
 	// the list can answer who watches whom without reading every file.
 	Supervisor string `json:"supervisor,omitempty"`
@@ -74,6 +78,9 @@ func (l *Library) List() ([]Entry, error) {
 		if err == nil {
 			e.Description, e.Runtime, e.Target = h.Metadata.Description, h.Spec.Runtime, h.Spec.Target
 			e.Supervisor = h.Spec.Supervisor
+			if h.Spec.Model != nil {
+				e.Model = h.Spec.Model.Name
+			}
 			if eng, perr := policy.New(h); perr == nil {
 				risk, _ := eng.Risk()
 				e.Risk = risk.String()

@@ -35,7 +35,10 @@ type AgentView struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Risk        string `json:"risk,omitempty"`
-	Target      string `json:"target,omitempty"`
+	// Model is the model the agent runs, from its harness: the list shows it
+	// because "which model is this?" is one of the first questions asked.
+	Model  string `json:"model,omitempty"`
+	Target string `json:"target,omitempty"`
 	// Error says the file in the library is not a valid harness. The agent
 	// stays listed: hiding it would hide the problem.
 	Error  string `json:"error,omitempty"`
@@ -143,6 +146,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			Name:        e.Name,
 			Description: e.Description,
 			Risk:        e.Risk,
+			Model:       e.Model,
 			Target:      e.Target,
 			Error:       e.Error,
 			Status:      "idle",
