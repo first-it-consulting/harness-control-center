@@ -708,6 +708,10 @@ class El {
       if (!parts.includes(c)) parts.push(c);
       this.className = parts.join(" ");
     },
+    remove: (c) => {
+      const parts = (this.className || "").split(" ").filter((p) => p && p !== c);
+      this.className = parts.join(" ");
+    },
     contains: (c) => (this.className || "").split(" ").includes(c),
   };
 
@@ -6442,7 +6446,7 @@ await settle(); await settle();
 // The sets are offered before anything is chosen, and say what they do.
 if (!text().includes("Start from a set")) throw new Error("no sets are offered");
 if (!setBtn("C toolchain")) throw new Error("the C toolchain set is not offered");
-if (!text().includes(" - Add")) throw new Error("a set button does not say it adds");
+if (!text().includes(" — Add")) throw new Error("a set button does not say it adds");
 
 // Choosing one adds its tools as rows in the chosen block, each with a
 // Remove button of its own.
@@ -8249,6 +8253,7 @@ console.log("OK");
 func TestSignedInBlock(t *testing.T) {
 	runViewTest(t, `
 const { signedInBlock, pairedBlock } = await import(new URL("__SESSIONS_JS__"));
+const { fmtWhen } = await import(new URL("__FORMAT_JS__"));
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
 const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
@@ -8266,7 +8271,9 @@ const rows = byTag(block, "tr");
 eq(rows.length, 3, "the rows plus the header");
 if (!text(block).includes("Chrome on macOS")) throw new Error("no browser named");
 if (!text(block).includes("Unknown browser")) throw new Error("an unnamed browser is not said so");
-if (!text(block).includes("2026-12-01 10:00")) throw new Error("no signed-in stamp");
+// The stamp wears the same words every other table wears, so the pin is
+// the formatter's own answer for that moment, not a frozen string.
+if (!text(block).includes(fmtWhen("2026-12-01T10:00:00Z"))) throw new Error("no signed-in stamp");
 if (!text(block).includes("before this list existed")) throw new Error("an unknown stamp is not said in words");
 const marked = rows.filter((c) => text(c).includes("This browser"));
 eq(marked.length, 1, "exactly one marked row");
@@ -8283,7 +8290,7 @@ const paired = pairedBlock({ h }, ["Mac", "Pixel"]);
 if (!text(paired).includes("Mac, Pixel.")) throw new Error("the paired names are missing");
 if (!byTag(paired, "a")[0].getAttribute("href").includes("/devices")) throw new Error("no way to the Devices page");
 console.log("OK");
-`, map[string]string{"SESSIONS_JS": "sessions.js"})
+`, map[string]string{"SESSIONS_JS": "sessions.js", "FORMAT_JS": "format.js"})
 }
 
 func TestNoPlusOnlyButtons(t *testing.T) {

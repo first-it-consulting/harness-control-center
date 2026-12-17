@@ -179,6 +179,11 @@ code { overflow-wrap: anywhere; }
 .account { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0;
   background: none; border: 0; border-radius: 8px; color: var(--text); cursor: pointer; }
 .account:hover { background: var(--hover); }
+/* The pages that live under the account (Devices, Sign-in) light the
+   account itself, since the sidebar holds no row for them. Same grammar
+   as a lit nav row - tint plus the accent bar - so it reads as "you are
+   here" in both themes; the plain hover tint is too faint to see. */
+.account.active { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
 /* The mockup's avatar: the warm brown circle, not the accent blue. */
 .avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; background: #7c3a2d;
   color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
@@ -1508,6 +1513,15 @@ a.agents-open {
   .stack-table td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); }
   .stack-table td.detail { display: block; }
   .stack-table td:has(.actions) { justify-content: flex-end; }
+  /* The act column wears no label of its own: stacked, its row is not a
+     labelled field, and the separator above it would leave the act
+     looking like a stray fragment under a divider. */
+  .stack-table td.cell-act { border-bottom: 0; justify-content: flex-end; }
+  .stack-table td.cell-act::before { content: none; }
+  /* A row with no act (a device that is not this one) must not stack an
+     empty, labelled strip of its own. */
+  .stack-table td.cell-act:empty { display: none; }
+  .stack-table td:has(+ td.cell-act) { border-bottom: 0; }
 
   /* Home: the question box full width, choices stacked. */
   .home-choices { grid-template-columns: 1fr; }
@@ -1558,6 +1572,9 @@ a.agents-open {
    the card, not widen it. */
 .pair-addr { margin: 0.25rem 0; }
 .pair-addr code { overflow-wrap: anywhere; user-select: all; }
+/* The pairing code is the thing typed into a phone: large, mono, and
+   spaced so the characters do not run together. */
+.pair-code { margin: 0.5rem 0 0.25rem; font-family: var(--mono); font-size: 1.35rem; letter-spacing: 0.08em; }
 
 /* Secrets, credentials and variables a harness has: one row each with
    its Remove button, and the "Add…" list of the rest under them. */

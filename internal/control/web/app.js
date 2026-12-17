@@ -357,7 +357,9 @@ const GROUP_OF = {
   job: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
   new: "Agents", schedules: "Agents", runs: "Agents",
   runners: "Setup", runner: "Setup", models: "Setup", network: "Setup",
-  credentials: "Setup", tools: "Setup", settings: "Setup", "signin-settings": "Setup",
+  credentials: "Setup", tools: "Setup", settings: "Setup",
+  // Devices and Sign-in belong to the account, not to a sidebar group.
+  devices: "Account", "signin-settings": "Account",
   dashboard: "Observability", usage: "Observability",
 };
 
@@ -731,7 +733,7 @@ function phoneApprovals(asks, done) {
     out.push(h("a", {
       class: "approval-strip",
       href: "#/job/" + encodeURIComponent(first.runner) + "/" + encodeURIComponent(first.jobId),
-    }, first.harness + ": " + (away.length === 1 ? "1 approval waits" : away.length + " approvals wait") + " - Open"));
+    }, first.harness + ": " + (away.length === 1 ? "1 approval waits" : away.length + " approvals wait") + " — Open"));
   }
   if (!decisionsSeeded) {
     // Decisions made before this page opened are history, not news.
@@ -753,7 +755,7 @@ function phoneApprovals(asks, done) {
 function decidedLine(d) {
   return h("p", { class: "approval-decided muted" },
     (d.approved ? "Approved" : "Denied") + " by " + d.decidedBy + " on " + d.runner + ": " + d.harness +
-    (d.reason ? " - " + d.reason : ""));
+    (d.reason ? " — " + d.reason : ""));
 }
 
 function approvalCard(a) {
@@ -810,7 +812,7 @@ const SETTINGS_PAGE = [
   ["network", "Network", "Which addresses a sandbox may reach, and what needs your approval first."],
   ["credentials", "Secrets & variables", "Names and secrets that only the runner holds; a sandbox asks for them by name."],
   ["agents", "Agent files", "The saved definitions of your agents: prompt, model, permissions, budget."],
-  ["runs", "All runs", "Every run on every runner, newest first - the plain table, for when something is odd."],
+  ["runs", "All runs", "Every run on every runner, newest first — the plain table, for when something is odd."],
   ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
 ];
 

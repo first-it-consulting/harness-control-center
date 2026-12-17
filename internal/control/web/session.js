@@ -261,7 +261,7 @@ export function sessionView(deps, jobPath, job, opts) {
     clearInterval(timer);
     clearInterval(jobTimer);
     log.appendChild(h("p", { class: "muted" },
-      "This session is no longer on the runner - its job was cleared from the list. What is above is all that is left."));
+      "This session is no longer on the runner — its job was cleared from the list. What is above is all that is left."));
   }
 
   return root;

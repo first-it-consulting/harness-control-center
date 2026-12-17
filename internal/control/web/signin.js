@@ -153,10 +153,12 @@ export function choosePassword(deps) {
 // app on the sign-in page when this browser was one of them.
 export async function signinSettingsView(ui) {
   const { h, api, set, show, fail, say, onSignedOut } = ui;
-  const body = h("div", { class: "muted" }, "Asking the Control Center…");
-  show(h("section", { class: "signin-root" },
-    pageHeader(h, "Sign-in", "The password that signs you in, and a way to end every browser session at once."),
-    body));
+  // The cards are the section's own children, so the column's gap is the
+  // air between them; a wrapper slot would stack them touching.
+  const head = pageHeader(h, "Sign-in", "The password that signs you in, and a way to end every browser session at once.");
+  const root = h("section", { class: "signin-root" });
+  show(root);
+  set(root, head, h("div", { class: "muted" }, "Asking the Control Center…"));
   let st, me;
   try {
     [st, me] = await Promise.all([
@@ -170,7 +172,7 @@ export async function signinSettingsView(ui) {
   if (st.remote) {
     // The phone face has no password door of its own: say so, rather
     // than offer a form the listener refuses.
-    set(body, h("p", { class: "muted" },
+    set(root, head, h("p", { class: "muted" },
       "The password is this computer's own: a phone pairs with the Control Center instead (Devices, on this computer)."));
     return;
   }
@@ -232,7 +234,7 @@ export async function signinSettingsView(ui) {
     card(h, "Signed in now", signed),
     card(h, "Paired devices", paired),
     card(h, "Sign out everywhere",
-      h("p", { class: "muted" }, "Ends every browser session on this Control Center - your paired devices stay."),
+      h("p", { class: "muted" }, "Ends every browser session on this Control Center — your paired devices stay."),
       h("div", { class: "actions" }, h("button", {
         class: "button", type: "button",
         onclick: async () => {
@@ -248,7 +250,7 @@ export async function signinSettingsView(ui) {
         },
       }, "Sign out everywhere"))),
   ].filter((x) => x);
-  set(body, ...cards);
+  set(root, head, ...cards);
 }
 
 // signinState asks the server the one question the page cannot know.

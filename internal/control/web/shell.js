@@ -39,8 +39,10 @@ const GROUPS = [
 const TABS = { runner: "runners", runners: "runners", models: "models", network: "network",
   credentials: "credentials", tools: "tools", harness: "agents", harnesses: "agents", new: "home", home: "home",
   agent: "agents", agents: "agents", job: "agents", jobs: "agents", runs: "runs",
-  usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners",
-  devices: "home" };
+  usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners" };
+// Devices and Sign-in have no sidebar row of their own - they live under
+// the account - so no route name maps them to a nav item; the account
+// itself wears the light for them (setActiveNav below).
 
 // MAX_RECENT is how many of the recently used agents the fold shows after
 // the ones that wait or run, which always show.
@@ -363,7 +365,7 @@ export function mountShell(deps, mount) {
     return h("a", {
       class: "nav-item nav-agent" + (a.name === activeAgent ? " active" : ""),
       href: "#/agent/" + encodeURIComponent(a.name),
-      title: a.name + " - " + agentWords(a), onclick: () => setOpen(false),
+      title: a.name + " — " + agentWords(a), onclick: () => setOpen(false),
     }, h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
       h("span", { class: "nav-name" }, a.name),
       count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count) : null);
@@ -432,13 +434,15 @@ export function mountShell(deps, mount) {
       const on = a.getAttribute("data-nav") === tab && !(activeAgent && tab === "agents");
       a.className = "nav-item" + (on ? " active" : "");
     }
+    if (route === "devices" || route === "signin-settings") account.classList.add("active");
+    else account.classList.remove("active");
     if (last) renderFold((last && last.agents) || [], (last && last.errors) || {});
   }
 }
 
 function agentWords(a) {
   if (a.status === "needs_you") return "needs you";
-  if (a.status === "unknown") return "cannot tell - a runner did not answer";
+  if (a.status === "unknown") return "cannot tell — a runner did not answer";
   return plainState(a.status === "scheduled" ? "scheduled" : a.status);
 }
 

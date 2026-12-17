@@ -835,7 +835,7 @@ export function homeView(deps, opts) {
       // The file is in the library now; say so, or it is a mystery later.
       say("Saved as " + c.name + ", but it did not start: " +
         (err && err.message ? err.message : "the runner refused it") +
-        " - you can start it from its page.", true);
+        " — you can start it from its page.", true);
     }
   }
 

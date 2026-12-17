@@ -156,7 +156,7 @@ export function agentsView(deps, opts) {
         key: "used", label: "Last used",
         render: (a) => h("span", { class: "nowrap" }, relTime(a.lastEvent || a.finished, fmtTime)),
       },
-      { key: "menu", label: "", render: menu },
+      { key: "menu", label: "", cls: "cell-act", render: menu },
     ],
     rows: [],
     onRow: (a) => { location.hash = "#/agent/" + encodeURIComponent(a.name); },

@@ -6,7 +6,7 @@ import { fmtWhen } from "./format.js";
 // the loopback page ever shows this; the phone reaches the pairing page
 // at /pair instead.
 
-const LEAD = "Reach this Control Center from your own phone or laptop, on your own network or VPN - never port-forward it to the internet. Nothing is reachable from outside this Mac until you turn this on.";
+const LEAD = "Reach this Control Center from your own phone or laptop, on your own network or VPN — never port-forward it to the internet. Nothing is reachable from outside this Mac until you turn this on.";
 const UNKNOWN = "—";
 
 export async function devicesView(ui) {
@@ -15,10 +15,12 @@ export async function devicesView(ui) {
     return;
   }
   const { h, api, set, show, fail } = ui;
-  const body = h("div", { class: "muted" }, "Loading…");
-  show(h("section", { class: "devices-root" },
-    pageHeader(h, "Devices", LEAD),
-    body));
+  // The cards are the section's own children, so the column's gap is the
+  // air between them; a wrapper slot would stack them touching.
+  const head = pageHeader(h, "Devices", LEAD);
+  const root = h("section", { class: "devices-root" });
+  show(root);
+  set(root, head, h("div", { class: "muted" }, "Loading…"));
   let st;
   try {
     st = await api("GET", "/api/remote");
@@ -26,7 +28,7 @@ export async function devicesView(ui) {
     fail(err);
     return;
   }
-  render(ui, body, st);
+  render(ui, root, head, st);
 }
 
 // From a phone this page is the list itself: names and times, this
@@ -34,10 +36,10 @@ export async function devicesView(ui) {
 // switch, the certificate and the pairing live on the computer.
 async function phoneDevices(ui) {
   const { h, api, set, show, fail } = ui;
-  const body = h("div", { class: "muted" }, "Loading…");
-  show(h("section", { class: "devices-root" },
-    pageHeader(h, "Devices", "Pairing new devices and changing remote access is done on your computer."),
-    body));
+  const head = pageHeader(h, "Devices", "Pairing new devices and changing remote access is done on your computer.");
+  const root = h("section", { class: "devices-root" });
+  show(root);
+  set(root, head, h("div", { class: "muted" }, "Loading…"));
   let devs;
   try {
     devs = (await api("GET", "/api/devices")).devices;
@@ -45,7 +47,7 @@ async function phoneDevices(ui) {
     fail(err);
     return;
   }
-  set(body, deviceTable(ui, devs, true, () => {}));
+  set(root, head, deviceTable(ui, devs, true, () => {}));
 }
 
 // removeOwnDevice unpairs the device that is reading this page: it asks
@@ -71,12 +73,12 @@ function deviceTable(ui, devs, phone, reload) {
   const { h, api, fail, say } = ui;
   return listTable(h, {
     columns: [
-      { key: "name", label: "Name", render: (d) => (phone && d.name === ui.deviceName
-        ? h("span", {}, d.name, " (this device)")
+      { key: "name", label: "Name", render: (d) => h("b", {}, phone && d.name === ui.deviceName
+        ? d.name + " (this device)"
         : d.name) },
       { key: "paired", label: "Paired", cls: "num", render: (d) => fmtWhen(d.created) },
       { key: "seen", label: "Last seen", cls: "num", render: (d) => (d.lastSeen ? fmtWhen(d.lastSeen) : UNKNOWN) },
-      { key: "act", label: "", render: (d) => {
+      { key: "act", label: "", cls: "cell-act", render: (d) => {
         if (phone) {
           return d.name === ui.deviceName
             ? h("button", {
@@ -110,7 +112,7 @@ function deviceTable(ui, devs, phone, reload) {
   }).el;
 }
 
-function render(ui, body, st) {
+function render(ui, root, head, st) {
   const { h, api, set, fail, say } = ui;
   const listen = h("input", { value: st.listen || "", placeholder: "192.168.1.10:7443", size: 24 });
   const hosts = h("input", { value: (st.hosts || []).join(", "), placeholder: "hcc.fritz.box (optional)", size: 32 });
@@ -126,7 +128,7 @@ function render(ui, body, st) {
         keyFile: key.value.trim(),
       });
       say(next.running ? "The remote listener is up." : "Remote access is off.");
-      render(ui, body, next);
+      render(ui, root, head, next);
     } catch (err) {
       fail(err);
     }
@@ -159,10 +161,10 @@ function render(ui, body, st) {
     // Comma-separated: glued together they read as one long word.
     st.running && (st.effectiveHosts || []).length > 0 ? card(h, "This address answers to",
       h("p", {}, (st.effectiveHosts || []).flatMap((x, i) => (i ? [", ", h("code", {}, x)] : [h("code", {}, x)]))),
-      h("p", { class: "muted" }, "Your names, the address itself, and this Mac's own name - the same list the certificate names.")) : null,
+      h("p", { class: "muted" }, "Your names, the address itself, and this Mac's own name — the same list the certificate names.")) : null,
     devicesCard(ui),
   ].filter((x) => x);
-  set(body, ...cards);
+  set(root, head, ...cards);
 }
 
 // The phone only finds the Control Center if it is running. On a Mac hcc
@@ -220,18 +222,23 @@ function pairCard(ui, st) {
     try {
       const pc = await api("POST", "/api/remote/paircode");
       if (timer) clearInterval(timer);
-      const code = h("b", {}, pc.code);
+      btn.textContent = "New code";
+      // The code the way a person reads it off the screen: large and in
+      // the mono face, above the addresses, with the countdown under.
+      const code = h("p", { class: "pair-code" }, h("b", {}, pc.code));
       const canvas = drawQR(h, pc.qr);
       const msg = h("p", { class: "muted" }, "Works once, for five minutes.");
       const tick = () => {
         const left = Math.max(0, Math.round((new Date(pc.expiresAt) - Date.now()) / 1000));
-        msg.textContent = left > 0 ? `Works once, ${left}s left.` : "Expired - ask for a new code.";
+        msg.textContent = left > 0
+          ? Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " left."
+          : "Expired — ask for a new code.";
         if (left === 0) clearInterval(timer);
       };
       tick();
       timer = setInterval(tick, 1000);
       // The address itself, as selectable text: the QR is the camera's
-      // way in, this is everyone else's - a phone that cannot scan, or
+      // way in, this is everyone else's — a phone that cannot scan, or
       // a person who types it on the phone instead of the Mac.
       const addr = h("p", { class: "pair-addr" }, h("code", {}, pc.url));
       // The same code under the other names, for the phone that knows
@@ -243,14 +250,16 @@ function pairCard(ui, st) {
         h("p", { class: "muted" }, "Or, if your phone knows this machine by name:"),
         ...names.map((n) => h("p", { class: "pair-addr" },
           h("code", {}, "https://" + n + ":" + port + "/pair?code=" + pc.code)))) : null;
-      out.replaceChildren(h("p", {}, "Code: ", code), canvas, addr, alt, msg);
+      out.replaceChildren(canvas, code, addr, alt, msg);
     } catch (err) {
       fail(err);
     }
   };
-  return card(h, "Add a device", out,
-    h("div", { class: "actions" }, h("button", { class: "primary", onclick: make }, "Show a code")),
-    h("p", { class: "muted" }, "Scan the QR, or open the pairing address shown under it, and type this code."));
+  const btn = h("button", { class: "primary", onclick: make }, "Show a code");
+  return card(h, "Add a device",
+    h("p", { class: "muted" }, "Scan the QR, or open the pairing address shown under it, and type this code."),
+    out,
+    h("div", { class: "actions" }, btn));
 }
 
 // drawQR paints the module matrix the paircode response carries - one

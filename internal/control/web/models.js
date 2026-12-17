@@ -58,7 +58,7 @@ export async function modelsView(ui) {
       { key: "state", label: "Status", render: (r) => modelPill(h, r) },
       // The row's dots as the Agents list wears them: the glyph at the
       // row's own size, not a boxed icon, so the row keeps its height.
-      { key: "act", label: "", render: (r) => h("span", { class: "row-menu-wrap" },
+      { key: "act", label: "", cls: "cell-act", render: (r) => h("span", { class: "row-menu-wrap" },
         h("button", {
           type: "button", class: "row-menu",
           title: "Edit the connection " + r.pname, "aria-label": "Edit the connection " + r.pname,

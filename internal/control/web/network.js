@@ -38,7 +38,7 @@ export async function networkView(ui) {
       { key: "used", label: "Used by", cls: "nowrap", render: (p) => (p.usedBy.length === 0
         ? h("span", { class: "muted" }, "not attached")
         : p.usedBy.length + (p.usedBy.length === 1 ? " agent" : " agents")) },
-      { key: "act", label: "", render: (p) => menu(p) },
+      { key: "act", label: "", cls: "cell-act", render: (p) => menu(p) },
     ],
     rows: [],
     filters: [

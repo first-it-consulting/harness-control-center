@@ -1216,7 +1216,7 @@ function tools(ed) {
       : h("div", { class: "tool-sets" },
           h("span", { class: "muted" }, "Start from a set: "),
           open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
-            h("b", {}, s.name), h("span", { class: "muted" }, " - Add")))));
+            h("b", {}, s.name), h("span", { class: "muted" }, " — Add")))));
 
     const all = answer.names || [];
     const wanted = typed.trim();
@@ -1251,7 +1251,7 @@ function tools(ed) {
     const listed = answer.mirror === "ok";
     const free = wanted !== "" && !listed && answer.mirror !== "none" && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
-          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " - checked when the run starts"))
+          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " — checked when the run starts"))
       : null;
     // One row per name the runner answered with. A chosen tool stays
     // visible and says "added" instead of hiding: searching for a name that
@@ -1262,10 +1262,10 @@ function tools(ed) {
       const cls = "picker-row" + (exact ? " picker-exact" : "");
       if (chosen.includes(n)) {
         return h("div", { class: cls + " picker-added", "data-tool": n },
-          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - added"));
+          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — added"));
       }
       return h("button", { type: "button", class: cls + " picker-add", "data-tool": n, onclick: () => add(n) },
-        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - Add"));
+        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — Add"));
     };
     const kids = [];
     if (answer.failed) {

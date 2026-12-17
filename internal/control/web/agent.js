@@ -638,7 +638,7 @@ export function agentView(deps, opts) {
 
   async function takeAway(j) {
     if (!(await ask("Take approving away from this supervisor?\n\n" +
-      "It cannot decide its agents' requests any more - only you can answer them, until this run ends."))) return;
+      "It cannot decide its agents' requests any more — only you can answer them, until this run ends."))) return;
     try {
       await api("POST", jobPath(j) + "/revoke-approve");
       say("Approving taken away: only you can answer its agents now.");
