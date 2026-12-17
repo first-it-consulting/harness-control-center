@@ -21,7 +21,7 @@ export function fmtBytes(n) {
 // caller that puts the answer inside a sentence needs to be able to tell
 // "no age" from an age, and comparing against a literal in two files is how
 // the two drift apart.
-export const NO_AGE = "–";
+export const NO_AGE = "—";
 
 // fmtDuration says how long ago `from` was, or how long a job took between
 // `from` and `to`. A timestamp in the future - a runner whose clock runs
@@ -34,8 +34,11 @@ export function fmtDuration(from, to) {
   const s = Math.round(ms / 1000);
   if (s < 60) return s + " s";
   const m = Math.floor(s / 60);
-  if (m < 60) return m + " min " + (s % 60) + " s";
-  return Math.floor(m / 60) + " h " + (m % 60) + " min";
+  // The zero parts fall away: "4 min", not "4 min 0 s"; "25 h 59 min"
+  // keeps its minutes because they are not zero.
+  if (m < 60) return m + " min" + (s % 60 ? " " + (s % 60) + " s" : "");
+  const h = Math.floor(m / 60);
+  return h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
 }
 
 // fmtTime says a moment of the day the way a person reads it in the browser's

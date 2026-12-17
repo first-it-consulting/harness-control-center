@@ -140,17 +140,17 @@ export function agentsView(deps, opts) {
         render: (a) => a.runner
           ? h("span", { class: "nowrap" }, a.runner,
               a.runnerOffline ? h("span", { class: "muted" }, " · offline") : null)
-          : h("span", { class: "muted" }, "–"),
+          : h("span", { class: "muted" }, "—"),
       },
       {
         key: "model", label: "Model",
-        render: (a) => h("span", { class: "mono" }, a.model || "–"),
+        render: (a) => h("span", { class: "mono" }, a.model || "—"),
       },
       {
         key: "risk", label: "Risk",
         render: (a) => a.risk
           ? h("span", { class: "risk" + (a.risk === "low" ? " low" : ""), title: why(a.risk) }, a.risk)
-          : h("span", { class: "muted" }, "–"),
+          : h("span", { class: "muted" }, "—"),
       },
       {
         key: "used", label: "Last used",

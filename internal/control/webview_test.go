@@ -5254,9 +5254,10 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 globalThis.location = { hash: "" };
 
-// Six runs, newest first as the API sends them: a finished one with usage
-// and results, a failed one with its error, a running helper, a waiting
-// one, a timed-out one and a cancelled one that never started.
+// Seven runs: a finished one with usage and results, a failed one with
+// its error, a running helper, a waiting one, a timed-out one, a cancelled
+// one that never started and a queued one that never started. The list is
+// not in the page's order on purpose: the table sorts it newest first.
 let JOBS = [
   { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded",
     created: "2026-12-16T07:00:00Z", started: "2026-12-16T07:00:05Z", finished: "2026-12-16T07:04:00Z",
@@ -5273,6 +5274,10 @@ let JOBS = [
     created: "2026-12-14T01:00:00Z", started: "2026-12-14T01:00:01Z", finished: "2026-12-14T02:00:00Z" },
   { id: "j6", runner: "mac-mini", harness: "weekly digest", state: "cancelled",
     created: "2026-12-13T08:00:00Z" },
+  // The newest by created time and the last in the list the API sent: a
+  // queued run has no start, so its created time is what orders it.
+  { id: "j7", runner: "hcc-dev", harness: "morning standup prep", state: "queued",
+    created: "2026-12-16T09:00:00Z" },
 ];
 let ERRORS = { "cache-02": "dial: connection refused" };
 let RUNNERS = [{ name: "hcc-dev" }, { name: "build-box" }, { name: "mac-mini" }];
@@ -5299,7 +5304,7 @@ const ui = {
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
   fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
-  fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "–"),
+  fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "—"),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
 };
 
@@ -5318,15 +5323,16 @@ if (!hasText(head, "UTC")) throw new Error("the lead does not say where the time
 // The strip of numbers: six runs, one that failed, and the last run named.
 const stats = root.childNodes[1];
 const statVals = byTag(stats, "b").map((b) => b.textContent);
-if (statVals[0] !== "6" || statVals[1] !== "1" || statVals[2] !== "T[2026-12-16T07:00:05Z]") {
+if (statVals[0] !== "7" || statVals[1] !== "2" || statVals[2] !== "T[2026-12-16T09:00:00Z]") {
   throw new Error("the stats read " + statVals.join("/"));
 }
-if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "1")) {
-  throw new Error("the failed count does not wear its warning");
+if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "2")) {
+  throw new Error("the ended-badly count does not wear its warning");
 }
-if (!hasText(stats, "2 running now")) throw new Error("the stats do not say how many are running");
-if (!hasText(stats, "ended badly")) throw new Error("the stats do not explain the warning");
-if (!hasText(stats, "on nightly report")) throw new Error("the last run is not named");
+if (!hasText(stats, "3 not finished")) throw new Error("the stats do not say how many are unfinished");
+if (!hasText(stats, "Ended badly")) throw new Error("the stats do not say what they count");
+if (!hasText(stats, "look at them")) throw new Error("the stats do not explain the warning");
+if (!hasText(stats, "on morning standup prep")) throw new Error("the last run is not named");
 
 // The notice: the unreachable runner.
 const notice = root.childNodes[2];
@@ -5338,16 +5344,23 @@ if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")
 const table = root.childNodes[4];
 const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
 let kept = rows();
-if (kept.length !== 6) throw new Error("there are " + kept.length + " rows, not 6");
-// Newest first, as the API sent them.
-const order = ["nightly report", "flake hunter", "helper run", "issue triage", "old cleanup", "weekly digest"];
+if (kept.length !== 7) throw new Error("there are " + kept.length + " rows, not 7");
+// Newest first by start, and by created for a run that has not started:
+// the list the API sent is not in that order, and the table fixes it.
+const order = ["morning standup prep", "nightly report", "flake hunter", "helper run", "issue triage", "old cleanup", "weekly digest"];
 order.forEach((name, i) => {
   if (!hasText(kept[i], name)) throw new Error("row " + i + " is not " + name + ": " + kept[i].textContent);
 });
 
+// The queued run sits at the top: it has not started, so the created time
+// is what its Started column wears.
+const r0 = kept[0];
+if (!hasText(r0, "queued")) throw new Error("the queued run does not say so");
+if (!hasText(r0, "T[2026-12-16T09:00:00Z]")) throw new Error("the queued run has no created time");
+
 // The finished run: the state in plain words with its sentence, the agent
 // link, the usage, the results.
-const r1 = kept[0];
+const r1 = kept[1];
 const pill1 = byTag(r1, "span").find((s) => cls(s).includes("pill"));
 if (!pill1 || !hasText(pill1, "finished")) throw new Error("the state pill is missing: " + (pill1 ? pill1.textContent : "none"));
 if (!cls(pill1).includes("ok")) throw new Error("a finished run is not green");
@@ -5371,7 +5384,7 @@ if (!cls(open1).includes("link-button")) throw new Error("the open link is not a
 if (open1.getAttribute("href") !== "#/job/hcc-dev/j1") throw new Error("the open link does not open the job: " + open1.getAttribute("href"));
 
 // The failed run: its error under the state, the full sentence in the tooltip.
-const r2 = kept[1];
+const r2 = kept[2];
 const err = byTag(r2, "span").find((s) => cls(s) === "runs-msg-text");
 if (!err || err.textContent !== "the agent said: I cannot reach the network") {
   throw new Error("the error line is missing: " + (err ? err.textContent : "none"));
@@ -5384,11 +5397,11 @@ if (!String(pill2.getAttribute("title") || "").includes("I cannot reach the netw
 
 // The helper: whose run it helps, and the two cells a running job has no
 // answer for yet.
-const r3 = kept[2];
+const r3 = kept[3];
 if (!hasText(r3, "helper of j1")) throw new Error("the helper does not say whose run it is");
 const usage3 = byTag(r3, "td")[5];
 const res3 = byTag(r3, "td")[6];
-if (usage3.textContent.trim() !== "–") throw new Error("the missing usage is not a dash: " + usage3.textContent);
+if (usage3.textContent.trim() !== "—") throw new Error("the missing usage is not a dash: " + usage3.textContent);
 if (!String(usage3.childNodes[0].getAttribute("title") || "").includes("No usage recorded")) {
   throw new Error("the missing usage does not explain itself");
 }
@@ -5400,21 +5413,32 @@ if (!hasText(r3, "so far")) throw new Error("a running job's duration is not the
 
 // The waiting run asks in plain words; the timed-out and cancelled ones
 // say what happened to them.
-if (!hasText(kept[3], "waits for you")) throw new Error("the waiting run does not say it waits");
-if (!hasText(kept[4], "ran out of time")) throw new Error("the timed-out run does not say so");
-if (!hasText(kept[5], "stopped")) throw new Error("the cancelled run does not say so");
-if (!hasText(kept[5], "T[2026-12-13T08:00:00Z]")) throw new Error("the never-started run has no created time");
+if (!hasText(kept[4], "waits for you")) throw new Error("the waiting run does not say it waits");
+if (!hasText(kept[5], "ran out of time")) throw new Error("the timed-out run does not say so");
+// A run a person stopped is not a failure: its pill stays quiet, and the
+// ended-badly count keeps it out, so the number and the rows agree.
+if (!hasText(kept[6], "stopped")) throw new Error("the cancelled run does not say so");
+const pill6 = byTag(kept[6], "span").find((s) => cls(s).includes("pill"));
+if (cls(pill6).includes("bad")) throw new Error("a stopped run wears a failure colour");
+if (!hasText(kept[6], "T[2026-12-13T08:00:00Z]")) throw new Error("the never-started run has no created time");
 
 // The row opens its job.
 globalThis.location.hash = "";
 kept[0].click();
-if (globalThis.location.hash !== "#/job/hcc-dev/j1") throw new Error("the row click does not open its job: " + globalThis.location.hash);
+if (globalThis.location.hash !== "#/job/hcc-dev/j7") throw new Error("the row click does not open its job: " + globalThis.location.hash);
 
 // The State filter: failed keeps the one failed run, and the address says so.
 const chip = (label) => byTag(table, "button").find((b) => b.getAttribute("aria-label") === label);
 // The choices live in the chip's open list; the chip itself wears the
 // chosen words, so a match on text alone could hit the chip instead.
 const option = (label) => byTag(table, "button").find((b) => cls(b).includes("pop-item") && b.textContent === label);
+// The runner chip's own list: its "all" would otherwise be the state
+// chip's "all", which the table wears first.
+const optIn = (chipLabel, label) => {
+  const wrap = byTag(table, "span").find((s) => cls(s).includes("table-filter-wrap")
+    && byTag(s, "button").some((b) => b.getAttribute("aria-label") === chipLabel));
+  return byTag(wrap, "button").find((b) => cls(b).includes("pop-item") && b.textContent === label);
+};
 chip("State:").click();
 option("failed").click();
 kept = rows();
@@ -5423,7 +5447,7 @@ if (globalThis.location.hash !== "#/runs/failed") throw new Error("the state fil
 chip("State:").click();
 option("all").click();
 kept = rows();
-if (kept.length !== 6) throw new Error("the filter did not come back");
+if (kept.length !== 7) throw new Error("the filter did not come back");
 
 // The runner filter narrows to one runner's runs.
 globalThis.location.hash = "";
@@ -5435,9 +5459,9 @@ if (kept.length !== 2 || !hasText(kept[0], "flake hunter") || !hasText(kept[1], 
 }
 if (globalThis.location.hash !== "#/runs/build-box") throw new Error("the runner filter did not write the address");
 chip("Runner:").click();
-option("all runners").click();
+optIn("Runner:", "all").click();
 kept = rows();
-if (kept.length !== 6) throw new Error("the runner filter did not come back");
+if (kept.length !== 7) throw new Error("the runner filter did not come back");
 
 // The search finds a run by its agent.
 const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search runs…");
@@ -5449,13 +5473,14 @@ if (kept.length !== 1 || !hasText(kept[0], "issue triage")) throw new Error("the
 search.value = "";
 search.fire("input");
 
-// The Started header sorts by the time, not by the words.
+// The Started header already wears the page's own order, newest first;
+// clicking it turns the order over, oldest first.
 byTag(table, "button").find((b) => b.getAttribute("title") === "Sort by Started").click();
 kept = rows();
 if (!hasText(kept[0], "weekly digest")) {
   throw new Error("the started sort does not start at the oldest");
 }
-if (!hasText(kept[5], "nightly report")) {
+if (!hasText(kept[6], "morning standup prep")) {
   throw new Error("the started sort does not end at the newest");
 }
 

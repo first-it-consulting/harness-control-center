@@ -443,7 +443,7 @@ async function signinSettingsView() {
 }
 
 function fmtUsage(u) {
-  if (!u) return "–";
+  if (!u) return "—";
   let out = (u.inputTokens + u.outputTokens).toLocaleString() + " tokens";
   if (u.costKnown) out += " ($" + u.costUSD.toFixed(4) + ")";
   return out;

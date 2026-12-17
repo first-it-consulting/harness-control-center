@@ -25,7 +25,9 @@ const UNKNOWN = "—";
 function pillKind(state) {
   if (state === "waiting" || state === "needs_you" || state === "awaiting_approval") return "warn";
   if (state === "succeeded" || state === "running" || state === "queued" || state === "provisioning" || state === "starting") return "ok";
-  if (state === "failed" || state === "timed_out" || state === "over_budget" || state === "cancelled") return "bad";
+  // The runs that ended badly wear red. A run a person stopped is not one
+  // of them: its pill stays quiet, as the ended-badly count keeps it out.
+  if (state === "failed" || state === "timed_out" || state === "over_budget") return "bad";
   if (state === "scheduled") return "info";
   return "mute";
 }
@@ -131,6 +133,10 @@ export async function jobsView(ui, filter, runnerParam) {
     }, "Choose an agent to run"),
     searchPlaceholder: "Search runs…",
     sortSigns: true,
+    // The page says newest first, so the table wears that sort from the
+    // start: the newest run at the top by its start, and by its created
+    // time for a run that has not started yet.
+    sort: { key: "started", dir: "desc" },
     filters: [
       {
         id: "state", label: "State:", value: state,
@@ -140,7 +146,7 @@ export async function jobsView(ui, filter, runnerParam) {
       },
       {
         id: "runner", label: "Runner:", value: runner,
-        options: [{ id: "", label: "all runners" }],
+        options: [{ id: "", label: "all" }],
         onPick: (v) => { location.hash = runsURL(state, v); },
         match: (row, v) => v === "" || row.runner === v,
       },
@@ -211,7 +217,10 @@ export async function jobsView(ui, filter, runnerParam) {
   // many still go, how many ended badly, and when the last one ran.
   const paintStats = () => {
     const active = list.filter((j) => !TERMINAL.has(j.state)).length;
-    const failed = list.filter((j) => j.state === "failed").length;
+    // Every run that ended badly - the states the pills paint red. A run
+    // a person stopped is not among them, and its pill is not red either,
+    // so the number and the rows agree.
+    const bad = list.filter((j) => ["failed", "timed_out", "over_budget"].includes(j.state)).length;
     let last = null;
     for (const j of list) {
       const t = Date.parse(j.started || j.created);
@@ -219,10 +228,12 @@ export async function jobsView(ui, filter, runnerParam) {
       if (!last || t > last.t) last = { t, j };
     }
     set(stats, statRow(h, [
-      { label: "Runs", value: String(list.length), sub: active + " running now" },
+      // The count is the runs that have not reached an end: running,
+      // waiting, queued and starting up all count, and the words say so.
+      { label: "Runs", value: String(list.length), sub: active + " not finished" },
       {
-        label: "Failed", value: String(failed), cls: failed ? "warn" : "",
-        sub: failed ? "ended badly" : "none",
+        label: "Ended badly", value: String(bad), cls: bad ? "warn" : "",
+        sub: bad ? "look at them" : "none",
       },
       {
         label: "Last run", value: last ? fmtWhen(last.j.started || last.j.created) : UNKNOWN,
@@ -286,7 +297,7 @@ export async function jobsView(ui, filter, runnerParam) {
     const key = names.join(" ");
     if (key !== namesKey) {
       namesKey = key;
-      table.setOptions("runner", [{ id: "", label: "all runners" }, ...names.map((n) => ({ id: n, label: n }))]);
+      table.setOptions("runner", [{ id: "", label: "all" }, ...names.map((n) => ({ id: n, label: n }))]);
     }
     paintNotice((data && data.errors) || {}, names);
     paint(names);
