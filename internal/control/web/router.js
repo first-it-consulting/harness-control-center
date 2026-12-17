@@ -35,7 +35,9 @@ const GROUP_OF = {
 export function crumbFor(parts) {
   // One agent's page names the agent, not the word "Agent": the crumb is
   // the way back and the way around, and the name is what a person reads.
-  if (parts[0] === "agent" && parts[1]) return [{ label: GROUP_OF.agent }, { label: parts[1] }];
+  if (parts[0] === "agent" && parts[1]) {
+    return [{ label: GROUP_OF.agent, href: "#/agents" }, { label: parts[1] }];
+  }
   // A runner's page names the runner, and the crumb walks back through the
   // list it came from: Setup › Runners › <name>.
   if (parts[0] === "runner" && parts[1]) {

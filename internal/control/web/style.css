@@ -205,6 +205,10 @@ code { overflow-wrap: anywhere; }
   height: var(--bar-h); padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .nav-menu { display: none; }
 .crumbs { display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.85rem; color: var(--muted); }
+/* Every crumb link wears the trail's own muted colour; the underline is
+   the hover's, as the chrome's other links wear it. */
+.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
 .crumb-sep { color: var(--muted); }
 .crumb-here { color: var(--text); font-weight: 600; }
 .palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px; max-width: 100%;
@@ -1400,7 +1404,7 @@ a.agents-open {
   cursor: pointer;
   padding: 0;
 }
-.model-pop, .row-pop {
+.model-pop {
   position: absolute;
   top: calc(100% + 0.3rem);
   left: 0;
@@ -1739,6 +1743,11 @@ a.agents-open {
   input:not([type="checkbox"]):not([type="radio"]) { min-height: 40px; }
   .card-link { display: inline-flex; align-items: center; min-height: 40px; }
   .nav-item { min-height: 40px; }
+  /* The touch minimum belongs to the controls, not to a pill in a title
+     row: the pill keeps the pill's height, and its tap target reaches
+     past its box instead of stretching it. */
+  button.pill { min-height: 0; position: relative; }
+  button.pill::after { content: ""; position: absolute; inset: -8px; }
 
   /* Home: the question box full width, choices stacked. */
   .home-choices { grid-template-columns: 1fr; }
@@ -2090,10 +2099,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    wears, 16px, quiet - red only on the destructive rows. */
 .row-menu-ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .row-menu-item.danger .row-menu-ico { color: var(--critical); }
-/* The inline list that is not a row menu (the agent page's run row) keeps
-   its own small list, right-aligned over its button. */
-.row-pop { left: auto; right: 0; }
-.row-pop button { white-space: nowrap; }
 /* The Network rows stack a name over a description and hosts over chips;
    centred, the short cells drifted off the tall ones' first lines. Top
    aligned, every cell starts on the same line, and the chips and the dots

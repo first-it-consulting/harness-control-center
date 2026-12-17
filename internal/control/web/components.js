@@ -49,6 +49,26 @@ export function watchTabsFade(list) {
   paint();
 }
 
+// pageHead fills a detail page's header: the name with its pills at the
+// left, the ways to act at the right. The agent's and the runner's page
+// wear it through this one builder, so the title, the meta and the tabs
+// sit at the same heights on both.
+export function pageHead(h, headEl, name, pills, actions) {
+  headEl.replaceChildren(
+    h("div", { class: "agent-head-main" },
+      h("h1", {}, name),
+      ...(pills || []).map((p) => h("span", { class: "agent-head-pill" }, p))),
+    h("div", { class: "actions" }, ...(actions || [])));
+}
+
+// pageMeta fills the one-line meta under the header. Each part is one
+// nowrap unit with the separator drawn before it inside its own box: a
+// line breaks before the whole item, never after a stray "·".
+export function pageMeta(h, metaEl, parts) {
+  metaEl.replaceChildren(...parts.filter(Boolean).map((p, i) => (i
+    ? h("span", { class: "meta-item" }, p) : p)));
+}
+
 // tabs is a row of buttons under a line; the active one is picked, and
 // picking another reaches onPick with its id.
 export function tabs(h, items, active, onPick) {
@@ -99,33 +119,35 @@ function fromControl(ev) {
     && t.closest("button, a, input, select, textarea, [role=menu], .row-menu"));
 }
 
-// rowMenu is the row's dots: the quiet glyph at the end of the row and the
-// row's own actions over it, as the Agents, Network and Tools lists wear
-// them. Each item is {label, fn, icon?, danger?}; picking one closes the
-// menu and runs it. The list lives in a fixed layer on the body, never
-// inside the row: the rows sit in cards that clip their overflow, and a
-// menu clipped by its own card is a menu a person cannot finish. It opens
-// below the button with its right edge on the button's, flips above when
-// there is no room below, and shifts left to stay inside the viewport. It
-// closes on scroll, resize, an outside press and Esc; the arrows walk the
-// items, and the focus goes back to the dots. Opening marks nothing: the
-// panel takes the focus and the first arrow key marks and moves - a menu
-// opened by mouse shows no selection, as the reference menus do, and the
-// keyboard's own ring stays a keyboard thing.
 let openRowMenu = null;
 
-export function rowMenu(h, name, items) {
+// rowMenu is the row's dots: the quiet glyph at the end of the row and the
+// row's own actions over it. opts.bordered wears the header's bordered
+// trigger instead of the row's quiet one, so a page header's dots look
+// like the rest of its actions. Each item is {label, fn, icon?, danger?};
+// picking one closes the menu and runs it. The list lives in a fixed layer
+// on the body, never inside the row: the rows sit in cards that clip their
+// overflow, and a menu clipped by its own card is a menu a person cannot
+// finish. It opens below the button with its right edge on the button's,
+// flips above when there is no room below, and shifts left to stay inside
+// the viewport. It closes on scroll, resize, an outside press and Esc; the
+// arrows walk the items, and the focus goes back to the dots. Opening
+// marks nothing: the panel takes the focus and the first arrow key marks
+// and moves - a menu opened by mouse shows no selection, as the reference
+// menus do, and the keyboard's own ring stays a keyboard thing.
+export function rowMenu(h, name, items, opts) {
+  const bordered = Boolean(opts && opts.bordered);
   let pop = null;
   let sel = -1;
   const btn = h("button", {
-    class: "row-menu", type: "button", "aria-haspopup": "true", "aria-expanded": "false",
+    class: bordered ? "button" : "row-menu", type: "button", "aria-haspopup": "true", "aria-expanded": "false",
     "aria-label": "More for " + name,
     onclick: (ev) => {
       ev.stopPropagation();
       if (pop) close();
       else open();
     },
-  }, icon("dots", "row-menu-ico"));
+  }, bordered ? "⋯" : icon("dots", "row-menu-ico"));
   const itemEls = () => (pop ? [...pop.querySelectorAll(".row-menu-item")] : []);
   function paintSel() {
     itemEls().forEach((el, i) => {

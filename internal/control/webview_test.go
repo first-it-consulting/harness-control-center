@@ -3531,7 +3531,13 @@ if (!posted.some((p) => p.startsWith("POST /api/runners/r/approvals/ap1"))) {
 // The actions.
 if (!button(view.root, "Run now")) throw new Error("there is no Run now");
 if (linkTo(view.root, "#/harness/")) throw new Error("the header still wears an Edit button");
-if (!button(view.root, "Cancel run")) throw new Error("a session that runs offers no way to cancel it");
+// The cancel lives in the header's dots menu, as it does for a person.
+const dotsBtn = walk(view.root).find((c) => c.tagName === "button"
+  && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+if (!dotsBtn) throw new Error("the header has no dots");
+dotsBtn.click();
+const menuLayer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!button(menuLayer, "Cancel run")) throw new Error("a session that runs offers no way to cancel it");
 
 // A running job that is not a session: its console, no input, Stop offered.
 view = await render("running");
@@ -3539,7 +3545,13 @@ if (find(view.root, ".session-send")) throw new Error("a job that is not a sessi
 if (!say(view.root).includes("Running Firecracker")) throw new Error("the console is not shown while it runs");
 if (find(view.root, ".agent-answer")) throw new Error("a run that has not finished shows an answer it has not given");
 if (byTag(view.root, "details").length !== 0) throw new Error("a running job's console is folded away before it is over");
-if (!button(view.root, "Cancel run")) throw new Error("a running job offers no way to cancel it");
+const dots2 = walk(view.root).find((c) => c.tagName === "button"
+  && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+if (!dots2) throw new Error("the header has no dots");
+dots2.click();
+if (!button(document.body.querySelectorAll(".row-pop-layer")[0], "Cancel run")) {
+  throw new Error("a running job offers no way to cancel it");
+}
 
 // A finished job: no Stop, and what it handed back.
 view = await render("succeeded", { finished: "2026-12-02T00:10:00Z", results: { files: 2, bytes: 100 } });
@@ -4561,8 +4573,14 @@ if (text(root).includes("This runner")) throw new Error("the This runner card st
 if (byTag(root, "button").some((b) => b.textContent === "Update runner")) throw new Error("the header offers an update that does not exist");
 if (!text(root).includes("server:local")) throw new Error("the meta line misses the target");
 // The dots hold the actions: stop while jobs run, remove under a divider.
-const dots = byTag(root, "button").find((b) => (b.className || "").split(" ").includes("row-menu"));
+// The trigger is the header's bordered one, left of the update button.
+const dots = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "More for local");
 if (!dots) throw new Error("the header has no row menu");
+if ((dots.className || "").split(" ").indexOf("button") < 0) throw new Error("the header's dots are not the bordered trigger");
+const acts = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("actions"));
+if (!acts || !acts.childNodes[0] || !((acts.childNodes[0].className || "").split(" ").includes("row-menu-wrap"))) {
+  throw new Error("the dots do not sit left of the update button");
+}
 dots.click();
 const layer = document.body.querySelectorAll(".row-pop-layer")[0];
 if (!layer) throw new Error("the row menu did not open");
@@ -5332,7 +5350,8 @@ if (walk(sendRow).some((c) => c.tagName === "button" && c.textContent === "End s
 const menu = el((c) => c.tagName === "button" && String(c.getAttribute("aria-label") || "").startsWith("More for"));
 if (!menu) throw new Error("the phone header has no dots menu");
 menu.click();
-const end = walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+// The menu's list lives on the body, over the row, not inside the header.
+const end = walk(document.body).find((c) => c.tagName === "button" && c.textContent === "End session");
 if (!end) throw new Error("no End session in the phone dots menu");
 end.click();
 await new Promise((r) => setTimeout(r, 0));
@@ -5804,14 +5823,25 @@ await view.load();
 const el = (pred) => walk(root).find(pred);
 
 // Cancel run asks first: no answer, no cancel; no, no cancel; yes, cancel.
-el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+// The cancel sits in the header's dots menu, so the menu opens first.
+const menuBtn = (word) => {
+  const dots = el((c) => c.tagName === "button"
+    && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+  if (!dots) throw new Error("the header has no dots");
+  dots.click();
+  const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+  const b = layer && walk(layer).find((c) => c.tagName === "button" && c.textContent === word);
+  if (!b) throw new Error("the dots menu has no " + word);
+  return b;
+};
+menuBtn("Cancel run").click();
 await tick();
 if (!last() || !last().textContent.includes("Cancel this run")) throw new Error("cancel run did not ask: " + (last() && last().textContent));
 if (posted.some((p) => p.includes("/cancel"))) throw new Error("cancel ran before an answer");
 btns(last())[1].click();
 await tick();
 if (posted.some((p) => p.includes("/cancel"))) throw new Error("answering no still cancelled");
-el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+menuBtn("Cancel run").click();
 await tick();
 btns(last())[0].click();
 await tick();
@@ -9287,7 +9317,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	for _, pin := range []struct{ file, want string }{
 		{"web/runners.js", `class: "cell-dot-name"`},
 		{"web/tools.js", `class: "cell-dot-name"`},
-		{"web/agent.js", `class: "meta-item"`},
+		{"web/components.js", `class: "meta-item"`},
 		{"web/session.js", "end-session"},
 		{"web/network.js", `cls: "detail col-about"`},
 		{"web/credentials.js", `cls: "detail"`},

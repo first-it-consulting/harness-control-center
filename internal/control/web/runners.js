@@ -10,7 +10,7 @@
 // lives in the row's menu and on the runner's own page.
 
 import { ask } from "./ask.js";
-import { card, dot, listTable, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
+import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
 import { fmtTime, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 import { settingsCards } from "./settings.js";
@@ -734,29 +734,29 @@ export async function runnerView(ui, name, tab0) {
   const paintHead = () => {
     const st = r.status;
     const update = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
-    head.replaceChildren(
-      h("div", { class: "agent-head-main" },
-        h("h1", {}, r.name),
-        h("span", { class: "agent-head-pill" }, statePill(h, r)),
-        update && h("span", { class: "agent-head-pill" },
-          h("button", {
-            class: "pill warn", type: "button",
-            title: "Update " + r.name + " to " + update,
-            onclick: doUpdate,
-          }, dot(h, "y"), " update " + update))),
-      h("div", { class: "actions" },
-        update && h("button", { class: "primary", type: "button", onclick: doUpdate }, "Update runner"),
-        h("span", { class: "row-menu-wrap" }, rowMenu(h, r.name, menuItems(st)))));
+    // The dots come first and the update after, as the agent page wears
+    // its dots beside the run: the bordered trigger, the same menu.
+    pageHead(h, head, r.name,
+      [statePill(h, r),
+        update && h("button", {
+          class: "pill warn", type: "button",
+          title: "Update " + r.name + " to " + update,
+          onclick: doUpdate,
+        }, dot(h, "y"), " update " + update)],
+      [rowMenu(h, r.name, menuItems(st), { bordered: true }),
+        update && h("button", { class: "primary", type: "button", onclick: doUpdate }, "Update runner")]);
     const parts = [
       r.ssh ? "Server over ssh" : "This Mac (local)",
       st ? st.target : "target: set when it was installed",
-      st && st.version ? h("span", { class: "mono" }, st.version) : null,
+      // Plain, not the mono face: the meta is prose, and a mono span's
+      // own line box sits a tenth of a pixel tall, which moved the tabs
+      // under it by a pixel on a phone.
+      st && st.version ? String(st.version) : null,
       st && st.lastContact
         ? "last contact " + relTime(st.lastContact, fmtTime, true)
         : !st && r.lastContact ? "silent since " + relTime(r.lastContact, fmtTime, true) : null,
     ];
-    meta.replaceChildren(...parts.filter(Boolean).map((p, i) => (i
-      ? h("span", { class: "meta-item" }, p) : p)));
+    pageMeta(h, meta, parts);
   };
 
   // The row's dots: the calm action while jobs run and the destructive one
@@ -818,7 +818,13 @@ export async function runnerView(ui, name, tab0) {
   };
 
   pick(tab);
-  show(
+  // One root div, as the agent page wears: #view zeroes the margins of its
+  // own children, so a header placed straight into it loses the rhythm
+  // the header block draws (title, meta, tabs). Inside a root the two
+  // pages' blocks lay out alike, to the pixel.
+  const root = h("div", {});
+  show(root);
+  root.replaceChildren(
     head,
     meta,
     h("div", { class: "runner-tabs-row" }, tabBar),

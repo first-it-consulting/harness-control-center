@@ -10,7 +10,7 @@
 // here, not in a banner somewhere else, because the question is about this
 // run.
 
-import { card, dot, listTable, pill, tabs, watchTabsFade } from "./components.js";
+import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { TERMINAL, plainState } from "./states.js";
 import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
@@ -566,30 +566,14 @@ export function agentView(deps, opts) {
     acts.push(detailsBtn);
     // The dots hold what does not fit in the row: stopping a run that is
     // still alive, and ending a session from a phone, where the reply row
-    // carries no End.
-    const pop = h("div", { class: "row-pop", hidden: true });
-    if (!done && j) pop.append(h("button", {
-      type: "button", onclick: () => { pop.hidden = true; stop(j); },
-    }, "Cancel run"));
-    if (remote && j && j.session && !TERMINAL.has(j.state)) {
-      pop.append(h("button", {
-        type: "button", onclick: () => { pop.hidden = true; endFromSheet(j); },
-      }, "End session"));
-    }
-    if (pop.childNodes.length) {
-      const menuBtn = h("button", {
-        class: "button", type: "button", "aria-haspopup": "true",
-        "aria-label": "More for " + harness,
-        onclick: () => { pop.hidden = !pop.hidden; },
-      }, "⋯");
-      acts.push(h("span", { class: "row-menu-wrap" }, menuBtn, pop));
-    }
+    // carries no End. The bordered trigger and the menu are the ones the
+    // runner's header wears, so both pages' dots look alike.
+    const items = [];
+    if (!done && j) items.push({ label: "Cancel run", fn: () => stop(j) });
+    if (remote && j && j.session && !TERMINAL.has(j.state)) items.push({ label: "End session", fn: () => endFromSheet(j) });
+    if (items.length) acts.push(rowMenu(h, harness, items, { bordered: true }));
     acts.push(runAct);
-    head.replaceChildren(
-      h("div", { class: "agent-head-main" },
-        h("h1", {}, harness),
-        h("span", { class: "agent-head-pill" }, statePill(h, state))),
-      h("div", { class: "actions" }, ...acts));
+    pageHead(h, head, harness, [statePill(h, state)], acts);
     // Said out loud under the actions, where a phone reads it too.
     // A disabled button's tooltip is shown by no browser and read by no
     // phone - the sentence lives in this box, next to the button.
@@ -611,11 +595,7 @@ export function agentView(deps, opts) {
         (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
       : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk));
-    // Each item is one nowrap unit with the separator drawn before it
-    // inside its own box: a line breaks before the whole item, never
-    // after a stray "·" at the end of one.
-    meta.replaceChildren(...parts.filter(Boolean).map((p, i) => (i
-      ? h("span", { class: "meta-item" }, p) : p)));
+    pageMeta(h, meta, parts);
 
     paintTabs(mine);
     drawRuns(mine);
