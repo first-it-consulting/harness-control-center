@@ -1947,8 +1947,10 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 globalThis.location = { hash: "" };
 
 const ISO = new Date(Date.now() - 60e3).toISOString();
-// Three runners: one answering with a healthy mirror, one that does not
-// answer at all, and one whose mirror is not answering.
+// Five runners: one answering with a healthy mirror, one that does not
+// answer at all, one whose mirror is not answering, one that answers but
+// keeps no cache, and one holding three packages - the count the sort pin
+// needs beside the twelve.
 let VIEWS = [
   { name: "hcc-dev", ssh: "hcc-dev", status: {
     target: "hcc-dev", images: ["claude-code"], maxConcurrent: 2, running: 0, queued: 0,
@@ -1961,10 +1963,17 @@ let VIEWS = [
     target: "build-01", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
     killed: false, lastContact: ISO,
     toolCache: { packages: 0, bytes: 0, cap: 8192, mirror: "unreachable" } } },
+  { name: "cache-less", ssh: "cache-less", status: {
+    target: "cache-less", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
+    killed: false, lastContact: ISO } },
+  { name: "shelf-03", ssh: "shelf-03", status: {
+    target: "shelf-03", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
+    killed: false, lastContact: ISO,
+    toolCache: { packages: 3, bytes: 512, cap: 8192, mirror: "ok", release: "3.24" } } },
 ];
 // The deny lists the settings endpoint answers with; mac-mini is down and
 // says nothing.
-const DENIES = { "hcc-dev": ["jq", "nc"], "build-01": [] };
+const DENIES = { "hcc-dev": ["jq", "nc"], "build-01": [], "cache-less": [], "shelf-03": ["nc"] };
 const calls = [];
 const api = async (method, path) => {
   calls.push(method + " " + path);
@@ -2002,28 +2011,38 @@ const root = globalThis.__page;
 if (!root) throw new Error("the view never showed its page");
 if (!cls(root).includes("tools-root")) throw new Error("the page does not wear the column: " + cls(root));
 
-// The head and the tabs.
+// The head, the strip of numbers and the tabs.
 const head = root.childNodes[0];
 if (byTag(head, "h1")[0].textContent !== "Tools") throw new Error("the head is not titled");
-const tabBar = root.childNodes[1];
+const stats = root.childNodes[1];
+const statVals = byTag(stats, "b").map((b) => b.textContent);
+if (statVals.join("/") !== "5/15/2 of 3") throw new Error("the stats read " + statVals.join("/"));
+if (!hasText(stats, "4 answering")) throw new Error("the stats do not say how many answer");
+if (!hasText(stats, "held across all runners")) throw new Error("the stats do not explain the packages");
+if (!byTag(stats, "span").some((s) => cls(s) === "bad" && s.textContent === "1 unreachable")) {
+  throw new Error("the unreachable mirrors are not red");
+}
+const tabBar = root.childNodes[2];
 if (!byTag(tabBar, "button").some((b) => b.textContent === "Runners")) throw new Error("there is no Runners tab");
 if (!byTag(tabBar, "button").some((b) => b.textContent === "Tool sets")) throw new Error("there is no Tool sets tab");
-const runnersPanel = root.childNodes[2];
-const setsPanel = root.childNodes[3];
+const runnersPanel = root.childNodes[3];
+const setsPanel = root.childNodes[4];
 
-// The runners table: problems first, by name, then the healthy runner.
+// The runners table: problems first, by name, then the healthy runners.
 const table = runnersPanel.childNodes[1];
 if (!hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
 const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
 let kept = rows();
-if (kept.length !== 3) throw new Error("there are " + kept.length + " runner rows, not 3");
+if (kept.length !== 5) throw new Error("there are " + kept.length + " runner rows, not 5");
 if (!hasText(kept[0], "build-01")) throw new Error("the problems are not first: " + kept[0].textContent);
 if (!hasText(kept[1], "mac-mini")) throw new Error("the down runner is not second");
-if (!hasText(kept[2], "hcc-dev")) throw new Error("the healthy runner is not last");
+if (!hasText(kept[2], "cache-less")) throw new Error("the cache-less runner is not third");
+if (!hasText(kept[3], "hcc-dev")) throw new Error("hcc-dev is not fourth");
+if (!hasText(kept[4], "shelf-03")) throw new Error("shelf-03 is not last");
 
 // The healthy row: the mirror with its release, the held count, the blocked
 // tags, and the name that links to the runner's page.
-const dev = kept[2];
+const dev = kept[3];
 if (!hasText(dev, "Alpine 3.24 · ok")) throw new Error("the mirror cell does not read: " + dev.textContent);
 if (!hasText(dev, "12 packages")) throw new Error("the held count is missing");
 const devTags = byTag(dev, "span").filter((s) => cls(s) === "tool-tag").map((s) => s.textContent);
@@ -2051,10 +2070,16 @@ const dotKind = (tr) => {
 if (dotKind(dev) !== "g") throw new Error("the answering runner is not green");
 if (dotKind(down) !== "r") throw new Error("the down runner is not red");
 
+// The runner that answers but keeps no cache says "none" in all three
+// cells: the dash is for a runner that did not answer, and this one did.
+const bare = kept[2];
+const bareNones = byTag(bare, "span").filter((s) => cls(s) === "muted" && s.textContent === "none").length;
+if (bareNones !== 3) throw new Error("the cache-less runner has " + bareNones + " none cells, not 3");
+
 // The row's menu opens the runner's page or lands on its Images & tools tab.
 const menus = byTag(table, "button").filter((b) => cls(b) === "row-menu");
-if (menus.length !== 3) throw new Error("there are " + menus.length + " row menus, not 3");
-menus[2].click();
+if (menus.length !== 5) throw new Error("there are " + menus.length + " row menus, not 5");
+menus[3].click();
 const pop = byTag(table, "div").find((d) => cls(d).includes("row-pop") && !d.hidden);
 if (!pop) throw new Error("the row menu did not open");
 const items = byTag(pop, "button").map((b) => b.textContent);
@@ -2074,7 +2099,9 @@ if (kept.length !== 2) throw new Error("the problem filter kept " + kept.length)
 chip().click();
 option("ok").click();
 kept = rows();
-if (kept.length !== 1 || !hasText(kept[0], "hcc-dev")) throw new Error("the ok filter kept " + kept.length);
+if (kept.length !== 2 || !hasText(kept[0], "hcc-dev") || !hasText(kept[1], "shelf-03")) {
+  throw new Error("the ok filter kept " + kept.length);
+}
 chip().click();
 option("all").click();
 
@@ -2086,6 +2113,16 @@ kept = rows();
 if (kept.length !== 1 || !hasText(kept[0], "build-01")) throw new Error("the search found " + kept.length);
 search.value = "";
 search.fire("input");
+
+// The Packages held header sorts by the count, not by the words: three
+// packages before twelve, which the words would order the other way.
+byTag(table, "button").find((b) => b.getAttribute("title") === "Sort by Packages held").click();
+kept = rows();
+const at3 = kept.findIndex((t) => hasText(t, "3 packages"));
+const at12 = kept.findIndex((t) => hasText(t, "12 packages"));
+if (at3 < 0 || at12 < 0 || at3 > at12) {
+  throw new Error("the held sort put twelve before three: " + at3 + ", " + at12);
+}
 
 // The 5s refresh asks the list and nothing else: the deny lists are asked
 // once per visit, not on every cycle.
@@ -2100,7 +2137,11 @@ if (calls.join(";") !== "GET /api/runners") throw new Error("the cycle asked " +
 byTag(tabBar, "button").find((b) => b.textContent === "Tool sets").click();
 if (!runnersPanel.hidden || setsPanel.hidden) throw new Error("the panels did not follow the tab");
 if (history.url !== "#/tools/sets") throw new Error("the tab did not deep-link: " + history.url);
-const setsTable = setsPanel.childNodes[0];
+// The note sits above the search, as the Secrets page's sets note does.
+if (!setsPanel.childNodes[0].textContent.includes("The runner fetches these")) {
+  throw new Error("the sets note is not above the table");
+}
+const setsTable = setsPanel.childNodes[1];
 const srows = byTag(setsTable, "tr").filter((t) => cls(t).includes("row"));
 if (srows.length !== 5) throw new Error("there are " + srows.length + " sets, not 5");
 if (!hasText(srows[0], "Python") || !hasText(srows[0], "python3") || !hasText(srows[0], "py3-pip")) {

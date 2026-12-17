@@ -442,8 +442,11 @@ a.card:hover { border-color: var(--muted); }
 /* A table whose first column is a state dot wears it in the mockup's
    column: the dot with fourteen pixels of air on either side, so the
    name takes the room the first-child rule would otherwise give the dot. */
+/* The dot column is the same 45 pixels on every list, so the first words
+   of two lists sit at the same x and the rows of one page can be compared
+   against another's. */
 .table-wrap table.list-table th.col-dot, .table-wrap table.list-table td.col-dot {
-  min-width: 0; padding: 0 14px; }
+  width: 45px; min-width: 0; padding: 0 14px; }
 .table-wrap table.list-table tr:last-child td { border-bottom: 0; }
 /* The models table groups its rows under their connection: the group row
    is the header of the rows below it - the connection's name, what it is

@@ -336,7 +336,10 @@ export async function runnersView(ui) {
         },
       },
       { key: "kind", label: "Kind", sortable: true, render: (s) => s.ref.ssh ? "Server (ssh)" : "This Mac" },
-      { key: "jobs", label: "Jobs", sortable: true, render: (s) => s.st ? s.st.running + " of " + s.st.maxConcurrent : "—" },
+      // The sort key is the count, not the words: "10 of 12" must not land
+      // before "2 of 4" under the cell's text.
+      { key: "jobs", label: "Jobs", sortable: true, sortValue: (s) => (s.st ? s.st.running : -1),
+        render: (s) => s.st ? s.st.running + " of " + s.st.maxConcurrent : "—" },
       {
         key: "version", label: "Version", sortable: true,
         render: (s) => {

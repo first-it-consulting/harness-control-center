@@ -12,7 +12,7 @@
 // asked once per visit, not on every refresh: they change rarely, and a
 // hundred runner calls every five seconds is waste.
 
-import { dot, emptyState, listTable, pageHeader, rowMenu, tabs } from "./components.js";
+import { dot, emptyState, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
 import { mirrorText } from "./toolcache.js";
 import { TOOL_SETS } from "./harness-form.js";
 
@@ -43,33 +43,46 @@ function dotOf(v) {
   return v.status.killed ? "n" : "g";
 }
 
+// The dash and the word: a dash means the runner did not answer, so the
+// cell is unknown; a runner that answered and holds nothing says "none".
+// The two must not be confused - a dash where a value is empty reads as a
+// broken page, and "none" where the truth is unknown reads as a lie.
+const UNKNOWN = "—";
+const EMPTY = "none";
+const quiet = (h, text) => h("span", { class: "muted" }, text);
+
 // mirrorCell is the Mirror column: the mirror's state, with the Alpine
 // release in front when the runner names one. A mirror that is not
 // answering wears red; one that is not configured or not asked yet wears
-// the muted grey; a runner that has not answered has no mirror to describe.
+// the muted grey. A runner that has not answered has no mirror to describe
+// (a dash); one that answers but keeps no cache has no mirror at all
+// ("none").
 function mirrorCell(h, v) {
   const st = v.status;
-  if (!st || !st.toolCache) return h("span", { class: "muted" }, "—");
+  if (!st) return quiet(h, UNKNOWN);
+  if (!st.toolCache) return quiet(h, EMPTY);
   const m = st.toolCache.mirror;
   const text = mirrorText(st);
   if (m === "unreachable" || m === "partial") return h("span", { class: "mirror-bad" }, text);
-  if (m === "none" || m === "untried") return h("span", { class: "muted" }, text);
+  if (m === "none" || m === "untried") return quiet(h, text);
   return text;
 }
 
 // blockedCell is the Blocked tools column: the names as tags, all of them,
 // never cut - a blocked tool that is hidden is a brake nobody can see. A
-// runner whose settings have not been asked says "—"; a runner with an
-// empty list says "none".
+// runner that did not answer says nothing (a dash); a runner whose settings
+// could not be asked says nothing too, because a brake that was not read
+// is not a brake that is absent; a runner with an empty list says "none".
 function blockedCell(h, row) {
-  if (row.deny === undefined) return h("span", { class: "muted" }, "—");
-  if (row.deny.length === 0) return h("span", { class: "muted" }, "none");
+  if (!row.v.status || row.deny === undefined) return quiet(h, UNKNOWN);
+  if (row.deny.length === 0) return quiet(h, EMPTY);
   return h("div", { class: "tool-tags" }, row.deny.map((n) => h("span", { class: "tool-tag" }, n)));
 }
 
 export async function toolsView(ui, tab) {
   const { h, api, set, show, fail, every, plural } = ui;
   const page = { tab: TABS.some((t) => t.id === tab) ? tab : TABS[0].id };
+  const stats = h("div", {});
   const tabBar = h("div", {});
   const emptySlot = h("div", { hidden: true });
 
@@ -102,10 +115,13 @@ export async function toolsView(ui, tab) {
       },
       { key: "mirror", label: "Mirror", render: (row) => mirrorCell(h, row.v) },
       {
-        key: "held", label: "Packages held",
+        key: "held", label: "Packages held", sortable: true,
+        // The sort key is the count, not the cell's words: "3 packages"
+        // must come before "12 packages", which the words would not.
+        sortValue: (row) => (row.v.status && row.v.status.toolCache ? row.v.status.toolCache.packages : -1),
         render: (row) => (row.v.status && row.v.status.toolCache
           ? plural(row.v.status.toolCache.packages, "package")
-          : h("span", { class: "muted" }, "—")),
+          : quiet(h, row.v.status ? EMPTY : UNKNOWN)),
       },
       { key: "blocked", label: "Blocked tools", render: (row) => blockedCell(h, row) },
       {
@@ -137,7 +153,9 @@ export async function toolsView(ui, tab) {
   });
 
   const runnersPanel = h("div", {}, emptySlot, runnersTable.el);
-  const setsPanel = h("div", { hidden: true }, setsTable.el, h("p", { class: "muted sets-note" }, SETS_NOTE));
+  // The note sits above the search, as the Secrets page's sets note does:
+  // both pages explain their table in the same place, before the chrome.
+  const setsPanel = h("div", { hidden: true }, h("p", { class: "muted" }, SETS_NOTE), setsTable.el);
 
   // The tab follows the hash, as the Secrets page's does.
   const pick = (id) => {
@@ -150,6 +168,7 @@ export async function toolsView(ui, tab) {
 
   show(h("section", { class: "tools-root" },
     pageHeader(h, "Tools", LEAD),
+    stats,
     tabBar,
     runnersPanel,
     setsPanel));
@@ -160,6 +179,39 @@ export async function toolsView(ui, tab) {
   let views = [];           // the runners as the list endpoint last said
   let loading = false;      // a list call is in flight; a cycle skips itself
   const denies = new Map(); // runner name -> its blocked tool names, once asked
+
+  // paintStats is the strip above the tabs: the fleet at a glance - how
+  // many runners answer, how many packages the fleet holds between runs,
+  // and how many of its mirrors answer. The unreachable count wears red
+  // when there is one, because that is the number that means work.
+  const paintStats = () => {
+    let answering = 0;
+    let held = 0;
+    let known = 0;
+    let ok = 0;
+    let bad = 0;
+    for (const v of views) {
+      const st = v.status;
+      if (!st) continue;
+      answering++;
+      const tc = st.toolCache;
+      if (!tc) continue;
+      held += tc.packages || 0;
+      known++;
+      if (tc.mirror === "ok") ok++;
+      if (tc.mirror === "unreachable") bad++;
+    }
+    set(stats, statRow(h, [
+      { label: "Runners", value: String(views.length), sub: answering + " answering" },
+      { label: "Packages held", value: held.toLocaleString(), sub: "held across all runners" },
+      {
+        label: "Mirrors", value: ok + " of " + known,
+        sub: known === 0 ? "none yet"
+          : bad > 0 ? h("span", { class: "bad" }, bad + " unreachable")
+            : "all answering",
+      },
+    ]));
+  };
 
   const paint = () => {
     const rows = views.map((v) => ({ v, deny: denies.get(v.name) }));
@@ -172,6 +224,7 @@ export async function toolsView(ui, tab) {
     emptySlot.hidden = !none;
     if (none) set(emptySlot, emptyState(h, "No runners yet. Add one on the Runners page."));
     runnersTable.setRows(rows);
+    paintStats();
   };
 
   // load asks the list - the one call, the server fanning out to the

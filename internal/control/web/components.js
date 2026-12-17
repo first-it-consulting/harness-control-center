@@ -343,7 +343,15 @@ export function listTable(h, opts) {
     if (state.q) order = order.filter((i) => built[i].tr.textContent.toLowerCase().includes(state.q));
     if (!grouped && state.sort) {
       const dir = state.sort.dir === "desc" ? -1 : 1;
+      // A column may bring its own sort key: a count must sort as a number,
+      // or "12 packages" lands before "3 packages" under the words.
+      const col = cols.find((c) => c.key === state.sort.key);
       order.sort((a, b) => {
+        if (col && col.sortValue) {
+          const va = col.sortValue(built[a].r);
+          const vb = col.sortValue(built[b].r);
+          return va < vb ? -dir : va > vb ? dir : a - b;
+        }
         const ta = built[a].tr.textContent;
         const tb = built[b].tr.textContent;
         return ta < tb ? -dir : ta > tb ? dir : a - b;
