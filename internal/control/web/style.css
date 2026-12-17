@@ -451,6 +451,9 @@ a.card:hover { border-color: var(--muted); }
 .pill.bad { color: var(--critical); }
 .pill.info { color: var(--accent); }
 .pill.mute { color: var(--muted); }
+/* The header's update pill is a button: it wears the pill's shape and
+   carries the update, so the browser's own chrome comes off it. */
+button.pill { cursor: pointer; background: transparent; font-family: inherit; }
 /* The schedules' State cell stacks its two pills (the state and, when the
    schedule will fail, the warning) instead of running them together, and
    the runner's own message sits under them on a line of its own. */
@@ -1041,6 +1044,8 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
 /* The mockup's run button wears its play glyph; it rides in the sheet so
    the button's own words stay the words the tests and readers use. */
 .agent-top .actions button.primary::before { content: "▶ "; }
+/* The runner's primary action is an update, not a run: no play glyph. */
+.runner-top .actions button.primary::before { content: none; }
 /* Each meta item is one nowrap unit with the separator drawn before it
    inside its own box: a line breaks before the whole item, never after a
    stray "·" at the end of one. The flex gap sits before the dot and the
@@ -1903,39 +1908,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
    same red a problem wears everywhere else. */
 .mirror-bad { color: var(--critical); }
 
-/* --- the runner's own page (runners.js): the fleet picker, the tab row,
+/* --- the runner's own page (runners.js): the header, the tab row,
    the setting's field rows and the runs in the side column. --- */
-.runner-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-/* The phone wears the chip instead of the cards (see the media block
-   after the price grid). The selector carries the chip's own class: the
-   chip's display rule is more specific than a single class and would
-   otherwise show the chip on a desktop too, above the cards. */
-.chip.runner-pick-chip { display: none; }
-.rc { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left;
-  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-  color: inherit; font: inherit; cursor: pointer; }
-.rc .n { display: flex; align-items: center; gap: 8px; font-weight: 650; }
-.rc small { color: var(--muted); }
-.rc.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .runner-tabs-row { display: flex; align-items: flex-end; gap: 14px; }
 .runner-tabs-slot { flex: 1; min-width: 0; }
 .runner-tabs-slot .tabs { margin-bottom: 0; }
-/* The picker chip and the tab row wear one wrapper: on a phone the chip
-   and the tab row's trailing action share a line - the chip at the left,
-   "+ Add runner" at the right - and the tabs take the line under them.
-   The wrapper is a grid here and display: contents on a desktop, where
-   the children sit where they always did. This block sits after the row's
-   own rules on purpose: a plain rule later in the file would otherwise
-   outrank it, and align-items: flex-end right-aligned the slot and pushed
-   the first tab off the screen. */
-.runner-pickwrap { display: contents; }
-@media (max-width: 700px) {
-  .runner-pickwrap { display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 0.75rem; }
-  .runner-pickwrap > .runner-pick-chip { grid-column: 1; grid-row: 1; justify-self: start; }
-  .runner-pickwrap > .runner-tabs-row { display: contents; }
-  .runner-pickwrap > .runner-tabs-row > :last-child { grid-column: 2; grid-row: 1; justify-self: end; }
-  .runner-pickwrap > .runner-tabs-row > :first-child { grid-column: 1 / -1; grid-row: 2; }
-}
 /* A setting is one row: the label with its explanation under it at the
    left, the value a column over, as the mockup's grid writes it. */
 .field { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 16px; padding: 6px 0; }
@@ -2007,13 +1984,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .price-row > .price-label-out { grid-column: 2; }
   .price-row > .model { grid-column: 1 / -1; }
   .price-row > :last-child { grid-column: 1 / -1; justify-self: end; }
-}
-/* The runner picker: the chip replaces the cards above the detail, which
-   push it a full screen down on a phone. This block sits after the cards'
-   own rule on purpose: a plain rule later in the file would outrank it. */
-@media (max-width: 700px) {
-  .runner-pick { display: none; }
-  .chip.runner-pick-chip { display: inline-flex; margin: 0; }
 }
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */

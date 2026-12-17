@@ -5,7 +5,7 @@ import { agentsView } from "./agents.js";
 import { homeView, confirmBody, confirmActions, computerActCard } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
-import { runnersView, runnerView, runnerFields, runnerActions, updateTo, hasUpdateButton } from "./runners.js";
+import { runnersView, runnerView, runnerFields, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
 import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, plural } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";

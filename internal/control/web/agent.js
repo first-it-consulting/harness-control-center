@@ -10,7 +10,7 @@
 // here, not in a banner somewhere else, because the question is about this
 // run.
 
-import { card, dot, listTable, pill, tabs } from "./components.js";
+import { card, dot, listTable, pill, tabs, watchTabsFade } from "./components.js";
 import { TERMINAL, plainState } from "./states.js";
 import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
@@ -434,33 +434,7 @@ export function agentView(deps, opts) {
     lastMine = mine;
     tabBar.replaceChildren(tabs(h, TABS.map((t) => (t.id === "runs"
       ? { id: t.id, label: "Runs (" + mine.length + ")" } : t)), tab, (pick) => setTab(pick)));
-    watchFade((tabBar.childNodes || [])[0] || tabBar);
-  }
-
-  // The edge fade: on a phone the strip overflows sideways, and a clipped
-  // word reads as a broken line. The faded edge says there is more strip
-  // that way. The classes follow scrollLeft against scrollWidth, repainted
-  // on scroll and on any change of the strip's width.
-  function paintFade() {
-    const list = (tabBar.childNodes || [])[0] || tabBar;
-    if (!list || !list.classList) return;
-    const left = list.scrollLeft || 0;
-    const over = (list.scrollWidth || 0) - (list.clientWidth || 0);
-    list.classList.toggle("fade-start", left > 1);
-    list.classList.toggle("fade-end", over - left > 1);
-  }
-  // One observer for the page, watching whichever strip is worn now: a
-  // repaint swaps the strip, and stacked observers would pile up behind it.
-  let fadeRO = null;
-  function watchFade(list) {
-    if (!list || !list.addEventListener) return;
-    list.addEventListener("scroll", paintFade);
-    if (typeof ResizeObserver !== "undefined") {
-      if (!fadeRO) fadeRO = new ResizeObserver(paintFade);
-      else fadeRO.disconnect();
-      fadeRO.observe(list);
-    }
-    paintFade();
+    watchTabsFade((tabBar.childNodes || [])[0] || tabBar);
   }
 
   // On a phone the tab strip scrolls sideways: the tab the page is on comes

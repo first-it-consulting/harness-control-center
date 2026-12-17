@@ -10,10 +10,11 @@
 // lives in the row's menu and on the runner's own page.
 
 import { ask } from "./ask.js";
-import { card, dot, listTable, pill, rowMenu, statRow, tabs } from "./components.js";
+import { card, dot, listTable, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
 import { fmtTime, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 import { settingsCards } from "./settings.js";
+import { plainState } from "./states.js";
 import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
@@ -148,9 +149,9 @@ export function runnerActionItems(ui, r, pending, after) {
   return items;
 }
 
-// runnerActions are the buttons a runner offers wherever it is shown; the
-// runner page's row wears them as buttons, the list's menu wears the same
-// actions as menu rows.
+// runnerActions are the buttons a runner offers where they are worn as
+// buttons rather than as menu rows: the header wears the update as its own
+// button and the dots wear the rest, and the tests pin what they answer to.
 export function runnerActions(ui, r, pending, after) {
   const { h } = ui;
   return runnerActionItems(ui, r, pending, after).map((it) => h("button", {
@@ -553,6 +554,10 @@ export async function runnerView(ui, name, tab0) {
   } catch {
     hosts = []; // only suggestions
   }
+  // The version an update would put on a runner: the header's update pill
+  // and its button read it, as the list's menu does. A deep link must not
+  // need a visit to the list first to know an update waits.
+  installable = await api("GET", "/api/runner-version").catch(() => null);
   const path = "/api/runners/" + encodeURIComponent(name);
   let r;
   try {
@@ -576,9 +581,8 @@ export async function runnerView(ui, name, tab0) {
   let sc = null; // the settings cards, once the runner has answered them
   let settingsAsked = false;
 
-  const pickSlot = h("div", { class: "runner-pick" });
-  // The slot grows: the tab row's line runs to the "+ Add runner" at its
-  // end, as the mockup's row has it.
+  const head = h("div", { class: "agent-top runner-top" });
+  const meta = h("div", { class: "agent-meta" });
   const tabBar = h("div", { class: "runner-tabs-slot" });
   const panels = {
     overview: h("div", { class: "stack runner-panel runner-panel-overview" }),
@@ -600,6 +604,7 @@ export async function runnerView(ui, name, tab0) {
 
   const paintTabs = () => {
     set(tabBar, tabs(h, TABS.map((t) => (t.id === "runs" ? { id: t.id, label: "Runs (" + jobs.length + ")" } : t)), tab, pick));
+    watchTabsFade((tabBar.childNodes || [])[0] || tabBar);
   };
   const pick = (id) => {
     tab = id;
@@ -641,9 +646,8 @@ export async function runnerView(ui, name, tab0) {
       h("div", { class: "form-stack" }, ...fields.labels),
       connProblem,
       h("div", { class: "actions" }, h("button", { class: "primary" }, "Save"))));
-  const actionsSlot = h("div", {});
   const pluginsSlot = h("div", {});
-  panels.overview.replaceChildren(connection, actionsSlot, pluginsSlot);
+  panels.overview.replaceChildren(connection, pluginsSlot);
   panels.images.replaceChildren(h("div", {}));
 
   const loadSettings = () => {
@@ -694,7 +698,10 @@ export async function runnerView(ui, name, tab0) {
         jobs.slice(0, 5).map((j) => h("div", { class: "run-line" },
           dot(h, runDot(j)),
           h("span", {}, runLink(j), h("small", {},
-            j.state + (j.error ? ": " + j.error : "") + " · " + fmtWhen(j.started || j.created))))),
+            // The Runs page's words: the state as the table says it, the
+            // error when there is one, and how long the run took.
+            plainState(j.state) + (j.error ? ": " + j.error : "") + " · " +
+            fmtDuration(j.started, j.finished))))),
         h("p", {}, h("a", { href: "#/runs/" + encodeURIComponent(r.name) }, "All runs on this runner"))));
     set(panels.runs, h("div", { class: "card" },
       h("h3", { class: "card-title" }, "Runs on " + r.name),
@@ -718,61 +725,61 @@ export async function runnerView(ui, name, tab0) {
     paintTabs();
   };
 
-  // The picker is the fleet in miniature: one card a runner, the one this
-  // page is about lit, and the ones that do not answer saying so.
-  // On a phone the cards above the detail push it a full screen down, so
-  // the chip wears the chosen runner and opens the same list over itself.
-  const pickPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-  const pickValue = h("button", {
-    type: "button", class: "chip-value",
-    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Which runner",
-  });
-  const pickChip = h("span", { class: "chip table-filter-wrap runner-pick-chip" },
-    h("span", { class: "chip-label" }, "Runner:"), pickValue,
-    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pickPop);
-  pickValue.addEventListener("click", () => {
-    pickPop.hidden = !pickPop.hidden;
-    pickValue.setAttribute("aria-expanded", pickPop.hidden ? "false" : "true");
-  });
-  const loadPick = async () => {
-    let views;
-    try {
-      views = await api("GET", "/api/runners");
-    } catch {
-      return;
-    }
-    set(pickSlot, views.map((v) => h("button", {
-      class: "rc" + (v.name === name ? " sel" : ""), type: "button",
-      onclick: () => { location.hash = "#/runner/" + encodeURIComponent(v.name); },
-    },
-      h("span", { class: "n" }, dot(h, pickDot(v)), h("b", {}, v.name)),
-      h("small", {}, pickSub(v)))));
-    pickValue.textContent = name;
-    pickPop.replaceChildren(...views.map((v) => h("button", {
-      class: "pop-item" + (v.name === name ? " on" : ""), type: "button",
-      role: "option", "aria-selected": v.name === name ? "true" : "false",
-      onclick: () => { pickPop.hidden = true; location.hash = "#/runner/" + encodeURIComponent(v.name); },
-    }, v.name)));
-  };
-  const pickDot = (v) => (!v.status && !v.installing ? "r" : v.installing ? "y" : v.status.killed ? "n" : "g");
-  const pickSub = (v) => {
-    const st = v.status;
-    if (!st && !v.installing) {
-      return "not answering" + (v.lastContact ? " since " + relTime(v.lastContact, fmtTime, true) : "");
-    }
-    if (v.installing) return "installing…";
-    if (st.killed) return "stopped";
-    return (v.ssh ? "Server over ssh" : "This Mac") + " · " +
-      (st.running + st.queued > 0 ? st.running + " of " + st.maxConcurrent + " busy" : "idle");
+  // The header wears the agent page's shape: the name, its state and the
+  // update when one waits, with the ways to act at the right. The meta
+  // line under it says where the runner lives and how it was last heard.
+  const doUpdate = () => (r.localUpdate
+    ? updateLocal(ui, r, reload)
+    : installRunner(ui, r, updateTo(r), reload));
+  const paintHead = () => {
+    const st = r.status;
+    const update = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
+    head.replaceChildren(
+      h("div", { class: "agent-head-main" },
+        h("h1", {}, r.name),
+        h("span", { class: "agent-head-pill" }, statePill(h, r)),
+        update && h("span", { class: "agent-head-pill" },
+          h("button", {
+            class: "pill warn", type: "button",
+            title: "Update " + r.name + " to " + update,
+            onclick: doUpdate,
+          }, dot(h, "y"), " update " + update))),
+      h("div", { class: "actions" },
+        update && h("button", { class: "primary", type: "button", onclick: doUpdate }, "Update runner"),
+        h("span", { class: "row-menu-wrap" }, rowMenu(h, r.name, menuItems(st)))));
+    const parts = [
+      r.ssh ? "Server over ssh" : "This Mac (local)",
+      st ? st.target : "target: set when it was installed",
+      st && st.version ? h("span", { class: "mono" }, st.version) : null,
+      st && st.lastContact
+        ? "last contact " + relTime(st.lastContact, fmtTime, true)
+        : !st && r.lastContact ? "silent since " + relTime(r.lastContact, fmtTime, true) : null,
+    ];
+    meta.replaceChildren(...parts.filter(Boolean).map((p, i) => (i
+      ? h("span", { class: "meta-item" }, p) : p)));
   };
 
-  const paint = () => {
-    paintTabs();
-    paintSide();
-    paintRuns();
-    set(actionsSlot, card(h, "This runner",
-      h("div", { class: "row" }, ...runnerActions({ h, api, say, fail, updateTo, hasUpdateButton }, r, false, reload)),
-      h("div", { class: "row" }, h("button", { onclick: async () => {
+  // The row's dots: the calm action while jobs run and the destructive one
+  // under the divider, as the lists wear them.
+  const menuItems = (st) => {
+    const items = [];
+    if (st && !st.killed && st.running + st.queued > 0) {
+      items.push({
+        label: "Stop all jobs", icon: "stop",
+        fn: async () => {
+          try {
+            await api("POST", path + "/kill");
+            say("Stopping every job on " + r.name + ".");
+            reload();
+          } catch (err) {
+            fail(err);
+          }
+        },
+      });
+    }
+    items.push({
+      label: "Remove", icon: "trash", danger: true,
+      fn: async () => {
         if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
         try {
           await api("DELETE", path);
@@ -781,7 +788,16 @@ export async function runnerView(ui, name, tab0) {
         } catch (err) {
           fail(err);
         }
-      } }, "Remove"))));
+      },
+    });
+    return items;
+  };
+
+  const paint = () => {
+    paintTabs();
+    paintHead();
+    paintSide();
+    paintRuns();
     set(pluginsSlot, card(h, "Plugins",
       (r.plugins || []).length === 0 ? h("p", { class: "muted" }, "No plugins installed.") : h("ul", { class: "explain" },
         r.plugins.map((p) => h("li", {}, p.name + " " + p.version + " (" + p.type + ", risk " + p.risk + ")",
@@ -798,29 +814,17 @@ export async function runnerView(ui, name, tab0) {
     }
     paint();
     loadJobs();
-    loadPick();
     loadSettings();
   };
 
-  panels.overview.replaceChildren(connection, actionsSlot, pluginsSlot);
   pick(tab);
   show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Runners"),
-        h("p", { class: "muted" }, "A runner is a machine that starts the sandboxes. Each one has its own limits, images and blocked tools."))),
-    // The picker chip and the tab row wear one wrapper: on a phone the
-    // chip and the "+ Add runner" at the end of the tab row share a line,
-    // and the wrapper is what lays that line out. On a desktop it wears
-    // display: contents, so the children sit where they always did.
-    h("div", { class: "runner-pickwrap" },
-      pickChip,
-      pickSlot,
-      h("div", { class: "runner-tabs-row" }, tabBar,
-        h("button", { type: "button", onclick: () => openAddDialog(ui, loadPick) }, "+ Add runner"))),
+    head,
+    meta,
+    h("div", { class: "runner-tabs-row" }, tabBar),
     h("div", { class: "agent-split" }, left, side));
   paint();
   loadJobs();
-  loadPick();
   loadSettings();
   every(5000, reload);
 }

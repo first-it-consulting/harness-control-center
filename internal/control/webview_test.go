@@ -131,6 +131,7 @@ eq(cr([""]), "Home", "the bare address's crumb");
 eq(cr(["home"]), "Home", "the home address's crumb");
 eq(cr(["runners"]), "Setup › Runners", "a setup page's crumb");
 eq(cr(["agent", "r1"]), "Agents › r1", "an agent page's crumb names the agent");
+eq(cr(["runner", "r1"]), "Setup › Runners › r1", "a runner page's crumb names the runner");
 eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
 eq(cr(["devices"]), "Account › Devices", "the account's crumb");
 eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
@@ -4549,14 +4550,26 @@ const click = (word) => {
   b.click();
 };
 
-// The picker: the one this page is about lit, the other saying it does not
-// answer and when it last did.
-const picks = byTag(root, "button").filter((b) => (b.className || "").startsWith("rc"));
-if (picks.length !== 2) throw new Error("the picker has " + picks.length + " cards");
-if (!picks[0].className.includes("sel")) throw new Error("the picker does not light this runner");
-if (!text(picks[1]).includes("not answering") || !text(picks[1]).includes("since")) {
-  throw new Error("the down card does not say so: " + text(picks[1]));
-}
+// The header: the name, its state, and the ways to act. The picker and the
+// "+ Add runner" belong to the list now, and the This runner card is gone.
+const h1 = byTag(root, "h1")[0];
+if (!h1 || h1.textContent !== "local") throw new Error("the header does not name the runner: " + (h1 ? h1.textContent : "none"));
+if (!text(root).includes("answering")) throw new Error("the header has no state pill");
+if (byTag(root, "button").some((b) => (b.className || "").startsWith("rc"))) throw new Error("the picker cards stay on the runner page");
+if (byTag(root, "button").some((b) => b.textContent === "+ Add runner")) throw new Error("the runner page still offers Add runner");
+if (text(root).includes("This runner")) throw new Error("the This runner card stays");
+if (byTag(root, "button").some((b) => b.textContent === "Update runner")) throw new Error("the header offers an update that does not exist");
+if (!text(root).includes("server:local")) throw new Error("the meta line misses the target");
+// The dots hold the actions: stop while jobs run, remove under a divider.
+const dots = byTag(root, "button").find((b) => (b.className || "").split(" ").includes("row-menu"));
+if (!dots) throw new Error("the header has no row menu");
+dots.click();
+const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!layer) throw new Error("the row menu did not open");
+const items = [...layer.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (!items.includes("Stop all jobs") || !items.includes("Remove")) throw new Error("the menu lacks the actions: " + items.join(" | "));
+if (!layer.querySelectorAll(".row-pop-div").length) throw new Error("there is no divider before Remove");
+dots.click();
 
 // The side column: the state, and the recent runs with their words.
 const side = text(root);
@@ -4566,7 +4579,8 @@ if (!side.includes("answering") || !side.includes("1 running, 0 waiting")) {
 if (!side.includes("Alpine 3.24 · ok")) {
   throw new Error("the side column misses the mirror's release: " + side.slice(0, 400));
 }
-if (!side.includes("write-me-poem") || !side.includes("succeeded ·")) {
+// The Runs page's words: "finished", not the state's log name.
+if (!side.includes("write-me-poem") || !side.includes("finished ·")) {
   throw new Error("the recent runs miss a run: " + side.slice(0, 400));
 }
 
@@ -9143,10 +9157,6 @@ func TestPhoneSweepRules(t *testing.T) {
 		".tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }",
 		".tabs::-webkit-scrollbar { display: none; }",
 		".tab { white-space: nowrap; flex: none; }",
-		// The phone's picker line: the chip and the tab row's trailing
-		// action share it, the tabs take the line under them.
-		".runner-pickwrap { display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 0.75rem; }",
-		".runner-pickwrap > .runner-tabs-row > :last-child { grid-column: 2; grid-row: 1; justify-self: end; }",
 		// The head's button goes under the lead, the lead full width.
 		".head.head-side { flex-direction: column; align-items: flex-start; }",
 		// Search takes the line, the chips sit together under it.
@@ -9213,12 +9223,6 @@ func TestPhoneSweepRules(t *testing.T) {
 		".stack-table.bare tr + tr { border-top: 1px solid var(--border); }",
 		".about-only { display: none; }",
 		".col-about { display: none; }",
-		".runner-pickwrap { display: contents; }",
-		// The picker chip is a phone control: the desktop wears the cards.
-		// The selector carries the chip's own class so it outranks the
-		// chip's display rule, which a single class cannot.
-		".chip.runner-pick-chip { display: none; }",
-		".chip.runner-pick-chip { display: inline-flex; margin: 0; }",
 		// The palette on a phone is the icon it already is, and the
 		// keyboard's mark wears the hover's background.
 		".palette-row:hover, .palette-row.sel { background: var(--badge-bg); }",
@@ -9255,9 +9259,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	// specificity.
 	for _, pair := range []struct{ name, base, override string }{
 		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
-		{"runner picker", ".chip.runner-pick-chip { display: none; }", ".chip.runner-pick-chip { display: inline-flex;"},
 		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act:not(.grp-cell),"},
-		{"runner tab row", ".runner-tabs-row { display: flex; align-items: flex-end;", ".runner-pickwrap > .runner-tabs-row { display: contents; }"},
 		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
 		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},
 		{"palette phone icon", ".palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px;", ".palette { width: 40px; height: 40px;"},
@@ -9279,12 +9281,11 @@ func TestPhoneSweepRules(t *testing.T) {
 	}
 
 	// The pages the CSS depends on: the name cell that carries its dot
-	// inline, the runner picker chip, the meta items that own their
-	// separator, the composer's own line, the detail cells that stack
-	// label over value, the labelled price inputs.
+	// inline, the meta items that own their separator, the composer's own
+	// line, the detail cells that stack label over value, the labelled
+	// price inputs.
 	for _, pin := range []struct{ file, want string }{
 		{"web/runners.js", `class: "cell-dot-name"`},
-		{"web/runners.js", "runner-pick-chip"},
 		{"web/tools.js", `class: "cell-dot-name"`},
 		{"web/agent.js", `class: "meta-item"`},
 		{"web/session.js", "end-session"},
@@ -9298,7 +9299,6 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/shell.js", `"aria-label": "Search or jump to"`},
 		{"web/shell.js", `class: "palette-head"`},
 		{"web/shell.js", `class: "palette-foot"`},
-		{"web/runners.js", "runner-pickwrap"},
 		{"web/dashboard.js", `class: "stack-table"`},
 	} {
 		b, err := os.ReadFile(pin.file)

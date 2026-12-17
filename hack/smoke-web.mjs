@@ -217,7 +217,7 @@ try {
     "#/runs":                { h1: "Runs",                     crumb: "Runs",               nav: "runs",        empty: "No runs match this list." },
     "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedule matches this list." },
     "#/runners":             { h1: "Runners",                  crumb: "Runners",            nav: "runners",     rows: 3 },
-    "#/runner/smoke-runner": { h1: "Runners",                  crumb: "Runner",             nav: "runners",     text: "smoke-runner" },
+    "#/runner/smoke-runner": { h1: "smoke-runner",             crumb: "smoke-runner",       nav: "runners",     text: "smoke-runner" },
     "#/models":              { h1: "Models",                   crumb: "Models",             nav: "models",      row: "smoke-conn" },
     "#/network":             { h1: "Network",                  crumb: "Network",            nav: "network",     row: "smoke-net" },
     "#/credentials":         { h1: "Secrets & variables",      crumb: "Secrets & variables", nav: "credentials", row: "smoke-secret" },

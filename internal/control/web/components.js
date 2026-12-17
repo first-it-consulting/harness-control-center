@@ -25,6 +25,30 @@ export function statRow(h, stats) {
     s.sub ? h("small", { class: "stat-sub" }, s.sub) : null)));
 }
 
+// The edge fade: on a phone the strip overflows sideways, and a clipped
+// word reads as a broken line. The faded edge says there is more strip
+// that way. The classes follow scrollLeft against scrollWidth, repainted
+// on scroll and on any change of the strip's width. One observer for the
+// page, watching whichever strip is worn now: a repaint swaps the strip,
+// and stacked observers would pile up behind it.
+let fadeRO = null;
+export function watchTabsFade(list) {
+  if (!list || !list.classList || !list.addEventListener) return;
+  const paint = () => {
+    const left = list.scrollLeft || 0;
+    const over = (list.scrollWidth || 0) - (list.clientWidth || 0);
+    list.classList.toggle("fade-start", left > 1);
+    list.classList.toggle("fade-end", over - left > 1);
+  };
+  list.addEventListener("scroll", paint);
+  if (typeof ResizeObserver !== "undefined") {
+    if (!fadeRO) fadeRO = new ResizeObserver(paint);
+    else fadeRO.disconnect();
+    fadeRO.observe(list);
+  }
+  paint();
+}
+
 // tabs is a row of buttons under a line; the active one is picked, and
 // picking another reaches onPick with its id.
 export function tabs(h, items, active, onPick) {
