@@ -504,7 +504,7 @@ function route() {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
     agents: () => agentsPage(),
-    runs: (f, r) => jobsView({ h, api, set, show, fail, badge, fmtTime, fmtWhen, fmtDuration, fmtUsage, plural, every }, f, r),
+    runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural }, f, r),
     usage: () => dashboardView({ h, api, set, show, every, fail, say, badge, fmtTime, fmtWhen, fmtDuration, localPanel, remote: deviceName !== null }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),

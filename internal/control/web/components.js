@@ -398,5 +398,9 @@ export function listTable(h, opts) {
       state.page = 1;
       draw();
     },
+    // setEmpty changes the line the table wears when its list narrows to
+    // nothing: the runs page says "No runs on <runner> yet." for a runner
+    // that is here but has never run, and the generic line for the rest.
+    setEmpty(text) { opts.empty = text; draw(); },
   };
 }

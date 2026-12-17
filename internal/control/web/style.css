@@ -357,10 +357,10 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
@@ -431,6 +431,25 @@ a.card:hover { border-color: var(--muted); }
 /* The notice is a block of the page's column: the section's 20px gap is
    its air, so its own margins do not add to it. */
 .schedules-root .notice-box { margin: 0; }
+/* The runs page: the State cell carries the run's error under its pill,
+   clamped to two lines with the full sentence in the tooltip, as the
+   schedules page carries its message. */
+.runs-state { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.runs-msg { flex-basis: 100%; }
+.runs-msg-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; color: var(--muted); font-size: 12px;
+  max-width: 24ch; overflow-wrap: anywhere; }
+/* The runs table carries eight columns at a laptop width, so its first
+   column - a state, not a name - does not wear the 190px a name column
+   gets, and its cells breathe a little less than the schedules table's:
+   its Usage column wears the tokens and the money on one line, and a
+   pixel a side is what keeps the row's own link off the sideways scroll. */
+.runs-root .table-wrap table.list-table th:first-child,
+.runs-root .table-wrap table.list-table td:first-child { min-width: 0; }
+.runs-root .table-wrap table.list-table th,
+.runs-root .table-wrap table.list-table td { padding-inline: 9px; }
+/* The notice is a block of the page's column here too. */
+.runs-root .notice-box { margin: 0; }
 .empty { padding: 2rem 1rem; text-align: center; color: var(--muted);
   border: 1px dashed var(--border); border-radius: var(--radius); }
 
@@ -1745,9 +1764,9 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* A name stays on one line; only a name too long for the column wraps, and
    then anywhere, so a hyphen never cuts a short name. The Tools list wears
    the same link for a runner's name. */
-.agents-name, .tools-name, .sched-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
-.agents-name.wrap-long, .tools-name.wrap-long, .sched-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
-.agents-name:hover, .tools-name:hover, .sched-name:hover { text-decoration: underline; }
+.agents-name, .tools-name, .sched-name, .runs-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
+.agents-name.wrap-long, .tools-name.wrap-long, .sched-name.wrap-long, .runs-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
+.agents-name:hover, .tools-name:hover, .sched-name:hover, .runs-name:hover { text-decoration: underline; }
 .list-table .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 /* A runner name is a hostname: it stays on one line, offline note and
    all, instead of breaking over the column's width. */

@@ -5231,14 +5231,279 @@ console.log("OK");
 	}
 }
 
+func TestRunsPageLists(t *testing.T) {
+	runViewTest(t, runsBody, map[string]string{"RUNS_JS": "runs.js"})
+}
+
+// runsBody drives the page above end to end against a mocked API.
+const runsBody = `
+const { jobsView } = await import(new URL("__RUNS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+
+// Six runs, newest first as the API sends them: a finished one with usage
+// and results, a failed one with its error, a running helper, a waiting
+// one, a timed-out one and a cancelled one that never started.
+let JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded",
+    created: "2026-12-16T07:00:00Z", started: "2026-12-16T07:00:05Z", finished: "2026-12-16T07:04:00Z",
+    usage: { inputTokens: 1200, outputTokens: 340, costUSD: 0.0123, costKnown: true },
+    results: { files: 3 } },
+  { id: "j2", runner: "build-box", harness: "flake hunter", state: "failed",
+    created: "2026-12-16T06:00:00Z", started: "2026-12-16T06:00:02Z", finished: "2026-12-16T06:01:00Z",
+    error: "the agent said: I cannot reach the network" },
+  { id: "j3", runner: "hcc-dev", harness: "helper run", state: "running",
+    created: "2026-12-16T05:30:00Z", started: "2026-12-16T05:30:01Z", parent: "j1" },
+  { id: "j4", runner: "mac-mini", harness: "issue triage", state: "waiting",
+    created: "2026-12-15T09:00:00Z", started: "2026-12-15T09:00:03Z" },
+  { id: "j5", runner: "build-box", harness: "old cleanup", state: "timed_out",
+    created: "2026-12-14T01:00:00Z", started: "2026-12-14T01:00:01Z", finished: "2026-12-14T02:00:00Z" },
+  { id: "j6", runner: "mac-mini", harness: "weekly digest", state: "cancelled",
+    created: "2026-12-13T08:00:00Z" },
+];
+let ERRORS = { "cache-02": "dial: connection refused" };
+let RUNNERS = [{ name: "hcc-dev" }, { name: "build-box" }, { name: "mac-mini" }];
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (method === "GET" && path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: ERRORS };
+  if (method === "GET" && path.startsWith("/api/runners")) return RUNNERS.map((r) => ({ ...r }));
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The refresh the page hands to every(): kept so the test can run one cycle.
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "–"),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await jobsView(ui, "", "");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("runs-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head says what the page is.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Runs") throw new Error("the head is not titled");
+if (!hasText(head, "newest first")) throw new Error("the lead does not say the order");
+if (!hasText(head, "UTC")) throw new Error("the lead does not say where the times come from");
+
+// The strip of numbers: six runs, one that failed, and the last run named.
+const stats = root.childNodes[1];
+const statVals = byTag(stats, "b").map((b) => b.textContent);
+if (statVals[0] !== "6" || statVals[1] !== "1" || statVals[2] !== "T[2026-12-16T07:00:05Z]") {
+  throw new Error("the stats read " + statVals.join("/"));
+}
+if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "1")) {
+  throw new Error("the failed count does not wear its warning");
+}
+if (!hasText(stats, "2 running now")) throw new Error("the stats do not say how many are running");
+if (!hasText(stats, "ended badly")) throw new Error("the stats do not explain the warning");
+if (!hasText(stats, "on nightly report")) throw new Error("the last run is not named");
+
+// The notice: the unreachable runner.
+const notice = root.childNodes[2];
+if (notice.hidden) throw new Error("the unreachable runner is not said");
+if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")) {
+  throw new Error("the notice does not name the runner: " + notice.textContent);
+}
+
+const table = root.childNodes[4];
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+let kept = rows();
+if (kept.length !== 6) throw new Error("there are " + kept.length + " rows, not 6");
+// Newest first, as the API sent them.
+const order = ["nightly report", "flake hunter", "helper run", "issue triage", "old cleanup", "weekly digest"];
+order.forEach((name, i) => {
+  if (!hasText(kept[i], name)) throw new Error("row " + i + " is not " + name + ": " + kept[i].textContent);
+});
+
+// The finished run: the state in plain words with its sentence, the agent
+// link, the usage, the results.
+const r1 = kept[0];
+const pill1 = byTag(r1, "span").find((s) => cls(s).includes("pill"));
+if (!pill1 || !hasText(pill1, "finished")) throw new Error("the state pill is missing: " + (pill1 ? pill1.textContent : "none"));
+if (!cls(pill1).includes("ok")) throw new Error("a finished run is not green");
+if (!String(pill1.getAttribute("title") || "").includes("results were kept")) {
+  throw new Error("the state pill does not explain itself: " + pill1.getAttribute("title"));
+}
+if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
+if (!cls(byTag(r1, "a")[0]).includes("runs-name")) {
+  throw new Error("the agent link is not the name style");
+}
+if (!hasText(r1, "1540 tokens")) throw new Error("the usage is missing");
+if (!hasText(r1, "3 files")) throw new Error("the results are missing");
+if (!hasText(r1, "T[2026-12-16T07:00:05Z]")) throw new Error("the started time is missing");
+if (!hasText(r1, "4 min")) throw new Error("the duration is missing");
+if (byTag(r1, "div").some((d) => cls(d) === "runs-msg")) throw new Error("a run with no error wears one");
+// The row's own link opens the job: a keyboard reaches it with Tab, and
+// Enter goes to the run without a mouse.
+const open1 = byTag(r1, "a").find((a) => a.textContent === "open");
+if (!open1) throw new Error("there is no open link in the row");
+if (!cls(open1).includes("link-button")) throw new Error("the open link is not a quiet link");
+if (open1.getAttribute("href") !== "#/job/hcc-dev/j1") throw new Error("the open link does not open the job: " + open1.getAttribute("href"));
+
+// The failed run: its error under the state, the full sentence in the tooltip.
+const r2 = kept[1];
+const err = byTag(r2, "span").find((s) => cls(s) === "runs-msg-text");
+if (!err || err.textContent !== "the agent said: I cannot reach the network") {
+  throw new Error("the error line is missing: " + (err ? err.textContent : "none"));
+}
+const pill2 = byTag(r2, "span").find((s) => cls(s).includes("pill"));
+if (!cls(pill2).includes("bad")) throw new Error("a failed run is not red");
+if (!String(pill2.getAttribute("title") || "").includes("I cannot reach the network")) {
+  throw new Error("the pill's tooltip does not carry the error");
+}
+
+// The helper: whose run it helps, and the two cells a running job has no
+// answer for yet.
+const r3 = kept[2];
+if (!hasText(r3, "helper of j1")) throw new Error("the helper does not say whose run it is");
+const usage3 = byTag(r3, "td")[5];
+const res3 = byTag(r3, "td")[6];
+if (usage3.textContent.trim() !== "–") throw new Error("the missing usage is not a dash: " + usage3.textContent);
+if (!String(usage3.childNodes[0].getAttribute("title") || "").includes("No usage recorded")) {
+  throw new Error("the missing usage does not explain itself");
+}
+if (res3.textContent.trim() !== "—") throw new Error("the missing results are not a dash");
+if (!String(res3.childNodes[0].getAttribute("title") || "").includes("No files handed back")) {
+  throw new Error("the missing results do not explain themselves");
+}
+if (!hasText(r3, "so far")) throw new Error("a running job's duration is not the time so far");
+
+// The waiting run asks in plain words; the timed-out and cancelled ones
+// say what happened to them.
+if (!hasText(kept[3], "waits for you")) throw new Error("the waiting run does not say it waits");
+if (!hasText(kept[4], "ran out of time")) throw new Error("the timed-out run does not say so");
+if (!hasText(kept[5], "stopped")) throw new Error("the cancelled run does not say so");
+if (!hasText(kept[5], "T[2026-12-13T08:00:00Z]")) throw new Error("the never-started run has no created time");
+
+// The row opens its job.
+globalThis.location.hash = "";
+kept[0].click();
+if (globalThis.location.hash !== "#/job/hcc-dev/j1") throw new Error("the row click does not open its job: " + globalThis.location.hash);
+
+// The State filter: failed keeps the one failed run, and the address says so.
+const chip = (label) => byTag(table, "button").find((b) => b.getAttribute("aria-label") === label);
+// The choices live in the chip's open list; the chip itself wears the
+// chosen words, so a match on text alone could hit the chip instead.
+const option = (label) => byTag(table, "button").find((b) => cls(b).includes("pop-item") && b.textContent === label);
+chip("State:").click();
+option("failed").click();
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "flake hunter")) throw new Error("the failed filter kept " + kept.length);
+if (globalThis.location.hash !== "#/runs/failed") throw new Error("the state filter did not write the address: " + globalThis.location.hash);
+chip("State:").click();
+option("all").click();
+kept = rows();
+if (kept.length !== 6) throw new Error("the filter did not come back");
+
+// The runner filter narrows to one runner's runs.
+globalThis.location.hash = "";
+chip("Runner:").click();
+option("build-box").click();
+kept = rows();
+if (kept.length !== 2 || !hasText(kept[0], "flake hunter") || !hasText(kept[1], "old cleanup")) {
+  throw new Error("the runner filter kept " + kept.length);
+}
+if (globalThis.location.hash !== "#/runs/build-box") throw new Error("the runner filter did not write the address");
+chip("Runner:").click();
+option("all runners").click();
+kept = rows();
+if (kept.length !== 6) throw new Error("the runner filter did not come back");
+
+// The search finds a run by its agent.
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search runs…");
+if (!search) throw new Error("there is no search box");
+search.value = "triage";
+search.fire("input");
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "issue triage")) throw new Error("the search found " + kept.length);
+search.value = "";
+search.fire("input");
+
+// The Started header sorts by the time, not by the words.
+byTag(table, "button").find((b) => b.getAttribute("title") === "Sort by Started").click();
+kept = rows();
+if (!hasText(kept[0], "weekly digest")) {
+  throw new Error("the started sort does not start at the oldest");
+}
+if (!hasText(kept[5], "nightly report")) {
+  throw new Error("the started sort does not end at the newest");
+}
+
+// The lead button lands on the agents.
+const lead = byTag(table, "button").find((b) => b.textContent === "Choose an agent to run");
+if (!lead) throw new Error("there is no lead button");
+lead.click();
+if (globalThis.location.hash !== "#/agents") throw new Error("the lead button did not deep-link");
+
+// The 3s refresh asks the jobs and the runners.
+calls.length = 0;
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (calls.join(";") !== "GET /api/jobs;GET /api/runners?status=false") throw new Error("the cycle asked " + calls.join(";"));
+
+// No runs at all: the page says so instead of showing an empty page.
+const keepJobs = JOBS;
+JOBS = [];
+ERRORS = {};
+globalThis.__page = null;
+await jobsView(ui, "", "");
+await settle();
+const root2 = globalThis.__page;
+if (!root2 || !hasText(root2, "No runs yet")) throw new Error("the empty page does not say there are no runs");
+if (!hasText(root2, "Start an agent")) throw new Error("the empty page does not say how a run comes to be");
+if (!root2.childNodes[4].hidden) throw new Error("the empty page still shows its table");
+if (!root2.childNodes[2].hidden) throw new Error("the empty page still shows a notice");
+
+// A known runner with no runs says so in the table's own empty line.
+JOBS = [ { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded" } ];
+globalThis.__page = null;
+await jobsView(ui, "", "build-box");
+await settle();
+const root3 = globalThis.__page;
+if (!hasText(root3, "No runs on build-box yet.")) throw new Error("the runner with no runs does not say so: " + root3.textContent);
+JOBS = keepJobs;
+console.log("OK");
+`
+
 // TestRunsPageRunnerFilter checks the runs page filters by runner: the
-// address's runner preselects the runner select and narrows the table, and
+// address's runner preselects the runner chip and narrows the table, and
 // an address naming a runner that is not here shows every run with a note.
 func TestRunsPageRunnerFilter(t *testing.T) {
 	runViewTest(t, `
 const { jobsView, runsSplit, runsURL } = await import(new URL("__RUNS_JS__"));
 const eq = (g, w, what) => { if (JSON.stringify(g) !== JSON.stringify(w)) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
-eq(runsSplit("failed", ""), { state: "failed", runner: "" }, "a state view");
+eq(runsSplit("failed", ""), { state: "failed", runner: "" }, "the state view");
 eq(runsSplit("build-box", ""), { state: "", runner: "build-box" }, "a runner view");
 eq(runsSplit("failed", "build-box"), { state: "failed", runner: "build-box" }, "state and runner");
 eq(runsSplit("", ""), { state: "", runner: "" }, "everything");
@@ -5247,8 +5512,19 @@ eq(runsURL("failed", "build-box"), "#/runs/failed/build-box", "state and runner 
 eq(runsURL("failed", ""), "#/runs/failed", "the state address");
 eq(runsURL("", ""), "#/runs", "the bare address");
 
-const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
 const text = (el) => el.textContent || "";
+globalThis.location = { hash: "" };
 const JOBS = [
   { id: "j1", runner: "build-box", harness: "alpha", state: "succeeded" },
   { id: "j2", runner: "other", harness: "beta", state: "failed" },
@@ -5261,32 +5537,34 @@ const api = async (method, path) => {
 const render = async (runner) => {
   const root = document.createElement("div");
   const ui = { h, api, set: (el, ...k) => el.replaceChildren(...k), show: (...els) => root.replaceChildren(...els),
-    fail: (e) => { throw e; }, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), fmtDuration: () => "1 min",
-    fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w, every: () => {} };
+    fail: (e) => { throw e; }, every: () => {}, fmtWhen: (s) => String(s), fmtDuration: () => "1 min",
+    fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w };
   await jobsView(ui, runner, "");
   return root;
 };
-const bodyRows = (root) => walk(root).find((c) => c.tagName === "tbody").childNodes.filter((c) => c.tagName === "tr");
+const rows = (root) => byTag(root, "tr").filter((t) => cls(t).includes("row"));
 
-// The address's runner narrows the table and preselects the select.
+// The address's runner narrows the table and preselects the chip.
 const one = await render("build-box");
-eq(bodyRows(one).length, 1, "only build-box's run");
-if (!text(bodyRows(one)[0]).includes("build-box")) throw new Error("the shown run is not build-box's");
-const sel = walk(one).find((c) => c.tagName === "select" && c.getAttribute("name") === "jobs-runner");
-const chosen = sel.childNodes.find((c) => c.getAttribute && c.getAttribute("selected") != null);
-eq(chosen && chosen.getAttribute("value"), "build-box", "the runner select is preselected");
+eq(rows(one).length, 1, "only build-box's run");
+if (!text(rows(one)[0]).includes("build-box")) throw new Error("the shown run is not build-box's");
+const chip = byTag(one, "button").find((b) => b.getAttribute("aria-label") === "Runner:");
+eq(chip.textContent, "build-box", "the runner chip is preselected");
 
 // A runner that is not here shows every run, with a note saying so.
 const unk = await render("nosuch");
+const unkRows = rows(unk);
 if (!text(unk).includes("nosuch is not a runner here")) throw new Error("no unknown-runner note");
-eq(bodyRows(unk).length, 2, "an unknown runner shows every run");
+eq(unkRows.length, 2, "an unknown runner shows every run");
 
 // The table stacks its rows as cards on a narrow screen: it wears the
-// stacking class, and every cell carries its column's name.
-const table = walk(one).find((c) => c.tagName === "table");
-eq(table.className, "stack-table", "the runs table stacks on a narrow screen");
-eq(bodyRows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
-  "State,Harness,Runner,Started,Duration,Usage,Results,Detail", "a run row's column names");
+// stacking class through listTable, and every cell carries its column's
+// name. The last column (the row's open link) has no name of its own, so
+// the list ends with the empty label it wears.
+const table = byTag(one, "table")[0];
+if (!cls(table).includes("stack-table")) throw new Error("the runs table does not stack on a narrow screen: " + cls(table));
+eq(rows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
+  "State,Agent,Runner,Started,Duration,Usage,Results,", "a run row's column names");
 console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
@@ -5296,7 +5574,9 @@ console.log("OK");
 // the phone width, where the row's own buttons would otherwise sit off to
 // the right of a sideways scroll. The redesigned pages wear it through
 // listTable, which builds every new-shell table as "list-table
-// stack-table"; the runs table is the last of the old shell's own tables.
+// stack-table"; no page builds its own table any more - the runs page was
+// the last of the old shell's, and it wears the class through listTable
+// now too.
 func TestStackedTables(t *testing.T) {
 	css, err := os.ReadFile("web/style.css")
 	if err != nil {
@@ -5317,15 +5597,6 @@ func TestStackedTables(t *testing.T) {
 	}
 	if !strings.Contains(string(comp), `class: "list-table stack-table"`) {
 		t.Error("listTable does not wear the stacking class")
-	}
-	for _, f := range []string{"web/runs.js"} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(b), `class: "stack-table"`) {
-			t.Errorf("%s does not wear the stacking class", f)
-		}
 	}
 }
 

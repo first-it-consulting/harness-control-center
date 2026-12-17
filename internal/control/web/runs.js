@@ -1,30 +1,62 @@
 // The runs page: every run on every runner, newest first, filterable by
-// state and by runner. The runner rides in the address (#/runs/<runner> or
-// #/runs/<state>/<runner>) so a link that says "on this runner" lands on
-// this runner's runs; the two selects also work by hand.
+// state and by runner. The state and the runner ride in the address
+// (#/runs/<state>, #/runs/<runner> or #/runs/<state>/<runner>) so a link
+// that says "on this runner" lands on this runner's runs; the chips also
+// work by hand.
+//
+// A run's error lives under its state, in the row's own cell, so the row
+// stays a line of pills and words at a laptop width; the full sentence is
+// in the state pill's tooltip. The row opens its job - by a click anywhere
+// on it for a mouse, and by the quiet "open" link for a keyboard.
 
-import { TERMINAL } from "./states.js";
+import { dot, emptyState, listTable, pageHeader, statRow } from "./components.js";
+import { TERMINAL, plainState, why } from "./states.js";
 
-// JOB_FILTERS are the runs table's state views.
-const JOB_FILTERS = [
-  ["", "All jobs", () => true],
-  ["failed", "Failed", (j) => j.state === "failed"],
-  ["stopped", "Stopped (time, budget, cancelled)", (j) => ["timed_out", "over_budget", "cancelled"].includes(j.state)],
-  ["active", "Running or waiting", (j) => !TERMINAL.has(j.state)],
-  ["succeeded", "Succeeded", (j) => j.state === "succeeded"],
+const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
+
+// The dash: a cell whose value does not exist says so, and never sits
+// blank where a value would be.
+const UNKNOWN = "—";
+
+// pillKind is the state of a run in the pill's colour, as the agent page
+// wears it: waiting is the one that asks something of a person, over is
+// the one that went wrong, and the rest are quiet. The same state looks
+// the same everywhere.
+function pillKind(state) {
+  if (state === "waiting" || state === "needs_you" || state === "awaiting_approval") return "warn";
+  if (state === "succeeded" || state === "running" || state === "queued" || state === "provisioning" || state === "starting") return "ok";
+  if (state === "failed" || state === "timed_out" || state === "over_budget" || state === "cancelled") return "bad";
+  if (state === "scheduled") return "info";
+  return "mute";
+}
+
+// DOT_KIND is the pill's colour as the dot inside it.
+const DOT_KIND = { ok: "g", warn: "y", bad: "r", info: "n", mute: "n" };
+
+// STATE_OPTIONS are the state views the chip offers, in the words a person
+// uses; STATE_MATCH says which runs each one keeps. "stopped" gathers the
+// three ways a run can be stopped by its own limits.
+const STATE_OPTIONS = [
+  { id: "", label: "all" },
+  { id: "failed", label: "failed" },
+  { id: "stopped", label: "stopped" },
+  { id: "active", label: "running or waiting" },
+  { id: "succeeded", label: "finished" },
 ];
+const STATE_MATCH = {
+  "": () => true,
+  failed: (j) => j.state === "failed",
+  stopped: (j) => ["timed_out", "over_budget", "cancelled"].includes(j.state),
+  active: (j) => !TERMINAL.has(j.state),
+  succeeded: (j) => j.state === "succeeded",
+};
 
-// JOB_COLUMNS are the table's columns, in order. A narrow screen stacks
-// each row as a card and reads its column's name from the cell's
-// data-label, so nothing sits off to the right of a sideways scroll.
-const JOB_COLUMNS = ["State", "Harness", "Runner", "Started", "Duration", "Usage", "Results", "Detail"];
-
-const isState = (x) => x === "" || JOB_FILTERS.some(([id]) => id === x);
+const isState = (x) => x === "" || Object.prototype.hasOwnProperty.call(STATE_MATCH, x);
 
 // runsSplit reads the address. A first part that is a state view is the
 // state and the second part the runner; a first part that is not a state is
-// the runner (state: all). So #/runs/failed is the failed view, #/runs/build-box
-// is build-box's runs, and #/runs/failed/build-box is both.
+// the runner (state: all). So #/runs/failed is the failed view,
+// #/runs/build-box is build-box's runs, and #/runs/failed/build-box is both.
 export function runsSplit(a, b) {
   if (isState(a)) return { state: a, runner: b || "" };
   return { state: "", runner: a || "" };
@@ -37,74 +69,229 @@ export function runsURL(state, runner) {
   return "#/runs/" + state + "/" + encodeURIComponent(runner);
 }
 
+// stateCell is the State column: the state's pill with its sentence (the
+// word alone says nothing to a newcomer) and, when the run has an error,
+// that error under the pill - why it ended, in the row's own words, with
+// the full sentence in the pill's tooltip. The error lives here rather
+// than in a column of its own so the row stays one line of pills and words
+// at a laptop width, and it never wears more than two of them.
+function stateCell(h, j) {
+  const kind = pillKind(j.state);
+  const said = Boolean(j.error);
+  const cell = h("div", { class: "runs-state" },
+    h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + j.error : "") },
+      dot(h, DOT_KIND[kind] || "n"), " " + plainState(j.state)));
+  if (said) cell.append(h("div", { class: "runs-msg" }, h("span", { class: "runs-msg-text" }, j.error)));
+  return cell;
+}
+
+// agentCell is the Agent column: the agent's name, linking to its page,
+// and under it - for a helper - whose run it helps.
+function agentCell(h, j) {
+  const link = h("a", {
+    class: "runs-name" + (j.harness.length > 24 ? " wrap-long" : ""),
+    href: "#/agent/" + encodeURIComponent(j.harness),
+  }, j.harness);
+  return j.parent ? [link, h("div", { class: "muted" }, "helper of " + j.parent)] : link;
+}
+
+// startedAt is the sort key for the Started column: the moment as a
+// number, so the formatted words sort as times and not as sentences.
+function startedAt(j) {
+  const t = Date.parse(j.started || j.created);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+// durationMs is the sort key for the Duration column: the milliseconds
+// the run took, and 0 for one with no finished time yet, so the unfinished
+// runs sort together at one end.
+function durationMs(j) {
+  if (!j.started || !j.finished) return 0;
+  return Date.parse(j.finished) - Date.parse(j.started);
+}
+
 // jobsView renders the runs page. deps come in as ui:
-// { h, api, set, show, fail, badge, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtUsage, plural, every }.
+// { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural }.
 export async function jobsView(ui, filter, runnerParam) {
-  const { h, api, set, show, fail, badge, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtUsage, plural, every } = ui;
+  const { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural } = ui;
   const { state, runner } = runsSplit(filter, runnerParam);
-  const chosen = JOB_FILTERS.find(([id]) => id === state) || JOB_FILTERS[0];
-  const show_ = h("select", { name: "jobs-filter", "aria-label": "Show", onchange: (e) => { location.hash = runsURL(e.target.value, runner); } },
-    JOB_FILTERS.map(([id, label]) => h("option", { value: id, selected: id === chosen[0] }, label)));
-  const runnerSel = h("select", { name: "jobs-runner", "aria-label": "Runner", onchange: (e) => { location.hash = runsURL(state, e.target.value); } });
-  const body = h("tbody");
-  const errors = h("div");
-  const note = h("div");
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Runs"), h("p", { class: "muted" }, "Every run on every runner, newest first.")),
-      h("div", { class: "actions" },
-        h("label", { class: "inline" }, "Show ", show_),
-        h("label", { class: "inline" }, "Runner ", runnerSel),
-        h("a", { class: "button primary", href: "#/harnesses" }, "Start a harness"))),
-    errors,
-    note,
-    h("div", { class: "table-wrap" }, h("table", { class: "stack-table" },
-      h("thead", {}, h("tr", {}, JOB_COLUMNS.map((t) => h("th", {}, t)))),
-      body)));
+  const stats = h("div", {});
+  const notice = h("div", { class: "notice-box", hidden: true });
+  const emptySlot = h("div", { hidden: true });
+
+  // jobPath is where a run lives: its job, which the router carries to the
+  // agent's page with that run kept.
+  const jobPath = (j) => "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
+
+  const table = listTable(h, {
+    lead: h("button", {
+      class: "primary", type: "button",
+      title: "Open an agent and start it",
+      onclick: () => { location.hash = "#/agents"; },
+    }, "Choose an agent to run"),
+    searchPlaceholder: "Search runs…",
+    sortSigns: true,
+    filters: [
+      {
+        id: "state", label: "State:", value: state,
+        options: STATE_OPTIONS,
+        onPick: (v) => { location.hash = runsURL(v, runner); },
+        match: (row, v) => (STATE_MATCH[v] || (() => true))(row),
+      },
+      {
+        id: "runner", label: "Runner:", value: runner,
+        options: [{ id: "", label: "all runners" }],
+        onPick: (v) => { location.hash = runsURL(state, v); },
+        match: (row, v) => v === "" || row.runner === v,
+      },
+    ],
+    columns: [
+      { key: "state", label: "State", render: (j) => stateCell(h, j) },
+      { key: "harness", label: "Agent", sortable: true, render: (j) => agentCell(h, j) },
+      // The runner's name is an identifier, not a sentence: it never wraps.
+      { key: "runner", label: "Runner", sortable: true, render: (j) => h("span", { class: "nowrap" }, j.runner) },
+      {
+        key: "started", label: "Started", sortable: true, sortValue: startedAt,
+        render: (j) => h("span", { class: "nowrap" }, fmtWhen(j.started || j.created)),
+      },
+      {
+        key: "duration", label: "Duration", sortable: true, sortValue: durationMs,
+        render: (j) => h("span", { class: "nowrap" }, fmtDuration(j.started, j.finished)),
+      },
+      {
+        key: "usage", label: "Usage", sortable: true,
+        // The sort key is the token count, not the cell's words.
+        sortValue: (j) => (j.usage ? j.usage.inputTokens + j.usage.outputTokens : -1),
+        render: (j) => (j.usage
+          ? h("span", { class: "nowrap" }, fmtUsage(j.usage))
+          : h("span", {
+              class: "nowrap",
+              title: "No usage recorded: the job used no model, or the runner no longer has its details",
+            }, fmtUsage(j.usage))),
+      },
+      {
+        key: "results", label: "Results", sortable: true,
+        sortValue: (j) => (j.results ? j.results.files : 0),
+        render: (j) => (j.results && j.results.files > 0
+          ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
+          : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
+      },
+      // The row's own link, for a keyboard: Tab lands on it and Enter goes
+      // to the run. The click anywhere on the row does the same for a mouse.
+      {
+        key: "open", label: "", cls: "col-act",
+        render: (j) => h("a", { class: "link-button", href: jobPath(j) }, "open"),
+      },
+    ],
+    rows: [],
+    empty: "No runs match this list.",
+    onRow: (j) => { location.hash = jobPath(j); },
+  });
+  // Until the first list has arrived the table says nothing: its empty
+  // message reads as "no runs", which is not yet known to be true.
+  table.el.hidden = true;
+
+  // The notice, the empty state and the table are blocks of the page's own
+  // column, so the section's 20px gap is the air between them.
+  show(h("section", { class: "runs-root" },
+    pageHeader(h, "Runs", LEAD),
+    stats,
+    notice,
+    emptySlot,
+    table.el));
+
+  // --- the data ---
+
+  let list = [];          // the runs as the jobs endpoint last said
+  let loading = false;    // a list call is in flight; a cycle skips itself
+  let namesKey = null;    // the runner list's last shape, so its chip is
+                          // only rebuilt when the runners change
+
+  // paintStats is the strip above the list: how many runs there are, how
+  // many still go, how many ended badly, and when the last one ran.
+  const paintStats = () => {
+    const active = list.filter((j) => !TERMINAL.has(j.state)).length;
+    const failed = list.filter((j) => j.state === "failed").length;
+    let last = null;
+    for (const j of list) {
+      const t = Date.parse(j.started || j.created);
+      if (Number.isNaN(t)) continue;
+      if (!last || t > last.t) last = { t, j };
+    }
+    set(stats, statRow(h, [
+      { label: "Runs", value: String(list.length), sub: active + " running now" },
+      {
+        label: "Failed", value: String(failed), cls: failed ? "warn" : "",
+        sub: failed ? "ended badly" : "none",
+      },
+      {
+        label: "Last run", value: last ? fmtWhen(last.j.started || last.j.created) : UNKNOWN,
+        sub: last ? "on " + last.j.harness : "nothing has run",
+      },
+    ]));
+  };
+
+  // paintNotice says the runners the Control Center could not reach - their
+  // runs are not in the list below - and, when the address names one that
+  // is not here, that the list is every run instead of that runner's.
+  const paintNotice = (errs, names) => {
+    const lines = Object.entries(errs || {}).map(([r, e]) => "Runner " + r + " is unreachable: " + e);
+    if (runner && !names.includes(runner)) lines.push(runner + " is not a runner here; showing every run.");
+    notice.hidden = lines.length === 0;
+    if (lines.length) set(notice, ...lines.map((l) => h("div", {}, l)));
+  };
+
+  const paint = (names) => {
+    const none = list.length === 0;
+    table.el.hidden = none;
+    emptySlot.hidden = !none;
+    if (none) {
+      set(emptySlot, emptyState(h, "No runs yet. Start an agent and its run appears here."));
+    }
+    // The empty line the table wears when the list narrows to nothing: a
+    // runner that is here but has never run says so in its own words.
+    const known = runner && names.includes(runner);
+    table.setEmpty(known && state === "" && !list.some((j) => j.runner === runner)
+      ? "No runs on " + runner + " yet."
+      : "No runs match this list.");
+    table.setRows(list);
+    paintStats();
+  };
+
+  // load asks the jobs and the runner names - the two calls, the server
+  // fanning out to the runners - and never stacks a second call on the
+  // first: a slow runner must not turn the 3s cycle into a queue.
   const load = async () => {
+    if (loading) return;
+    loading = true;
+    let data;
+    let refs;
     try {
-      const [data, refs] = await Promise.all([
+      [data, refs] = await Promise.all([
         api("GET", "/api/jobs"),
         api("GET", "/api/runners?status=false").catch(() => []),
       ]);
-      set(errors, ...Object.entries(data.errors).map(([r, e]) =>
-        h("div", { class: "error-box" }, "Runner " + r + " is unreachable: " + e)));
-      const names = (Array.isArray(refs) ? refs : []).map((r) => r.name);
-      // The runner select lists every runner; an address naming one that is
-      // not here keeps it as the chosen option so the note can explain.
-      set(runnerSel,
-        h("option", { value: "", selected: runner === "" }, "All runners"),
-        ...names.map((n) => h("option", { value: n, selected: n === runner }, n)),
-        ...(runner && !names.includes(runner) ? [h("option", { value: runner, selected: true }, runner)] : []));
-      let jobs = data.jobs;
-      set(note);
-      if (runner && !names.includes(runner)) {
-        set(note, h("div", { class: "notice-box" }, runner + " is not a runner here; showing every run."));
-      } else if (runner) {
-        jobs = jobs.filter((j) => j.runner === runner);
-      }
-      jobs = jobs.filter(chosen[2]);
-      if (jobs.length === 0) {
-        set(body, h("tr", {}, h("td", { colspan: 8, class: "muted" },
-          data.jobs.length === 0 ? "No jobs yet." : runner && names.includes(runner) ? "No runs on " + runner + " yet." : "No jobs to show here.")));
-        return;
-      }
-      set(body, ...jobs.map((j) => {
-        const href = "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
-        return h("tr", { class: "link", onclick: () => { location.hash = href; } },
-          h("td", { "data-label": JOB_COLUMNS[0] }, badge(j.state)),
-          h("td", { "data-label": JOB_COLUMNS[1] }, h("a", { href }, j.harness), j.parent && h("div", { class: "muted" }, "helper of " + j.parent)),
-          h("td", { "data-label": JOB_COLUMNS[2] }, j.runner),
-          h("td", { "data-label": JOB_COLUMNS[3] }, fmtWhen(j.started || j.created)),
-          h("td", { "data-label": JOB_COLUMNS[4] }, fmtDuration(j.started, j.finished)),
-          h("td", { "data-label": JOB_COLUMNS[5], title: j.usage ? undefined : "No usage recorded: the job used no model, or the runner no longer has its details" }, fmtUsage(j.usage)),
-          h("td", { "data-label": JOB_COLUMNS[6], title: j.results && j.results.files > 0 ? undefined : "No files handed back" }, j.results && j.results.files > 0 ? plural(j.results.files, "file") : "–"),
-          h("td", { class: "detail", "data-label": JOB_COLUMNS[7] }, j.error || ""));
-      }));
     } catch (err) {
+      loading = false;
       fail(err);
+      return;
     }
+    loading = false;
+    list = (data && data.jobs) || [];
+    const names = (Array.isArray(refs) ? refs : []).map((r) => r.name);
+    // The runner chip lists every runner; an address naming one that is not
+    // here falls back to "all runners", and the notice explains. The chip
+    // is rebuilt only when the runners change, so the 3s cycle never
+    // resets the reader's page.
+    const key = names.join(" ");
+    if (key !== namesKey) {
+      namesKey = key;
+      table.setOptions("runner", [{ id: "", label: "all runners" }, ...names.map((n) => ({ id: n, label: n }))]);
+    }
+    paintNotice((data && data.errors) || {}, names);
+    paint(names);
   };
+
   await load();
   every(3000, load);
 }
