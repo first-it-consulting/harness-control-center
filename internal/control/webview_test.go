@@ -1718,7 +1718,7 @@ if (!byTag(head, "button").some((b) => b.textContent === "+ Add policy")) throw 
 const stats = root.childNodes[1];
 const vals = byTag(stats, "b").map((b) => b.textContent);
 if (vals.join("/") !== "3/8/1") throw new Error("the stats read " + vals.join("/"));
-for (const sub of ["2 attached to agents", "names only, never addresses", "harnesses allow their own network"]) {
+for (const sub of ["2 attached to agents", "names only, never addresses", "policy reaches your own network"]) {
   if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
 }
 
@@ -1728,7 +1728,7 @@ const table = root.childNodes[2];
 const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
 if (rows.length !== 3) throw new Error("there are " + rows.length + " policy rows, not 3");
 const github = rows[0];
-if (byTag(github, "li").length !== 5) throw new Error("the github row does not list all its hosts");
+if (byTag(github, "span").filter((x) => cls(x) === "agent-tag").length !== 5) throw new Error("the github row does not list all its hosts");
 if (!hasText(github, "GitHub: the site, its API and downloads")) throw new Error("the github row has no description");
 if (!hasText(github, "2 agents")) throw new Error("the github row does not count its agents");
 const nas = rows[2];
@@ -2865,7 +2865,7 @@ if (!say(panelH).includes("Cannot tell")) throw new Error("the panel does not sa
 
 // What the page describes is the stored harness, which a person may have
 // edited since this run started. The tab that shows it has to say so.
-if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("stored harness")) {
+if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("stored agent")) {
   throw new Error("the panel does not say what it describes");
 }
 
@@ -2924,7 +2924,7 @@ const viewP = agentView({ ...deps, api: pwApi, say: (m) => { toldP = m; } },
 await viewP.load();
 button(viewP.root, "Run now").click();
 await new Promise((r) => setTimeout(r, 0));
-if (!toldP.includes("harness page")) throw new Error("the password dead end is not explained: " + toldP);
+if (!toldP.includes("its page")) throw new Error("the password dead end is not explained: " + toldP);
 
 // One load at a time: a runner slower than the poll must not stack loads up.
 view = await render("running");

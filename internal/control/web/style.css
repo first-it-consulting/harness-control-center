@@ -154,7 +154,7 @@ code { overflow-wrap: anywhere; }
 .nav-sub { margin: 2px 0 4px 26px; border-left: 1px solid var(--border); padding-left: 8px;
   display: grid; gap: 0; min-width: 0; }
 .nav-sub .nav-item { padding: 5px 8px; font-size: 13px; }
-.nav-note { margin: 0.4rem 0.5rem; font-size: 0.78rem; color: var(--muted); }
+.nav-note { margin: 0.4rem 0.5rem; font-size: 13px; color: var(--muted); }
 /* A name wraps, never an ellipsis: the sidebar's words are the agent's own
    words, and they are allowed to take a second line. */
 .nav-name { min-width: 0; overflow-wrap: anywhere; }
@@ -450,6 +450,10 @@ a.card:hover { border-color: var(--muted); }
 .table-wrap table.list-table tr.grp-row td { background: var(--surface); font-weight: 600; padding: 9px 14px; }
 .table-wrap table.list-table tr.grp-row td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .table-wrap table.list-table .grp-lock { font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
+  background: rgba(234, 179, 8, 0.13); color: var(--warning); }
+/* The lock's shape and tint as a tag of its own: a policy that reaches the
+   person's own network adds risk, and risk looks the same wherever it sits. */
+.risk-tag { display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
   background: rgba(234, 179, 8, 0.13); color: var(--warning); }
 .table-wrap table.list-table tbody tr.dim { opacity: 0.55; }
 /* The connection a model sits at, as a small bordered chip: the name is
@@ -1721,3 +1725,14 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .row-menu:hover { background: var(--hover); color: var(--text); }
 .row-pop { left: auto; right: 0; }
 .row-pop button { white-space: nowrap; }
+/* The Network rows stack a name over a description and hosts over chips;
+   centred, the short cells drifted off the tall ones' first lines. Top
+   aligned, every cell starts on the same line, and the chips and the dots
+   wear the padding that puts their words on the name's baseline. */
+.network-root .table-wrap table.list-table td { vertical-align: top; }
+/* The chip's own line box puts its words two pixels above the name's
+   baseline (measured: the chip's text top sits 1px below the name's while
+   the 12px mono's ascent is 3px short of the 14px body's); two pixels of
+   air above the chips put them on the name's baseline, with "Used by" and
+   the dots, which the top alignment already shares. */
+.network-root .table-wrap table.list-table td .agent-tags { margin-top: 2px; }

@@ -325,7 +325,7 @@ export function mountShell(deps, mount) {
         ", so the agents meant for it cannot be checked right now.",
     }, dead.join(", ") + " offline") : null;
     if (rows.length === 0 && !note) {
-      foldBox.replaceChildren(h("p", { class: "nav-note" }, "No agents yet. Start one from Home."));
+      foldBox.replaceChildren(h("p", { class: "nav-note" }, "No agents yet"));
       lastKey = "";
       return;
     }

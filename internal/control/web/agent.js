@@ -286,8 +286,8 @@ export function agentView(deps, opts) {
       runAct = h("a", {
         class: "button primary", href: "#/harness/" + encodeURIComponent(harness),
         title: c.trigger === "loop"
-          ? "This harness runs several times in a row on its own. The harness page asks you to confirm that."
-          : "This harness runs again and again on its own. The harness page asks you to confirm that.",
+          ? "This agent runs several times in a row on its own. Its page asks you to confirm that."
+          : "This agent runs again and again on its own. Its page asks you to confirm that.",
       }, c.trigger === "loop" ? "Add the loop" : "Add the schedule");
     } else if (c && c.valid && c.offConnection) {
       // Its model's connection is switched off: the run would be
@@ -371,7 +371,7 @@ export function agentView(deps, opts) {
   }
 
   function drawMaydo(c, j, mine, scheds, hasCheck) {
-    const unknown = h("p", { class: "muted" }, "Cannot tell: the stored harness could not be read.");
+    const unknown = h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.");
     const reach = (hasCheck && c.reach) || { hosts: [] };
     const hosts = reach.hosts || [];
     const budget = [];
@@ -381,7 +381,7 @@ export function agentView(deps, opts) {
       // Said once, at the top: the panel describes the harness as it is
       // stored now, which someone may have edited while this run was going.
       h("p", { class: "agent-note muted" },
-        "What the stored harness says now, not what this run was given."),
+        "What the stored agent says now, not what this run was given."),
       section("May reach",
         !hasCheck ? unknown
           : hosts.length === 0 ? h("p", { class: "muted" }, "It has no network.")
@@ -433,7 +433,7 @@ export function agentView(deps, opts) {
     panels.definition.replaceChildren(...(doc && doc.yaml
       ? [h("div", { class: "card" }, h("h3", { class: "card-title" }, "Definition"),
         h("pre", { class: "agent-yaml" }, doc.yaml))]
-      : [h("p", { class: "muted" }, "The stored harness could not be read, so there is no definition to show.")]));
+      : [h("p", { class: "muted" }, "The stored agent could not be read, so there is no definition to show.")]));
   }
 
   // drawSide is the right column: the four cards the mockup stacks there.
@@ -467,7 +467,7 @@ export function agentView(deps, opts) {
         h("small", { class: "muted" }, [
           maxCost
             ? "$" + ((j && j.usage && j.usage.costKnown) ? j.usage.costUSD.toFixed(2) : "0.00") + " of $" + maxCost.toFixed(2)
-            : "no spend limit written in the harness",
+            : "no spend limit written in the agent",
           hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
         ].filter(Boolean).join(" · "))),
       card(h, "May reach",
@@ -476,7 +476,7 @@ export function agentView(deps, opts) {
           : h("div", { class: "agent-tags" }, hosts.map((host) => tip(h("span", { class: "agent-tag" }, host.host),
             "It may connect to " + host.host + " on port " +
             (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
-        !hasCheck ? h("p", { class: "muted" }, "Cannot tell: the stored harness could not be read.")
+        !hasCheck ? h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.")
           : reach.private ? h("p", { class: "muted agent-note" }, "Nothing else on the internet. May also reach your own network.") : null),
       card(h, "Tools in the sandbox",
         toolsFromConsole(consoleText.textContent).length
@@ -663,11 +663,11 @@ export function agentView(deps, opts) {
     // The phone never receives the stored YAML (it starts by name), so it
     // must not demand it here; the desktop confirms exactly the text it read.
     if (!d || !d.check || !d.check.valid || (!remote && !d.yaml)) {
-      say("The stored harness could not be read, or is not valid, so nothing was started.", true);
+      say("The stored agent could not be read, or is not valid, so nothing was started.", true);
       return;
     }
     if (d.check.trigger) {
-      say("This harness runs on its own; add its schedule from the harness page, where you confirm that.", true);
+      say("This agent runs on its own; add its schedule from its page, where you confirm that.", true);
       return;
     }
     // Read again means: the connection switch may have moved since the
@@ -710,7 +710,7 @@ export function agentView(deps, opts) {
         // Its credentials are copied to the runner first, which may need a
         // password this page does not have a field for.
         say("Its credentials are copied to the runner first and that needs your password: " +
-          "start it from the harness page, which asks for it.", true);
+          "start it from its page, which asks for it.", true);
         return;
       }
       fail(err);
@@ -727,10 +727,10 @@ export function agentView(deps, opts) {
     const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
     if (fit.length === 1) return fit[0].name;
     say(fit.length === 0
-      ? "No reachable runner fits this harness (it is meant for " + (target || "an unknown target") +
+      ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
         "), so nothing was started."
-      : "More than one runner fits this harness (" + fit.map((x) => x.name).join(", ") +
-        "). Start it from the harness page, where you choose which one.", true);
+      : "More than one runner fits this agent (" + fit.map((x) => x.name).join(", ") +
+        "). Start it from its page, where you choose which one.", true);
     return null;
   }
 

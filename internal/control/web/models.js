@@ -277,7 +277,7 @@ function connectionRow(page, p, index) {
     h("div", { class: "list-main" },
       h("div", { class: "mono" }, p.url),
       h("div", { class: "muted small" }, [p.name, t.label, p.private ? "in your network" : null, p.credential ? "key: " + p.credential : "no key",
-        p.usedBy.length > 0 ? "used by " + p.usedBy.length + " harness" + (p.usedBy.length > 1 ? "es" : "") : null].filter(Boolean).join(" · "),
+        p.usedBy.length > 0 ? "used by " + p.usedBy.length + " agent" + (p.usedBy.length > 1 ? "s" : "") : null].filter(Boolean).join(" · "),
       p.url.startsWith("http://") && [" ", badge("unencrypted", "failed", "unencrypted")]),
       p.disabled && p.usedBy.length > 0 && h("div", { class: "note warn small" },
         "Switched off, but " + p.usedBy.join(", ") + (p.usedBy.length > 1 ? " use" : " uses") + " it: they cannot reach their model until it is on again, or they pick another connection.")),
@@ -501,7 +501,7 @@ function editConnection(page, index) {
     models ? models.section : null,
     h("details", { open: !existing }, h("summary", {}, "Advanced"),
       h("div", { class: "form-stack" },
-        h("label", {}, "Name", name, h("span", { class: "muted note" }, "How harnesses refer to this connection.")),
+        h("label", {}, "Name", name, h("span", { class: "muted note" }, "How agents refer to this connection.")),
         h("label", { hidden: true }, "Header", customHeader),
         h("label", { class: "check" }, local, "It is in my own network (at home or at work)")))),
   problem,
@@ -590,7 +590,7 @@ function droppedRow(page, m) {
 async function removeConnection(page, index) {
   const { say, fail } = page.ui;
   const p = page.providers[index];
-  if (!(await ask("Delete the connection " + p.name + "?" + (p.usedBy.length > 0 ? " The harnesses that use it (" + p.usedBy.join(", ") + ") keep working: they have their own copy of the model." : "")))) return;
+  if (!(await ask("Delete the connection " + p.name + "?" + (p.usedBy.length > 0 ? " The agents that use it (" + p.usedBy.join(", ") + ") keep working: they have their own copy of the model." : "")))) return;
   const err = await save(page, page.providers.filter((_, i) => i !== index).map(plain));
   if (err) {
     fail(err);

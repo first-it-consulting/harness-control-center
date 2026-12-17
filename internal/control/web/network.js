@@ -1,5 +1,5 @@
 import { ask } from "./ask.js";
-import { listTable, pill, statRow } from "./components.js";
+import { listTable, statRow } from "./components.js";
 // Network policies: named sets of hosts an agent may reach, defined once
 // and attached to harnesses. Attaching copies a policy's hosts into the
 // harness, so every runner enforces exactly what the harness says.
@@ -31,10 +31,10 @@ export async function networkView(ui) {
     columns: [
       { key: "name", label: "Policy", render: (p) => h("div", {},
         h("b", {}, p.name),
-        p.private ? pill(h, "own network", "info") : null,
+        p.private ? h("span", { class: "risk-tag" }, "own network") : null,
         p.description ? h("div", { class: "muted small" }, p.description) : null) },
-      { key: "hosts", label: "Hosts", render: (p) => h("ul", { class: "chips" },
-        p.hosts.map((r) => h("li", {}, hostText(r)))) },
+      { key: "hosts", label: "Hosts", render: (p) => h("div", { class: "agent-tags" },
+        p.hosts.map((r) => h("span", { class: "agent-tag" }, hostText(r)))) },
       { key: "used", label: "Used by", cls: "nowrap", render: (p) => (p.usedBy.length === 0
         ? h("span", { class: "muted" }, "not attached")
         : p.usedBy.length + (p.usedBy.length === 1 ? " agent" : " agents")) },
@@ -83,7 +83,8 @@ export async function networkView(ui) {
         sub: page.policies.length === 0 ? "none yet" : attached + " attached to agents" },
       { label: "Hosts", value: String(hosts.size), sub: "names only, never addresses" },
       { label: "Own network", value: String(own),
-        sub: own === 0 ? "none" : "harnesses allow their own network" },
+        sub: own === 0 ? "none" : own === 1 ? "policy reaches your own network"
+          : own + " policies reach your own network" },
     ]));
   }
 
@@ -97,7 +98,7 @@ export async function networkView(ui) {
   show(h("section", { class: "network-root" },
     h("div", { class: "head head-side" },
       h("div", {}, h("h1", {}, "Network"),
-        h("p", { class: "muted" }, "An agent can reach nothing unless a harness allows it. A policy is a named set of hosts (\"GitHub\", \"Python packages\"); attach it to a harness instead of listing its hosts there each time.")),
+        h("p", { class: "muted" }, "An agent can reach nothing unless an agent's settings allow it. A policy is a named set of hosts (\"GitHub\", \"Python packages\"); attach it to an agent instead of listing its hosts there each time.")),
       h("button", { class: "primary", onclick: () => editPolicy(page, -1) }, "+ Add policy")),
     stats, table.el));
   try {
@@ -174,7 +175,7 @@ function editPolicy(page, index) {
     else next.push(plain(p));
     if (await save(page, next, problem)) {
       dialog.close();
-      say("Saved the policy " + p.name + "." + (existing && existing.usedBy.length > 0 ? " Harnesses that have it keep their hosts until you change them there." : ""));
+      say("Saved the policy " + p.name + "." + (existing && existing.usedBy.length > 0 ? " Agents that have it keep their hosts until you change them there." : ""));
     }
   } },
   h("h1", {}, existing ? "Change " + existing.name : "Add a network policy"),
@@ -194,7 +195,7 @@ function editPolicy(page, index) {
 async function removePolicy(page, index) {
   const { h, say, fail } = page.ui;
   const p = page.policies[index];
-  if (!(await ask("Remove the policy " + p.name + "?" + (p.usedBy.length > 0 ? " The harnesses that have it (" + p.usedBy.join(", ") + ") keep its hosts." : "")))) return;
+  if (!(await ask("Remove the policy " + p.name + "?" + (p.usedBy.length > 0 ? " The agents that have it (" + p.usedBy.join(", ") + ") keep its hosts." : "")))) return;
   const problem = h("div", {});
   save(page, page.policies.filter((_, i) => i !== index).map(plain), problem)
     .then((ok) => (ok ? say("Removed " + p.name + ".") : fail(new Error(problem.textContent))));
