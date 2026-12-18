@@ -214,7 +214,7 @@ export function dialogForm(ui, title, fields, submit, submitLabel = "Save") {
 
 const help = (h, t) => h("span", { class: "muted note" }, t);
 
-function editSecret(page, existing) {
+function editSecret(page, existing, onAdded) {
   const { ui } = page;
   const { h, api, say } = ui;
   const name = h("input", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "db-password", autocomplete: "off" });
@@ -287,8 +287,24 @@ function editSecret(page, existing) {
       value.value = "";
     }
     say((existing ? "Updated " : "Added ") + name.value + ".");
+    if (onAdded) {
+      // The caller owns the dialog from here: it remounts or closes it
+      // (the MCP add dialog comes back over this one, with the new name
+      // chosen). Returning false keeps dialogForm's own close from
+      // firing first and taking the caller's dialog with it.
+      onAdded(name.value);
+      return false;
+    }
     page.reload();
   }, existing ? "Update secret" : "Add secret");
+}
+
+// newCredentialDialog opens the secrets dialog for a new secret from
+// another page - the MCP add dialog offers "+ New credential…" - and
+// hands the new name back. The dialog stays open until the caller's
+// onAdded says what becomes of it.
+export function newCredentialDialog(ui, onAdded) {
+  editSecret({ ui, reload: () => {} }, null, onAdded);
 }
 
 function removeSecret(page, c) {
