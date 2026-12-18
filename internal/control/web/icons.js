@@ -27,6 +27,9 @@ const PATHS = {
   network: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
   secrets: "M12 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM11 12l9-9M17 6l3 3M15 8l2 2",
   tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
+  // The MCP servers page: a plug - two pins, a body, a cord. Not from the
+  // mockup's set: the page is newer than the drawings.
+  mcp: "M9 3v4M15 3v4M6 7h12v3a6 6 0 0 1-12 0zM12 16v5",
   dashboard: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   devices: "M8 2h8v20H8zM11 18h2",
   signin: "M15 3h4v18h-4M10 17l5-5-5-5M15 12H3",

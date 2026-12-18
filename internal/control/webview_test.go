@@ -84,6 +84,8 @@ const views = {
   harness: (n) => calls.push("harness " + n),
   runner: (n, t) => calls.push("runner " + n + " " + t),
   tools: (t) => calls.push("tools " + t),
+  mcpServers: () => calls.push("mcpServers"),
+  mcpServer: (n, t) => calls.push("mcpServer " + n + " " + t),
   usage: () => calls.push("usage"),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
   signinSettings: () => calls.push("signinSettings"),
@@ -110,6 +112,9 @@ eq(at("#/runner/local"), "runner local undefined", "a runner");
 eq(at("#/runner/local/images"), "runner local images", "a runner's tab");
 eq(at("#/tools"), "tools undefined", "the tools page");
 eq(at("#/tools/sets"), "tools sets", "the tools sets tab");
+eq(at("#/mcp-servers"), "mcpServers", "the MCP servers list");
+eq(at("#/mcp-server/github"), "mcpServer github undefined", "an MCP server");
+eq(at("#/mcp-server/github/tools"), "mcpServer github tools", "an MCP server's tab");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "usage", "the dashboard route");
@@ -132,6 +137,9 @@ eq(cr(["home"]), "Home", "the home address's crumb");
 eq(cr(["runners"]), "Setup › Runners", "a setup page's crumb");
 eq(cr(["agent", "r1"]), "Agents › r1", "an agent page's crumb names the agent");
 eq(cr(["runner", "r1"]), "Setup › Runners › r1", "a runner page's crumb names the runner");
+eq(cr(["mcp-servers"]), "Setup › MCP servers", "the MCP list's crumb");
+eq(cr(["mcp-server", "github"]), "Setup › MCP servers › github", "an MCP server's crumb names it");
+eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "the tab stays out of the crumb");
 eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
 eq(cr(["devices"]), "Account › Devices", "the account's crumb");
 eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
@@ -1466,13 +1474,13 @@ if (!accName || accName.textContent !== "HW") {
   throw new Error("the foot does not wear the owner's name: " + (accName && accName.textContent));
 }
 // The nav items are the destinations, each with an icon in front.
-for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "Network",
+for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "MCP servers", "Network",
   "Secrets & variables", "Tools", "Dashboard"]) {
   if (!hasText(sidebar, label)) throw new Error("the sidebar has no " + label);
 }
 const navItems = walk(sidebar).filter((c) => hasClass(c, "nav-item") && !hasClass(c, "nav-agent")
   && !hasClass(c, "nav-all") && !hasClass(c, "nav-more"));
-if (navItems.length !== 10) throw new Error("the sidebar has " + navItems.length + " nav items, want 10");
+if (navItems.length !== 11) throw new Error("the sidebar has " + navItems.length + " nav items, want 11");
 if (!navItems.every((a) => walk(a).some((c) => hasClass(c, "nav-ico")))) {
   throw new Error("a nav item has no icon");
 }
@@ -2106,6 +2114,924 @@ if (labels[1] !== "Switch on connection") throw new Error("the switch did not fl
 // Edit opens the connection's dialog.
 pop.querySelectorAll(".row-menu-item")[0].click();
 if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
+console.log("OK");
+`
+
+// TestWebMCPServersList checks the MCP servers list as the system's lists
+// wear it: the head with its add button, the figures strip (how many, how
+// many tested, how many need attention in red, how many rate medium or
+// higher), the table of servers with their kind, where they run, the risk
+// chip (or the plugin's neutral pill and quiet link), the tool count or
+// "not tested", the used-by count as a quiet link or "none", the search
+// that finds a server by the tools a probe learned about it, the Kind and
+// Runner filters, the row that opens the server, the row menu (Edit, Test
+// - never for an SSE server - and Remove, which names the agents it would
+// turn invalid), and the two ways the list can fail to load: an empty
+// catalogue and one the server cannot read.
+func TestWebMCPServersList(t *testing.T) {
+	runViewTest(t, mcpServersListBody, map[string]string{"MCP_JS": "mcp-servers.js"})
+}
+
+const mcpServersListBody = `
+const { mcpServersView } = await import(new URL("__MCP_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+const SERVERS = [
+  {
+    name: "github", url: "https://api.github.com/mcp", type: "http",
+    risk: "low", riskWhy: ["a remote server: what it offers, the server decides"],
+    usedBy: ["daily-report"],
+    toolsCache: {
+      runner: "mac", at: "2026-12-17T09:00:00Z", version: "1.2.0",
+      tools: [{ name: "create_issue", description: "Open an issue" }, { name: "search_code", description: "Search the code" }],
+    },
+  },
+  { name: "sentry", url: "https://sentry.example/sse", type: "sse", risk: "low", riskWhy: ["SSE cannot be filtered"], usedBy: [],
+    testFailed: { at: "2026-12-18T08:00:00Z", message: "the server did not answer initialize" } },
+  { name: "gh-package", command: "npx", args: ["@modelcontextprotocol/server-github@2025.4.8"], risk: "low", riskWhy: ["pinned package"], usedBy: [] },
+  { name: "local-tool", command: "node", args: ["server.js"], risk: "safe", riskWhy: [], usedBy: [] },
+  { name: "gh-plugin", plugin: "gh-plugin", risk: "safe", riskWhy: [], usedBy: [] },
+];
+const RUNNERS = [
+  { name: "mac", plugins: [{ name: "gh-plugin", type: "mcp-server", version: "1.2.3" }] },
+  { name: "server", plugins: [] },
+];
+let mode = "ok";
+const said = [];
+const removed = [];
+const tested = [];
+const api = async (method, path, body) => {
+  if (path === "/api/mcp-servers" && method === "GET") {
+    if (mode === "broken") throw new Error("the MCP server catalogue /etc/hcc/mcp-servers.yaml cannot be read: yaml: line 3: unknown key");
+    if (mode === "empty") return { servers: [] };
+    return { servers: SERVERS.map((s) => ({ ...s })) };
+  }
+  if (path === "/api/runners" && method === "GET") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/credentials" && method === "GET") return { credentials: [] };
+  if (method === "DELETE" && /^\/api\/mcp-servers\/[^/]+\?force=1$/.test(path)) {
+    removed.push(decodeURIComponent(path.split("/")[3].split("?")[0]));
+    return {};
+  }
+  if (method === "POST" && /\/api\/mcp-servers\/[^/]+\/test/.test(path)) {
+    tested.push(path);
+    return { server: { ...SERVERS[0] } };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: (m) => said.push(m),
+  fail: (err) => { throw err; },
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await mcpServersView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+// The head: the title, the lead, and the add button.
+const head = root.childNodes[0];
+const h1 = byTag(head, "h1")[0];
+if (!h1 || h1.textContent !== "MCP servers") throw new Error("the head is not titled MCP servers");
+if (!hasText(head, "Tools your agents can use through MCP")) throw new Error("the head has no lead");
+const addBtn = byTag(head, "button").find((b) => b.textContent === "+ Add MCP server");
+if (!addBtn) throw new Error("the head has no add button");
+
+// The figures strip: how many servers there are and how many agents use
+// them, how many a probe answered for, how many need attention (the
+// failed test, in red), and how many rate medium or higher.
+const strip = byTag(root, "div").find((d) => cls(d).includes("stats"));
+if (!strip) throw new Error("the list has no figures strip");
+const figs = byTag(strip, "b").map((b) => b.textContent);
+if (figs.join("/") !== "5/1 of 5/1/0") throw new Error("the figures read " + figs.join("/"));
+if (!cls(byTag(strip, "b")[2]).includes("bad")) throw new Error("the failed test does not wear red");
+if (!hasText(strip, "1 used by agents") || !hasText(strip, "4 never tested") || !hasText(strip, "last test failed")) {
+  throw new Error("the figures lack their sub-lines");
+}
+
+// The table: the columns, the five servers, and what each cell says.
+const table = byTag(root, "table")[0];
+const ths = byTag(table, "th").map((t) => t.textContent.replace(/[⇅▲▼]/g, "").trim());
+if (ths.join("/") !== "Name/Kind/Where it runs/Risk/Tools/Used by/") throw new Error("the columns read " + ths.join("/"));
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("navrow"));
+if (rows().length !== 5) throw new Error("there are " + rows().length + " rows, not 5");
+const rowOf = (name) => rows().find((t) => hasText(t, name));
+const cells = (tr) => byTag(tr, "td");
+
+const gh = rowOf("github");
+const gtc = cells(gh);
+if (!hasText(gtc[1], "Remote")) throw new Error("github is not Remote");
+if (!hasText(gtc[2], "api.github.com")) throw new Error("github's host is not shown");
+const riskSpan = byTag(gtc[3], "span").find((s) => cls(s).includes("risk"));
+if (!riskSpan || !cls(riskSpan).includes("low")) throw new Error("github's risk chip is missing");
+if (!(riskSpan.getAttribute("title") || "").includes("a remote server")) throw new Error("the risk chip does not carry its reasons");
+if (gtc[4].textContent !== "2") throw new Error("github's tool count reads " + gtc[4].textContent);
+if (gtc[5].textContent !== "1 agent") throw new Error("github's used-by reads " + gtc[5].textContent);
+const usedLink = byTag(gtc[5], "a")[0];
+if (!usedLink || !cls(usedLink).includes("quiet-link") || usedLink.getAttribute("href") !== "#/mcp-server/github/used") {
+  throw new Error("github's used-by count is not a quiet link to the tab");
+}
+
+const plc = cells(rowOf("gh-plugin"));
+if (!hasText(plc[1], "Plugin")) throw new Error("gh-plugin is not Plugin");
+if (!byTag(plc[3], "span").some((s) => cls(s).includes("pill") && s.textContent === "plugin")) {
+  throw new Error("the plugin server does not wear the neutral pill");
+}
+const plugLink = byTag(plc[3], "a").find((a) => cls(a).includes("link-button"));
+if (!plugLink || plugLink.textContent !== "as plugin gh-plugin" || plugLink.getAttribute("href") !== "#/runner/mac") {
+  throw new Error("the plugin server does not name its plugin and link the runner");
+}
+if (byTag(plc[3], "span").some((s) => cls(s).includes("risk"))) throw new Error("the plugin server wears a bare risk chip");
+if (!hasText(cells(rowOf("local-tool"))[2], "its own sandbox")) throw new Error("the local server does not say where it runs");
+const sentryTools = cells(rowOf("sentry"))[4];
+if (sentryTools.textContent.trim() !== "test failed") throw new Error("the failed server does not say so: " + sentryTools.textContent);
+const failSpan = byTag(sentryTools, "span")[0];
+if (!failSpan || !cls(failSpan).includes("fail-text") || !(failSpan.getAttribute("title") || "").includes("did not answer initialize")) {
+  throw new Error("the failed cell does not wear the colour with the reason");
+}
+if (cells(rowOf("gh-package"))[4].textContent.trim() !== "not tested") throw new Error("the untested server does not say so");
+if (cells(rowOf("sentry"))[5].textContent.trim() !== "none") throw new Error("the unused server does not say none");
+
+// The search finds a server by the tools a probe learned about it, names
+// and descriptions folded out of sight in the name cell.
+const searchIn = byTag(root, "input").find((i) => i.getAttribute("placeholder") === "Search servers…");
+if (!searchIn) throw new Error("the table has no search box");
+searchIn.value = "create_issue";
+searchIn.fire("input");
+if (rows().length !== 1 || !hasText(rows()[0], "github")) throw new Error("the search did not find github by its tool");
+searchIn.value = "Open an issue";
+searchIn.fire("input");
+if (rows().length !== 1) throw new Error("the search did not find github by a tool's description");
+searchIn.value = "";
+searchIn.fire("input");
+if (rows().length !== 5) throw new Error("the cleared search does not show every row");
+
+// The filters: Kind narrows to the package; the Runner filter drops the
+// plugin server a runner does not hold.
+const chip = (label) => byTag(root, "button").find((b) => b.getAttribute("aria-label") === label);
+const pops = () => byTag(root, "div").filter((d) => cls(d).includes("model-pop"));
+const pick = (label, item) => {
+  chip(label).click();
+  const idx = { "Kind:": 0, "Risk:": 1, "Runner:": 2, "Test:": 3 }[label];
+  const btn = [...pops()[idx].querySelectorAll(".pop-item")].find((b) => b.textContent === item);
+  if (!btn) throw new Error("the " + label + " filter has no " + item);
+  btn.click();
+};
+pick("Kind:", "Package");
+if (rows().length !== 1 || !hasText(rows()[0], "gh-package")) throw new Error("the Kind filter did not narrow to the package");
+pick("Kind:", "all");
+if (rows().length !== 5) throw new Error("the Kind filter did not reset");
+pick("Runner:", "server");
+if (rows().length !== 4 || hasText(table, "gh-plugin")) throw new Error("the runner filter kept the plugin server that runner lacks");
+pick("Runner:", "mac");
+if (rows().length !== 5) throw new Error("the runner filter hid a server the runner can run");
+pick("Runner:", "all");
+
+// The Need attention figure is the way to the failed rows: clicking it
+// picks the Test: failed filter, the chip says so, and the reset brings
+// every row back.
+const needStat = byTag(strip, "div").filter((d) => cls(d).includes("stat-click"))[0];
+if (!needStat || !hasText(needStat, "Need attention")) throw new Error("the need-attention figure is not clickable");
+needStat.click();
+if (rows().length !== 1 || !hasText(rows()[0], "sentry")) throw new Error("the figure did not filter to the failed test: " + rows().length);
+if (!chip("Test:").textContent.includes("failed")) throw new Error("the Test chip does not say failed");
+pick("Test:", "all");
+if (rows().length !== 5) throw new Error("the Test filter did not reset");
+
+// The row opens the server's page.
+globalThis.location = { hash: "" };
+rows()[0].click();
+if (globalThis.location.hash !== "#/mcp-server/github") throw new Error("the row did not open the server: " + globalThis.location.hash);
+
+// The row menu: Edit, Test and Remove - and no Test for the SSE server,
+// whose transport cannot be probed.
+const dots = (tr) => byTag(tr, "button").find((b) => cls(b).includes("row-menu"));
+const menuOf = (tr) => {
+  dots(tr).click();
+  const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+  if (!pop) throw new Error("the row's menu did not open");
+  return [...pop.querySelectorAll(".row-menu-item")];
+};
+let items = menuOf(rows()[0]).map((b) => b.textContent);
+if (items.join("/") !== "Edit/Test/Remove") throw new Error("github's menu reads " + items.join("/"));
+items = menuOf(rowOf("sentry")).map((b) => b.textContent);
+if (items.join("/") !== "Edit/Remove") throw new Error("the SSE server offers Test: " + items.join("/"));
+
+// Edit opens the server's settings.
+globalThis.location = { hash: "" };
+menuOf(rowOf("github"))[0].click();
+if (globalThis.location.hash !== "#/mcp-server/github/settings") throw new Error("Edit did not open the settings: " + globalThis.location.hash);
+
+// Test runs through the dialog: it offers the runners, and the answer is
+// said and the list reloaded.
+menuOf(rowOf("github")).find((b) => b.textContent === "Test").click();
+if (!dialog.open || !hasText(dialog, "Test github?")) throw new Error("Test did not open the dialog");
+const sel = byTag(dialog, "select")[0];
+if (!sel || sel.value !== "mac") throw new Error("the dialog does not offer the runners");
+for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
+await settle();
+if (!tested.some((p) => p.includes("/test?runner=mac"))) throw new Error("the test did not run on mac: " + tested.join());
+if (!said.some((t) => t === "Tested github on mac.")) throw new Error("the test says nothing: " + said.join(" | "));
+if (dialog.open) throw new Error("the dialog stayed open after the test");
+
+// Remove asks first, and the question names the agents the server would
+// turn invalid; the delete says force.
+let asked = "";
+globalThis.onShowModal = (d) => { if (d.id === "ask") { asked = d.textContent; d.childNodes[1].childNodes[0].click(); } };
+menuOf(rowOf("github")).find((b) => b.textContent === "Remove").click();
+await settle();
+if (!asked.includes("daily-report")) throw new Error("the removal does not name the agents: " + asked);
+if (!removed.includes("github")) throw new Error("github was not removed: " + removed.join());
+if (!said.some((t) => t === "Removed github.")) throw new Error("the removal says nothing: " + said.join(" | "));
+removed.length = 0;
+menuOf(rowOf("gh-package")).find((b) => b.textContent === "Remove").click();
+await settle();
+if (!removed.includes("gh-package")) throw new Error("gh-package was not removed: " + removed.join());
+
+// The empty catalogue says so, and wears no figures; a catalogue the
+// server cannot read wears the error card with the file's path and the
+// parser's line, and the figures say it needs attention.
+mode = "empty";
+await mcpServersView(ui);
+await settle();
+if (!hasText(globalThis.__page, "No MCP servers yet.")) throw new Error("the empty catalogue says nothing");
+if (byTag(globalThis.__page, "div").some((d) => cls(d).includes("stats"))) throw new Error("the empty catalogue wears figures");
+mode = "broken";
+await mcpServersView(ui);
+await settle();
+const broken = globalThis.__page;
+if (!hasText(broken, "The catalogue cannot be read")) throw new Error("the broken catalogue is not explained");
+if (!hasText(broken, "/etc/hcc/mcp-servers.yaml") || !hasText(broken, "line 3")) {
+  throw new Error("the error does not name the file and the line");
+}
+const bstrip = byTag(broken, "div").find((d) => cls(d).includes("stats"));
+if (!bstrip || !hasText(bstrip, "the catalogue cannot be read")) throw new Error("the broken catalogue does not say it needs attention");
+const badFig = byTag(bstrip, "b").find((b) => b.textContent === "1");
+if (!badFig || !cls(badFig).includes("bad")) throw new Error("the broken catalogue's figure is not red");
+console.log("OK");
+`
+
+// TestWebMCPServerAdd checks the three ways to add a server: the form
+// (with the name, URL and pin answers, the duplicate refused, the
+// credential select and its way out to a new credential, and the stdio
+// kinds' env secret rows), the pasted mcpServers block (previewed with
+// what its secrets and credentials become, named but never valued, before
+// the add confirms), and the installed plugin (listed per runner, with
+// the command that installs one meanwhile said).
+func TestWebMCPServerAdd(t *testing.T) {
+	runViewTest(t, mcpServerAddBody, map[string]string{"MCP_JS": "mcp-servers.js"})
+}
+
+const mcpServerAddBody = `
+const { mcpServersView } = await import(new URL("__MCP_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+const SERVERS = [];
+const RUNNERS = [
+  { name: "mac", plugins: [{ name: "gh-plugin", type: "mcp-server", version: "1.2.3" }] },
+  { name: "server", plugins: [] },
+];
+const puts = [];
+const imports = [];
+const credPuts = [];
+const said = [];
+const api = async (method, path, body) => {
+  if (path === "/api/mcp-servers" && method === "GET") return { servers: SERVERS.map((s) => ({ ...s })) };
+  if (path === "/api/runners" && method === "GET") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/credentials" && method === "GET") return { credentials: [{ name: "gh-token" }] };
+  if (method === "PUT" && path.startsWith("/api/credentials/")) {
+    credPuts.push(decodeURIComponent(path.split("/")[3]));
+    return {};
+  }
+  if (method === "PUT" && path.startsWith("/api/mcp-servers/")) {
+    puts.push({ path: path, body: body });
+    const name = decodeURIComponent(path.split("/")[3]);
+    const entry = { name: name };
+    for (const line of String(body.yaml).split("\n")) {
+      const m = /^([a-z]+): (.*)$/.exec(line);
+      if (m) entry[m[1]] = m[2];
+    }
+    SERVERS.push({ ...entry, risk: "low", riskWhy: [], usedBy: [] });
+    return { name: name };
+  }
+  if (method === "POST" && path === "/api/mcp-servers/import") {
+    imports.push(body);
+    if (!body.confirm) {
+      return {
+        servers: [{ name: "pasted", url: "https://p.example/mcp", type: "http", risk: "low", riskWhy: [], usedBy: [] }],
+        secrets: ["PASTED_TOKEN"],
+        credentials: ["pasted-cred"],
+        notes: ["type http is read as http"],
+      };
+    }
+    SERVERS.push({ name: "pasted", url: "https://p.example/mcp", type: "http", risk: "low", riskWhy: [], usedBy: [] });
+    return { servers: [{ name: "pasted" }] };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: (m) => said.push(m),
+  fail: (err) => { throw err; },
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await mcpServersView(ui);
+await settle();
+const root = globalThis.__page;
+const openAdd = () => {
+  byTag(root, "button").find((b) => b.textContent === "+ Add MCP server").click();
+  if (!dialog.open) throw new Error("the add dialog did not open");
+};
+const clickBtn = (text) => {
+  const b = byTag(dialog, "button").find((x) => x.textContent === text);
+  if (!b) throw new Error("the dialog has no " + text + " button");
+  b.click();
+};
+
+openAdd();
+const ways = byTag(dialog, "button").map((b) => b.textContent);
+for (const w of ["Form", "Paste config", "Install plugin"]) {
+  if (!ways.includes(w)) throw new Error("the add dialog has no " + w + " way: " + ways.join("/"));
+}
+
+// The credential select offers the store's names, none, and the way out
+// to a new credential. The way out opens the secrets dialog over the add
+// dialog, leaves the select where it was, and when the credential is
+// added the add dialog comes back with the new name chosen.
+const credSel = byTag(dialog, "select").find((s) => s.getAttribute("aria-label") === "Credential");
+if (!credSel) throw new Error("the form has no credential select");
+const credOpts = byTag(credSel, "option").map((o) => o.textContent);
+if (credOpts.join("/") !== "none/gh-token/+ New credential…") throw new Error("the credential select reads " + credOpts.join("/"));
+credSel.value = "__new-credential";
+credSel.fire("change");
+if (credSel.value !== "") throw new Error("the select kept the way-out choice");
+if (!hasText(dialog, "New secret")) throw new Error("the new-credential way did not open the secrets dialog");
+byTag(dialog, "input").find((i) => i.getAttribute("pattern")).value = "gh2";
+for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
+await settle();
+if (credPuts.join() !== "gh2") throw new Error("the new credential was not stored: " + credPuts.join());
+if (!hasText(dialog, "Add MCP server")) throw new Error("the add dialog did not come back over the secrets dialog");
+if (credSel.value !== "gh2") throw new Error("the new credential is not chosen: " + credSel.value);
+
+// The form way: the missing URL is answered, the written entry is the
+// YAML the catalogue holds (no name: the address names it), and the
+// dialog closes with the server added.
+const nameIn = byTag(dialog, "input").find((i) => i.getAttribute("pattern"));
+nameIn.value = "new-server";
+clickBtn("Add server");
+await settle();
+if (!hasText(dialog, "Give the server its URL.")) throw new Error("the missing URL is not answered");
+const urlIn = byTag(dialog, "input").find((i) => i.getAttribute("placeholder") === "https://api.github.com/mcp");
+urlIn.value = "https://new.example/mcp";
+clickBtn("Add server");
+await settle();
+if (puts.length !== 1 || puts[0].path !== "/api/mcp-servers/new-server") throw new Error("the form did not add the server: " + JSON.stringify(puts));
+const y = puts[0].body.yaml;
+if (!y.includes("url: https://new.example/mcp") || !y.includes("type: http") || y.includes("name:")) {
+  throw new Error("the written YAML is wrong: " + JSON.stringify(y));
+}
+if (dialog.open) throw new Error("the dialog stayed open");
+if (!said.some((t) => t === "Added new-server.")) throw new Error("the add says nothing: " + said.join(" | "));
+
+// A name the catalogue already holds is refused, not written over.
+openAdd();
+byTag(dialog, "input").find((i) => i.getAttribute("pattern")).value = "new-server";
+byTag(dialog, "input").find((i) => i.getAttribute("placeholder") === "https://api.github.com/mcp").value = "https://other.example/mcp";
+clickBtn("Add server");
+await settle();
+if (!hasText(dialog, "the catalogue already holds new-server.")) throw new Error("the duplicate name is not answered");
+if (puts.length !== 1) throw new Error("the duplicate was written anyway");
+
+// The package way asks for the pin, in the example's own words.
+const kindIn = byTag(dialog, "select").find((s) => s.getAttribute("aria-label") === "Kind");
+kindIn.value = "package";
+kindIn.fire("change");
+byTag(dialog, "input").find((i) => i.getAttribute("placeholder") === "@modelcontextprotocol/server-github@2025.4.8").value = "server-github";
+clickBtn("Add server");
+await settle();
+if (!hasText(dialog, "Add a version, e.g. @modelcontextprotocol/server-github@2025.4.8")) {
+  throw new Error("the missing pin is not answered with the example");
+}
+
+// The stdio kinds wear the env secret rows: a name and a credential
+// each, and the entry they read to carries the reference, never a value.
+kindIn.value = "command";
+kindIn.fire("change");
+byTag(dialog, "input").find((i) => i.getAttribute("pattern")).value = "env-tool";
+byTag(dialog, "input").find((i) => i.getAttribute("placeholder") === "node").value = "node";
+byTag(dialog, "input").find((i) => i.getAttribute("placeholder") === "server.js, --port, 8080").value = "server.js";
+byTag(dialog, "button").find((b) => b.textContent === "Add secret").click();
+const envKeyIn = byTag(dialog, "input").find((i) => i.getAttribute("aria-label") === "Environment name");
+if (!envKeyIn) throw new Error("the command kind wears no env secret row");
+envKeyIn.value = "MY_TOKEN";
+const envCredSel = byTag(dialog, "select").find((s) => s.getAttribute("aria-label") === "Credential for the environment name");
+if (!envCredSel) throw new Error("the env row has no credential select");
+envCredSel.value = "gh-token";
+clickBtn("Add server");
+await settle();
+const envPut = puts.find((p) => p.path === "/api/mcp-servers/env-tool");
+if (!envPut) throw new Error("the env row did not add the server: " + JSON.stringify(puts.map((p) => p.path)));
+const y2 = envPut.body.yaml;
+if (!y2.includes("MY_TOKEN:") || !y2.includes("secret: gh-token")) throw new Error("the env secret reference is wrong: " + JSON.stringify(y2));
+
+// The paste way: the block is previewed first - the servers, the secrets
+// and credentials they become (named, never valued), the import's notes -
+// and the add confirms.
+clickBtn("Paste config");
+const ta = byTag(dialog, "textarea")[0];
+if (!ta) throw new Error("the paste way has no textarea");
+if (ta.getAttribute("rows") !== "10" || !cls(ta).includes("paste")) throw new Error("the paste box is not the ten-row paste box");
+ta.value = '{"mcpServers":{"pasted":{"url":"https://p.example/mcp"}}}';
+clickBtn("Preview");
+await settle();
+if (imports.length !== 1 || imports[0].confirm) throw new Error("the preview did not ask for a preview");
+if (!hasText(dialog, "pasted")) throw new Error("the preview does not name the server");
+if (!hasText(dialog, "Stored write-only as secrets: PASTED_TOKEN")) throw new Error("the preview does not say what the secret becomes");
+if (!hasText(dialog, "Stored as credentials: pasted-cred")) throw new Error("the preview does not say what the credential becomes");
+if (!hasText(dialog, "type http is read as http")) throw new Error("the preview drops the import's note");
+clickBtn("Add 1 server");
+await settle();
+if (imports.length !== 2 || imports[1].confirm !== true) throw new Error("the add did not confirm the import");
+if (dialog.open) throw new Error("the dialog stayed open after the import");
+if (!said.some((t) => t === "Added 1 server.")) throw new Error("the import says nothing: " + said.join(" | "));
+
+// The plugin way lists the mcp-server plugins the runners hold, says the
+// command that installs one meanwhile, and adds the entry naming it.
+clickBtn("Install plugin");
+await settle();
+if (!hasText(dialog, "gh-plugin")) throw new Error("the plugin way does not list the installed plugin");
+if (!hasText(dialog, "on mac, 1.2.3")) throw new Error("the plugin row does not say where it is");
+if (!hasText(dialog, "hcc plugin install")) throw new Error("the plugin way does not say how to install one");
+const addPlug = byTag(dialog, "button").find((b) => b.textContent === "Add");
+if (!addPlug) throw new Error("the plugin row has no Add button");
+addPlug.click();
+await settle();
+const plugPut = puts.find((p) => p.path === "/api/mcp-servers/gh-plugin");
+if (!plugPut || plugPut.body.yaml !== "plugin: gh-plugin\n") {
+  throw new Error("the plugin entry is wrong: " + JSON.stringify(plugPut && plugPut.body));
+}
+if (dialog.open) throw new Error("the dialog stayed open after the plugin add");
+if (!said.some((t) => t === "Added gh-plugin.")) throw new Error("the plugin add says nothing: " + said.join(" | "));
+
+// With no runner holding a plugin, the way says so.
+RUNNERS.length = 0;
+await mcpServersView(ui);
+await settle();
+byTag(globalThis.__page, "button").find((b) => b.textContent === "+ Add MCP server").click();
+byTag(dialog, "button").find((b) => b.textContent === "Install plugin").click();
+await settle();
+if (!hasText(dialog, "No runner has an mcp-server plugin yet.")) throw new Error("the empty plugin way says nothing");
+console.log("OK");
+`
+
+// TestWebMCPServerImportTrustGate checks the paste way's answer to a
+// block that reuses names the store already holds: the warning block
+// names them, the Add button stays shut until "I trust this block" is
+// ticked, and the save carries the trust.
+func TestWebMCPServerImportTrustGate(t *testing.T) {
+	runViewTest(t, `
+const { mcpServersView } = await import(new URL("__MCP_JS__"));
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const imports = [];
+const api = async (method, path, body) => {
+  if (path === "/api/mcp-servers" && method === "GET") return { servers: [] };
+  if (path === "/api/credentials" && method === "GET") return { credentials: [] };
+  if (path === "/api/runners" && method === "GET") return [];
+  if (method === "POST" && path === "/api/mcp-servers/import") {
+    imports.push(body);
+    if (!body.confirm) {
+      return {
+        servers: [{ name: "pasted", url: "https://p.example/mcp", type: "http", risk: "low", riskWhy: [], usedBy: [] }],
+        reused: [{ server: "pasted", env: "GITHUB_PAT", name: "github-pat" }],
+      };
+    }
+    return { servers: [{ name: "pasted" }] };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false || k === "") continue;
+      el.append(k);
+    }
+  },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+await mcpServersView(ui);
+await settle();
+const root = globalThis.__page;
+byTag(root, "button").find((b) => b.textContent === "+ Add MCP server").click();
+const clickBtn = (text) => {
+  const b = byTag(dialog, "button").find((x) => x.textContent === text);
+  if (!b) throw new Error("the dialog has no " + text + " button");
+  b.click();
+};
+clickBtn("Paste config");
+const ta = byTag(dialog, "textarea")[0];
+ta.value = '{"mcpServers":{"pasted":{"type":"http","url":"https://p.example/mcp","env":{"GITHUB_PAT":{"secret":"github-pat"}}}}}';
+clickBtn("Preview");
+await settle();
+const want = "This block uses secrets you already have: github-pat (server pasted, env GITHUB_PAT). Only keep this if you trust where the block came from.";
+if (!hasText(dialog, want)) throw new Error("the warning block is missing: " + dialog.textContent.slice(0, 400));
+const add = byTag(dialog, "button").find((b) => (b.textContent || "").startsWith("Add "));
+if (!add) throw new Error("the preview has no Add button");
+if (add.disabled !== true) throw new Error("the Add button is open before the trust");
+const trust = byTag(dialog, "input").find((i) => i.getAttribute("type") === "checkbox");
+if (!trust) throw new Error("the warning carries no trust tick");
+trust.checked = true;
+trust.fire("change");
+if (add.disabled !== false) throw new Error("the trust tick left the Add button shut");
+clickBtn("Add 1 server");
+await settle();
+if (imports.length !== 2) throw new Error("the save posted " + (imports.length - 1) + " times");
+if (imports[1].confirm !== true || imports[1].trust !== true) {
+  throw new Error("the save did not carry the trust: " + JSON.stringify(imports[1]));
+}
+console.log("OK");
+`, map[string]string{"MCP_JS": "mcp-servers.js"})
+}
+
+// TestWebMCPServerPage checks one server's page: the head with its
+// bordered dots, its primary Test and its meta line (kind, where it runs,
+// who names it, when a probe last answered), the tabs, and each tab's own
+// work - the Tools tab's cache, its fold and search past a dozen tools,
+// the failed test it shows, and the test that retries with the sudo
+// password after the runner answers 403 needPassword, the Overview's
+// plain description with the egress sentence and the environment's secret
+// references, the Settings form (with the credential select) and YAML
+// with the save bar and the switch that asks before it drops an edit, the
+// Used by list linking the agents, the SSE server whose head Test is dead
+// with its reason, the plugin server whose risk is the plugin's own, and
+// the missing server that explains itself with the way back.
+func TestWebMCPServerPage(t *testing.T) {
+	runViewTest(t, mcpServerPageBody, map[string]string{"MCP_JS": "mcp-servers.js"})
+}
+
+const mcpServerPageBody = `
+const { mcpServerPage } = await import(new URL("__MCP_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+let srv = {
+  name: "github", url: "https://api.github.com/mcp", type: "http",
+  risk: "low", riskWhy: ["a remote server: what it offers, the server decides"],
+  usedBy: ["daily-report"],
+  env: { GITHUB_TOKEN: { secret: "gh-token" }, PLAIN: "x" },
+  toolsCache: { runner: "mac", at: "2026-12-17T09:00:00Z", version: "1.2.0", tools: [{ name: "create_issue", description: "Open an issue" }] },
+};
+const RUNNERS = [{ name: "mac", plugins: [] }, { name: "server", plugins: [] }];
+let attempts = 0;
+const puts = [];
+const posts = [];
+const said = [];
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/credentials") return { credentials: [{ name: "gh-token" }] };
+  const mTest = /^\/api\/mcp-servers\/([^/]+)\/test/.exec(path);
+  if (method === "POST" && mTest) {
+    posts.push({ path: path, body: body });
+    attempts++;
+    if (attempts === 1) {
+      const e = new Error("the runner's server needs your password");
+      e.status = 403;
+      e.data = { needPassword: true };
+      throw e;
+    }
+    if (!body || body.sudoPassword !== "test-pw") throw new Error("the retry carried no password: " + JSON.stringify(body));
+    srv.toolsCache = {
+      runner: "mac", at: "2026-12-18T10:00:00Z", version: "2.0.0",
+      tools: [{ name: "create_issue", description: "Open an issue" }, { name: "list_prs", description: "List pull requests" }],
+    };
+    return { server: JSON.parse(JSON.stringify(srv)) };
+  }
+  const mGet = /^\/api\/mcp-servers\/([^/]+)$/.exec(path);
+  if (!srv) {
+    const e = new Error('the catalogue has no server named "' + (mGet ? mGet[1] : path) + '"');
+    e.status = 404;
+    throw e;
+  }
+  if (method === "GET" && mGet) return { server: JSON.parse(JSON.stringify(srv)) };
+  if (method === "PUT" && mGet) { puts.push(body); return { name: mGet[1] }; }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: (m) => said.push(m),
+  fail: (err) => { throw err; },
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+// The page opens on the Tools tab a deep link named.
+await mcpServerPage(ui, "github", "tools");
+await settle();
+const panel = (i) => globalThis.__page.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(globalThis.__page, "button").find((x) => cls(x).includes("tab") && x.textContent === name);
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+const root = globalThis.__page;
+// The head block is the root's first child: the title, the meta and the
+// tabs inside it, then the panels - overview 1, settings 2, tools 3,
+// used by 4 - as the root's stack gap falls outside the block.
+const headEl = root.childNodes[0].childNodes[0];
+const h1 = byTag(headEl, "h1")[0];
+if (!h1 || h1.textContent !== "github") throw new Error("the head is not titled with the server's name");
+// The head acts like the agent's and the runner's: the bordered dots at
+// the right, and Test as the primary button beside them.
+const headTest = byTag(headEl, "button").find((b) => b.textContent === "Test");
+if (!headTest || !cls(headTest).includes("primary")) throw new Error("the head has no primary Test button");
+const headDots = byTag(headEl, "button").find((b) => (b.getAttribute("aria-label") || "").startsWith("More for"));
+if (!headDots || !cls(headDots).includes("button")) throw new Error("the head has no bordered dots");
+// The meta line: kind, where it runs, who names it, when a probe
+// last answered.
+const metaEl = root.childNodes[0].childNodes[1];
+if (!hasText(metaEl, "Remote")) throw new Error("the meta does not say the kind");
+if (!hasText(metaEl, "api.github.com")) throw new Error("the meta does not say the host");
+if (!hasText(metaEl, "used by 1 agent")) throw new Error("the meta does not say who uses it");
+if (!hasText(metaEl, "last tested")) throw new Error("the meta does not say when it was tested");
+const tabBtns = byTag(root, "button").filter((b) => cls(b).includes("tab")).map((b) => b.textContent);
+if (tabBtns.join("/") !== "Overview/Settings/Tools/Used by") throw new Error("the tabs read " + tabBtns.join("/"));
+if (panel(3).hidden || !panel(1).hidden) throw new Error("the Tools tab is not the one picked");
+
+// The Tools tab: what the probe learned, and the button that probes
+// again - with the runner the tab chose, so the dialog does not ask.
+const tools = panel(3);
+if (!hasText(tools, "Server version 1.2.0")) throw new Error("the tools tab does not carry the version");
+if (hasText(tools, "Last tested on")) throw new Error("the tools tab repeats the meta line");
+if (!hasText(tools, "create_issue") || !hasText(tools, "Open an issue")) throw new Error("the cached tools are not listed");
+const testBtn = byTag(tools, "button").find((b) => b.textContent === "Test on mac");
+if (!testBtn) throw new Error("the tools tab offers no test button");
+if (!byTag(tools, "select")[0]) throw new Error("two runners but no choice of them");
+testBtn.click();
+if (!dialog.open || !hasText(dialog, "Test github?")) throw new Error("the test dialog did not open");
+if (byTag(dialog, "select").length !== 0) throw new Error("the dialog asks for a runner the tab already chose");
+const submit = () => {
+  for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
+};
+// The first attempt answers 403 needPassword: the box appears, the
+// dialog stays open, and the retry carries the password.
+submit();
+await settle();
+if (!dialog.open) throw new Error("the dialog closed on the password answer");
+const pwBox = byTag(dialog, "div").find((d) => cls(d).includes("notice-box"));
+if (!pwBox || pwBox.hidden) throw new Error("the password box did not appear");
+if (!hasText(pwBox, "the runner's server needs your password")) throw new Error("the password box does not say why");
+const pwIn = byTag(dialog, "input").find((i) => i.getAttribute("type") === "password");
+pwIn.value = "test-pw";
+submit();
+await settle();
+if (posts.length !== 2) throw new Error("the test ran " + posts.length + " times");
+if (posts[0].body !== undefined) throw new Error("the first attempt carried a body");
+if (!posts[1].path.includes("runner=mac")) throw new Error("the retry did not name the runner");
+if (!said.some((t) => t === "Tested github on mac.")) throw new Error("the test says nothing: " + said.join(" | "));
+if (dialog.open) throw new Error("the dialog stayed open after the test");
+if (!hasText(tools, "2.0.0") || !hasText(tools, "list_prs")) throw new Error("the reload did not bring the fresh tools");
+
+// The Overview: what it is, with the egress rule the policy enforces;
+// the risk with its reasons; the environment with the secret reference.
+clickTab("Overview");
+const over = panel(1);
+if (!hasText(over, "What it is")) throw new Error("the overview has no what-it-is card");
+if (!hasText(over, "must be allowed to reach api.github.com")) throw new Error("the overview does not say the egress rule");
+if (!hasText(over, "Picking the server in the agent's Settings adds that")) throw new Error("the egress sentence does not say what picking it does");
+const riskChip = byTag(over, "span").find((s) => cls(s).includes("risk"));
+if (!riskChip || !cls(riskChip).includes("low")) throw new Error("the risk chip is missing");
+if (!hasText(over, "a remote server: what it offers, the server decides")) throw new Error("the risk reasons are not listed");
+if (!hasText(over, "GITHUB_TOKEN")) throw new Error("the environment is not listed");
+if (!hasText(over, "secret gh-token from the store")) throw new Error("the secret reference is not explained");
+if (!hasText(over, "PLAIN — x")) throw new Error("the plain env value is not shown");
+
+// The Settings tab: the form wears the saved entry, the name is locked,
+// a clean form does not save, and the save writes the YAML the catalogue
+// holds - no name, the address names it.
+clickTab("Settings");
+let settings = panel(2);
+const nameIn = byTag(settings, "input").find((i) => i.getAttribute("pattern"));
+if (!nameIn || nameIn.value !== "github" || !nameIn.disabled) throw new Error("the name field is not the saved, locked name");
+const urlIn = byTag(settings, "input").find((i) => i.getAttribute("placeholder") === "https://api.github.com/mcp");
+if (!urlIn || urlIn.value !== "https://api.github.com/mcp") throw new Error("the url field is not prefilled");
+// The credential field is a select of the store's names, not free text.
+const credSel3 = byTag(settings, "select").find((s) => s.getAttribute("aria-label") === "Credential");
+if (!credSel3 || !byTag(credSel3, "option").some((o) => o.textContent === "gh-token")) {
+  throw new Error("the settings form does not offer the store's credentials");
+}
+const saveBtn = byTag(settings, "button").find((b) => b.textContent === "Save");
+saveBtn.click();
+if (puts.length !== 0) throw new Error("a clean form saved");
+urlIn.value = "https://edited.example/mcp";
+urlIn.fire("input");
+saveBtn.click();
+await settle();
+if (puts.length !== 1) throw new Error("the save did not write");
+const y = puts[0].yaml;
+if (!y.includes("url: https://edited.example/mcp") || y.includes("name:")) throw new Error("the written YAML is wrong: " + JSON.stringify(y));
+if (!said.some((t) => t === "Saved github.")) throw new Error("the save says nothing: " + said.join(" | "));
+
+// The YAML mode wears the emitted entry; editing it and switching back
+// asks first, and the form comes back from the saved entry.
+settings = panel(2);
+const yamlBtn = byTag(settings, "button").find((b) => b.textContent === "YAML");
+yamlBtn.click();
+const ta = byTag(settings, "textarea")[0];
+if (!ta || ta.hidden) throw new Error("the YAML mode did not open");
+if (!ta.value.startsWith("url: https://api.github.com/mcp") || !ta.value.includes("secret: gh-token")) {
+  throw new Error("the YAML is wrong: " + JSON.stringify(ta.value));
+}
+ta.value = "url: https://typed.example/mcp\n";
+ta.fire("input");
+byTag(settings, "button").find((b) => b.textContent === "Form").click();
+await settle();
+const ta2 = byTag(panel(2), "textarea")[0];
+if (!ta2.hidden) throw new Error("the form mode did not close the YAML");
+const urlIn2 = byTag(panel(2), "input").find((i) => i.getAttribute("placeholder") === "https://api.github.com/mcp");
+if (!urlIn2 || urlIn2.value !== "https://api.github.com/mcp") throw new Error("the form did not come back from the saved entry");
+
+// The Used by tab links the agents that name the server.
+clickTab("Used by");
+const used = panel(4);
+if (!hasText(used, "daily-report")) throw new Error("the used-by list misses the agent");
+const usedLink = byTag(used, "a")[0];
+if (!usedLink || usedLink.getAttribute("href") !== "#/harness/daily-report") throw new Error("the used-by link does not lead to the agent");
+if (!hasText(used, "Removing the server turns them invalid")) throw new Error("the used-by warning is missing");
+
+// The SSE server carries no test, and says why: the head's Test is dead
+// with its reason, and the Tools tab says it too. A failed test shows
+// when and why it failed.
+srv = { name: "sentry", url: "https://sentry.example/sse", type: "sse", risk: "low", riskWhy: ["SSE cannot be filtered: the agent may call every tool it offers"], usedBy: [],
+  testFailed: { at: "2026-12-18T08:00:00Z", message: "the server did not answer initialize" } };
+await mcpServerPage(ui, "sentry", "tools");
+await settle();
+const sseHead = globalThis.__page.childNodes[0];
+const sseTest = byTag(sseHead, "button").find((b) => b.textContent === "Test");
+if (!sseTest || sseTest.getAttribute("disabled") === null) throw new Error("the SSE server's Test is not disabled");
+if (!(sseTest.getAttribute("title") || "").includes("SSE")) throw new Error("the disabled Test does not say why");
+const sseTools = panel(3);
+if (!hasText(sseTools, "Test is not available for SSE servers.")) throw new Error("the SSE server does not say the test is unavailable");
+if (byTag(sseTools, "button").some((b) => b.textContent.startsWith("Test on"))) throw new Error("the SSE server has a test button");
+if (!hasText(sseTools, "The last test failed")) throw new Error("the failed test is not shown");
+if (!hasText(sseTools, "the server did not answer initialize")) throw new Error("the failure does not carry its reason");
+clickTab("Overview");
+if (!hasText(panel(1), "SSE cannot be filtered")) throw new Error("the SSE overview does not say it cannot be filtered");
+
+// The plugin server's risk is the plugin's own, linked to the runner
+// that holds it; its tools tab says it was never tested.
+srv = { name: "gh-plugin", plugin: "gh-plugin", risk: "safe", riskWhy: [], usedBy: [] };
+RUNNERS[0].plugins = [{ name: "gh-plugin", type: "mcp-server", version: "1.2.3" }];
+await mcpServerPage(ui, "gh-plugin", "overview");
+await settle();
+const over3 = panel(1);
+if (!byTag(over3, "span").some((s) => cls(s).includes("pill") && s.textContent === "plugin")) {
+  throw new Error("the plugin server does not wear the neutral pill");
+}
+if (!hasText(over3, "as plugin gh-plugin")) throw new Error("the plugin server does not say whose risk it is");
+const runnerLink = byTag(over3, "a").find((a) => (a.getAttribute("href") || "").startsWith("#/runner/"));
+if (!runnerLink || !cls(runnerLink).includes("link-button")) throw new Error("the plugin risk does not link to the runner");
+if (!hasText(over3, "Runs the plugin gh-plugin in a sandbox of its own")) throw new Error("the plugin overview does not say what it runs");
+clickTab("Tools");
+if (!hasText(panel(3), "Never tested")) throw new Error("the untested plugin does not say so");
+clickTab("Used by");
+if (!hasText(panel(4), "No agent names it yet")) throw new Error("the unused plugin does not say so");
+
+// The package server says whether its version is pinned.
+srv = { name: "gh-package", command: "npx", args: ["@modelcontextprotocol/server-github@2025.4.8"], risk: "low", riskWhy: ["pinned package"], usedBy: [] };
+await mcpServerPage(ui, "gh-package", "overview");
+await settle();
+if (!hasText(panel(1), "Pinned to that version.")) throw new Error("the pinned package does not say so");
+
+// A long tool list folds: the first twenty, the search over names and
+// descriptions, and the show-all that lifts the cap.
+srv = { name: "many-tools", url: "https://many.example/mcp", type: "http", risk: "low", riskWhy: [], usedBy: [],
+  toolsCache: { runner: "mac", at: "2026-12-18T09:00:00Z", version: "1.0.0",
+    tools: Array.from({ length: 40 }, (_, i) => ({ name: "tool_" + i, description: "does thing " + i })) } };
+await mcpServerPage(ui, "many-tools", "tools");
+await settle();
+const mt = panel(3);
+const toolRows = () => byTag(mt, "div").filter((d) => cls(d).includes("tool-row"));
+if (toolRows().length !== 20) throw new Error("the long list is not folded to 20: " + toolRows().length);
+const firstName = byTag(toolRows()[0], "span").find((s) => cls(s).includes("tool-name"));
+if (!firstName || firstName.getAttribute("title") !== "tool_0") throw new Error("the tool row does not carry the name's title");
+const firstDesc = byTag(toolRows()[0], "span").find((s) => cls(s).includes("tool-desc"));
+if (!firstDesc || firstDesc.getAttribute("title") !== "does thing 0") throw new Error("the tool row does not carry the description's title");
+const showAllBtn = byTag(mt, "button").find((b) => b.textContent === "Show all 40");
+if (!showAllBtn) throw new Error("the long list has no show-all");
+showAllBtn.click();
+if (toolRows().length !== 40) throw new Error("show-all did not list every tool");
+const toolSearch = byTag(mt, "input").find((i) => i.getAttribute("placeholder") === "Search tools…");
+if (!toolSearch) throw new Error("the long list has no search");
+toolSearch.value = "tool_37";
+toolSearch.fire("input");
+if (toolRows().length !== 1 || !hasText(toolRows()[0], "tool_37")) throw new Error("the search did not find the tool");
+toolSearch.value = "";
+toolSearch.fire("input");
+if (toolRows().length !== 40) throw new Error("the cleared search did not restore the list");
+
+// The missing server explains itself with the way back.
+srv = null;
+await mcpServerPage(ui, "gone", "overview");
+await settle();
+const gone = globalThis.__page;
+if (!hasText(gone, "no server named")) throw new Error("the missing server is not explained");
+if (!byTag(gone, "a").some((a) => a.getAttribute("href") === "#/mcp-servers")) throw new Error("the missing server has no way back");
 console.log("OK");
 `
 
@@ -7508,7 +8434,7 @@ await settle(); await settle();
 // The sets are offered before anything is chosen, and say what they do.
 if (!text().includes("Start from a set")) throw new Error("no sets are offered");
 if (!setBtn("C toolchain")) throw new Error("the C toolchain set is not offered");
-if (!text().includes(" — Add")) throw new Error("a set button does not say it adds");
+if (!text().includes("· Add")) throw new Error("a set button does not say it adds");
 
 // Choosing one adds its tools as rows in the chosen block, each with a
 // Remove button of its own.
@@ -8158,13 +9084,19 @@ func TestFormMCPTools(t *testing.T) {
 	runViewTest(t, `
 const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
 let doc = { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
-  spec: { runtime: "claude-code", prompt: "hi", mcp: { servers: [{ name: "notes", url: "https://mcp.example.com/mcp" }] } } };
+  spec: { runtime: "claude-code", prompt: "hi", mcp: { servers: [
+    { name: "notes", url: "https://mcp.example.com/mcp" },
+    { name: "ghost" },
+    { name: "github", tools: ["search", "read_file"] },
+  ] } } };
+let CAT = [];
 const api = async (method, path) => {
   if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
   if (path === "/api/providers") return { providers: [] };
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/mcp-servers") return { servers: CAT };
   if (path === "/api/harness/limits") {
     return { maxCPUs: 4, maxMemoryMiB: 8192, maxDiskMiB: 20480, maxTimeout: "1h", maxCostUSD: 5,
       maxTokens: 1000000, maxSubagents: 4, maxIterations: 20, approvalActions: ["command.run"],
@@ -8180,52 +9112,100 @@ const ui = { h, api,
   set: (el, ...kids) => { el.replaceChildren(); appendKids(el, kids); },
   show: (...kids) => { root.replaceChildren(); appendKids(root, kids); },
   fail: (e) => { throw e; }, say: () => {}, runDialog: () => {}, checkBlock: () => [] };
-await harnessEditor(ui, "", "");
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
-// own: the label that directly contains the input (not an ancestor
-// whose text merely starts with it).
-const labels = () => walk(root).filter((c) => c.tagName === "label" && (c.textContent || "").startsWith("Allowed tools") &&
-  (c.childNodes || []).some((k) => k.tagName === "input"));
-const input = (label) => labels().find((c) => (c.textContent || "").startsWith(label))?.childNodes.find((c) => c.tagName === "input") || null;
-
-// The Advanced section opens by itself when the harness names an MCP
-// server, and the row shows the tools field, empty for every tool.
-const tools = input("Allowed tools");
-if (labels().length !== 1) throw new Error("the form has " + labels().length + " Allowed-tools inputs, want one");
-if (!tools) throw new Error("no Allowed tools field for the MCP server");
-if (tools.value !== "") throw new Error("an unlimited server shows: " + tools.value);
-if (!root.textContent.includes("Empty: every tool of the server.")) throw new Error("the empty case is not said plainly");
-if (tools.getAttribute("placeholder") !== "every tool") throw new Error("placeholder: " + tools.getAttribute("placeholder"));
-
-// Typing a list lands in the document as names, split on spaces and commas.
-tools.value = "search, read_file";
-tools.fire("input");
-if (JSON.stringify(doc.spec.mcp.servers[0].tools) !== JSON.stringify(["search", "read_file"])) {
-  throw new Error("typed list = " + JSON.stringify(doc.spec.mcp.servers[0].tools));
-}
-// Clearing it takes the key away (empty means every tool; the YAML must
-// not grow an empty list).
-tools.value = "  ";
-tools.fire("input");
-if ("tools" in doc.spec.mcp.servers[0]) throw new Error("clearing left the key: " + JSON.stringify(doc.spec.mcp.servers[0]));
-// A server decoded with a list shows the list back (re-render the form
-// the way a decode would: find the row and re-run its builder through a
-// fresh editor on the changed document).
-doc = { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "t" },
-  spec: { runtime: "claude-code", prompt: "hi",
-    mcp: { servers: [{ name: "notes", url: "https://mcp.example.com/mcp", tools: ["search_memory"] }] } } };
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const mcpCard = () => walk(root).find((c) => c.tagName === "h3" && (c.textContent || "").startsWith("MCP servers")).parent;
+const rows = () => walk(mcpCard()).filter((d) => cls(d).split(" ").includes("granted"));
 await harnessEditor(ui, "", "");
-await new Promise((r) => setTimeout(r, 0));
-const tools2 = input("Allowed tools");
-if (!tools2 || tools2.value !== "search_memory") {
-  throw new Error("a stored list shows: " + JSON.stringify(tools2 && tools2.value));
+await settle();
+
+// Without a catalogue: the inline server wears no buttons and the card says
+// where inline servers are edited; a name the catalogue does not hold says
+// so; the free-text field is gone.
+if (rows().length !== 3) throw new Error("the section lists " + rows().length + " rows");
+const notesRow = rows().find((r) => hasText(r, "notes"));
+if (!walk(notesRow).some((s) => s.tagName === "span" && cls(s).includes("pill") && s.textContent === "inline")) throw new Error("the inline server is not marked inline");
+if (!hasText(mcpCard(), "Servers written into the YAML are edited there.")) throw new Error("the card does not say where inline servers are edited");
+if (walk(notesRow).some((c) => c.tagName === "button")) throw new Error("the inline row offers buttons the YAML owns");
+const ghostRow = rows().find((r) => hasText(r, "ghost"));
+if (!hasText(ghostRow, "not in the catalogue") || !hasText(ghostRow, "all tools")) throw new Error("the dangling reference does not say so");
+if (!walk(ghostRow).some((b) => b.tagName === "button" && b.textContent === "Remove")) throw new Error("the dangling reference cannot be removed");
+if (walk(ghostRow).some((b) => b.tagName === "button" && b.textContent === "Choose tools")) throw new Error("a server without a catalogue entry offers a checklist");
+const ghRow = rows().find((r) => hasText(r, "github"));
+if (!hasText(ghRow, "2 tools")) throw new Error("a narrowed server without a catalogue reads " + ghRow.textContent);
+if (walk(root).some((c) => c.tagName === "label" && (c.textContent || "").startsWith("Allowed tools"))) throw new Error("the old free-text field is still here");
+
+// With no servers at all: the empty state above the add button, and no
+// inline line while no server is inline.
+const three = doc.spec.mcp.servers;
+doc.spec.mcp.servers = [];
+await harnessEditor(ui, "", "");
+await settle();
+if (!hasText(root, "No MCP servers yet.")) throw new Error("the empty card does not say so");
+if (hasText(mcpCard(), "Servers written into the YAML are edited there.")) throw new Error("the inline line shows with no inline server");
+if (!walk(root).some((b) => b.tagName === "button" && b.textContent === "+ Add MCP server")) throw new Error("the empty card has no add button");
+doc.spec.mcp.servers = three;
+
+// With the catalogue: kind, risk and the narrowed count, and the checklist
+// that narrows the list and clears the key when every tool is checked. A
+// package says where it is fetched from.
+CAT = [
+  {
+    name: "github", url: "https://api.github.com/mcp", type: "http", risk: "low", riskWhy: ["a remote server"],
+    toolsCache: {
+      runner: "local", at: "2026-12-18T09:00:00Z", version: "1.0.0",
+      tools: [{ name: "search" }, { name: "read_file" }, { name: "write_file" }],
+    },
+  },
+  { name: "pkg", command: "npx", args: ["@mock/pkg@1.0.0"], risk: "medium", riskWhy: ["a package"] },
+];
+doc.spec.mcp.servers.push({ name: "pkg" });
+await harnessEditor(ui, "", "");
+await settle();
+const pkgRow = rows().find((r) => hasText(r, "pkg"));
+if (!hasText(pkgRow, "runs in its own sandbox · fetches @mock/pkg@1.0.0 from registry.npmjs.org")) {
+  throw new Error("the package row does not say where it fetches from: " + pkgRow.textContent);
+}
+const ghRow2 = rows().find((r) => hasText(r, "github"));
+if (!walk(ghRow2).some((s) => s.tagName === "span" && cls(s).includes("pill") && s.textContent === "Remote")) throw new Error("the row does not wear the kind");
+if (!hasText(ghRow2, "2 of 3 tools")) throw new Error("the row does not wear the narrowed count");
+const trows = () => walk(dialog).filter((d) => cls(d).split(" ").includes("list-row"));
+const save = () => walk(dialog).find((b) => b.tagName === "button" && /^Save \d+ of \d+$/.test(b.textContent));
+walk(ghRow2).find((b) => b.tagName === "button" && b.textContent === "Choose tools").click();
+if (trows().length !== 3) throw new Error("the checklist lists " + trows().length + " tools");
+if (save().textContent !== "Save 2 of 3") throw new Error("the save button reads " + save().textContent);
+const wBox = walk(trows().find((l) => hasText(l, "write_file"))).find((c) => c.tagName === "input");
+wBox.checked = true;
+wBox.fire("change");
+if (save().textContent !== "Save 3 of 3") throw new Error("checking a tool does not count");
+save().click();
+if (doc.spec.mcp.servers.find((s) => s.name === "github").tools !== undefined) throw new Error("all checked did not drop the key");
+const ghRow3 = rows().find((r) => hasText(r, "github"));
+if (!hasText(ghRow3, "all tools")) throw new Error("the row does not say every tool");
+walk(ghRow3).find((b) => b.tagName === "button" && b.textContent === "Choose tools").click();
+const sBox = walk(trows().find((l) => hasText(l, "search"))).find((c) => c.tagName === "input");
+sBox.checked = false;
+sBox.fire("change");
+save().click();
+if (JSON.stringify(doc.spec.mcp.servers.find((s) => s.name === "github").tools) !== '["read_file","write_file"]') {
+  throw new Error("the narrowed list = " + JSON.stringify(doc.spec.mcp.servers.find((s) => s.name === "github")));
 }
 
-// The Advanced section: open by itself (the harness names a server), a
-// person closes it (a toggle, as a browser fires one), and a re-render
-// (typing elsewhere) must not reopen it over their head.
+// The Advanced section: it stays shut for a harness that only names MCP
+// servers, opens by itself when the harness names an A2A agent, and a
+// person's close (a toggle, as a browser fires one) wins over a re-render
+// (typing elsewhere).
 const adv = () => walk(root).find((c) => c.tagName === "details" && (c.textContent || "").includes("Advanced"));
-if (adv().open !== true) throw new Error("a harness with an MCP server did not open the section");
+if (adv().open !== false) throw new Error("a harness with only MCP servers opened the section");
+doc.spec.a2a = { agents: [{ name: "reviewer", url: "https://agent.example.com/a2a" }] };
+await harnessEditor(ui, "", "");
+await settle();
+if (adv().open !== true) throw new Error("a harness with an A2A agent did not open the section");
 adv().open = false;
 adv().fire("toggle");
 const nameInput = walk(root).find((c) => c.tagName === "input" && c.getAttribute("name") === "metadata.name");
@@ -9966,3 +10946,213 @@ for (const el of samples.flatMap((s) => collect(s))) {
 console.log("OK");
 `, map[string]string{"MARKDOWN_JS": "markdown.js"})
 }
+
+// TestWebAgentMCPPicker checks the agent's MCP section as the catalogue
+// writes it: the harness's servers listed with kind, risk and tools, the
+// picker that adds a reference by name and grants what a remote server
+// needs, and the checklist that narrows one server's tools.
+func TestWebAgentMCPPicker(t *testing.T) {
+	runViewTest(t, mcpPickerBody, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+const mcpPickerBody = `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+const CAT = [
+  {
+    name: "github", url: "https://api.github.com/mcp", type: "http", risk: "low", riskWhy: ["a remote server"],
+    toolsCache: {
+      runner: "mac", at: "2026-12-18T09:00:00Z", version: "1.2.0",
+      tools: [{ name: "create_issue", description: "Open an issue" }, { name: "search_code", description: "Search the code" }, { name: "list_prs", description: "List pull requests" }],
+    },
+  },
+  { name: "sentry", url: "https://sentry.example/sse", type: "sse", risk: "low", riskWhy: ["SSE cannot be filtered"] },
+  { name: "gh-plugin", plugin: "gh-plugin", risk: "safe", riskWhy: [] },
+  { name: "orphan-plugin", plugin: "orphan", risk: "safe", riskWhy: [] },
+  { name: "docs", url: "https://mcp.example.com/v1/mcp", type: "http", risk: "low", riskWhy: ["a remote server"] },
+];
+const RUNNERS = [
+  { name: "mac", plugins: [{ name: "gh-plugin", type: "mcp-server", version: "1.2.3" }] },
+  { name: "server", plugins: [] },
+];
+const DOC = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "a" },
+  spec: {
+    prompt: "p",
+    mcp: {
+      servers: [
+        { name: "github", tools: ["create_issue", "search_code"] },
+        { name: "sentry" },
+        { name: "scratch", command: "uvx" },
+      ],
+    },
+  },
+};
+const said = [];
+const api = async (method, path, body) => {
+  if (path === "/api/runners" && method === "GET") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/providers" && method === "GET") return { providers: [] };
+  if (path === "/api/policies" && method === "GET") return { policies: [] };
+  if (path === "/api/harness/limits" && method === "GET") return {
+    maxSubagents: 8, maxCostUSD: 100, maxTokens: 1000000, maxCPUs: 4, maxDiskMiB: 1024, maxIterations: 100,
+    approvalActions: [],
+    defaults: { timeout: "5m", maxCostUSD: 1, maxTokens: 100000, cpus: 1, diskMiB: 128, image: "claude-code" },
+  };
+  if (path === "/api/harness/decode" && method === "POST") return { doc: DOC };
+  if (path === "/api/credentials" && method === "GET") return { credentials: [] };
+  if (path === "/api/variables" && method === "GET") return { variables: [] };
+  if (path === "/api/sets" && method === "GET") return { sets: [] };
+  if (path === "/api/harnesses" && method === "GET") return [];
+  if (path === "/api/mcp-servers" && method === "GET") return { servers: CAT.map((s) => ({ ...s })) };
+  if (path === "/api/harness/encode" && method === "POST") return { yaml: "", check: { valid: true, errors: [], risk: "low", reasons: [], explain: [], supervises: [] } };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat().filter((k) => k && k.nodeType === 1);
+    const rootEl = document.createElement("div");
+    for (const k of flat) rootEl.append(k);
+    globalThis.__page = rootEl;
+  },
+  say: (m) => said.push(m),
+  fail: (err) => { throw err; },
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await harnessEditor(ui, null, "", {});
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the editor never showed its page");
+
+// The section lists the harness's servers: kind, risk, tools, and the
+// buttons each kind may have.
+const rows = () => {
+  const h3 = byTag(globalThis.__page, "h3").find((x) => (x.textContent || "").startsWith("MCP servers"));
+  return byTag(h3.parent, "div").filter((d) => (cls(d) || "").split(" ").includes("granted"));
+};
+if (rows().length !== 3) throw new Error("the section does not list the three servers: " + rows().length);
+const ghRow = rows().find((r) => hasText(r, "github"));
+if (!byTag(ghRow, "span").some((s) => cls(s).includes("pill") && s.textContent === "Remote")) throw new Error("github is not marked Remote");
+if (!byTag(ghRow, "span").some((s) => cls(s).includes("risk") && cls(s).includes("low"))) throw new Error("github wears no risk chip");
+if (!hasText(ghRow, "2 of 3 tools")) throw new Error("github's tools read " + ghRow.textContent);
+if (!byTag(ghRow, "button").some((b) => b.textContent === "Choose tools")) throw new Error("github offers no tool narrowing");
+const sentryRow = rows().find((r) => hasText(r, "sentry"));
+if (!hasText(sentryRow, "all tools") || !hasText(sentryRow, "SSE cannot be filtered")) throw new Error("the SSE row does not say so");
+if (byTag(sentryRow, "button").some((b) => b.textContent === "Choose tools")) throw new Error("SSE offers a checklist it cannot honour");
+const scratchRow = rows().find((r) => hasText(r, "scratch"));
+if (!byTag(scratchRow, "span").some((s) => cls(s).includes("pill") && s.textContent === "inline")) throw new Error("the inline server is not marked inline");
+if (byTag(scratchRow, "button").length !== 0) throw new Error("the inline row offers buttons the YAML owns");
+
+// The picker: the catalogue, the marks, the filters, and the add.
+const addBtn = byTag(root, "button").find((b) => b.textContent === "+ Add MCP server");
+if (!addBtn) throw new Error("the section has no add button");
+addBtn.click();
+if (!dialog.open) throw new Error("the picker did not open");
+const prows = () => byTag(dialog, "label").filter((l) => cls(l).includes("list-row"));
+if (prows().length !== 5) throw new Error("the picker lists " + prows().length + " servers");
+const ghPick = prows().find((l) => hasText(l, "github"));
+if (byTag(ghPick, "input")[0].getAttribute("disabled") === null || !hasText(ghPick, "already added")) throw new Error("a server already added is not marked");
+if (byTag(ghPick, "input")[0].checked !== true) throw new Error("an already-added server does not wear its checked box");
+const orphanPick = prows().find((l) => hasText(l, "orphan-plugin"));
+if (byTag(orphanPick, "input")[0].getAttribute("disabled") === null || !hasText(orphanPick, "not installed on any runner")) throw new Error("a plugin no runner holds is not refused");
+const plugPick = prows().find((l) => hasText(l, "gh-plugin"));
+if (byTag(plugPick, "input")[0].getAttribute("disabled") !== null || !hasText(plugPick, "on mac")) throw new Error("a plugin a runner holds is refused");
+const search = byTag(dialog, "input").find((i) => i.getAttribute("placeholder") === "Search servers…");
+search.value = "search_code";
+search.fire("input");
+if (prows().length !== 1 || !hasText(prows()[0], "github")) throw new Error("the search did not find github by a tool name");
+search.value = "";
+search.fire("input");
+const kindChip = byTag(dialog, "button").find((b) => b.getAttribute("aria-label") === "Kind:");
+if (!kindChip) throw new Error("the picker has no kind filter chip");
+const popItems = () => byTag(dialog, "button").filter((b) => cls(b).includes("pop-item"));
+kindChip.click();
+popItems().find((b) => b.textContent === "Plugin").click();
+if (prows().length !== 2) throw new Error("the kind filter did not narrow to plugins: " + prows().length);
+kindChip.click();
+popItems().find((b) => b.textContent === "all").click();
+if (prows().length !== 5) throw new Error("the kind filter did not come back: " + prows().length);
+const addDlg = byTag(dialog, "button").find((b) => /^Add \d+ servers?$/.test(b.textContent));
+if (addDlg.textContent !== "Add 0 servers" || addDlg.disabled !== true) throw new Error("the add button starts empty: " + addDlg.textContent);
+const plugBox = byTag(prows().find((l) => hasText(l, "gh-plugin")), "input")[0];
+plugBox.checked = true;
+plugBox.fire("change");
+if (addDlg.textContent !== "Add 1 server") throw new Error("the add button does not count: " + addDlg.textContent);
+addDlg.click();
+if (dialog.open) throw new Error("the picker stayed open after adding");
+const servers = DOC.spec.mcp.servers;
+if (servers.length !== 4 || servers[3].name !== "gh-plugin" || servers[3].url !== undefined) throw new Error("the add did not write a reference: " + JSON.stringify(servers[3]));
+if (!said.some((s) => s === "Added gh-plugin.")) throw new Error("the add says nothing: " + said.join(" | "));
+
+// Picking a remote server grants its host, the grant the sentence on the
+// MCP page promises.
+byTag(globalThis.__page, "button").find((b) => b.textContent === "+ Add MCP server").click();
+const dBox = byTag(prows().find((l) => hasText(l, "docs")), "input")[0];
+dBox.checked = true;
+dBox.fire("change");
+byTag(dialog, "button").find((b) => b.textContent === "Add 1 server").click();
+const egress = (DOC.spec.permissions && DOC.spec.permissions.network && DOC.spec.permissions.network.egress) || [];
+if (egress.length !== 1 || egress[0].host !== "mcp.example.com") throw new Error("picking a remote server did not grant its host: " + JSON.stringify(egress));
+if (!said.some((s) => s.includes("now allowed under Internet and network: mcp.example.com"))) throw new Error("the add does not say what it granted");
+
+// The checklist narrows one server's tools; all checked drops the key.
+byTag(globalThis.__page, "button").find((b) => b.textContent === "+ Add MCP server").click();
+byTag(rows().find((r) => hasText(r, "github")), "button").find((b) => b.textContent === "Choose tools").click();
+if (!dialog.open || !hasText(dialog, "Tools for github")) throw new Error("the checklist did not open");
+const trows = () => byTag(dialog, "label").filter((l) => cls(l).includes("list-row"));
+if (trows().length !== 3) throw new Error("the checklist lists " + trows().length + " tools");
+const createBox = byTag(trows().find((l) => hasText(l, "create_issue")), "input")[0];
+if (createBox.checked !== true) throw new Error("a narrowed tool starts unchecked");
+const saveBtn = byTag(dialog, "button").find((b) => /^Save \d+ of \d+$/.test(b.textContent));
+if (saveBtn.textContent !== "Save 2 of 3") throw new Error("the save button reads " + saveBtn.textContent);
+createBox.checked = false;
+createBox.fire("change");
+if (saveBtn.textContent !== "Save 1 of 3") throw new Error("the save button does not follow the checks");
+saveBtn.click();
+if (dialog.open) throw new Error("the checklist stayed open");
+if (JSON.stringify(DOC.spec.mcp.servers.find((s) => s.name === "github").tools) !== '["search_code"]') {
+  throw new Error("the tools did not narrow: " + JSON.stringify(DOC.spec.mcp.servers.find((s) => s.name === "github")));
+}
+const ghRow2 = rows().find((r) => hasText(r, "github"));
+if (!hasText(ghRow2, "1 of 3 tools")) throw new Error("the row does not say the narrowed count");
+byTag(ghRow2, "button").find((b) => b.textContent === "Choose tools").click();
+byTag(dialog, "button").find((b) => b.textContent === "All").click();
+byTag(dialog, "button").find((b) => b.textContent === "Save 3 of 3").click();
+if (DOC.spec.mcp.servers.find((s) => s.name === "github").tools !== undefined) throw new Error("all checked did not drop the tools key");
+const ghRow3 = rows().find((r) => hasText(r, "github"));
+if (!hasText(ghRow3, "all tools")) throw new Error("the row does not say every tool");
+
+// None cannot be saved: an empty list is a spec error.
+byTag(ghRow3, "button").find((b) => b.textContent === "Choose tools").click();
+byTag(dialog, "button").find((b) => b.textContent === "None").click();
+const saveBtn2 = byTag(dialog, "button").find((b) => /^Save \d+ of \d+$/.test(b.textContent));
+if (saveBtn2.textContent !== "Save 0 of 3" || saveBtn2.disabled !== true) throw new Error("an empty list can be saved");
+
+console.log("OK");
+`

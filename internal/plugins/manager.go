@@ -76,6 +76,11 @@ type Config struct {
 	MaxVMs  int
 	Console func(id string) io.Writer
 	Log     *slog.Logger
+	// Secrets resolves the secrets a plugin's manifest (or an inline
+	// MCP server's env) names, from the runner's own store - the same
+	// source and shape as the runner's Config.Secrets (ADR-0020). Without
+	// it, a plugin that names a secret cannot start.
+	Secrets func(*spec.Harness) (map[string]string, error)
 	Now     func() time.Time
 	// ScheduleCheck is how often paused schedules are looked for
 	// (default 30s).
@@ -346,6 +351,13 @@ type pluginTask struct {
 	Tools   *runner.TaskTools `json:"tools,omitempty"`
 	Plugin  taskPlugin        `json:"plugin"`
 	Events  []Event           `json:"events,omitempty"`
+	// Env are the plugin's variables that are not secret (spec.env).
+	Env map[string]string `json:"env,omitempty"`
+	// Secrets are handed to the plugin's own process (ADR-0020): the
+	// runner resolved their values from its store for this run, and the
+	// plugin VM's console shows them masked. The task is the only place
+	// they travel.
+	Secrets []runner.TaskSecret `json:"secrets,omitempty"`
 }
 
 type taskPlugin struct {
@@ -375,7 +387,31 @@ func (m *Manager) runPlugin(ctx context.Context, id string, p *spec.Plugin, bund
 		return fmt.Errorf("unknown image %q", img)
 	}
 	t := pluginTask{Runtime: "plugin", Prompt: h.Spec.Prompt,
-		Plugin: taskPlugin{Name: p.Metadata.Name, Type: p.Spec.Type, Command: p.Spec.Command}}
+		Plugin: taskPlugin{Name: p.Metadata.Name, Type: p.Spec.Type, Command: p.Spec.Command},
+		Env:    p.Spec.Env}
+	// The secrets the plugin's manifest (or its inline server's env) names
+	// are resolved from the runner's own store, for this run only: they go
+	// into the plugin's task and nowhere else, and a secret the runner does
+	// not have fails the start - never a silent run without it. The values
+	// are never logged and never in an error.
+	var masked []string
+	if len(p.Spec.Permissions.Secrets) > 0 {
+		if m.cfg.Secrets == nil {
+			return fmt.Errorf("this runner keeps no secrets, but plugin %s names some", p.Metadata.Name)
+		}
+		values, err := m.cfg.Secrets(h)
+		if err != nil {
+			return err
+		}
+		for _, s := range p.Spec.Permissions.Secrets {
+			v, ok := values[s.Name]
+			if !ok {
+				return fmt.Errorf("secret %s is not on runner %s", s.Name, m.cfg.Target)
+			}
+			t.Secrets = append(t.Secrets, runner.TaskSecret{Name: s.Name, Env: s.Env, File: s.File, Value: v})
+			masked = append(masked, v)
+		}
+	}
 	if grants := p.Spec.Permissions.Tools.Install; len(grants) > 0 {
 		cat := m.cfg.Tools[img]
 		if cat == nil {
@@ -417,7 +453,13 @@ func (m *Manager) runPlugin(ctx context.Context, id string, p *spec.Plugin, bund
 	}
 	exit := &exitWatcher{}
 	console := m.cfg.Console(id)
-	res, err := m.cfg.Provider.Run(ctx, s, io.MultiWriter(console, exit))
+	// The plugin VM's console shows its secret values masked, like a job's
+	// (ADR-0020): a safety net, not a guarantee.
+	out := runner.MaskConsole(io.MultiWriter(console, exit), masked)
+	res, err := m.cfg.Provider.Run(ctx, s, out)
+	if cerr := out.Close(); cerr != nil && err == nil {
+		err = fmt.Errorf("console: %w", cerr)
+	}
 	if c, ok := console.(io.Closer); ok {
 		_ = c.Close()
 	}

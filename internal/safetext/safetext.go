@@ -78,3 +78,14 @@ func String(s string) string {
 	_ = Write(&b, strings.NewReader(s))
 	return b.String()
 }
+
+// LogField is a value bound for a log field: a server name, a plugin
+// name, a runner name, a job identifier. Names are chosen by a person or
+// by an agent, so one carrying a carriage return or a newline would end
+// its log entry early and forge the next; both are dropped and the rest
+// passes as it is. This is not Line: a log field is not prose on a
+// terminal, and a name that wanted to be two lines is a name that lied.
+func LogField(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	return strings.ReplaceAll(s, "\n", "")
+}

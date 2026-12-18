@@ -1,6 +1,7 @@
 import { ask } from "./ask.js";
 import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.js";
-import { saveBar } from "./components.js";
+import { pill, saveBar } from "./components.js";
+import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
@@ -78,19 +79,22 @@ export async function harnessEditor(ui, name, template, opts) {
   let ctx;
   let doc;
   try {
-    const [runners, providers, policies, limits, decoded] = await Promise.all([
+    const [runners, providers, policies, limits, decoded, mcpCatalog] = await Promise.all([
       api("GET", "/api/runners"),
       api("GET", "/api/providers").then((r) => r.providers).catch(() => []),
       api("GET", "/api/policies").then((r) => r.policies).catch(() => []),
       api("GET", "/api/harness/limits"),
       api("POST", "/api/harness/decode", { yaml: yamlText }),
+      // The catalogue the picker offers; a Control Center without one
+      // (or without the file) simply offers nothing.
+      api("GET", "/api/mcp-servers").then((r) => r.servers || []).catch(() => []),
     ]);
     const store = await api("GET", "/api/credentials").then((r) => r.credentials).catch(() => []);
     const variables = await api("GET", "/api/variables").then((r) => r.variables).catch(() => []);
     const sets = await api("GET", "/api/sets").then((r) => r.sets).catch(() => []);
     const harnessList = await api("GET", "/api/harnesses").catch(() => []);
     const harnesses = Array.isArray(harnessList) ? harnessList : [];
-    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses };
+    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses, mcpServers: mcpCatalog };
     doc = decoded.doc;
   } catch (err) {
     fail(err);
@@ -387,16 +391,16 @@ function render(ed) {
       h("h3", {}, "Secrets added to web requests"), ...credentials(ed),
       h("h3", {}, "Variables"), ...variablesPart(ed)], "what it may read and what it may add"),
     section(ed, "Tools", tools(ed), "packages it may install"),
+    section(ed, "MCP servers", mcpSection(ed), "services and packages it may use"),
     section(ed, "Ask me first", approvals(ed), "decisions that wait for you"),
     section(ed, "Supervising", supervising(ed), "who watches it and what it watches"),
     (() => {
       const d = h("details", { class: "form-section card" },
-        h("summary", {}, "Advanced: helper agents, MCP servers, other agents"), ...advanced(ed));
+        h("summary", {}, "Advanced: helper agents, other agents"), ...advanced(ed));
       // A person's own open/close wins from then on (advOpen is where
-      // they left it); until they touched it, a harness that names MCP
-      // servers or A2A agents opens it so its tools field is not hidden.
-      d.open = ed.advUser ? ed.advOpen : ((get(ed.doc, "spec.mcp.servers") || []).length > 0 ||
-        (get(ed.doc, "spec.a2a.agents") || []).length > 0);
+      // they left it); until they touched it, a harness that names A2A
+      // agents opens it so its fields are not hidden.
+      d.open = ed.advUser ? ed.advOpen : (get(ed.doc, "spec.a2a.agents") || []).length > 0;
       d.addEventListener("toggle", () => { ed.advUser = true; ed.advOpen = d.open; });
       return d;
     })());
@@ -1346,8 +1350,11 @@ function tools(ed) {
     set(sets, open.length === 0 ? null
       : h("div", { class: "tool-sets" },
           h("span", { class: "muted" }, "Start from a set: "),
+          // The space sits at the end of the bold run: a space at the
+          // start of a flex item is trimmed, and "Python— Add" reads as
+          // one word.
           open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
-            h("b", {}, s.name), h("span", { class: "muted" }, " — Add")))));
+            h("b", {}, s.name), h("span", { class: "muted sep" }, "· Add")))));
 
     const all = answer.names || [];
     const wanted = typed.trim();
@@ -1382,7 +1389,7 @@ function tools(ed) {
     const listed = answer.mirror === "ok";
     const free = wanted !== "" && !listed && answer.mirror !== "none" && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
-          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " — checked when the run starts"))
+          h("b", {}, "Add " + wanted), h("span", { class: "muted sep" }, "— checked when the run starts"))
       : null;
     // One row per name the runner answered with. A chosen tool stays
     // visible and says "added" instead of hiding: searching for a name that
@@ -1393,10 +1400,10 @@ function tools(ed) {
       const cls = "picker-row" + (exact ? " picker-exact" : "");
       if (chosen.includes(n)) {
         return h("div", { class: cls + " picker-added", "data-tool": n },
-          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — added"));
+          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted sep" }, "— added"));
       }
       return h("button", { type: "button", class: cls + " picker-add", "data-tool": n, onclick: () => add(n) },
-        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — Add"));
+        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted sep" }, "— Add"));
     };
     const kids = [];
     if (answer.failed) {
@@ -1574,13 +1581,6 @@ function advanced(ed) {
         // The same words the explanation uses, so the form and the summary
         // cannot drift apart.
         help(h, "0 means it works alone. A helper runs in its own sandbox, never with more than these permissions, and shares this budget."))],
-    rows(ed, "MCP servers", "spec.mcp.servers", [
-      ["name", "Name", "notes"],
-      ["url", "Address (https://…)", "https://mcp.example.com/mcp"],
-      ["tools", "Allowed tools", "every tool", "list"]],
-      "Servers the agent may use; their host must be allowed under Internet and network. " +
-      "Allowed tools: names separated by commas; the agent can call only these and does " +
-      "not see the others. Empty: every tool of the server."),
     rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer"], ["url", "Address (https://…)", "https://agent.example.com/a2a"]],
       "Agents it may send messages to. Their host must be allowed under Internet and network."),
   ].map((x) => h("div", { class: "form-stack" }, ...x));
@@ -1619,4 +1619,327 @@ function rows(ed, title, path, fields, note) {
     changed(ed, true);
   } }, "Add")));
   return out;
+}
+
+// --- MCP servers, picked from the catalogue ---
+
+// mcpSection is the MCP servers card: the servers the harness names, each
+// with its kind, its risk and its tool list, and the picker that adds more
+// by name. The harness stores references - a name, and at most the tools it
+// narrows to - and the run resolves the name to the catalogue's entry, so a
+// server itself is edited on the MCP servers page and picked here. A server
+// the YAML defines inline stays a row that says so: it is edited in the YAML.
+function mcpSection(ed) {
+  const { h } = ed.ui;
+  const items = get(ed.doc, "spec.mcp.servers") || [];
+  const inline = items.some((it) => it.url || it.command || it.plugin);
+  const out = [
+    h("p", { class: "muted" }, "Services the agent may use. Pick them from your MCP servers; "
+      + "a remote one also lets the agent reach its host. Choose tools to limit what it may call."),
+  ];
+  // Only a harness that writes a server into the YAML needs this line; the
+  // others pick every server from the catalogue.
+  if (inline) out.push(h("p", { class: "muted" }, "Servers written into the YAML are edited there."));
+  if (items.length === 0) {
+    out.push(h("p", { class: "muted" }, "No MCP servers yet."));
+  } else {
+    const cat = ed.ctx.mcpServers || [];
+    out.push(...items.map((item, i) => mcpRow(ed, item, i, cat)));
+  }
+  out.push(h("div", { class: "add-line" },
+    h("button", { type: "button", class: "button", onclick: () => mcpPickerDialog(ed) }, "+ Add MCP server")));
+  return out;
+}
+
+function mcpRow(ed, item, i, cat) {
+  const { h } = ed.ui;
+  const entry = cat.find((s) => s.name === item.name);
+  const inline = Boolean(item.url || item.command || item.plugin);
+  const kind = inline ? "inline" : entry ? kindOf(entry) : "unknown";
+  const tools = item.tools
+    ? item.tools.length + (entry && entry.toolsCache ? " of " + entry.toolsCache.tools.length : "") + " tools"
+    : "all tools";
+  // Line one: who it is - name, kind, risk - with the tool scope at the
+  // right end of the same line.
+  const head = h("div", { class: "granted-line" },
+    h("b", {}, item.name || "(unnamed)"),
+    pill(h, kind, "mute"),
+    entry ? h("span", { class: "risk " + entry.risk, title: (entry.riskWhy || []).join("; ") }, entry.risk) : null,
+    h("span", { class: "muted pick-tools" }, tools));
+  // Line two: what the server lets the agent reach, with the ways to act
+  // on it at the right end. An inline server is edited in the YAML, so the
+  // row has neither a reach line nor buttons.
+  const left = [];
+  const actions = [];
+  if (!inline) {
+    if (!entry) {
+      left.push(h("span", { class: "muted" }, "not in the catalogue"));
+    } else {
+      const reach = [];
+      if (entry.url) {
+        // What picking a remote server granted: its host, under Internet
+        // and network. The row says so, so the grant is visible where the
+        // server is, not only on the Network card.
+        reach.push("adds " + endpointOf(entry.url).host + " to what it may reach");
+        if (isSSE(entry)) reach.push("SSE cannot be filtered");
+      } else {
+        reach.push(reachOf(entry));
+      }
+      left.push(h("span", { class: "muted" }, reach.join(" · ")));
+      if (!isSSE(entry)) {
+        actions.push(h("button", { type: "button", class: "link-button", onclick: () => mcpToolsDialog(ed, i, entry) }, "Choose tools"));
+      }
+    }
+    actions.push(h("button", { type: "button", class: "link-button danger-link", "aria-label": "Remove " + item.name,
+      onclick: () => {
+        put(ed.doc, "spec.mcp.servers", (get(ed.doc, "spec.mcp.servers") || []).filter((_, j) => j !== i));
+        changed(ed, true);
+      } }, "Remove"));
+  }
+  return h("div", { class: "granted" }, head,
+    left.length > 0 || actions.length > 0
+      ? h("div", { class: "granted-extra" }, ...left,
+        actions.length > 0 ? h("span", { class: "granted-actions" }, ...actions) : null)
+      : null);
+}
+
+// reachOf is the muted reach line for a server that is not remote: where
+// its tools run and, for a package, where the package is fetched from.
+function reachOf(entry) {
+  const from = { npx: "registry.npmjs.org", uvx: "pypi.org", pip: "pypi.org" }[entry.command];
+  const args = (entry.args || []).join(" ");
+  return "runs in its own sandbox" + (from && args ? " · fetches " + args + " from " + from : "");
+}
+
+// filterChip is the list's filter button: the chosen words on a chip, the
+// small triangle after them, and the open list of choices - the same
+// controls the catalogue page wears, so a picker feels like the page it
+// picks from.
+function filterChip(h, label, options, value, onPick) {
+  let cur = value;
+  const btn = h("button", {
+    type: "button", class: "chip-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": label,
+  });
+  const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  const draw = () => {
+    btn.textContent = cur;
+    pop.replaceChildren(...options.map((o) => h("button", {
+      type: "button", class: "pop-item" + (o === cur ? " on" : ""),
+      role: "option", "aria-selected": o === cur ? "true" : "false",
+      onclick: () => {
+        pop.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+        cur = o;
+        draw();
+        onPick(o);
+      },
+    }, o)));
+  };
+  btn.addEventListener("click", () => {
+    pop.hidden = !pop.hidden;
+    btn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
+  });
+  draw();
+  return h("span", { class: "chip table-filter-wrap" },
+    h("span", { class: "chip-label" }, label), btn,
+    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
+}
+
+// mcpPickerDialog offers the catalogue: a search over names and tools, the
+// kind and risk filters, and a checkbox per server. A server the harness
+// already names is marked and cannot be picked twice; a plugin no runner
+// holds is marked and cannot be picked at all, because there is nowhere
+// for it to run. Adding writes the reference - a name, nothing else - and
+// grants what a remote server needs: its host, the grant the sentence on
+// the MCP page promises.
+function mcpPickerDialog(ed) {
+  const { h, set, say } = ed.ui;
+  const dlg = document.getElementById("dialog");
+  const cat = ed.ctx.mcpServers || [];
+  const runners = ed.ctx.runners || [];
+  const chosen = new Set((get(ed.doc, "spec.mcp.servers") || []).map((s) => s.name));
+  const picked = new Set();
+  let q = "";
+  let kind = "all";
+  let risk = "all";
+  const list = h("div", { class: "list" });
+  const addBtn = h("button", { type: "button", class: "button primary", disabled: true }, "Add 0 servers");
+  const sync = () => {
+    addBtn.textContent = "Add " + picked.size + (picked.size === 1 ? " server" : " servers");
+    addBtn.disabled = picked.size === 0;
+  };
+  addBtn.addEventListener("click", () => {
+    const names = [...picked];
+    if (names.length === 0) return;
+    const servers = (get(ed.doc, "spec.mcp.servers") || []).slice();
+    const hosts = [];
+    for (const n of names) {
+      servers.push({ name: n });
+      const e = cat.find((s) => s.name === n);
+      if (e && e.url && grantEgress(ed, e.url)) hosts.push(endpointOf(e.url).host);
+    }
+    put(ed.doc, "spec.mcp.servers", servers);
+    changed(ed, true);
+    dlg.close();
+    say("Added " + names.join(", ") + "."
+      + (hosts.length > 0 ? " Their host" + (hosts.length === 1 ? " is" : "s are") + " now allowed under Internet and network: " + hosts.join(", ") + "." : ""));
+  });
+  const row = (s) => {
+    const used = chosen.has(s.name);
+    const holder = s.plugin ? runners.find((r) => (r.plugins || []).some((p) => p.name === s.plugin)) : null;
+    const missing = Boolean(s.plugin) && runners.length > 0 && !holder;
+    const disabled = used || missing;
+    const box = h("input", { type: "checkbox", "aria-label": "Add " + s.name });
+    if (disabled) {
+      box.disabled = true;
+      box.setAttribute("disabled", "");
+    }
+    // A server the harness already names wears its checked box, switched
+    // off: the box says the state, the switch says it cannot change.
+    box.checked = used || picked.has(s.name);
+    box.addEventListener("change", () => {
+      if (box.checked) picked.add(s.name); else picked.delete(s.name);
+      sync();
+    });
+    const note = used ? "already added"
+      : missing ? "not installed on any runner"
+        : s.plugin && holder ? "on " + holder.name : null;
+    // One inner flex container holds the words of the row, centred on one
+    // line: a baseline set from different font sizes sits at different
+    // heights. The count wears pick-tools so the phone drops it first, and
+    // carries the note with it ("3 tools · already added").
+    const count = (s.toolsCache ? s.toolsCache.tools.length + " tools" : "not tested")
+      + (note ? " · " + note : "");
+    return h("label", { class: "list-row check pick-row" + (disabled ? " off" : "") }, box,
+      h("span", { class: "pick-mid" },
+        h("b", {}, s.name),
+        h("span", { class: "muted small pick-kind" }, kindOf(s)),
+        h("span", { class: "risk " + s.risk, title: (s.riskWhy || []).join("; ") }, s.risk),
+        h("span", { class: "muted small pick-tools" }, count)));
+  };
+  const paint = () => {
+    const shown = cat.filter((s) => (kind === "all" || kindOf(s) === kind)
+      && (risk === "all" || s.risk === risk)
+      && (!q || s.name.toLowerCase().includes(q)
+        || ((s.toolsCache && s.toolsCache.tools) || []).some((t) => t.name.toLowerCase().includes(q)
+          || (t.description || "").toLowerCase().includes(q))));
+    set(list, shown.length > 0 ? shown.map(row) : h("p", { class: "muted" }, "No server matches."));
+  };
+  const search = h("input", {
+    type: "search", placeholder: "Search servers…", "aria-label": "Search servers",
+    oninput: () => { q = search.value.trim().toLowerCase(); paint(); },
+  });
+  // The filters wear the list's chip buttons, not native selects: a
+  // select is as wide as its longest choice, and the person filtering a
+  // catalogue expects the same controls as on the catalogue's page.
+  const kindChip = filterChip(h, "Kind:", ["all", "Remote", "Package", "Local", "Plugin"], "all",
+    (v) => { kind = v; paint(); });
+  const riskChip = filterChip(h, "Risk:", ["all", "safe", "low", "medium", "high"], "all",
+    (v) => { risk = v; paint(); });
+  set(dlg,
+    h("h2", {}, "Add an MCP server"),
+    h("p", { class: "muted" }, "Pick the servers this agent may use. Picking a remote server also lets the agent reach its host."),
+    h("div", { class: "picker-filters" }, search, kindChip, riskChip),
+    list,
+    h("div", { class: "actions sticky-foot" }, h("button", { type: "button", onclick: () => dlg.close() }, "Cancel"), addBtn));
+  paint();
+  sync();
+  dlg.showModal();
+}
+
+// mcpToolsDialog narrows one server's tools: a searchable checklist with
+// All and None. Every tool checked - or none narrowed at all - means the
+// harness keeps no tools key, so the YAML stays what one would type by
+// hand. SSE cannot be filtered, and a server no probe has answered for has
+// no list yet; both say so instead of showing a checklist.
+function mcpToolsDialog(ed, i, entry) {
+  const { h, set } = ed.ui;
+  const dlg = document.getElementById("dialog");
+  const items = get(ed.doc, "spec.mcp.servers") || [];
+  const item = items[i];
+  const tools = (entry.toolsCache && entry.toolsCache.tools) || [];
+  const kids = [h("h2", {}, "Tools for " + item.name)];
+  let save = null;
+  let sync = null;
+  if (isSSE(entry) || isSSE(item)) {
+    kids.push(h("p", { class: "muted" }, "SSE cannot be filtered: the agent may call every tool it offers."));
+  } else if (tools.length === 0) {
+    kids.push(h("p", { class: "muted" }, "No tool list yet: test the server on the MCP servers page and its tools will be listed here."));
+  } else {
+    const boxes = new Map();
+    const checked = new Set(item.tools || tools.map((t) => t.name));
+    const list = h("div", { class: "list" });
+    sync = () => {
+      save.textContent = "Save " + checked.size + " of " + tools.length;
+      // An empty list is a spec error, so none checked cannot be saved.
+      save.disabled = checked.size === 0;
+    };
+    const paint = () => {
+      const q = search.value.trim().toLowerCase();
+      const shown = tools.filter((t) => !q || t.name.toLowerCase().includes(q)
+        || (t.description || "").toLowerCase().includes(q));
+      set(list, shown.length > 0
+        ? shown.map((t) => {
+          const box = h("input", { type: "checkbox", "aria-label": t.name });
+          box.checked = checked.has(t.name);
+          box.addEventListener("change", () => {
+            if (box.checked) checked.add(t.name); else checked.delete(t.name);
+            sync();
+          });
+          boxes.set(t.name, box);
+          return h("label", { class: "list-row check" }, box,
+            h("span", { class: "mono", title: t.name }, t.name),
+            t.description ? h("span", { class: "muted small", title: t.description }, t.description) : null);
+        })
+        : h("p", { class: "muted" }, "No tool matches."));
+    };
+    const search = h("input", {
+      type: "search", placeholder: "Search tools…", "aria-label": "Search tools",
+      oninput: () => paint(),
+    });
+    paint();
+    save = h("button", {
+      type: "button", class: "button primary",
+      onclick: () => {
+        const names = tools.map((t) => t.name).filter((n) => checked.has(n));
+        const next = items.map((x) => ({ ...x }));
+        if (names.length === tools.length) delete next[i].tools;
+        else next[i].tools = names;
+        put(ed.doc, "spec.mcp.servers", next);
+        changed(ed, true);
+        dlg.close();
+      },
+    }, "");
+    kids.push(h("div", { class: "picker-filters" }, search,
+      h("button", { type: "button", class: "link-button", onclick: () => {
+        for (const t of tools) checked.add(t.name);
+        paint();
+        sync();
+      } }, "All"),
+      h("button", { type: "button", class: "link-button", onclick: () => {
+        checked.clear();
+        paint();
+        sync();
+      } }, "None")));
+    kids.push(list);
+  }
+  set(dlg, ...kids,
+    h("div", { class: "actions" },
+      h("button", { type: "button", onclick: () => dlg.close() }, "Cancel"),
+      save || null));
+  if (save) sync();
+  dlg.showModal();
+}
+
+// grantEgress adds a remote server's host to the harness's egress
+// allowlist: the grant the sentence on the MCP page promises when a
+// server is picked here. It says whether a rule was added.
+function grantEgress(ed, url) {
+  const e = endpointOf(url);
+  if (!e) return false;
+  const rules = get(ed.doc, "spec.permissions.network.egress") || [];
+  if (rules.some((r) => r.host === e.host && samePorts(r.ports, e.port))) return false;
+  put(ed.doc, "spec.permissions.network.egress", [...rules, e.port === 443 ? { host: e.host } : { host: e.host, ports: [e.port] }]);
+  return true;
 }

@@ -55,3 +55,23 @@ func TestLineIsOneLine(t *testing.T) {
 		t.Errorf("Line = %q", got)
 	}
 }
+
+func TestLogFieldDropsLineBreaks(t *testing.T) {
+	tests := map[string]struct{ in, want string }{
+		"plain name":     {"weather-server", "weather-server"},
+		"empty":          {"", ""},
+		"lf":             {"sea\nname", "seaname"},
+		"cr":             {"sea\rname", "seaname"},
+		"crlf":           {"sea\r\nname", "seaname"},
+		"many":           {"a\r\nb\rc\nd", "abcd"},
+		"breaks at ends": {"\r\nname\r\n", "name"},
+		// Only the line breaks go: a log field is not terminal prose, and
+		// the rest of the value is the name it is.
+		"tabs and escapes stay": {"tab\there\x1b[0m", "tab\there\x1b[0m"},
+	}
+	for name, tt := range tests {
+		if got := LogField(tt.in); got != tt.want {
+			t.Errorf("%s: LogField(%q) = %q, want %q", name, tt.in, got, tt.want)
+		}
+	}
+}

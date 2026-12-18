@@ -23,6 +23,11 @@ var ErrNoHarness = errors.New("no such harness")
 // harness document each, named after its metadata.name.
 type Library struct {
 	dir string
+	// resolve, when set, rewrites a document before it is parsed - the
+	// Control Center's MCP catalogue: a name-only server reference becomes
+	// its inline definition. What is saved stays as written; what is
+	// checked and listed is the resolved document.
+	resolve func(doc []byte) ([]byte, error)
 }
 
 // NewLibrary returns the library in dir.
@@ -80,7 +85,7 @@ func (l *Library) List() ([]Entry, error) {
 		data, err := l.Get(name)
 		var h *spec.Harness
 		if err == nil {
-			h, err = spec.Parse(data)
+			h, err = l.parse(data)
 		}
 		if err == nil {
 			e.Description, e.Runtime, e.Target = h.Metadata.Description, h.Spec.Runtime, h.Spec.Target
@@ -127,10 +132,25 @@ func (l *Library) Get(name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, spec.MaxDocumentBytes+1))
 }
 
+// parse resolves a document when a resolver is set, and parses it: the
+// resolved shape is what validity is judged by, as everywhere in the
+// Control Center.
+func (l *Library) parse(data []byte) (*spec.Harness, error) {
+	if l.resolve != nil {
+		resolved, err := l.resolve(data)
+		if err != nil {
+			return nil, err
+		}
+		data = resolved
+	}
+	return spec.Parse(data)
+}
+
 // Put saves a harness document under its metadata.name. Only valid
-// harnesses are saved, exactly as written (comments included).
+// harnesses are saved, exactly as written (comments included): a document
+// is checked as resolved, and saved as the person wrote it.
 func (l *Library) Put(data []byte) (string, error) {
-	h, err := spec.Parse(data)
+	h, err := l.parse(data)
 	if err != nil {
 		return "", err
 	}

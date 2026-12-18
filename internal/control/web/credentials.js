@@ -189,7 +189,11 @@ function copyCell(page, c) {
         h("button", { class: "link-button", onclick: () => copyNow(page, c, r) }, "copy now")))));
 }
 
-function dialogForm(ui, title, fields, submit, submitLabel = "Save") {
+// dialogForm is the page's shared form dialog: the fields, the problem
+// box, and the buttons. submit(problem) answers false to keep the dialog
+// open (a retry, a password), anything else closes it; a throw wears its
+// message in the problem box. Exported for the MCP servers page.
+export function dialogForm(ui, title, fields, submit, submitLabel = "Save") {
   const { h, set } = ui;
   const dialog = document.getElementById("dialog");
   const problem = h("div", {});
@@ -210,7 +214,7 @@ function dialogForm(ui, title, fields, submit, submitLabel = "Save") {
 
 const help = (h, t) => h("span", { class: "muted note" }, t);
 
-function editSecret(page, existing) {
+function editSecret(page, existing, onAdded) {
   const { ui } = page;
   const { h, api, say } = ui;
   const name = h("input", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "db-password", autocomplete: "off" });
@@ -283,8 +287,24 @@ function editSecret(page, existing) {
       value.value = "";
     }
     say((existing ? "Updated " : "Added ") + name.value + ".");
+    if (onAdded) {
+      // The caller owns the dialog from here: it remounts or closes it
+      // (the MCP add dialog comes back over this one, with the new name
+      // chosen). Returning false keeps dialogForm's own close from
+      // firing first and taking the caller's dialog with it.
+      onAdded(name.value);
+      return false;
+    }
     page.reload();
   }, existing ? "Update secret" : "Add secret");
+}
+
+// newCredentialDialog opens the secrets dialog for a new secret from
+// another page - the MCP add dialog offers "+ New credential…" - and
+// hands the new name back. The dialog stays open until the caller's
+// onAdded says what becomes of it.
+export function newCredentialDialog(ui, onAdded) {
+  editSecret({ ui, reload: () => {} }, null, onAdded);
 }
 
 function removeSecret(page, c) {
@@ -301,15 +321,22 @@ function removeSecret(page, c) {
   }, "Remove");
 }
 
-function passwordBox(ui, host) {
+// passwordBox is the sudo password's box: hidden until a runner answers
+// 403 needPassword, then it asks and takes the password once. Exported
+// for the MCP servers page's Test button, which reuses the same dialog
+// the secret copies wear.
+export function passwordBox(ui, host) {
   const { h } = ui;
   const input = h("input", { type: "password", autocomplete: "off" });
-  const box = h("div", { class: "notice-box", hidden: true }, h("p", {}, ""), h("label", {}, "Your password on " + (host || "the runner"), input));
+  // The message paragraph is kept by reference rather than found again
+  // with a query: the page's own test stub knows only class selectors.
+  const msg = h("p", {});
+  const box = h("div", { class: "notice-box", hidden: true }, msg, h("label", {}, "Your password on " + (host || "the runner"), input));
   return {
     box,
-    ask(msg) {
+    ask(msgText) {
       box.hidden = false;
-      box.querySelector("p").textContent = msg + ". It is used for this change only and is not stored.";
+      msg.textContent = msgText + ". It is used for this change only and is not stored.";
       input.focus();
     },
     take() {

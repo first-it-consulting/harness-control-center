@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v4"
+
 	"github.com/first-it-consulting/harness-control-center/internal/plugins"
 )
 
@@ -36,6 +38,19 @@ func TestExamplesAreValid(t *testing.T) {
 		t.Fatalf("no examples found: %v", err)
 	}
 	for _, f := range files {
+		// The catalogue sample is not a harness: it never reaches the
+		// validator, it reaches the catalogue file. The harnesses are
+		// validated; the sample is loaded by the control test.
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var head struct {
+			Kind string `yaml:"kind"`
+		}
+		if err := yaml.Unmarshal(data, &head); err != nil || head.Kind != "Harness" {
+			continue
+		}
 		if code, _, stderr := runCLI("validate", f); code != exitOK {
 			t.Errorf("%s: exit %d\n%s", f, code, stderr)
 		}

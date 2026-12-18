@@ -88,6 +88,10 @@ type Config struct {
 	// ApprovalTimeout bounds how long a gated request waits for a
 	// decision (default DefaultApprovalTimeout).
 	ApprovalTimeout time.Duration
+	// ProbeTimeout bounds one MCP server test (default
+	// DefaultProbeTimeout): a server that never answers costs the caller
+	// this long, not forever.
+	ProbeTimeout time.Duration
 	// sessionIdle overrides a live session's idle timeout. Tests use it to
 	// watch a session time out without waiting for a real one; production
 	// leaves it 0 and the harness's spec.session.idleTimeout applies.
@@ -267,6 +271,9 @@ func New(cfg Config) (*Runner, error) {
 	}
 	if cfg.ApprovalTimeout <= 0 {
 		cfg.ApprovalTimeout = DefaultApprovalTimeout
+	}
+	if cfg.ProbeTimeout <= 0 {
+		cfg.ProbeTimeout = DefaultProbeTimeout
 	}
 	if cfg.MinScheduleInterval <= 0 {
 		cfg.MinScheduleInterval = DefaultMinScheduleInterval
@@ -1432,8 +1439,8 @@ func forwardsFor(h *spec.Harness) []TaskForward {
 	return out
 }
 
-// TaskSecret is a secret for the agent: as the environment variable Env
-// or the file File below its home.
+// TaskSecret is a secret for the agent or a plugin: as the environment
+// variable Env or the file File below its home.
 type TaskSecret struct {
 	Name  string `json:"name"`
 	Env   string `json:"env,omitempty"`
@@ -1447,12 +1454,18 @@ type TaskA2A struct {
 	URL  string `json:"url"`
 }
 
-// TaskMCP is one MCP server: remote (URL), or a plugin served by the
-// sandbox's proxy at /hcc/v1/mcp/<name> (Local).
+// TaskMCP is one MCP server: remote (URL, configured by Type), or local -
+// an installed plugin or an inline stdio server - served by the sandbox's
+// proxy at /hcc/v1/mcp/<name> (Local).
 type TaskMCP struct {
-	Name  string `json:"name"`
-	URL   string `json:"url,omitempty"`
-	Local bool   `json:"local,omitempty"`
+	Name string `json:"name"`
+	URL  string `json:"url,omitempty"`
+	// Type is the server's transport ("stdio", "http", "sse" or "plugin"):
+	// the guest configures a remote server as its Type says; a local one
+	// is always reached over the relay, whatever the Type.
+	Type string `json:"type,omitempty"`
+	// Local says the relay serves this server, not the network.
+	Local bool `json:"local,omitempty"`
 }
 
 // TaskSubagents tells the runtime how many helpers its whole subtree may
@@ -1540,7 +1553,10 @@ func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSe
 		t.Subagents = &TaskSubagents{Max: n}
 	}
 	for _, s := range h.Spec.MCP.Servers {
-		t.MCP = append(t.MCP, TaskMCP{Name: s.Name, URL: s.URL, Local: s.Plugin != ""})
+		// An inline stdio server is local like an installed plugin: the
+		// relay serves it at the proxy, and the guest reaches it there.
+		t.MCP = append(t.MCP, TaskMCP{Name: s.Name, URL: s.URL, Type: s.Transport(),
+			Local: s.Plugin != "" || s.Transport() == "stdio"})
 	}
 	for _, a := range h.Spec.A2A.Agents {
 		t.A2A = append(t.A2A, TaskA2A{Name: a.Name, URL: a.URL})

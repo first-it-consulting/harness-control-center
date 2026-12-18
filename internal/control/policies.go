@@ -202,11 +202,7 @@ func (s *Server) policyViews(ps *Policies) []PolicyView {
 		if e.Error != "" {
 			continue
 		}
-		data, err := s.lib.Get(e.Name)
-		if err != nil {
-			continue
-		}
-		h, err := spec.Parse(data)
+		h, err := s.libraryParse(e.Name)
 		if err != nil {
 			continue
 		}

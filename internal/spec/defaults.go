@@ -34,6 +34,13 @@ const (
 	MaxPromptBytes   = 256 * 1024
 	MaxEgressRules   = 64
 	MaxMCPServers    = 16
+	// MaxMCPArgs and MaxMCPArgBytes bound a stdio server's arguments: many
+	// arguments or one long one is a command line, not a config.
+	MaxMCPArgs     = 64
+	MaxMCPArgBytes = 1024
+	// MaxMCPEnv bounds one server's environment, MaxMCPEgress its allowlist.
+	MaxMCPEnv    = 64
+	MaxMCPEgress = 32
 	// MaxMCPTools bounds one server's tool allowlist (spec.mcp.servers[].tools).
 	MaxMCPTools = 100
 	// Bounds of spec.model.contextWindow, in tokens.
@@ -70,6 +77,11 @@ const (
 // permission: every permission default is "none".
 func (h *Harness) ApplyDefaults() {
 	s := &h.Spec
+	for i := range s.MCP.Servers {
+		if s.MCP.Servers[i].Run == "" {
+			s.MCP.Servers[i].Run = "own-sandbox"
+		}
+	}
 	if s.Target == "" {
 		s.Target = DefaultTarget
 	}

@@ -88,8 +88,10 @@ func (s *Server) harnessEncode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	c, _ := checkHarness(out)
-	writeJSON(w, http.StatusOK, encodeResult{YAML: out, Check: c})
+	// The check is the run's own: catalogue references resolved into their
+	// entries, so a name-only reference is valid here as it is at the run.
+	// The YAML itself stays as the form wrote it - the run resolves it.
+	writeJSON(w, http.StatusOK, encodeResult{YAML: out, Check: s.checkDoc(out)})
 }
 
 // encodeForm returns the YAML of a form document: keys in reading order,

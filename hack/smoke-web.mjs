@@ -90,7 +90,7 @@ const fake = http.createServer((req, res) => {
 await new Promise((r) => fake.listen(fakeSock, r));
 
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
-  "#/runners", "#/runner/smoke-runner", "#/models", "#/network", "#/credentials",
+  "#/runners", "#/runner/smoke-runner", "#/models", "#/mcp-servers", "#/mcp-server/smoke-mcp", "#/network", "#/credentials",
   "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings"];
 
 let chrome = null;
@@ -221,10 +221,12 @@ try {
     const pol = await fetch("/api/policies", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ policies: [{ name: "smoke-net", description: "The smoke run's own policy", hosts: [{ host: "smoke.example" }] }] }) });
     const sec = await fetch("/api/credentials/smoke-secret", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "secret", hosts: [], scheme: "", port: 0, header: "", secret: "smoke-not-a-secret-000000" }) });
     const prov = await fetch("/api/providers", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ providers: [{ name: "smoke-conn", type: "ollama", url: "http://smoke.invalid:11434" }] }) });
-    return { agent: a.status, runner: rs.map((r) => r.status).join(","), password: pw.status, policy: pol.status, secret: sec.status, provider: prov.status };
+    const mcp = await fetch("/api/mcp-servers/smoke-mcp", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ yaml: "url: https://smoke.example/mcp" }) });
+    return { agent: a.status, runner: rs.map((r) => r.status).join(","), password: pw.status, policy: pol.status, secret: sec.status, provider: prov.status, mcp: mcp.status };
   })()`, true);
   console.log("seed: agent " + (seed && seed.agent) + ", runners " + (seed && seed.runner) + ", password " + (seed && seed.password)
-    + ", policy " + (seed && seed.policy) + ", secret " + (seed && seed.secret) + ", provider " + (seed && seed.provider));
+    + ", policy " + (seed && seed.policy) + ", secret " + (seed && seed.secret) + ", provider " + (seed && seed.provider)
+    + ", mcp " + (seed && seed.mcp));
   // The reload leaves the choose-a-password card and mounts the shell: the
   // session is in the tab's own book, and the password is set now.
   await evalJS(`location.reload()`);
@@ -253,6 +255,8 @@ try {
     "#/runners":             { h1: "Runners",                  crumb: "Runners",            nav: "runners",     rows: 3 },
     "#/runner/smoke-runner": { h1: "smoke-runner",             crumb: "smoke-runner",       nav: "runners",     text: "smoke-runner" },
     "#/models":              { h1: "Models",                   crumb: "Models",             nav: "models",      row: "smoke-conn" },
+    "#/mcp-servers":         { h1: "MCP servers",              crumb: "MCP servers",        nav: "mcp-servers", row: "smoke-mcp" },
+    "#/mcp-server/smoke-mcp": { h1: "smoke-mcp",               crumb: "smoke-mcp",          nav: "mcp-servers", text: "smoke.example" },
     "#/network":             { h1: "Network",                  crumb: "Network",            nav: "network",     row: "smoke-net" },
     "#/credentials":         { h1: "Secrets & variables",      crumb: "Secrets & variables", nav: "credentials", row: "smoke-secret" },
     "#/tools":               { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 5 },

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,11 +13,13 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/tools"
 )
 
 type fakeMCP struct {
 	mu      sync.Mutex
 	started []string
+	inline  []*spec.Plugin
 	ctxs    []context.Context
 	sent    []string
 }
@@ -32,6 +35,15 @@ func (f *fakeMCP) StartMCP(ctx context.Context, jobID, plugin string) (MCPConn, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, jobID+"/"+plugin)
+	f.ctxs = append(f.ctxs, ctx)
+	return f, nil
+}
+
+func (f *fakeMCP) StartInline(ctx context.Context, jobID string, p *spec.Plugin) (MCPConn, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.started = append(f.started, jobID+"/inline/"+p.Metadata.Name)
+	f.inline = append(f.inline, p)
 	f.ctxs = append(f.ctxs, ctx)
 	return f, nil
 }
@@ -245,6 +257,14 @@ func (f *answerMCP) StartMCP(ctx context.Context, jobID, plugin string) (MCPConn
 	return f, nil
 }
 
+func (f *answerMCP) StartInline(ctx context.Context, jobID string, p *spec.Plugin) (MCPConn, error) {
+	if _, err := f.fakeMCP.StartInline(ctx, jobID, p); err != nil {
+		return nil, err
+	}
+	// As StartMCP: the wrapper's Call answers with answer.
+	return f, nil
+}
+
 func (f *answerMCP) Call(_ context.Context, _ string, msg []byte) ([]byte, error) {
 	f.mu.Lock()
 	f.sent = append(f.sent, string(msg))
@@ -252,18 +272,26 @@ func (f *answerMCP) Call(_ context.Context, _ string, msg []byte) ([]byte, error
 	return []byte(f.answer), nil
 }
 
-func startRelay(t *testing.T, doc string, fm MCPPlugins) func(body string) string {
+// startRelay submits doc and returns a function that posts a message to
+// the job's relay at /hcc/v1/mcp/gh. cats, when given, is the claude-code
+// image's tool catalog: an inline stdio server needs its launcher's
+// packages offered there, as an installed plugin's grants do.
+func startRelay(t *testing.T, doc string, fm MCPPlugins, cats ...*tools.Catalog) func(body string) string {
 	t.Helper()
 	var mu sync.Mutex
 	ejs := map[string]EgressJob{}
-	r, err := New(Config{Provider: &scriptProvider{specs: map[string]sandbox.Spec{}}, Images: []string{"base", "claude-code"}, MCP: fm,
+	cfg := Config{Provider: &scriptProvider{specs: map[string]sandbox.Spec{}}, Images: []string{"base", "claude-code"}, MCP: fm,
 		ApprovalTimeout: time.Minute,
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			mu.Lock()
 			ejs[ej.JobID] = ej
 			mu.Unlock()
 			return nopProxy{}, nil
-		}})
+		}}
+	if len(cats) > 0 {
+		cfg.Tools = map[string]*tools.Catalog{"claude-code": cats[0]}
+	}
+	r, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,5 +390,169 @@ func TestMCPRelayNoToolListUnchanged(t *testing.T) {
 	// request is this relay's transport, so it answers -32700.
 	if got := post(`[{"jsonrpc":"2.0","id":4,"method":"tools/list"}]`); !strings.Contains(got, "-32700") {
 		t.Errorf("a batch to an unlimited server = %s, want the -32700 as before", got)
+	}
+}
+
+// An inline stdio server runs as the synthetic plugin InlinePlugin built:
+// started on first use, with that plugin; a tool-limited server refuses a
+// forbidden call before anything starts, and filters its list - the same
+// rules an installed plugin gets.
+func TestRelayInlineServer(t *testing.T) {
+	cat, err := tools.Parse(strings.NewReader("nodejs 20.19.0-r1 nodejs-20.19.0-r1.apk\nnpm 10.8.2-r1 npm-10.8.2-r1.apk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm := &answerMCP{answer: `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search"},{"name":"delete_repo"}]}}`}
+	doc := `
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: m}
+spec:
+  runtime: claude-code
+  prompt: block
+  sandbox: {image: claude-code}
+  mcp:
+    servers:
+      - {name: gh, command: npx, args: ["-y", "@modelcontextprotocol/server-github@2025.4.8"], tools: [search]}
+`
+	post := startRelay(t, doc, fm, cat)
+	// Forbidden: answered, and the server never starts for it.
+	if got := post(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_repo"}}`); !strings.Contains(got, `"id":2`) ||
+		!strings.Contains(got, "-32003") || !strings.Contains(got, "delete_repo is not allowed") {
+		t.Errorf("forbidden call = %s", got)
+	}
+	fm.mu.Lock()
+	started := len(fm.started)
+	fm.mu.Unlock()
+	if started != 0 {
+		t.Errorf("a forbidden call started the server (%d starts)", started)
+	}
+	// Allowed, in another case: relayed; the second call reuses the
+	// connection - StartInline ran once, with the synthetic plugin.
+	if got := post(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"SEARCH"}}`); !strings.Contains(got, `"result"`) {
+		t.Errorf("allowed call = %s", got)
+	}
+	if got := post(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search"}}`); !strings.Contains(got, `"result"`) {
+		t.Errorf("second allowed call = %s", got)
+	}
+	fm.mu.Lock()
+	if len(fm.started) != 1 || !strings.Contains(fm.started[0], "/inline/inline-gh") {
+		t.Errorf("starts = %v", fm.started)
+	}
+	if len(fm.inline) != 1 || fm.inline[0].Metadata.Name != "inline-gh" || fm.inline[0].Spec.Type != spec.PluginMCPServer {
+		t.Errorf("inline plugins = %+v", fm.inline)
+	}
+	fm.mu.Unlock()
+	// The list answer is filtered: the tool the harness did not name is
+	// never shown.
+	if got := post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); !strings.Contains(got, `"name":"search"`) ||
+		strings.Contains(got, "delete_repo") {
+		t.Errorf("filtered list = %s", got)
+	}
+	for _, s := range fm.sent {
+		if strings.Contains(s, "delete_repo") {
+			t.Errorf("the server saw %q", s)
+		}
+	}
+}
+
+// The task the guest gets marks every server: Type is the transport, and
+// Local says the relay serves it - an installed plugin or an inline stdio
+// server both.
+func TestTaskMCPInline(t *testing.T) {
+	doc := `
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: m}
+spec:
+  runtime: claude-code
+  prompt: block
+  sandbox: {image: claude-code}
+  mcp:
+    servers:
+      - {name: gh, command: npx, args: ["-y", "pkg@1.0.0"]}
+      - {name: jira, type: http, url: 'https://jira.example.com/mcp'}
+      - {name: ev, type: sse, url: 'https://sse.example.com/events'}
+      - {name: pl, plugin: gh-mcp}
+  permissions:
+    network: {egress: [{host: jira.example.com}, {host: sse.example.com}]}
+`
+	h, err := spec.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := taskFor(h, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task Task
+	if err := json.Unmarshal(b, &task); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]TaskMCP{}
+	for _, m := range task.MCP {
+		byName[m.Name] = m
+	}
+	if len(byName) != 4 {
+		t.Fatalf("task mcp = %+v", task.MCP)
+	}
+	if m := byName["gh"]; !m.Local || m.Type != "stdio" || m.URL != "" {
+		t.Errorf("inline = %+v", m)
+	}
+	if m := byName["jira"]; m.Local || m.Type != "http" || m.URL != "https://jira.example.com/mcp" {
+		t.Errorf("http = %+v", m)
+	}
+	if m := byName["ev"]; m.Local || m.Type != "sse" || m.URL != "https://sse.example.com/events" {
+		t.Errorf("sse = %+v", m)
+	}
+	if m := byName["pl"]; !m.Local || m.Type != "plugin" {
+		t.Errorf("plugin = %+v", m)
+	}
+}
+
+// The submit check accepts an inline stdio server without a store lookup
+// (the fake refuses every plugin name), and refuses one whose launcher the
+// image's catalog cannot offer.
+func TestCheckMCPInline(t *testing.T) {
+	cat, err := tools.Parse(strings.NewReader("nodejs 20.19.0-r1 nodejs-20.19.0-r1.apk\nnpm 10.8.2-r1 npm-10.8.2-r1.apk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := `
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: m}
+spec:
+  runtime: claude-code
+  prompt: block
+  sandbox: {image: claude-code}
+  mcp:
+    servers:
+      - {name: github, command: npx, args: ["-y", "@modelcontextprotocol/server-github@2025.4.8"],
+         env: {GITHUB_PERSONAL_ACCESS_TOKEN: {secret: github-pat}}, egress: [api.github.com]}
+`
+	h, err := spec.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, MCP: &fakeMCP{},
+		Tools:  map[string]*tools.Catalog{"claude-code": cat},
+		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	if _, err := r.Submit(h); err != nil {
+		t.Errorf("Submit of an inline server = %v", err)
+	}
+	r2, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, MCP: &fakeMCP{}, // no catalog
+		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r2.Shutdown(context.Background()) })
+	if _, err := r2.Submit(h); err == nil ||
+		!strings.Contains(err.Error(), "MCP server github needs nodejs, which runner local cannot install") {
+		t.Errorf("Submit without the catalog = %v", err)
 	}
 }

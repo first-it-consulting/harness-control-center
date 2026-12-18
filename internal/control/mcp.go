@@ -319,7 +319,13 @@ func (s *Server) mcpExplain(a toolArgs) (Check, error) {
 		if err != nil {
 			return Check{}, err
 		}
-		a.YAML = string(doc)
+		// The explanation is of what a run would do: catalogue
+		// references resolved into their entries.
+		resolved, err := s.resolveMCP(doc)
+		if err != nil {
+			return Check{}, err
+		}
+		a.YAML = string(resolved)
 	}
 	c, _ := checkHarness(a.YAML)
 	return c, nil

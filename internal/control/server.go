@@ -149,6 +149,9 @@ type Server struct {
 	modelsMu sync.Mutex
 	// credMu serializes the credential store and copying from it.
 	credMu sync.Mutex
+	// mcpMu serializes the MCP catalogue's load-modify-saves. The import
+	// takes credMu under it, and nothing takes mcpMu under credMu.
+	mcpMu sync.Mutex
 	// providerClient asks model providers for their models.
 	providerClient *http.Client
 	// metaMu guards metaCache: the model metadata answers and the
@@ -183,6 +186,10 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	// in or out; the 30-day slide needs none.
 	s.auth.save = s.saveSessions
 	s.installs.activeJobs = s.activeJobs
+	// The library parses through the MCP catalogue: an agent names a
+	// server, and what is saved and listed is the document as written,
+	// checked as the resolved one.
+	s.lib.resolve = s.resolveMCP
 	s.hub = newRemoteHub(time.Now, log, s.saveRemoteDevices, s.pairBase)
 	s.hub.load(cfg.Remote.Devices)
 	if home, err := os.UserHomeDir(); err == nil {
@@ -258,6 +265,12 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("PUT /api/credentials/{name}", s.credentialStore)
 	mux.HandleFunc("DELETE /api/credentials/{name}", s.credentialDelete)
 	mux.HandleFunc("POST /api/credentials/{name}/copy", s.credentialCopy)
+	mux.HandleFunc("GET /api/mcp-servers", s.mcpServersList)
+	mux.HandleFunc("GET /api/mcp-servers/{name}", s.mcpServerGet)
+	mux.HandleFunc("PUT /api/mcp-servers/{name}", s.mcpServerPut)
+	mux.HandleFunc("DELETE /api/mcp-servers/{name}", s.mcpServerDelete)
+	mux.HandleFunc("POST /api/mcp-servers/import", s.mcpServersImport)
+	mux.HandleFunc("POST /api/mcp-servers/{name}/test", s.mcpServerTest)
 	mux.HandleFunc("POST /api/harness/decode", s.harnessDecode)
 	mux.HandleFunc("POST /api/harness/encode", s.harnessEncode)
 	mux.HandleFunc("GET /api/harness/limits", s.harnessLimits)
@@ -1216,9 +1229,18 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 // read, or a supervisor it does not hold, explains the harness alone - the
 // runner re-checks everything at submit either way.
 func (s *Server) checkDoc(yamlDoc string) Check {
-	c, h := checkHarness(yamlDoc)
+	// The check must say what a run would do: catalogue references
+	// resolved into their entries, so the explanation names the servers.
+	resolved, err := s.resolveMCP([]byte(yamlDoc))
+	if err != nil {
+		return Check{Errors: []string{err.Error()}}
+	}
+	// The errors name a server by its name, never by its raw spec path:
+	// the person reads "MCP server svc-001", not "spec.mcp.servers[0]".
+	names := mcpNames([]byte(yamlDoc))
+	c, h := checkHarness(string(resolved))
 	if h == nil {
-		return c
+		return mapMCPPaths(names, c)
 	}
 	if h.Spec.Supervise != nil {
 		c.Supervising = true
@@ -1263,17 +1285,28 @@ func (s *Server) checkDoc(yamlDoc string) Check {
 			c.OffWhy = offConnectionWhy(c.Name, conn)
 		}
 	}
-	return c
+	return mapMCPPaths(names, c)
+}
+
+// libraryParse reads a library entry as a harness: its document resolved
+// (catalogue references inlined) and parsed. An entry that does not
+// resolve is an error to its caller, as one that does not parse is.
+func (s *Server) libraryParse(name string) (*spec.Harness, error) {
+	data, err := s.lib.Get(name)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := s.resolveMCP(data)
+	if err != nil {
+		return nil, err
+	}
+	return spec.Parse(resolved)
 }
 
 // libraryHarness parses a library harness by name: nil when the library
 // does not hold it or it stopped being valid.
 func (s *Server) libraryHarness(name string) *spec.Harness {
-	data, err := s.lib.Get(name)
-	if err != nil {
-		return nil
-	}
-	h, err := spec.Parse(data)
+	h, err := s.libraryParse(name)
 	if err != nil {
 		return nil
 	}
@@ -1307,11 +1340,17 @@ func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
 		if err != nil {
 			continue // it went away between the list and the read
 		}
-		a, err := spec.Parse(data)
+		// The bundle the runner gets is resolved like any run's: a member
+		// that does not resolve is left out, as one that does not parse is.
+		resolved, err := s.resolveMCP(data)
+		if err != nil {
+			continue
+		}
+		a, err := spec.Parse(resolved)
 		if err != nil || a.Spec.Supervisor != sup.Metadata.Name || a.Spec.Target != sup.Spec.Target {
 			continue
 		}
-		out = append(out, supervisee{name: a.Metadata.Name, doc: string(data), h: a})
+		out = append(out, supervisee{name: a.Metadata.Name, doc: string(resolved), h: a})
 	}
 	return out, nil
 }
@@ -1347,7 +1386,15 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errString("confirm that you reviewed what this harness may do"))
 		return
 	}
-	chk, h := checkHarness(req.YAML)
+	// The runner only ever sees inline definitions: references to the MCP
+	// catalogue are resolved here, and the resolved document is what a
+	// schedule stores and the runner is given.
+	resolved, err := s.resolveMCP([]byte(req.YAML))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	chk, h := checkHarness(string(resolved))
 	if !chk.Valid {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the harness is not valid", "check": chk})
 		return
@@ -1381,6 +1428,18 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	for _, s := range h.Spec.Permissions.Secrets {
 		names = append(names, s.Name)
 	}
+	// The resolved servers grant names too: a server's credential and the
+	// secrets its env references are copied with the harness's own.
+	for _, srv := range h.Spec.MCP.Servers {
+		if srv.Credential != "" {
+			names = append(names, srv.Credential)
+		}
+		for _, ev := range srv.Env {
+			if ev.Secret != "" {
+				names = append(names, ev.Secret)
+			}
+		}
+	}
 	if len(names) > 0 {
 		cctx, ccancel := context.WithTimeout(r.Context(), adminTimeout)
 		err := s.copyCredentials(cctx, req.Runner, names, pw, false)
@@ -1396,7 +1455,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	}
 	// A supervisor travels with the agents it was given: the exact
 	// documents the confirm dialog showed, collected from the library.
-	doc := req.YAML
+	doc := string(resolved)
 	if h.Spec.Supervise != nil {
 		agents, err := s.supervisees(h)
 		if err != nil {

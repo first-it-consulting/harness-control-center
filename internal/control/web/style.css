@@ -447,11 +447,11 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head { margin-bottom: 0; }
-.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
 .models-root .table-search { flex: 0 1 300px; }
@@ -851,6 +851,12 @@ textarea.yaml {
   width: 100%; min-height: 32rem; resize: vertical; padding: 0.75rem; border-radius: var(--radius);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); tab-size: 2;
 }
+/* The paste box: as tall as its rows, no more, so the preview under it
+   stays in the window at a laptop's height. */
+textarea.paste {
+  width: 100%; resize: vertical; padding: 0.75rem; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
 ul.explain { padding-left: 1.1rem; margin: 0.5rem 0; }
 ul.explain li { margin: 0.3rem 0; }
 /* The check panel's two readings wear two heads: the reasons under their
@@ -890,6 +896,13 @@ dialog { border: 1px solid var(--border); border-radius: var(--radius); backgrou
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 /* The buttons sit clear of the field above them and of the frame's edge. */
 dialog .actions { margin-top: 1rem; }
+/* A dialog's footer stays with the person while its list scrolls: with a
+   hundred servers the Add button would otherwise sit below the fold. It
+   wears a solid ground and a line of its own, and the dialog's bottom
+   padding goes, so the list ends above it instead of bleeding under. */
+dialog:has(.sticky-foot) { padding-bottom: 0; }
+dialog .actions.sticky-foot { position: sticky; bottom: 0; background: var(--surface);
+  border-top: 1px solid var(--border); padding: 0.75rem 0; margin-top: 0.75rem; }
 .empty { padding: 2rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
 .warn-box { border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
@@ -1024,6 +1037,16 @@ input.ports { max-width: 8rem; }
 .list-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .list-row > .actions { flex: 0 0 auto; margin: 0; }
 .small { font-size: 0.85rem; }
+/* A tool is a name and a sentence: one line each, the sentence muted,
+   both cut with an ellipsis and the whole sentence in the title, so a
+   server with forty tools stays a card and not a scroll. */
+.tool-row { display: flex; align-items: baseline; gap: 10px; min-width: 0;
+  padding: 8px 1rem; border-top: 1px solid var(--border); }
+.tool-row:first-child { border-top: none; }
+.tool-row .tool-name { flex: 0 1 auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-row .tool-desc { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 0.85rem;
+  line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The mockup's mono is 12px everywhere it appears, table or card. */
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
   white-space: pre-wrap; }
@@ -1032,6 +1055,45 @@ input.ports { max-width: 8rem; }
    card wears, on a button so it stays a button. */
 .link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: none; cursor: pointer; font: inherit; }
 .link-button:hover, .link-button:focus-visible { text-decoration: underline; }
+/* The picker's filter row: the search takes the room it can, the two
+   selects keep their own, and on a phone the row wraps instead of
+   pushing past the frame. */
+.picker-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+.picker-filters > input { flex: 1 1 10rem; min-width: 0; }
+/* On the phone the search wears its own line and both chips sit under
+   it, instead of one chip squeezing beside it. */
+@media (max-width: 700px) {
+  .picker-filters > input { flex: 1 1 100%; }
+}
+/* The picker's rows are one line: the name, the kind, the risk and the
+   tools centred on one baseline, the note pushed to the right, and no
+   line of its own on the phone. */
+.list-row.check.pick-row { flex-wrap: nowrap; gap: 8px; align-items: center; }
+.list-row.check.pick-row > * { white-space: nowrap; }
+/* The words of a picker row live in one inner flex container, centred on
+   one line: baselines taken from different font sizes sit at different
+   heights. The count closes the row at the right. */
+.list-row.check.pick-row > .pick-mid { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+/* .small wears a top margin for stacked text; on one centred line it would
+   push its border box half that margin below the centre. */
+.list-row.check.pick-row > .pick-mid > * { white-space: nowrap; margin: 0; }
+.list-row.check.pick-row > input { margin: 0; }
+.list-row.check.pick-row > .pick-mid > .pick-tools { margin-left: auto; }
+.list-row.check.pick-row .pick-kind { line-height: 1; }
+.list-row.check.pick-row .risk { vertical-align: middle; }
+/* On the phone the kind word is the first thing to go: the name, the risk
+   and the count ("3 tools · already added") still fit on one line. */
+@media (max-width: 700px) {
+  .list-row.check.pick-row .pick-kind { display: none; }
+}
+/* A separator wears its own margin: a space at the end of a flex item is
+   trimmed, and "Python· Add" reads as one word. */
+.sep { margin-inline: 6px; }
+/* The quiet link: a link in a table cell that is not a call to action.
+   The text colour, the underline only on hover - the way the Tools page
+   links a runner's name. */
+.quiet-link { color: var(--text); text-decoration: none; }
+.quiet-link:hover, .quiet-link:focus-visible { text-decoration: underline; }
 fieldset.choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
 fieldset.choice legend { padding: 0 0.25rem; color: var(--muted); }
 .form-stack.nested { padding-left: 1rem; border-left: 2px solid var(--border); }
@@ -1050,6 +1112,9 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .row.tight > input:not(.switch) { flex: 1 1 auto; }
 .actions.spread { display: flex; justify-content: space-between; }
 .ok-text { color: var(--ok); }
+/* A cell that says something went wrong wears the same colour the
+   figures wear for it. */
+.fail-text { color: var(--critical); }
 .error-text { color: var(--danger); }
 
 /* Icons from the UI's own SVG files, drawn in the text colour. */
@@ -1964,6 +2029,17 @@ a.agents-open {
 .granted-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
 .granted-head > span { min-width: 0; overflow-wrap: anywhere; }
 .granted .row.rule { margin-top: 0.5rem; }
+/* The card row's notes and its ways to act wear one row of their own:
+   inline they ran together ("… to what it may reachChoose toolsRemove"). */
+.granted-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 0.5rem; }
+/* An MCP row wears two lines: the name with its kind, risk and the tool
+   scope at the right end, then the reach note with the ways to act at the
+   right end of the same line. */
+.granted-line { display: flex; align-items: center; gap: 8px; }
+.granted-line > .pick-tools { margin-left: auto; }
+.granted-extra .granted-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.link-button.danger-link { color: var(--danger); }
+.add-line { margin-top: 12px; }
 .add-pick { margin: 0.4rem 0 0.75rem; }
 .add-pick select { max-width: 100%; }
 
@@ -2097,6 +2173,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The runners list: the figure a problem wears its colour in, and the
    words beside a runner's name that say what is wrong with it. */
 .stat b.bad { color: var(--critical); }
+/* A figure can be a way into the list: the MCP page's "Need attention"
+   picks the failed-test filter when clicked, so it wears the pointer and
+   the underline a link wears. */
+.stats .stat-click { cursor: pointer; }
+.stats .stat-click:hover b { text-decoration: underline; }
 .runner-problem { margin-left: 8px; font-size: 12px; }
 .runner-problem.bad { color: var(--critical); }
 .runner-problem.warn { color: var(--warning); }

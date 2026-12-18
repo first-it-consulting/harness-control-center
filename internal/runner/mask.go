@@ -38,6 +38,13 @@ func newMaskWriter(w io.Writer, values []string) io.WriteCloser {
 	return &maskWriter{w: w, secrets: secretPieces(values)}
 }
 
+// MaskConsole wraps w so that every one of the given secret values shows
+// up as Masked: a plugin VM's console, like a job's (ADR-0020). Close
+// flushes the last, unfinished line.
+func MaskConsole(w io.Writer, values []string) io.WriteCloser {
+	return newMaskWriter(w, values)
+}
+
 // secretPieces turns secret values into the byte strings to replace,
 // longest first so a longer secret is not half-eaten by a shorter one.
 // The session log masks with the same pieces as the console (ADR-0020),

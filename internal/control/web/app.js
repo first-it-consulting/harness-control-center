@@ -12,6 +12,7 @@ import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
 import { modelsView } from "./models.js";
+import { mcpServersView, mcpServerPage } from "./mcp-servers.js";
 import { networkView } from "./network.js";
 import { toolsView } from "./tools.js";
 import { sessionView } from "./session.js";
@@ -385,6 +386,8 @@ function route() {
     runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration }, n, t),
     credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
     models: () => modelsView({ h, api, set, show, fail, say, badge }),
+    mcpServers: () => mcpServersView({ h, api, set, show, fail, say }),
+    mcpServer: (n, t) => mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
     schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, plural }),
