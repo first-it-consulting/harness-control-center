@@ -108,14 +108,22 @@ function toolChips(tools) {
   const covered = new Set();
   for (const s of TOOL_SETS) {
     if (s.tools.every((t) => names.includes(t))) {
-      chips.push(s.name);
+      chips.push({ kind: "set", text: s.name });
       for (const t of s.tools) covered.add(t);
     }
   }
   for (const n of names) {
-    if (!covered.has(n)) chips.push(n);
+    if (!covered.has(n)) chips.push({ kind: "pkg", text: n });
   }
   return chips;
+}
+
+// chipOf is one tool chip: a set name wears the body font on a subtle
+// accent tint, so it does not read as a package name in the mono tag; a
+// package keeps the mono tag.
+function chipOf(ui, c) {
+  const { h } = ui;
+  return h("span", { class: "tool-tag" + (c.kind === "set" ? " chip-set" : "") }, c.text);
 }
 
 // agentProblem says what is wrong with an agent's tools, or nothing when
@@ -125,14 +133,14 @@ function toolChips(tools) {
 // whether its mirror answers, not the catalogue it could fetch from, so
 // "the mirror does not have this package" is not knowable from here.
 function agentProblem(a, byName, denies) {
-  if (!a.runner) return { kind: "y", text: "unknown: the agent names no runner yet" };
+  if (!a.runner) return { kind: "y", text: "the agent names no runner yet" };
   const v = byName.get(a.runner);
   if (!v || !v.status) {
-    return { kind: "y", text: "unknown: its runner " + a.runner + " is not answering" };
+    return { kind: "y", text: "its runner " + a.runner + " is not answering" };
   }
   const deny = denies.get(a.runner);
   if (deny === undefined) {
-    return { kind: "y", text: "unknown: its runner's blocked tools could not be read" };
+    return { kind: "y", text: "its runner's blocked tools could not be read" };
   }
   const blocked = a.tools.map(nameOf).filter((n) => deny.includes(n));
   if (blocked.length > 0) {
@@ -180,8 +188,15 @@ export async function toolsView(ui, tab) {
       },
       {
         id: "status", label: "Status:", value: "all",
-        options: [{ id: "all", label: "all" }, { id: "problems", label: "problems" }],
-        match: (a, v) => v === "all" || a.problem.kind !== "",
+        options: [
+          { id: "all", label: "all" },
+          { id: "problems", label: "all problems" },
+          { id: "blocked", label: "blocked" },
+          { id: "unknown", label: "unknown" },
+        ],
+        match: (a, v) => v === "all"
+          || (v === "problems" ? a.problem.kind !== ""
+            : v === "blocked" ? a.problem.kind === "r" : a.problem.kind === "y"),
       },
     ],
     columns: [
@@ -195,14 +210,13 @@ export async function toolsView(ui, tab) {
       {
         key: "runner", label: "Runner", sortable: true,
         render: (a) => (a.runner
-          ? h("a", { class: "name-link", href: "#/runner/" + encodeURIComponent(a.runner) }, a.runner)
+          ? h("a", { class: "tools-name", href: "#/runner/" + encodeURIComponent(a.runner) }, a.runner)
           : quiet(h, UNKNOWN)),
       },
       {
         key: "tools", label: "Tools",
         render: (a) => (a.chips.length
-          ? chipCap(h, ui, a.chips, (t) => h("span", { class: "tool-tag" }, t),
-            { title: "Tools " + a.name + " asks for", name: (x) => x })
+          ? chipCap(h, ui, a.chips, (c) => chipOf(ui, c), { title: "Tools " + a.name + " asks for", name: (x) => x.text })
           : quiet(h, EMPTY)),
       },
       { key: "status", label: "Status", render: (a) => statusCell(a) },
@@ -317,7 +331,7 @@ export async function toolsView(ui, tab) {
     });
     if (users.length === 0) return quiet(h, "—");
     return chipCap(h, ui, users, (a) => h("a", {
-      class: "name-link", href: "#/agent/" + encodeURIComponent(a.name) + "/settings",
+      class: "tools-name", href: "#/agent/" + encodeURIComponent(a.name) + "/settings",
     }, a.name), { title: "Agents using " + s.name, name: (a) => a.name });
   }
 
@@ -351,13 +365,16 @@ export async function toolsView(ui, tab) {
       if (tc.mirror === "unreachable" || tc.mirror === "partial") bad++;
     }
     const using = agents.filter((a) => (a.tools || []).length > 0).length;
-    const problems = (agentRows || []).filter((a) => a.problem.kind !== "").length;
+    const rows = agentRows || [];
+    const problems = rows.filter((a) => a.problem.kind !== "").length;
+    const blocked = rows.filter((a) => a.problem.kind === "r").length;
+    const unknown = rows.filter((a) => a.problem.kind === "y").length;
     set(stats, statRow(h, [
       { label: "Tool sets", value: String(TOOL_SETS.length), sub: "named bundles the picker offers" },
       { label: "Agents using tools", value: String(using), sub: agents.length === 0 ? "no agents yet" : "ask their runner to install" },
       {
         label: "Tool problems", value: String(problems), cls: problems > 0 ? "bad" : undefined,
-        sub: problems === 0 ? "none" : "need attention",
+        sub: problems === 0 ? "none" : blocked + " blocked · " + unknown + " unknown",
       },
       {
         label: "Mirrors", value: ok + " of " + known,

@@ -2769,6 +2769,7 @@ if (!hasText(stats, "named bundles the picker offers")) throw new Error("the set
 if (!byTag(stats, "span").some((s) => cls(s) === "bad" && s.textContent === "1 unreachable")) {
   throw new Error("the unreachable mirrors are not red");
 }
+if (!hasText(stats, "1 blocked · 1 unknown")) throw new Error("the problem count does not say its kinds");
 
 // The tabs, in order, and the panels behind them: Tool sets is the first
 // and the default.
@@ -2819,9 +2820,18 @@ if (!hasText(arows()[0], "HTTP and JSON") || !byTag(arows()[0], "span").some((s)
 }
 if (!byTag(arows()[1], "span").some((s) => cls(s) === "pill warn" && s.textContent === "unknown")) throw new Error("the down runner is not yellow");
 if (!hasText(arows()[1], "mac-mini is not answering")) throw new Error("the unknown reason is missing");
+if (hasText(arows()[1], "unknown: its runner")) throw new Error("the unknown reason repeats the pill's word");
+// The runner link is the table's quiet name link, not a bright one.
+if (!byTag(arows()[0], "a").some((a) => a.getAttribute("href") === "#/runner/hcc-dev" && cls(a).includes("tools-name"))) {
+  throw new Error("the runner link is not quiet");
+}
 if (!byTag(arows()[2], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the quiet agent is not green");
 // The whole set folded to its name: py-work installed Python whole.
 if (!hasText(arows()[3], "Python") || !hasText(arows()[3], "py-work")) throw new Error("the set is not folded: " + arows()[3].textContent);
+// The folded set wears its own chip, not the mono package one.
+if (!byTag(arows()[3], "span").some((x) => cls(x).includes("chip-set") && x.textContent === "Python")) {
+  throw new Error("the set name does not wear its own chip");
+}
 // A row click opens the agent's Settings, where the tools are chosen.
 arows()[0].click();
 if (globalThis.location.hash !== "#/agent/blocked-work/settings") throw new Error("the row did not open Settings: " + globalThis.location.hash);
@@ -2835,7 +2845,11 @@ const pickFilter = (label, opt) => {
   if (!optBtn) throw new Error("no option " + opt + " in " + label);
   optBtn.click();
 };
-pickFilter("Status:", "problems");
+pickFilter("Status:", "blocked");
+if (arows().length !== 1 || !hasText(arows()[0], "blocked-work")) throw new Error("the blocked filter kept " + arows().length);
+pickFilter("Status:", "unknown");
+if (arows().length !== 1 || !hasText(arows()[0], "lost-work")) throw new Error("the unknown filter kept " + arows().length);
+pickFilter("Status:", "all problems");
 if (arows().length !== 2) throw new Error("the problems filter kept " + arows().length);
 pickFilter("Status:", "all");
 pickFilter("Runner:", "hcc-dev");

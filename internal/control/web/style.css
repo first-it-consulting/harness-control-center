@@ -1173,7 +1173,15 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
 .chip-cap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 /* The agents tab's status: the pill and the reason beside it, wrapping as
    one unit on a phone. */
-.agent-status { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* The status pill and its reason: one unit, the reason wrapping inside its
+   own box beside the pill rather than dropping to a line of its own. */
+.agent-status { display: inline-flex; flex-wrap: nowrap; gap: 6px; align-items: center; }
+/* A set name in a tool chip: the body face on a subtle accent tint, so it
+   does not read as a package name in the mono tag beside it. The .tool-tag
+   rule sets the mono face with the font shorthand, so this needs the
+   double class to win it. */
+.tool-tag.chip-set { font-family: inherit; font-weight: 500; background: var(--accent-bg);
+  border-color: transparent; color: var(--accent); }
 .chip-cap-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 60vh; overflow-y: auto; }
 .agent-tag, .tool-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; }
