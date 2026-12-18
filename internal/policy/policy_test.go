@@ -326,12 +326,16 @@ func TestRiskTiers(t *testing.T) {
 			"network: {egress: [{host: api.anthropic.com}]}",
 			"network: {egress: [{host: api.anthropic.com}]}\n    tools: {install: [tree]}", 1), RiskSafe,
 			[]string{"may make the runner fetch packages"}},
+		// A named private host is scored with the grant: the flag reaches
+		// the whole LAN, not just the names in the allowlist, so a private
+		// model with a named private host beside it is not low (ADR-0028).
 		{"ping-truenas", base + strings.Replace(strings.Replace(modelOnLan,
 			"credentials: [llm]", "credentials: [llm, truenas]", 1),
 			"egress: [{host: nas.lan, ports: [11434]}]",
-			"egress: [{host: nas.lan, ports: [11434]}, {host: truenas.lan}]", 1), RiskLow, []string{
+			"egress: [{host: nas.lan, ports: [11434]}, {host: truenas.lan}]", 1), RiskMedium, []string{
 			"can connect to 1 named host",
 			"can act with your credentials",
+			"can reach your private network",
 		}},
 		{"my-harness", base + "  permissions:\n    secrets: [{name: db-password, env: PGPASSWORD}]\n", RiskHigh,
 			[]string{"can read secrets itself"}},
@@ -353,6 +357,18 @@ func TestRiskTiers(t *testing.T) {
 `, RiskMedium, []string{
 			"can reach the internet",
 			"uses wildcard hosts",
+		}},
+		// The wildcard really covers the model's host and the rest of the
+		// harness is scored - a named host and a credential that is not the
+		// model's - so the wildcard still wins and the combination is the
+		// exfiltration path: high, with both halves said.
+		{"wildcard over the model host with scored grants", base + `  model: {name: m, endpoint: 'http://llm.example.com:4000', credential: llm}
+  permissions:
+    credentials: [llm, gitlab]
+    network: {egress: [{host: "*.example.com", ports: [4000]}, {host: gitlab.com}]}
+`, RiskHigh, []string{
+			"can reach the internet with your credentials",
+			"can connect to 1 named host",
 		}},
 		// The model's plumbing is said only while it stays the model's:
 		// http to a model on a public host crosses someone else's network.

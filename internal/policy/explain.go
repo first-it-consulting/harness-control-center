@@ -138,17 +138,15 @@ func (e *Engine) Risk() (Risk, []string) {
 		rate(RiskLow, "can start subagents")
 	}
 	if p.Network.AllowPrivateNetworks {
-		// The grant matters when the model does not sit on that network:
-		// then the agent can reach the person's LAN for reasons of its own.
-		// Private names in the allowlist are named hosts like any other -
-		// the allowlist limits them by name, the flag only decides whether
-		// a name's address is reachable at all.
-		if modelPrivate {
-			if !privateNamed {
-				say("its model is on your own network")
-			}
-		} else {
+		// The grant reaches the whole LAN, not just the names in the
+		// allowlist: a named private host, or a model that does not sit on
+		// it, means the agent can reach the person's network for reasons
+		// of its own. Only a private model whose only private reach is the
+		// model itself is said.
+		if privateNamed || !modelPrivate {
 			rate(RiskMedium, "can reach your private network")
+		} else {
+			say("its model is on your own network")
 		}
 	}
 	if len(p.Tools.Install) > 0 {
