@@ -1354,7 +1354,7 @@ function tools(ed) {
           // start of a flex item is trimmed, and "Python— Add" reads as
           // one word.
           open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
-            h("b", {}, s.name + " "), h("span", { class: "muted" }, "· Add")))));
+            h("b", {}, s.name), h("span", { class: "muted sep" }, "· Add")))));
 
     const all = answer.names || [];
     const wanted = typed.trim();
@@ -1389,7 +1389,7 @@ function tools(ed) {
     const listed = answer.mirror === "ok";
     const free = wanted !== "" && !listed && answer.mirror !== "none" && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
-          h("b", {}, "Add " + wanted + " "), h("span", { class: "muted" }, "— checked when the run starts"))
+          h("b", {}, "Add " + wanted), h("span", { class: "muted sep" }, "— checked when the run starts"))
       : null;
     // One row per name the runner answered with. A chosen tool stays
     // visible and says "added" instead of hiding: searching for a name that
@@ -1400,10 +1400,10 @@ function tools(ed) {
       const cls = "picker-row" + (exact ? " picker-exact" : "");
       if (chosen.includes(n)) {
         return h("div", { class: cls + " picker-added", "data-tool": n },
-          h("b", {}, toolLabel(offered.get(n) || n) + " "), h("span", { class: "muted" }, "— added"));
+          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted sep" }, "— added"));
       }
       return h("button", { type: "button", class: cls + " picker-add", "data-tool": n, onclick: () => add(n) },
-        h("b", {}, toolLabel(offered.get(n) || n) + " "), h("span", { class: "muted" }, "— Add"));
+        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted sep" }, "— Add"));
     };
     const kids = [];
     if (answer.failed) {
@@ -1688,7 +1688,10 @@ function mcpRow(ed, item, i, cat) {
         changed(ed, true);
       } }, "Remove"));
   }
-  return h("div", { class: "granted" }, head, ...extra);
+  // The notes and the ways to act wear one row of their own: inline they
+  // ran together ("… to what it may reachChoose toolsRemove").
+  return h("div", { class: "granted" }, head,
+    extra.length > 0 ? h("div", { class: "granted-extra" }, ...extra) : null);
 }
 
 // filterChip is the list's filter button: the chosen words on a chip, the
@@ -1785,7 +1788,7 @@ function mcpPickerDialog(ed) {
     const note = used ? "already added"
       : missing ? "not installed on any runner"
         : s.plugin && holder ? "on " + holder.name : null;
-    return h("label", { class: "list-row check" + (disabled ? " off" : "") }, box,
+    return h("label", { class: "list-row check pick-row" + (disabled ? " off" : "") }, box,
       h("b", {}, s.name),
       h("span", { class: "muted small" }, kindOf(s)),
       h("span", { class: "risk " + s.risk, title: (s.riskWhy || []).join("; ") }, s.risk),
