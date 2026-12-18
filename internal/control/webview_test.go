@@ -657,6 +657,87 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// TestAgentPageSessionChipSwitchesConversation checks that a session chip
+// on the open sessions line switches the conversation below it: the chip
+// is a link, the browser walks the address without remounting the page,
+// and the page has to follow - read the new job, mount the new
+// conversation, move the shown marker - without a reload.
+func TestAgentPageSessionChipSwitchesConversation(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const J = (id, state) => ({ id, harness: "my agent", runner: "r", state, session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z" });
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval")], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 2, waiting: 2 } }];
+  if (path === "/api/runners/r/jobs/s1") return J("s1", "waiting");
+  if (path === "/api/runners/r/jobs/s2") return J("s2", "awaiting_approval");
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+// The conversation is the piece that has to follow the address. The stub's
+// setInterval never fires, so the real viewer would sit on its first paint;
+// this one records what it was mounted for and says so in its own text.
+const mounted = [];
+const sessionView = (d, path) => {
+  mounted.push(path);
+  return h("div", { class: "mock-session" }, "conversation of " + path);
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true,
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The page opens on the newest session, and one conversation is on it.
+if (mounted.join(",") !== "/api/runners/r/jobs/s1") throw new Error("the page opened on: " + mounted.join(","));
+const conv = () => byClass(root, "mock-session");
+if (conv().length !== 1 || !conv()[0].textContent.includes("/jobs/s1")) {
+  throw new Error("the conversation is not the newest session: " + root.textContent.slice(0, 300));
+}
+// The second chip is a link to the other session's address.
+const link2 = walk(root).filter((c) => c.tagName === "a").find((a) => (a.getAttribute("href") || "").endsWith("/s2"));
+if (!link2) throw new Error("no chip for the second session");
+// Walking the address is what a chip click does: the hash changes and the
+// browser fires hashchange. The page must follow it without a reload.
+globalThis.location.hash = link2.getAttribute("href");
+for (const fn of (globalThis.window._l.hashchange || [])) fn({});
+await new Promise((r) => setTimeout(r, 10));
+// The conversation was remounted for the new job, and only one is on it.
+if (mounted.length !== 2 || mounted[1] !== "/api/runners/r/jobs/s2") {
+  throw new Error("the conversation was not remounted for the new session: " + mounted.join(","));
+}
+if (conv().length !== 1 || !conv()[0].textContent.includes("/jobs/s2")) {
+  throw new Error("the conversation did not follow the address: " + root.textContent.slice(0, 300));
+}
+if (!posted.includes("GET /api/runners/r/jobs/s2")) {
+  throw new Error("the page did not read the new job: " + posted.join(","));
+}
+// The shown marker moved with the conversation.
+const shown = byClass(root, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
+if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
+const shownLink = walk(shown[0]).find((c) => c.tagName === "a");
+if (!shownLink || !shownLink.getAttribute("href").endsWith("/s2")) {
+  throw new Error("the shown marker did not move: " + (shownLink ? shownLink.getAttribute("href") : "none"));
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestRunNowOpenSessionGate checks the decision a run now on an agent that
 // already has a session open is: continuing that session is the safe way
 // through and the first button, starting anyway says what it costs, and

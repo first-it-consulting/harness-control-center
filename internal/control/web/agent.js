@@ -43,8 +43,15 @@ export const TAB_IDS = TABS.map((t) => t.id);
 // lose unsaved work: one slot, replaced by each mount, so a page that is
 // gone never answers for a page that is not.
 let leaveGuard = null;
+// followAddress is the same slot for the other half of the address: a
+// session chip is a link, and the browser walks to it without remounting
+// the page, so the mounted page re-reads the runner and the job from it.
+let followAddress = null;
 if (typeof window !== "undefined" && window.addEventListener) {
-  window.addEventListener("hashchange", () => { if (leaveGuard) leaveGuard(); });
+  window.addEventListener("hashchange", () => {
+    if (leaveGuard) leaveGuard();
+    if (followAddress) followAddress();
+  });
 }
 
 // setKids replaces a node's children, skipping the empty ones: the editor
@@ -556,6 +563,33 @@ export function agentView(deps, opts) {
     });
   }
   leaveGuard = guardLeave;
+
+  // followAddressNow re-reads the address into the mounted page: a session
+  // chip links to #/agent/<name>/<runner>/<id>, and by the time a
+  // hashchange fires the browser has already walked there - without this
+  // the conversation keeps the job the page mounted with until a reload.
+  // The old conversation's own loops stop when the panel replaces them.
+  function followAddressNow() {
+    if (!root.isConnected) return;
+    let parts;
+    try {
+      parts = (location.hash || "").replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+    } catch {
+      return; // a malformed address names nothing; the page keeps what it has
+    }
+    if (parts[0] !== "agent" || parts[1] !== harness) return;
+    // A word that names a tab is the tab's own business (the route answers
+    // it with a setTab); only a runner and a job name a conversation.
+    if (TAB_IDS.includes(parts[2])) return;
+    const r = parts[2] || "";
+    const i = parts[3] || "";
+    if (r === runner && i === id) return;
+    runner = r;
+    id = i;
+    sessionMounted = null;
+    load().catch(() => {});
+  }
+  followAddress = followAddressNow;
 
   // drawSettings mounts the edit form once, the first time the Settings
   // tab is worn: the form reads a dozen things and a person who never
