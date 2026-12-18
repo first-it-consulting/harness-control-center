@@ -520,7 +520,12 @@ async function agentPage(harness, runner, id) {
   show(root);
   // The sidebar lights this agent's own sub-row, as the mockup has it.
   shell.setActiveNav("agents", harness);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun },
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun,
+    // A settled page stops its poll so a finished run is not asked about
+    // twice a second; a run begun from the page, or an address walked to,
+    // wakes it again through this hook, or the new run is read once and
+    // then frozen until a reload.
+    wake: () => { if (!refresh && page.root.isConnected) every(2000, tick); } },
     { harness, runner: r, id: j, tab, root });
   liveAgent = { harness, root, setTab: page.setTab };
   const tick = async () => {

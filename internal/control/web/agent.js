@@ -141,7 +141,7 @@ export function agentHash(job) {
 // is the run the page would have begun. getKnown answers the job the caller
 // last saw this agent on - the page reads its own, the list reads its row.
 export function makeAgentRunner(deps) {
-  const { api, say, fail, harness, remote, confirmRun, getKnown } = deps;
+  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted } = deps;
 
   // get runs one call and answers fallback instead of throwing: one dead
   // runner must not blank the answer.
@@ -251,6 +251,10 @@ export function makeAgentRunner(deps) {
       }
       say("Started.");
       location.hash = agentHash({ harness, runner: r.runner, id: r.id });
+      // The start answer is the page's cue to read again at once: the
+      // address follows it, and a page that was settled and stopped its
+      // poll must not stay frozen on the run that just ended.
+      if (onStarted) onStarted(r);
     } catch (err) {
       if (err && err.data && err.data.needPassword) {
         // Its credentials are copied to the runner first, which may need a
@@ -311,7 +315,7 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
   let description = null; // read once: the harness description rarely moves
@@ -405,11 +409,33 @@ export function agentView(deps, opts) {
 
   let busy = false;
 
+  // wakePage is what a change on this page answers with: read the page
+  // again, and wake the poll if it has stopped. A settled page stops its
+  // poll (app.js), so a run begun from here - or an address walked to -
+  // must wake it again, or the new run is read once and then frozen.
+  function wakePage() {
+    load().catch(() => {});
+    if (wake) wake();
+  }
+
+  // The start answer names the run that began: the page follows it at once,
+  // so the new job is what is read next - and the address that follows it
+  // finds the page already there.
+  function onStarted(r) {
+    if (r && r.runner) {
+      runner = r.runner;
+      id = r.id;
+      sessionMounted = null;
+    }
+    wakePage();
+  }
+
   // The Run now path, shared with the All agents list's row menu: the page
   // reads its own last job for where the run would go.
   const { runNow } = makeAgentRunner({
     api, say, fail, harness, remote, confirmRun,
     getKnown: () => known,
+    onStarted,
   });
 
   // load reads the page again. One at a time: a runner that answers slower
@@ -587,7 +613,7 @@ export function agentView(deps, opts) {
     runner = r;
     id = i;
     sessionMounted = null;
-    load().catch(() => {});
+    wakePage();
   }
   followAddress = followAddressNow;
 

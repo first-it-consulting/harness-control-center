@@ -738,6 +738,104 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestRunNowStartsThePageAgain checks that the start answer is the page's
+// cue to read again at once: makeAgentRunner hands the new run to onStarted,
+// so a caller that owns a page can follow it without waiting for a poll.
+func TestRunNowStartsThePageAgain(t *testing.T) {
+	runViewTest(t, `
+const { makeAgentRunner } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agents" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runs") return { runner: "r", id: "s3" };
+  return {};
+};
+const started = [];
+const runner = makeAgentRunner({
+  h, api, say: () => {}, fail: (e) => { throw e; }, harness: "my agent", remote: false,
+  confirmRun: async () => true, getKnown: () => ({ runner: "r" }),
+  onStarted: (r) => { started.push(r); },
+});
+await runner.runNow();
+if (started.length !== 1) throw new Error("the start answer reached the caller " + started.length + " times");
+if (!started[0] || started[0].id !== "s3" || started[0].runner !== "r") {
+  throw new Error("the start answer named: " + JSON.stringify(started[0]));
+}
+if (location.hash !== "#/agent/my%20agent/r/s3") throw new Error("the address does not name the new run: " + location.hash);
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentPageRunNowShowsTheNewRun checks that after Run now the page shows
+// the new run at once: the start answer reads the page again (the new job,
+// the open sessions line, the shown marker) and wakes the poll a settled
+// page had stopped, without a reload.
+func TestAgentPageRunNowShowsTheNewRun(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const J = (id, state, session) => ({ id, harness: "my agent", runner: "r", state, session: Boolean(session),
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z" });
+let started = false;
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: started ? [J("s3", "waiting", true), J("old", "succeeded", false)] : [J("old", "succeeded", false)], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 1 } }];
+  if (path === "/api/runners/r/jobs/old") return J("old", "succeeded", false);
+  if (path === "/api/runners/r/jobs/s3") return J("s3", "waiting", true);
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path === "/api/runs") { started = true; return { runner: "r", id: "s3" }; }
+  return {};
+};
+const sessionView = (d, path) => h("div", { class: "mock-session" }, "conversation of " + path);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+let wakes = 0;
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => { wakes++; },
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The page opens on the finished run: settled, and nothing open to show.
+if (byClass(root, "agent-open-line").length !== 0) throw new Error("a finished run wears an open sessions line");
+const runBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "Run now");
+if (!runBtn) throw new Error("no Run now button");
+runBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+// The start answer read the page again at once and woke the poll.
+if (wakes !== 1) throw new Error("the start answer woke the poll " + wakes + " times");
+if (!posted.includes("GET /api/runners/r/jobs/s3")) {
+  throw new Error("the page did not read the new job: " + posted.join(","));
+}
+const line = byClass(root, "agent-open-line")[0];
+if (!line || !line.textContent.includes("1 open session:")) {
+  throw new Error("the new session is not in the open sessions line: " + root.textContent.slice(0, 300));
+}
+const shown = byClass(root, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
+if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
+const shownLink = walk(shown[0]).find((c) => c.tagName === "a");
+if (!shownLink || !shownLink.getAttribute("href").endsWith("/s3")) {
+  throw new Error("the shown marker did not move to the new run");
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestRunNowOpenSessionGate checks the decision a run now on an agent that
 // already has a session open is: continuing that session is the safe way
 // through and the first button, starting anyway says what it costs, and
