@@ -2749,7 +2749,10 @@ const clickTab = (name) => {
   b.click();
 };
 const root = globalThis.__page;
-const headEl = root.childNodes[0];
+// The head block is the root's first child: the title, the meta and the
+// tabs inside it, then the panels - overview 1, settings 2, tools 3,
+// used by 4 - as the root's stack gap falls outside the block.
+const headEl = root.childNodes[0].childNodes[0];
 const h1 = byTag(headEl, "h1")[0];
 if (!h1 || h1.textContent !== "github") throw new Error("the head is not titled with the server's name");
 // The head acts like the agent's and the runner's: the bordered dots at
@@ -2760,18 +2763,18 @@ const headDots = byTag(headEl, "button").find((b) => (b.getAttribute("aria-label
 if (!headDots || !cls(headDots).includes("button")) throw new Error("the head has no bordered dots");
 // The meta line: kind, where it runs, who names it, when a probe
 // last answered.
-const metaEl = root.childNodes[1];
+const metaEl = root.childNodes[0].childNodes[1];
 if (!hasText(metaEl, "Remote")) throw new Error("the meta does not say the kind");
 if (!hasText(metaEl, "api.github.com")) throw new Error("the meta does not say the host");
 if (!hasText(metaEl, "used by 1 agent")) throw new Error("the meta does not say who uses it");
 if (!hasText(metaEl, "last tested")) throw new Error("the meta does not say when it was tested");
 const tabBtns = byTag(root, "button").filter((b) => cls(b).includes("tab")).map((b) => b.textContent);
 if (tabBtns.join("/") !== "Overview/Settings/Tools/Used by") throw new Error("the tabs read " + tabBtns.join("/"));
-if (panel(5).hidden || !panel(3).hidden) throw new Error("the Tools tab is not the one picked");
+if (panel(3).hidden || !panel(1).hidden) throw new Error("the Tools tab is not the one picked");
 
 // The Tools tab: what the probe learned, and the button that probes
 // again - with the runner the tab chose, so the dialog does not ask.
-const tools = panel(5);
+const tools = panel(3);
 if (!hasText(tools, "Server version 1.2.0")) throw new Error("the tools tab does not carry the version");
 if (hasText(tools, "Last tested on")) throw new Error("the tools tab repeats the meta line");
 if (!hasText(tools, "create_issue") || !hasText(tools, "Open an issue")) throw new Error("the cached tools are not listed");
@@ -2806,7 +2809,7 @@ if (!hasText(tools, "2.0.0") || !hasText(tools, "list_prs")) throw new Error("th
 // The Overview: what it is, with the egress rule the policy enforces;
 // the risk with its reasons; the environment with the secret reference.
 clickTab("Overview");
-const over = panel(3);
+const over = panel(1);
 if (!hasText(over, "What it is")) throw new Error("the overview has no what-it-is card");
 if (!hasText(over, "must be allowed to reach api.github.com")) throw new Error("the overview does not say the egress rule");
 if (!hasText(over, "Picking the server in the agent's Settings adds that")) throw new Error("the egress sentence does not say what picking it does");
@@ -2821,7 +2824,7 @@ if (!hasText(over, "PLAIN — x")) throw new Error("the plain env value is not s
 // a clean form does not save, and the save writes the YAML the catalogue
 // holds - no name, the address names it.
 clickTab("Settings");
-let settings = panel(4);
+let settings = panel(2);
 const nameIn = byTag(settings, "input").find((i) => i.getAttribute("pattern"));
 if (!nameIn || nameIn.value !== "github" || !nameIn.disabled) throw new Error("the name field is not the saved, locked name");
 const urlIn = byTag(settings, "input").find((i) => i.getAttribute("placeholder") === "https://api.github.com/mcp");
@@ -2845,7 +2848,7 @@ if (!said.some((t) => t === "Saved github.")) throw new Error("the save says not
 
 // The YAML mode wears the emitted entry; editing it and switching back
 // asks first, and the form comes back from the saved entry.
-settings = panel(4);
+settings = panel(2);
 const yamlBtn = byTag(settings, "button").find((b) => b.textContent === "YAML");
 yamlBtn.click();
 const ta = byTag(settings, "textarea")[0];
@@ -2857,14 +2860,14 @@ ta.value = "url: https://typed.example/mcp\n";
 ta.fire("input");
 byTag(settings, "button").find((b) => b.textContent === "Form").click();
 await settle();
-const ta2 = byTag(panel(4), "textarea")[0];
+const ta2 = byTag(panel(2), "textarea")[0];
 if (!ta2.hidden) throw new Error("the form mode did not close the YAML");
-const urlIn2 = byTag(panel(4), "input").find((i) => i.getAttribute("placeholder") === "https://api.github.com/mcp");
+const urlIn2 = byTag(panel(2), "input").find((i) => i.getAttribute("placeholder") === "https://api.github.com/mcp");
 if (!urlIn2 || urlIn2.value !== "https://api.github.com/mcp") throw new Error("the form did not come back from the saved entry");
 
 // The Used by tab links the agents that name the server.
 clickTab("Used by");
-const used = panel(6);
+const used = panel(4);
 if (!hasText(used, "daily-report")) throw new Error("the used-by list misses the agent");
 const usedLink = byTag(used, "a")[0];
 if (!usedLink || usedLink.getAttribute("href") !== "#/harness/daily-report") throw new Error("the used-by link does not lead to the agent");
@@ -2881,13 +2884,13 @@ const sseHead = globalThis.__page.childNodes[0];
 const sseTest = byTag(sseHead, "button").find((b) => b.textContent === "Test");
 if (!sseTest || sseTest.getAttribute("disabled") === null) throw new Error("the SSE server's Test is not disabled");
 if (!(sseTest.getAttribute("title") || "").includes("SSE")) throw new Error("the disabled Test does not say why");
-const sseTools = panel(5);
+const sseTools = panel(3);
 if (!hasText(sseTools, "Test is not available for SSE servers.")) throw new Error("the SSE server does not say the test is unavailable");
 if (byTag(sseTools, "button").some((b) => b.textContent.startsWith("Test on"))) throw new Error("the SSE server has a test button");
 if (!hasText(sseTools, "The last test failed")) throw new Error("the failed test is not shown");
 if (!hasText(sseTools, "the server did not answer initialize")) throw new Error("the failure does not carry its reason");
 clickTab("Overview");
-if (!hasText(panel(3), "SSE cannot be filtered")) throw new Error("the SSE overview does not say it cannot be filtered");
+if (!hasText(panel(1), "SSE cannot be filtered")) throw new Error("the SSE overview does not say it cannot be filtered");
 
 // The plugin server's risk is the plugin's own, linked to the runner
 // that holds it; its tools tab says it was never tested.
@@ -2895,7 +2898,7 @@ srv = { name: "gh-plugin", plugin: "gh-plugin", risk: "safe", riskWhy: [], usedB
 RUNNERS[0].plugins = [{ name: "gh-plugin", type: "mcp-server", version: "1.2.3" }];
 await mcpServerPage(ui, "gh-plugin", "overview");
 await settle();
-const over3 = panel(3);
+const over3 = panel(1);
 if (!byTag(over3, "span").some((s) => cls(s).includes("pill") && s.textContent === "plugin")) {
   throw new Error("the plugin server does not wear the neutral pill");
 }
@@ -2904,15 +2907,15 @@ const runnerLink = byTag(over3, "a").find((a) => (a.getAttribute("href") || "").
 if (!runnerLink || !cls(runnerLink).includes("link-button")) throw new Error("the plugin risk does not link to the runner");
 if (!hasText(over3, "Runs the plugin gh-plugin in a sandbox of its own")) throw new Error("the plugin overview does not say what it runs");
 clickTab("Tools");
-if (!hasText(panel(5), "Never tested")) throw new Error("the untested plugin does not say so");
+if (!hasText(panel(3), "Never tested")) throw new Error("the untested plugin does not say so");
 clickTab("Used by");
-if (!hasText(panel(6), "No agent names it yet")) throw new Error("the unused plugin does not say so");
+if (!hasText(panel(4), "No agent names it yet")) throw new Error("the unused plugin does not say so");
 
 // The package server says whether its version is pinned.
 srv = { name: "gh-package", command: "npx", args: ["@modelcontextprotocol/server-github@2025.4.8"], risk: "low", riskWhy: ["pinned package"], usedBy: [] };
 await mcpServerPage(ui, "gh-package", "overview");
 await settle();
-if (!hasText(panel(3), "Pinned to that version.")) throw new Error("the pinned package does not say so");
+if (!hasText(panel(1), "Pinned to that version.")) throw new Error("the pinned package does not say so");
 
 // A long tool list folds: the first twenty, the search over names and
 // descriptions, and the show-all that lifts the cap.
@@ -2921,7 +2924,7 @@ srv = { name: "many-tools", url: "https://many.example/mcp", type: "http", risk:
     tools: Array.from({ length: 40 }, (_, i) => ({ name: "tool_" + i, description: "does thing " + i })) } };
 await mcpServerPage(ui, "many-tools", "tools");
 await settle();
-const mt = panel(5);
+const mt = panel(3);
 const toolRows = () => byTag(mt, "div").filter((d) => cls(d).includes("tool-row"));
 if (toolRows().length !== 20) throw new Error("the long list is not folded to 20: " + toolRows().length);
 const firstName = byTag(toolRows()[0], "span").find((s) => cls(s).includes("tool-name"));

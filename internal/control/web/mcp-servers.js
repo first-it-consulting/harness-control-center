@@ -851,6 +851,11 @@ export async function mcpServerPage(ui, name, tab0) {
   const head = h("div", { class: "agent-top" });
   const meta = h("div", { class: "agent-meta" });
   const tabBar = h("div", {});
+  // The head block wears one plain div, as the agent's and the runner's
+  // do: the title, the meta and the tabs keep the rhythm their own
+  // margins draw, and the root's stack gap falls between the block and
+  // the panels, never inside it.
+  const headBlock = h("div", {}, head, meta, tabBar);
   const panels = {
     overview: h("div", { class: "stack" }),
     settings: h("div", { class: "stack" }),
@@ -862,7 +867,7 @@ export async function mcpServerPage(ui, name, tab0) {
     for (const k of Object.keys(panels)) panels[k].hidden = k !== id;
     set(tabBar, tabs(h, TABS, tab, pick));
   };
-  show(h("section", { class: "mcp-root" }, head, meta, tabBar,
+  show(h("section", { class: "mcp-root" }, headBlock,
     panels.overview, panels.settings, panels.tools, panels.used));
   pick(tab);
 

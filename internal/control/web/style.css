@@ -450,7 +450,7 @@ a.card:hover { border-color: var(--muted); }
 .home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
