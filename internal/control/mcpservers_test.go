@@ -436,6 +436,83 @@ func TestImportStoresSecretsWriteOnly(t *testing.T) {
 	}
 }
 
+// TestCatalogueGETNeverReturnsValues checks what the catalogue's reads
+// answer after an import carried literals: the list and the single entry
+// name the secrets and credentials the literals moved to, and carry no
+// value - a literal lives in the store alone.
+func TestCatalogueGETNeverReturnsValues(t *testing.T) {
+	ts := newTestServer(t)
+	const (
+		litEnv = "fake_env_literal_value"
+		litHdr = "Bearer fake_header_value"
+	)
+	origin := "http://" + host
+	block := `{"mcpServers":{` +
+		`"notes":{"command":"npx","env":{"TOKEN":"` + litEnv + `"}},` +
+		`"github":{"type":"http","url":"https://api.github.com/mcp","headers":{"Authorization":"` + litHdr + `"}}` +
+		`}}`
+	body, err := json.Marshal(map[string]any{"json": block, "confirm": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := map[string]string{"Origin": origin, "Content-Type": "application/json"}
+	rec := ts.raw(http.MethodPost, "/api/mcp-servers/import", string(body), hdr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body.String())
+	}
+	// The list: names of what the literals moved to, never the values.
+	rec = ts.raw(http.MethodGet, "/api/mcp-servers", "", hdr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: %d", rec.Code)
+	}
+	for _, lit := range []string{litEnv, litHdr} {
+		if strings.Contains(rec.Body.String(), lit) {
+			t.Error("the list carries a literal")
+		}
+	}
+	var list struct {
+		Servers []mcpServerView `json:"servers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Servers) != 2 {
+		t.Fatalf("servers = %+v", list.Servers)
+	}
+	byName := map[string]mcpServerView{}
+	for _, v := range list.Servers {
+		byName[v.Name] = v
+	}
+	if byName["github"].Credential != "github" {
+		t.Errorf("github credential = %q", byName["github"].Credential)
+	}
+	if byName["notes"].Env["TOKEN"] != (spec.EnvValue{Secret: "notes-token"}) {
+		t.Errorf("notes env = %+v", byName["notes"].Env)
+	}
+	// The single entry says the same, and an unknown name is a 404.
+	rec = ts.raw(http.MethodGet, "/api/mcp-servers/github", "", hdr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get one: %d", rec.Code)
+	}
+	for _, lit := range []string{litEnv, litHdr} {
+		if strings.Contains(rec.Body.String(), lit) {
+			t.Error("the single entry carries a literal")
+		}
+	}
+	var one struct {
+		Server mcpServerView `json:"server"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &one); err != nil {
+		t.Fatal(err)
+	}
+	if one.Server.Name != "github" || one.Server.Credential != "github" || one.Server.Risk == "" {
+		t.Errorf("server = %+v", one.Server)
+	}
+	if code := ts.do(http.MethodGet, "/api/mcp-servers/nowhere", nil, nil); code != http.StatusNotFound {
+		t.Errorf("get unknown: %d", code)
+	}
+}
+
 func TestCheckResolvesMCP(t *testing.T) {
 	ts := newTestServer(t)
 	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {

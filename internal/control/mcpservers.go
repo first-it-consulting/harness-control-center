@@ -405,6 +405,31 @@ func (s *Server) mcpServersList(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"servers": out})
 }
 
+// mcpServerGet answers GET /api/mcp-servers/{name}: one entry as the
+// list shows it, or a 404. What an entry holds is a reference or a plain
+// value - a literal secret never gets here, the store keeps it.
+func (s *Server) mcpServerGet(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	s.mcpMu.Lock()
+	f, err := s.loadMCPServers()
+	s.mcpMu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	srv, ok := f.Servers[name]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no MCP server called " + name})
+		return
+	}
+	risk, why := policy.RateMCPServer(srv)
+	v := mcpServerView{MCPServer: srv, UsedBy: s.mcpUsedByMap()[name], Risk: risk.String(), RiskWhy: why}
+	if c, ok := f.ToolsCache[name]; ok {
+		v.ToolsCache = &c
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"server": v})
+}
+
 // mcpServerPut saves one catalogue entry, {"yaml": <the entry>}. The
 // entry is checked as a harness's server is checked, with no harness
 // around it: whether it may be reached is the using harness's business,

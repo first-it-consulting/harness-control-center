@@ -266,6 +266,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("DELETE /api/credentials/{name}", s.credentialDelete)
 	mux.HandleFunc("POST /api/credentials/{name}/copy", s.credentialCopy)
 	mux.HandleFunc("GET /api/mcp-servers", s.mcpServersList)
+	mux.HandleFunc("GET /api/mcp-servers/{name}", s.mcpServerGet)
 	mux.HandleFunc("PUT /api/mcp-servers/{name}", s.mcpServerPut)
 	mux.HandleFunc("DELETE /api/mcp-servers/{name}", s.mcpServerDelete)
 	mux.HandleFunc("POST /api/mcp-servers/import", s.mcpServersImport)
