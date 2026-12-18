@@ -712,18 +712,41 @@ function addDialog(page) {
     });
     const preview = h("div", {});
     let last = null;
+    // A block that reuses names the store already holds is saved only
+    // with the trust asked for beside the warning: the block came from
+    // somewhere else, and handing your secrets to a server it names is
+    // a person's decision.
+    let trusted = false;
     const doPreview = async () => {
       set(problem);
       set(preview);
       last = null;
+      trusted = false;
       try {
         last = await api("POST", "/api/mcp-servers/import", { json: ta.value });
         const servers = last.servers || [];
+        const reused = last.reused || [];
+        const addBtn = h("button", { class: "primary", type: "button", onclick: () => doImport(ta) },
+          "Add " + servers.length + " server" + (servers.length === 1 ? "" : "s"));
+        addBtn.disabled = reused.length > 0;
+        const trust = h("input", { type: "checkbox", onchange: () => {
+          trusted = trust.checked;
+          addBtn.disabled = reused.length > 0 && !trusted;
+        } });
         set(preview,
           h("div", { class: "card" }, h("h3", { class: "card-title" }, "What the block means"),
             servers.map((s) => h("div", { class: "list-row" },
               h("div", { class: "list-main" }, h("strong", {}, s.name),
                 h("div", { class: "muted small" }, kindOf(s) + " · risk " + s.risk)))),
+            reused.length > 0
+              ? h("div", { class: "warn-box" },
+                h("p", {}, "This block uses secrets you already have: ",
+                  reused.map((x, i) => h("span", {},
+                    (i ? ", " : "") + x.name + " (server " + x.server + ", " +
+                    (x.env ? "env " + x.env : "header " + x.header) + ")")),
+                  ". Only keep this if you trust where the block came from."),
+                h("label", { class: "check" }, trust, " I trust this block"))
+              : null,
             (last.secrets || []).length > 0
               ? h("p", {}, "Stored write-only as secrets: ", h("span", { class: "mono" }, last.secrets.join(", ")), ". Their values go to the store and are never shown again.")
               : null,
@@ -732,7 +755,7 @@ function addDialog(page) {
               : null,
             (last.notes || []).length > 0 ? h("ul", { class: "explain" }, last.notes.map((x) => h("li", {}, x))) : null,
             servers.length > 0
-              ? h("div", { class: "actions" }, h("button", { class: "primary", type: "button", onclick: () => doImport(ta) }, "Add " + servers.length + " server" + (servers.length === 1 ? "" : "s")))
+              ? h("div", { class: "actions" }, addBtn)
               : h("p", { class: "muted" }, "The block carries no servers.")));
       } catch (err) {
         set(problem, errBox(h, err.message));
@@ -741,7 +764,7 @@ function addDialog(page) {
     const doImport = async (area) => {
       set(problem);
       try {
-        const r = await api("POST", "/api/mcp-servers/import", { json: area.value, confirm: true });
+        const r = await api("POST", "/api/mcp-servers/import", { json: area.value, confirm: true, trust: trusted });
         dialog.close();
         say("Added " + ((r.servers || []).length) + " server" + ((r.servers || []).length === 1 ? "" : "s") + ".");
         page.reload();

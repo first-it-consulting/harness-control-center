@@ -96,17 +96,33 @@ func importTokenQuery(query string) bool {
 // block. Servers are ready to store; the literals the block carried are
 // listed apart so the caller can move them into the write-only stores
 // first - a literal never belongs in mcp-servers.yaml, a harness, a log
-// or an API answer. On any error the result is empty: a failed import
-// stores nothing.
+// or an API answer. Reused lists the references to names the store
+// already holds: a block from somewhere else that reuses your secrets is
+// a decision a person makes, not the importer. On any error the result
+// is empty: a failed import stores nothing.
 type ImportResult struct {
 	Servers []MCPServer
 	Secrets []ImportedSecret
 	// Credentials are the literals of remote servers' headers, one per
 	// server at most (a server carries one credential).
 	Credentials []ImportedCredential
+	// Reused are the references to secrets and credentials the store
+	// already holds, apart from the names the block created.
+	Reused []ImportedReuse
 	// Notes say what the import did beyond copying: a renamed server, a
 	// client-specific key it ignored. They name keys, never values.
 	Notes []string
+}
+
+// ImportedReuse is one reference in a pasted block to a secret or
+// credential the store already holds: Env is the environment variable of
+// an env reference, Header the header of a credential reference, and the
+// other is empty. Name is the store's name - a name, never a value.
+type ImportedReuse struct {
+	Server string `json:"server"`
+	Env    string `json:"env,omitempty"`
+	Header string `json:"header,omitempty"`
+	Name   string `json:"name"`
 }
 
 // ImportedSecret is one literal environment value moved out of a pasted
@@ -131,10 +147,12 @@ type ImportedCredential struct {
 }
 
 // importState collects what one ImportMCPServers call reads, as it
-// reads it: the result so far, and which "server.KEY" claimed each
-// secret name (two variables of different servers may fold alike).
+// reads it: the result so far, the store lookup the references are
+// checked against, and which "server.KEY" claimed each secret name (two
+// variables of different servers may fold alike).
 type importState struct {
 	res      ImportResult
+	known    func(name string) bool
 	secretBy map[string]string
 }
 
@@ -143,12 +161,17 @@ type importState struct {
 // - into hcc servers. A literal token is not hcc's: every env literal
 // becomes a {secret: …} reference and every header literal a credential,
 // with the literals listed in the result for the caller to store
-// write-only. Keys the standard format does not know are client-specific
+// write-only. A reference - {"secret": NAME} or {"credential": NAME} -
+// is checked against known, the store's own lookup: a name the store
+// does not hold is refused, and one it does hold is listed in the
+// result's Reused for the person to trust, because a block from
+// somewhere else reusing your secrets is their decision, not the
+// importer's. Keys the standard format does not know are client-specific
 // (disabled, autoApprove, …): they are noted and dropped, never guessed
 // at. The type a client spells "streamable-http" (or "streamableHttp")
 // is read as http, with a note. Everything else a server cannot be is an
 // error, and no error ever carries a value from the block.
-func ImportMCPServers(data []byte) (ImportResult, error) {
+func ImportMCPServers(data []byte, known func(name string) bool) (ImportResult, error) {
 	if len(data) > MaxImportBytes {
 		return ImportResult{}, fmt.Errorf("a pasted block is at most %d KiB", MaxImportBytes/1024)
 	}
@@ -189,7 +212,12 @@ func ImportMCPServers(data []byte) (ImportResult, error) {
 		return ImportResult{}, fmt.Errorf("a block carries at most %d servers", MaxImportServers)
 	}
 
-	st := importState{secretBy: map[string]string{}}
+	// No lookup means no store to check against, and a reference to a
+	// name nothing can vouch for is refused: deny by default.
+	if known == nil {
+		known = func(string) bool { return false }
+	}
+	st := importState{known: known, secretBy: map[string]string{}}
 	var errs []error
 	var servers []MCPServer
 	byName := map[string]string{}
@@ -253,6 +281,18 @@ func ImportMCPServers(data []byte) (ImportResult, error) {
 	st.res.Servers = servers
 	slices.SortFunc(st.res.Secrets, func(a, b ImportedSecret) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(st.res.Credentials, func(a, b ImportedCredential) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(st.res.Reused, func(a, b ImportedReuse) int {
+		if c := strings.Compare(a.Server, b.Server); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Env, b.Env); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Header, b.Header)
+	})
 	slices.Sort(st.res.Notes)
 	return st.res, nil
 }
@@ -383,6 +423,15 @@ func importEnv(st *importState, add func(string, string), s *MCPServer, raw json
 			continue
 		}
 		if v.Secret != "" {
+			// A reference to a name the store does not hold names a
+			// secret that does not exist: refuse it, in words that
+			// carry no value. One the store does hold is the person's
+			// decision, so it is listed for them to trust.
+			if !st.known(v.Secret) {
+				add(".env."+k, fmt.Sprintf("no secret named %q", v.Secret))
+				continue
+			}
+			st.res.Reused = append(st.res.Reused, ImportedReuse{Server: s.Name, Env: k, Name: v.Secret})
 			if s.Env == nil {
 				s.Env = map[string]EnvValue{}
 			}
@@ -456,5 +505,12 @@ func importHeaders(st *importState, add func(string, string), s *MCPServer, raw 
 		add(".headers."+k, `a header {"credential": NAME} needs a name`)
 		return
 	}
+	// As an env reference: a name the store does not hold is refused,
+	// and one it does hold is listed for the person to trust.
+	if !st.known(v) {
+		add(".headers."+k, fmt.Sprintf("no credential named %q", v))
+		return
+	}
+	st.res.Reused = append(st.res.Reused, ImportedReuse{Server: s.Name, Header: k, Name: v})
 	s.Credential = v
 }

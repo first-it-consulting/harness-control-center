@@ -195,6 +195,28 @@ func (s *Server) credentialDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"credential": name})
 }
 
+// mcpStoreNames is the credential store's names, for the import's
+// references: a pasted block may name one, and only the store can say
+// whether it holds it - a name it does not hold is refused by the import,
+// and one it does hold is listed for the person to trust.
+func (s *Server) mcpStoreNames() (map[string]bool, error) {
+	s.credMu.Lock()
+	defer s.credMu.Unlock()
+	store, _, _ := s.storePaths()
+	if err := s.ensureStore(); err != nil {
+		return nil, err
+	}
+	have, err := credentials.List(store)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool, len(have))
+	for _, e := range have {
+		names[e.Name] = true
+	}
+	return names, nil
+}
+
 // storeImported writes the literals an import moved out of a pasted block
 // into the stores, write-only: each env literal as a secret of the agent,
 // each header literal as a credential of its host. A name the store

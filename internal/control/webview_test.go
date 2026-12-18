@@ -2642,6 +2642,87 @@ if (!hasText(dialog, "No runner has an mcp-server plugin yet.")) throw new Error
 console.log("OK");
 `
 
+// TestWebMCPServerImportTrustGate checks the paste way's answer to a
+// block that reuses names the store already holds: the warning block
+// names them, the Add button stays shut until "I trust this block" is
+// ticked, and the save carries the trust.
+func TestWebMCPServerImportTrustGate(t *testing.T) {
+	runViewTest(t, `
+const { mcpServersView } = await import(new URL("__MCP_JS__"));
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const imports = [];
+const api = async (method, path, body) => {
+  if (path === "/api/mcp-servers" && method === "GET") return { servers: [] };
+  if (path === "/api/credentials" && method === "GET") return { credentials: [] };
+  if (path === "/api/runners" && method === "GET") return [];
+  if (method === "POST" && path === "/api/mcp-servers/import") {
+    imports.push(body);
+    if (!body.confirm) {
+      return {
+        servers: [{ name: "pasted", url: "https://p.example/mcp", type: "http", risk: "low", riskWhy: [], usedBy: [] }],
+        reused: [{ server: "pasted", env: "GITHUB_PAT", name: "github-pat" }],
+      };
+    }
+    return { servers: [{ name: "pasted" }] };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false || k === "") continue;
+      el.append(k);
+    }
+  },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+await mcpServersView(ui);
+await settle();
+const root = globalThis.__page;
+byTag(root, "button").find((b) => b.textContent === "+ Add MCP server").click();
+const clickBtn = (text) => {
+  const b = byTag(dialog, "button").find((x) => x.textContent === text);
+  if (!b) throw new Error("the dialog has no " + text + " button");
+  b.click();
+};
+clickBtn("Paste config");
+const ta = byTag(dialog, "textarea")[0];
+ta.value = '{"mcpServers":{"pasted":{"type":"http","url":"https://p.example/mcp","env":{"GITHUB_PAT":{"secret":"github-pat"}}}}}';
+clickBtn("Preview");
+await settle();
+const want = "This block uses secrets you already have: github-pat (server pasted, env GITHUB_PAT). Only keep this if you trust where the block came from.";
+if (!hasText(dialog, want)) throw new Error("the warning block is missing: " + dialog.textContent.slice(0, 400));
+const add = byTag(dialog, "button").find((b) => (b.textContent || "").startsWith("Add "));
+if (!add) throw new Error("the preview has no Add button");
+if (add.disabled !== true) throw new Error("the Add button is open before the trust");
+const trust = byTag(dialog, "input").find((i) => i.getAttribute("type") === "checkbox");
+if (!trust) throw new Error("the warning carries no trust tick");
+trust.checked = true;
+trust.fire("change");
+if (add.disabled !== false) throw new Error("the trust tick left the Add button shut");
+clickBtn("Add 1 server");
+await settle();
+if (imports.length !== 2) throw new Error("the save posted " + (imports.length - 1) + " times");
+if (imports[1].confirm !== true || imports[1].trust !== true) {
+  throw new Error("the save did not carry the trust: " + JSON.stringify(imports[1]));
+}
+console.log("OK");
+`, map[string]string{"MCP_JS": "mcp-servers.js"})
+}
+
 // TestWebMCPServerPage checks one server's page: the head with its
 // bordered dots, its primary Test and its meta line (kind, where it runs,
 // who names it, when a probe last answered), the tabs, and each tab's own

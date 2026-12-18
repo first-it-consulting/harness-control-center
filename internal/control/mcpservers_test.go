@@ -447,6 +447,75 @@ func TestImportStoresSecretsWriteOnly(t *testing.T) {
 	}
 }
 
+// TestImportReusedRefsGate checks the import's answer to a block that
+// reuses names the store already holds: the preview lists them apart from
+// the names the block creates, a reference to a name the store does not
+// hold is refused, and saving a reused block without the trust the dialog
+// asked for is refused too.
+func TestImportReusedRefsGate(t *testing.T) {
+	ts := newTestServer(t)
+	store, secrets, _ := ts.s.storePaths()
+	if err := ts.s.ensureStore(); err != nil {
+		t.Fatal(err)
+	}
+	if err := credentials.Set(store, secrets, credentials.Entry{Name: "github-pat", Kind: credentials.KindSecret}, []byte("fake stored value")); err != nil {
+		t.Fatal(err)
+	}
+	hdr := map[string]string{"Origin": "http://" + host, "Content-Type": "application/json"}
+	block := `{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp","env":{"GITHUB_PAT":{"secret":"github-pat"}}}}}`
+	body, err := json.Marshal(map[string]any{"json": block})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := ts.raw(http.MethodPost, "/api/mcp-servers/import", string(body), hdr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview: %d %s", rec.Code, rec.Body.String())
+	}
+	var prev struct {
+		Reused []struct {
+			Server string `json:"server"`
+			Env    string `json:"env"`
+			Name   string `json:"name"`
+		} `json:"reused"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &prev); err != nil {
+		t.Fatal(err)
+	}
+	if len(prev.Reused) != 1 || prev.Reused[0].Server != "github" || prev.Reused[0].Env != "GITHUB_PAT" || prev.Reused[0].Name != "github-pat" {
+		t.Fatalf("preview reused = %+v", prev.Reused)
+	}
+	// Saving without the trust is refused, and the catalogue stays empty.
+	conf, err := json.Marshal(map[string]any{"json": block, "confirm": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = ts.raw(http.MethodPost, "/api/mcp-servers/import", string(conf), hdr)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("confirm without trust: %d %s", rec.Code, rec.Body.String())
+	}
+	// With the trust it saves.
+	trusted, err := json.Marshal(map[string]any{"json": block, "confirm": true, "trust": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = ts.raw(http.MethodPost, "/api/mcp-servers/import", string(trusted), hdr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("confirm with trust: %d %s", rec.Code, rec.Body.String())
+	}
+	// A reference to a name the store does not hold is refused before
+	// anything is previewed or saved.
+	missing, err := json.Marshal(map[string]any{"json": `{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp","env":{"GITHUB_PAT":{"secret":"nope"}}}}}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = ts.raw(http.MethodPost, "/api/mcp-servers/import", string(missing), hdr)
+	// The refusal names the missing name; the answer is JSON, so the
+	// quotes around it arrive escaped.
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no secret named") || !strings.Contains(rec.Body.String(), "nope") {
+		t.Fatalf("missing ref: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // TestCatalogueGETNeverReturnsValues checks what the catalogue's reads
 // answer after an import carried literals: the list and the single entry
 // name the secrets and credentials the literals moved to, and carry no

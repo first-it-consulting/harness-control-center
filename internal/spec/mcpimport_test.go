@@ -10,10 +10,12 @@ import (
 	yaml "go.yaml.in/yaml/v4"
 )
 
-// importOK imports a block that must succeed and returns the result.
-func importOK(t *testing.T, block string) ImportResult {
+// importOK imports a block that must succeed and returns the result. The
+// store lookup vouches for every name unless a test hands its own: a
+// reference in a block finds its name in the store, as in a real one.
+func importOK(t *testing.T, block string, known ...func(string) bool) ImportResult {
 	t.Helper()
-	res, err := ImportMCPServers([]byte(block))
+	res, err := ImportMCPServers([]byte(block), storeKnown(known))
 	if err != nil {
 		t.Fatalf("ImportMCPServers(%s): %v", block, err)
 	}
@@ -22,9 +24,9 @@ func importOK(t *testing.T, block string) ImportResult {
 
 // importFail imports a block that must fail, checks that a failed import
 // leaves nothing behind, and returns the error text.
-func importFail(t *testing.T, block string) string {
+func importFail(t *testing.T, block string, known ...func(string) bool) string {
 	t.Helper()
-	res, err := ImportMCPServers([]byte(block))
+	res, err := ImportMCPServers([]byte(block), storeKnown(known))
 	if err == nil {
 		t.Fatalf("ImportMCPServers(%s) succeeded; want an error", block)
 	}
@@ -32,6 +34,15 @@ func importFail(t *testing.T, block string) string {
 		t.Errorf("a failed import returned a result: %+v", res)
 	}
 	return err.Error()
+}
+
+// storeKnown is the store lookup a test hands the importer: the one it
+// was given, or - with none - every name, as a store that holds them all.
+func storeKnown(known []func(string) bool) func(string) bool {
+	if len(known) > 0 && known[0] != nil {
+		return known[0]
+	}
+	return func(string) bool { return true }
 }
 
 // assertNoLiteral checks that none of the literals survives in the
@@ -392,6 +403,54 @@ func TestImportMCPServers(t *testing.T) {
 	})
 }
 
+// TestImportReusedRefsAreListed checks that a pasted block reusing names
+// the store already holds lists them apart from the names it creates:
+// the env variable or the header, the server and the store's name - a
+// name, never a value.
+func TestImportReusedRefsAreListed(t *testing.T) {
+	res := importOK(t, `{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp",`+
+		`"env":{"GITHUB_PAT":{"secret":"github-pat"}},"headers":{"Authorization":{"credential":"gh-token"}}}}}`,
+		func(name string) bool { return name == "github-pat" || name == "gh-token" })
+	want := []ImportedReuse{
+		{Server: "github", Name: "gh-token", Header: "Authorization"},
+		{Server: "github", Name: "github-pat", Env: "GITHUB_PAT"},
+	}
+	if !reflect.DeepEqual(res.Reused, want) {
+		t.Fatalf("reused = %+v", res.Reused)
+	}
+	// A block of references only creates no names of its own.
+	if len(res.Secrets) != 0 || len(res.Credentials) != 0 {
+		t.Fatalf("a block of references only created names: %+v %+v", res.Secrets, res.Credentials)
+	}
+}
+
+// TestImportMissingRefsAreRefused checks that a reference to a name the
+// store does not hold is refused - in words that name the missing name
+// and never a value - for both kinds of reference.
+func TestImportMissingRefsAreRefused(t *testing.T) {
+	holds := func(names ...string) func(string) bool {
+		set := map[string]bool{}
+		for _, n := range names {
+			set[n] = true
+		}
+		return func(name string) bool { return set[name] }
+	}
+	msg := importFail(t, `{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp","env":{"GITHUB_PAT":{"secret":"github-pat"}}}}}`, holds())
+	if !strings.Contains(msg, `no secret named "github-pat"`) {
+		t.Errorf("the refusal says: %s", msg)
+	}
+	msg = importFail(t, `{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp","headers":{"Authorization":{"credential":"gh-token"}}}}}`, holds())
+	if !strings.Contains(msg, `no credential named "gh-token"`) {
+		t.Errorf("the refusal says: %s", msg)
+	}
+	// One held and one not: the refusal names the missing one, and the
+	// held one is not refused for its neighbour.
+	msg = importFail(t, `{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp","env":{"A":{"secret":"held"},"B":{"secret":"missing"}}}}}`, holds("held"))
+	if !strings.Contains(msg, `no secret named "missing"`) || strings.Contains(msg, `"held"`) {
+		t.Errorf("the refusal says: %s", msg)
+	}
+}
+
 func FuzzImportMCPServers(f *testing.F) {
 	for _, seed := range []string{
 		`{"mcpServers":{"github":{"command":"npx","args":["-y","@x/y@1.0.0"],"env":{"GITHUB_TOKEN":"ghp_literal"}}}}`,
@@ -404,15 +463,23 @@ func FuzzImportMCPServers(f *testing.F) {
 		`{"mcpServers":{"a":{"command":"npx"},"a":{"command":"uvx"}}}`,
 		`{"mcpServers":{"a":{"env":"ghp_x"}}}`,
 		`{"mcpServers":{"日本":{"command":"npx"}}}`,
+		// A block that reuses names the store holds: the reference path
+		// the importer checks and lists.
+		`{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp","env":{"GITHUB_PAT":{"secret":"github-pat"}},"headers":{"Authorization":{"credential":"gh-token"}}}}}`,
+		// The same block against a store that holds nothing: every
+		// reference refused.
+		`{"mcpServers":{"github":{"type":"http","url":"https://api.github.com/mcp","env":{"GITHUB_PAT":{"secret":"github-pat"}}}}}`,
 	} {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		res, err := ImportMCPServers(data)
+		// The store vouches for every name: the reused path is the one
+		// under test, and the refusal path has its own tests.
+		res, err := ImportMCPServers(data, func(string) bool { return true })
 		if err != nil {
 			// A failed import leaves nothing behind, so no literal can
 			// escape through the result.
-			if len(res.Servers) != 0 || len(res.Secrets) != 0 || len(res.Credentials) != 0 || len(res.Notes) != 0 {
+			if len(res.Servers) != 0 || len(res.Secrets) != 0 || len(res.Credentials) != 0 || len(res.Reused) != 0 || len(res.Notes) != 0 {
 				t.Fatal("a failed import returned a result")
 			}
 			return

@@ -858,10 +858,12 @@ func truncateCached(s string, n int) string {
 }
 
 // mcpImportBody is POST /api/mcp-servers/import: a pasted mcpServers
-// block, and the confirmation that stores the literals it carries.
+// block, the confirmation that stores the literals it carries, and the
+// trust a block that reuses names the store already holds is saved with.
 type mcpImportBody struct {
 	JSON    string `json:"json"`
 	Confirm bool   `json:"confirm"`
+	Trust   bool   `json:"trust,omitempty"`
 }
 
 // mcpServersImport reads a pasted mcpServers block. Without confirm it
@@ -874,7 +876,16 @@ func (s *Server) mcpServersImport(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	res, err := spec.ImportMCPServers([]byte(b.JSON))
+	// The store's names, so a reference in the block is checked against
+	// the store that would serve it: a name it does not hold is refused
+	// by the import, and one it does hold comes back in Reused for the
+	// person to trust.
+	names, err := s.mcpStoreNames()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	res, err := spec.ImportMCPServers([]byte(b.JSON), func(name string) bool { return names[name] })
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -896,6 +907,7 @@ func (s *Server) mcpServersImport(w http.ResponseWriter, r *http.Request) {
 			"servers":     mcpPreviewViews(res.Servers),
 			"secrets":     secretNames,
 			"credentials": credNames,
+			"reused":      res.Reused,
 			"notes":       res.Notes,
 		})
 		return
@@ -922,6 +934,14 @@ func (s *Server) mcpServersImport(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(f.Servers)+len(res.Servers) > maxMCPCatalogue {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("the catalogue holds at most %d servers", maxMCPCatalogue))
+		return
+	}
+	// A block that reuses names the store already holds is saved only
+	// with the trust the dialog asked for: the block came from somewhere
+	// else, and handing your secrets to a server it names is a person's
+	// decision, not the importer's.
+	if len(res.Reused) > 0 && !b.Trust {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("the block reuses %d secret or credential names you already have; tick \"I trust this block\" to save it", len(res.Reused)))
 		return
 	}
 	// storeImported takes credMu under mcpMu: the only nesting there is.
