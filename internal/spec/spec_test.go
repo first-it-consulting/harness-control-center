@@ -246,6 +246,10 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(minimal + "  mcp: {servers: [{name: m, url: \"https://m.example.com/mcp\", tools: [a, B_1, x.y-z]}]}\n" +
 		"  permissions: {network: {egress: [{host: m.example.com}]}}\n"))
 	f.Add([]byte("a: &a [*a, *a, *a]"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: g, command: npx, args: [\"-y\", \"@scope/s@1.2.3\"], env: {T: {secret: pat}}}]}" + "\n"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: s, type: sse, url: \"https://m.example.com/mcp\", tools: [a]}]}\n"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: s, type: sse, url: \"https://m.example.com/mcp\"}], approvals: {requireFor: [mcp.s.x]}}\n"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: g, command: uvx, args: [\"--registry=https://x\", \"p==1.0.0\"], cwd: \"../x\", run: agent-sandbox}]}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		h, err := Parse(data)
 		if err != nil {
