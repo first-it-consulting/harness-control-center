@@ -263,10 +263,39 @@ func TestImportMCPServers(t *testing.T) {
 	})
 
 	t.Run("not a JSON object", func(t *testing.T) {
-		for _, block := range []string{`not json`, `null`, `[1,2]`, `"str"`} {
-			if err := importFail(t, block); !strings.Contains(err, "an mcpServers block is a JSON object") && !strings.Contains(err, "not an mcpServers block") {
+		for _, block := range []string{`null`, `[1,2]`, `"str"`} {
+			if err := importFail(t, block); !strings.Contains(err, "an mcpServers block is a JSON object") {
 				t.Errorf("block %s: error = %q", block, err)
 			}
+		}
+		if err := importFail(t, `not json`); !strings.Contains(err, "not valid JSON near byte") {
+			t.Errorf("error = %q", err)
+		}
+	})
+
+	t.Run("an error never echoes the block", func(t *testing.T) {
+		const lit = "ghp_secretvalue"
+		for _, block := range []string{
+			`{"mcpServers":{"github":{"command":"` + lit + `",},}}`, // a syntax error beside the literal
+			`{"` + lit + `":1,"` + lit + `":2}`,                     // the same key twice, and it looks like a secret
+		} {
+			if err := importFail(t, block); strings.Contains(err, lit) {
+				t.Errorf("the error echoes the block: %q", err)
+			}
+		}
+	})
+
+	t.Run("streamable-http is read as http", func(t *testing.T) {
+		res := importOK(t, `{"mcpServers":{"jira":{"type":"streamable-http","url":"https://jira.example.com/mcp"}}}`)
+		if len(res.Servers) != 1 || res.Servers[0].Type != "http" || res.Servers[0].Transport() != "http" {
+			t.Fatalf("servers = %+v", res.Servers)
+		}
+		if want := []string{`jira: type streamable-http is read as http`}; !reflect.DeepEqual(res.Notes, want) {
+			t.Errorf("notes = %q, want %q", res.Notes, want)
+		}
+		res = importOK(t, `{"mcpServers":{"jira":{"type":"streamableHttp","url":"https://jira.example.com/mcp"}}}`)
+		if res.Servers[0].Type != "http" || !reflect.DeepEqual(res.Notes, []string{`jira: type streamableHttp is read as http`}) {
+			t.Errorf("servers = %+v notes = %q", res.Servers, res.Notes)
 		}
 	})
 
@@ -315,7 +344,7 @@ func TestImportMCPServers(t *testing.T) {
 		if !strings.Contains(err, "exactly one of url, plugin or command") {
 			t.Errorf("error = %q", err)
 		}
-		err = importFail(t, `{"mcpServers":{"x":{"type":"streamable-http","url":"https://x.example.com/mcp"}}}`)
+		err = importFail(t, `{"mcpServers":{"x":{"type":"grpc","url":"https://x.example.com/mcp"}}}`)
 		if !strings.Contains(err, `must be "stdio", "http" or "sse"`) {
 			t.Errorf("error = %q", err)
 		}

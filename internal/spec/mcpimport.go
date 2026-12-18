@@ -26,6 +26,18 @@ const (
 // name or secret name; such a run folds to one '-'.
 var importNonAlnumRe = regexp.MustCompile(`[^a-z0-9]+`)
 
+// jsonFaultOffset is the byte where the block stops being valid JSON.
+// Valid JSON the strict reader refused - a key twice, a second value, too
+// deep - has no faulty byte, and says 0.
+func jsonFaultOffset(data []byte) int {
+	var v any
+	var syn *json.SyntaxError
+	if errors.As(json.Unmarshal(data, &v), &syn) {
+		return int(syn.Offset)
+	}
+	return 0
+}
+
 // ImportResult is what ImportMCPServers read from a pasted mcpServers
 // block. Servers are ready to store; the literals the block carried are
 // listed apart so the caller can move them into the write-only stores
@@ -76,17 +88,24 @@ type importState struct {
 // with the literals listed in the result for the caller to store
 // write-only. Keys the standard format does not know are client-specific
 // (disabled, autoApprove, …): they are noted and dropped, never guessed
-// at. Everything else a server cannot be is an error, and no error ever
-// carries a value from the block.
+// at. The type a client spells "streamable-http" (or "streamableHttp")
+// is read as http, with a note. Everything else a server cannot be is an
+// error, and no error ever carries a value from the block.
 func ImportMCPServers(data []byte) (ImportResult, error) {
 	if len(data) > MaxImportBytes {
 		return ImportResult{}, fmt.Errorf("a pasted block is at most %d KiB", MaxImportBytes/1024)
 	}
 	// One value, no key twice in any case: the block must mean the same
 	// to the importer as to whatever client wrote it (internal/mcp's
-	// strict reader, as for gate inspection).
+	// strict reader, as for gate inspection). The reader's own words can
+	// quote the block - a byte of a syntax error, a key that appears
+	// twice - and a pasted block can carry a token anywhere in it, so
+	// the import says only where it stopped reading, never what it read.
 	if err := mcp.StrictJSON(data); err != nil {
-		return ImportResult{}, fmt.Errorf("not an mcpServers block: %w", err)
+		if off := jsonFaultOffset(data); off > 0 {
+			return ImportResult{}, fmt.Errorf("not valid JSON near byte %d", off)
+		}
+		return ImportResult{}, errors.New("not an mcpServers block: one value, and no key twice")
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil || top == nil {
@@ -248,6 +267,14 @@ func importServer(st *importState, original, name string, raw json.RawMessage) (
 				add("."+f.key, f.msg)
 			}
 		}
+	}
+	// The standard format's synonym for streamable HTTP, as other clients
+	// spell it: read as http, with a note. The harness spec itself stays
+	// strict at stdio, http and sse; only the paste is forgiving.
+	switch s.Type {
+	case "streamable-http", "streamableHttp":
+		st.res.Notes = append(st.res.Notes, fmt.Sprintf("%s: type %s is read as http", original, s.Type))
+		s.Type = "http"
 	}
 	importEnv(st, add, &s, obj["env"])
 	importHeaders(st, add, &s, obj["headers"])
