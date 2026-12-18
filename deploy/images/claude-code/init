@@ -146,11 +146,13 @@ if [ -n "$SUBAGENTS" ] && [ -n "$HCC_PROXY" ]; then
 	printf '\n\n(You can hand parts of this task to helper agents with the command hcc-subagent; run "hcc-subagent help" first. Each helper runs in its own sandbox with only the permissions you give it, never more than yours, and shares your budget. At most %s helpers can be started in total, including helpers of helpers. Helpers stop when you finish, so wait for those whose work you need.)\n' \
 		"$SUBAGENTS" >>/tmp/prompt.txt
 fi
-# MCP servers (ADR-0014): remote ones at their URL (through the proxy,
-# like everything), plugins at the proxy's own address.
+# MCP servers (ADR-0014): a remote one at its URL, configured as the
+# task's type says (http or sse), through the proxy like everything; a
+# plugin or an inline stdio server at the proxy's own address, over the
+# relay's streamable HTTP, whatever its type.
 MCP_ARGS=""
 if [ "$(echo "$TASK" | jq '.mcp // [] | length')" -gt 0 ]; then
-	echo "$TASK" | jq --arg proxy "$HCC_PROXY" '{mcpServers: (.mcp | map({key: .name, value: {type: "http",
+	echo "$TASK" | jq --arg proxy "$HCC_PROXY" '{mcpServers: (.mcp | map({key: .name, value: {type: (if .local then "http" else (.type // "http") end),
 		url: (if .local then "http://" + $proxy + "/hcc/v1/mcp/" + .name else .url end)}}) | from_entries)}' >/tmp/mcp.json
 	chmod 0644 /tmp/mcp.json
 	MCP_ARGS="--mcp-config /tmp/mcp.json --strict-mcp-config"

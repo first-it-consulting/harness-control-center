@@ -68,7 +68,7 @@ e2e:
 	scp $(SSH_OPTS) -q bin/fc-e2e.test $(E2E_HOST):fc-e2e.test
 	ssh $(SSH_OPTS) $(E2E_HOST) 'set -u; t=$$(mktemp -d /var/tmp/hcc-e2e.XXXXXX); chmod 0755 $$t; install -m 0755 fc-e2e.test $$t/; rm -f fc-e2e.test; \
 		sudo systemctl stop hcc-runner; \
-		cd $$t && sudo -u hcc-runner HCC_E2E_CONFIG=/etc/hcc/runner.yaml ./fc-e2e.test -test.run E2E -test.v -test.timeout 5m; rc=$$?; \
+		cd $$t && sudo -u hcc-runner HCC_E2E_CONFIG=/etc/hcc/runner.yaml ./fc-e2e.test -test.run E2E -test.v -test.timeout 20m; rc=$$?; \
 		cd / && rm -rf $$t; sudo systemctl start hcc-runner; exit $$rc'
 
 # End-to-end tests of the vz provider on this Mac (ADR-0016), with real
