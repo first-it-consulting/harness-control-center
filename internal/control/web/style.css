@@ -1137,6 +1137,21 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .model-dropped { display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; align-items: baseline; }
 .model-dropped .mono, label.check .mono { min-width: 0; overflow-wrap: anywhere; }
 dialog .form-stack > *, dialog .form-stack { min-width: 0; }
+/* The fetched model rows join the section's own grid (display: contents),
+   so the section before its first fetch wears no gap or margin of its
+   own: an empty section must not open a hole in the dialog. */
+.models-rows { display: contents; }
+/* The section's air above and below: 8px beside the form-stack's 12px
+   grid gap makes the 20px the app gives its sections. */
+.models-section { margin: 8px 0; }
+/* In the dialog a fold is a grid item of its own: the form-stack's gap is
+   its air, so the summary's own top margin would only double it. */
+dialog details summary { margin-top: 0; }
+/* The declaration block is a field of its own now: 8px above and below
+   make it wear the 20px the dialog gives its sections, and the hint hugs
+   the URL it answers about instead of carrying the prose margins. */
+dialog .form-stack > label.check { margin: 8px 0; }
+dialog .form-stack > p.note { margin: 0; }
 
 /* A hint that needs attention (e.g. a model the connection does not offer). */
 .note.warn { color: var(--warn); }

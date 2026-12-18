@@ -394,12 +394,25 @@ function editConnection(page, index) {
   const type = h("select", {}, TYPES.map((t) => h("option", { value: t.id }, t.label)));
   const url = h("input", { required: true, type: "url", autocomplete: "off" });
   const enabled = toggle(page.ui, !existing || !existing.disabled, () => {}, "Enabled");
-  const verifyOut = h("div", { class: "small" });
+  // The verify line wears no space until there is something in it: an
+  // empty grid item would open a hole between the declaration and Auth.
+  const verifyOut = h("div", { class: "small", hidden: true });
   const auth = h("select", {}, Object.entries(AUTH).map(([k, a]) => h("option", { value: k }, a.label)));
   const { key, eye } = keyField(h, !!cred);
   const customHeader = h("input", { autocomplete: "off", placeholder: "X-My-Key", pattern: "[A-Za-z0-9\\-]{1,64}" });
   const name = h("input", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", autocomplete: "off" });
   const local = h("input", { type: "checkbox" });
+  // The declaration sits by the URL it describes, not under "Advanced": a
+  // newcomer typing http://mac-studio.fritz.box meets it where the clear
+  // text is typed. The hint asks the question only while the answer is
+  // missing: an http URL and the box unticked.
+  const localHint = h("p", { class: "muted note", hidden: true },
+    "Is this machine in your own network? Tick 'Runs in my own network' below.");
+  const syncLocalHint = () => {
+    localHint.hidden = !(url.value.trim().toLowerCase().startsWith("http://") && !local.checked);
+  };
+  url.addEventListener("input", syncLocalHint);
+  local.addEventListener("change", syncLocalHint);
   const problem = h("div", {});
   const keyRow = h("div", { class: "row tight auth" }, auth, key, eye);
   // The Models section (editing an existing connection): what its rows
@@ -415,6 +428,7 @@ function editConnection(page, index) {
     // the button would do nothing.
     if (key.hidden || key.value === "") eye.hidden = true;
     customHeader.closest && (customHeader.parentElement && (customHeader.parentElement.hidden = auth.value !== "custom"));
+    syncLocalHint();
   };
   auth.addEventListener("change", sync);
   type.addEventListener("change", () => {
@@ -438,6 +452,7 @@ function editConnection(page, index) {
     };
   };
   const verify = async () => {
+    verifyOut.hidden = false;
     set(verifyOut, h("span", { class: "muted" }, "Checking…"));
     const c = current();
     const body = { ...c.provider };
@@ -516,6 +531,13 @@ function editConnection(page, index) {
     h("label", {}, "Connection type", type),
     h("label", {}, "URL", h("div", { class: "row tight" }, url,
       h("button", { type: "button", class: "icon-button", title: "Check the connection", "aria-label": "Check the connection", onclick: verify }, "⟳"), enabled)),
+    localHint,
+    // The words and the note share one flex item, so the title keeps
+    // its line and the note sits under it at the dialog's full width.
+    h("label", { class: "check" }, local,
+      h("span", {}, "Runs in my own network",
+        h("span", { class: "muted note" },
+          "Only changes how the risk is rated. The agent can still reach only the hosts you allowed."))),
     verifyOut,
     h("label", {}, "Auth", keyRow),
     h("span", { class: "muted note" }, "The key is kept as a secret and sent only to this address; agents never see it."),
@@ -523,8 +545,7 @@ function editConnection(page, index) {
     h("details", { open: !existing }, h("summary", {}, "Advanced"),
       h("div", { class: "form-stack" },
         h("label", {}, "Name", name, h("span", { class: "muted note" }, "How agents refer to this connection.")),
-        h("label", { hidden: true }, "Header", customHeader),
-        h("label", { class: "check" }, local, "It is in my own network (at home or at work)")))),
+        h("label", { hidden: true }, "Header", customHeader)))),
   problem,
   h("div", { class: "actions spread" },
     existing ? h("button", { type: "button", class: "danger", onclick: () => removeConnection(page, index) }, "Delete") : h("span", {}),
@@ -547,7 +568,7 @@ function editConnection(page, index) {
 function modelsSection(page, existing) {
   const { h, api, set } = page.ui;
   const state = { fetched: false, ids: new Set() };
-  const rows = h("div", { class: "form-stack" });
+  const rows = h("div", { class: "models-rows" });
   const status = h("span", { class: "muted note" });
   const load = h("button", { type: "button", onclick: () => ask() }, "Show models");
   const ask = async () => {

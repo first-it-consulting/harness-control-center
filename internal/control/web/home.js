@@ -103,6 +103,10 @@ export function buildDoc(o) {
     // request on the way out, so it never enters the sandbox.
     spec.permissions.credentials = [o.provider.credential];
   }
+  // The connection's own declaration rides into the harness with the model,
+  // so the rating's words follow it to every runner. It grants nothing:
+  // the egress rule above is still all the agent may reach.
+  if (o.provider.local) spec.model.local = true;
   if (o.provider.private) {
     // The model lives inside the person's own network. The allowlist still
     // holds to that one host; this only lets a private address through.

@@ -30,7 +30,7 @@ var keyOrder = []string{
 	"apiVersion", "kind", "metadata", "spec",
 	"name", "description",
 	"runtime", "target", "prompt", "model", "trigger", "sandbox", "budget", "permissions", "approvals", "mcp", "a2a",
-	"endpoint", "credential", "contextWindow", "smallModel", "maxOutputTokens", "thinkingTokens",
+	"endpoint", "credential", "local", "contextWindow", "smallModel", "maxOutputTokens", "thinkingTokens",
 	"schedule", "loop", "maxIterations", "interval",
 	"image", "cpus", "memoryMiB", "diskMiB", "timeout",
 	"maxCostUSD", "maxTokens",

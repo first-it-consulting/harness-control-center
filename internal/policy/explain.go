@@ -76,7 +76,12 @@ func (e *Engine) Risk() (Risk, []string) {
 	if m := e.h.Spec.Model; m != nil {
 		modelScheme, modelHost, modelPort = m.EndpointHostPort()
 	}
-	modelPrivate := modelHost != "" && isPrivateHost(modelHost)
+	// The model counts as sitting on the person's own network when its
+	// name says so or when the person declared it so (the connection's
+	// `local`, copied in when the harness took the model). The declaration
+	// reaches these words and nothing else: the allowlist and the proxy's
+	// resolved-IP check never read it (ADR-0028).
+	modelPrivate := modelHost != "" && (isPrivateHost(modelHost) || (e.h.Spec.Model != nil && e.h.Spec.Model.Local))
 	// A rule is the model's own when it names the model's host and either
 	// only the model's port or no port list at all: the model's machine and
 	// nothing else.
@@ -142,12 +147,11 @@ func (e *Engine) Risk() (Risk, []string) {
 		// the names still limit what may be reached, but any of them - a
 		// named private host, or a public or wildcard name whose DNS
 		// answers a private address - may land on the person's network
-		// once the flag is set. Only a private model whose own reach is
-		// the only private thing in the harness is said.
+		// once the flag is set. The grant scores when anything but the
+		// model is private; the model's own network is said below, once,
+		// whatever the scheme, so the two lines never repeat each other.
 		if privateNamed || !modelPrivate {
 			rate(RiskMedium, "can reach your private network")
-		} else {
-			say("its model is on your own network")
 		}
 	}
 	if len(p.Tools.Install) > 0 {
@@ -161,22 +165,23 @@ func (e *Engine) Risk() (Risk, []string) {
 		// rating on their own.
 		say("may make the runner fetch packages from its mirror, which may be Alpine's community repository, reviewed less closely than main")
 	}
-	if modelScheme != "" {
-		// An unencrypted model on the person's own network is said: the
-		// traffic never leaves it. On a public host it scores: prompts,
-		// code and the credential cross someone else's network in clear
-		// text.
-		switch {
-		case modelScheme == "http" && modelPrivate:
+	// The model's own network is said here and only here, once: over http
+	// the sentence carries the clear text with it, so the private-network
+	// grant above never repeats it and the bare line stays for https. On a
+	// public host the clear text scores instead: prompts, code and the
+	// credential cross someone else's network in the open.
+	if modelPrivate {
+		if modelScheme == "http" {
 			say("its model is on your own network, unencrypted (http)")
-		case modelScheme == "http":
-			rate(RiskMedium, "talks to its model unencrypted (http)")
-		case modelPrivate:
+		} else {
 			say("its model is on your own network")
 		}
-		if modelRules > 0 {
-			say(fmt.Sprintf("reaches its model at %s:%d", modelHost, modelPort))
-		}
+	}
+	if modelScheme == "http" && !modelPrivate {
+		rate(RiskMedium, "talks to its model unencrypted (http)")
+	}
+	if modelScheme != "" && modelRules > 0 {
+		say(fmt.Sprintf("reaches its model at %s:%d", modelHost, modelPort))
 	}
 	if t := e.h.Spec.Trigger; t.Schedule != "" || t.Loop != nil {
 		rate(RiskLow, "runs again and again without anyone watching")
