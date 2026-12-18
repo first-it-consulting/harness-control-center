@@ -26,6 +26,14 @@ func TestFormRoundTripsTheExamples(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The catalogue sample is not a harness: it never reaches the form,
+		// so it never round-trips. Everything else does.
+		var head struct {
+			Kind string `yaml:"kind"`
+		}
+		if err := yaml.Unmarshal(data, &head); err != nil || head.Kind != "Harness" {
+			continue
+		}
 		want, err := spec.Parse(data)
 		if err != nil {
 			t.Fatalf("%s: %v", f, err)
@@ -221,5 +229,29 @@ func TestMCPFormCheck(t *testing.T) {
 	missing := encode([]any{map[string]any{"name": "missing"}})
 	if missing.Check.Valid || !strings.Contains(strings.Join(missing.Check.Errors, " "), "MCP server missing") {
 		t.Errorf("the unknown name: %+v", missing.Check)
+	}
+}
+
+// The catalogue sample in examples/ loads as a catalogue, and every entry
+// in it passes the check the catalogue's own saves pass.
+func TestMCPCatalogueSample(t *testing.T) {
+	data, err := os.ReadFile("../../examples/mcp-catalogue.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f mcpServersFile
+	if err := yaml.Unmarshal(data, &f); err != nil {
+		t.Fatalf("the sample does not load as a catalogue: %v", err)
+	}
+	if len(f.Servers) != 2 {
+		t.Fatalf("the sample holds %d servers", len(f.Servers))
+	}
+	for name, srv := range f.Servers {
+		// The file stores entries without their name key: the map key is
+		// the name, as the catalogue's own saves write them.
+		srv.Name = name
+		if err := spec.ValidateMCPServer(srv); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

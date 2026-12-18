@@ -236,6 +236,15 @@ plugins by `plugin`:
 hcc plugin install examples/plugins/notes-mcp --ssh <host>
 ```
 
+Servers can also live in the Control Center's catalogue
+(`<config dir>/mcp-servers.yaml`, edited on the MCP servers page): a
+harness then names an entry by its key, and the run resolves the name into
+the entry before the document is checked or submitted. A stdio server the
+harness owns is `command` and `args`; a secret is a reference
+(`{secret: NAME}`), never a literal written in a harness or in the
+catalogue. See `examples/mcp-catalogue.yaml` and `examples/mcp-stdio.yaml`.
+See ADR-0014 and ADR-0029.
+
 Tool calls can need approval: `approvals: {requireFor: [mcp.notes.delete_note]}`.
 For your own assistant, `hcc control mcp` is a read-only MCP server (stdio)
 over everything the Control Center sees. See ADR-0014.

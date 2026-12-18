@@ -542,6 +542,14 @@ func validateA2A(a *A2A, p *Permissions, add addFunc) {
 }
 
 // validateRemoteURL checks an https endpoint of a remote server.
+//
+// A token in the URL path cannot be told from a legal path segment, so no
+// check can refuse one: the rule is that a token lives in a credential
+// (the broker adds it as a header) or in an env reference, and a URL
+// carries only the endpoint. The import that reads a pasted block refuses
+// the shapes it can recognise - userinfo, a query or a fragment, a query
+// parameter whose name looks like a credential's - and no error echoes
+// what it refused, so a refused URL never becomes a logged token.
 func validateRemoteURL(path, raw string, p *Permissions, add addFunc) {
 	u, err := url.Parse(raw)
 	switch {
