@@ -7,6 +7,7 @@ package firecracker_test
 // raw string, and the test below keeps the copy in step with the example.
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -85,7 +86,10 @@ func TestNotesSourceMatchesExample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the example: %v", err)
 	}
-	if string(b) != notesServerSource {
+	// A checkout with core.autocrlf hands the example back with CRLF line
+	// endings on Windows; the copy in this file is LF. Compare the example's
+	// words, not its line endings.
+	if string(bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))) != notesServerSource {
 		t.Error("examples/plugins/notes-mcp/server.py changed: update notesServerSource in mcpnotes_test.go so the e2e inline MCP test runs the example's exact source")
 	}
 }
