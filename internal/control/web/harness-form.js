@@ -1809,7 +1809,9 @@ function mcpPickerDialog(ed) {
       h("b", {}, s.name),
       h("span", { class: "muted small" }, kindOf(s)),
       h("span", { class: "risk " + s.risk, title: (s.riskWhy || []).join("; ") }, s.risk),
-      h("span", { class: "muted small" }, s.toolsCache ? s.toolsCache.tools.length + " tools" : "not tested"),
+      // The tool count wears pick-tools so the phone drops it first and
+      // the row - note included - stays on one line.
+      h("span", { class: "muted small pick-tools" }, s.toolsCache ? s.toolsCache.tools.length + " tools" : "not tested"),
       note ? h("span", { class: "muted small" }, note) : null);
   };
   const paint = () => {
