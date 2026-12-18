@@ -9038,19 +9038,18 @@ document.getElementById = (id) => (id === "dialog" ? dialog : null);
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const cls = (el) => el.className || "";
 const settle = () => new Promise((r) => setTimeout(r, 0));
-const rows = () => {
-  const h3 = walk(root).find((c) => c.tagName === "h3" && c.textContent === "MCP servers");
-  return walk(h3.parent).filter((d) => cls(d).split(" ").includes("granted"));
-};
+const mcpCard = () => walk(root).find((c) => c.tagName === "h3" && (c.textContent || "").startsWith("MCP servers")).parent;
+const rows = () => walk(mcpCard()).filter((d) => cls(d).split(" ").includes("granted"));
 await harnessEditor(ui, "", "");
 await settle();
 
-// Without a catalogue: the inline server says so and wears no buttons; a
-// name the catalogue does not hold says so; the free-text field is gone.
+// Without a catalogue: the inline server wears no buttons and the card says
+// where inline servers are edited; a name the catalogue does not hold says
+// so; the free-text field is gone.
 if (rows().length !== 3) throw new Error("the section lists " + rows().length + " rows");
 const notesRow = rows().find((r) => hasText(r, "notes"));
 if (!walk(notesRow).some((s) => s.tagName === "span" && cls(s).includes("pill") && s.textContent === "inline")) throw new Error("the inline server is not marked inline");
-if (!hasText(notesRow, "defined in the YAML; edit it there")) throw new Error("the inline row does not say where it is edited");
+if (!hasText(mcpCard(), "Servers written into the YAML are edited there.")) throw new Error("the card does not say where inline servers are edited");
 if (walk(notesRow).some((c) => c.tagName === "button")) throw new Error("the inline row offers buttons the YAML owns");
 const ghostRow = rows().find((r) => hasText(r, "ghost"));
 if (!hasText(ghostRow, "not in the catalogue") || !hasText(ghostRow, "all tools")) throw new Error("the dangling reference does not say so");
@@ -9060,17 +9059,37 @@ const ghRow = rows().find((r) => hasText(r, "github"));
 if (!hasText(ghRow, "2 tools")) throw new Error("a narrowed server without a catalogue reads " + ghRow.textContent);
 if (walk(root).some((c) => c.tagName === "label" && (c.textContent || "").startsWith("Allowed tools"))) throw new Error("the old free-text field is still here");
 
-// With the catalogue: kind, risk and the narrowed count, and the checklist
-// that narrows the list and clears the key when every tool is checked.
-CAT = [{
-  name: "github", url: "https://api.github.com/mcp", type: "http", risk: "low", riskWhy: ["a remote server"],
-  toolsCache: {
-    runner: "local", at: "2026-12-18T09:00:00Z", version: "1.0.0",
-    tools: [{ name: "search" }, { name: "read_file" }, { name: "write_file" }],
-  },
-}];
+// With no servers at all: the empty state above the add button, and no
+// inline line while no server is inline.
+const three = doc.spec.mcp.servers;
+doc.spec.mcp.servers = [];
 await harnessEditor(ui, "", "");
 await settle();
+if (!hasText(root, "No MCP servers yet.")) throw new Error("the empty card does not say so");
+if (hasText(mcpCard(), "Servers written into the YAML are edited there.")) throw new Error("the inline line shows with no inline server");
+if (!walk(root).some((b) => b.tagName === "button" && b.textContent === "+ Add MCP server")) throw new Error("the empty card has no add button");
+doc.spec.mcp.servers = three;
+
+// With the catalogue: kind, risk and the narrowed count, and the checklist
+// that narrows the list and clears the key when every tool is checked. A
+// package says where it is fetched from.
+CAT = [
+  {
+    name: "github", url: "https://api.github.com/mcp", type: "http", risk: "low", riskWhy: ["a remote server"],
+    toolsCache: {
+      runner: "local", at: "2026-12-18T09:00:00Z", version: "1.0.0",
+      tools: [{ name: "search" }, { name: "read_file" }, { name: "write_file" }],
+    },
+  },
+  { name: "pkg", command: "npx", args: ["@mock/pkg@1.0.0"], risk: "medium", riskWhy: ["a package"] },
+];
+doc.spec.mcp.servers.push({ name: "pkg" });
+await harnessEditor(ui, "", "");
+await settle();
+const pkgRow = rows().find((r) => hasText(r, "pkg"));
+if (!hasText(pkgRow, "runs in its own sandbox · fetches @mock/pkg@1.0.0 from registry.npmjs.org")) {
+  throw new Error("the package row does not say where it fetches from: " + pkgRow.textContent);
+}
 const ghRow2 = rows().find((r) => hasText(r, "github"));
 if (!walk(ghRow2).some((s) => s.tagName === "span" && cls(s).includes("pill") && s.textContent === "Remote")) throw new Error("the row does not wear the kind");
 if (!hasText(ghRow2, "2 of 3 tools")) throw new Error("the row does not wear the narrowed count");
@@ -9096,11 +9115,16 @@ if (JSON.stringify(doc.spec.mcp.servers.find((s) => s.name === "github").tools) 
   throw new Error("the narrowed list = " + JSON.stringify(doc.spec.mcp.servers.find((s) => s.name === "github")));
 }
 
-// The Advanced section: open by itself (the harness names a server), a
-// person closes it (a toggle, as a browser fires one), and a re-render
-// (typing elsewhere) must not reopen it over their head.
+// The Advanced section: it stays shut for a harness that only names MCP
+// servers, opens by itself when the harness names an A2A agent, and a
+// person's close (a toggle, as a browser fires one) wins over a re-render
+// (typing elsewhere).
 const adv = () => walk(root).find((c) => c.tagName === "details" && (c.textContent || "").includes("Advanced"));
-if (adv().open !== true) throw new Error("a harness with an MCP server did not open the section");
+if (adv().open !== false) throw new Error("a harness with only MCP servers opened the section");
+doc.spec.a2a = { agents: [{ name: "reviewer", url: "https://agent.example.com/a2a" }] };
+await harnessEditor(ui, "", "");
+await settle();
+if (adv().open !== true) throw new Error("a harness with an A2A agent did not open the section");
 adv().open = false;
 adv().fire("toggle");
 const nameInput = walk(root).find((c) => c.tagName === "input" && c.getAttribute("name") === "metadata.name");
@@ -10948,7 +10972,7 @@ if (!root) throw new Error("the editor never showed its page");
 // The section lists the harness's servers: kind, risk, tools, and the
 // buttons each kind may have.
 const rows = () => {
-  const h3 = byTag(globalThis.__page, "h3").find((x) => x.textContent === "MCP servers");
+  const h3 = byTag(globalThis.__page, "h3").find((x) => (x.textContent || "").startsWith("MCP servers"));
   return byTag(h3.parent, "div").filter((d) => (cls(d) || "").split(" ").includes("granted"));
 };
 if (rows().length !== 3) throw new Error("the section does not list the three servers: " + rows().length);

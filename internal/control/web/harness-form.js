@@ -391,16 +391,16 @@ function render(ed) {
       h("h3", {}, "Secrets added to web requests"), ...credentials(ed),
       h("h3", {}, "Variables"), ...variablesPart(ed)], "what it may read and what it may add"),
     section(ed, "Tools", tools(ed), "packages it may install"),
+    section(ed, "MCP servers", mcpSection(ed), "services and packages it may use"),
     section(ed, "Ask me first", approvals(ed), "decisions that wait for you"),
     section(ed, "Supervising", supervising(ed), "who watches it and what it watches"),
     (() => {
       const d = h("details", { class: "form-section card" },
-        h("summary", {}, "Advanced: helper agents, MCP servers, other agents"), ...advanced(ed));
+        h("summary", {}, "Advanced: helper agents, other agents"), ...advanced(ed));
       // A person's own open/close wins from then on (advOpen is where
-      // they left it); until they touched it, a harness that names MCP
-      // servers or A2A agents opens it so its tools field is not hidden.
-      d.open = ed.advUser ? ed.advOpen : ((get(ed.doc, "spec.mcp.servers") || []).length > 0 ||
-        (get(ed.doc, "spec.a2a.agents") || []).length > 0);
+      // they left it); until they touched it, a harness that names A2A
+      // agents opens it so its fields are not hidden.
+      d.open = ed.advUser ? ed.advOpen : (get(ed.doc, "spec.a2a.agents") || []).length > 0;
       d.addEventListener("toggle", () => { ed.advUser = true; ed.advOpen = d.open; });
       return d;
     })());
@@ -1581,7 +1581,6 @@ function advanced(ed) {
         // The same words the explanation uses, so the form and the summary
         // cannot drift apart.
         help(h, "0 means it works alone. A helper runs in its own sandbox, never with more than these permissions, and shares this budget."))],
-    mcpSection(ed),
     rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer"], ["url", "Address (https://…)", "https://agent.example.com/a2a"]],
       "Agents it may send messages to. Their host must be allowed under Internet and network."),
   ].map((x) => h("div", { class: "form-stack" }, ...x));
@@ -1624,31 +1623,30 @@ function rows(ed, title, path, fields, note) {
 
 // --- MCP servers, picked from the catalogue ---
 
-// mcpSection is the MCP servers part of the advanced section: the servers
-// the harness names, each with its kind, its risk and its tool list, and
-// the picker that adds more by name. The harness stores references - a
-// name, and at most the tools it narrows to - and the run resolves the
-// name to the catalogue's entry, so a server itself is edited on the MCP
-// servers page and picked here. A server the YAML defines inline stays a
-// row that says so: it is edited in the YAML.
+// mcpSection is the MCP servers card: the servers the harness names, each
+// with its kind, its risk and its tool list, and the picker that adds more
+// by name. The harness stores references - a name, and at most the tools it
+// narrows to - and the run resolves the name to the catalogue's entry, so a
+// server itself is edited on the MCP servers page and picked here. A server
+// the YAML defines inline stays a row that says so: it is edited in the YAML.
 function mcpSection(ed) {
   const { h } = ed.ui;
-  return [
-    h("h3", {}, "MCP servers"),
-    help(h, "Servers the agent may use, picked from the catalogue by name. Picking a remote "
-      + "server adds its host to Internet and network. Narrowing the tools: the agent can call "
-      + "only those and does not see the others; every tool when none are narrowed. A server "
-      + "defined in the YAML is edited in the YAML."),
-    h("div", {}, ...mcpRows(ed)),
-  ];
-}
-
-function mcpRows(ed) {
-  const { h } = ed.ui;
   const items = get(ed.doc, "spec.mcp.servers") || [];
-  const cat = ed.ctx.mcpServers || [];
-  const out = items.map((item, i) => mcpRow(ed, item, i, cat));
-  out.push(h("div", { class: "actions" },
+  const inline = items.some((it) => it.url || it.command || it.plugin);
+  const out = [
+    h("p", { class: "muted" }, "Services the agent may use. Pick them from your MCP servers; "
+      + "a remote one also lets the agent reach its host. Choose tools to limit what it may call."),
+  ];
+  // Only a harness that writes a server into the YAML needs this line; the
+  // others pick every server from the catalogue.
+  if (inline) out.push(h("p", { class: "muted" }, "Servers written into the YAML are edited there."));
+  if (items.length === 0) {
+    out.push(h("p", { class: "muted" }, "No MCP servers yet."));
+  } else {
+    const cat = ed.ctx.mcpServers || [];
+    out.push(...items.map((item, i) => mcpRow(ed, item, i, cat)));
+  }
+  out.push(h("div", { class: "add-line" },
     h("button", { type: "button", class: "button", onclick: () => mcpPickerDialog(ed) }, "+ Add MCP server")));
   return out;
 }
@@ -1661,37 +1659,56 @@ function mcpRow(ed, item, i, cat) {
   const tools = item.tools
     ? item.tools.length + (entry && entry.toolsCache ? " of " + entry.toolsCache.tools.length : "") + " tools"
     : "all tools";
-  const head = h("div", { class: "granted-head" },
-    h("span", { class: "mono" }, item.name || "(unnamed)"),
+  // Line one: who it is - name, kind, risk - with the tool scope at the
+  // right end of the same line.
+  const head = h("div", { class: "granted-line" },
+    h("b", {}, item.name || "(unnamed)"),
     pill(h, kind, "mute"),
     entry ? h("span", { class: "risk " + entry.risk, title: (entry.riskWhy || []).join("; ") }, entry.risk) : null,
-    h("span", { class: "muted" }, tools));
-  const extra = [];
-  if (inline) {
-    extra.push(h("span", { class: "muted" }, "defined in the YAML; edit it there"));
-  } else {
-    if (!entry) extra.push(h("span", { class: "muted" }, "not in the catalogue"));
-    if (entry && entry.url) {
-      // What picking a remote server granted: its host, under Internet and
-      // network. The row says so, so the grant is visible where the server
-      // is, not only on the Network card.
-      extra.push(h("span", { class: "muted" }, "adds " + endpointOf(entry.url).host + " to what it may reach"));
+    h("span", { class: "muted pick-tools" }, tools));
+  // Line two: what the server lets the agent reach, with the ways to act
+  // on it at the right end. An inline server is edited in the YAML, so the
+  // row has neither a reach line nor buttons.
+  const left = [];
+  const actions = [];
+  if (!inline) {
+    if (!entry) {
+      left.push(h("span", { class: "muted" }, "not in the catalogue"));
+    } else {
+      const reach = [];
+      if (entry.url) {
+        // What picking a remote server granted: its host, under Internet
+        // and network. The row says so, so the grant is visible where the
+        // server is, not only on the Network card.
+        reach.push("adds " + endpointOf(entry.url).host + " to what it may reach");
+        if (isSSE(entry)) reach.push("SSE cannot be filtered");
+      } else {
+        reach.push(reachOf(entry));
+      }
+      left.push(h("span", { class: "muted" }, reach.join(" · ")));
+      if (!isSSE(entry)) {
+        actions.push(h("button", { type: "button", class: "link-button", onclick: () => mcpToolsDialog(ed, i, entry) }, "Choose tools"));
+      }
     }
-    if (isSSE(entry || item)) {
-      extra.push(h("span", { class: "muted" }, "SSE cannot be filtered"));
-    } else if (entry) {
-      extra.push(h("button", { type: "button", class: "link-button", onclick: () => mcpToolsDialog(ed, i, entry) }, "Choose tools"));
-    }
-    extra.push(h("button", { type: "button", class: "link-button", "aria-label": "Remove " + item.name,
+    actions.push(h("button", { type: "button", class: "link-button danger-link", "aria-label": "Remove " + item.name,
       onclick: () => {
         put(ed.doc, "spec.mcp.servers", (get(ed.doc, "spec.mcp.servers") || []).filter((_, j) => j !== i));
         changed(ed, true);
       } }, "Remove"));
   }
-  // The notes and the ways to act wear one row of their own: inline they
-  // ran together ("… to what it may reachChoose toolsRemove").
   return h("div", { class: "granted" }, head,
-    extra.length > 0 ? h("div", { class: "granted-extra" }, ...extra) : null);
+    left.length > 0 || actions.length > 0
+      ? h("div", { class: "granted-extra" }, ...left,
+        actions.length > 0 ? h("span", { class: "granted-actions" }, ...actions) : null)
+      : null);
+}
+
+// reachOf is the muted reach line for a server that is not remote: where
+// its tools run and, for a package, where the package is fetched from.
+function reachOf(entry) {
+  const from = { npx: "registry.npmjs.org", uvx: "pypi.org", pip: "pypi.org" }[entry.command];
+  const args = (entry.args || []).join(" ");
+  return "runs in its own sandbox" + (from && args ? " · fetches " + args + " from " + from : "");
 }
 
 // filterChip is the list's filter button: the chosen words on a chip, the
