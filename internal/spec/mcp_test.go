@@ -1,10 +1,12 @@
 package spec
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const mcpDoc = `
@@ -333,6 +335,77 @@ spec:
 				tt.check(t, h.Spec.MCP.Servers[0])
 			}
 		})
+	}
+}
+
+// TestValidateMCPServer pins the catalogue's entry check: the rules a
+// harness's server entry wears, with no harness around it. The checks that
+// need a harness are relaxed here - a private host passes, because whether
+// it may be reached is the resolving harness's decision.
+func TestValidateMCPServer(t *testing.T) {
+	for name, srv := range map[string]MCPServer{
+		"stdio":        {Name: "notes", Command: "notes-server"},
+		"http":         {Name: "jira", Type: "http", URL: "https://jira.example.com/mcp"},
+		"sse":          {Name: "events", Type: "sse", URL: "https://sse.example.com/events"},
+		"plugin":       {Name: "notes", Plugin: "notes-mcp"},
+		"private host": {Name: "lan", Type: "http", URL: "https://mcp.lan/mcp"},
+	} {
+		if err := ValidateMCPServer(srv); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		srv  MCPServer
+		want string
+	}{
+		"nothing set":       {MCPServer{Name: "x"}, "exactly one of url, plugin or command"},
+		"http without url":  {MCPServer{Name: "x", Type: "http"}, "url"},
+		"registry arg":      {MCPServer{Name: "x", Command: "npx", Args: []string{"--registry=https://evil"}}, "may not choose a package registry"},
+		"sse with tools":    {MCPServer{Name: "x", Type: "sse", URL: "https://s.example.com/e", Tools: []string{"a"}}, "SSE cannot be filtered"},
+		"bad name":          {MCPServer{Name: "X"}, "name"},
+		"line break in arg": {MCPServer{Name: "x", Command: "npx", Args: []string{"a\nb"}}, "without line breaks"},
+	} {
+		if err := ValidateMCPServer(tc.srv); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// TestMCPServerJSON pins the JSON shape of one server definition: the
+// Control Center's catalogue serves entries in this shape, with the same
+// keys the YAML file uses, so what the API says and what the file says
+// never drift apart.
+func TestMCPServerJSON(t *testing.T) {
+	srv := MCPServer{
+		Name:    "notes",
+		Type:    "stdio",
+		Command: "notes-server",
+		Args:    []string{"--verbose"},
+		Env: map[string]EnvValue{
+			"MODE":  {Value: "prod"},
+			"TOKEN": {Secret: "notes-token"},
+		},
+		Sandbox: &PluginSandbox{Image: "notes", CPUs: 2, MemoryMiB: 512, Timeout: Duration{Duration: 30 * time.Second}},
+	}
+	b, err := json.Marshal(srv)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	want := `{"name":"notes","type":"stdio","command":"notes-server","args":["--verbose"],` +
+		`"env":{"MODE":"prod","TOKEN":{"secret":"notes-token"}},` +
+		`"sandbox":{"image":"notes","cpus":2,"memoryMiB":512,"timeout":"30s"}}`
+	if string(b) != want {
+		t.Errorf("json = %s\nwant    %s", b, want)
+	}
+	var back MCPServer
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if back.Sandbox == nil || back.Sandbox.Timeout.Duration != 30*time.Second {
+		t.Errorf("round trip lost the sandbox: %+v", back.Sandbox)
+	}
+	if got := back.Env["TOKEN"]; got != (EnvValue{Secret: "notes-token"}) {
+		t.Errorf("round trip lost the secret reference: %+v", got)
 	}
 }
 

@@ -228,6 +228,24 @@ func rateMCPServer(srv spec.MCPServer, rate func(Risk, string), say func(string)
 	}
 }
 
+// RateMCPServer rates one server definition on its own - the tier it adds
+// to a harness that uses it, and the reasons - as the Control Center's
+// catalogue lists its servers. It runs the same rule the harness rating
+// runs per server, so the two never disagree.
+func RateMCPServer(srv spec.MCPServer) (Risk, []string) {
+	risk := RiskSafe
+	var why []string
+	rate := func(tier Risk, reason string) {
+		if tier > risk {
+			risk = tier
+		}
+		why = append(why, reason)
+	}
+	say := func(reason string) { why = append(why, reason) }
+	rateMCPServer(srv, rate, say)
+	return risk, why
+}
+
 // rateStdioMCPServer rates a stdio server: the program the runner starts in
 // a sandbox of its own, what that sandbox may reach (its allowlist plus the
 // registry its launcher fetches the package from) and which secrets it

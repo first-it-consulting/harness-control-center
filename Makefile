@@ -37,6 +37,7 @@ fuzz:
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzVerifyIndexSignature$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzCheckPackageChecksum$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzPairRequest$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzMCPRefsIn$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzToolCalls$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzStrictJSON$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzFilterToolsList$$' -fuzztime=$(FUZZTIME)

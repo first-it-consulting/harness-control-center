@@ -420,6 +420,21 @@ func validateMCP(m *MCP, p *Permissions, approvals []string, add addFunc) {
 	}
 }
 
+// ValidateMCPServer checks one server definition the way a harness's
+// spec.mcp.servers entry is checked, with no harness around it: the
+// Control Center's catalogue saves its entries this way. The checks that
+// need a harness are relaxed here - a private host passes, because whether
+// it may be reached is the resolving harness's decision, checked when the
+// reference is resolved.
+func ValidateMCPServer(s MCPServer) error {
+	var errs []error
+	validateMCP(&MCP{Servers: []MCPServer{s}}, &Permissions{Network: Network{AllowPrivateNetworks: true}}, nil,
+		func(path, format string, args ...any) {
+			errs = append(errs, &FieldError{Path: path, Msg: fmt.Sprintf(format, args...)})
+		})
+	return errors.Join(errs...)
+}
+
 // validateMCPStdio checks a stdio server's own fields: the arguments that
 // may not choose a registry, the bounds of args, the line breaks the command
 // and the args may not hold (an inline server runs as a plugin, whose

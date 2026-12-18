@@ -248,10 +248,17 @@ func (s *Server) remoteRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no saved harness called " + in.Name})
 		return
 	}
+	// The gates below judge what a run would do, so the document is
+	// resolved first - and the resolved document is what the run gets.
+	resolved, err := s.resolveMCP(data)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	// The phone UI refuses these two, and the server refuses them too:
 	// a stolen phone must not turn one watched run into an unattended
 	// schedule or a whole supervised agent list.
-	chk, h := checkHarness(string(data))
+	chk, h := checkHarness(string(resolved))
 	if chk.Trigger != "" {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: a harness that runs on its own is started from a schedule you add there"})
 		return
@@ -260,7 +267,7 @@ func (s *Server) remoteRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: a supervisor starts its whole agent list, and you confirm that list there"})
 		return
 	}
-	body, err := json.Marshal(map[string]any{"runner": in.Runner, "yaml": string(data), "confirmed": true})
+	body, err := json.Marshal(map[string]any{"runner": in.Runner, "yaml": string(resolved), "confirmed": true})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not prepare the run"})
 		return

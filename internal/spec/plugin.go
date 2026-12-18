@@ -84,12 +84,12 @@ type PluginSpec struct {
 
 // PluginSandbox sizes a plugin's sandbox.
 type PluginSandbox struct {
-	Image     string `yaml:"image,omitempty"`
-	CPUs      int    `yaml:"cpus,omitempty"`
-	MemoryMiB int    `yaml:"memoryMiB,omitempty"`
+	Image     string `yaml:"image,omitempty" json:"image,omitempty"`
+	CPUs      int    `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	MemoryMiB int    `yaml:"memoryMiB,omitempty" json:"memoryMiB,omitempty"`
 	// Timeout bounds one notifier run (an MCP server lives as long as its
 	// job).
-	Timeout Duration `yaml:"timeout,omitempty"`
+	Timeout Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 }
 
 // ParsePlugin decodes, defaults and validates a plugin manifest, as

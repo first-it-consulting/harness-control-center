@@ -17,6 +17,7 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/credentials"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // The Control Center's own credential store (ADR-0019): the person keeps
@@ -192,6 +193,59 @@ func (s *Server) credentialDelete(w http.ResponseWriter, r *http.Request) {
 	// may be serving a running job); the UI offers that.
 	s.log.Info("credential deleted", "credential", name)
 	writeJSON(w, http.StatusOK, map[string]string{"credential": name})
+}
+
+// storeImported writes the literals an import moved out of a pasted block
+// into the stores, write-only: each env literal as a secret of the agent,
+// each header literal as a credential of its host. A name the store
+// already holds refuses the whole import before anything is written, so a
+// clash never leaves half an import behind. The import takes mcpMu over
+// this, which takes credMu under it: the only nesting there is.
+func (s *Server) storeImported(res spec.ImportResult) error {
+	s.credMu.Lock()
+	defer s.credMu.Unlock()
+	store, secrets, _ := s.storePaths()
+	if err := s.ensureStore(); err != nil {
+		return err
+	}
+	have, err := credentials.List(store)
+	if err != nil {
+		return err
+	}
+	taken := make(map[string]bool, len(have))
+	for _, e := range have {
+		taken[e.Name] = true
+	}
+	// Every name is checked against the store and against the other
+	// literals of this import before any of them is written.
+	clash := func(name string) bool {
+		if taken[name] {
+			return true
+		}
+		taken[name] = true
+		return false
+	}
+	for _, sec := range res.Secrets {
+		if clash(sec.Name) {
+			return fmt.Errorf("the credential store already holds %q: delete it there, or paste the block under another server name", sec.Name)
+		}
+	}
+	for _, c := range res.Credentials {
+		if clash(c.Name) {
+			return fmt.Errorf("the credential store already holds %q: delete it there, or paste the block under another server name", c.Name)
+		}
+	}
+	for _, sec := range res.Secrets {
+		if err := credentials.Set(store, secrets, credentials.Entry{Name: sec.Name, Kind: credentials.KindSecret}, []byte(sec.Value)); err != nil {
+			return err
+		}
+	}
+	for _, c := range res.Credentials {
+		if err := credentials.Set(store, secrets, credentials.Entry{Name: c.Name, Hosts: []string{c.Host}, Header: c.Header}, []byte(c.Value)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // copyRequest is POST /api/credentials/{name}/copy.

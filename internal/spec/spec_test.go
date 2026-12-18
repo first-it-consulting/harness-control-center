@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -407,5 +408,32 @@ func TestEnv(t *testing.T) {
 		if _, err := Parse([]byte(minimal + tt.doc)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
 		}
+	}
+}
+
+// TestDurationJSON pins the JSON shape of a duration: the same string a
+// harness file writes, and a number refused there and here, so an API
+// reader never sees nanoseconds and a writer never writes them.
+func TestDurationJSON(t *testing.T) {
+	b, err := json.Marshal(Duration{Duration: 30 * time.Minute})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	// The same string MarshalYAML writes (time.Duration's own spelling).
+	if string(b) != `"30m0s"` {
+		t.Errorf("marshal = %s, want \"30m0s\"", b)
+	}
+	var d Duration
+	if err := json.Unmarshal([]byte(`"2h"`), &d); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if d.Duration != 2*time.Hour {
+		t.Errorf("unmarshal = %v, want 2h", d.Duration)
+	}
+	if err := json.Unmarshal([]byte(`1800`), &d); err == nil {
+		t.Error("a number was accepted; want an error")
+	}
+	if err := json.Unmarshal([]byte(`"soon"`), &d); err == nil {
+		t.Error("an invalid string was accepted; want an error")
 	}
 }

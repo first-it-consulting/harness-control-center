@@ -3,6 +3,8 @@ package policy
 import (
 	"strings"
 	"testing"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // The servers of the tier table, each a harness of its own so the rating
@@ -114,6 +116,54 @@ func TestMCPServerRisk(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, why := mustEngine(t, tt.doc).Risk()
+			if got != tt.want {
+				t.Errorf("Risk = %v (%v), want %v", got, why, tt.want)
+			}
+			joined := strings.Join(why, " | ")
+			for _, want := range tt.says {
+				if !strings.Contains(joined, want) {
+					t.Errorf("the rating does not say %q: %v", want, why)
+				}
+			}
+			if got != RiskSafe && len(why) == 0 {
+				t.Error("a rating without reasons")
+			}
+		})
+	}
+}
+
+// TestRateMCPServerAlone pins the catalogue's per-server rating: a server
+// definition rated on its own, without a harness around it, says the same
+// words and adds the same tier the harness rating gives it.
+func TestRateMCPServerAlone(t *testing.T) {
+	tests := []struct {
+		name string
+		srv  spec.MCPServer
+		want Risk
+		says []string
+	}{
+		{"remote http", spec.MCPServer{Name: "jira", Type: "http", URL: "https://jira.example.com/mcp"}, RiskLow,
+			[]string{"can use the MCP server jira at jira.example.com"}},
+		{"remote with a credential", spec.MCPServer{Name: "jira", Type: "http", URL: "https://jira.example.com/mcp", Credential: "jira"}, RiskLow,
+			[]string{"with your credential jira (added by the runner; the agent never sees it)"}},
+		{"stdio from the image", spec.MCPServer{Name: "notes", Command: "notes-server"}, RiskSafe,
+			[]string{"runs the MCP server notes in a sandbox of its own, with no network"}},
+		{"stdio pinned", spec.MCPServer{Name: "gh", Command: "npx", Args: []string{"-y", "@scope/server@1.2.3"}}, RiskLow,
+			[]string{"fetches @scope/server 1.2.3 from registry.npmjs.org at every run"}},
+		{"stdio unpinned", spec.MCPServer{Name: "gh", Command: "npx", Args: []string{"-y", "@scope/server"}}, RiskMedium,
+			[]string{"fetches the newest version of @scope/server at every run (not pinned)"}},
+		{"stdio with a secret", spec.MCPServer{Name: "github", Command: "node", Args: []string{"server.js"},
+			Egress: []string{"api.github.com"}, Env: map[string]spec.EnvValue{"GITHUB_PAT": {Secret: "github-pat"}}}, RiskMedium,
+			[]string{"holds your secret github-pat; it could send it to api.github.com"}},
+		{"sse", spec.MCPServer{Name: "events", Type: "sse", URL: "https://sse.example.com/events"}, RiskLow,
+			[]string{"the agent may call every tool it offers (SSE cannot be filtered)"}},
+		// A plugin server adds no tier of its own: the plugin's risk is
+		// the plugin's own, rated where plugins are rated.
+		{"plugin", spec.MCPServer{Name: "notes", Plugin: "notes-mcp"}, RiskSafe, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, why := RateMCPServer(tt.srv)
 			if got != tt.want {
 				t.Errorf("Risk = %v (%v), want %v", got, why, tt.want)
 			}

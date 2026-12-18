@@ -301,11 +301,7 @@ func (s *Server) providerViews(c *Catalog) []ProviderView {
 		if e.Error != "" {
 			continue
 		}
-		data, err := s.lib.Get(e.Name)
-		if err != nil {
-			continue
-		}
-		h, err := spec.Parse(data)
+		h, err := s.libraryParse(e.Name)
 		if err != nil || h.Spec.Model == nil {
 			continue
 		}
@@ -444,11 +440,7 @@ func (s *Server) usedModels(p Provider) map[string]bool {
 		if e.Error != "" {
 			continue
 		}
-		data, err := s.lib.Get(e.Name)
-		if err != nil {
-			continue
-		}
-		h, err := spec.Parse(data)
+		h, err := s.libraryParse(e.Name)
 		if err != nil || h.Spec.Model == nil {
 			continue
 		}
