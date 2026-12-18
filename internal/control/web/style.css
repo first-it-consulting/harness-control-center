@@ -344,6 +344,9 @@ main:has(.agent-split) { max-width: 1500px; container-type: inline-size; contain
 .md-list li + li { margin-top: 2px; }
 .md-list .md-list { margin: 2px 0 0; }
 .md-body .md-codeblock { margin: 8px 0; }
+/* The table wears the same 8px block as the code block: without it the
+   line after a table touches its last row. */
+.md-body .md-table { margin: 8px 0; }
 .md-body > *:last-child { margin-bottom: 0; }
 .md-codeblock { border: 1px solid var(--border); border-radius: var(--radius); background: var(--code-bg); overflow: hidden; }
 .md-codebar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--border); }

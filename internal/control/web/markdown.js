@@ -182,7 +182,7 @@ function table(h, lines, start) {
 // the language when the fence named one and a copy button beside it.
 function codeBlock(h, code, lang) {
   const btn = h("button", {
-    type: "button", class: "md-copy",
+    type: "button", class: "md-copy pill-hit",
     onclick: () => {
       const done = () => { btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); };
       if (typeof navigator !== "undefined" && navigator.clipboard) {
