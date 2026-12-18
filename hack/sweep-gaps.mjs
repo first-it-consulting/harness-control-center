@@ -48,6 +48,8 @@ const APP_ROUTES = [
   { tag: "network", hash: "#/network" },
   { tag: "credentials", hash: "#/credentials" },
   { tag: "tools", hash: "#/tools" },
+  { tag: "mcp", hash: "#/mcp-servers" },
+  { tag: "mcp-server", hash: "#/mcp-server/", name: "mcp" },
   { tag: "dashboard", hash: "#/dashboard" },
   { tag: "devices", hash: "#/devices" },
   { tag: "signin-settings", hash: "#/signin-settings" },
@@ -155,13 +157,21 @@ export default async function run(page) {
         if (route.name) {
           // The detail page needs a name the lists know: discover it once
           // per phase from the list that links to it.
-          const list = route.name === "agent" ? "#/agents" : "#/runners";
-          const prefix = route.name === "agent" ? "#/agent/" : "#/runner/";
+          const list = route.name === "agent" ? "#/agents" : route.name === "mcp" ? "#/mcp-servers" : "#/runners";
+          const prefix = route.name === "agent" ? "#/agent/" : route.name === "mcp" ? "#/mcp-server/" : "#/runner/";
           if (!names[phase.tag + route.name]) {
             if (!(await load(page, phase, base + list))) { names[phase.tag + route.name] = null; continue; }
             names[phase.tag + route.name] = await page.evaluate((p) => {
-              const a = [...document.querySelectorAll('#view a[href^="' + p + '"]')][0];
-              return a ? decodeURIComponent(a.getAttribute("href").slice(p.length)) : null;
+              // The list's rows walk by click, not by link, so the only
+              // link of the prefix can be a tab of the detail (the MCP
+              // list's Used-by column): take the plain remainder when
+              // there is one, else the first segment of the first link.
+              const hrefs = [...document.querySelectorAll('#view a[href^="' + p + '"]')]
+                .map((x) => decodeURIComponent(x.getAttribute("href").slice(p.length)));
+              const plain = hrefs.find((n) => n !== "" && !n.includes("/"));
+              if (plain) return plain;
+              const first = hrefs.length > 0 ? hrefs[0].split("/")[0] : "";
+              return first !== "" ? first : null;
             }, prefix);
           }
           if (!names[phase.tag + route.name]) { rows.push([phase.tag, route.tag, "n/a", "-", "-", "no name in the list"]); continue; }
