@@ -20,6 +20,7 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
@@ -71,6 +72,19 @@ type mcpToolEntry struct {
 type mcpServersFile struct {
 	Servers    map[string]spec.MCPServer `yaml:"servers,omitempty"`
 	ToolsCache map[string]mcpToolsCache  `yaml:"toolsCache,omitempty"`
+	// TestFailed keeps the last failed test of each server: the list's
+	// figures count them, and a server's page says when and why the last
+	// probe came back empty-handed. Cleared by the next success and by a
+	// new definition of the entry.
+	TestFailed map[string]mcpTestFailure `yaml:"testFailed,omitempty"`
+}
+
+// mcpTestFailure is one failed test: when it ran, and the error the runner
+// or the server gave. The message is the probe's own sentence and carries
+// no secret - the probe never sees one.
+type mcpTestFailure struct {
+	At      time.Time `yaml:"at,omitempty" json:"at,omitempty"`
+	Message string    `yaml:"message,omitempty" json:"message,omitempty"`
 }
 
 // mcpServerView is one catalogue entry as the API lists it: the entry
@@ -78,10 +92,11 @@ type mcpServersFile struct {
 // adds to a harness that uses it, and any cached tools.
 type mcpServerView struct {
 	spec.MCPServer
-	UsedBy     []string       `json:"usedBy,omitempty"`
-	Risk       string         `json:"risk"`
-	RiskWhy    []string       `json:"riskWhy,omitempty"`
-	ToolsCache *mcpToolsCache `json:"toolsCache,omitempty"`
+	UsedBy     []string        `json:"usedBy,omitempty"`
+	Risk       string          `json:"risk"`
+	RiskWhy    []string        `json:"riskWhy,omitempty"`
+	ToolsCache *mcpToolsCache  `json:"toolsCache,omitempty"`
+	TestFailed *mcpTestFailure `json:"testFailed,omitempty"`
 }
 
 func (s *Server) mcpPath() string {
@@ -154,6 +169,9 @@ func (s *Server) saveMCPServers(f mcpServersFile) error {
 	}
 	if len(f.ToolsCache) > 0 {
 		out["toolsCache"] = f.ToolsCache
+	}
+	if len(f.TestFailed) > 0 {
+		out["testFailed"] = f.TestFailed
 	}
 	data, err := yaml.Marshal(out)
 	if err != nil {
@@ -417,6 +435,9 @@ func (s *Server) mcpServersList(w http.ResponseWriter, _ *http.Request) {
 		if c, ok := f.ToolsCache[name]; ok {
 			v.ToolsCache = &c
 		}
+		if tf, ok := f.TestFailed[name]; ok {
+			v.TestFailed = &tf
+		}
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": out})
@@ -443,6 +464,9 @@ func (s *Server) mcpServerGet(w http.ResponseWriter, r *http.Request) {
 	v := mcpServerView{MCPServer: srv, UsedBy: s.mcpUsedByMap()[name], Risk: risk.String(), RiskWhy: why}
 	if c, ok := f.ToolsCache[name]; ok {
 		v.ToolsCache = &c
+	}
+	if tf, ok := f.TestFailed[name]; ok {
+		v.TestFailed = &tf
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"server": v})
 }
@@ -483,8 +507,10 @@ func (s *Server) mcpServerPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.Servers[name] = srv
-	// The definition changed: whatever a probe learned about it is stale.
+	// The definition changed: whatever a probe learned about it is stale,
+	// and so is the last failure of the definition that is gone.
 	delete(f.ToolsCache, name)
+	delete(f.TestFailed, name)
 	if err := s.saveMCPServers(f); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -600,6 +626,7 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.client(runnerName)
 	if err != nil {
+		s.recordMCPTestFailure(name, err)
 		writeError(w, statusFor(err), err)
 		return
 	}
@@ -642,6 +669,12 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 		err = s.copyCredentials(cctx, runnerName, list, pw, false)
 		ccancel()
 		if err != nil {
+			// A sudo question is not a failure: the page asks for the
+			// password and tries again. Everything else is a failed
+			// test, and the figures count it.
+			if !errors.Is(err, runnerd.ErrSudoPassword) && !errors.Is(err, runnerd.ErrSudoRefused) {
+				s.recordMCPTestFailure(name, err)
+			}
 			writeCopyResult(w, err, nil)
 			return
 		}
@@ -650,13 +683,16 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	ans, err := c.Probe(ctx, srv)
 	if err != nil {
+		s.recordMCPTestFailure(name, err)
 		writeError(w, statusFor(err), err)
 		return
 	}
 	// The runner bounds what it reads; a runner of another version is
 	// held to the same bound here, so the catalogue never grows past it.
 	if len(ans.Tools) > runner.MaxProbeTools {
-		writeError(w, http.StatusBadGateway, fmt.Errorf("the server offered more than %d tools", runner.MaxProbeTools))
+		err = fmt.Errorf("the server offered more than %d tools", runner.MaxProbeTools)
+		s.recordMCPTestFailure(name, err)
+		writeError(w, http.StatusBadGateway, err)
 		return
 	}
 	tools := cachedTools(ans.Tools)
@@ -678,6 +714,9 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 		default:
 			c := mcpToolsCache{Runner: runnerName, At: time.Now().UTC(), Version: ans.ServerInfo.Version, Tools: tools}
 			f.ToolsCache[name] = c
+			// The probe answered: the last failure of this definition is
+			// over, whatever it was.
+			delete(f.TestFailed, name)
 			if err = s.saveMCPServers(f); err == nil {
 				cached = &c
 			}
@@ -696,6 +735,33 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 	risk, why := policy.RateMCPServer(srv)
 	v := mcpServerView{MCPServer: srv, UsedBy: s.mcpUsedByMap()[name], Risk: risk.String(), RiskWhy: why, ToolsCache: cached}
 	writeJSON(w, http.StatusOK, map[string]any{"server": v})
+}
+
+// recordMCPTestFailure keeps the last failed test of one server beside
+// its entry: the list's figures count the failures, and the server's page
+// says when and why the last probe came back empty-handed. A failure the
+// catalogue cannot hold (a catalogue that cannot be read, an entry that
+// is gone) is not recorded - there is nothing to record it against.
+func (s *Server) recordMCPTestFailure(name string, err error) {
+	if err == nil {
+		return
+	}
+	s.mcpMu.Lock()
+	defer s.mcpMu.Unlock()
+	f, lerr := s.loadMCPServers()
+	if lerr != nil {
+		return
+	}
+	if _, ok := f.Servers[name]; !ok {
+		return
+	}
+	if f.TestFailed == nil {
+		f.TestFailed = map[string]mcpTestFailure{}
+	}
+	f.TestFailed[name] = mcpTestFailure{At: time.Now().UTC(), Message: err.Error()}
+	if serr := s.saveMCPServers(f); serr != nil {
+		s.log.Warn("mcp test failure not recorded", "server", name, "error", serr)
+	}
 }
 
 // errMCPServerChanged is a probe's answer meeting a definition that

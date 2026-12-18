@@ -750,6 +750,92 @@ func TestMCPServerTestEndpointFailures(t *testing.T) {
 	}
 }
 
+// TestMCPServerTestFailureRecorded checks that a failed test is kept
+// beside the entry - when it ran, and why - and that a probe which
+// answers, or a new definition of the entry, clears it: the list's
+// figures count the failures, and the server's page says them.
+func TestMCPServerTestFailureRecorded(t *testing.T) {
+	ts := newTestServer(t)
+	f := newMCPProbeRunner(t)
+	ts.addRunner(t, "local", f.sock)
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	mcpSeedGithubCredential(t, ts)
+	get := func() mcpServerView {
+		t.Helper()
+		var got struct {
+			Server mcpServerView `json:"server"`
+		}
+		if code := ts.do(http.MethodGet, "/api/mcp-servers/github", nil, &got); code != http.StatusOK {
+			t.Fatalf("get: %d", code)
+		}
+		return got.Server
+	}
+	// A probe that fails is recorded: when it ran, and why.
+	f.mu.Lock()
+	f.status = http.StatusBadGateway
+	f.msg = "the server did not answer initialize"
+	f.mu.Unlock()
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, nil); code != http.StatusBadGateway {
+		t.Fatalf("failed probe: %d", code)
+	}
+	v := get()
+	if v.TestFailed == nil {
+		t.Fatal("the failed test was not recorded")
+	}
+	if !strings.Contains(v.TestFailed.Message, "the server did not answer initialize") {
+		t.Errorf("the record does not carry the reason: %q", v.TestFailed.Message)
+	}
+	if v.TestFailed.At.IsZero() {
+		t.Error("the record has no time")
+	}
+	if v.ToolsCache != nil {
+		t.Error("a failed probe cached tools")
+	}
+	// A runner the Control Center does not know is a failed test too.
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=nosuch", nil, nil); code != http.StatusNotFound {
+		t.Fatalf("unknown runner: %d", code)
+	}
+	if v = get(); v.TestFailed == nil || !strings.Contains(v.TestFailed.Message, "nosuch") {
+		t.Errorf("the unknown runner was not recorded: %+v", v.TestFailed)
+	}
+	// A probe that answers clears the record: the last failure of this
+	// definition is over.
+	f.mu.Lock()
+	f.status = 0
+	f.msg = ""
+	f.answer = runner.ProbeAnswer{
+		Tools:      []runner.ProbeTool{{Name: "search", Description: "finds things"}},
+		ServerInfo: runner.ProbeServerInfo{Name: "gh", Version: "1.0.0"},
+	}
+	f.mu.Unlock()
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, nil); code != http.StatusOK {
+		t.Fatalf("probe: %d", code)
+	}
+	if v = get(); v.TestFailed != nil {
+		t.Errorf("the answered probe kept the record: %+v", v.TestFailed)
+	}
+	// A new definition clears it too: the record belongs to the
+	// definition it failed against.
+	f.mu.Lock()
+	f.status = http.StatusBadGateway
+	f.msg = "again"
+	f.mu.Unlock()
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, nil); code != http.StatusBadGateway {
+		t.Fatalf("failed probe: %d", code)
+	}
+	if v = get(); v.TestFailed == nil {
+		t.Fatal("the second failure was not recorded")
+	}
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	if v = get(); v.TestFailed != nil {
+		t.Errorf("the save kept the record: %+v", v.TestFailed)
+	}
+}
+
 // TestMCPServerTestChangedMidProbe checks that a probe's answer is cached
 // only against the definition it probed: a save that lands while the
 // probe runs means the answer is refused (409), not cached under the new
