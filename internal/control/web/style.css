@@ -1060,6 +1060,19 @@ input.ports { max-width: 8rem; }
    pushing past the frame. */
 .picker-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
 .picker-filters > input { flex: 1 1 10rem; min-width: 0; }
+/* On the phone the search wears its own line and both chips sit under
+   it, instead of one chip squeezing beside it. */
+@media (max-width: 700px) {
+  .picker-filters > input { flex: 1 1 100%; }
+}
+/* The picker's rows are one line: the name, the kind, the risk and the
+   tools centred on one baseline, the note pushed to the right, and no
+   line of its own on the phone. */
+.list-row.check.pick-row { flex-wrap: nowrap; gap: 8px; }
+.list-row.check.pick-row > .muted:last-child { margin-left: auto; }
+/* A separator wears its own margin: a space at the end of a flex item is
+   trimmed, and "Python· Add" reads as one word. */
+.sep { margin-inline: 6px; }
 /* The quiet link: a link in a table cell that is not a call to action.
    The text colour, the underline only on hover - the way the Tools page
    links a runner's name. */
@@ -2000,6 +2013,9 @@ a.agents-open {
 .granted-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
 .granted-head > span { min-width: 0; overflow-wrap: anywhere; }
 .granted .row.rule { margin-top: 0.5rem; }
+/* The card row's notes and its ways to act wear one row of their own:
+   inline they ran together ("… to what it may reachChoose toolsRemove"). */
+.granted-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 0.5rem; }
 .add-pick { margin: 0.4rem 0 0.75rem; }
 .add-pick select { max-width: 100%; }
 
