@@ -295,6 +295,17 @@ const modelOnLan = `  model: {name: m, endpoint: 'http://nas.lan:11434', credent
       egress: [{host: nas.lan, ports: [11434]}]
 `
 
+// A model on a home router's name, declared as the person's own network:
+// the name says nothing reserved, so the declaration is what puts the model
+// on the person's own network in the rating's words (ADR-0028).
+const modelOnHome = `  model: {name: m, endpoint: 'http://mac-studio.fritz.box:8000', credential: llm, local: true}
+  permissions:
+    credentials: [llm]
+    network:
+      allowPrivateNetworks: true
+      egress: [{host: mac-studio.fritz.box, ports: [8000]}]
+`
+
 const modelOnPublic = `  model: {name: m, endpoint: 'https://api.anthropic.com', credential: anthropic}
   permissions:
     credentials: [anthropic]
@@ -317,6 +328,35 @@ func TestRiskTiers(t *testing.T) {
 			"its model is on your own network, unencrypted (http)",
 			"acts with its model's own credential",
 			"reaches its model at nas.lan:11434",
+		}},
+		// The declaration puts a router name on the person's own network in
+		// the rating's words: one own-network line, carrying the clear text
+		// with it, and nothing scores (ADR-0028).
+		{"declared own-network model, unencrypted", base + modelOnHome, RiskSafe, []string{
+			"its model is on your own network, unencrypted (http)",
+			"acts with its model's own credential",
+			"reaches its model at mac-studio.fritz.box:8000",
+		}},
+		// The declaration is the model's own: a second private name beside
+		// it is a grant like any other and keeps the medium.
+		{"declared own-network model with another private host", base + strings.Replace(modelOnHome,
+			"egress: [{host: mac-studio.fritz.box, ports: [8000]}]",
+			"egress: [{host: mac-studio.fritz.box, ports: [8000]}, {host: truenas.lan}]", 1), RiskMedium, []string{
+			"can reach your private network",
+			"can connect to 1 named host",
+		}},
+		// The same declaration over https: the own-network words, and the
+		// clear-text line gone because there is no clear text.
+		{"declared own-network model over https", base + strings.Replace(modelOnHome,
+			"http://mac-studio.fritz.box:8000", "https://mac-studio.fritz.box:8000", 1), RiskSafe, []string{
+			"its model is on your own network",
+		}},
+		// Without the declaration the router name is just a public-looking
+		// name: both mediums stand, as they did before the declaration
+		// existed.
+		{"router name not declared", base + strings.Replace(modelOnHome, ", local: true", "", 1), RiskMedium, []string{
+			"talks to its model unencrypted (http)",
+			"can reach your private network",
 		}},
 		{"write-me-poem", base + modelOnPublic, RiskSafe, []string{
 			"acts with its model's own credential",
@@ -401,6 +441,16 @@ func TestRiskTiers(t *testing.T) {
 			"  permissions:", "  session: {}\n  permissions:", 1) + "  supervise: {maxStarts: 1, approve: {enabled: true, maxPerDay: 7}}\n", RiskHigh,
 			[]string{"decides approvals for other agents by its prompt"}},
 	}
+	// The model's own network is said once: over http the one line carries
+	// the clear text with it, and the bare line stays for https. These cases
+	// pin that the partner line never appears beside it (exact lines: the
+	// http line contains the bare one as a prefix, so a substring check
+	// could not tell them apart).
+	once := map[string][]string{
+		"hello-offline": {"its model is on your own network"},
+		"declared own-network model, unencrypted": {"its model is on your own network"},
+		"declared own-network model over https":   {"its model is on your own network, unencrypted (http)"},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, why := mustEngine(t, tt.doc).Risk()
@@ -411,6 +461,13 @@ func TestRiskTiers(t *testing.T) {
 			for _, want := range tt.says {
 				if !strings.Contains(joined, want) {
 					t.Errorf("the rating does not say %q: %v", want, why)
+				}
+			}
+			for _, want := range once[tt.name] {
+				for _, got := range why {
+					if got == want {
+						t.Errorf("the rating says %q beside its partner line: %v", want, why)
+					}
 				}
 			}
 			if got != RiskSafe && len(why) == 0 {

@@ -1098,6 +1098,29 @@ func TestHomePage(t *testing.T) {
 // choices are chips that carry their whole value (a long model name and the
 // host beside it), the three cards say what waits, what today cost and what
 // the runners are doing, and the recent list shows the last runs.
+// TestHomeBuildDocCarriesTheDeclaration pins the copy: a harness built
+// from a connection that declares its own network carries the declaration
+// in its model block, and one that was not given it carries nothing (ADR-0028).
+func TestHomeBuildDocCarriesTheDeclaration(t *testing.T) {
+	runViewTest(t, `
+const { buildDoc } = await import(new URL("__HOME_JS__"));
+const o = {
+  provider: { url: "http://mac-studio.fritz.box:8000", local: true, private: true },
+  model: "m", sentence: "Write a haiku.", target: "local", when: "now",
+};
+const withIt = buildDoc(o);
+if (!withIt.spec.model.local) throw new Error("the declaration did not ride into the harness");
+if (!withIt.spec.permissions.network.allowPrivateNetworks) throw new Error("a declared connection still denies private addresses");
+// A model whose name says private needs no declaration: the rating reads
+// the name, and the harness wears nothing extra.
+o.provider = { url: "http://nas.lan:11434", private: true };
+const byName = buildDoc(o);
+if (byName.spec.model.local) throw new Error("a name-declared model wears the declaration too");
+if (!byName.spec.permissions.network.allowPrivateNetworks) throw new Error("the name case lost the allowlist");
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+}
+
 func TestHomeShowsTheNewLayout(t *testing.T) {
 	runViewTest(t, homeNewBody, map[string]string{"HOME_JS": "home.js"})
 }
@@ -2443,6 +2466,29 @@ if (labels[1] !== "Switch on connection") throw new Error("the switch did not fl
 // Edit opens the connection's dialog.
 pop.querySelectorAll(".row-menu-item")[0].click();
 if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
+// The declaration wears its label and its plain help, and sits by the URL
+// it describes, not under "Advanced": a newcomer typing an http address
+// meets it where the clear text is (ADR-0028).
+if (!hasText(dialog, "Runs in my own network")) throw new Error("the declaration lost its label");
+if (!hasText(dialog, "Only changes how the risk is rated. The agent can still reach only the hosts you allowed.")) throw new Error("the declaration lost its help text");
+const localBox = byTag(dialog, "input").filter((i) => i.type === "checkbox" && !cls(i))[0];
+if (!localBox) throw new Error("the dialog has no declaration checkbox");
+if (byTag(dialog, "details").some((d) => d.contains(localBox))) throw new Error("the declaration is buried under Advanced");
+// The hint asks the question only while the answer is missing: an http
+// URL and the box unticked. It appears and disappears with either.
+const hint = byTag(dialog, "p").filter((p) => hasText(p, "Is this machine in your own network"))[0];
+if (!hint) throw new Error("the dialog has no own-network hint");
+const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
+const urlBox = byTag(dialog, "input").filter((i) => i.type === "url")[0];
+if (!hint.hidden) throw new Error("the hint shows while the box is ticked");
+localBox.checked = false; fire(localBox, "change");
+if (hint.hidden) throw new Error("the hint does not show for http with the box unticked");
+urlBox.value = "https://mac.home:11234"; fire(urlBox, "input");
+if (!hint.hidden) throw new Error("the hint shows over https");
+urlBox.value = "http://mac.home:11234"; fire(urlBox, "input");
+if (hint.hidden) throw new Error("the hint does not show again for http");
+localBox.checked = true; fire(localBox, "change");
+if (!hint.hidden) throw new Error("the hint shows while the box is ticked");
 console.log("OK");
 `
 

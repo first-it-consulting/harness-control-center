@@ -298,6 +298,12 @@ type Model struct {
 	// Credential names the granted credential that authenticates to the
 	// endpoint (added by the egress proxy; the agent never sees it).
 	Credential string `yaml:"credential,omitempty"`
+	// Local says the endpoint sits in the person's own network, as the
+	// connection in models.yaml declares it and the Control Center copies
+	// in when a harness takes the model. It changes the rating's words and
+	// nothing else: the egress allowlist and the proxy's resolved-IP check
+	// never read it (ADR-0028).
+	Local bool `yaml:"local,omitempty"`
 	// ContextWindow is the model's context window in tokens, for a model
 	// the runtime does not know (it then assumes one; Claude Code assumes
 	// 200k). Zero leaves it to the runtime.

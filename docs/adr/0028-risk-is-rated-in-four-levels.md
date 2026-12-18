@@ -99,3 +99,30 @@ which rule put it there.
   host beside it.
 - `hcc explain` and the confirmation keep their prose; only the word and
   its reasons change.
+
+## Amendment (2026-12-18): a connection may declare its own network
+
+A home router's name (`.fritz.box`, `.speedport.ip`, …) is not a reserved
+suffix, so a model on one read as "not on the person's network" and rated
+medium twice - the private-network grant and the clear text. The person,
+however, knows which machines are theirs. A connection in `models.yaml` may
+therefore declare `local: true` ("Runs in my own network" on the Models
+page); the Control Center copies the declaration into the harness's
+`spec.model` when the harness takes the model, and the rating counts the
+model's host as the person's own network when the declaration is set,
+exactly as it does for a reserved name.
+
+The declaration changes the rating's words and nothing else:
+
+- It never sets `permissions.network.allowPrivateNetworks` and never widens
+  the egress allowlist; the proxy's resolved-IP check still decides every
+  name at connection time, so a declaration on a host that answers a public
+  address changes a sentence, not the sandbox.
+- The http line stays said, not hidden: "its model is on your own network,
+  unencrypted (http)" - the clear text still crosses the person's own
+  network, and the sentence says so.
+- A named private host beside the model still rates medium: the declaration
+  is the model's own, and every other grant is a grant like any other.
+
+A fuzz target pins the boundary: for a random harness shape, every decision
+the Engine makes is identical with the declaration set and unset.

@@ -28,6 +28,7 @@ fuzz:
 	$(GO) test ./internal/spec -run='^$$' -fuzz='^FuzzParseBundle$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/spec -run='^$$' -fuzz='^FuzzImportMCPServers$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/policy -run='^$$' -fuzz='^FuzzCheckEgress$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/policy -run='^$$' -fuzz='^FuzzModelLocalNeverChangesDecisions$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/results -run='^$$' -fuzz='^FuzzSanitize$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/cron -run='^$$' -fuzz='^FuzzNext$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzParse$$' -fuzztime=$(FUZZTIME)

@@ -250,6 +250,8 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(minimal + "  mcp: {servers: [{name: g, command: npx, args: [\"-y\", \"@scope/s@1.2.3\"], env: {T: {secret: pat}}}]}" + "\n"))
 	f.Add([]byte(minimal + "  mcp: {servers: [{name: s, type: sse, url: \"https://m.example.com/mcp\", tools: [a]}]}\n"))
 	f.Add([]byte(minimal + "  mcp: {servers: [{name: s, type: sse, url: \"https://m.example.com/mcp\"}], approvals: {requireFor: [mcp.s.x]}}\n"))
+	f.Add([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: true}\n"))
+	f.Add([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: notabool}\n"))
 	f.Add([]byte(minimal + "  mcp: {servers: [{name: g, command: uvx, args: [\"--registry=https://x\", \"p==1.0.0\"], cwd: \"../x\", run: agent-sandbox}]}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		h, err := Parse(data)
@@ -283,6 +285,27 @@ func TestValidateHostNameRejectsIPs(t *testing.T) {
 	for _, h := range []string{"a.example", "1.example", "x1.2.example"} {
 		if err := ValidateHostName(h); err != nil {
 			t.Errorf("ValidateHostName(%q) = %v", h, err)
+		}
+	}
+}
+
+// TestParseModelLocal pins the model's own-network declaration: it parses
+// strictly like every other field - a misspelling or a non-bool is refused,
+// and the flag reaches the spec when it is true (ADR-0028).
+func TestParseModelLocal(t *testing.T) {
+	h, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: true}\n"))
+	if err != nil {
+		t.Fatalf("the declaration refused: %v", err)
+	}
+	if h.Spec.Model == nil || !h.Spec.Model.Local {
+		t.Fatalf("the declaration did not reach the spec: %+v", h.Spec.Model)
+	}
+	for _, bad := range []string{
+		"  model: {name: m, endpoint: 'http://m.home:8000', local: 3}\n",
+		"  model: {name: m, endpoint: 'http://m.home:8000', locall: true}\n",
+	} {
+		if _, err := Parse([]byte(minimal + bad)); err == nil {
+			t.Errorf("accepted %q", bad)
 		}
 	}
 }
