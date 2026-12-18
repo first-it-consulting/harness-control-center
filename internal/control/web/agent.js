@@ -11,6 +11,7 @@
 // run.
 
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
+import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, plainState } from "./states.js";
 import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
@@ -866,7 +867,7 @@ export function agentView(deps, opts) {
       // that order, because that is the order a person wants it in.
       kids.push(h("h2", {}, "Answer"),
         answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
-          : h("pre", { class: "agent-answer" }, answer),
+          : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
         ...results(j),
         h("details", { class: "agent-log" },
           h("summary", {}, "Technical log (sandbox console)"),

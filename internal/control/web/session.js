@@ -7,6 +7,7 @@
 const WHO = { agent: "agent", user: "You", system: "system", supervisor: "supervisor" };
 
 import { TERMINAL } from "./states.js";
+import { renderMarkdown } from "./markdown.js";
 import { ask } from "./ask.js";
 
 const POLL_MS = 1000; // new lines from the agent
@@ -171,9 +172,12 @@ export function sessionView(deps, jobPath, job, opts) {
     }
     // The mockup writes your own words in the body face and the agent's in
     // the mono one.
+    // The words as a person reads them: markdown rendered, prose in the
+    // body face, code in mono. The text has been through safetext before
+    // it got here, and the renderer builds only from its allowlist.
     const body = e.author === "user"
-      ? h("div", { class: "session-plain" }, e.text)
-      : h("pre", { class: "session-text" }, e.text);
+      ? h("div", { class: "session-plain md-body" }, ...renderMarkdown(h, e.text))
+      : h("div", { class: "session-text md-body" }, ...renderMarkdown(h, e.text));
     return h("div", { class: "session-row " + e.kind + " " + e.author },
       h("div", { class: "session-meta" }, h("span", { class: "session-who" }, who), h("span", { class: "session-at" }, at)),
       body);

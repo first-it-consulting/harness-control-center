@@ -9858,3 +9858,100 @@ func TestPhoneSweepRules(t *testing.T) {
 		}
 	}
 }
+
+// TestWebMarkdown pins the conversation's markdown renderer against the
+// things agent-written text can carry: links of every scheme, images, raw
+// HTML, nested and unclosed markers, and a hundred thousand characters.
+// The renderer may only make the tags its allowlist names, and only the
+// attributes the CSS needs.
+func TestWebMarkdown(t *testing.T) {
+	runViewTest(t, `
+const { renderMarkdown, ALLOWED_TAGS } = await import(new URL("__MARKDOWN_JS__"));
+
+const collect = (el, out) => {
+  out = out || [];
+  for (const c of el.childNodes || []) {
+    if (c.nodeType === 1) { out.push(c); collect(c, out); }
+  }
+  return out;
+};
+const BT = String.fromCharCode(96); // the code fence and span, without ending the Go string
+const host = document.createElement("div");
+const paint = (text) => { host.replaceChildren(...renderMarkdown(h, text)); return host; };
+const samples = [];
+const shot = (text) => { samples.push(paint(text)); return host; };
+
+// Links: only http and https become anchors, and they carry the whole URL
+// in the title and open away from this page. Every other scheme stays text.
+shot("see [the docs](https://example.com/a?b=1) and [bad](javascript:alert(1)) and [data](data:text/html,x) and [file](file:///etc/passwd)");
+const links = collect(host).filter((e) => e.tagName === "a");
+if (links.length !== 1) throw new Error("there are " + links.length + " anchors, want 1");
+if (links[0].getAttribute("href") !== "https://example.com/a?b=1") throw new Error("the link is not the http one");
+if (links[0].getAttribute("rel") !== "noopener noreferrer" || links[0].getAttribute("target") !== "_blank") {
+  throw new Error("the link does not open away from this page");
+}
+if (links[0].getAttribute("title") !== "https://example.com/a?b=1") throw new Error("the link hides its URL");
+for (const s of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd"]) {
+  if (!hasText(host, s)) throw new Error("a bad scheme vanished: " + s);
+}
+
+// Images are never loaded: the source stays text, and no img node exists.
+shot("![pixel](https://example.com/x.png)");
+if (collect(host).some((e) => e.tagName === "img")) throw new Error("an image was loaded");
+if (!hasText(host, "![pixel](https://example.com/x.png)")) throw new Error("the image source is not text");
+
+// Raw HTML stays text: the parser has no markup to parse into.
+shot("<script>alert(1)</script> and <img src=x onerror=alert(1)>");
+if (collect(host).some((e) => e.tagName === "script" || e.tagName === "img")) throw new Error("HTML became markup");
+if (!hasText(host, "<script>alert(1)</script>")) throw new Error("the HTML is not shown as written");
+
+// The markers a person writes render as nodes.
+shot("**bold** and *italic* and " + BT + "code" + BT + "\n# Head\n## Sub");
+const tags = collect(host).map((e) => e.tagName);
+for (const want of ["b", "i", "code"]) {
+  if (!tags.includes(want)) throw new Error("the " + want + " marker did not render");
+}
+if (!collect(host).some((e) => (e.className || "").includes("md-h1"))) throw new Error("the heading did not render");
+
+// Fences: a block with its code, closed or not.
+shot(BT + BT + BT + "sh\nmake build\n");
+if (!collect(host).some((e) => e.tagName === "pre")) throw new Error("the fence did not render a code block");
+if (!hasText(host, "make build")) throw new Error("the code is missing");
+shot(BT + BT + BT + "unclosed\nrest of the text");
+if (!hasText(host, "rest of the text")) throw new Error("an unclosed fence ate the text");
+
+// Lists nest one level; quotes and rules render.
+shot("- a\n  - b\n- c\n\n> quoted\n\n---");
+const uls = collect(host).filter((e) => e.tagName === "ul");
+if (uls.length !== 2) throw new Error("there are " + uls.length + " lists, want two (one nested)");
+if (!collect(host).some((e) => e.tagName === "hr")) throw new Error("the rule did not render");
+if (!collect(host).some((e) => (e.className || "").includes("md-quote"))) throw new Error("the quote did not render");
+
+// A pipe table renders as a table.
+shot("| a | b |\n| --- | --- |\n| 1 | 2 |");
+if (!collect(host).some((e) => e.tagName === "table")) throw new Error("the table did not render");
+if (!hasText(host, "1")) throw new Error("the table lost its cells");
+
+// The hostile bulk: twenty thousand lines of nested markers, stray asterisks
+// and an unclosed fence. It parses, it does not throw, and it is fast.
+const big = Array.from({ length: 20000 }, (_, i) => {
+  if (i % 7 === 0) return "**bold " + i + "** and *it* and " + BT + "c" + i + BT;
+  if (i % 5 === 0) return "word * " + i + " ";
+  return "plain " + i + " ";
+}).join("\n") + "\n" + BT + BT + BT + "never closed";
+const t0 = Date.now();
+shot(big);
+const ms = Date.now() - t0;
+if (ms > 5000) throw new Error("the parser took " + ms + "ms on 20k lines");
+
+// Every node the parser ever made is on the allowlist, and nothing wears
+// an attribute beyond the ones the CSS and the link need.
+for (const el of samples.flatMap((s) => collect(s))) {
+  if (!ALLOWED_TAGS.includes(el.tagName)) throw new Error("the parser made a " + el.tagName);
+  for (const bad of ["onerror", "onload", "onclick", "style", "src"]) {
+    if (el.getAttribute(bad) !== null) throw new Error(el.tagName + " wears " + bad);
+  }
+}
+console.log("OK");
+`, map[string]string{"MARKDOWN_JS": "markdown.js"})
+}
