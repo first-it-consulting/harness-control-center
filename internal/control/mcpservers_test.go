@@ -891,3 +891,67 @@ func TestMCPServerTestMissingName(t *testing.T) {
 		t.Errorf("the runner probed %d times", probes)
 	}
 }
+
+// TestMCPServerTestSudoPasswordBody checks the test endpoint's optional
+// body: the sudo password for a runner over ssh whose sudo asks for it,
+// after a first attempt answered 403 needPassword. The password is parsed
+// and the probe runs; a body the endpoint does not know is refused, as
+// every strict body here is.
+func TestMCPServerTestSudoPasswordBody(t *testing.T) {
+	ts := newTestServer(t)
+	f := newMCPProbeRunner(t)
+	ts.addRunner(t, "local", f.sock)
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	mcpSeedGithubCredential(t, ts)
+	f.mu.Lock()
+	f.answer = runner.ProbeAnswer{ServerInfo: runner.ProbeServerInfo{Name: "gh"}}
+	f.mu.Unlock()
+	// The password rides in the body: the copy and the probe run.
+	var out struct {
+		Server mcpServerView `json:"server"`
+	}
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local",
+		map[string]any{"sudoPassword": "not-a-real-password"}, &out); code != http.StatusOK {
+		t.Fatalf("test with a password body: %d", code)
+	}
+	if out.Server.ToolsCache == nil {
+		t.Error("the answer cached nothing")
+	}
+	// A field the endpoint does not know is refused.
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local",
+		map[string]any{"sudoPassword": "x", "bogus": 1}, nil); code != http.StatusBadRequest {
+		t.Errorf("test with an unknown field: %d, want 400", code)
+	}
+	// A body that is not JSON is refused.
+	if rec := ts.raw(http.MethodPost, "/api/mcp-servers/github/test?runner=local",
+		"sudoPassword=x", map[string]string{"Content-Type": "application/json", "Origin": "http://" + host}); rec.Code != http.StatusBadRequest {
+		t.Errorf("test with a malformed body: %d, want 400", rec.Code)
+	}
+}
+
+// TestMCPCatalogueReadErrorNamesTheFile checks what a catalogue file that
+// cannot be read says: the file's own path beside the parser's sentence
+// and its line, so the page's error card points at the file to open. The
+// write routes refuse while the file is broken, as the reads do.
+func TestMCPCatalogueReadErrorNamesTheFile(t *testing.T) {
+	ts := newTestServer(t)
+	path := filepath.Join(ts.dir, "mcp-servers.yaml")
+	if err := os.WriteFile(path, []byte("servers:\n  github:\n    bogus: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]string
+	if code := ts.do(http.MethodGet, "/api/mcp-servers", nil, &out); code != http.StatusInternalServerError {
+		t.Fatalf("list: %d, want 500", code)
+	}
+	for _, want := range []string{path, "cannot be read", "line 3"} {
+		if !strings.Contains(out["error"], want) {
+			t.Errorf("the error misses %q: %s", want, out["error"])
+		}
+	}
+	// A save while the file is broken is refused too.
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusInternalServerError {
+		t.Errorf("put while broken: %d, want 500", code)
+	}
+}

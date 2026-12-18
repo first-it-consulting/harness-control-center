@@ -109,7 +109,10 @@ func (s *Server) loadMCPServers() (mcpServersFile, error) {
 		if errors.Is(err, io.EOF) {
 			return f, nil // an empty file is an empty catalogue
 		}
-		return mcpServersFile{}, fmt.Errorf("the MCP server catalogue cannot be read: %w", err)
+		// The file's own path rides along: the page's error card shows it
+		// beside the parser's sentence and line, so the person knows which
+		// file to open.
+		return mcpServersFile{}, fmt.Errorf("the MCP server catalogue %s cannot be read: %w", s.mcpPath(), err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -544,6 +547,14 @@ func (s *Server) mcpServerDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }
 
+// mcpTestBody is the optional body of POST /api/mcp-servers/{name}/test:
+// the sudo password for a runner over ssh whose sudo asks for it, after a
+// first attempt answered 403 needPassword. Like every password in a body,
+// it is cleared once read and never logged.
+type mcpTestBody struct {
+	SudoPassword *string `json:"sudoPassword,omitempty"`
+}
+
 // mcpServerTest answers POST /api/mcp-servers/{name}/test?runner=<r>:
 // the entry goes to that runner as it stands, the runner starts it in its
 // own sandbox, asks for its tools and stops it again - the probe runs
@@ -557,6 +568,23 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 	if runnerName == "" {
 		writeError(w, http.StatusBadRequest, errors.New("which runner? add ?runner=<name>"))
 		return
+	}
+	// The body is optional and carries the sudo password for a runner over
+	// ssh whose sudo asks for it: the page asks after a first attempt
+	// answers 403 needPassword, and retries with the password here. It is
+	// read by hand rather than with readJSON, which would refuse the
+	// missing Content-Type of the calls that carry no body at all.
+	var pw []byte
+	if r.Header.Get("Content-Type") != "" {
+		var b mcpTestBody
+		if !readJSON(w, r, &b) {
+			return
+		}
+		if b.SudoPassword != nil {
+			pw = []byte(*b.SudoPassword)
+			*b.SudoPassword = ""
+			defer clear(pw)
+		}
 	}
 	s.mcpMu.Lock()
 	f, err := s.loadMCPServers()
@@ -611,7 +639,7 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 		for i, g := range names {
 			list[i] = g.name
 		}
-		err = s.copyCredentials(cctx, runnerName, list, nil, false)
+		err = s.copyCredentials(cctx, runnerName, list, pw, false)
 		ccancel()
 		if err != nil {
 			writeCopyResult(w, err, nil)
