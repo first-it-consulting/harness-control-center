@@ -218,8 +218,12 @@ export function agentsView(deps, opts) {
       },
       {
         label: "Needs you", value: String(needs.length), cls: needs.length ? "warn" : "",
-        sub: approvals
-          ? approvals + (approvals === 1 ? " approval waiting" : " approvals waiting")
+        // The subline counts what the figure counts: the sessions that wait
+        // for you. Approvals are named beside them when there are any, so
+        // the card never says "2" and then "nobody is waiting".
+        sub: needs.length
+          ? needs.length + (needs.length === 1 ? " session waits for you" : " sessions wait for you") +
+            (approvals ? " · " + approvals + (approvals === 1 ? " approval waiting" : " approvals waiting") : "")
           : "nobody is waiting",
       },
       {

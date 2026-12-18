@@ -89,9 +89,13 @@ function problemOf(s) {
   if (!s.st) return ["not answering", "bad"];
   if (s.st.killed) return ["stopped", "mute"];
   // Queued says its own word now: "waiting" belongs to the sessions that
-  // wait for a person, and a pill must not wear two meanings.
-  if (s.st.queued > 0) return ["full, " + s.st.queued + " queued", "warn"];
-  if (s.st.maxConcurrent && s.st.running >= s.st.maxConcurrent) return ["full", "warn"];
+  // wait for a person, and a pill must not wear two meanings. Full says
+  // only what is true: every slot taken. A queue behind free slots is a
+  // queue, not a full runner, and the row must not claim otherwise.
+  const full = Boolean(s.st.maxConcurrent) && s.st.running >= s.st.maxConcurrent;
+  if (full && s.st.queued > 0) return ["full, " + s.st.queued + " queued", "warn"];
+  if (full) return ["full", "warn"];
+  if (s.st.queued > 0) return [s.st.queued + " queued", "warn"];
   return null;
 }
 
@@ -172,12 +176,26 @@ export function runnerActions(ui, r, pending, after) {
   }, it.label));
 }
 
+// jobCounts is what a restart would end on a runner: the jobs running and
+// the jobs queued behind them, as the runner itself counts them.
+function jobCounts(st) {
+  return st && !st.killed ? { running: st.running || 0, queued: st.queued || 0 } : { running: 0, queued: 0 };
+}
+
+// jobCountsText is that count in words, both numbers: "2 running, 1 queued",
+// or "2 running" when nothing waits behind. The pill and its tooltip wear
+// it, so the numbers on a row (slots, queue, pill) never disagree.
+function jobCountsText(c) {
+  return c.running + " running" + (c.queued ? ", " + c.queued + " queued" : "");
+}
+
 // updateWaitingQuestion is the sentence the update waits behind: what a
 // restart would end, and the two ways out of waiting. The list and the
-// runner's own page wear the same words.
-export function updateWaitingQuestion(waiting) {
-  return "This runner has " + waiting + (waiting === 1 ? " job running." : " jobs running.") +
-    " Updating restarts it and would end them. Wait until they finish, or stop them first.";
+// runner's own page wear the same words, and the words say both numbers -
+// a pill that said "3 jobs running" hid the one that was queued.
+export function updateWaitingQuestion(c) {
+  return "This runner has " + jobCountsText(c) +
+    ". Updating restarts it and would end them. Wait until they finish, or stop them first.";
 }
 
 // updateWaitingStop is the confirmation before jobs are stopped on
@@ -439,15 +457,8 @@ export async function runnersView(ui) {
     load();
   };
 
-  // waitingJobs is what a restart would end on this runner: the jobs
-  // running and the jobs queued behind them, as the runner itself counts
-  // them. Zero wears no waiting state, and the count is the runner's own
-  // state, so the pill wears the waiting back to plain when the jobs end.
-  const waitingJobs = (s) => {
-    const st = s.st;
-    return st && !st.killed ? st.running + st.queued : 0;
-  };
-
+  // The counts are the runner's own state, so the pill wears the waiting
+  // back to plain when the jobs end, and says both numbers while they run.
   // updateWaiting is the pill's click while jobs run: the explanation and
   // the two ways out. Stopping them first is the way through that keeps
   // the update and ends the jobs on purpose; Cancel keeps the jobs, and
@@ -456,9 +467,10 @@ export async function runnersView(ui) {
   const updateWaiting = async (s) => {
     const name = s.ref.name;
     const up = updOf(s);
-    const waiting = waitingJobs(s);
+    const c = jobCounts(s.st);
+    const waiting = c.running + c.queued;
     if (!up || !waiting) return;
-    const pick = await askChoice(updateWaitingQuestion(waiting),
+    const pick = await askChoice(updateWaitingQuestion(c),
       [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
     if (pick !== "Stop them and update") return;
     if (!(await ask(updateWaitingStop(name, up, waiting)))) return;
@@ -499,15 +511,17 @@ export async function runnersView(ui) {
     // nothing at all.
     if (!up) return null;
     // Jobs running: the update waits, and says so before the click. The
-    // amber is the update's own, and the count is the runner's own state.
-    const waiting = waitingJobs(s);
+    // amber is the update's own, and the count is the runner's own state -
+    // both numbers, so the pill never hides the queued behind the running.
+    const c = jobCounts(s.st);
+    const waiting = c.running + c.queued;
     if (waiting > 0) {
       return h("button", {
         class: "risk medium update-pill pill-hit", type: "button",
-        title: waiting + (waiting === 1 ? " job" : " jobs") + " running on " + name +
+        title: jobCountsText(c) + " on " + name +
           ". Updating restarts the runner and would end them.",
         onclick: () => updateWaiting(s),
-      }, " update waits: " + waiting + (waiting === 1 ? " job" : " jobs") + " running");
+      }, " update waits: " + jobCountsText(c));
     }
     return h("button", {
       class: "risk medium update-pill pill-hit", type: "button",
@@ -761,7 +775,8 @@ function statePill(h, r) {
 // RUN_DOT is the dot a run wears in the recent-runs list and the Runs tab.
 const RUN_DOT = {
   succeeded: "g", failed: "r", timed_out: "r", over_budget: "r",
-  running: "y", queued: "y", waiting: "y", provisioning: "y", scheduled: "y",
+  running: "y", queued: "y", waiting: "y", awaiting_approval: "y",
+  provisioning: "y", scheduled: "y",
 };
 const runDot = (j) => RUN_DOT[j.state] || "n";
 const stateKind = (s) => (s === "succeeded" ? "ok"
@@ -960,18 +975,16 @@ export async function runnerView(ui, name, tab0) {
   const doUpdate = () => (r.localUpdate
     ? updateLocal(ui, r, reload)
     : installRunner(ui, r, updateTo(r), reload));
-  // The waiting state as on the list: jobs running, the update wears the
-  // count and the click asks the same question, so a restart is never a
+  // The waiting state as on the list: jobs running, the update wears both
+  // counts and the click asks the same question, so a restart is never a
   // surprise on either page.
-  const waitingJobs = () => {
-    const st = r.status;
-    return st && !st.killed ? st.running + st.queued : 0;
-  };
+  const counts = () => jobCounts(r.status);
   const updateWaiting = async () => {
-    const waiting = waitingJobs();
+    const c = counts();
+    const waiting = c.running + c.queued;
     const up = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
     if (!waiting || !up) return;
-    const pick = await askChoice(updateWaitingQuestion(waiting),
+    const pick = await askChoice(updateWaitingQuestion(c),
       [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
     if (pick !== "Stop them and update") return;
     if (!(await ask(updateWaitingStop(r.name, up, waiting)))) return;
@@ -987,7 +1000,8 @@ export async function runnerView(ui, name, tab0) {
   const paintHead = () => {
     const st = r.status;
     const update = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
-    const waiting = waitingJobs();
+    const c = counts();
+    const waiting = c.running + c.queued;
     // The dots come first and the update after, as the agent page wears
     // its dots beside the run: the bordered trigger, the same menu.
     pageHead(h, head, r.name,
@@ -995,17 +1009,28 @@ export async function runnerView(ui, name, tab0) {
         update && waiting > 0
           ? h("button", {
             class: "pill warn pill-hit", type: "button",
-            title: waiting + (waiting === 1 ? " job" : " jobs") + " running on " + r.name +
+            title: jobCountsText(c) + " on " + r.name +
               ". Updating restarts the runner and would end them.",
             onclick: updateWaiting,
-          }, dot(h, "y"), " update waits: " + waiting + (waiting === 1 ? " job" : " jobs") + " running")
+          }, dot(h, "y"), " update waits: " + jobCountsText(c))
           : update && h("button", {
             class: "pill warn pill-hit", type: "button",
             title: "Update " + r.name + " to " + update,
             onclick: doUpdate,
           }, dot(h, "y"), " update " + update)],
       [rowMenu(h, r.name, menuItems(st), { bordered: true }),
-        update && h("button", { class: "primary", type: "button", onclick: waiting > 0 ? updateWaiting : doUpdate }, "Update runner")]);
+        // While jobs run the update is not the easy yes: the header's blue
+        // primary stays the calm button, and the update wears the secondary
+        // face with its reason in the tooltip, as the pill's click asks.
+        // Once nothing runs, it is the primary again.
+        update && h("button", {
+          class: waiting > 0 ? undefined : "primary", type: "button",
+          title: waiting > 0
+            ? jobCountsText(c) + " on " + r.name +
+              ". Updating restarts the runner and would end them; the button asks first."
+            : "Update " + r.name + " to " + update,
+          onclick: waiting > 0 ? updateWaiting : doUpdate,
+        }, "Update runner")]);
     const parts = [
       r.ssh ? "Server over ssh" : "This Mac (local)",
       st ? st.target : "target: set when it was installed",

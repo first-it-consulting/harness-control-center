@@ -543,6 +543,38 @@ console.log("OK");
 	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
 }
 
+// TestAgentsNeedsYouSubline checks the Needs-you figure's subline counts
+// what the figure counts: the sessions that wait for you, in words that
+// never contradict the number above them.
+func TestAgentsNeedsYouSubline(t *testing.T) {
+	body := `
+const { agentsView } = await import(new URL("__AGENTS_JS__"));
+globalThis.location = { hash: "#/agents" };
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [
+    { name: "write-me-poem", status: "needs_you", runner: "local" },
+    { name: "tree-version", status: "needs_you", runner: "local" },
+    { name: "quiet", status: "idle", runner: "local" }], errors: {} };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const root = document.createElement("div");
+const view = agentsView({
+  h, api, fmtTime: (s) => String(s || ""), say: () => {}, fail: (e) => { throw e; },
+  remote: false, confirmRun: async () => true, crumb: () => {},
+}, { root });
+await view.load();
+const card = walk(root).find((c) => (c.className || "").toString().split(" ").includes("stat") && text(c).includes("Needs you"));
+if (!card) throw new Error("no Needs-you figure: " + root.textContent.slice(0, 300));
+if (!text(card).includes("2 sessions wait for you")) throw new Error("the subline contradicts the figure: " + text(card));
+if (text(card).includes("nobody is waiting")) throw new Error("the subline still says nobody: " + text(card));
+console.log("OK");
+`
+	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
 // TestAgentsListSessionCount checks the list's answer to several open
 // sessions: the count rides beside the Last run pill in muted words on the
 // agent's own row, and one session - or none - wears nothing.
@@ -705,7 +737,11 @@ const root = document.createElement("div");
 globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
 const deps = {
   h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
-  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  // Minute and second clocks of their own: the chips of one minute wear
+  // seconds, and pinning both keeps the difference the page's, not the
+  // locale's.
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
   confirmRun: async () => true,
 };
@@ -717,14 +753,17 @@ if (!line) throw new Error("no open sessions line: " + root.textContent.slice(0,
 if (!line.textContent.includes("2 open sessions:")) throw new Error("the line does not count the sessions: " + line.textContent);
 const chips = byTag(line, "span").filter((c) => (c.className || "").toString().split(" ").includes("agent-open-chip"));
 if (chips.length !== 2) throw new Error("the line carries " + chips.length + " chips");
+// The shown session's chip is plain text inside its ring - it is where
+// you already are, not a way out - and the other session is the link.
 const links = byTag(line, "a");
-if (links.length !== 2) throw new Error("the line carries " + links.length + " ways into the conversations");
-if (links[0].getAttribute("href") !== "#/agent/my%20agent/r/s1") throw new Error("the link goes to " + links[0].getAttribute("href"));
+if (links.length !== 1) throw new Error("the line carries " + links.length + " ways into the conversations");
+if (links[0].getAttribute("href") !== "#/agent/my%20agent/r/s2") throw new Error("the link goes to " + links[0].getAttribute("href"));
+if (links[0].textContent.includes("shown")) throw new Error("the other session is marked shown too: " + links[0].textContent);
 // The session the conversation below shows is the one marked: its chip
-// wears the outline and the word inside it.
+// wears the outline and the word inside it, and no link.
 const shownChip = chips.find((c) => (c.className || "").toString().split(" ").includes("shown"));
 if (!shownChip || !shownChip.textContent.includes("shown")) throw new Error("the shown session is not marked: " + line.textContent);
-if (links[1].textContent.includes("shown")) throw new Error("the other session is marked shown too: " + links[1].textContent);
+if (walk(shownChip).some((c) => c.tagName === "a")) throw new Error("the shown chip is still a link: " + shownChip.textContent);
 const ends = byTag(line, "button").filter((b) => b.textContent === "End");
 if (ends.length !== 2) throw new Error("the line carries " + ends.length + " End acts");
 // Ending the second session ends that session, and only that one.
@@ -745,13 +784,14 @@ func TestAgentPageSessionChipSwitchesConversation(t *testing.T) {
 const { agentView } = await import(new URL("__AGENT_JS__"));
 globalThis.location = { hash: "#/agent/my agent" };
 const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
-const J = (id, state) => ({ id, harness: "my agent", runner: "r", state, session: true,
-  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z" });
+const J = (id, state, started) => ({ id, harness: "my agent", runner: "r", state, session: true,
+  created: started || "2026-12-17T10:00:00Z", started: started || "2026-12-17T10:00:00Z",
+  lastEvent: "2026-12-17T23:37:00Z" });
 const posted = [];
 const api = async (method, path) => {
   posted.push(method + " " + path);
   if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
-  if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval")], errors: {} };
+  if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval", "2026-12-17T10:00:30Z")], errors: {} };
   if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 2, waiting: 2 } }];
   if (path === "/api/runners/r/jobs/s1") return J("s1", "waiting");
   if (path === "/api/runners/r/jobs/s2") return J("s2", "awaiting_approval");
@@ -774,7 +814,11 @@ const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toStrin
 const root = document.createElement("div");
 const deps = {
   h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
-  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  // Minute and second clocks of their own: the chips of one minute wear
+  // seconds, and pinning both keeps the difference the page's, not the
+  // locale's.
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
   confirmRun: async () => true,
 };
@@ -808,10 +852,21 @@ if (!posted.includes("GET /api/runners/r/jobs/s2")) {
 // The shown marker moved with the conversation.
 const shown = byClass(root, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
 if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
-const shownLink = walk(shown[0]).find((c) => c.tagName === "a");
-if (!shownLink || !shownLink.getAttribute("href").endsWith("/s2")) {
-  throw new Error("the shown marker did not move: " + (shownLink ? shownLink.getAttribute("href") : "none"));
+// The shown chip is plain text inside its ring, not a link: it is where
+// you already are, not a way out. And the two chips of one minute wear
+// seconds, so they can be told apart.
+if (walk(shown[0]).some((c) => c.tagName === "a")) {
+  throw new Error("the shown chip is still a link: " + shown[0].textContent);
 }
+if (!shown[0].textContent.includes("shown")) throw new Error("the shown chip does not say shown");
+const times = byClass(root, "agent-open-chip").map((c) => {
+  const t = walk(c).find((x) => (x.className || "").toString().split(" ").includes("agent-open-time"));
+  return (t && t.textContent) || "";
+});
+if (times.length !== 2 || times[0] === times[1]) {
+  throw new Error("the chips of one minute wear the same word: " + times.join(" | "));
+}
+if (!times.some((t) => t.includes(":30"))) throw new Error("the chips do not wear seconds: " + times.join(" | "));
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
@@ -906,10 +961,12 @@ if (!line || !line.textContent.includes("1 open session:")) {
 }
 const shown = byClass(root, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
 if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
-const shownLink = walk(shown[0]).find((c) => c.tagName === "a");
-if (!shownLink || !shownLink.getAttribute("href").endsWith("/s3")) {
-  throw new Error("the shown marker did not move to the new run");
+// The shown chip is plain text in its ring, and the line wears the new
+// run's chip alone, so the marker is on the new run.
+if (walk(shown[0]).some((c) => c.tagName === "a")) {
+  throw new Error("the shown chip is still a link: " + shown[0].textContent);
 }
+if (!shown[0].textContent.includes("shown")) throw new Error("the shown chip does not say shown");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
@@ -6261,11 +6318,17 @@ const rowOf = (name) => rows().find((tr) => text(tr).includes(name));
 const pillOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("update-pill"));
 // The waiting pill: the amber, counting the jobs a restart would end.
 const wait = pillOf("build-12");
-if (!wait || wait.textContent.trim() !== "update waits: 3 jobs running") {
+if (!wait || wait.textContent.trim() !== "update waits: 2 running, 1 queued") {
   throw new Error("the waiting pill is not there: " + (wait ? wait.textContent : "none"));
 }
-if (!(wait.getAttribute("title") || "").includes("3 jobs running on build-12")) {
+if (!(wait.getAttribute("title") || "").includes("2 running, 1 queued on build-12")) {
   throw new Error("the waiting pill does not say whose jobs: " + wait.getAttribute("title"));
+}
+// The row's own note says what is true: a queue behind free slots is a
+// queue, not a full runner.
+const rowText = text(rowOf("build-12"));
+if (!rowText.includes("1 queued") || rowText.includes("full")) {
+  throw new Error("the row's note is not honest: " + rowText);
 }
 // The click explains, and the calm way out is the one the focus lands on.
 const shown = [];
@@ -6274,7 +6337,7 @@ wait.fire("click");
 await tick(30);
 const dlg = shown[shown.length - 1];
 if (!dlg) throw new Error("the waiting pill opened no dialog");
-const wantQ = "This runner has 3 jobs running. Updating restarts it and would end them. Wait until they finish, or stop them first.";
+const wantQ = "This runner has 2 running, 1 queued. Updating restarts it and would end them. Wait until they finish, or stop them first.";
 if (!text(dlg).includes(wantQ)) throw new Error("the dialog does not explain: " + text(dlg).slice(0, 300));
 const btns = dlg.childNodes[dlg.childNodes.length - 1].childNodes;
 if (btns.map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
@@ -6289,7 +6352,7 @@ await tick(30);
 if (calls.some((c) => c.includes("/kill") || c.includes("build-12/install"))) {
   throw new Error("the cancel acted: " + calls.join("; "));
 }
-if (pillOf("build-12").textContent.trim() !== "update waits: 3 jobs running") {
+if (pillOf("build-12").textContent.trim() !== "update waits: 2 running, 1 queued") {
   throw new Error("the cancel left the pill: " + pillOf("build-12").textContent);
 }
 // The jobs end and the pill wears the update back, by itself.
@@ -6353,7 +6416,8 @@ const api = async (method, path) => {
   if (path === "/api/runner-version") return { version: "v0.1.7" };
   if (path === "/api/runners/dev") return dev;
   if (path === "/api/runners") return [dev];
-  if (path === "/api/jobs") return { jobs: [] };
+  if (path === "/api/jobs") return { jobs: [{ id: "a1", harness: "tree-version", runner: "dev",
+    state: "awaiting_approval", created: ago(5), started: ago(5) }], errors: {} };
   if (path === "/api/runners/dev/settings") return {
     settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
       retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
@@ -6381,8 +6445,23 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 const warnPill = () => byTag(root, "button").find((b) => (b.className || "").split(" ").includes("pill") && (b.className || "").split(" ").includes("warn"));
 // The header wears the waiting count, as the list does.
 const wait = warnPill();
-if (!wait || wait.textContent.trim() !== "update waits: 3 jobs running") {
+if (!wait || wait.textContent.trim() !== "update waits: 2 running, 1 queued") {
   throw new Error("the header's waiting pill is not there: " + (wait ? wait.textContent : "none"));
+}
+// While jobs run the update is not the easy yes: the header's blue primary
+// is the calm button, and the update wears the secondary face with its
+// reason in the tooltip.
+const updBtn = () => byTag(root, "button").find((b) => (b.textContent || "").trim() === "Update runner");
+if (!updBtn() || (updBtn().className || "").split(" ").includes("primary")) {
+  throw new Error("the update is the easy yes while jobs run: " + (updBtn() ? updBtn().className : "none"));
+}
+// The recent runs' dots wear the state's own colour: awaiting approval
+// waits for you, in the amber, as the word beside it says.
+const line = walk(root).find((c) => (c.className || "").toString().split(" ").includes("run-line"));
+if (!line) throw new Error("no recent runs line: " + root.textContent.slice(0, 300));
+const dotEl = walk(line).find((c) => (c.className || "").toString().split(" ").includes("dot"));
+if (!dotEl || !(dotEl.className || "").toString().split(" ").includes("y")) {
+  throw new Error("the awaiting run's dot is not the amber: " + (dotEl ? dotEl.className : "none"));
 }
 // The click asks the same question, and Cancel acts nothing.
 const shown = [];
@@ -6391,7 +6470,7 @@ wait.fire("click");
 await tick(30);
 const dlg = shown[shown.length - 1];
 if (!dlg) throw new Error("the waiting pill opened no dialog");
-const wantQ = "This runner has 3 jobs running. Updating restarts it and would end them. Wait until they finish, or stop them first.";
+const wantQ = "This runner has 2 running, 1 queued. Updating restarts it and would end them. Wait until they finish, or stop them first.";
 if (!text(dlg).includes(wantQ)) throw new Error("the dialog does not explain: " + text(dlg).slice(0, 300));
 const btns = dlg.childNodes[dlg.childNodes.length - 1].childNodes;
 if (btns.map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
@@ -6408,6 +6487,11 @@ await tick(30);
 const idle = warnPill();
 if (!idle || idle.textContent.trim() !== "update v0.1.7") {
   throw new Error("the header did not wear the update back: " + (idle ? idle.textContent : "none"));
+}
+// With nothing running the update is the easy yes again.
+const idleUpd = updBtn();
+if (!idleUpd || !(idleUpd.className || "").split(" ").includes("primary")) {
+  throw new Error("the update did not become the primary again: " + (idleUpd ? idleUpd.className : "none"));
 }
 console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})

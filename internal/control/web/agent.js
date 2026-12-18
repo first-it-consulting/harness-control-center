@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, plainState } from "./states.js";
-import { fmtUsage } from "./format.js";
+import { fmtUsage, fmtWhenSecs as fmtWhenSecsDefault } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
 import { freeSlots, openSessions, queuedReasonPlain } from "./slots.js";
@@ -315,7 +315,7 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
   let description = null; // read once: the harness description rarely moves
@@ -885,17 +885,30 @@ export function agentView(deps, opts) {
     const open = openSessions(mine, harness);
     if (!open.length) { openSlot.replaceChildren(); return; }
     const shown = known && known.id ? known.id : "";
+    // Two sessions started in the same minute would wear the same word on
+    // their chips, and a row of identical chips is a row nobody clicks with
+    // intent. When a minute wears two sessions, the chips of that minute
+    // wear seconds too. The shown chip is plain text inside its ring: it is
+    // not a way out, it is where you already are.
+    const minutes = open.map((j) => {
+      const d = new Date(j.started || j.created || 0);
+      return isNaN(d) ? "" : d.toDateString() + " " + d.getHours() + ":" + d.getMinutes();
+    });
+    const clash = minutes.some((m, i) => m !== "" && minutes.indexOf(m) !== i);
     openSlot.replaceChildren(h("p", { class: "agent-open-line" },
       h("span", {}, open.length + (open.length === 1 ? " open session:" : " open sessions:")),
       ...open.map((j) => {
-        const at = fmtWhen(j.started || j.created);
+        const at = clash ? fmtWhenSecs(j.started || j.created) : fmtWhen(j.started || j.created);
         const isShown = j.id === shown;
         return h("span", { class: "agent-open-chip" + (isShown ? " shown" : "") },
-          h("a", {
-            class: "agent-open-time",
-            href: agentHash({ harness, runner: j.runner, id: j.id }),
-            title: "Show the conversation of the session that started " + at,
-          }, dot(h, "y"), " " + at + (isShown ? " shown" : "")),
+          isShown
+            ? h("span", { class: "agent-open-time", title: "This is the conversation shown." },
+              dot(h, "y"), " " + at + " shown")
+            : h("a", {
+              class: "agent-open-time",
+              href: agentHash({ harness, runner: j.runner, id: j.id }),
+              title: "Show the conversation of the session that started " + at,
+            }, dot(h, "y"), " " + at),
           h("button", {
             class: "agent-open-end pill-hit", type: "button",
             "aria-label": "End the session that started " + at,
