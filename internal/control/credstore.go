@@ -241,7 +241,7 @@ func (s *Server) storeImported(res spec.ImportResult) error {
 		}
 	}
 	for _, c := range res.Credentials {
-		if err := credentials.Set(store, secrets, credentials.Entry{Name: c.Name, Hosts: []string{c.Host}, Header: c.Header}, []byte(c.Value)); err != nil {
+		if err := credentials.Set(store, secrets, credentials.Entry{Name: c.Name, Hosts: []string{c.Host}, Port: c.Port, Header: c.Header}, []byte(c.Value)); err != nil {
 			return err
 		}
 	}

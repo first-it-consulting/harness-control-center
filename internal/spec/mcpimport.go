@@ -119,10 +119,13 @@ type ImportedSecret struct {
 
 // ImportedCredential is one literal header value moved out of a pasted
 // remote server: the caller stores Value write-only as the credential
-// Name for Host, sent as Header. Never log Value.
+// Name for Host, sent as Header. Port is the URL's port (443 when the
+// URL does not name one), so a server on another port keeps its endpoint
+// instead of silently getting the default. Never log Value.
 type ImportedCredential struct {
 	Name   string
 	Host   string
+	Port   int
 	Header string
 	Value  string
 }
@@ -438,9 +441,9 @@ func importHeaders(st *importState, add func(string, string), s *MCPServer, raw 
 	k := keys[0]
 	var lit string
 	if err := json.Unmarshal(hdrs[k], &lit); err == nil {
-		host, _, _ := s.EndpointHostPort()
+		host, port, _ := s.EndpointHostPort()
 		s.Credential = s.Name
-		st.res.Credentials = append(st.res.Credentials, ImportedCredential{Name: s.Name, Host: host, Header: k, Value: lit})
+		st.res.Credentials = append(st.res.Credentials, ImportedCredential{Name: s.Name, Host: host, Port: port, Header: k, Value: lit})
 		return
 	}
 	var ref map[string]string

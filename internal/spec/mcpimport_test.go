@@ -145,7 +145,17 @@ func TestImportMCPServers(t *testing.T) {
 		if res.Servers[0].Credential != "jira" {
 			t.Errorf("credential = %q", res.Servers[0].Credential)
 		}
-		want := []ImportedCredential{{Name: "jira", Host: "jira.example.com", Header: "Authorization", Value: lit}}
+		want := []ImportedCredential{{Name: "jira", Host: "jira.example.com", Port: 443, Header: "Authorization", Value: lit}}
+		if !reflect.DeepEqual(res.Credentials, want) {
+			t.Errorf("credentials = %+v, want %+v", res.Credentials, want)
+		}
+		assertNoLiteral(t, res, lit)
+	})
+
+	t.Run("the credential keeps the URL's port", func(t *testing.T) {
+		const lit = "Bearer xyz"
+		res := importOK(t, `{"mcpServers":{"jira":{"type":"http","url":"https://jira.example.com:8443/mcp","headers":{"Authorization":"`+lit+`"}}}}`)
+		want := []ImportedCredential{{Name: "jira", Host: "jira.example.com", Port: 8443, Header: "Authorization", Value: lit}}
 		if !reflect.DeepEqual(res.Credentials, want) {
 			t.Errorf("credentials = %+v, want %+v", res.Credentials, want)
 		}
