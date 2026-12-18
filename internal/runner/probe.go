@@ -203,7 +203,9 @@ func (r *Runner) probeRemoteServer(ctx context.Context, s spec.MCPServer) (Probe
 // brokered host - one the proxy adds a credential to - is answered with a
 // certificate the job's CA signs, and the probe's client has to trust it
 // to read the answer. A proxy that brokers nothing hands out no CA, and
-// the system roots are all there is.
+// the system roots are all there is. The CA is this proxy's own, created
+// for this probe and never persisted (its key exists only in the runner's
+// memory), so trusting it grants nothing beyond the probe.
 func probeTLSConfig(proxy sandbox.Proxy) *tls.Config {
 	cp, ok := proxy.(interface{ CAPEM() []byte })
 	if !ok {

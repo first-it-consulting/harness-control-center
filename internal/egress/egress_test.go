@@ -525,7 +525,10 @@ func TestSubagentAPIPanicIsContained(t *testing.T) {
 
 // TestCAPEM checks the accessor a probe's client trusts a brokered host
 // through: the job's CA certificate, or nil when the proxy brokers
-// nothing.
+// nothing. The CA is created per proxy - egressFactory builds it for one
+// job, or for one probe - and never persisted: its key exists only in
+// the runner's memory (see the CA's own doc), so a client that trusts it
+// trusts exactly this proxy's broker, and nothing after it.
 func TestCAPEM(t *testing.T) {
 	if got := (&Proxy{}).CAPEM(); got != nil {
 		t.Errorf("CAPEM = %q, want nil", got)
