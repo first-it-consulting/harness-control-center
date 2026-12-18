@@ -280,7 +280,7 @@ func (s *Server) offConnection(m *spec.Model) (string, bool) {
 // one sentence teaches one fix. It is a person's sentence, not an error
 // string, so it starts with the agent's name and ends with a full stop.
 func offConnectionWhy(agent, conn string) string {
-	return fmt.Sprintf("%s uses the connection %s, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection.", agent, conn)
+	return fmt.Sprintf("%s uses the connection %s, which is switched off. Switch it on in Models > Connections, or edit the agent to use another connection.", agent, conn)
 }
 
 // offConnectionErr wraps that sentence as the refusal's error.

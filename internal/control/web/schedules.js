@@ -1,82 +1,309 @@
+// The Schedules page: the agents with a trigger, when the next run is due
+// and when the last one ran. Times are UTC on the runner; they are shown
+// here in the reader's time.
+//
+// A schedule whose model sits at a switched-off connection will fail when
+// it fires, so its row says so - but a finished schedule can not fire
+// again, and stays quiet. Those rows come first, as everywhere else.
+
 import { ask } from "./ask.js";
-// The Schedules page: the harnesses with a trigger, their state, when the
-// next run is due and when the last one ran. Times are UTC on the runner;
-// they are shown here in the reader's time.
+import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./components.js";
+import { why } from "./states.js";
 
-// SCHEDULE_COLUMNS are the table's columns, in order. A narrow screen
-// stacks each row as a card and reads its column's name from the cell's
-// data-label, so the row's own buttons stay on the screen.
-const SCHEDULE_COLUMNS = ["State", "Harness", "Runner", "When", "Runs", "Next run", "Last run", "Detail"];
+const LEAD = "Agents with a trigger run on their own; times are UTC on the runner and shown here in your time.";
 
-// schedulesView renders the page (ui.show) and keeps it fresh (ui.every).
-// deps come in as ui: { h, api, set, show, fail, badge, fmtTime, every }.
-export async function schedulesView(ui) {
-  const { h, api, set, show, fail, badge, fmtTime, every } = ui;
-  const body = h("tbody");
-  const errors = h("div");
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, "Schedules"),
-        h("p", { class: "muted" }, "Harnesses with a trigger run on their own. Times are UTC on the runner; shown here in your time.")),
-      h("div", { class: "actions" }, h("a", { class: "button primary", href: "#/harnesses", title: "Open a harness and set \"When it runs\" to a schedule" }, "Choose a harness to schedule"))),
-    errors,
-    h("div", { class: "table-wrap" }, h("table", { class: "stack-table" },
-      h("thead", {}, h("tr", {}, [...SCHEDULE_COLUMNS, ""].map((t) => h("th", {}, t)))),
-      body)));
-  const load = async () => {
-    try {
-      const data = await api("GET", "/api/schedules");
-      set(errors, ...Object.entries(data.errors).map(([r, e]) => h("div", { class: "error-box" }, "Runner " + r + " is unreachable: " + e)));
-      if (data.schedules.length === 0) {
-        set(body, h("tr", {}, h("td", { colspan: 9, class: "muted" }, "No schedules. A harness with spec.trigger becomes one when you start it.")));
-        return;
-      }
-      set(body, ...data.schedules.map((s) => scheduleRow(ui, s)));
-    } catch (err) {
-      fail(err);
-    }
-  };
-  await load();
-  every(5000, load);
+// DELETE_QUESTION asks before a schedule goes: the past jobs are kept, and
+// a running one is not stopped by it - both worth saying before the tap.
+const DELETE_QUESTION = "Delete this schedule? Its past jobs are kept; a running one goes on.";
+
+// The dash: a cell whose value does not exist says so, and never sits
+// blank where a value would be.
+const UNKNOWN = "—";
+const quiet = (h, text) => h("span", { class: "muted" }, text);
+
+// The state's pill kind and dot: active runs green, paused waits, finished
+// is over. An unknown state stays quiet rather than guessing a colour.
+const STATE = { active: ["ok", "g"], paused: ["mute", "y"], finished: ["mute", "n"] };
+
+// willFail is what puts a row at the top: a schedule that can still fire
+// and whose model sits at a switched-off connection.
+const willFail = (s) => Boolean(s.offConnection) && s.state !== "finished";
+
+// nextAt is the sort key for the Next run column: the due time as a number,
+// and Infinity for a schedule that has no next run, so it sorts last.
+function nextAt(s) {
+  if (!s.nextRun) return Infinity;
+  const t = Date.parse(s.nextRun);
+  return Number.isNaN(t) ? Infinity : t;
 }
 
-// scheduleRow is one schedule's row. The last run shows when it started (in
-// the reader's time) beside the link to the job it made; a schedule saved
-// before the time was kept shows the link alone. A schedule whose model sits
-// at a switched-off connection will fail when it fires, so the row says so -
-// but a finished schedule can not fire again, and stays quiet.
-export function scheduleRow(ui, s) {
-  const { h, api, fail, badge, fmtTime } = ui;
-  const path = "/api/runners/" + encodeURIComponent(s.runner) + "/schedules/" + encodeURIComponent(s.id);
-  const act = (method, what, question) => async () => {
-    if (question && !(await ask(question))) return;
+// shortMsg is the runner's message in the fewest words that still say what
+// happened: the finished schedule's "stopped: run 9 ended succeeded"
+// becomes "after run 9". The full sentence lives in the pill's tooltip,
+// and the short line never wears more than two of them.
+function shortMsg(s) {
+  const m = /^stopped: run (\d+) ended/.exec(s.message);
+  if (m) return "after run " + m[1];
+  return s.message;
+}
+
+// stateCell is the State column: the state's pill with its sentence (the
+// word alone says nothing to a newcomer) and, when the runner said more,
+// that sentence behind it in the tooltip; the warning with the reason the
+// server gave for a schedule that will fail; and the runner's message under
+// the pill in its short form - why it paused or finished, or what happened
+// at the last due time. The message lives here rather than in a column of
+// its own so the row's actions stay on the screen at a laptop width, and it
+// says itself only when it adds something: a message that repeats the
+// pill's word is the pill said twice.
+function stateCell(h, s) {
+  const [kind, dotKind] = STATE[s.state] || ["mute", "n"];
+  const said = Boolean(s.message) && s.message !== s.state;
+  const cell = h("div", { class: "sched-state" },
+    h("span", {
+      class: "pill " + kind,
+      title: why(s.state) + (said ? " " + s.message : ""),
+    }, dot(h, dotKind), s.state));
+  if (willFail(s)) {
+    cell.append(h("span", {
+      class: "pill bad",
+      title: s.offWhy || "Its model sits at a switched-off connection.",
+    }, "will fail"));
+  }
+  if (said) {
+    cell.append(h("div", { class: "sched-msg" },
+      h("span", { class: "sched-msg-text" }, shortMsg(s))));
+  }
+  return cell;
+}
+
+// whenCell is the When column: the cron, or the loop in words. The column
+// says once in its header that the times are UTC; the cell does not repeat
+// it on every row. The cron is data: the table's shared muted mono.
+function whenCell(h, s) {
+  if (s.cron) return h("span", { class: "mono nowrap" }, s.cron);
+  const runs = s.maxRuns === 1 ? "1 run" : s.maxRuns + " runs";
+  // The loop in two even lines rather than three ragged ones: a loop
+  // broken over "min" reads as three loops. The Agent column is the one
+  // that wraps; this column keeps its words whole.
+  const cell = h("div", { class: "sched-loop" }, h("span", {}, "loop · " + runs));
+  if (s.interval) cell.append(h("span", {}, "every " + Math.round(s.interval / 6e10) + " min"));
+  return cell;
+}
+
+// lastRunCell is the Last run column: when the last run started (in the
+// reader's time) beside the link to the job it made. A schedule saved
+// before the time was kept shows the link alone; one that never ran, a dash.
+function lastRunCell(h, fmtWhen, s) {
+  if (!s.lastJob) return quiet(h, UNKNOWN);
+  const link = h("a", {
+    class: "link-button",
+    href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob),
+  }, "open");
+  if (!s.lastRunAt) return link;
+  return h("span", { class: "nowrap" }, fmtWhen(s.lastRunAt), " · ", link);
+}
+
+// schedulesView renders the page (ui.show) and keeps it fresh (ui.every).
+// deps come in as ui: { h, api, set, show, fail, say, every, fmtWhen, plural }.
+export async function schedulesView(ui) {
+  const { h, api, set, show, fail, say, every, fmtWhen, plural } = ui;
+  const stats = h("div", {});
+  const notice = h("div", { class: "notice-box", hidden: true });
+  const emptySlot = h("div", { hidden: true });
+
+  const path = (s) => "/api/runners/" + encodeURIComponent(s.runner)
+    + "/schedules/" + encodeURIComponent(s.id);
+
+  // act runs a schedule action, says so, and reads the list again after it,
+  // so the row wears its new state without a reload of the whole page.
+  const act = (s, what, word) => async () => {
     try {
-      await api(method, what ? path + "/" + what : path);
-      schedulesView(ui);
+      await api("POST", path(s) + "/" + what);
+      say(word + " " + s.harness + ".");
+      await load();
     } catch (err) {
       fail(err);
     }
   };
-  const when = s.cron
-    ? h("span", {}, h("code", {}, s.cron), " UTC")
-    : "loop, at most " + s.maxRuns + " runs" + (s.interval ? ", " + Math.round(s.interval / 6e10) + " min apart" : "");
-  const kind = { active: "running", paused: "cancelled", finished: "queued" }[s.state] || s.state;
-  const cell = (i, ...kids) => h("td", { "data-label": SCHEDULE_COLUMNS[i] }, ...kids);
-  return h("tr", {},
-    cell(0, badge(s.state, kind, s.state),
-      s.offConnection && s.state !== "finished" && badge("will fail: connection switched off", "failed", "off")),
-    cell(1, s.harness),
-    cell(2, s.runner),
-    cell(3, when),
-    cell(4, String(s.runs)),
-    cell(5, s.nextRun ? fmtTime(s.nextRun) : "–"),
-    cell(6, s.lastJob
-      ? h("span", {}, s.lastRunAt ? fmtTime(s.lastRunAt) + " - " : "",
-          h("a", { href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob) }, "open"))
-      : "–"),
-    h("td", { class: "detail", "data-label": "Detail" }, s.message || ""),
-    h("td", {}, h("div", { class: "actions" },
-      s.state === "active" && h("button", { onclick: act("POST", "pause") }, "Pause"),
-      s.state === "paused" && h("button", { onclick: act("POST", "resume") }, "Resume"),
-      h("button", { onclick: act("DELETE", "", "Delete this schedule? Its past jobs are kept; a running one goes on.") }, "Delete"))));
+  // remove asks first: deleting is the one act here that is not reversible
+  // from the page.
+  const remove = (s) => async () => {
+    if (!(await ask(DELETE_QUESTION))) return;
+    try {
+      await api("DELETE", path(s));
+      say("Deleted " + s.harness + ".");
+      await load();
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  const table = listTable(h, {
+    lead: h("button", {
+      class: "primary", type: "button",
+      title: "Open an agent and set \"When it runs\" to a schedule",
+      onclick: () => { location.hash = "#/agents"; },
+    }, "Choose an agent to schedule"),
+    searchPlaceholder: "Search schedules…",
+    sortSigns: true,
+    trail: h("span", { class: "table-trail" }, "Problems first"),
+    filters: [
+      {
+        id: "state", label: "State:", value: "all",
+        options: [
+          { id: "all", label: "all" },
+          { id: "active", label: "active" },
+          { id: "paused", label: "paused" },
+          { id: "finished", label: "finished" },
+        ],
+        match: (row, v) => v === "all" || row.state === v,
+      },
+    ],
+    columns: [
+      { key: "state", label: "State", render: (s) => stateCell(h, s) },
+      {
+        key: "harness", label: "Agent", sortable: true,
+        render: (s) => h("a", {
+          class: "sched-name" + (s.harness.length > 24 ? " wrap-long" : ""),
+          href: "#/agent/" + encodeURIComponent(s.harness),
+        }, s.harness),
+      },
+      // The runner's name is an identifier, not a sentence: it never wraps.
+      { key: "runner", label: "Runner", sortable: true, render: (s) => h("span", { class: "nowrap" }, s.runner) },
+      { key: "when", label: "When (UTC)", render: (s) => whenCell(h, s) },
+      {
+        key: "runs", label: "Runs", sortable: true,
+        // The sort key is the count, not the cell's words: "3 runs" must
+        // come before "12 runs", which the words would not. The words stay
+        // on one line: a count broken over two lines reads as two counts.
+        sortValue: (s) => s.runs || 0,
+        render: (s) => h("span", { class: "nowrap" }, plural(s.runs || 0, "run")),
+      },
+      {
+        key: "next", label: "Next run", sortable: true,
+        // The due time as a number: the formatted words would not sort.
+        sortValue: (s) => nextAt(s),
+        render: (s) => (s.nextRun
+          ? h("span", { class: "nowrap" }, fmtWhen(s.nextRun))
+          : quiet(h, UNKNOWN)),
+      },
+      { key: "last", label: "Last run", render: (s) => lastRunCell(h, fmtWhen, s) },
+      {
+        key: "act", label: "", cls: "col-act",
+        render: (s) => {
+          const items = [];
+          if (s.state === "active") items.push({ label: "Pause", icon: "pause", fn: act(s, "pause", "Paused") });
+          if (s.state === "paused") items.push({ label: "Resume", icon: "play", fn: act(s, "resume", "Resumed") });
+          items.push({ label: "Delete", icon: "trash", danger: true, fn: remove(s) });
+          return rowMenu(h, s.harness, items);
+        },
+      },
+    ],
+    rows: [],
+    empty: "No schedule matches this list.",
+  });
+  // Until the first list has arrived the table says nothing: its empty
+  // message reads as "no schedules", which is not yet known to be true.
+  table.el.hidden = true;
+
+  // The notice, the empty state and the table are blocks of the page's own
+  // column, so the section's 20px gap is the air between them: the notice
+  // does not sit on the tools row below it.
+  show(h("section", { class: "schedules-root" },
+    pageHeader(h, "Schedules", LEAD),
+    stats,
+    notice,
+    emptySlot,
+    table.el));
+
+  // --- the data ---
+
+  let list = [];          // the schedules as the list endpoint last said
+  let loading = false;    // a list call is in flight; a cycle skips itself
+
+  // paintStats is the strip above the list: how many schedules there are,
+  // how many of them will fail (the number that means work, in its warning
+  // colour), and when the next run is due.
+  const paintStats = () => {
+    const active = list.filter((s) => s.state === "active").length;
+    const doomed = list.filter(willFail).length;
+    let soonest = null;
+    for (const s of list) {
+      const t = nextAt(s);
+      if (t === Infinity) continue;
+      if (!soonest || t < soonest.t) soonest = { t, s };
+    }
+    set(stats, statRow(h, [
+      { label: "Schedules", value: String(list.length), sub: active + " active" },
+      {
+        label: "Will fail", value: String(doomed), cls: doomed ? "warn" : "",
+        sub: doomed ? "at a switched-off connection" : "none",
+      },
+      {
+        label: "Next run", value: soonest ? fmtWhen(soonest.s.nextRun) : UNKNOWN,
+        sub: soonest ? "on " + soonest.s.harness : "nothing is scheduled",
+      },
+    ]));
+  };
+
+  // paintNotice says the runners the Control Center could not reach: their
+  // schedules are not in the list below, and the reader deserves to know
+  // why the list is short.
+  const paintNotice = (errs) => {
+    const entries = Object.entries(errs || {});
+    notice.hidden = entries.length === 0;
+    if (entries.length) {
+      set(notice, ...entries.map(([r, e]) =>
+        h("div", {}, "Runner " + r + " is unreachable: " + e)));
+    }
+  };
+
+  const paint = () => {
+    // The rows that will fail come first, then the soonest due, then the
+    // name: the trail says so, and the order keeps it so without the
+    // reader having to sort.
+    const rows = list.slice();
+    rows.sort((a, b) => {
+      const p = (willFail(a) ? 0 : 1) - (willFail(b) ? 0 : 1);
+      if (p) return p;
+      const na = nextAt(a);
+      const nb = nextAt(b);
+      if (na < nb) return -1;
+      if (na > nb) return 1;
+      return a.harness.localeCompare(b.harness);
+    });
+    const none = list.length === 0;
+    table.el.hidden = none;
+    emptySlot.hidden = !none;
+    if (none) {
+      set(emptySlot, emptyState(h,
+        "No schedules yet. An agent with a trigger becomes one when you start it."));
+    }
+    table.setRows(rows);
+    paintStats();
+  };
+
+  // load asks the list - the one call, the server fanning out to the
+  // runners - and never stacks a second call on the first: a slow runner
+  // must not turn the 5s cycle into a queue.
+  const load = async () => {
+    if (loading) return;
+    loading = true;
+    let data;
+    try {
+      data = await api("GET", "/api/schedules");
+    } catch (err) {
+      loading = false;
+      fail(err);
+      return;
+    }
+    loading = false;
+    list = (data && data.schedules) || [];
+    paintNotice(data && data.errors);
+    paint();
+  };
+
+  await load();
+  every(5000, load);
 }

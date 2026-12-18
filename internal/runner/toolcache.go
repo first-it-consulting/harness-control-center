@@ -6,10 +6,26 @@
 package runner
 
 import (
+	"regexp"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/tools"
 )
+
+// mirrorReleaseRe finds the release in a mirror's URL: Alpine's mirrors
+// carry it in the path ("https://…/alpine/v3.24"), and a URL that names no
+// release leaves the release empty rather than guessing one.
+var mirrorReleaseRe = regexp.MustCompile(`/v([0-9]+\.[0-9]+)(?:/|$)`)
+
+// mirrorRelease reads the release out of a mirror's URL, or "" when the
+// URL does not name one.
+func mirrorRelease(url string) string {
+	m := mirrorReleaseRe.FindStringSubmatch(url)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
 
 // maxHeldListed bounds the name@version list one answer carries. A runner
 // that holds thousands of packages still answers in a bounded response; the
@@ -32,6 +48,9 @@ type ToolCache struct {
 	// MirrorOK, MirrorUnreachable, MirrorNone, MirrorUntried or
 	// MirrorPartial (some repositories answered and some did not).
 	Mirror string `json:"mirror"`
+	// Release is the Alpine release the mirror serves ("3.24"), read from
+	// the mirror's own URL; empty when no configured mirror names one.
+	Release string `json:"release,omitempty"`
 	// IndexAt is when the package list the runner is working from was read
 	// from the mirror; zero when it holds none.
 	IndexAt time.Time `json:"indexAt,omitempty"`
@@ -57,10 +76,14 @@ func (r *Runner) toolCacheStatus() ToolCache {
 	// of them answered (ADR-0027).
 	var states []string
 	var answered time.Time
+	var release string
 	for _, img := range r.cfg.Images {
 		src := r.cfg.ToolSources[img]
 		if src.Mirror == "" || len(src.Repos) == 0 {
 			continue
+		}
+		if release == "" {
+			release = mirrorRelease(src.Mirror)
 		}
 		for _, repo := range src.Repos {
 			at, failed := r.indexes.held(repoIndexKey(img, repo))
@@ -70,6 +93,7 @@ func (r *Runner) toolCacheStatus() ToolCache {
 			}
 		}
 	}
+	out.Release = release
 	if len(states) == 0 {
 		return out
 	}

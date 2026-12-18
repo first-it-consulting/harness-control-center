@@ -1,55 +1,93 @@
-:root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --text: #1c2330;
-  --muted: #5d6676;
-  --border: #dde1e7;
-  --accent: #3b6fd8;
+/* The two themes are sets of variables on <html data-theme=...>, switched by
+   theme.js and remembered per browser. Graphite (dark) is the default, so
+   :root carries it even before theme.js runs; Light overrides it. A third
+   theme (Slate blue) is later a pure addition of one more block. */
+:root, [data-theme="graphite"] {
+  /* The neutral LiteLLM graphite from the approved mockup: no navy cast. */
+  --bg: #141414;
+  --surface: #1b1b1b;
+  --card: #1f1f1f;
+  --panel-2: #1f1f1f;
+  --text: #e8e8e8;
+  --muted: #9a9a9a;
+  --border: #2c2c2c;
+  --accent: #4f7cff;
+  --accent-2: #7aa0ff;
   --accent-text: #ffffff;
-  --danger: #c7362f;
+  --accent-bg: #1e2a4a;
+  --danger: #ef4444;
   --danger-text: #ffffff;
-  --ok: #1f7a4a;
-  --warn: #a35d00;
-  --badge-bg: #eef1f5;
-  --code-bg: #0f141c;
+  --ok: #22c55e;
+  --warn: #eab308;
+  /* The update pill's ink: the tag's yellow reads on the dark tint as it
+     is; the failed tag takes a lighter red than the bare one, which the
+     dark tint would swallow. */
+  --pill-warn-ink: #eab308;
+  --pill-bad-ink: #f87171;
+  --badge-bg: #242424;
+  /* What a row turns into under the pointer: one step above the card it
+     sits in, so the band reads on the table; Light keeps its tint, where
+     the card is already white. */
+  --hover: #2a2a2a;
+  --code-bg: #0d0d0d;
   --code-text: #d7dde6;
   --radius: 8px;
+  --mono: ui-monospace, monospace;
   /* Status (fixed in both modes) and chart colors; see dashboard.js. */
-  --good: #0ca30c;
-  --warning: #fab219;
-  --critical: #d03b3b;
-  --o-active: #2a78d6;
+  --good: #22c55e;
+  --warning: #eab308;
+  --critical: #ef4444;
+  --idle: #6b7280;
+  --o-active: #4f7cff;
+  --q1: #104281; --q2: #1c5cab; --q3: #256abf; --q4: #3987e5; --q5: #6da7ec; --q6: #9ec5f4;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  /* The mockup's Light: the same neutrals, inverted. */
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --card: #ffffff;
+  --panel-2: #ffffff;
+  --text: #16191d;
+  --muted: #667085;
+  --border: #e3e6ea;
+  --accent: #2f5bea;
+  --accent-2: #2449c0;
+  --accent-text: #ffffff;
+  --accent-bg: #e8eefe;
+  --danger: #ef4444;
+  --danger-text: #ffffff;
+  --ok: #22c55e;
+  --warn: #eab308;
+  /* The same tags on the pale tint: the yellow and the red would sit a
+     shade under the reading threshold as they are, so the pill's words
+     take a darker ink of each; the tint stays the tag's. */
+  --pill-warn-ink: #7a5c00;
+  --pill-bad-ink: #991b1b;
+  --badge-bg: #eef1f5;
+  --hover: #eef1f5;
+  --code-bg: #f0f2f5;
+  --code-text: #16191d;
+  --mono: ui-monospace, monospace;
+  --good: #22c55e;
+  --warning: #eab308;
+  --critical: #ef4444;
+  --idle: #6b7280;
+  --o-active: #2f5bea;
   --q1: #cde2fb; --q2: #9ec5f4; --q3: #6da7ec; --q4: #3987e5; --q5: #256abf; --q6: #184f95;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #11151b;
-    --surface: #181d25;
-    --text: #e3e7ee;
-    --muted: #98a2b3;
-    --border: #2a313c;
-    --accent: #6d98f0;
-    --accent-text: #0d1117;
-    --danger: #e5554d;
-    --danger-text: #0d1117;
-    --ok: #4cc28a;
-    --warn: #e0a24a;
-    --badge-bg: #222936;
-    --code-bg: #0b0f14;
-    --code-text: #d7dde6;
-    --o-active: #3987e5;
-    --q1: #104281; --q2: #1c5cab; --q3: #256abf; --q4: #3987e5; --q5: #6da7ec; --q6: #9ec5f4;
-    color-scheme: dark;
-  }
-}
 
 * { box-sizing: border-box; }
+/* The top bar has a known height so the narrow drawer can open below it and
+   leave the kill switch visible (see the max-width: 56rem block). */
+:root { --bar-h: 3.5rem; }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The mockup's base: 14px on a 1.45 line, copied from its CSS, not by eye. */
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
 }
 a { color: var(--accent); }
 h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
@@ -62,72 +100,201 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas
    sidebar's words on the left. */
 code { overflow-wrap: anywhere; }
 
-/* --- the shell: a sidebar that is always there, and the page beside it --- */
-#shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+/* --- the shell: a grouped sidebar, a top bar on every page, and a kill
+   switch that is never hidden --- */
+#shell { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); min-height: 100vh;
+  /* The sidebar column wears its surface for the whole page height, so a
+     page taller than the window leaves no strip of page background under
+     the sticky sidebar. The sticky sidebar itself sits on the same colour. */
+  background: linear-gradient(to right, var(--surface) 0 15.5rem,
+    var(--border) 15.5rem calc(15.5rem + 1px), transparent calc(15.5rem + 1px));
+}
 
+/* The column's surface and its rule are painted by #shell's background for
+   the whole page height; the sidebar itself stays sticky at the viewport. */
 .sidebar {
-  position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 2px; padding: 0.9rem 0.6rem;
-  background: var(--surface); border-right: 1px solid var(--border);
+  position: sticky; top: 0; align-self: start; height: 100vh;
+  display: flex; flex-direction: column;
+  background: var(--surface);
+  padding: 12px 10px;
 }
-.brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--text); text-decoration: none; padding: 0.15rem 0.5rem 0.9rem; }
-.nav, .nav-agents { display: grid; gap: 2px; min-width: 0; }
+/* The brand reads on one line; the short form only when collapsed. The
+   mockup's brand: 16px bold, 4px 8px 14px inside the sidebar's own padding. */
+.brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 14px;
+  color: var(--text); text-decoration: none; font-weight: 700; font-size: 16px; white-space: nowrap; }
+.brand img { flex: none; }
+/* The brand is one line: the mark, the short name, and the version badge
+   pushed to the right, as the mockup has it. */
+.brand-mark { width: 24px; height: 24px; flex: none; color: var(--accent); }
+.brand-mark svg { display: block; width: 100%; height: 100%; }
+.brand-name { font-size: 18px; font-weight: 700; }
+.brand-ver {
+  margin-left: auto;
+  font-family: var(--mono); font-size: 11px; line-height: 1.5;
+  color: var(--muted); border: 1px solid var(--border); border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.nav { flex: 1; overflow-y: auto; display: grid; gap: 0; align-content: start; min-width: 0; }
+.nav-group { margin: 0; padding: 14px 10px 6px; font-size: 11px; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
 .nav-item {
-  display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0.4rem 0.5rem;
-  border-radius: var(--radius); color: var(--text); text-decoration: none;
+  position: relative; display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none;
 }
-.nav-item:hover { background: var(--badge-bg); }
-.nav-item.active { background: var(--badge-bg); font-weight: 600; }
-.nav-sec { margin: 0.85rem 0.5rem 0.1rem; font-size: 0.75rem; color: var(--muted); }
-.nav-note { margin: 0.5rem 0.5rem; font-size: 0.8rem; color: var(--muted); }
-.nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-count { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
-/* The kill switch is the last thing in the sidebar and stays at its
-   bottom, whatever the list above it does. */
-/* Logout sits directly above the kill switch: the auto margin belongs
-   to the pair, so it starts the footer block. */
-.nav-logout { margin-top: auto; flex: none; }
-.nav-stop { margin-top: 0.4rem; flex: none; }
-.sidebar > .nav-stop:only-of-type { margin-top: auto; }
-.nav-all { margin-top: 0.25rem; }
-.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+.nav-item:hover { background: var(--hover); }
+/* The mockup's chosen row wears the same weight as every other row: the
+   background and the inset bar are the whole of its emphasis. */
+.nav-item.active { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
+.nav-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }
+.nav-item.active .nav-ico { color: var(--accent); }
+.nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The fold's caret: the mockup's small muted triangle, not a big chevron. */
+/* The fold's caret is the mockup's own triangle: the literal character at
+   the row's size, right-aligned, at sixty per cent - not a drawn icon. */
+.nav-caret { margin-left: auto; font-size: 14px; line-height: 1; opacity: 0.6; }
+/* The mockup's count badge: a small round yellow circle with the number. */
+.nav-badge {
+  margin-left: auto; flex: none; min-width: 18px; height: 18px;
+  display: grid; place-items: center; padding: 0 5px;
+  background: var(--warning); color: #000; border-radius: 999px;
+  font-size: 11px; font-weight: 600;
+}
+.nav-fold-box { display: grid; gap: 2px; min-width: 0; }
+/* The agents fold reads as a sub-list of "Agents": indented with a thin
+   guide line and no group labels (the mockup's .sub), order kept. */
+.nav-sub { margin: 2px 0 4px 26px; border-left: 1px solid var(--border); padding-left: 8px;
+  display: grid; gap: 0; min-width: 0; }
+.nav-sub .nav-item { padding: 5px 8px; font-size: 13px; }
+/* The fold's notes sit inside the fold, in the sub-rows' column: the nav's
+   10, the .nav-sub's 26 and its 8, and the row's own 8 - 43 in all, so the
+   words start under the agent names instead of beside the group labels. */
+.nav-note { margin: 0.4rem 0 0.4rem 43px; font-size: 13px; color: var(--muted); }
+/* A name wraps, never an ellipsis: the sidebar's words are the agent's own
+   words, and they are allowed to take a second line. */
+.nav-name { min-width: 0; overflow-wrap: anywhere; }
+/* The mockup writes the whole link in one accent colour, count included:
+   a grey number inside an accent sentence reads as two different things. */
+.nav-count { color: inherit; font-size: 13px; }
+/* The mockup's "All agents" sits flush under the last agent, like every
+   other row in the fold: no margin of its own. */
+.nav-all { display: block; margin-top: 0; color: var(--accent); font-size: 13px; }
+/* inline-block so a dot also works in a running line of text, not only in
+   a flex row (components.js puts them in sentences). */
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; vertical-align: middle; background: var(--idle); }
 .dot.g { background: var(--good); }
 .dot.y { background: var(--warning); }
 .dot.r { background: var(--critical); }
+
+/* The account sits at the foot of the sidebar and opens a small menu. */
+.account-wrap { position: relative; border-top: 1px solid var(--border); padding: 10px 8px 2px; }
+.account { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0;
+  background: none; border: 0; border-radius: 8px; color: var(--text); cursor: pointer; }
+.account:hover { background: var(--hover); }
+/* The pages that live under the account (Devices, Sign-in) light the
+   account itself, since the sidebar holds no row for them. Same grammar
+   as a lit nav row - tint plus the accent bar - so it reads as "you are
+   here" in both themes; the plain hover tint is too faint to see. */
+.account.active { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
+/* The mockup's avatar: the warm brown circle, not the accent blue. */
+.avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; background: #7c3a2d;
+  color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.account-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
+.account-sub { font-size: 0.72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); }
+.account-menu { position: absolute; left: 0.6rem; right: 0.6rem; bottom: calc(100% - 0.2rem); z-index: 6;
+  display: grid; gap: 2px; padding: 0.4rem; background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+.account-menu a, .account-logout { display: block; width: 100%; text-align: left; padding: 0.4rem 0.5rem;
+  border: 0; background: none; border-radius: 6px; color: var(--text); text-decoration: none; cursor: pointer; }
+.account-menu a:hover, .account-logout:hover { background: var(--badge-bg); }
+
 .body { display: flex; flex-direction: column; min-width: 0; }
-/* On a narrow screen the sidebar folds behind a menu button, and this bar
-   carries the button and the kill switch: an emergency control you have to
-   open a menu to reach is not one. */
-.bar { display: none; }
-/* The drawer's own space: what it covers stays clickable-to-dismiss, and it
-   never appears on a wide screen, where the sidebar is simply part of the
-   page. */
+/* The top bar is on every page: breadcrumb, search, theme, and the kill
+   switch, which stays outside any menu at every width. */
+.bar { display: flex; align-items: center; gap: 14px; position: sticky; top: 0; z-index: 4;
+  height: var(--bar-h); padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.nav-menu { display: none; }
+.crumbs { display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.85rem; color: var(--muted); }
+/* Every crumb link wears the trail's own muted colour; the underline is
+   the hover's, as the chrome's other links wear it. */
+.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
+.crumb-sep { color: var(--muted); }
+.crumb-here { color: var(--text); font-weight: 600; }
+.palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px; max-width: 100%;
+  padding: 7px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--muted); cursor: pointer; }
+.palette svg { width: 15px; height: 15px; flex: none; }
+.palette kbd { margin-left: auto; font-family: var(--mono); font-size: 11px; border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
+.theme { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); cursor: pointer; }
+.theme svg { width: 16px; height: 16px; flex: none; }
+/* The kill switch reads as a button, not a mystery square: icon and the words
+   "Stop all" (the .danger class paints it red). Only the very narrowest
+   screens drop the words; the aria-label and title stay either way. */
+.stop { display: flex; align-items: center; justify-content: center; gap: 0.4rem; flex: none; height: 32px;
+  padding: 0 0.7rem; border-radius: var(--radius); cursor: pointer; }
+.stop svg { width: 16px; height: 16px; flex: none; }
+@media (max-width: 480px) {
+  .stop-label { display: none; }
+  .stop { width: 32px; padding: 0; }
+}
+
+/* The palette wears its box's width: the plain dialog rule below gives
+   every dialog 640px, and the box would sit left-aligned inside it. Its
+   top is anchored, not centred: a centred dialog grows upwards as the
+   list fills, and the field would jump under the person's fingers while
+   they type. */
+.palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;
+  width: min(30rem, 90vw); margin: 15vh auto auto; }
+.palette-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.palette-box { width: min(30rem, 90vw); background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem; }
+.palette-box input { width: 100%; padding: 0.5rem 0.6rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
+.palette-list { display: grid; gap: 2px; margin-top: 0.5rem; max-height: 60vh; overflow-y: auto; }
+/* The rows wear the sidebar's shape: a group head above them, the page's
+   own icon or the agent's status dot at the left, so the palette reads as
+   the page it jumps to. */
+.palette-head { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--muted); padding: 0.45rem 0.5rem 0.2rem; }
+.palette-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.5rem; border-radius: 6px; color: var(--text); text-decoration: none; }
+.palette-row .palette-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }
+.palette-row:hover, .palette-row.sel { background: var(--badge-bg); }
+.palette-foot { font-size: 12px; color: var(--muted); padding: 0.5rem 0.5rem 0.1rem; }
+
 .nav-scrim { display: none; }
 @media (max-width: 56rem) {
-  #shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar.open ~ .nav-scrim {
-    display: block; position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 0.35);
-  }
-  /* A closed drawer is off screen but still in the page: without
-     visibility: hidden a keyboard user tabs through the whole menu, and
-     through a second, invisible "Stop everything", before reaching the
-     button that opens it. The delayed 0s visibility keeps the slide-out
-     visible while it slides. */
+  #shell { grid-template-columns: minmax(0, 1fr); background: none; }
+  .home-cards { grid-template-columns: 1fr; }
+  /* The kill switch has to stay visible and clickable while the drawer is
+     open: the bar sits above the drawer and the scrim (z-index 6), and the
+     drawer's own content starts below the bar, so nothing hides behind it. */
+  .bar { height: var(--bar-h); padding: 0 1rem; z-index: 6; }
+  .sidebar.open ~ .nav-scrim { display: block; position: fixed; inset: 0; z-index: 4; background: rgb(0 0 0 / 0.35); }
   .sidebar {
-    position: fixed; inset: 0 auto 0 0; width: 15rem; z-index: 5; height: 100vh;
+    position: fixed; inset: 0 auto 0 0; width: 15.5rem; z-index: 5; padding-top: var(--bar-h);
     transform: translateX(-100%); visibility: hidden;
     transition: transform 0.15s ease-out, visibility 0s 0.15s;
     box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
   }
   .sidebar.open { transform: none; visibility: visible; transition: transform 0.15s ease-out, visibility 0s 0s; }
-  .bar {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-    position: sticky; top: 0; z-index: 4; padding: 0.5rem 0.75rem;
-    background: var(--surface); border-bottom: 1px solid var(--border);
-  }
+  .nav-menu { display: flex; align-items: center; padding: 0.35rem 0.7rem; background: var(--surface);
+    border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); cursor: pointer; }
+  .crumbs { display: none; }
+  /* The palette stays on a phone, as the icon it already is: there is no
+     keyboard to press ⌘K with, and the words would not fit the bar. The
+     square is 40px because every touch target here is. */
+  .palette { width: 40px; height: 40px; padding: 0; margin: 0; justify-content: center; }
+  .palette span, .palette kbd { display: none; }
+  /* On a phone the palette sits just under the bar it was opened from, its
+     rows are finger-sized, and the keyboard hint goes: there is no
+     keyboard. */
+  .palette-dialog { margin: calc(var(--bar-h) + 12px) auto auto; }
+  .palette-row { min-height: 40px; }
+  .palette-foot { display: none; }
 }
 
-main { max-width: 1200px; padding: 1.25rem 1.5rem; outline: none; }
+main { max-width: 1200px; padding: 28px 32px; outline: none; }
 
 /* --- one page per agent: the run in the middle, its context at the side --- */
 /* The conversation wants the width the window gives it, and its breakpoints
@@ -135,6 +302,11 @@ main { max-width: 1200px; padding: 1.25rem 1.5rem; outline: none; }
 main:has(.agent-split) { max-width: 1500px; container-type: inline-size; container-name: page; }
 .agent-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
 .agent-split { display: grid; grid-template-columns: minmax(0, 1fr) 17.5rem; gap: 0.75rem; align-items: start; }
+/* The Settings tab hides the side column, but a hidden grid item still
+   wears its track: the editor would overflow a column narrower than its
+   own minimum. While the tab is worn the split drops to one column
+   (agent.js toggles the class), so form, switch and save bar end together. */
+.agent-split.solo { grid-template-columns: minmax(0, 1fr); }
 .agent-col { display: grid; gap: 0.75rem; min-width: 0; }
 .agent-panel { display: grid; gap: 0.75rem; align-content: start; min-width: 0; }
 .agent-sec { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.85rem 1rem; }
@@ -150,6 +322,47 @@ main:has(.agent-split) { max-width: 1500px; container-type: inline-size; contain
   white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.3rem 0 0; padding: 0.85rem 1rem;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
 }
+/* Markdown in the conversation (markdown.js): prose in the body face at
+   the body's 14px, code in mono, and the blocks wearing their own classes.
+   The wrapper overrides the mono pre-wrap the old message boxes wore. */
+.md-body { white-space: normal; overflow-wrap: anywhere; font-family: inherit; font-size: 14px; line-height: 1.5; }
+/* The rhythm of a chat answer, not of a form: each block wears its own air,
+   the heading leads with more than it follows, and the last block ends the
+   message without trailing space. */
+.md-body > * { margin: 0; }
+.md-body > * + * { margin-top: 8px; }
+.md-body .md-p { margin: 0 0 8px; }
+.md-body .md-h { font-weight: 650; margin: 12px 0 6px; }
+.md-body > .md-h:first-child { margin-top: 0; }
+.md-h1 { font-size: 1.15rem; }
+.md-h2 { font-size: 1.05rem; }
+.md-h3 { font-size: 1rem; }
+.md-quote { border-left: 3px solid var(--border); padding: 2px 0 2px 12px; color: var(--muted); margin: 8px 0; }
+.md-quote > * + * { margin-top: 4px; }
+.md-rule { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+.md-list { margin: 0 0 8px; padding-left: 1.2rem; }
+.md-list li + li { margin-top: 2px; }
+.md-list .md-list { margin: 2px 0 0; }
+.md-body .md-codeblock { margin: 8px 0; }
+/* The table wears the same 8px block as the code block: without it the
+   line after a table touches its last row. */
+.md-body .md-table { margin: 8px 0; }
+.md-body > *:last-child { margin-bottom: 0; }
+.md-codeblock { border: 1px solid var(--border); border-radius: var(--radius); background: var(--code-bg); overflow: hidden; }
+.md-codebar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.md-lang { color: var(--muted); font-size: 12px; margin-right: auto; }
+.md-copy { background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font: inherit; font-size: 12px; padding: 1px 8px; cursor: pointer; }
+.md-copy:hover { color: var(--text); border-color: var(--muted); }
+.md-code { margin: 0; padding: 10px 12px; overflow-x: auto; font: 12.5px var(--mono); color: var(--code-text, var(--text)); white-space: pre; }
+.md-inline-code { font: 12.5px var(--mono); background: var(--code-bg); border-radius: 4px; padding: 0 4px; }
+.md-link { color: var(--accent); text-decoration: none; }
+.md-link:hover, .md-link:focus-visible { text-decoration: underline; }
+.md-table { border-collapse: collapse; max-width: 100%; }
+.md-table th, .md-table td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+.md-table th { font-weight: 650; }
+/* A secondary name column - the runner beside the agent it runs - wears a
+   weight under the row's anchor, so one column is not as loud as the next. */
+.tools-name.sub { font-weight: 500; }
 .agent-log { margin-top: 0.5rem; }
 .agent-log summary { cursor: pointer; color: var(--muted); }
 .agent-log .console { margin-top: 0.5rem; }
@@ -192,8 +405,8 @@ main:has(.sessions-split) { max-width: 1500px; container-type: inline-size; cont
 #notice .toast-dismiss { margin-left: auto; padding: 0.1rem 0.55rem; line-height: 1.2; }
 
 button, .button {
-  font: inherit; cursor: pointer; padding: 0.4rem 0.9rem; border-radius: var(--radius);
-  border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; display: inline-block;
+  font: inherit; cursor: pointer; padding: 7px 14px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text); text-decoration: none; display: inline-block;
 }
 button:hover:not(:disabled), .button:hover { border-color: var(--muted); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -202,9 +415,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+/* A head with a button at its right (the models page) wears head-side: the
+   text block's base size is zero, so the button shares its line and the
+   lead wraps inside the block instead of pushing the button onto a line of
+   its own. A head with more children (a tab row, a body) keeps the plain
+   rule above, where each block wears its own line. */
+.head-side > div:first-child { min-width: 0; flex: 1 1 0; }
+.head-side > :last-child { flex: none; }
+/* The head is a flex row, so the lead's own bottom margin sits inside the
+   block and would add to the stack's gap; the block ends at the lead. */
+.head p { margin: 0; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
 .grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 /* Runner cards hold many facts: one per row up to wide screens. */
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 40rem), 1fr)); }
@@ -214,18 +437,315 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 a.card { color: inherit; text-decoration: none; display: block; }
 a.card:hover { border-color: var(--muted); }
 
+/* --- the shared pieces (components.js): a page header, a strip of stats,
+   tabs, cards in a grid, pills, dots and the empty state. --- */
+/* One vertical rhythm for every page: the blocks a page stacks (header,
+   stat row, tabs, cards, grids, tables) keep the same gap whatever their
+   order, so no block touches the next. Margins inside a block are left
+   alone; only the blocks themselves lose theirs. */
+#view { display: flex; flex-direction: column; gap: 20px; }
+#view > * { margin-block: 0; }
+/* Home stacks its blocks inside a wrapper of its own, so it spaces them the
+   same way the page container does: 20px between hero, cards and recent. */
+.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root { display: flex; flex-direction: column; gap: 20px; }
+/* Inside the stack the gap is the air; the head's and the tabs' own
+   bottom margins would add to it and double the space. */
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs { margin-bottom: 0; }
+/* The models mockup's search box is the mockup's 300px, not the list's
+   260: its lead and its table are the mockup's own. */
+.models-root .table-search { flex: 0 1 300px; }
+.page-head { margin: 0 0 1rem; }
+.page-head h1 { margin: 0 0 0.25rem; }
+.page-blurb { margin: 0; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); overflow: hidden;
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+.stat { padding: 16px 18px; border-right: 1px solid var(--border); min-width: 0; }
+.stat:last-child { border-right: 0; }
+/* The mockup's small lines sit in the 14px body's line box (20.3px),
+   which is what gives the strip its height; 20px keeps it there. */
+.stat small { display: block; color: var(--muted); font-size: 12px; line-height: 20px; }
+.stat b { display: block; margin: 2px 0; font-size: 24px; }
+.stat .stat-sub { text-transform: none; letter-spacing: 0; font-size: 12px; line-height: 20px; }
+/* Tabs are the mockup's underline row; the active tab is the one the page
+   picked, and every tab strip in the app wears this (components.js and the
+   pages that grew their own before it). */
+.tabs { display: flex; gap: 4px; margin: 0 0 20px; border-bottom: 1px solid var(--border); }
+/* The phone strip fades the edge it overflows past, so a clipped word
+   reads as "more strip this way" and not as a broken line. The classes
+   come from scrollLeft against scrollWidth (agent.js); a strip that does
+   not overflow wears none, and desktop never does. */
+.tabs.fade-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px); mask-image: linear-gradient(to right, transparent, #000 48px); }
+.tabs.fade-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 48px); mask-image: linear-gradient(to left, transparent, #000 48px); }
+.tabs.fade-start.fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+/* border-radius 0: the button rule's radius would round the ends of the
+   underline and read as a box. */
+.tab { padding: 9px 14px; margin-bottom: -1px; background: none; border: 0; border-radius: 0;
+  border-bottom: 2px solid transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+/* The hover rule below outranks .tab.active on the border (button:hover is
+   a class plus a pseudo-class), so the pressed tab keeps its underline
+   while a person hovers it. The label does not dim on hover, so the color
+   needs no help here. */
+.tab.active:hover { border-bottom-color: var(--text); }
+/* The mockup's card titles are 12px, not a rem below it: both mockups
+   write them at 12. */
+.card .card-title { margin: 0 0 0.5rem; display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem;
+  font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.card .card-title a { color: var(--accent); font-weight: 500; letter-spacing: 0; text-transform: none; }
+/* A link in a card is accent coloured and ununderlined, like the mockup;
+   the underline comes back on hover and focus, where a person looks. */
+.card a { color: var(--accent); text-decoration: none; }
+.card a:hover, .card a:focus-visible { text-decoration: underline; }
+.card-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
+.card-stack { display: grid; gap: 0.75rem; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; white-space: nowrap;
+  border: 1px solid var(--border); border-radius: 999px; font-size: 12px; color: var(--muted); }
+.pill.ok { color: var(--good); }
+.pill.warn { color: var(--warning); }
+.pill.bad { color: var(--critical); }
+.pill.info { color: var(--accent); }
+.pill.mute { color: var(--muted); }
+/* The header's update pill is a button: it wears the pill's shape and
+   carries the update, so the browser's own chrome comes off it. */
+button.pill { cursor: pointer; background: transparent; font-family: inherit; }
+/* The schedules' State cell stacks its two pills (the state and, when the
+   schedule will fail, the warning) instead of running them together, and
+   the runner's own message sits under them on a line of its own. */
+.sched-state { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* The message under the pill wears at most two lines, whatever the runner
+   said: the short form keeps it to one, and the clamp is the net for a
+   message with no short form. The full sentence is in the pill's tooltip. */
+.sched-msg { flex-basis: 100%; }
+.sched-msg-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; color: var(--muted); font-size: 12px;
+  max-width: 24ch; overflow-wrap: anywhere; }
+/* The schedules table carries eight columns at a laptop width, so its
+   first column - a state, not a name - does not wear the 190px a name
+   column gets, and its cells breathe a little less: the row's own actions
+   must stay on the screen, not behind a sideways scroll. */
+.schedules-root .table-wrap table.list-table th:first-child,
+.schedules-root .table-wrap table.list-table td:first-child { min-width: 0; }
+.schedules-root .table-wrap table.list-table th,
+.schedules-root .table-wrap table.list-table td { padding-inline: 10px; }
+/* The loop's two even lines: what the loop is, and how often it comes
+   round, each on a line of its own. */
+.sched-loop { display: flex; flex-direction: column; gap: 2px; }
+.sched-loop span { white-space: nowrap; }
+/* The notice is a block of the page's column: the section's 20px gap is
+   its air, so its own margins do not add to it. */
+.schedules-root .notice-box { margin: 0; }
+/* The runs page: the State cell carries the run's error under its pill,
+   clamped to two lines with the full sentence in the tooltip, as the
+   schedules page carries its message. */
+.runs-state { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.runs-msg { flex-basis: 100%; }
+.runs-msg-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; color: var(--muted); font-size: 12px;
+  max-width: 24ch; overflow-wrap: anywhere; }
+/* The queued run's slot story is a full-width line under its row: the
+   State column is a pill's width, and a story cut into eight wrapped
+   lines is a story nobody reads. */
+.runs-why-line { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+/* The sub-row is its row's own foot: the row above it gives up its bottom
+   padding and its divider, the line sits flush under it with the table's
+   own 11px of air below, and the band follows the pair as one row -
+   hovering either half bands both, so the pair never reads as two rows. */
+tbody tr.row:has(+ tr.row-sub) td { border-bottom: 0; padding-bottom: 0; }
+tbody tr.row-sub td { padding-top: 0; padding-bottom: 11px; border-bottom: 1px solid var(--border); }
+tbody tr.row:has(+ tr.row-sub):hover td,
+tbody tr.row-sub:hover td,
+tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hover); }
+/* The runs table carries eight columns at a laptop width, so its first
+   column - a state, not a name - does not wear the 190px a name column
+   gets, and its cells breathe a little less than the schedules table's:
+   its Usage column wears the tokens and the money on one line, and a
+   pixel a side is what keeps the row's own link off the sideways scroll. */
+.runs-root .table-wrap table.list-table th:first-child,
+.runs-root .table-wrap table.list-table td:first-child { min-width: 0; }
+.runs-root .table-wrap table.list-table th,
+.runs-root .table-wrap table.list-table td { padding-inline: 7px; }
+/* The runner's name holds its line and breaks at its hyphens only when
+   the column has no room: eight columns in a laptop's width leave the
+   hostname the one identifier that may not hold a whole line. */
+.runs-root .runner-id { overflow-wrap: anywhere; }
+/* The notice is a block of the page's column here too. */
+.runs-root .notice-box { margin: 0; }
+.empty { padding: 2rem 1rem; text-align: center; color: var(--muted);
+  border: 1px dashed var(--border); border-radius: var(--radius); }
+
+/* --- the list table (components.js): search, filters, sortable headers,
+   pages of 25 and a footer that counts. A long name wraps in its cell. --- */
+.table-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+/* The mockup's search box is a fixed 260px, not a stretching field. */
+.table-search { flex: 0 1 260px; min-width: 8rem; padding: 7px 12px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
+/* The filter and the rows-per-page menu are the Home's chips: a bordered
+   pill sized to its words, the caret 4px after the value it follows. The
+   .chip rule's own gap and label margin are out here: the words sit one
+   space apart, not one chip's worth. The chip's words are the search box's
+   words - the same stack, size and colour, on the same fill - so the two
+   sit on one line at the same height. */
+.chip.table-filter-wrap { position: relative; display: inline-flex; align-items: center;
+  gap: 4px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg); padding: 7px 12px; color: var(--muted); font-size: 14px; }
+.chip.table-filter-wrap .chip-label { margin-right: 0; font-size: 14px; }
+.chip.table-filter-wrap .chip-value { background: none; border: 0; padding: 0; color: inherit;
+  font: inherit; cursor: pointer; }
+.chip.table-filter-wrap .chip-caret { color: inherit; margin-left: 0; font-size: 14px; }
+.table-wrap table.list-table { border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  background: var(--card); border-collapse: separate; border-spacing: 0; }
+/* A table inside a card wears no frame of its own: the card is the frame. */
+.table-wrap table.list-table.bare { border: 0; border-radius: 0; }
+/* The mockup writes its column heads in ordinary words, not caps. */
+.table-wrap table.list-table th { text-align: left; font-size: 12px; font-weight: 600;
+  color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border);
+  text-transform: none; letter-spacing: 0; }
+/* A numeric head lines its words up with the numbers under them: the head
+   rule above sets every head left, and a bare th.num loses to it. */
+.table-wrap table.list-table th.num { text-align: right; }
+/* The mockup centres every cell on its row, and gives the name column the
+   width its names need before anything wraps. */
+.table-wrap table.list-table td { padding: 11px 14px; border-bottom: 1px solid var(--border);
+  vertical-align: middle; }
+.table-wrap table.list-table th:first-child, .table-wrap table.list-table td:first-child {
+  min-width: 190px; }
+/* A table whose first column is a state dot wears it in the mockup's
+   column: the dot with fourteen pixels of air on either side, so the
+   name takes the room the first-child rule would otherwise give the dot. */
+/* The dot column is the same 45 pixels on every list, so the first words
+   of two lists sit at the same x and the rows of one page can be compared
+   against another's. */
+.table-wrap table.list-table th.col-dot, .table-wrap table.list-table td.col-dot {
+  width: 45px; min-width: 0; padding: 0 14px; }
+/* The name cell can carry its own dot: on a phone the dot column is
+   hidden and the dot sits inline before the name instead of standing on
+   a row of its own above it. On the wide screen the column wears the dot
+   and this one stays out of the way. */
+.cell-dot-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.cell-dot-name .dot { display: none; }
+.table-wrap table.list-table tr:last-child td { border-bottom: 0; }
+/* The models table groups its rows under their connection: the group row
+   is the header of the rows below it - the connection's name, what it is
+   in small words, and the lock when it speaks plain http - and a
+   switched-off connection's rows wear a half opacity, so the table reads
+   top-down as what answers first. */
+.table-wrap table.list-table tr.grp-row td { background: var(--surface); font-weight: 600; padding: 9px 46px 9px 14px;
+  position: relative; }
+/* The group row's own dots, at its right end and out of the text's way: the
+   group is the header of the rows below it, and the menu that acts on the
+   whole group belongs to the group, not to its members. */
+.table-wrap table.list-table tr.grp-row .grp-act { position: absolute; right: 10px; top: 50%;
+  transform: translateY(-50%); }
+.table-wrap table.list-table tr.grp-row td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
+.table-wrap table.list-table .grp-lock { font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
+  background: rgba(234, 179, 8, 0.13); color: var(--warning); }
+/* The lock's shape and tint as a tag of its own: a policy that reaches the
+   person's own network adds risk, and risk looks the same wherever it sits. */
+.risk-tag { display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
+  background: rgba(234, 179, 8, 0.13); color: var(--warning); }
+.table-wrap table.list-table tbody tr.dim { opacity: 0.55; }
+/* The connection a model sits at, as a small bordered chip: the name is
+   the chip's whole content, and a long name wraps inside it. */
+.prov { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--border);
+  border-radius: 6px; padding: 1px 7px; color: var(--muted); overflow-wrap: anywhere; }
+/* A stat value that warns (an unencrypted connection) wears the warn colour. */
+.stat b.warn { color: var(--warning); }
+.th-sort { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; background: none; border: 0;
+  color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.th-sort:hover { color: var(--text); }
+/* break-word, not anywhere: a long name still wraps, but a short cell
+   (a price, a runner) keeps its width and never breaks mid-number. */
+.table-wrap table.list-table td.cell { white-space: normal; overflow-wrap: break-word; }
+/* The foot is one run: the count and the pager sit together at the right
+   with single spaces, so the flex gap is zero and the margins space it. */
+.table-foot { display: flex; align-items: center; gap: 0; flex-wrap: wrap; padding: 12px 4px;
+  color: var(--muted); font-size: 14px; }
+/* The count and the pager sit together at the right, as the mockup puts
+   them; the rows-per-page menu alone stays at the left. */
+.table-foot .page-count { margin: 0 0.125em 0 auto; }
+/* The footer's rows-per-page menu is plain text in the mockup: no border,
+   no fill, the footer's own size and colour, the same list behind it. */
+.table-foot .table-filter-wrap { border: 0; background: none; padding: 0; font-size: 14px; }
+/* The pager as the mockup writes it: plain glyphs in the footer's own
+   colour, the chosen page the only one lit. */
+/* One space between the glyphs, as the mockup's single text run has: a
+   quarter of an em per item, split over its two sides. */
+.page-btn { padding: 0; margin: 0 0.125em; font: inherit; color: inherit; cursor: pointer;
+  background: none; border: 0; }
+.page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.page-btn.on { color: var(--text); font-weight: 600; }
+.page-gap { color: var(--muted); margin: 0 0.125em; white-space: nowrap; }
+.page-pages { display: inline-flex; align-items: center; gap: 0; }
+.table-empty { color: var(--muted); text-align: center; padding: 1.5rem 1rem; }
+/* The sign a sortable header wears: a faint two-way arrow while the column
+   is not the sort, the direction it sorts on the one that is. */
+/* The sort sign is hidden until the header is pointed at or the column is
+   the sort, so the header row reads like the mockup's. */
+.th-sign { color: var(--muted); font-size: 0.7rem; visibility: hidden; }
+.th-sort:hover .th-sign, .th-sort:focus-visible .th-sign, .th-sign.on { visibility: visible; }
+.th-sign.on { color: var(--text); }
+/* The runners list wears a faint sign on every sortable header, as its
+   mockup does; the agents list keeps the signs for a hovered header. */
+.sorted-heads .th-sign { visibility: visible; opacity: 0.5; }
+.sorted-heads .th-sort:hover .th-sign, .sorted-heads .th-sign.on { opacity: 1; }
+.table-tools .table-trail { margin-left: auto; color: var(--muted); }
+
+/* --- the save bar (components.js): the foot of a long form, pinned to the
+   bottom of the window while the form is taller than the screen. It reads
+   as a bar: exactly as wide as the cards above it, their left and right
+   edges flush, a panel background and a top edge, the state on the left
+   and the way out on the right. --- */
+.save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem;
+  padding: 12px 0;
+  background: var(--bg); border-top: 1px solid var(--border); }
+.save-bar button { white-space: nowrap; }
+.save-note { color: var(--muted); font-size: 0.85rem; }
+.save-note.warn { color: var(--warning); }
+.save-note.ok { color: var(--good); }
+
 table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 th, td { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); font-weight: 600; }
 tr:last-child td { border-bottom: none; }
-tbody tr.link { cursor: pointer; }
-tbody tr.link:hover { background: var(--badge-bg); }
+/* Every data row wears the band under the pointer: it helps the eye read
+   across a wide row, navigable or not. A row that opens something says so
+   on top of the band: the pointer, the focus ring for the keyboard, and
+   the name underlined the way a quiet link underlines when its row is
+   hovered. The band paints on the cells, because a group row's cells wear
+   their own background. */
+tbody tr.row:hover td { background: var(--hover); }
+.table-wrap table.list-table tr.grp-row:hover td { background: var(--hover); }
+tbody tr.navrow { cursor: pointer; }
+tbody tr.navrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+tbody tr.navrow:hover .row-name, tbody tr.navrow:focus-visible .row-name { text-decoration: underline; }
+/* A tap on a phone is not a hover: the row navigates on its own, and the
+   platform's flash would sit on top of the band for no reason. */
+tbody tr.row { -webkit-tap-highlight-color: transparent; }
 td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
+/* The network table's About column is a phone row: on a desktop the
+   description rides under the policy's name in the name's own column. */
+.col-about { display: none; }
 /* A table may be wider than the card that holds it; it scrolls inside its
    own wrapper instead of pushing the page sideways. Grid items size to
    their content unless told otherwise, so every link in that chain needs
    min-width: 0. */
 .table-wrap { overflow-x: auto; min-width: 0; }
+/* The agent page's runs table lives in a column narrower than the runs
+   page's: on a desktop its cells give up their nowrap and four pixels a
+   side of padding so all six columns fit without a sideways scroll. On a
+   phone the table stacks and keeps the padding it was verified with. */
+@media (min-width: 701px) {
+  .table-wrap table.list-table.runs-compact { width: 100%; }
+  .table-wrap table.list-table.runs-compact th,
+  .table-wrap table.list-table.runs-compact td { padding-left: 8px; padding-right: 8px; }
+  /* The first column here is a state pill, not a name: the 190px the
+     first-child rule gives a name column would push the sixth column out
+     of the narrow card. */
+  .table-wrap table.list-table.runs-compact th:first-child,
+  .table-wrap table.list-table.runs-compact td:first-child { min-width: 0; }
+}
 
 .badge { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: var(--badge-bg); color: var(--muted); white-space: nowrap; }
 .badge.succeeded, .badge.low { color: var(--ok); }
@@ -318,14 +838,25 @@ pre.console {
   max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0;
 }
 
+/* The Form / YAML switch sits at the top right of the Settings tab, above
+   the form it switches: a segmented control, the width of its two words. */
+.editor-switch { display: flex; justify-content: flex-end; margin-bottom: 0.75rem; }
 .editor { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
-@media (max-width: 900px) { .editor { grid-template-columns: 1fr; } }
+/* Embedded in the agent's Settings tab the session column is gone: the
+   form takes the content width and the check panel keeps its 300px, the
+   same pairing the runner's settings cards wear. */
+.settings-editor .editor { grid-template-columns: minmax(560px, 1fr) 300px; }
+@media (max-width: 900px) { .editor { grid-template-columns: 1fr; } .settings-editor .editor { grid-template-columns: 1fr; } }
 textarea.yaml {
   width: 100%; min-height: 32rem; resize: vertical; padding: 0.75rem; border-radius: var(--radius);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); tab-size: 2;
 }
 ul.explain { padding-left: 1.1rem; margin: 0.5rem 0; }
 ul.explain li { margin: 0.3rem 0; }
+/* The check panel's two readings wear two heads: the reasons under their
+   own, the explanation folded away behind a muted summary (the global
+   details rule dresses it). */
+.check-why { margin: 0.75rem 0 0; font-size: 0.95rem; }
 ul.errors li { color: var(--danger); }
 
 form.inline { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end; }
@@ -333,8 +864,8 @@ form.inline { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end
 label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.9rem; color: var(--muted); }
 [hidden] { display: none !important; }
 input, select {
-  font: inherit; padding: 0.4rem 0.6rem; border-radius: var(--radius); border: 1px solid var(--border);
-  background: var(--surface); color: var(--text);
+  font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text);
 }
 label.check { flex-direction: row; align-items: flex-start; gap: 0.5rem; color: var(--text); }
 label.check input { margin-top: 0.3rem; }
@@ -362,45 +893,45 @@ dialog .actions { margin-top: 1rem; }
 .empty { padding: 2rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
 .warn-box { border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
+/* A field the server would refuse says so under the field, at once. */
+.field-error { color: var(--danger); font-size: 0.85rem; margin: 0.1rem 0 0; }
 
 /* --- dashboard --- */
-.filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
+/* The range buttons and the runner choice ride in one row under the head. */
+.dash-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .segmented button { border: 0; border-radius: 0; background: var(--surface); }
 .segmented button + button { border-left: 1px solid var(--border); }
 .segmented button[aria-pressed="true"] { background: var(--badge-bg); font-weight: 600; }
-.dash { display: grid; gap: 0.75rem; }
-.dash > * { min-width: 0; }
-.dash .card h2 { margin: 0 0 0.75rem; font-size: 1rem; }
-.dash-row { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); }
+/* The charts and the three summary tables sit in rows of cards that fit
+   their content: two wide, then three narrow. The gap is the 20px the
+   stacked cards wear everywhere: on a phone the row is one column, and
+   12px read as the cards leaning on each other. */
+.dash-row { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); }
 .dash-row > .card { min-width: 0; }
-.dash-row.three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
-.dash td.num, .dash th.num { white-space: nowrap; }
-.tiles { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
-.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.85rem 1rem; }
-.tile-label { color: var(--muted); font-size: 0.85rem; }
-.tile-value { font-size: 1.75rem; font-weight: 600; line-height: 1.2; margin: 0.15rem 0; font-variant-numeric: tabular-nums; }
-.tile-sub { font-size: 0.8rem; }
-.attention { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: var(--radius); padding: 0.75rem 1rem; }
-.attention h2 { margin: 0 0 0.4rem; font-size: 1rem; }
-.attention ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
-.attention li { display: flex; gap: 0.5rem; align-items: center; }
-.attention.ok { border-left-color: var(--good); display: flex; gap: 0.5rem; align-items: center; }
-.status-dot { display: inline-grid; place-items: center; width: 1.15rem; height: 1.15rem; border-radius: 50%; font-size: 0.7rem; font-weight: 700; flex: none; }
-.status-dot.good { background: var(--good); color: #fff; }
-.status-dot.warning { background: var(--warning); color: #1a1a19; }
-.status-dot.critical { background: var(--critical); color: #fff; }
+.dash-root .notice-box { margin: 0; }
+/* The notice's list: one line a problem, its dot at the left. */
+.dash-notice-list { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.35rem; }
+.dash-notice-list li { display: flex; gap: 0.5rem; align-items: baseline; }
+/* All clear is a notice too, in the good colour. */
+.notice-box.dash-clear { border-left-color: var(--good); }
+.dash-ok { display: flex; gap: 0.5rem; align-items: center; }
+.dash-root th.num, .dash-root td.num { white-space: nowrap; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .chart-wrap { position: relative; }
 svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
 svg.chart .grid { stroke: var(--border); stroke-width: 1; }
-svg.chart .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* The axis text wears its size in the chart's own units, which the viewBox
+   scales: 12 units render at about 11px in the card the chart sits in, and
+   the chart's max-width keeps a wide screen from scaling it up. */
+svg.chart .axis { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 svg.chart .hit { fill: transparent; outline: none; }
 svg.chart .hit:hover, svg.chart .hit:focus-visible { fill: var(--text); fill-opacity: 0.05; }
 svg.heat rect:focus-visible, svg.heat rect:hover { stroke: var(--text); stroke-width: 1.5; outline: none; }
 .o-succeeded { fill: var(--good); background: var(--good); }
 .o-active { fill: var(--o-active); background: var(--o-active); }
-.o-stopped { fill: var(--warning); background: var(--warning); }
+/* Stopped is a person's decision, not a fault: grey, like the stopped pill. */
+.o-stopped { fill: var(--muted); background: var(--muted); }
 .o-failed { fill: var(--critical); background: var(--critical); }
 .q0 { fill: var(--badge-bg); background: var(--badge-bg); }
 .q1 { fill: var(--q1); background: var(--q1); } .q2 { fill: var(--q2); background: var(--q2); }
@@ -409,6 +940,9 @@ svg.heat rect:focus-visible, svg.heat rect:hover { stroke: var(--text); stroke-w
 .legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; align-items: center; color: var(--muted); font-size: 0.8rem; margin: 0 0 0.5rem; }
 .legend > span { display: inline-flex; gap: 0.35rem; align-items: center; }
 .legend .swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 3px; }
+/* The heatmap's scale sits under its grid; the gap keeps the words off
+   the cells. */
+.chart-wrap + .legend { margin-top: 8px; }
 .tooltip { position: absolute; top: 0; transform: translateX(0.75rem); z-index: 2; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.4rem 0.6rem; font-size: 0.8rem; box-shadow: 0 4px 16px rgb(0 0 0 / 0.2); white-space: nowrap; }
 .tooltip.left { transform: translateX(calc(-100% - 0.75rem)); }
 .tip-title { color: var(--muted); margin-bottom: 0.2rem; }
@@ -426,7 +960,11 @@ details .table-wrap { margin-top: 0.5rem; }
 .steps .badge { min-width: 6.5rem; display: inline-block; text-align: center; }
 
 /* Credentials (credentials.js) */
-.stack { display: grid; gap: 1rem; }
+/* The min-0 track keeps a wide table inside its card instead of letting the
+   card's min-content push the column out from under its neighbour. */
+/* The stack is the 20px of air between stacked cards, the value the
+   runner's settings cards and the sweep's rule wear everywhere else. */
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .card-head h2 { margin: 0; font-size: 1rem; }
 .form-stack .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
@@ -442,14 +980,29 @@ td .badge { margin-left: 0.4rem; }
 @media (max-width: 480px) { .form-stack .row { grid-template-columns: 1fr; } }
 .card td.actions { margin-top: 0; }
 
-/* Harness editor: Form / YAML tabs and form sections. */
-.tabs { display: flex; gap: 0.25rem; margin: 0 0 0.75rem; border-bottom: 1px solid var(--border); }
-.tabs .tab { border: 1px solid transparent; border-bottom: none; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--muted); }
-.tabs .tab.active { border-color: var(--border); background: var(--surface); color: var(--text); font-weight: 600; margin-bottom: -1px; }
+/* Harness editor: Form / YAML tabs (styled with .tabs/.tab above) and form
+   sections. */
 .harness-form { display: flex; flex-direction: column; gap: 1rem; }
 .form-section h2 { margin-top: 0; }
 .form-section h3 { margin: 0.5rem 0 0; font-size: 0.95rem; }
-textarea.prompt { width: 100%; min-height: 8rem; font: inherit; resize: vertical; }
+/* The agent's Settings cards wear the runner page's card header: the
+   words in ordinary type at fifteen pixels with a line under them and the
+   explanation at the right, the body's own air gone so the header's is
+   the only air, and the cards one clear 20px apart - the touching cards
+   the user found had no gap of their own to wear. */
+.agent-form { display: grid; gap: 20px; }
+.agent-form > .card { padding: 0 18px 16px; }
+.agent-form .card-title { font-size: 15px; font-weight: 650; letter-spacing: 0; text-transform: none;
+  color: var(--text); border-bottom: 1px solid var(--border);
+  margin: 0 -18px 12px; padding: 16px 18px 10px; }
+.agent-form .card-title .card-why { font-size: 13px; margin-left: 0; }
+.agent-form .form-stack { margin: 0; }
+.agent-form > details { padding: 16px 18px; }
+/* The task field wears the same face as every other input: the browser's
+   own textarea box (square, bright border) read as a different species. */
+textarea.prompt { width: 100%; min-height: 8rem; font: inherit; resize: vertical;
+  padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); }
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.25rem 1rem; }
 .row.rule { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: end; }
 .row.rule > label { flex: 1 1 12rem; }
@@ -471,9 +1024,14 @@ input.ports { max-width: 8rem; }
 .list-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .list-row > .actions { flex: 0 0 auto; margin: 0; }
 .small { font-size: 0.85rem; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+/* The mockup's mono is 12px everywhere it appears, table or card. */
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  white-space: pre-wrap; }
 .empty-box { text-align: center; padding: 1.5rem; }
-.link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+/* The quiet action: the accent colour and the hover underline a link in a
+   card wears, on a button so it stays a button. */
+.link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: none; cursor: pointer; font: inherit; }
+.link-button:hover, .link-button:focus-visible { text-decoration: underline; }
 fieldset.choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
 fieldset.choice legend { padding: 0 0.25rem; color: var(--muted); }
 .form-stack.nested { padding-left: 1rem; border-left: 2px solid var(--border); }
@@ -567,6 +1125,10 @@ dialog .form-stack > *, dialog .form-stack { min-width: 0; }
 .session-brief { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-at { margin-left: auto; flex: none; }
 .session-text, .session-full { margin: 0.35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, monospace); font-size: 0.85rem; }
+/* The markdown body wears the body face and its own size: the rule above
+   sets the mono pre-wrap for the tool lines' full text, and a message
+   rendered as markdown is prose, not a terminal. */
+.session-text.md-body, .session-plain.md-body, .agent-answer.md-body { font-family: inherit; font-size: 14px; line-height: 1.5; white-space: normal; }
 .session-line { margin: 0; text-align: center; color: var(--muted); font-size: 0.85rem; }
 .session-send { display: grid; gap: 0.4rem; }
 .session-send textarea { width: 100%; resize: vertical; }
@@ -576,28 +1138,152 @@ dialog .form-stack > *, dialog .form-stack { min-width: 0; }
 textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-bg); }
 .session-send-actions { display: flex; gap: 0.5rem; }
 
-/* The sidebar's agents area: a heading, its rows, and a hint that says how
-   much there is to do. */
-.nav-hint {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
+/* --- the agent page (the mockup's agent page): the header with its pill
+   and actions, the one meta line, and the split of a conversation card
+   beside a right column of four cards. --- */
+.agent-top { margin-bottom: 6px; }
+.agent-top h1 { font-size: 22px; margin: 0; }
+.agent-head-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.agent-head-pill { margin-top: 4px; }
+.agent-top .actions { gap: 8px; }
+/* The mockup's run button wears its play glyph; it rides in the sheet so
+   the button's own words stay the words the tests and readers use. */
+.agent-top .actions button.primary::before { content: "▶ "; }
+/* The runner's primary action is an update, not a run: no play glyph. */
+.runner-top .actions button.primary::before { content: none; }
+/* Each meta item is one nowrap unit with the separator drawn before it
+   inside its own box: a line breaks before the whole item, never after a
+   stray "·" at the end of one. The flex gap sits before the dot and the
+   dot's own right margin after it, so the gap on both sides is the same
+   14px: one gap, dot, one gap. */
+.agent-meta .meta-item { white-space: nowrap; }
+.agent-meta .meta-item::before { content: "·"; margin-right: 14px; color: var(--muted); }
+.agent-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  color: var(--muted); margin: 4px 0 18px; }
+.agent-meta b { color: var(--text); font-weight: 600; }
+/* The mockup's risk tag: a small tinted rectangle, not the pill badges
+   wear. */
+.risk { display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 7px;
+  background: #ef444422; color: var(--bad); }
+.risk.low { background: #22c55e22; color: var(--ok); }
+.risk.medium { background: #eab30822; color: var(--warn); }
+/* The list's update pill: the mockup's yellow tag as a button, with the
+   spinner a running update wears. The row's click leaves a button alone,
+   so the pill never opens the runner's page by mistake. */
+button.update-pill { cursor: pointer; border: 0; font: inherit; font-size: 11px; margin-left: 6px; }
+/* A running update stands down, not fades: the global disabled rule's
+   half opacity would dim the tint and the words alike, so the pill keeps
+   its full strength and the spinner and the resting cursor say it. */
+button.update-pill[disabled] { cursor: default; opacity: 1; }
+/* The pill's own ink, per theme: the tint is the tag's, the words are
+   the theme's, dark enough on the pale tint to read at 4.5:1. */
+button.update-pill.risk.medium { color: var(--pill-warn-ink); }
+button.update-pill.risk { color: var(--pill-bad-ink); }
+.spin { display: inline-block; width: 8px; height: 8px; border: 2px solid currentColor;
+  border-right-color: transparent; border-radius: 50%; vertical-align: -1px; }
+/* The mockup's two columns, and only where there is room for them: as a
+   plain rule this outranked the container collapse above at every width,
+   so on a phone the editable column shrank to a sliver beside the 320px
+   status column. */
+@container page (min-width: 60rem) {
+  .agent-split { grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
 }
+/* A tab panel is a grid item: without min-width 0 the nowrap tool lines
+   set its min-content and push the column wider than the grid gives it. */
+.agent-tabpanel { min-width: 0; }
+/* The right column's cards wear the same 20px of air as every other
+   stack: the sweep measured 14px here while the runner's settings wore
+   20, and the eye reads the tighter column as the busier one. */
+.agent-side { display: flex; flex-direction: column; gap: 20px; }
+/* The right column's quiet sentences are a size under the body, as the
+   mockup's cards write them. */
+.agent-side .agent-note { font-size: 13px; }
+.agent-kv { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; }
+.agent-kv span:nth-child(odd) { color: var(--muted); }
+/* The model is a value, not a label: it keeps the text colour even in the
+   mono face. */
+.agent-kv .mono { color: var(--text); }
+.agent-budget-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.agent-bar { height: 6px; border-radius: 4px; background: var(--border); overflow: hidden;
+  margin: 6px 0 4px; }
+.agent-bar i { display: block; height: 100%; background: var(--accent); }
+/* The tags sit in one wrapping row with a six pixel gap: they break only
+   when the words no longer fit, never before they have to. The Tools page
+   wears the same tag for a tool name, blocked or offered. */
+.agent-tags, .tool-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The chip cap: a cell that lists one chip per runner, agent or host wears
+   three of them and a "+N more" that opens the whole list, so the column
+   keeps its width while the fleet grows. The list behind the button is the
+   same list, whole. */
+.chip-cap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* The agents tab's status: the pill and the reason beside it, wrapping as
+   one unit on a phone. */
+/* The status pill and its reason: one unit, the reason wrapping inside its
+   own box beside the pill rather than dropping to a line of its own. */
+.agent-status { display: inline-flex; flex-wrap: nowrap; gap: 6px; align-items: center; }
+/* A set name in a tool chip: the body face on a subtle accent tint, so it
+   does not read as a package name in the mono tag beside it. The .tool-tag
+   rule sets the mono face with the font shorthand, so this needs the
+   double class to win it. */
+.tool-tag.chip-set { font-family: inherit; font-weight: 500; background: var(--accent-bg);
+  border-color: transparent; color: var(--accent); }
+.chip-cap-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 60vh; overflow-y: auto; }
+.agent-tag, .tool-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
+  border-radius: 6px; padding: 1px 7px; }
+.agent-yaml { margin: 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The conversation card: the mockup's chat and composer inside one card,
+   so the card carries no padding of its own - the chat's padding is the
+   card's padding, and the composer's border is the card's divider. */
+.agent-chat { padding: 0; overflow: hidden; }
+.session-bare { display: flex; flex-direction: column; }
+.session-bare .session-log { display: flex; flex-direction: column; padding: 16px; gap: 12px;
+  max-height: 470px; border: 0; border-radius: 0; background: transparent; }
+.session-bare .session-row { border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 14px; background: var(--bg); }
+.session-bare .session-row.agent, .session-bare .session-row.message,
+.session-bare .session-row.supervisor { border-left: 1px solid var(--border); }
+/* Your own words sit at the right, in the accent wash, as the mockup's
+   "you" message does. */
+.session-bare .session-row.user { background: var(--accent-bg); border-color: transparent;
+  align-self: flex-end; max-width: 70%; }
+.session-bare .session-meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; gap: 0; }
+.session-bare .session-meta .session-who { color: var(--text); font-weight: 600; }
+/* The clock sits beside the name, as the mockup's who line has it, not at
+   the far right of the box. */
+.session-bare .session-meta .session-at { margin-left: 0; }
+/* Your own words in the body face; the agent's keep the mono one. */
+.session-bare .session-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-bare .session-meta .session-who::after { content: "·"; margin: 0 4px;
+  font-weight: 400; color: var(--muted); }
+.session-bare .session-text, .session-bare .session-full { font-size: 13px; }
+/* Tool calls are one compact grey line: the glyph the mockup writes, the
+   tool's name, then what it was given or handed back. */
+.session-bare .session-row.tool, .session-bare .session-row.tool_result {
+  background: transparent; border: 1px dashed var(--border); border-radius: 8px;
+  padding: 7px 12px; font: 12px var(--mono); color: var(--muted); }
+.session-bare .session-row.tool > summary::before { content: "▸ "; }
+.session-bare .session-row.tool_result > summary::before { content: "◂ "; }
+/* One line with an ellipsis, as the mockup's tool lines are: the brief
+   shrinks instead of dropping to a second line. The summary's margin is
+   the global details rule's: the mockup's line has none, and it is eight
+   pixels of a thirty-two. */
+.session-bare .session-row.tool > summary, .session-bare .session-row.tool_result > summary {
+  flex-wrap: nowrap; margin-top: 0; }
+.session-bare .session-row.tool summary b, .session-bare .session-row.tool_result summary b {
+  color: var(--text); }
+.session-bare .session-row.tool .session-brief,
+.session-bare .session-row.tool_result .session-brief { flex: 0 1 auto; }
+.session-bare .session-line { font-size: 12px; }
+/* The composer: one row, the field growing, the buttons at the right. The
+   field wears the same tokens as every other input on the page: the
+   mockup's composer field is one of them. */
+.session-bare .session-send { border-top: 1px solid var(--border); padding: 12px 16px;
+  display: flex; gap: 10px; align-items: flex-end; }
+.session-bare .session-send textarea { flex: 1; width: auto; min-height: 42px; resize: none;
+  font: inherit; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); }
+.session-bare .session-send-actions { display: flex; gap: 8px; flex: none; }
 
-/* The All agents page: search, chips, and the table. */
-.agents-tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: center;
-  margin: 0.75rem 0;
-}
-
-.agents-tools input[type="search"] {
-  flex: 1 1 16rem;
-  min-width: 0;
-}
 
 /* .chip-row is the filter row; .chips (above) is the badge list. */
 .chip-row {
@@ -624,6 +1310,12 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
    stretch the page. */
 .cache-list { max-height: 12rem; overflow-y: auto; margin: 0.35rem 0; padding-left: 1.1rem; font-size: 0.85rem; }
 .cache-list li { margin: 0.1rem 0; }
+
+/* The tools page: one stacked entry per runner, each naming the runner above
+   its cache card. Stacked, not gridded - the card's facts read as a column. */
+.tools-list { display: flex; flex-direction: column; gap: 1.25rem; }
+.tools-entry > .tools-runner { margin: 0 0 0.5rem; font-size: 1.05rem; }
+.tools-entry > .card { margin: 0; }
 
 .chip.on {
   background: var(--accent);
@@ -712,136 +1404,270 @@ a.agents-open {
 .home-all summary { color: var(--muted); cursor: pointer; }
 
 /* Home is one column down the middle of the page: the question, the box to
-   answer it, the choices under it in one row, and today's two cards. The box
-   is the surface a card has rather than the browser's own grey, so the page
-   reads as one thing the app built. */
-.home-wrap {
-  max-width: 760px;
-  margin: 0 auto;
+   answer it, the choices as chips that wrap, the way out, and examples to
+   start from. The box is the surface a card has rather than the browser's
+   own grey, so the page reads as one thing the app built. */
+.home-hero {
+  padding: 22px 24px;
+  border-radius: 14px;
+  margin: 0;
 }
 
 .home-title {
-  margin: 0 0 0.4rem;
-  text-align: center;
+  margin: 0 0 4px;
+  font-size: 24px;
+}
+
+.home-desc {
+  margin: 0;
+}
+
+/* One bordered box holds the textarea, the divider, the choices and the way
+   out, as the mockup has it: the form is one thing, not four. */
+.home-boxwrap {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  margin-top: 14px;
 }
 
 .home-box {
   width: 100%;
-  min-height: 7rem;
-  margin: 0.6rem 0 1.1rem;
-  padding: 0.7rem 0.85rem;
+  min-height: 78px;
+  margin: 0;
+  padding: 14px 16px;
   font: inherit;
   line-height: 1.5;
-  resize: vertical;
-  background: var(--surface);
+  resize: none;
+  background: none;
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  border: 0;
 }
 
-.home-box:focus {
-  border-color: var(--accent);
-  outline: none;
-}
+.home-box:focus { outline: none; }
 
-/* A fixed grid, not selects sized by their text: row 1 Runs on | Model
-   connection | Model (Model takes what is left), row 2 When on the left and
-   Create agent on the right. A long model name is cut inside its select
-   and never moves another choice. */
-.home-choices {
-  container-type: inline-size;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
-  grid-template-areas:
-    "runner provider model"
-    "when . create";
-  gap: 0.9rem;
-  align-items: end;
-  margin-bottom: 1.5rem;
-}
+.home-box-sep { border-top: 1px solid var(--border); margin: 0; }
 
-.home-choice.runner { grid-area: runner; }
-.home-choice.provider { grid-area: provider; }
-.home-choice.model { grid-area: model; }
-.home-choice.when { grid-area: when; }
-
-/* One choice: its name above the control, so the row lines up and each one
-   still reads on its own. */
-.home-choice {
+/* The choices are chips: one pill per choice, its name beside its control,
+   and the row wraps rather than cutting when the window is narrow. A long
+   model name is cut inside its select; the full name is the hover, and the
+   host sits beside it so the chip says where the model lives. */
+.home-chips {
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.home-label {
-  font-size: 0.72rem;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.home-control {
-  min-width: 0;
-}
-
-.home-choice select,
-.home-choice input {
-  width: 100%;
-  min-width: 0;
-  text-overflow: ellipsis;
-}
-
-.home-choice .home-cron {
-  margin-top: 0.25rem;
-}
-
-/* Create agent closes the grid: it is what the grid is for. */
-.home-choices .primary {
-  grid-area: create;
-  justify-self: end;
-  height: 2.15rem;
-}
-
-.home-hint {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px 0;
   margin: 0;
-  max-width: 24rem;
 }
 
-/* A narrow page (a phone, a slim window): every choice on its own row. */
-@container (max-width: 40rem) {
-  .home-choice.runner,
-  .home-choice.provider,
-  .home-choice.model,
-  .home-choice.when,
-  .home-choices .primary {
-    grid-column: 1 / -1;
-    grid-row: auto;
-  }
-
-  .home-choices .primary {
-    justify-self: stretch;
-  }
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  /* No flex gap: every space inside a chip is one the mockup writes as a
+     margin, so the caret sits exactly 4px from the value it follows. */
+  gap: 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 13px;
+  text-decoration: none;
 }
+
+/* The mockup writes the chip names in plain words, not caps: a chip is a
+   sentence fragment ("Runs on hcc-dev"), not a label. */
+.chip-label {
+  flex: none;
+  margin-right: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The chip's controls wear no chrome of their own: the native select's
+   arrow is replaced by the small muted triangle the mockup writes. */
+.chip select,
+.chip input {
+  min-width: 0;
+  max-width: 14rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  appearance: none;
+  -webkit-appearance: none;
+}
+/* The caret is the mockup's own triangle: as big as the chip's words, in
+   the words' colour, a hair away from them. A faint dot at the end of a
+   chip reads as dirt, not as "this opens". */
+.chip-caret { font-size: 13px; line-height: 1; color: var(--text); margin-left: 4px; }
+
+.chip .home-cron { max-width: 8rem; }
+.chip-value, .chip-host, .chip-note { font-size: 0.8rem; }
+.chip-host, .chip-note, .chip .home-cron { margin-left: 6px; }
+.chip-tools:hover { border-color: var(--muted); }
+
+/* The model's chosen name: the whole name, wrapping when it must, never
+   cut - and the open list wide enough for whole names beside their host. */
+.model-value {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  padding: 0;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+/* The When chip wears its chosen words the same way: no chrome of its own,
+   so the caret sits right beside them. */
+.when-value {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  padding: 0;
+}
+.model-pop {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  left: 0;
+  z-index: 8;
+  min-width: 100%;
+  max-width: 34rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.3rem;
+  display: grid;
+  gap: 2px;
+}
+.pop-item {
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.3rem 0.5rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pop-item:hover { background: var(--hover); }
+.pop-item.on { background: var(--accent-bg); color: var(--accent); }
+
+.home-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+/* The Start button wears the mockup's play glyph beside its word. */
+.home-create { display: inline-flex; align-items: center; gap: 0.4rem; }
+.home-create svg { width: 15px; height: 15px; flex: none; }
+
+/* The examples sit under the panel, on the page, left like the mockup: they
+   are a shortcut into the box, not part of the form. */
+.home-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 12px 0 0;
+}
+
+.idea {
+  padding: 6px 12px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.idea:hover { color: var(--text); border-color: var(--muted); }
+
+.home-decide { display: flex; gap: 0.5rem; flex: none; }
+
+/* A card header, as the mockup has it: the words in caps on the left, the
+   link that goes deeper on the right. */
+.card-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 0.5rem; margin: 0;
+}
+.card-head h2 {
+  margin: 0 0 10px; font-size: 12px; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600;
+}
+.card-link { font-size: 12px; font-weight: 500; color: var(--accent); text-decoration: none; flex: none; }
+.card-link:hover { text-decoration: underline; }
+
+/* One waiting agent per row: the name, the reason, and the decision at the
+   right, as the mockup has it. */
+.home-wait-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border);
+}
+.home-wait-row:last-child { border-bottom: 0; }
+/* The name wears the mockup's plain bold text, not a link's blue: the row's
+   dot already says why it waits. (.card a would otherwise paint it accent.) */
+.home-wait-row .home-wait-name { font-weight: 650; color: var(--text); text-decoration: none; }
+.home-wait-row .home-wait-name:hover { text-decoration: underline; }
+.home-wait-text { min-width: 0; }
+.home-wait-text p { margin: 0.15rem 0 0; font-size: 0.82rem; }
+
+/* The two numbers of today, side by side, with the curve under them. */
+.home-stats { display: flex; gap: 2rem; }
+.home-stat-label { font-size: 0.72rem; color: var(--muted); }
+.home-stat-num { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.home-stat-sub { font-size: 0.78rem; color: var(--muted); }
+.home-stat-sub .good { color: var(--good); }
+.home-stat-sub .bad { color: var(--critical); }
+
+/* One runner per row: the dot says whether it answers, the words say what
+   it is doing. */
+.home-runner-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.home-runner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-runner-state { margin-left: auto; flex: none; font-size: 0.8rem; }
+
+.home-recent-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.home-recent-list li { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.home-recent-list li:last-child { border-bottom: 0; }
+.home-recent-list .dot { flex: none; }
+.home-recent-list a { color: var(--text); font-weight: 650; text-decoration: none; flex: none; }
+.home-recent-list a:hover { text-decoration: underline; }
+.home-recent-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-recent-time { margin-left: auto; flex: none; font-size: 0.8rem; }
+.spark { display: block; width: 100%; height: 40px; margin-top: 8px; color: var(--accent); }
 
 .home-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: 0.75rem;
-}
-
-.home-cards .card h2 {
-  margin: 0 0 0.35rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 20px;
+  margin-bottom: 0;
 }
 
 /* --- the phone layout (plan call 7): below 700px the app is a chat app --- */
 
 .details-button { display: none; }
-.agents-cards { display: none; }
 .sheet-scrim { position: fixed; inset: 0; background: rgba(8, 10, 14, 0.4); z-index: 5; }
 .bar-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 
@@ -913,13 +1739,6 @@ a.agents-open {
      are fixed to it. */
   .agent-top .actions { flex-wrap: wrap; }
   .chip-row { flex-wrap: wrap; }
-  .agents-tools { flex-wrap: wrap; }
-
-  /* Lists are cards, never a sideways table. */
-  .agents-table { display: none; }
-  .agents-cards { display: grid; gap: 0.5rem; }
-  .agents-card { display: grid; gap: 0.25rem; }
-  .agents-card-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 
   /* The runs and schedules tables stack their rows the same way: each
      cell carries its column's name, so a row's own buttons stay on the
@@ -934,6 +1753,151 @@ a.agents-open {
   .stack-table td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); }
   .stack-table td.detail { display: block; }
   .stack-table td:has(.actions) { justify-content: flex-end; }
+  /* The act column wears no label of its own: stacked, its row is not a
+     labelled field, and the separator above it would leave the act
+     looking like a stray fragment under a divider. */
+  .stack-table td.cell-act { border-bottom: 0; justify-content: flex-end; }
+  .stack-table td.cell-act::before { content: none; }
+  /* A row with no act (a device that is not this one) must not stack an
+     empty, labelled strip of its own. */
+  .stack-table td.cell-act:empty { display: none; }
+  .stack-table td:has(+ td.cell-act) { border-bottom: 0; }
+  /* The last stacked row of a card is the card's own edge: no divider
+     above the bottom border, whatever the act cell holds. The base table
+     rule carries two classes, so the plain cell-act rule above loses to
+     it; the last child of every row is named here instead. */
+  .stack-table tr td:last-child { border-bottom: 0; }
+  /* A queued run's story is the card's own foot: the row above it loses
+     its bottom corners, its gap and its bottom padding, and the line
+     joins it as one card. */
+  .stack-table tr.row:has(+ tr.row-sub) { margin-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: 0; }
+  .stack-table tr.row-sub {
+    background: var(--surface); border: 1px solid var(--border); border-top: 0;
+    border-radius: 0 0 var(--radius) var(--radius); margin: 0 0 0.5rem; padding: 0 0.6rem 0.4rem;
+  }
+  .stack-table tr.row-sub td { display: block; padding: 0; text-align: left; }
+
+  /* The home's three cards are one column here: side by side they ran
+     off the screen (the second card ended past the right edge). */
+  .home-cards { grid-template-columns: 1fr; }
+  /* Tabs stay on one line: the row scrolls sideways with no visible
+     scrollbar instead of breaking the words inside the buttons. */
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { white-space: nowrap; flex: none; }
+  /* The head's button goes under the lead: beside it the lead is squeezed
+     to a few words per line (Models, Network, Secrets). */
+  .head.head-side { flex-direction: column; align-items: flex-start; }
+  /* The search takes the whole line and the chips sit together under it. */
+  .table-tools { flex-wrap: wrap; }
+  .table-tools .table-search { flex: 1 1 100%; }
+  /* A chip is 40px, the touch minimum and not a box: the filter chip's own
+     rule carries two classes, so it is named here too. The outline is an
+     inset shadow and not a border, so the 40px box holds the 40px control
+     inside it and the chip is 40 and not 42. */
+  .chip, .chip.table-filter-wrap {
+    min-height: 40px; padding: 0 10px;
+    border: 0; box-shadow: inset 0 0 0 1px var(--border);
+  }
+  /* The tap minimum belongs to the controls, not to the words: a span
+     value with a 40px min-height puts its words at the top of the box
+     while a button value centres them, and the chip's label and value
+     then sit on two baselines. */
+  .chip select, .chip button.chip-value { min-height: 40px; padding: 0; }
+  /* The stat strip is two columns here: the right column's border sits on
+     the frame's own border and reads as a stray segment, and an odd last
+     tile spans both columns instead of sitting alone in half a row. */
+  .stats .stat:nth-child(2n) { border-right: 0; }
+  .stats .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* A bare table inside a card: the card is already the frame, so the
+     rows are lines inside it - a divider between them, no border and no
+     radius of their own. */
+  .stack-table.bare tr {
+    background: none; border: 0; border-radius: 0; margin-bottom: 0;
+    padding: 0.4rem 0;
+  }
+  .stack-table.bare tr + tr { border-top: 1px solid var(--border); }
+  /* The policy's description: on a phone it is its own labelled row; on
+     a desktop the About column is hidden and the description rides under
+     the name, where it has always ridden. */
+  .about-only { display: none; }
+  /* The stacked card's own pieces: the dot column goes (the name cell
+     carries its dot inline), the act column keeps its width, and the
+     label column never takes more than its share so a long label wraps in
+     its own column while the value keeps the rest, right-aligned. */
+  .stack-table td.col-dot { display: none; }
+  .cell-dot-name .dot { display: inline-block; }
+  /* The act row: right inside the card's own padding on every page, at
+     its own height - the pages name the column differently (col-act,
+     cell-act, or none), so the row's contents are what is matched. */
+  .stack-table td.col-act, .stack-table td.cell-act, .stack-table td:has(.row-menu-wrap) {
+    width: auto; justify-content: flex-end; align-items: center;
+  }
+  /* The group card is not an act row: its header reads left - the name,
+     the lock beside it, the small line under - while the group's dots
+     hang at the card's right end, kept apart by the cell's padding. */
+  .stack-table tr.grp-row td { justify-content: flex-start; align-items: baseline; text-align: left; }
+  .stack-table tr.grp-row td > * { text-align: left; }
+  .stack-table td::before { max-width: 45%; text-align: left; flex: none; }
+  .stack-table td { text-align: right; }
+  .stack-table td > * { min-width: 0; text-align: right; }
+  .stack-table td.detail { text-align: left; }
+  /* A detail cell's own children would otherwise take the right-alignment
+     above: the label is above and the value reads left under it. The label
+     is a block of its own, or an inline value would sit against it. */
+  .stack-table td.detail > * { text-align: left; }
+  .stack-table td.detail::before { display: block; }
+  /* The save bar: the note takes a line, the buttons the ones under it,
+     full width. */
+  .save-bar { flex-direction: column; align-items: stretch; }
+  .save-bar button { width: 100%; }
+  /* A card's subtitle goes under its title, not beside it squeezed. */
+  .card .card-title { flex-direction: column; align-items: flex-start; gap: 0.15rem; }
+  .card-title .card-why { margin-left: 0; }
+  /* The composer: the field takes the row beside Send, End session the
+     line under it. */
+  /* The bare composer: the field takes the row beside Send, End session
+     the line under it at full width. The actions box dissolves so its
+     two buttons are flex items of the bar itself, and the wrapped bar
+     puts the full-width one on the line under the field. */
+  .session-bare .session-send { flex-wrap: wrap; }
+  .session-bare .session-send-actions { display: contents; }
+  .session-bare .end-session { flex: 1 1 100%; }
+  /* Home: the actions keep padding inside the composer's frame, and an
+     approval's buttons take the line under the question. */
+  .home-boxwrap .home-actions { padding: 0.6rem 0.75rem; }
+  .home-wait-row { flex-wrap: wrap; }
+  .home-decide { flex: 1 1 100%; justify-content: flex-end; }
+  /* The models' group row: the name and its tag on one line, the details
+     at full width under it. */
+  .stack-table td:has(.grp-lock) { flex-wrap: wrap; }
+  .stack-table td:has(.grp-lock) > b { order: 1; }
+  .stack-table td:has(.grp-lock) > .grp-lock { order: 2; }
+  .stack-table td:has(.grp-lock) > small { order: 3; flex-basis: 100%; }
+  /* The meta line's separators go here: the gap already separates the
+     items, and a separator drawn before an item would lead a wrapped
+     line as a stray bullet. */
+  .agent-meta .meta-item::before { content: none; }
+
+  /* Touch: a thumb meets every button, tab, chip, card link, icon button
+     and field on these pages; each is at least 40px tall so a tap lands
+     on the first try. Inline link-buttons stay inline: min-height does
+     not apply to them, and a sentence should not gain a 40px gap. */
+  button, .button, .tab, .chip, .icon-button, select,
+  input:not([type="checkbox"]):not([type="radio"]) { min-height: 40px; }
+  .card-link { display: inline-flex; align-items: center; min-height: 40px; }
+  .nav-item { min-height: 40px; }
+  /* The touch minimum belongs to the controls, not to a pill in a title
+     row: the pill keeps the pill's height, and its tap target reaches
+     past its box instead of stretching it. */
+  /* Every clickable pill wears pill-hit: the phone's 40px touch rule
+     would blow a pill up into a box, so the pill keeps its own height
+     and the ::after widens the hit area without changing its look. */
+  button.pill-hit { min-height: 0; position: relative; }
+  button.pill-hit::after { content: ""; position: absolute; inset: -8px; }
+  /* The open sessions line: the label takes the first line on its own and
+     the chips wrap under it, each chip keeping the pill's own height. */
+  .agent-open-line > span:first-child { flex: 1 0 100%; }
 
   /* Home: the question box full width, choices stacked. */
   .home-choices { grid-template-columns: 1fr; }
@@ -941,7 +1905,9 @@ a.agents-open {
 
 @media (prefers-reduced-motion: no-preference) {
   .agent-panel { will-change: transform; }
+  .spin { animation: hcc-spin 0.9s linear infinite; }
 }
+@keyframes hcc-spin { to { transform: rotate(1turn); } }
 
 /* --- sign-in --- */
 
@@ -984,6 +1950,9 @@ a.agents-open {
    the card, not widen it. */
 .pair-addr { margin: 0.25rem 0; }
 .pair-addr code { overflow-wrap: anywhere; user-select: all; }
+/* The pairing code is the thing typed into a phone: large, mono, and
+   spaced so the characters do not run together. */
+.pair-code { margin: 0.5rem 0 0.25rem; font-family: var(--mono); font-size: 1.35rem; letter-spacing: 0.08em; }
 
 /* Secrets, credentials and variables a harness has: one row each with
    its Remove button, and the "Add…" list of the rest under them. */
@@ -997,7 +1966,39 @@ a.agents-open {
 /* The app's own yes/no question (ask.js): line breaks in the question
    are kept, so a harness's list of what it may do reads as a list. */
 dialog#ask { width: min(520px, 92vw); }
+/* The agents page's one line over the figures: the open sessions across
+   the whole list, as a link into the runs list narrowed to them. */
+.open-sessions { margin: 0 0 14px; }
+/* The agent page's open sessions as one slim line under the header meta:
+   each session a chip - its start time linked to the conversation, the
+   one shown outlined with the word inside - and a small ghost End beside
+   it. Eight pixels of air between the entries, none between a chip and
+   its own button: the pair reads as one thing. */
+.agent-open-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere;
+}
+.agent-open-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 1px 2px 1px 9px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--surface);
+}
+.agent-open-chip.shown { border-color: var(--accent); }
+.agent-open-time { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; text-decoration: none; }
+.agent-open-time:hover, .agent-open-time:focus-visible { text-decoration: underline; }
+button.agent-open-end {
+  height: 24px; padding: 0 10px; border-radius: 6px;
+  background: none; border: 1px solid var(--border); color: var(--muted);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+button.agent-open-end:hover { color: var(--text); border-color: var(--muted); }
+/* The queued run's reason under the agent page's header: muted, and
+   allowed to break, because it carries runner and agent names. */
+.agent-qreason { margin: 6px 0 0; }
 .ask-text { white-space: pre-line; overflow-wrap: anywhere; margin-top: 0; }
+/* The sentence under a question that says what a choice costs: muted, and
+   allowed to break, because it carries runner names. */
+.ask-note { color: var(--muted); overflow-wrap: anywhere; margin-top: 0; }
 
 /* The run confirmation (hcc-lbk1): about 560px wide, scrolling inside on
    small screens, with its buttons pinned to the bottom of the dialog so
@@ -1045,14 +2046,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .agent-panel .agent-row { grid-template-columns: 1fr; }
 }
 
-/* Settings > Sign-in: the password form stays a readable measure; the
-   signed-in list and the paired block sit under it. */
-.signin-settings form { max-width: 28rem; }
-.signed-in-row {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
-  margin: 0.3rem 0;
-}
-.signed-in-row .badge { justify-self: start; }
 .paired a { display: inline-block; margin-top: 0.25rem; }
 
 /* The environment card is ONE grid: every row's label and value share
@@ -1069,21 +2062,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .agent-sec:has(.agent-row) { grid-template-columns: 1fr; }
 }
 
-/* The signed-in list: a small table, and cards under a phone width. */
-.signed-table { width: 100%; border-collapse: collapse; }
-.signed-table th, .signed-table td { text-align: left; padding: 0.5rem 0.75rem; vertical-align: middle; }
-.signed-table th { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
-.signed-table .signed-act { white-space: nowrap; }
-@media (max-width: 600px) {
-  .signed-table thead { display: none; }
-  .signed-table, .signed-table tbody, .signed-table tr, .signed-table td { display: block; }
-  .signed-table tr {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); margin-bottom: 0.5rem; padding: 0.4rem 0.6rem;
-  }
-  .signed-table td { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.15rem 0; }
-  .signed-table td[data-label]::before { content: attr(data-label); font-weight: 600; color: var(--muted); }
-}
 
 /* The connect rows: host, badge, source and the act on one baseline,
    the act right-aligned; under a phone width the host takes the first
@@ -1106,3 +2084,228 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The runner page's title row: the actions sit under the title, the way
    the agent form carries them. */
 .runner-head { flex-direction: column; align-items: flex-start; }
+
+/* --- the Agents list (agents.js): the figures, the risk badges, the row
+   menu, all as the mockup's layout-agents.html draws them. --- */
+.stat b.warn { color: var(--warning); }
+.stat-sub .good { color: var(--good); }
+.stat-sub .bad { color: var(--critical); }
+/* The runners list: the figure a problem wears its colour in, and the
+   words beside a runner's name that say what is wrong with it. */
+.stat b.bad { color: var(--critical); }
+.runner-problem { margin-left: 8px; font-size: 12px; }
+.runner-problem.bad { color: var(--critical); }
+.runner-problem.warn { color: var(--warning); }
+.runner-problem.mute { color: var(--muted); }
+/* The Tools list: a mirror that is not answering, or only partly, wears the
+   same red a problem wears everywhere else. */
+.mirror-bad { color: var(--critical); }
+
+/* --- the runner's own page (runners.js): the header, the tab row,
+   the setting's field rows and the runs in the side column. --- */
+/* The row once held a trailing action beside the tabs; the action moved to
+   the header, so the tabs keep their own 20px bottom margin, the same gap
+   the agent page's tabs wear. */
+.runner-tabs-row { display: flex; align-items: flex-end; gap: 14px; }
+.runner-tabs-slot { flex: 1; min-width: 0; }
+/* A setting is one row: the label with its explanation under it at the
+   left, the value a column over, as the mockup's grid writes it. */
+.field { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 16px; padding: 6px 0; }
+.field label { display: flex; flex-direction: column; gap: 2px; font-weight: 600; color: var(--text); }
+.field label small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.field input { width: 120px; justify-self: start; }
+/* The unit wears its box: the wrapper is the field the input base would
+   draw, and the input inside it gives up its own border and background. */
+.field-val { display: flex; align-items: center; gap: 6px; width: 120px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 0 12px; }
+.field-val input { border: 0; background: none; padding: 7px 0; width: 100%; min-width: 0; }
+.field-val span { flex: none; color: var(--muted); }
+/* The setting rows on a phone: beside the 220px label column a 120px
+   field ran past the card's right edge (measured: the input to x=385
+   against a card edge at x=375); here the field goes under its label at
+   full width, inside the card's own padding. This block sits after the
+   field's own rules on purpose: a plain rule later in the file would
+   otherwise outrank it. */
+@media (max-width: 700px) {
+  .field { grid-template-columns: 1fr; gap: 6px; }
+  .field input, .field-val { width: 100%; justify-self: stretch; }
+}
+.card-title .card-why { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
+/* The runner page's mockup writes its section heads in ordinary words at
+   fifteen pixels with a line under them and the explanation at the right,
+   where the other pages wear the small caps title; its field rows sit one
+   line under another. */
+.runner-panel .card { padding: 0 18px 16px; }
+.runner-panel .card-title { font-size: 15px; font-weight: 650; letter-spacing: 0; text-transform: none;
+  color: var(--text); border-bottom: 1px solid var(--border);
+  margin: 0 -18px 12px; padding: 16px 18px 10px; }
+.runner-panel .card-title .card-why { font-size: 13px; margin-left: 0; }
+.runner-panel .field { padding: 10px 0; }
+.runner-panel .field + .field { border-top: 1px solid var(--border); }
+.runner-side dl.facts { grid-template-columns: 120px 1fr; }
+/* The wrap keeps the space between what it holds: the form's cards, the
+   deny card and the save bar, one under another as the stack would, at the
+   same 20px the cards wear between themselves. An empty problem box wears
+   no row: it would add a gap of its own between the last card and the deny
+   card. */
+.runner-panel form { gap: 20px; }
+.runner-wrap > * + * { margin-top: 20px; }
+.runner-wrap form > div:empty { display: none; }
+/* The price rows: three columns that fit the card with the Remove beside
+   them; the head row wears the column names. */
+/* One grid for the head row and the price rows together, so the column
+   names sit over the fields they name. */
+.prices { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 8px 10px; align-items: center; }
+/* The head row labels the columns on a desktop; a phone hides the head,
+   and there each field wears its name above it instead. */
+.price-label { display: none; }
+.price-row, .price-rows { display: contents; }
+.price-head span { font-size: 12px; font-weight: 600; color: var(--muted); }
+/* The four columns do not fit a phone: the model column collapsed to
+   nothing and its input overlapped the price inputs. Three columns here,
+   the head's empty fourth cell gone so the head stays over the first
+   line, and Remove on a line of its own under Output. This block sits
+   after the rule above on purpose: a plain rule later in the file would
+   otherwise outrank it. */
+@media (max-width: 700px) {
+  /* Each price is a small stacked block: the model across the top, the
+     two prices side by side under it, Remove right-aligned under those.
+     Four columns side by side left the model input cut off at the edge. */
+  .prices { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .price-head { display: none; }
+  .price-label { display: block; font-size: 12px; color: var(--muted); }
+  .price-row > .price-label { grid-column: 1 / -1; }
+  .price-row > .price-label-in { grid-column: 1; }
+  .price-row > .price-label-out { grid-column: 2; }
+  .price-row > .model { grid-column: 1 / -1; }
+  .price-row > :last-child { grid-column: 1 / -1; justify-self: end; }
+}
+/* The blocked tools: one wide box and the button that blocks, with the
+   blocked names as bordered chips. */
+.deny-add { display: flex; gap: 8px; }
+.deny-add input { flex: 1; min-width: 0; }
+.runner-panel .chips li { border: 1px solid var(--border); background: none; font-size: 13px; padding: 3px 10px; }
+/* A disabled save is not a faded primary: it is a plain button that says
+   it cannot be pressed yet. */
+.save-bar .save-btn:disabled { opacity: 1; background: var(--badge-bg); color: var(--muted); border-color: var(--border); }
+.run-line { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; }
+.run-line .dot { margin-top: 6px; }
+.run-line a { color: var(--text); font-weight: 500; text-decoration: none; }
+.run-line a:hover { text-decoration: underline; }
+.run-line small { display: block; color: var(--muted); }
+/* The risk tag: a tinted chip, red for the runs that can hurt, green for
+   the ones that cannot. */
+.risk { font-size: 11px; border-radius: 6px; padding: 1px 7px;
+  background: rgb(239 68 68 / 0.13); color: var(--critical); }
+.risk.low { background: rgb(34 197 94 / 0.13); color: var(--good); }
+.risk.medium { background: rgb(234 179 8 / 0.13); color: var(--warn); }
+/* The name in a row is a link in the row's own words, bold: the row opens
+   the agent, and the name is where the hand lands. */
+/* A name stays on one line; only a name too long for the column wraps, and
+   then anywhere, so a hyphen never cuts a short name. The Tools list wears
+   the same link for a runner's name. */
+.agents-name, .tools-name, .sched-name, .dash-name { font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; }
+.agents-name.wrap-long, .tools-name.wrap-long, .sched-name.wrap-long, .runs-name.wrap-long, .dash-name.wrap-long { white-space: normal; overflow-wrap: anywhere; }
+/* The runs table wears eight columns in a laptop's width, so its names
+   wrap at their spaces instead of holding the table wider than its card:
+   a name is never cut, only wrapped, and at a wide window the column has
+   the room to hold it on one line anyway. */
+.runs-name { font-weight: 650; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.agents-name:hover, .tools-name:hover, .sched-name:hover, .runs-name:hover, .dash-name:hover { text-decoration: underline; }
+/* Inside a card the accent rule for links (".card a") outranks the plain
+   name class, so the name wears its own colour again there: bold in the
+   text colour, a link only under the hand. */
+.card .agents-name, .card .tools-name, .card .sched-name, .card .runs-name, .card .dash-name { color: var(--text); }
+.list-table .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+/* A runner name is a hostname: it stays on one line, offline note and
+   all, instead of breaking over the column's width. */
+/* The list table's cell rule wears break-word; a column that asks for
+   nowrap (a count, a state) keeps its words on one line and its own
+   width. */
+.table-wrap table.list-table td.cell.nowrap, .list-table .nowrap { white-space: nowrap; overflow-wrap: normal; }
+/* The dots column is as wide as its glyph: left to the table's layout the
+   last column takes a share of the width and the dots drift in from the
+   right edge instead of sitting at it. */
+.table-wrap table.list-table th.col-act, .table-wrap table.list-table td.col-act { width: 1%; }
+/* The stacked act row, after the rules above on purpose: a plain rule
+   later in the file outranks the phone block, and the act cell kept its
+   one-percent width and the table's 11px padding - the empty strip under
+   the dots on every stacked card. */
+@media (max-width: 700px) {
+  /* The group cell is not an act cell even though it holds the group's
+     dots: the act rule would strip its padding and push its name to the
+     right, and the small line would run under the dots. The group row is
+     named here so the table's own group padding keeps the strip. */
+  .table-wrap table.list-table.stack-table td.col-act:not(.grp-cell),
+  .table-wrap table.list-table.stack-table td.cell-act:not(.grp-cell),
+  .table-wrap table.list-table.stack-table td:has(.row-menu-wrap):not(.grp-cell) {
+    width: auto; padding: 0.2rem 0; justify-content: flex-end; align-items: center;
+  }
+  /* The menu's rows take a finger's height on a phone, as every other
+     touch target on the page does. */
+  .row-pop-layer .row-menu-item { min-height: 40px; }
+}
+/* The used-as column keeps its words and its tint on one line: a tint after
+   a host is only inline if the column is wide enough for both. */
+.table-wrap table.list-table th.col-used, .table-wrap table.list-table td.col-used { min-width: 22rem; }
+/* The row's menu: a quiet button at the end of the row and the list over
+   it, as the mockup's "⋯" holds. */
+.row-menu-wrap { position: relative; }
+/* The row's dots: an icon button with no frame of its own - a background
+   only on hover and while the menu is open, and the keyboard's own focus
+   ring (the global focus-visible rule) and nothing else. The glyph wears
+   the quiet colour at full opacity and reads at rest in both themes: the
+   dots take a heavier stroke than the line icons, because three 2px dots
+   at 16px are a smudge and a trigger a person cannot see is a trigger
+   they cannot find. */
+.row-menu { background: none; border: 0; padding: 2px 6px; border-radius: 6px;
+  color: var(--muted); opacity: 1; font-size: 14px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; }
+.row-menu:hover, .row-menu.open { background: var(--hover); }
+.row-menu .row-menu-ico { stroke-width: 3; }
+/* The menu itself: a fixed layer on the body, never inside the row - the
+   rows sit in cards that clip their overflow, and a menu clipped by its
+   own card is a menu a person cannot finish. It floats over everything,
+   its right edge on the button's, below it unless there is no room, then
+   above; place() in components.js keeps it inside the viewport. */
+.row-pop-layer { position: fixed; z-index: 40; min-width: 200px;
+  max-width: min(22rem, 92vw); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+  display: grid; gap: 2px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
+/* The panel takes the focus so the arrows have somewhere to stand, but it
+   is not a control: no ring on it, however the menu was opened. The items
+   wear the keyboard's own ring once the arrows mark them. */
+.row-pop-layer:focus, .row-pop-layer:focus-visible { outline: none; }
+/* One action: a plain row - a glyph and the words, never a filled button.
+   The destructive ones wear red text and a red glyph, after the divider
+   that says they are a different kind of choice. */
+.row-pop-layer .row-menu-item { display: flex; align-items: center; gap: 0.5rem;
+  min-height: 34px; padding: 8px 10px; border: 0; border-radius: 6px;
+  background: none; color: var(--text); font: inherit; font-size: 14px;
+  text-align: left; white-space: nowrap; cursor: pointer; }
+.row-pop-layer .row-menu-item:hover, .row-pop-layer .row-menu-item.sel { background: var(--hover); }
+.row-pop-layer .row-menu-item.danger { color: var(--critical); }
+.row-pop-div { height: 1px; background: var(--border); margin: 3px 4px; }
+/* The glyph an item or the trigger wears: the line style the sidebar
+   wears, 16px, quiet - red only on the destructive rows. */
+.row-menu-ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.row-menu-item.danger .row-menu-ico { color: var(--critical); }
+/* The Network rows stack a name over a description and hosts over chips;
+   centred, the short cells drifted off the tall ones' first lines. Top
+   aligned, every cell starts on the same line, and the chips and the dots
+   wear the padding that puts their words on the name's baseline. */
+.network-root .table-wrap table.list-table td { vertical-align: top; }
+/* The chip's own line box puts its words two pixels above the name's
+   baseline (measured: the chip's text top sits 1px below the name's while
+   the 12px mono's ascent is 3px short of the 14px body's); two pixels of
+   air above the chips put them on the name's baseline, with "Used by" and
+   the dots, which the top alignment already shares. */
+.network-root .table-wrap table.list-table td .agent-tags { margin-top: 2px; }
+/* The runner copies of a secret: the name as a chip, its state, and the
+   button that brings an older copy up to date - one pair per runner, in a
+   wrapping row so a runner with many copies still reads top-down. */
+.run-copies { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.run-copy { display: inline-flex; align-items: center; gap: 6px; }
+/* The card under the secrets table appears only when a runner holds a
+   secret this page does not; the air above it is the column's own. */
+.runner-box:not(:empty) { margin-top: 20px; }

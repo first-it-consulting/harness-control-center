@@ -1,5 +1,7 @@
 import { ask } from "./ask.js";
 import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.js";
+import { saveBar } from "./components.js";
+import { problemItems } from "./states.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -56,8 +58,13 @@ function endpointOf(url) {
 
 // --- the editor ---
 
-export async function harnessEditor(ui, name, template) {
+export async function harnessEditor(ui, name, template, opts) {
   const { h, api, set, show, fail } = ui;
+  // opts.embed wears the editor inside another page - the agent's Settings
+  // tab: the page provides the container and hears about every change, and
+  // the sticky save bar under the form is the only save there. Without it
+  // the editor is its own page, with its own head.
+  const embed = Boolean(opts && opts.embed);
   let yamlText = template;
   if (name) {
     try {
@@ -91,7 +98,10 @@ export async function harnessEditor(ui, name, template) {
   }
 
   const ed = { ui, name, ctx, doc, yaml: yamlText, mode: "form", check: null, seq: 0, timer: null,
-    pickerOpen: false, pickerHost: null,
+    pickerOpen: false, pickerHost: null, template, embed,
+    // The page that embeds the editor hears about every change of its own,
+    // and the save bar wears the same word.
+    onDirty: (opts && opts.onDirty) || null, bar: null,
     // Where a person left the "Advanced" section (advUser: they touched
     // it at all). Until then it opens by itself when the harness names
     // MCP servers or A2A agents: a chosen list of allowed tools must not
@@ -108,26 +118,44 @@ export async function harnessEditor(ui, name, template) {
   ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Agent (YAML)", hidden: true });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
-  const tabForm = h("button", { type: "button", class: "tab active", onclick: () => switchMode(ed, "form") }, "Form");
-  const tabYAML = h("button", { type: "button", class: "tab", onclick: () => switchMode(ed, "yaml") }, "YAML");
+  const tabForm = h("button", { type: "button", class: embed ? undefined : "tab active", "aria-pressed": "true", onclick: () => switchMode(ed, "form") }, "Form");
+  const tabYAML = h("button", { type: "button", class: embed ? undefined : "tab", "aria-pressed": "false", onclick: () => switchMode(ed, "yaml") }, "YAML");
   ed.tabs = { form: tabForm, yaml: tabYAML };
   ed.text.addEventListener("input", () => {
     ed.yaml = ed.text.value;
+    if (ed.bar) ed.bar.setDirty(true);
+    if (ed.onDirty) ed.onDirty(true);
     schedule(ed, () => checkYAML(ed));
   });
-
-  show(
-    h("div", { class: "head" },
-      h("div", {}, h("h1", {}, name || "New agent"),
-        h("p", { class: "muted" }, "Say what the agent should do and what it may use. Everything you do not allow is denied; the right side says in plain words what it may do.")),
-      h("div", { class: "actions" }, ed.saveBtn, ed.runBtn,
-        name && h("button", { onclick: () => remove(ed) }, "Delete"),
-        h("a", { class: "button", href: "#/agents" }, "Back"))),
-    h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
-    h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
+  // Embedded, the save bar under the form is the only save: the head with
+  // its own buttons belongs to the standalone page alone.
+  if (embed) {
+    ed.bar = saveBar(h, {
+      saveLabel: "Save",
+      cleanNote: "Nothing to save yet.",
+      onSave: () => save(ed),
+      onDiscard: () => discard(ed),
+    });
+    opts.embed(h("div", { class: "settings-editor" },
+      h("div", { class: "editor-switch" },
+        h("div", { class: "segmented" }, tabForm, tabYAML)),
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel),
+      ed.bar.el), ed);
+  } else {
+    show(
+      h("div", { class: "head" },
+        h("div", {}, h("h1", {}, name || "New agent"),
+          h("p", { class: "muted" }, "Say what the agent should do and what it may use. Everything you do not allow is denied; the right side says in plain words what it may do.")),
+        h("div", { class: "actions" }, ed.saveBtn, ed.runBtn,
+          name && h("button", { onclick: () => remove(ed) }, "Delete"),
+          h("a", { class: "button", href: "#/agents" }, "Back"))),
+      h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
+  }
 
   await loadCredentials(ed);
   render(ed);
+  validateName(ed);
   await encode(ed);
 }
 
@@ -138,8 +166,29 @@ function schedule(ed, fn) {
 
 // changed is called by every field: the form's data changed.
 function changed(ed, rerender) {
+  if (ed.bar) ed.bar.setDirty(true);
+  if (ed.onDirty) ed.onDirty(true);
   if (rerender) render(ed);
   schedule(ed, () => encode(ed));
+}
+
+// NAME_RE is the server's syntax for metadata.name (internal/spec/validate.go):
+// 1-63 lowercase letters, digits or '-', starting and ending with a letter
+// or digit. The form answers it as it is typed: a name the server would
+// refuse says so under the field at once and keeps Save dead.
+const NAME_RE = /^[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?$/;
+
+function validateName(ed) {
+  const name = get(ed.doc, "metadata.name") || "";
+  const ok = NAME_RE.test(name);
+  if (ed.nameErr) {
+    ed.nameErr.hidden = ok;
+    ed.nameErr.textContent = ok ? "" : (name === ""
+      ? "Give the agent a name."
+      : "Names are 1-63 lowercase letters, digits or '-', starting and ending with a letter or digit.");
+  }
+  if (ed.bar) ed.bar.setBlocked(!ok);
+  return ok;
 }
 
 async function encode(ed) {
@@ -167,9 +216,35 @@ async function checkYAML(ed) {
 
 function showCheck(ed, c) {
   ed.check = c;
-  ed.ui.set(ed.panel, ...ed.ui.checkBlock(c));
+  ed.ui.set(ed.panel, ...(ed.ui.checkBlock ? ed.ui.checkBlock(c) : defaultCheckBlock(ed.ui, c)));
   ed.runBtn.disabled = !c.valid;
   ed.saveBtn.disabled = !c.valid;
+}
+
+// defaultCheckBlock is the plain-words summary under the form for pages
+// that bring no checkBlock of their own: what the harness may do, or why
+// it is not valid yet. A page with a badge (the app shell) passes one and
+// gets the coloured word; without it the risk is spelled out.
+function defaultCheckBlock(ui, c) {
+  const h = ui.h;
+  if (!c.valid) {
+    return [h("h2", {}, "Not valid yet"), h("ul", { class: "explain errors" }, problemItems(h, c.errors))];
+  }
+  // The reasons and the explanation are two different readings: the
+  // reasons say why the risk is what it is and belong in the open, the
+  // explanation is the whole story in lines and belongs in a fold, closed
+  // by default, so the panel never runs below the save bar.
+  return [
+    h("h2", {}, "What it may do"),
+    h("p", {}, "Risk: ", ui.badge ? ui.badge(c.risk, c.risk) : String(c.risk || "unknown")),
+    (c.reasons || []).length > 0 && h("h3", { class: "check-why" },
+      "Why " + (c.risk === "high" ? "high risk" : "this risk")),
+    (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
+    (c.explain || []).length > 0 && h("details", { class: "check-details" },
+      h("summary", {}, "Details"),
+      h("ul", { class: "explain" }, (c.explain || []).map((l) => h("li", {}, l)))),
+    (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
+  ];
 }
 
 async function switchMode(ed, mode) {
@@ -194,6 +269,11 @@ async function switchMode(ed, mode) {
   ed.text.hidden = mode !== "yaml";
   ed.tabs.form.classList.toggle("active", mode === "form");
   ed.tabs.yaml.classList.toggle("active", mode === "yaml");
+  // The segmented switch wears its choice in the attribute, the way every
+  // other segmented control does; the .tab class wears it for the
+  // standalone page's underlined tabs.
+  ed.tabs.form.setAttribute("aria-pressed", String(mode === "form"));
+  ed.tabs.yaml.setAttribute("aria-pressed", String(mode === "yaml"));
 }
 
 async function save(ed) {
@@ -213,21 +293,63 @@ async function save(ed) {
       if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return;
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
+    if (ed.bar) ed.bar.setSaved();
+    if (ed.onDirty) ed.onDirty(false);
     say("Saved " + r.name + ".");
-    if (r.name !== ed.name) location.hash = "#/harness/" + encodeURIComponent(r.name);
+    // Embedded, a renamed agent keeps its place: the new name's Settings
+    // tab is where the form now lives.
+    if (r.name !== ed.name) {
+      location.hash = ed.embed
+        ? "#/agent/" + encodeURIComponent(r.name) + "/settings"
+        : "#/harness/" + encodeURIComponent(r.name);
+    }
   } catch (err) {
     fail(err);
   }
 }
 
-async function remove(ed) {
-  if (!(await ask("Delete the agent " + ed.name + "? Jobs that already ran are kept."))) return;
+// discard puts the form back to what the server holds: the same read the
+// page made when it opened, so "Discard" means what it says.
+async function discard(ed) {
   try {
-    await ed.ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(ed.name));
-    location.hash = "#/agents";
+    const yaml = ed.name
+      ? (await ed.ui.api("GET", "/api/harnesses/" + encodeURIComponent(ed.name))).yaml
+      : ed.template;
+    ed.yaml = yaml;
+    ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml })).doc;
+    ed.mode = "form";
+    ed.formBox.hidden = false;
+    ed.text.hidden = true;
+    ed.tabs.form.classList.add("active");
+    ed.tabs.yaml.classList.remove("active");
+    ed.tabs.form.setAttribute("aria-pressed", "true");
+    ed.tabs.yaml.setAttribute("aria-pressed", "false");
+    render(ed);
+    await encode(ed);
+    if (ed.bar) ed.bar.setDirty(false);
+    validateName(ed);
+    if (ed.onDirty) ed.onDirty(false);
   } catch (err) {
     ed.ui.fail(err);
   }
+}
+
+// deleteAgent removes one agent, asking by name first: the form's Delete
+// button and the All agents list's row menu share this, so both ask the
+// same question and both land on the list afterwards.
+export async function deleteAgent(ui, name) {
+  if (!(await ask("Delete the agent " + name + "? Jobs that already ran are kept."))) return;
+  try {
+    await ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(name));
+    ui.say("Deleted " + name + ".");
+    location.hash = "#/agents";
+  } catch (err) {
+    ui.fail(err);
+  }
+}
+
+async function remove(ed) {
+  await deleteAgent(ed.ui, ed.name);
 }
 
 // --- what the runners offer ---
@@ -253,20 +375,20 @@ async function loadCredentials(ed) {
 function render(ed) {
   const { h, set } = ed.ui;
   set(ed.formBox,
-    section(ed, "Basics", basics(ed)),
-    section(ed, "Task", task(ed)),
-    section(ed, "Model", model(ed)),
-    section(ed, "When it runs", trigger(ed)),
-    section(ed, "Safety limits", limits(ed)),
-    section(ed, "Internet and network", network(ed)),
+    section(ed, "Basics", basics(ed), "name, where it runs"),
+    section(ed, "Task", task(ed), "what the agent should do"),
+    section(ed, "Model", model(ed), "which model it thinks with"),
+    section(ed, "When it runs", trigger(ed), "now, on a schedule, or on a loop"),
+    section(ed, "Safety limits", limits(ed), "time, tokens and money it may spend"),
+    section(ed, "Internet and network", network(ed), "where it may connect"),
     section(ed, "Secrets and variables", [
       ...setsPart(ed),
       h("h3", {}, "Secrets the agent reads"), ...secrets(ed),
       h("h3", {}, "Secrets added to web requests"), ...credentials(ed),
-      h("h3", {}, "Variables"), ...variablesPart(ed)]),
-    section(ed, "Tools", tools(ed)),
-    section(ed, "Ask me first", approvals(ed)),
-    section(ed, "Supervising", supervising(ed)),
+      h("h3", {}, "Variables"), ...variablesPart(ed)], "what it may read and what it may add"),
+    section(ed, "Tools", tools(ed), "packages it may install"),
+    section(ed, "Ask me first", approvals(ed), "decisions that wait for you"),
+    section(ed, "Supervising", supervising(ed), "who watches it and what it watches"),
     (() => {
       const d = h("details", { class: "form-section card" },
         h("summary", {}, "Advanced: helper agents, MCP servers, other agents"), ...advanced(ed));
@@ -280,9 +402,15 @@ function render(ed) {
     })());
 }
 
-function section(ed, title, children) {
+// section is one card of the form: the runner page's card header (the
+// words at fifteen pixels, the explanation at the right, a line under
+// them) over the fields. The hint is short on purpose - it names what the
+// card is for, not how it works.
+function section(ed, title, children, hint) {
   const { h } = ed.ui;
-  return h("section", { class: "card form-section" }, h("h2", {}, title), h("div", { class: "form-stack" }, ...children));
+  return h("section", { class: "card form-section" },
+    h("h3", { class: "card-title" }, [h("span", {}, title), h("small", { class: "card-why" }, hint || "")]),
+    h("div", { class: "form-stack" }, ...children));
 }
 
 const help = (h, t) => h("span", { class: "muted note" }, t);
@@ -349,8 +477,11 @@ function basics(ed) {
   if (savedImage === "base") {
     imageOpts.unshift(["base", IMAGE_LABELS.base, { disabled: true }]);
   }
+  const nameEl = text(ed, "metadata.name", { required: true, pattern: NAME_RE.source, placeholder: "my-agent" });
+  ed.nameErr = h("p", { class: "field-error", hidden: true });
+  nameEl.addEventListener("input", () => validateName(ed));
   return [
-    h("label", {}, "Name", text(ed, "metadata.name", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", placeholder: "my-agent" }),
+    h("label", {}, "Name", nameEl, ed.nameErr,
       help(h, "Lowercase letters, digits and '-'. Saving under a new name makes a copy.")),
     h("label", {}, "Description", text(ed, "metadata.description", { placeholder: "What this agent is for (optional)" })),
     h("div", { class: "row" },
@@ -1115,7 +1246,9 @@ const TOOLS_SEARCH_WAIT = 250;
 // names a package this runner cannot reach is refused when the run starts,
 // which is the check that decides; that is a failure to avoid, not to rely
 // on.
-const TOOL_SETS = [
+//
+// The Tools page lists the same sets, so they are defined here once.
+export const TOOL_SETS = [
   { name: "Python", tools: ["python3", "py3-pip"] },
   { name: "Node", tools: ["nodejs", "npm"] },
   { name: "Go development", tools: ["go", "git", "make"] },
@@ -1214,7 +1347,7 @@ function tools(ed) {
       : h("div", { class: "tool-sets" },
           h("span", { class: "muted" }, "Start from a set: "),
           open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
-            h("b", {}, s.name), h("span", { class: "muted" }, " - Add")))));
+            h("b", {}, s.name), h("span", { class: "muted" }, " — Add")))));
 
     const all = answer.names || [];
     const wanted = typed.trim();
@@ -1249,7 +1382,7 @@ function tools(ed) {
     const listed = answer.mirror === "ok";
     const free = wanted !== "" && !listed && answer.mirror !== "none" && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
-          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " - checked when the run starts"))
+          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " — checked when the run starts"))
       : null;
     // One row per name the runner answered with. A chosen tool stays
     // visible and says "added" instead of hiding: searching for a name that
@@ -1260,10 +1393,10 @@ function tools(ed) {
       const cls = "picker-row" + (exact ? " picker-exact" : "");
       if (chosen.includes(n)) {
         return h("div", { class: cls + " picker-added", "data-tool": n },
-          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - added"));
+          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — added"));
       }
       return h("button", { type: "button", class: cls + " picker-add", "data-tool": n, onclick: () => add(n) },
-        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " - Add"));
+        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — Add"));
     };
     const kids = [];
     if (answer.failed) {
@@ -1374,7 +1507,7 @@ function supervising(ed) {
   const approveOn = Boolean(get(ed.doc, "spec.supervise.approve.enabled"));
   return [
     h("h3", {}, "Being supervised"),
-    help(h, "A supervisor is another agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for."),
+    help(h, "A supervisor is another agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and — only if you allow that — answer the approvals it asks for."),
     supervisorSelect(ed),
     h("h3", {}, "Watching over others"),
     watchesLine(ed),
@@ -1413,7 +1546,7 @@ function supervisorSelect(ed) {
   if (current && !found) opts.push([current, current + " (not found)"]);
   return h("div", {},
     h("label", {}, "Supervised by", select(ed, "spec.supervisor", opts.map(([v, l, a]) => [v, l, a || {}]), {}, false),
-      help(h, "The agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and - only if you allow that - answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
+      help(h, "The agent that watches over this agent: it reads what the agent says and does, can talk to it, start and stop its runs, and — only if you allow that — answer the approvals it asks for. This agent then starts together with it and shows under it in the sidebar.")),
     current && !found && h("div", { class: "warn-box" },
       "The agent named here is not in the library any more: pick another, or it stays a name nothing answers to."));
 }

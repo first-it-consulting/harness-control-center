@@ -27,6 +27,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/version"
 )
 
 //go:embed web
@@ -138,6 +139,12 @@ type Server struct {
 	startMu sync.Mutex
 	started bool
 
+	// seenMu guards seen: when each runner last answered a status call,
+	// in memory only, so a runner that is down now still says when it was
+	// last heard from. A restart forgets; nothing on disk carries it.
+	seenMu sync.Mutex
+	seen   map[string]time.Time
+
 	// modelsMu serializes the model catalog's reads and writes.
 	modelsMu sync.Mutex
 	// credMu serializes the credential store and copying from it.
@@ -216,6 +223,9 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/runners/{runner}/install", s.runnerInstallState)
 	mux.HandleFunc("POST /api/runners/{runner}/install", s.startRunnerInstall)
 	mux.HandleFunc("GET /api/runner-version", s.runnerVersion)
+	mux.HandleFunc("GET /api/version", s.version)
+	mux.HandleFunc("GET /api/account", s.accountGet)
+	mux.HandleFunc("PUT /api/account", s.accountSet)
 	mux.HandleFunc("POST /api/kill", s.killAll)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/agents", s.agents)
@@ -283,6 +293,13 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 		"GET /api/signin/state": s.auth.public(s.signinState),
 	})
 	return s, nil
+}
+
+// version answers GET /api/version with the Control Center's own build
+// version, so the badge beside the brand says what is running without a
+// build having to remember to update it. A build number is not a secret.
+func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"version": version.Version})
 }
 
 // ListenLoopback listens on addr, which must be a loopback IP and port:
@@ -466,6 +483,34 @@ type RunnerView struct {
 	// LocalUpdate is set on the Mac's own runner when it runs another
 	// version than this Control Center: the version an update brings.
 	LocalUpdate string `json:"localUpdate,omitempty"`
+	// LastContact is when this runner last answered a status call, kept
+	// in memory so a runner that is down now still says when it was last
+	// heard from; nil for one this Control Center has never heard from.
+	// In memory only: a restart forgets, and no file carries it.
+	LastContact *time.Time `json:"lastContact,omitempty"`
+}
+
+// markSeen remembers that a runner answered its status just now. The
+// memory is in memory only: a restart forgets, and that is the point -
+// nothing on disk carries a runner's last word.
+func (s *Server) markSeen(name string) {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	if s.seen == nil {
+		s.seen = map[string]time.Time{}
+	}
+	s.seen[name] = time.Now()
+}
+
+// lastSeen is when a runner last answered a status call, or nil for one
+// this Control Center has never heard from since it started.
+func (s *Server) lastSeen(name string) *time.Time {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	if t, ok := s.seen[name]; ok {
+		return &t
+	}
+	return nil
 }
 
 // fillLocal sets what only the Mac's own runner's card shows.
@@ -513,6 +558,7 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 		views := make([]RunnerView, len(cfg.Runners))
 		for i, ref := range cfg.Runners {
 			views[i].RunnerRef = ref
+			views[i].LastContact = s.lastSeen(ref.Name)
 		}
 		writeJSON(w, http.StatusOK, views)
 		return
@@ -521,6 +567,9 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 	got := map[string]RunnerView{}
 	views := s.eachRunner(r.Context(), func(ctx context.Context, c *runnerd.Client, ref RunnerRef) error {
 		v, err := runnerStatus(ctx, c)
+		if err == nil {
+			s.markSeen(ref.Name)
+		}
 		mu.Lock()
 		got[ref.Name] = v
 		mu.Unlock()
@@ -529,6 +578,7 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 	for i := range views {
 		views[i].Status, views[i].Plugins = got[views[i].Name].Status, got[views[i].Name].Plugins
 		views[i].Installing = s.installing(views[i].Name)
+		views[i].LastContact = s.lastSeen(views[i].Name)
 		s.fillLocal(&views[i])
 	}
 	writeJSON(w, http.StatusOK, views)
@@ -550,11 +600,15 @@ func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		var st RunnerView
 		st, err = runnerStatus(ctx, c)
+		if err == nil {
+			s.markSeen(name)
+		}
 		v.Status, v.Plugins = st.Status, st.Plugins
 	}
 	if err != nil {
 		v.Error = safetext.String(err.Error())
 	}
+	v.LastContact = s.lastSeen(name)
 	s.fillLocal(&v)
 	writeJSON(w, http.StatusOK, v)
 }

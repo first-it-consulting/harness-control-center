@@ -26,6 +26,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/version"
 )
 
 const host = "127.0.0.1:7878"
@@ -149,6 +150,88 @@ func TestAuth(t *testing.T) {
 	}
 	if rec := ts.raw(http.MethodGet, "/api/jobs", "", nil); rec.Code != http.StatusUnauthorized {
 		t.Errorf("after logout: %d", rec.Code)
+	}
+}
+
+// TestAccountName pins the sidebar's name setting: empty until the owner
+// sets one, stored in its own file, and a name too long to be a name is
+// refused.
+func TestAccountName(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct{ Name string }
+	if code := ts.do(http.MethodGet, "/api/account", nil, &out); code != http.StatusOK {
+		t.Fatalf("account: %d", code)
+	}
+	if out.Name != "" {
+		t.Errorf("fresh Control Center has a name: %q", out.Name)
+	}
+	if code := ts.do(http.MethodPut, "/api/account", map[string]string{"name": "HW"}, &out); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	if out.Name != "HW" {
+		t.Errorf("put answered %q", out.Name)
+	}
+	if code := ts.do(http.MethodGet, "/api/account", nil, &out); code != http.StatusOK || out.Name != "HW" {
+		t.Errorf("get after put: %d %q", code, out.Name)
+	}
+	// The name survives a restart: a second Control Center on the same
+	// directory reads the same file.
+	dir := ts.dir
+	cfg, lib := ConfigPaths(dir)
+	again, err := NewServer(cfg, lib, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.auth.setHosts([]string{host})
+	rec := again2Get(t, again)
+	if rec != "HW" {
+		t.Errorf("after a restart the name is %q", rec)
+	}
+	if code := ts.do(http.MethodPut, "/api/account", map[string]string{"name": strings.Repeat("n", 61)}, &out); code != http.StatusBadRequest {
+		t.Errorf("a 61-character name: %d", code)
+	}
+}
+
+// again2Get reads the account name from a second server on the same dir.
+func again2Get(t *testing.T, s *Server) string {
+	t.Helper()
+	// The second server has no session of its own: log in as its owner, the
+	// way newTestServer does, on the same host the guard accepts.
+	lrec := httptest.NewRecorder()
+	s.ServeHTTP(lrec, httptest.NewRequest(http.MethodGet, "http://"+host+"/login?token="+s.auth.loginToken, nil))
+	session, ok := strings.CutPrefix(lrec.Header().Get("Location"), "/#session=")
+	if !ok {
+		t.Fatalf("second login: %d %q", lrec.Code, lrec.Header().Get("Location"))
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/api/account", nil)
+	req.Header.Set(sessionHeader, session)
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account after restart: %d %q", rec.Code, rec.Body.String())
+	}
+	var out struct{ Name string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	return out.Name
+}
+
+// TestVersionEndpoint pins the badge's source: the brand's version badge
+// reads the Control Center's own build version from here, and a browser
+// without a session does not get it.
+func TestVersionEndpoint(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct{ Version string }
+	if code := ts.do(http.MethodGet, "/api/version", nil, &out); code != http.StatusOK {
+		t.Fatalf("version: %d", code)
+	}
+	if out.Version != version.Version {
+		t.Errorf("version: got %q, want %q", out.Version, version.Version)
+	}
+	anon := &testServer{t: t, s: ts.s}
+	if rec := anon.raw(http.MethodGet, "/api/version", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no session: %d", rec.Code)
 	}
 }
 
@@ -722,6 +805,55 @@ func TestRunnerOneByOne(t *testing.T) {
 	}
 	if code := ts.do(http.MethodGet, "/api/runners", nil, &list); code != http.StatusOK || len(list) != 2 || list[0].Status == nil || list[1].Error == "" {
 		t.Errorf("all with status: %d %+v", code, list)
+	}
+}
+
+// TestRunnerKeepsLastContactInMemory checks the Control Center's memory of
+// when a runner last answered: a runner that answered and then stopped
+// answering still reports its last time, and a runner never heard from
+// reports none. The memory is in memory only, so the test reaches it the
+// way the list does: point the runner at a socket that is not there.
+func TestRunnerKeepsLastContactInMemory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	sock := startRunner(t)
+	var out map[string]any
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "up", Socket: sock}, &out)
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "never", Socket: "/nonexistent/hcc.sock"}, &out)
+
+	var list []RunnerView
+	if code := ts.do(http.MethodGet, "/api/runners", nil, &list); code != http.StatusOK || len(list) != 2 ||
+		list[0].Status == nil || list[0].LastContact == nil {
+		t.Fatalf("first list: %d %+v", code, list)
+	}
+	// "up" stops answering: its socket is replaced by one that is not there.
+	if code := ts.do(http.MethodPut, "/api/runners/up", RunnerRef{Name: "up", Socket: "/nonexistent/hcc.sock"}, &out); code != http.StatusOK {
+		t.Fatalf("edit: %d %v", code, out)
+	}
+	// A fresh slice: decoding into the first one would leave the pointers
+	// the omitted fields carried, and the test would read the first list.
+	var after []RunnerView
+	if code := ts.do(http.MethodGet, "/api/runners", nil, &after); code != http.StatusOK || len(after) != 2 {
+		t.Fatalf("second list: %d %+v", code, after)
+	}
+	var up, never RunnerView
+	for i := range after {
+		if after[i].Name == "up" {
+			up = after[i]
+		} else {
+			never = after[i]
+		}
+	}
+	if up.Status != nil || up.Error == "" {
+		t.Errorf("up should not answer now: %+v", up)
+	}
+	if up.LastContact == nil {
+		t.Errorf("a runner that answered then failed lost its last contact: %+v", up)
+	}
+	if never.LastContact != nil {
+		t.Errorf("a runner never seen reports a last contact: %+v", never)
 	}
 }
 

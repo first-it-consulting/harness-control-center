@@ -40,7 +40,7 @@ func cmdControl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("control "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:7878", "loopback address and port to serve the web UI on")
-	remote := fs.String("remote", "", "also serve https on this IP and port for your other devices (see Settings > Reach from other devices)")
+	remote := fs.String("remote", "", "also serve https on this IP and port for your other devices (see the Devices page)")
 	dir := fs.String("dir", "", "directory for control.yaml and saved harnesses (default: <user config dir>/hcc)")
 	if _, err := parseFlags(fs, args[1:]); err != nil {
 		return exitUsage

@@ -1,4 +1,6 @@
 import { ask } from "./ask.js";
+import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
+import { NO_AGE } from "./format.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
 // connection and then one of its models (harness form); here they are
@@ -6,6 +8,12 @@ import { ask } from "./ask.js";
 // and kept as a secret that goes only to that connection's address; the
 // agent never sees it. Claude Code speaks Anthropic's Messages API, so a
 // connection must offer it.
+//
+// The page wears three tabs. Models lists every model every connection
+// offers, grouped under its connection, with what it costs and who uses
+// it; Connections is the list of the connections themselves (add, edit,
+// switch off); Prices collects what each runner charges per 1M tokens,
+// because a price lives on the runner, not on the connection.
 
 const TYPES = [
   { id: "anthropic", label: "Anthropic", url: "https://api.anthropic.com", placeholder: "https://api.anthropic.com", auth: "apikey", local: false },
@@ -32,34 +40,227 @@ const authOf = (c) => {
   return "custom";
 };
 
+const LEAD = "The language models your agents may think with. A connection is where they live (a service or a machine on your network); each connection offers one or more models.";
+
 export async function modelsView(ui) {
   const { h, api, set, show, fail } = ui;
-  const page = { ui, providers: [], credentials: [] };
-  const connections = h("section", { class: "card" });
-  show(
-    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Connections"),
-      h("p", { class: "muted" }, "The services your agents' models run at. A harness picks one of them and then one of its models. The agent (Claude Code) talks Anthropic's Messages API: Anthropic, Ollama, oMLX, LiteLLM, LM Studio and OpenRouter offer it."))),
-    connections);
-  page.render = () => {
-    set(connections,
-      h("div", { class: "card-head" }, h("h2", {}, "Connections"),
-        h("button", { class: "primary", onclick: () => editConnection(page, -1) }, "Add a connection")),
-      page.providers.length === 0
-        ? h("p", { class: "muted" }, "No connections yet. Add the service your models run at with +.")
-        : h("div", { class: "list" }, page.providers.map((p, i) => connectionRow(page, p, i))));
+  const page = { ui, providers: [], credentials: [], models: [], priceBy: new Map(), today: null, harnesses: [] };
+  const stats = h("div", {});
+  const tabBar = h("div", {});
+  const table = listTable(h, {
+    searchPlaceholder: "Search models…",
+    columns: [
+      { key: "id", label: "Model", render: (r) => (r.state === "err"
+        ? h("span", { class: "muted" }, "The connection did not answer" + (r.err ? ": " + r.err : ""))
+        : h("b", {}, r.id)) },
+      { key: "pname", label: "Connection", render: (r) => h("span", { class: "prov" }, r.pname) },
+      { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, r) },
+      { key: "used", label: "Used by", render: (r) => (r.state === "err" ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
+      { key: "state", label: "Status", render: (r) => modelPill(h, r) },
+      // No dots here: the rows are the connection's models, and a menu on
+      // one of them would read as acting on that model alone. The menu
+      // lives on the connection's group row, where its whole reach is
+      // visible - see modelRows.
+    ],
+    rows: [],
+    filters: [
+      { id: "conn", label: "Connection:", value: "all", options: [{ id: "all", label: "all" }],
+        match: (r, v) => v === "all" || r.pname === v },
+      { id: "used", label: "Used:", value: "all",
+        options: [{ id: "all", label: "all" }, { id: "used", label: "used" }, { id: "unused", label: "unused" }],
+        match: (r, v) => v === "all" || (v === "used" ? r.used > 0 : r.used === 0) },
+    ],
+    empty: "No model matches.",
+  });
+  const pricesTable = listTable(h, {
+    searchPlaceholder: "Search prices…",
+    columns: [
+      { key: "id", label: "Model", render: (r) => h("b", {}, r.id) },
+      { key: "input", label: "In per 1M tokens", render: (r) => "$" + r.input.toFixed(2) },
+      { key: "output", label: "Out per 1M tokens", render: (r) => "$" + r.output.toFixed(2) },
+      { key: "runners", label: "Runners", render: (r) => r.runners },
+    ],
+    rows: [],
+    empty: "No runner has a price yet.",
+  });
+  const panels = {
+    models: h("div", {}, table.el),
+    connections: h("div", {}),
+    prices: h("div", {},
+      h("p", { class: "muted" }, "A price lives on each runner, in its Settings tab. This lists what every runner charges per 1M tokens, so a model priced on one runner and not on another is still visible here."),
+      pricesTable.el),
   };
+  const TABS = [{ id: "models", label: "Models" }, { id: "connections", label: "Connections" }, { id: "prices", label: "Prices" }];
+  let tab = "models";
+  const pick = (id) => {
+    tab = id;
+    set(tabBar, tabs(h, TABS, tab, pick));
+    panels.models.hidden = tab !== "models";
+    panels.connections.hidden = tab !== "connections";
+    panels.prices.hidden = tab !== "prices";
+  };
+  // The blocks stack with the Agents page's air between them (20px, and
+  // the head's and the tabs' own bottom margins out of the way), as its
+  // mockup's rhythm has them.
+  show(h("section", { class: "models-root" },
+    h("div", { class: "head head-side" },
+      h("div", {}, h("h1", {}, "Models"), h("p", { class: "muted" }, LEAD)),
+      h("button", { class: "primary", onclick: () => editConnection(page, -1) }, "+ Add connection")),
+    stats, tabBar, panels.models, panels.connections, panels.prices));
+  pick("models");
+
+  // paintStats is the bordered strip of numbers above the tabs: how many
+  // connections there are and how many answer, how many models they offer
+  // and how many agents think with one, how many connections speak plain
+  // http, and what today's runs cost.
+  function paintStats() {
+    const on = page.providers.filter((p) => !p.disabled).length;
+    const off = page.providers.length - on;
+    const offered = page.models.reduce((n, m) => n + (m.ok ? m.models.length : 0), 0);
+    const offeredIds = new Set();
+    for (const m of page.models) if (m.ok) for (const x of m.models) offeredIds.add(x.id);
+    const usedBy = page.harnesses.filter((x) => x.model && offeredIds.has(x.model)).length;
+    const plain = page.providers.filter((p) => (p.url || "").startsWith("http://")).length;
+    set(stats, statRow(h, [
+      { label: "Connections", value: String(page.providers.length),
+        sub: page.providers.length === 0 ? "none yet" : on + " on" + (off > 0 ? ", " + off + " switched off" : "") },
+      { label: "Models", value: String(offered), sub: "used by " + usedBy + (usedBy === 1 ? " agent" : " agents") },
+      { label: "Unencrypted", value: String(plain), cls: plain > 0 ? "warn" : undefined,
+        sub: plain > 0 ? "http in your own network" : "every https" },
+      { label: "Spent today",
+        value: page.today && page.today.known ? "$" + page.today.costUSD.toFixed(2) : NO_AGE,
+        sub: page.today && page.today.known ? "on models with a price" : "a model has no price" },
+    ]));
+  }
+
+  // paintConnections is the Connections tab: the connections themselves,
+  // each row with its edit button and its on-off switch.
+  function paintConnections() {
+    set(panels.connections, page.providers.length === 0
+      ? h("div", { class: "card" }, h("p", { class: "muted" }, "No connections yet. Add the service your models run at with + Add connection."))
+      : h("div", { class: "card" }, h("div", { class: "list" }, page.providers.map((p, i) => connectionRow(page, p, i)))));
+  }
+
+  // modelRows is the Models tab's rows: one group row per connection,
+  // then its models. A connection that does not answer still wears its
+  // group, with one quiet row saying so, so a dead connection is visible
+  // instead of missing.
+  function modelRows() {
+    const rows = [];
+    for (const p of page.providers) {
+      const small = [typeOf(p.type).label, p.url, p.disabled ? "switched off" : p.private ? "your network" : null]
+        .filter(Boolean).join(" · ");
+      // The connection's own dots live on its group row: every action the
+      // menu offers reaches the whole connection and the models under it,
+      // and the group row is where that reach is visible.
+      rows.push({
+        group: p.name, groupSmall: small, groupLock: (p.url || "").startsWith("http://"),
+        groupAct: rowMenu(h, p.name, connectionMenuItems(page, page.providers.indexOf(p))),
+      });
+      const got = page.models.find((m) => m.name === p.name);
+      if (!got || !got.ok) {
+        rows.push({ dim: Boolean(p.disabled), id: "", pname: p.name, prices: [], used: 0, state: "err", err: got && got.err });
+        continue;
+      }
+      for (const m of got.models) {
+        rows.push({
+          dim: Boolean(p.disabled), id: m.id, pname: p.name,
+          prices: page.priceBy.get(m.id) || [],
+          used: page.harnesses.filter((x) => x.model === m.id).length,
+          state: p.disabled ? "off" : "on",
+        });
+      }
+    }
+    return rows;
+  }
+
+  // priceRows is the Prices tab: one row per model any runner prices.
+  function priceRows() {
+    const out = [];
+    for (const [id, entries] of [...page.priceBy.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      out.push({ id, input: entries[0].input, output: entries[0].output, runners: entries.map((e) => e.runner).join(", ") });
+    }
+    return out;
+  }
+
+  function paint() {
+    paintStats();
+    table.setRows(modelRows());
+    table.setOptions("conn", [{ id: "all", label: "all" }, ...page.providers.map((p) => ({ id: p.name, label: p.name }))]);
+    pricesTable.setRows(priceRows());
+    paintConnections();
+  }
+  // save() repaints through the page, so the repaint is part of it.
+  page.paint = paint;
+
   page.reload = async () => {
+    let pv, creds, lib, ag;
     try {
-      const [pv, creds] = await Promise.all([api("GET", "/api/providers"), api("GET", "/api/credentials").catch(() => ({ credentials: [] }))]);
-      page.providers = pv.providers;
-      page.credentials = creds.credentials;
+      [pv, creds, lib, ag] = await Promise.all([
+        api("GET", "/api/providers"),
+        api("GET", "/api/credentials").catch(() => ({ credentials: [] })),
+        api("GET", "/api/harnesses").catch(() => []),
+        api("GET", "/api/agents").catch(() => null),
+      ]);
     } catch (err) {
       fail(err);
       return;
     }
-    page.render();
+    page.providers = pv.providers;
+    page.credentials = creds.credentials;
+    page.harnesses = Array.isArray(lib) ? lib : [];
+    page.today = (ag && ag.today) || null;
+    // Every connection is asked for its models at once; one that does not
+    // answer wears its error in its own group and leaves the rest alone.
+    page.models = await Promise.all(page.providers.map((p) =>
+      api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models")
+        .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
+          (err) => ({ name: p.name, ok: false, err: err.message }))));
+    const runners = await api("GET", "/api/runners").catch(() => []);
+    const settings = await Promise.all((Array.isArray(runners) ? runners : []).map((r) =>
+      api("GET", "/api/runners/" + encodeURIComponent(r.name) + "/settings").then((v) => v, () => null)));
+    page.priceBy = priceMap(runners, settings);
+    paint();
   };
   await page.reload();
+}
+
+// modelPill is the status of one model row: what its connection does
+// right now - answering, switched off, or not answering at all.
+function modelPill(h, r) {
+  const kind = r.state === "err" ? "bad" : r.state === "off" ? "mute" : "ok";
+  const text = r.state === "err" ? "not answering" : r.state === "off" ? "switched off" : "answering";
+  return h("span", { class: "pill " + kind }, dot(h, r.state === "err" ? "r" : r.state === "off" ? "n" : "g"), text);
+}
+
+// priceCell is the price column: what the runners that price this model
+// charge per 1M tokens, or the quiet word when none does or they disagree.
+function priceCell(h, r) {
+  if (r.state === "err") return h("span", { class: "muted" }, "—");
+  const entries = r.prices;
+  if (!entries || entries.length === 0) return h("span", { class: "muted" }, "no price · token budget only");
+  const first = entries[0];
+  const same = entries.every((e) => e.input === first.input && e.output === first.output);
+  if (!same) return h("span", { class: "muted" }, "varies by runner");
+  return "$" + first.input.toFixed(2) + " / $" + first.output.toFixed(2);
+}
+
+// priceMap collects what every runner charges per model: the model name
+// to the list of {runner, input, output} that price it, in runner order.
+// The settings answer is the runner's envelope - {settings, bounds} - so
+// the pricing table sits one level down.
+function priceMap(runners, settings) {
+  const out = new Map();
+  (Array.isArray(runners) ? runners : []).forEach((r, i) => {
+    const v = settings[i];
+    const s = v && v.settings;
+    if (!s || !s.pricing) return;
+    for (const [m, p] of Object.entries(s.pricing)) {
+      if (!out.has(m)) out.set(m, []);
+      out.get(m).push({ runner: r.name, input: Number(p.input) || 0, output: Number(p.output) || 0 });
+    }
+  });
+  return out;
 }
 
 function toggle(ui, on, onChange, label) {
@@ -69,6 +270,27 @@ function toggle(ui, on, onChange, label) {
   return box;
 }
 
+// connectionMenuItems is what a connection's group row offers, as the row
+// menu wears them: edit the connection, switch it off or on, remove it.
+// The words name the connection's whole reach, because the menu sits on
+// the group and every model under the group goes with it. These are the
+// actions the page already has - the Connections tab's Edit button and
+// switch, the dialog's Delete - and nothing invented for the menu; the
+// destructive one wears red after the divider the menu draws itself.
+function connectionMenuItems(page, index) {
+  const p = page.providers[index];
+  const flip = () => {
+    const next = page.providers.map(plain);
+    next[index].disabled = !p.disabled || undefined;
+    save(page, next).then((err) => err && page.ui.fail(err));
+  };
+  return [
+    { label: "Edit connection", icon: "pencil", fn: () => editConnection(page, index) },
+    { label: p.disabled ? "Switch on connection" : "Switch off connection", icon: "power", fn: flip },
+    { label: "Remove connection", icon: "trash", danger: true, fn: () => removeConnection(page, index) },
+  ];
+}
+
 function connectionRow(page, p, index) {
   const { h, badge } = page.ui;
   const t = typeOf(p.type);
@@ -76,7 +298,7 @@ function connectionRow(page, p, index) {
     h("div", { class: "list-main" },
       h("div", { class: "mono" }, p.url),
       h("div", { class: "muted small" }, [p.name, t.label, p.private ? "in your network" : null, p.credential ? "key: " + p.credential : "no key",
-        p.usedBy.length > 0 ? "used by " + p.usedBy.length + " harness" + (p.usedBy.length > 1 ? "es" : "") : null].filter(Boolean).join(" · "),
+        p.usedBy.length > 0 ? "used by " + p.usedBy.length + " agent" + (p.usedBy.length > 1 ? "s" : "") : null].filter(Boolean).join(" · "),
       p.url.startsWith("http://") && [" ", badge("unencrypted", "failed", "unencrypted")]),
       p.disabled && p.usedBy.length > 0 && h("div", { class: "note warn small" },
         "Switched off, but " + p.usedBy.join(", ") + (p.usedBy.length > 1 ? " use" : " uses") + " it: they cannot reach their model until it is on again, or they pick another connection.")),
@@ -118,7 +340,9 @@ async function save(page, next) {
   try {
     const res = await page.ui.api("PUT", "/api/providers", { providers: next });
     page.providers = res.providers;
-    page.render();
+    // The rows read the connections, so a repaint is all a switch or a
+    // save needs; the page refetches its models when it must.
+    page.paint();
     const said = scheduleNote(res.schedules);
     if (said) page.ui.say(said);
     return null;
@@ -298,7 +522,7 @@ function editConnection(page, index) {
     models ? models.section : null,
     h("details", { open: !existing }, h("summary", {}, "Advanced"),
       h("div", { class: "form-stack" },
-        h("label", {}, "Name", name, h("span", { class: "muted note" }, "How harnesses refer to this connection.")),
+        h("label", {}, "Name", name, h("span", { class: "muted note" }, "How agents refer to this connection.")),
         h("label", { hidden: true }, "Header", customHeader),
         h("label", { class: "check" }, local, "It is in my own network (at home or at work)")))),
   problem,
@@ -387,7 +611,7 @@ function droppedRow(page, m) {
 async function removeConnection(page, index) {
   const { say, fail } = page.ui;
   const p = page.providers[index];
-  if (!(await ask("Delete the connection " + p.name + "?" + (p.usedBy.length > 0 ? " The harnesses that use it (" + p.usedBy.join(", ") + ") keep working: they have their own copy of the model." : "")))) return;
+  if (!(await ask("Delete the connection " + p.name + "?" + (p.usedBy.length > 0 ? " The agents that use it (" + p.usedBy.join(", ") + ") keep working: they have their own copy of the model." : "")))) return;
   const err = await save(page, page.providers.filter((_, i) => i !== index).map(plain));
   if (err) {
     fail(err);

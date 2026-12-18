@@ -4,9 +4,15 @@
 // cover at most their retention (30 days by default).
 //
 // Like the rest of the UI it builds the DOM from text and attributes
-// only; job and harness names come from runners and agents.
+// only; job and harness names come from runners and agents. The page wears
+// the shell's column: the head, the filters, the notice, the strip of
+// numbers, the charts and the summary tables, each a block of its own.
+
+import { card, dot, listTable, pageHeader, pill, statRow } from "./components.js";
 
 const SVG = "http://www.w3.org/2000/svg";
+
+const LEAD = "What needs you, what runs now, and how jobs and model usage went over the range. The numbers cover what the runners keep, up to 30 days.";
 
 const RANGES = [
   { id: "24h", label: "Last 24 hours", hours: 24, bucket: "hour" },
@@ -15,14 +21,21 @@ const RANGES = [
 ];
 
 // Outcomes, in stacking order (bottom up). The order keeps the red and
-// green of the status palette apart, for color-blind readers.
+// green of the status palette apart, for color-blind readers. A job that
+// timed out or ran over its budget failed: it wears the same red as any
+// other failure. Only a person stopping it is "stopped", and that is grey:
+// stopping is a decision, not a fault.
 const OUTCOMES = [
   { id: "succeeded", label: "Succeeded", states: ["succeeded"] },
   { id: "active", label: "Running or queued", states: ["queued", "provisioning", "running", "waiting", "awaiting_approval"] },
-  { id: "stopped", label: "Stopped (cancelled, timed out, over budget)", states: ["cancelled", "timed_out", "over_budget"] },
-  { id: "failed", label: "Failed", states: ["failed"] },
+  { id: "stopped", label: "Stopped (cancelled by a person)", states: ["cancelled"] },
+  { id: "failed", label: "Failed", states: ["failed", "timed_out", "over_budget"] },
 ];
 const OUTCOME_OF = Object.fromEntries(OUTCOMES.flatMap((o) => o.states.map((s) => [s, o.id])));
+
+// The dash: a cell whose value does not exist says so, and never sits
+// blank where a value would be.
+const UNKNOWN = "—";
 
 const PREFS_KEY = "hcc-dashboard";
 
@@ -48,7 +61,10 @@ function svg(tag, attrs, ...children) {
     if (v !== undefined && v !== null && v !== false) el.setAttribute(k, String(v));
   }
   for (const c of children.flat()) {
-    if (c !== undefined && c !== null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    if (c === undefined || c === null || c === false) continue;
+    // nodeType, not instanceof Node: the view tests' DOM stub has no Node
+    // global, and a browser answers the same question the same way.
+    if (c !== undefined && c !== null && c !== false) el.append(c && c.nodeType ? c : document.createTextNode(String(c)));
   }
   return el;
 }
@@ -96,39 +112,85 @@ function buckets(range, now) {
   return out;
 }
 
+// bucketLabel names a bucket on the axis: the short hour ("9 PM"), not the
+// clock's full form, so the labels keep clear space between them; a day
+// takes its date.
 function bucketLabel(b, range) {
   return range.bucket === "hour"
-    ? b.from.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    ? b.from.toLocaleTimeString([], { hour: "numeric" })
     : b.from.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
 export async function dashboardView(ui) {
-  const { h, api, set, show, every, fail, badge, fmtTime, fmtDuration, localPanel } = ui;
+  const { h, api, set, show, every, fail, fmtTime, fmtWhen, fmtDuration, localPanel } = ui;
   const prefs = loadPrefs();
   let range = RANGES.find((r) => r.id === prefs.range) || RANGES[0];
   let runnerFilter = prefs.runner || "";
   let data = null;
 
-  const body = h("div", { class: "dash" });
   const rangeButtons = RANGES.map((r) => h("button", { type: "button", "aria-pressed": String(r === range), onclick: () => {
     range = r;
     for (const [i, b] of rangeButtons.entries()) b.setAttribute("aria-pressed", String(RANGES[i] === range));
     savePrefs({ range: range.id, runner: runnerFilter });
     render();
   } }, r.label));
-  const runnerSelect = h("select", { name: "runner", "aria-label": "Runner", onchange: () => {
-    runnerFilter = runnerSelect.value;
-    savePrefs({ range: range.id, runner: runnerFilter });
-    render();
-  } });
+  // The runner filter is the Home chip, not a native select: a select is as
+  // wide as its longest name, so the caret sits far from the value it
+  // follows. The chip wears the chosen name sized to it, with the mockup's
+  // small triangle after, as every list's filters do.
+  const runnerBtn = h("button", {
+    type: "button", class: "chip-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Runner:",
+  });
+  const runnerPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  const runnerChip = h("span", { class: "chip table-filter-wrap" },
+    h("span", { class: "chip-label" }, "Runner:"), runnerBtn,
+    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), runnerPop);
+  const drawRunnerList = () => {
+    const options = [{ id: "", label: "all" }, ...(data ? data.runners.map((r) => ({ id: r.name, label: r.name })) : [])];
+    const cur = options.find((o) => o.id === runnerFilter);
+    runnerBtn.textContent = cur ? cur.label : runnerFilter;
+    runnerPop.replaceChildren(...options.map((o) => h("button", {
+      type: "button", class: "pop-item" + (o.id === runnerFilter ? " on" : ""),
+      role: "option", "aria-selected": o.id === runnerFilter ? "true" : "false",
+      onclick: () => {
+        runnerPop.hidden = true;
+        runnerBtn.setAttribute("aria-expanded", "false");
+        runnerFilter = o.id;
+        savePrefs({ range: range.id, runner: runnerFilter });
+        drawRunnerList();
+        render();
+      },
+    }, o.label)));
+  };
+  runnerBtn.addEventListener("click", () => {
+    runnerPop.hidden = !runnerPop.hidden;
+    runnerBtn.setAttribute("aria-expanded", runnerPop.hidden ? "false" : "true");
+  });
+  drawRunnerList();
 
-  show(
-    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Dashboard"),
-      h("p", { class: "muted" }, "What needs you, what runs now, and how jobs went. Updated every 15 seconds, from what the runners keep (up to 30 days)."))),
+  const notice = h("div", { class: "notice-box", hidden: true });
+  const statsSlot = h("div", {});
+  const chartsRow = h("div", { class: "dash-row" });
+  const harnessSlot = h("div", {});
+  const modelSlot = h("div", {});
+  const runnersSlot = h("div", {});
+  const nextSlot = h("div", {});
+
+  show(h("section", { class: "dash-root" },
+    pageHeader(h, "Dashboard", LEAD),
     // Until this Mac runs agents, offer to set it up.
-    localPanel(ui, true),
-    h("div", { class: "filters" }, h("div", { class: "segmented", role: "group", "aria-label": "Time range" }, ...rangeButtons), runnerSelect),
-    body);
+    localPanel ? localPanel(ui, true) : null,
+    h("div", { class: "dash-filters" },
+      h("div", { class: "segmented", role: "group", "aria-label": "Time range" }, ...rangeButtons),
+      runnerChip),
+    notice,
+    statsSlot,
+    chartsRow,
+    harnessSlot,
+    modelSlot,
+    runnersSlot,
+    nextSlot));
 
   const load = async () => {
     try {
@@ -142,8 +204,7 @@ export async function dashboardView(ui) {
     }
     const names = data.runners.map((r) => r.name);
     if (runnerFilter && !names.includes(runnerFilter)) runnerFilter = "";
-    set(runnerSelect, h("option", { value: "" }, "All runners"), ...names.map((n) => h("option", { value: n }, n)));
-    runnerSelect.value = runnerFilter;
+    drawRunnerList();
     render();
   };
 
@@ -155,22 +216,22 @@ export async function dashboardView(ui) {
     const all = data.jobs.filter(mine);
     const jobs = all.filter((j) => when(j) >= since);
     const runners = data.runners.filter((r) => !runnerFilter || r.name === runnerFilter);
-    set(body,
-      attention(now, jobs, runners),
-      tiles(all, jobs, runners),
-      h("div", { class: "dash-row" },
-        h("section", { class: "card" }, h("h2", {}, "Jobs over time"), jobsChart(jobs, now)),
-        h("section", { class: "card" }, h("h2", {}, range.hours > 24 * 7 ? "Tokens by weekday and hour" : "Tokens by day and hour"), heatmap(jobs, now))),
-      h("section", { class: "card" }, h("h2", {}, "By harness"), byHarness(jobs)),
-      h("div", { class: "dash-row three" },
-        h("section", { class: "card" }, h("h2", {}, "By model"), byModel(jobs)),
-        h("section", { class: "card" }, h("h2", {}, "Runners"), runnerTable(runners)),
-        h("section", { class: "card" }, h("h2", {}, "Next scheduled runs"), nextRuns())));
+    paintNotice(jobs, runners);
+    set(statsSlot, statRow(h, tiles(all, jobs, runners)));
+    set(chartsRow,
+      card(h, "Jobs over time", jobsChart(jobs, now)),
+      card(h, range.hours > 24 * 7 ? "Tokens by weekday and hour" : "Tokens by day and hour", heatmap(jobs, now)));
+    // The four summary tables take a row each: side by side they clip
+    // their columns at a laptop width, and a clipped column hides a number.
+    set(harnessSlot, card(h, "By agent", byAgent(jobs)));
+    set(modelSlot, card(h, "By model", byModel(jobs)));
+    set(runnersSlot, card(h, "Runners", runnerTable(runners)));
+    set(nextSlot, card(h, "Next scheduled runs", nextRuns()));
   }
 
   // --- what needs a person ---
 
-  function attention(now, jobs, runners) {
+  function paintNotice(jobs, runners) {
     const items = [];
     const approvals = data.approvals.filter(mine2);
     if (approvals.length > 0) {
@@ -180,19 +241,24 @@ export async function dashboardView(ui) {
       if (!r.status) items.push(["critical", "Runner " + r.name + " is unreachable.", "#/runner/" + encodeURIComponent(r.name)]);
       else if (r.status.killed) items.push(["critical", "Runner " + r.name + " is stopped (kill switch): it refuses new jobs.", "#/runner/" + encodeURIComponent(r.name)]);
     }
-    const failed = jobs.filter((j) => j.state === "failed").length;
+    const failed = jobs.filter((j) => OUTCOME_OF[j.state] === "failed").length;
     if (failed > 0) items.push(["critical", failed + (failed === 1 ? " job" : " jobs") + " failed in this range.", "#/runs/failed"]);
     const paused = data.schedules.filter((s) => mine2(s) && s.state === "paused").length;
     if (paused > 0) items.push(["warning", paused + (paused === 1 ? " schedule is" : " schedules are") + " paused.", "#/schedules"]);
     if (items.length === 0) {
-      return h("section", { class: "attention ok" }, h("span", { class: "status-dot good", "aria-hidden": "true" }, "✓"), "All clear: nothing needs you.");
+      notice.className = "notice-box dash-clear";
+      set(notice, h("div", { class: "dash-ok" }, dot(h, "g"), "All clear: nothing needs you."));
+      notice.hidden = false;
+      return;
     }
-    return h("section", { class: "attention", "aria-label": "Needs your attention" },
-      h("h2", {}, "Needs your attention"),
-      h("ul", {}, items.map(([level, text, href]) => h("li", {},
-        h("span", { class: "status-dot " + level, "aria-hidden": "true" }, level === "critical" ? "✕" : "!"),
+    notice.className = "notice-box";
+    set(notice,
+      h("h3", { class: "card-title" }, "Needs your attention"),
+      h("ul", { class: "dash-notice-list" }, items.map(([level, text, href]) => h("li", {},
+        dot(h, level === "critical" ? "r" : "y"),
         h("span", { class: "sr-only" }, level === "critical" ? "Problem: " : "Note: "),
-        href ? h("a", { href }, text) : text))));
+        href ? h("a", { class: "link-button", href }, text) : text))));
+    notice.hidden = false;
   }
 
   function mine2(x) {
@@ -207,18 +273,18 @@ export async function dashboardView(ui) {
     const slots = runners.reduce((n, r) => n + (r.status ? r.status.maxConcurrent : 0), 0);
     const finished = jobs.filter((j) => OUTCOME_OF[j.state] && OUTCOME_OF[j.state] !== "active");
     const ok = finished.filter((j) => j.state === "succeeded").length;
-    const failed = finished.filter((j) => j.state === "failed").length;
-    const stopped = finished.length - ok - failed; // timed out, over budget, cancelled
+    const failed = finished.filter((j) => OUTCOME_OF[j.state] === "failed").length;
+    const stopped = finished.filter((j) => OUTCOME_OF[j.state] === "stopped").length;
     const t = jobs.map(tokens).reduce((a, b) => ({ in: a.in + b.in, out: a.out + b.out, cost: a.cost + (b.priced ? b.cost : 0), unpriced: a.unpriced + (b.priced ? 0 : 1) }), { in: 0, out: 0, cost: 0, unpriced: 0 });
     const scheduled = jobs.filter((j) => j.schedule).length;
-    const tile = (label, value, sub) => h("div", { class: "tile" }, h("div", { class: "tile-label" }, label), h("div", { class: "tile-value" }, value), h("div", { class: "tile-sub muted" }, sub));
-    return h("div", { class: "tiles" },
-      tile("Running now", String(active), queued + " queued · " + slots + " slots"),
-      tile("Jobs", jobs.length.toLocaleString(), scheduled + " started by schedules"),
-      tile("Success rate", finished.length ? Math.round((ok / finished.length) * 100) + "%" : "–",
-        finished.length ? ok + " of " + finished.length + " succeeded · " + failed + " failed" + (stopped ? " · " + stopped + " stopped" : "") : "no finished jobs"),
-      tile("Tokens", compact(t.in + t.out), compact(t.in) + " in · " + compact(t.out) + " out"),
-      tile("Cost", "$" + t.cost.toFixed(2), t.unpriced ? t.unpriced + (t.unpriced === 1 ? " job" : " jobs") + " on models without a price" : "all models priced"));
+    return [
+      { label: "Running now", value: String(active), sub: queued + " queued · " + slots + " slots" },
+      { label: "Jobs", value: jobs.length.toLocaleString(), sub: scheduled + " started by schedules" },
+      { label: "Success rate", value: finished.length ? Math.round((ok / finished.length) * 100) + "%" : UNKNOWN,
+        sub: finished.length ? ok + " of " + finished.length + " succeeded · " + failed + " failed" + (stopped ? " · " + stopped + " stopped" : "") : "no finished jobs" },
+      { label: "Tokens", value: compact(t.in + t.out), sub: compact(t.in) + " in · " + compact(t.out) + " out" },
+      { label: "Cost", value: "$" + t.cost.toFixed(2), sub: t.unpriced ? t.unpriced + (t.unpriced === 1 ? " job" : " jobs") + " on models without a price" : "all models priced" },
+    ];
   }
 
   // --- jobs over time: stacked columns by outcome ---
@@ -234,12 +300,16 @@ export async function dashboardView(ui) {
     const max = Math.max(1, ...totals);
     const step = max <= 4 ? 1 : Math.ceil(max / 4);
     const top = step * Math.ceil(max / step);
-    const W = 640, H = 200, L = 32, B = 22, T = 8;
+    // The viewBox is about the width the chart renders at in a half-width
+    // card, so the axis text keeps its size instead of shrinking with the
+    // scale; max-width keeps it from growing past that on a wide screen.
+    const W = 480, H = 200, L = 32, B = 22, T = 8;
     const plotW = W - L - 4, plotH = H - B - T;
     const slot = plotW / bs.length;
     const bar = Math.min(24, slot * 0.7);
     const y = (v) => T + plotH - (v / top) * plotH;
     const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Jobs per " + range.bucket + " by outcome" });
+    chart.style.maxWidth = W + "px"; // CSSOM, which the CSP allows
     for (let v = 0; v <= top; v += step) {
       chart.append(svg("line", { x1: L, x2: W - 4, y1: y(v), y2: y(v), class: "grid" }));
       chart.append(svg("text", { x: L - 6, y: y(v) + 4, class: "axis", "text-anchor": "end" }, String(v)));
@@ -268,7 +338,7 @@ export async function dashboardView(ui) {
       // The hit target is the whole column slot.
       const hit = svg("rect", { x: L + i * slot, y: T, width: slot, height: plotH, class: "hit", tabindex: totals[i] ? 0 : -1 });
       const showTip = () => {
-        set(tip, h("div", { class: "tip-title" }, bucketLabel(b, range) + (range.bucket === "hour" ? "" : ", " + b.from.getFullYear())),
+        set(tip, h("div", { class: "tip-title" }, range.bucket === "hour" ? fmtTime(b.from) : bucketLabel(b, range) + ", " + b.from.getFullYear()),
           h("div", { class: "tip-row" }, h("strong", {}, String(totals[i])), " jobs"),
           ...OUTCOMES.filter((o) => b.n[o.id]).map((o) => h("div", { class: "tip-row" }, h("span", { class: "key o-" + o.id }), h("strong", {}, String(b.n[o.id])), " " + o.label.toLowerCase())));
         tip.hidden = false;
@@ -284,9 +354,16 @@ export async function dashboardView(ui) {
       chart.append(hit);
     });
     const legend = h("div", { class: "legend" }, OUTCOMES.map((o) => h("span", {}, h("span", { class: "swatch o-" + o.id }), o.label)));
-    const table = h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, range.bucket === "hour" ? "Hour" : "Day"), h("th", {}, "Jobs"), OUTCOMES.map((o) => h("th", {}, o.label)))),
-      h("tbody", {}, bs.filter((_, i) => totals[i]).map((b) => h("tr", {}, h("td", {}, bucketLabel(b, range)), h("td", {}, String(OUTCOMES.reduce((s, o) => s + b.n[o.id], 0))),
-        OUTCOMES.map((o) => h("td", {}, String(b.n[o.id])))))));
+    // Stacked on a phone, every cell carries its column's name, so the
+    // table reads as labelled cards there instead of a sideways matrix.
+    const heads = [range.bucket === "hour" ? "Hour" : "Day", "Jobs", ...OUTCOMES.map((o) => o.label)];
+    const cell = (i, text) => h("td", { "data-label": heads[i] }, text);
+    const table = h("table", { class: "stack-table" },
+      h("thead", {}, h("tr", {}, heads.map((label) => h("th", {}, label)))),
+      h("tbody", {}, bs.filter((_, i) => totals[i]).map((b) => h("tr", {},
+        cell(0, bucketLabel(b, range)),
+        cell(1, String(OUTCOMES.reduce((s, o) => s + b.n[o.id], 0))),
+        OUTCOMES.map((o, i) => cell(i + 2, String(b.n[o.id])))))));
     if (jobs.length === 0) return h("p", { class: "muted" }, "No jobs in this range.");
     return h("div", {}, legend, h("div", { class: "chart-wrap" }, chart, tip), h("details", {}, h("summary", {}, "Show as table"), h("div", { class: "table-wrap" }, table)));
   }
@@ -332,9 +409,10 @@ export async function dashboardView(ui) {
     if (max === 0) return h("p", { class: "muted" }, "No model usage in this range.");
     // Six steps of one hue, light to dark; zero is the empty cell.
     const level = (v) => (v === 0 ? 0 : 1 + Math.min(5, Math.floor((v / max) * 6)));
-    const cell = 18, gap = 3, L = 52, T = 16;
+    const cell = 16, gap = 2, L = 52, T = 16;
     const W = L + 24 * (cell + gap), H = T + rows.length * (cell + gap);
     const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart heat", role: "img", "aria-label": "Model tokens per hour" });
+    chart.style.maxWidth = W + "px";
     for (const hr of [0, 6, 12, 18]) chart.append(svg("text", { x: L + hr * (cell + gap), y: 11, class: "axis" }, String(hr).padStart(2, "0")));
     const tip = h("div", { class: "tooltip", hidden: true });
     rows.forEach((r, ri) => {
@@ -360,12 +438,16 @@ export async function dashboardView(ui) {
         chart.append(c);
       });
     });
-    const scale = h("div", { class: "legend" }, "Fewer", ...[1, 2, 3, 4, 5, 6].map((q) => h("span", { class: "swatch q" + q, "aria-hidden": "true" })), "more tokens (most in one cell: " + max.toLocaleString() + ")");
+    // One line: the scale, then the busiest hour it hides, as one flex
+    // item so the words never wrap away from their swatches.
+    const scale = h("div", { class: "legend" }, h("span", {}, "Fewer",
+      ...[1, 2, 3, 4, 5, 6].map((q) => h("span", { class: "swatch q" + q, "aria-hidden": "true" })),
+      "More · busiest hour " + max.toLocaleString() + " tokens"));
     return h("div", {}, h("div", { class: "chart-wrap" }, chart, tip), scale,
       h("p", { class: "muted small" }, "A job's tokens count in the hour it started; a helper agent's count with its parent."));
   }
 
-  // --- tables ---
+  // --- summary tables ---
 
   function summarize(jobs, key) {
     const by = new Map();
@@ -375,7 +457,7 @@ export async function dashboardView(ui) {
       const u = tokens(j);
       s.runs++;
       if (j.state === "succeeded") s.ok++;
-      if (j.state === "failed") s.failed++;
+      if (OUTCOME_OF[j.state] === "failed") s.failed++;
       if (OUTCOME_OF[j.state] === "stopped") s.stopped++;
       s.in += u.in;
       s.out += u.out;
@@ -391,59 +473,99 @@ export async function dashboardView(ui) {
   }
 
   function avg(s) {
-    if (!s.timed) return "–";
+    if (!s.timed) return UNKNOWN;
     const ms = s.ms / s.timed;
     return fmtDuration(new Date(0).toISOString(), new Date(ms).toISOString());
   }
 
-  function byHarness(jobs) {
+  function byAgent(jobs) {
     const rows = summarize(jobs, (j) => j.harness);
-    if (rows.length === 0) return h("p", { class: "muted" }, "No jobs in this range.");
-    return h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Harness", "Runs", "Succeeded", "Failed", "Stopped", "Tokens", "Avg. time", "Cost"].map((c, i) => h("th", { class: i ? "num" : "" }, c)))),
-      h("tbody", {}, rows.map((s) => h("tr", {},
-        h("td", {}, s.name), h("td", { class: "num" }, String(s.runs)), h("td", { class: "num" }, String(s.ok)),
-        h("td", { class: "num" }, String(s.failed)), h("td", { class: "num" }, String(s.stopped)),
-        h("td", { class: "num" }, compact(s.in + s.out)), h("td", { class: "num" }, avg(s)),
-        h("td", { class: "num" }, s.priced ? "$" + s.cost.toFixed(2) : "no price"))))));
+    return listTable(h, {
+      columns: [
+        { key: "harness", label: "Agent", render: (s) => h("a", {
+          class: "dash-name" + (s.name.length > 24 ? " wrap-long" : ""),
+          href: "#/agent/" + encodeURIComponent(s.name),
+        }, s.name) },
+        { key: "runs", label: "Runs", sortable: true, sortValue: (s) => s.runs, cls: "num", render: (s) => String(s.runs) },
+        { key: "ok", label: "Succeeded", sortable: true, sortValue: (s) => s.ok, cls: "num", render: (s) => String(s.ok) },
+        { key: "failed", label: "Failed", sortable: true, sortValue: (s) => s.failed, cls: "num", render: (s) => String(s.failed) },
+        { key: "stopped", label: "Stopped", sortable: true, sortValue: (s) => s.stopped, cls: "num", render: (s) => String(s.stopped) },
+        { key: "tokens", label: "Tokens", sortable: true, sortValue: (s) => s.in + s.out, cls: "num", render: (s) => compact(s.in + s.out) },
+        { key: "avg", label: "Avg. time", sortable: true, sortValue: (s) => (s.timed ? s.ms / s.timed : -1), cls: "num", render: avg },
+        { key: "cost", label: "Cost", sortable: true, sortValue: (s) => s.cost, cls: "num", render: (s) => (s.priced ? "$" + s.cost.toFixed(2) : "no price") },
+      ],
+      rows,
+      empty: "No jobs in this range.",
+      chrome: false,
+      bare: true,
+    }).el;
   }
 
   function byModel(jobs) {
     const rows = summarize(jobs.filter((j) => !j.parent), (j) => j.model || "(not recorded)");
-    if (rows.length === 0) return h("p", { class: "muted" }, "No jobs in this range.");
-    return h("div", {}, h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Model", "Runs", "Input tokens", "Output tokens", "Per run", "Cost"].map((c, i) => h("th", { class: i ? "num" : "" }, c)))),
-      h("tbody", {}, rows.map((s) => h("tr", {},
-        h("td", {}, s.name), h("td", { class: "num" }, String(s.runs)),
-        h("td", { class: "num" }, compact(s.in)), h("td", { class: "num" }, compact(s.out)),
-        h("td", { class: "num" }, compact((s.in + s.out) / s.runs)),
-        h("td", { class: "num" }, s.priced ? "$" + s.cost.toFixed(2) : "no price")))))),
-    rows.some((s) => s.name === "(not recorded)") && h("p", { class: "muted small" }, "Jobs from before this version have no model recorded."));
+    const table = listTable(h, {
+      columns: [
+        { key: "model", label: "Model", render: (s) => s.name },
+        { key: "runs", label: "Runs", sortable: true, sortValue: (s) => s.runs, cls: "num", render: (s) => String(s.runs) },
+        { key: "in", label: "Input tokens", sortable: true, sortValue: (s) => s.in, cls: "num", render: (s) => compact(s.in) },
+        { key: "out", label: "Output tokens", sortable: true, sortValue: (s) => s.out, cls: "num", render: (s) => compact(s.out) },
+        { key: "per", label: "Per run", sortable: true, sortValue: (s) => (s.in + s.out) / s.runs, cls: "num", render: (s) => compact((s.in + s.out) / s.runs) },
+        { key: "cost", label: "Cost", sortable: true, sortValue: (s) => s.cost, cls: "num", render: (s) => (s.priced ? "$" + s.cost.toFixed(2) : "no price") },
+      ],
+      rows,
+      empty: "No jobs in this range.",
+      chrome: false,
+      bare: true,
+    });
+    return rows.some((s) => s.name === "(not recorded)")
+      ? h("div", {}, table.el, h("p", { class: "muted small" }, "Jobs from before this version have no model recorded."))
+      : table.el;
   }
 
   function runnerTable(runners) {
-    if (runners.length === 0) return h("p", { class: "muted" }, h("a", { href: "#/runners" }, "Add a runner"), " to start.");
-    return h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Runner"), h("th", {}, "State"), h("th", { class: "num" }, "Busy"), h("th", {}, "Last contact"))),
-      h("tbody", {}, runners.map((r) => {
-        const st = r.status;
-        return h("tr", {},
-          h("td", {}, h("a", { href: "#/runner/" + encodeURIComponent(r.name) }, r.name)),
-          h("td", {}, st ? (st.killed ? badge("stopped", "killed", "killed")
-            : badge("ready", "succeeded", "ready"))
-          : badge("unreachable", "failed", "unreachable")),
-          h("td", { class: "num" }, st ? st.running + " of " + st.maxConcurrent + (st.queued ? " (+" + st.queued + " queued)" : "") : "–"),
-          h("td", {}, st ? fmtTime(st.lastContact) : "–"));
-      }))));
+    if (runners.length === 0) {
+      return h("p", { class: "muted" }, h("a", { href: "#/runners" }, "Add a runner"), " to start.");
+    }
+    return listTable(h, {
+      columns: [
+        { key: "name", label: "Runner", render: (r) => h("a", {
+          class: "dash-name" + (r.name.length > 24 ? " wrap-long" : ""),
+          href: "#/runner/" + encodeURIComponent(r.name),
+        }, r.name) },
+        // The Runners list's own words for a state, in the pill's shape.
+        { key: "state", label: "State", render: (r) => (r.status
+          ? (r.status.killed ? pill(h, "stopped", "mute") : pill(h, "answering", "ok"))
+          : pill(h, "not answering", "bad")) },
+        { key: "busy", label: "Busy", cls: "num", render: (r) => (r.status
+          ? r.status.running + " of " + r.status.maxConcurrent + (r.status.queued ? " (+" + r.status.queued + " queued)" : "")
+          : UNKNOWN) },
+        { key: "contact", label: "Last contact", render: (r) => (r.status ? fmtWhen(r.status.lastContact) : UNKNOWN) },
+      ],
+      rows: runners,
+      empty: "No runners.",
+      chrome: false,
+      bare: true,
+    }).el;
   }
 
   function nextRuns() {
     const next = data.schedules.filter((s) => mine2(s) && s.state === "active" && s.nextRun)
       .sort((a, b) => new Date(a.nextRun) - new Date(b.nextRun)).slice(0, 5);
-    if (next.length === 0) return h("p", { class: "muted" }, "Nothing scheduled.");
-    return h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Harness"), h("th", {}, "Runner"))),
-      h("tbody", {}, next.map((s) => h("tr", {}, h("td", {}, fmtTime(s.nextRun)), h("td", {}, s.harness), h("td", {}, s.runner))))));
+    return listTable(h, {
+      columns: [
+        { key: "when", label: "When", render: (s) => fmtWhen(s.nextRun) },
+        // The agent's name wears the same link as every other table's.
+        { key: "harness", label: "Agent", render: (s) => h("a", {
+          class: "dash-name" + (s.harness.length > 24 ? " wrap-long" : ""),
+          href: "#/agent/" + encodeURIComponent(s.harness),
+        }, s.harness) },
+        { key: "runner", label: "Runner", render: (s) => s.runner },
+      ],
+      rows: next,
+      empty: "Nothing scheduled.",
+      chrome: false,
+      bare: true,
+    }).el;
   }
 
   await load();

@@ -21,7 +21,7 @@ export function fmtBytes(n) {
 // caller that puts the answer inside a sentence needs to be able to tell
 // "no age" from an age, and comparing against a literal in two files is how
 // the two drift apart.
-export const NO_AGE = "–";
+export const NO_AGE = "—";
 
 // fmtDuration says how long ago `from` was, or how long a job took between
 // `from` and `to`. A timestamp in the future - a runner whose clock runs
@@ -34,6 +34,82 @@ export function fmtDuration(from, to) {
   const s = Math.round(ms / 1000);
   if (s < 60) return s + " s";
   const m = Math.floor(s / 60);
-  if (m < 60) return m + " min " + (s % 60) + " s";
-  return Math.floor(m / 60) + " h " + (m % 60) + " min";
+  // The zero parts fall away: "4 min", not "4 min 0 s"; "25 h 59 min"
+  // keeps its minutes because they are not zero.
+  if (m < 60) return m + " min" + (s % 60 ? " " + (s % 60) + " s" : "");
+  const h = Math.floor(m / 60);
+  return h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+}
+
+// fmtTime says a moment of the day the way a person reads it in the browser's
+// locale: "9:05 PM", never "09:05" and never a date - a date belongs to the
+// callers that print one (relTime, the tables), not to the clock. Every page
+// takes this one function, so one line never shows two formats side by side.
+// The locale is a parameter only so a test can pin the answer; pages pass
+// none and get the browser's.
+export function fmtTime(s, locale) {
+  if (!s) return NO_AGE;
+  const d = new Date(s);
+  return isNaN(d) ? NO_AGE : d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+}
+
+// relTime says when something last happened in the words the mockup uses:
+// "now", "N min ago", a time of day, "yesterday", or the date. A dash for
+// nothing at all. The clock is a parameter so the page can hand over the
+// one it wears; the short dates are the mockup's ("Dec 11"), never a bare
+// ISO date. justNow is the one word a page may choose: the runners table
+// writes "just now" for the last contact, where the agents table writes
+// "now", and the two mockups disagree on purpose.
+export function relTime(s, fmt, justNow) {
+  const t = s ? new Date(s) : null;
+  if (!t || Number.isNaN(t.getTime())) return "—";
+  const now = new Date();
+  const mins = (now - t) / 60000;
+  if (mins < 2) return justNow ? "just now" : "now";
+  if (mins < 60) return Math.round(mins) + " min ago";
+  if (t.toDateString() === now.toDateString()) return fmt(s);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (t.toDateString() === yesterday.toDateString()) return "yesterday";
+  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getMonth()] + " " + t.getDate();
+}
+
+// fmtWhen says a moment with as much date as it needs: today is the clock
+// alone ("9:00 AM"), the days around it name the day ("tomorrow 9:00 AM",
+// "Mon 9:00 AM"), and anything further out carries its short date
+// ("Dec 20, 9:00 AM"). A time that is not today must never lose its date,
+// and a time that is today must not wear one. `now` and `locale` are
+// parameters so a test can pin the answer; pages pass neither.
+export function fmtWhen(s, now, locale) {
+  if (!s) return NO_AGE;
+  const d = new Date(s);
+  if (isNaN(d)) return NO_AGE;
+  const at = now ? new Date(now) : new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const diff = Math.round((day(d) - day(at)) / 86400000);
+  const clock = fmtTime(d, locale);
+  if (diff === 0) return clock;
+  if (diff === 1 || diff === -1) {
+    const rel = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(diff, "day");
+    return rel + " " + clock;
+  }
+  if (diff > -7 && diff < 7) return d.toLocaleDateString(locale, { weekday: "short" }) + " " + clock;
+  return d.toLocaleDateString(locale, { month: "short", day: "numeric" }) + ", " + clock;
+}
+
+// fmtUsage says a job's metered usage the way every page wears it: the
+// tokens, and the money beside them when the model has a price. A job with
+// no usage recorded says so with the dash, never with a blank.
+export function fmtUsage(u) {
+  if (!u) return "—";
+  let out = (u.inputTokens + u.outputTokens).toLocaleString() + " tokens";
+  if (u.costKnown) out += " ($" + u.costUSD.toFixed(4) + ")";
+  return out;
+}
+
+// plural counts in the words the tables wear: the number, the word, and
+// the s only when there is more than one.
+export function plural(n, word) {
+  return n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
 }

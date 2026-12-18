@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -70,7 +71,7 @@ func TestRouterDispatch(t *testing.T) {
 		t.Fatal("app.js does not route through router.js")
 	}
 	runViewTest(t, `
-const { resolveRoute } = await import(new URL("__ROUTER_JS__"));
+const { resolveRoute, crumbFor } = await import(new URL("__ROUTER_JS__"));
 const calls = [];
 const views = {
   go: (h) => calls.push("go " + h),
@@ -81,7 +82,8 @@ const views = {
   agent: (r, j, s) => calls.push("agent " + r + " " + j + " " + s),
   job: (r, j) => calls.push("job " + r + " " + j),
   harness: (n) => calls.push("harness " + n),
-  runner: (n) => calls.push("runner " + n),
+  runner: (n, t) => calls.push("runner " + n + " " + t),
+  tools: (t) => calls.push("tools " + t),
   usage: () => calls.push("usage"),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
   signinSettings: () => calls.push("signinSettings"),
@@ -104,7 +106,10 @@ eq(at("#/runs"), "runs ", "runs without a filter");
 eq(at("#/runs/failed"), "runs failed", "runs with a filter");
 eq(at("#/new"), "harness ", "a new harness");
 eq(at("#/harness/abc"), "harness abc", "a named harness");
-eq(at("#/runner/local"), "runner local", "a runner");
+eq(at("#/runner/local"), "runner local undefined", "a runner");
+eq(at("#/runner/local/images"), "runner local images", "a runner's tab");
+eq(at("#/tools"), "tools undefined", "the tools page");
+eq(at("#/tools/sets"), "tools sets", "the tools sets tab");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "usage", "the dashboard route");
@@ -118,6 +123,18 @@ eq(at("#/toString"), "notFound", "a prototype name");
 eq(at("#/hasOwnProperty"), "notFound", "another prototype name");
 eq(at("#/nope/deep/thing"), "notFound", "an unknown page");
 eq(at("#/%%/"), "notFound", "an undecodable part");
+// The breadcrumb names the page, with the sidebar's group in front when the
+// route lives in one. The bare address - and home - is the word Home alone,
+// as the mockup draws it; an unknown address keeps the product's name.
+const cr = (parts) => crumbFor(parts).map((c) => c.label).join(" › ");
+eq(cr([""]), "Home", "the bare address's crumb");
+eq(cr(["home"]), "Home", "the home address's crumb");
+eq(cr(["runners"]), "Setup › Runners", "a setup page's crumb");
+eq(cr(["agent", "r1"]), "Agents › r1", "an agent page's crumb names the agent");
+eq(cr(["runner", "r1"]), "Setup › Runners › r1", "a runner page's crumb names the runner");
+eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
+eq(cr(["devices"]), "Account › Devices", "the account's crumb");
+eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
 }
@@ -314,7 +331,7 @@ const api = async (method, path) => {
 const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} };
 const mount = document.createElement("body");
 const shell = mountShell(deps, mount);
-const area = find(mount, ".nav-agents");
+const area = find(mount, ".nav-fold-box");
 
 // Nothing to show is a fact worth saying, not a blank space.
 await shell.refreshAgents();
@@ -407,11 +424,330 @@ func TestAgentPage(t *testing.T) {
 	runViewTest(t, agentBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
-// TestAgentsPage checks the list of every agent: what each one is doing,
-// the search box and the filter chips that narrow it, and what a newcomer
-// sees before there is anything.
-func TestAgentsPage(t *testing.T) {
+// TestAgentsListUsesTheTable checks the list of every agent as the mockup
+// draws it: the figures, the tabs, the search and the filters, the table
+// with its pills, risk badges and mono model names, problems first, a row
+// that opens the agent, and a footer that counts and pages.
+func TestAgentsListUsesTheTable(t *testing.T) {
 	runViewTest(t, agentsBody, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
+// TestAgentsPaintThenLoads pins the fix for the figures that counted an
+// empty list: the agents page paints the sidebar's last answer first and
+// then still runs its own reads, because the poll carries the agents but
+// only load() fetches the jobs and the spend of today.
+func TestAgentsPaintThenLoads(t *testing.T) {
+	body := `
+const { paintThenLoad } = await import(new URL("__AGENTS_JS__"));
+const calls = [];
+const page = {
+  set: (...a) => calls.push(["set", a]),
+  load: async () => calls.push(["load", []]),
+};
+const cached = { agents: [{ name: "warm" }], errors: { r: "unreachable" } };
+// A warm cache paints, and the page's own reads still run: skipping them
+// left "Runs today" at 0 while the rows, fed by the poll, showed runs.
+await paintThenLoad(page, cached);
+const order = calls.map((c) => c[0]).join(",");
+if (order !== "set,load") throw new Error("warm cache: wanted set,load got " + order);
+const painted = calls[0][1];
+if (painted.length !== 2 || painted[0].length !== 1 || painted[0][0].name !== "warm") {
+  throw new Error("the cache's agents are not what the set got");
+}
+if (painted[1] !== cached.errors) throw new Error("the set did not get the cache's errors");
+// A cold start loads without painting anything.
+calls.length = 0;
+await paintThenLoad(page, null);
+if (calls.map((c) => c[0]).join(",") !== "load") throw new Error("cold start painted or skipped the load");
+console.log("OK");
+`
+	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
+// TestAgentsOpenSessionsLine checks the agents page's one line over the
+// figures: the open sessions across the whole list, counted, and a link
+// into the runs list narrowed to exactly them.
+func TestAgentsOpenSessionsLine(t *testing.T) {
+	body := `
+const { agentsView } = await import(new URL("__AGENTS_JS__"));
+globalThis.location = { hash: "#/agents" };
+const J = (id, state) => ({ id, harness: "tree-version", runner: "local", state,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z" });
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [{ name: "tree-version", status: "needs_you", runner: "local" }], errors: {} };
+  if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval")], errors: {} };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const root = document.createElement("div");
+const view = agentsView({
+  h, api, fmtTime: (s) => String(s || ""), say: () => {}, fail: (e) => { throw e; },
+  remote: false, confirmRun: async () => true, crumb: () => {},
+}, { root });
+await view.load();
+const link = walk(root).find((c) => c.tagName === "a" && (c.textContent || "").includes("open sessions"));
+if (!link) throw new Error("no open sessions line: " + root.textContent);
+if (link.textContent !== "2 open sessions →") throw new Error("the line says: " + link.textContent);
+if (link.getAttribute("href") !== "#/runs/needs_you") throw new Error("the link goes to " + link.getAttribute("href"));
+console.log("OK");
+`
+	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
+// TestRunsOpenSessionsAndQueuedReason checks the runs page's slot story:
+// the queued run wears why it is queued - which runner is full and who
+// holds its slots, the open sessions named as such - and every open
+// session's row carries the act that ends it.
+func TestRunsOpenSessionsAndQueuedReason(t *testing.T) {
+	runViewTest(t, `
+const { jobsView, runsURL } = await import(new URL("__RUNS_JS__"));
+globalThis.location = { hash: "#/runs" };
+const J = (id, harness, state, extra) => Object.assign({
+  id, harness, runner: "local", state,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z",
+}, extra || {});
+// Two open sessions of one agent hold the local runner's two slots; a
+// third run is queued behind them.
+const JOBS = [
+  J("s1", "tree-version", "waiting", { session: true, lastEvent: "2026-12-17T23:37:00Z" }),
+  J("s2", "tree-version", "awaiting_approval", { session: true }),
+  J("q1", "third", "queued", { started: "" }),
+];
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners?status=false") return [{ name: "local" }];
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", maxConcurrent: 2, running: 2, queued: 1, waiting: 2 } }];
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const root = document.createElement("div");
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+const ui = {
+  h, api,
+  set: (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+    }
+  },
+  show: (...kids) => { root.replaceChildren(...kids.flat().filter((k) => k && k.nodeType === 1)); },
+  fail: (err) => { throw err; },
+  every: () => {},
+  fmtWhen: (s) => (s ? "T" : "—"),
+  fmtDuration: () => "—",
+  fmtUsage: () => "—",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  say: () => {},
+};
+await jobsView(ui, "", "");
+await new Promise((r) => setTimeout(r, 10));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td"
+  && !(tr.className || "").toString().split(" ").includes("row-sub"));
+if (rows().length !== 3) throw new Error("the list has " + rows().length + " rows");
+// The queued run's slot story is a full-width line under its row: the
+// names linked and grouped, the open sessions said once at the end.
+const subs = () => byTag(root, "tr").filter((tr) => (tr.className || "").toString().split(" ").includes("row-sub"));
+if (subs().length !== 1) throw new Error("the list has " + subs().length + " sub-rows");
+const sub = subs()[0];
+const wantShort = "waiting for a free slot on local · 2 of 2 in use by tree-version ×2 (2 sessions waiting for you)";
+if (!text(sub).includes(wantShort)) throw new Error("the sub-row wears no short slot story: " + text(sub));
+const subLinks = byTag(sub, "a");
+if (subLinks.length !== 1 || subLinks[0].getAttribute("href") !== "#/agent/tree-version") {
+  throw new Error("the sub-row's name does not link to the agent");
+}
+// The long story stays in the pill's title, and the queued pill is grey:
+// green reads as working, and a queued run is not working yet.
+const q = rows().find((tr) => text(tr).includes("third"));
+const pillEl = byTag(q, "span").find((s) => (s.className || "").toString().split(" ").includes("pill"));
+if (!pillEl) throw new Error("the queued row wears no pill");
+if (!(pillEl.className || "").toString().split(" ").includes("mute")) throw new Error("the queued pill is not grey: " + pillEl.className);
+const wantLong = "waiting for a free slot on local: 2 of 2 in use by tree-version ×2 (session waiting for you).";
+if (!String(pillEl.getAttribute("title") || "").includes(wantLong)) {
+  throw new Error("the pill's title wears no long story: " + pillEl.getAttribute("title"));
+}
+// The open sessions wear the waiting word and the act that ends them.
+const s1 = rows().find((tr) => text(tr).includes("tree-version") && text(tr).includes("waits for you"));
+if (!s1) throw new Error("no waiting session row: " + rows().map(text).join(" | "));
+const menu = byTag(s1, "button").find((b) => String(b.getAttribute("aria-label") || "").startsWith("More for"));
+if (!menu) throw new Error("an open session row carries no menu");
+menu.click();
+const end = byTag(document.body, "button").find((b) => b.textContent === "End session");
+if (!end) throw new Error("the menu carries no End session");
+end.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/local/jobs/s1/end")) throw new Error("End session posted nothing: " + posted.join(","));
+// The address the agents page links to is a real view of this list.
+if (runsURL("needs_you") !== "#/runs/needs_you") throw new Error("runsURL: " + runsURL("needs_you"));
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
+// TestAgentPageOpenSessions checks the agent page's open sessions line:
+// every session of the agent that waits for a person is named by its start
+// time, the one the conversation shows is marked, and each wears its own
+// act that ends it.
+func TestAgentPageOpenSessions(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const J = (id, state) => ({ id, harness: "my agent", runner: "r", state, session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z" });
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [J("s1", "waiting"), J("s2", "awaiting_approval")], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 2, waiting: 2 } }];
+  if (path === "/api/runners/r/jobs/s1") return J("s1", "waiting");
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.endsWith("/session")) return { events: [] };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const root = document.createElement("div");
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true,
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const line = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-open-line"));
+if (!line) throw new Error("no open sessions line: " + root.textContent.slice(0, 300));
+if (!line.textContent.includes("2 open sessions:")) throw new Error("the line does not count the sessions: " + line.textContent);
+const chips = byTag(line, "span").filter((c) => (c.className || "").toString().split(" ").includes("agent-open-chip"));
+if (chips.length !== 2) throw new Error("the line carries " + chips.length + " chips");
+const links = byTag(line, "a");
+if (links.length !== 2) throw new Error("the line carries " + links.length + " ways into the conversations");
+if (links[0].getAttribute("href") !== "#/agent/my%20agent/r/s1") throw new Error("the link goes to " + links[0].getAttribute("href"));
+// The session the conversation below shows is the one marked: its chip
+// wears the outline and the word inside it.
+const shownChip = chips.find((c) => (c.className || "").toString().split(" ").includes("shown"));
+if (!shownChip || !shownChip.textContent.includes("shown")) throw new Error("the shown session is not marked: " + line.textContent);
+if (links[1].textContent.includes("shown")) throw new Error("the other session is marked shown too: " + links[1].textContent);
+const ends = byTag(line, "button").filter((b) => b.textContent === "End");
+if (ends.length !== 2) throw new Error("the line carries " + ends.length + " End acts");
+// Ending the second session ends that session, and only that one.
+ends[1].click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/r/jobs/s2/end")) throw new Error("End session posted nothing: " + posted.join(","));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestRunNowOpenSessionGate checks the decision a run now on an agent that
+// already has a session open is: continuing that session is the safe way
+// through and the first button, starting anyway says what it costs, and
+// cancel starts nothing.
+func TestRunNowOpenSessionGate(t *testing.T) {
+	runViewTest(t, `
+const { makeAgentRunner } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agents" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const S1 = { id: "s1", harness: "my agent", runner: "r", state: "waiting", session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z" };
+const posted = [];
+const api = async (method, path, body) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [S1], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 1 } }];
+  if (path === "/api/runs") return { id: "n1", runner: "r" };
+  return {};
+};
+let seen = null;
+globalThis.onShowModal = (d) => {
+  if (d.id !== "ask") return;
+  const btns = [...d.childNodes[d.childNodes.length - 1].childNodes];
+  seen = { labels: btns.map((b) => b.textContent), primary: btns[0].className, note: d.childNodes[0].textContent || "" };
+  const want = globalThis.__answer;
+  (btns.find((b) => b.textContent === want) || btns[0]).click();
+};
+const runner = makeAgentRunner({
+  h, api, say: () => {}, fail: (e) => { throw e; }, harness: "my agent", remote: false,
+  confirmRun: async () => true, getKnown: () => ({ runner: "r" }),
+});
+// The dialog says which, and the safe way through is the first button.
+globalThis.__answer = "Continue the open session";
+await runner.runNow();
+if (!seen || seen.labels.join("|") !== "Continue the open session|Start a new run anyway|Cancel") {
+  throw new Error("the dialog wears: " + JSON.stringify(seen));
+}
+if (seen.primary !== "primary") throw new Error("the first button is not the primary: " + seen.primary);
+if (!seen.note.includes("1 of 2 free on r")) throw new Error("the note says: " + seen.note);
+if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("continue jumped to " + location.hash);
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("continue started a run");
+// Starting anyway starts the run, through the ordinary confirmation.
+posted.length = 0; seen = null; location.hash = "#/agents";
+globalThis.__answer = "Start a new run anyway";
+await runner.runNow();
+if (!posted.includes("POST /api/runs")) throw new Error("start anyway posted nothing: " + posted.join(","));
+// Cancel starts nothing and moves nowhere.
+posted.length = 0; seen = null; location.hash = "#/agents";
+globalThis.__answer = "Cancel";
+await runner.runNow();
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("cancel started a run");
+if (location.hash !== "#/agents") throw new Error("cancel moved: " + location.hash);
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestHomeCountsOpenSessions checks Home's waiting card counts the
+// sessions and not the agents: two open sessions of one agent are two
+// rows, the number in the head, and the approval on the row that holds it.
+func TestHomeCountsOpenSessions(t *testing.T) {
+	runViewTest(t, `
+const { homeView } = await import(new URL("__HOME_JS__"));
+globalThis.location = { hash: "#/" };
+const S1 = { id: "s1", harness: "tree-version", runner: "r", state: "waiting", session: true,
+  created: "2026-12-17T23:37:00Z", started: "2026-12-17T23:37:00Z" };
+const S2 = { id: "s2", harness: "tree-version", runner: "r", state: "awaiting_approval", session: true,
+  created: "2026-12-17T23:40:00Z", started: "2026-12-17T23:40:00Z" };
+const ASK = { id: "ap1", jobId: "s2", runner: "r", harness: "tree-version", actions: ["http.post"],
+  method: "POST", host: "api.github.com", path: "/x", details: [], expires: "2026-12-18T01:00:00Z" };
+const api = async (method, path) => {
+  if (path === "/api/runners") return [];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/agents") return { agents: [{ name: "tree-version", status: "needs_you", job: "s2", runner: "r" }], errors: {} };
+  if (path === "/api/approvals") return { approvals: [ASK] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/jobs") return { jobs: [S1, S2], errors: {} };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const root = document.createElement("div");
+const deps = {
+  h, api, plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  openConfirm: async () => true, go: () => {}, say: () => {}, fail: (e) => { throw e; },
+};
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const head = byTag(root, "h2").find((c) => (c.textContent || "").includes("Waiting for you"));
+if (!head || !text(head).includes("· 2 sessions")) throw new Error("the head says: " + (head ? text(head) : "nothing"));
+const rowsIn = byTag(root, "div").filter((d) => (d.className || "").toString().split(" ").includes("home-wait-row"));
+if (rowsIn.length !== 2) throw new Error("the card lists " + rowsIn.length + " rows");
+const askRow = rowsIn.find((r) => text(r).includes("api.github.com"));
+if (!askRow || !text(askRow).includes("wants to reach")) throw new Error("no approval row");
+if (!byTag(askRow, "button").some((b) => b.textContent === "Allow")) throw new Error("the approval row carries no Allow");
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
 }
 
 // TestHomePage checks the first page a new person sees: the one question,
@@ -420,6 +756,178 @@ func TestAgentsPage(t *testing.T) {
 func TestHomePage(t *testing.T) {
 	runViewTest(t, homeBody, map[string]string{"HOME_JS": "home.js"})
 }
+
+// TestHomeShowsTheNewLayout: Home leads with the question and the box, the
+// choices are chips that carry their whole value (a long model name and the
+// host beside it), the three cards say what waits, what today cost and what
+// the runners are doing, and the recent list shows the last runs.
+func TestHomeShowsTheNewLayout(t *testing.T) {
+	runViewTest(t, homeNewBody, map[string]string{"HOME_JS": "home.js"})
+}
+
+// TestHomeStacksItsBlocksWithAir checks the stylesheet spaces the hero, the
+// cards row and the recent list 20px apart, as the mockup has them: the
+// blocks must never touch, and Home owns that stack inside its wrapper.
+func TestHomeStacksItsBlocksWithAir(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	i := strings.Index(src, ".home-root")
+	if i < 0 {
+		t.Fatal("style.css no longer has the .home-root rule")
+	}
+	open := strings.Index(src[i:], "{")
+	if open < 0 {
+		t.Fatal("style.css no longer has the .home-root rule")
+	}
+	block := src[i : i+open+strings.Index(src[i+open:], "}")+1]
+	if !strings.Contains(block, "flex-direction: column") {
+		t.Fatal(".home-root no longer stacks its blocks in a column: " + block)
+	}
+	if !strings.Contains(block, "gap: 20px") {
+		t.Fatal(".home-root no longer spaces its blocks 20px apart: " + block)
+	}
+}
+
+const homeNewBody = `
+const { homeView } = await import(new URL("__HOME_JS__"));
+const all = (el, cls) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (!c.childNodes) continue;
+      if ((c.className || "").split(" ").includes(cls)) out.push(c);
+      w(c);
+    }
+  })(el);
+  return out;
+};
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      w(c);
+    }
+  })(el);
+  return out;
+};
+
+const LONGMODEL = "claude-sonnet-5-5-with-a-very-long-name-that-must-not-be-cut";
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "hcc-dev", status: { target: "server:hcc-dev" } }];
+  if (path === "/api/providers") return { providers: [{ name: "anth", type: "anthropic", url: "https://api.anthropic.com", credential: "k" }] };
+  if (path === "/api/providers/anth/models") return { models: [{ id: LONGMODEL }] };
+  if (path === "/api/agents") return {
+    agents: [{ name: "ask", status: "needs_you", approvals: 1, runner: "hcc-dev", job: "job-1" }],
+    errors: {},
+    today: { costUSD: 1.5, tokens: 10, known: true },
+  };
+  if (path === "/api/approvals") return { approvals: [{ id: "ap-1", runner: "hcc-dev", jobId: "job-1" }] };
+  if (path === "/api/jobs") return { jobs: [
+    { id: "job-1", harness: "ask", runner: "hcc-dev", state: "awaiting_approval", started: new Date().toISOString() },
+    { id: "job-0", harness: "done", runner: "hcc-dev", state: "succeeded", started: new Date(Date.now() - 3600e3).toISOString() },
+  ] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+let went = "";
+const deps = {
+  h, api,
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+  plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
+  openConfirm: () => {},
+  go: (hash) => { went = hash; },
+  say: () => {},
+  fail: () => {},
+  fmtTime: (s) => String(s).slice(11, 16),
+};
+const root = document.createElement("div");
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 0));
+
+// The wrapper owns the stack: the hero, the cards row and the recent list
+// must not touch, so the wrapper wears the class the stylesheet spaces.
+if (!(root.className || "").split(" ").includes("home-root")) {
+  throw new Error("the Home wrapper does not stack its blocks: " + root.className);
+}
+
+// The question and the box to answer it.
+if (!hasText(root, "What should an agent do?")) throw new Error("Home does not ask the question");
+const box = byTag(root, "textarea")[0];
+if (!box) throw new Error("there is no box to write in");
+
+// The choices are chips, and every one of them is there.
+const chips = all(root, "chip");
+for (const label of ["Runs on", "Model connection", "Model", "When", "Tools"]) {
+  if (!chips.some((c) => c.textContent.includes(label))) throw new Error("no chip for " + label);
+}
+// The model chip carries the whole name and the host beside it: a cut name
+// is a name a person cannot check.
+const modelChip = chips.find((c) => c.textContent.includes("Model") && !c.textContent.includes("Model connection"));
+if (!modelChip || !modelChip.textContent.includes(LONGMODEL)) {
+  throw new Error("the model chip cuts the name: " + (modelChip && modelChip.textContent));
+}
+if (!modelChip.textContent.includes("api.anthropic.com")) throw new Error("the model chip does not say where the model lives");
+// A 65-character name appears in full on the chip: nothing in this page may
+// cut a name, because a cut name is a name a person cannot check.
+const modelBtn = byTag(root, "button").find((b) => String(b.className || "").split(" ").includes("model-value"));
+if (!modelBtn || modelBtn.textContent !== LONGMODEL) {
+  throw new Error("the model chip cuts a long name: " + (modelBtn && modelBtn.textContent));
+}
+// The mockup's order in every chip: label, name, host in small muted words,
+// and the caret last. The caret ends the sentence; it is never a word in the
+// middle of it.
+for (const c of chips) {
+  const ks = (c.childNodes || []).filter((n) => n.tagName !== undefined);
+  if (!ks.length) continue;
+  const lastK = ks[ks.length - 1];
+  if (!(lastK.className || "").split(" ").includes("chip-caret")) {
+    throw new Error("a chip does not end with its caret: " + c.textContent);
+  }
+}
+const modelKids = (modelChip.childNodes || []).filter((n) => n.tagName !== undefined);
+const hostIdx = modelKids.findIndex((n) => (n.className || "").split(" ").includes("chip-host"));
+if (hostIdx < 0) throw new Error("the model chip does not name its host");
+if (hostIdx !== modelKids.length - 2) {
+  throw new Error("the host does not come before the caret: " + modelChip.textContent);
+}
+// The Tools chip says what Home grants - nothing - in plain words like every
+// other chip value, and one press opens the form. A button, not a link: a
+// link would wear the accent blue the mockup does not write.
+const tools = all(root, "chip-tools")[0];
+if (!tools || !tools.textContent.includes("none")) throw new Error("the Tools chip does not say none");
+if (String(tools.tagName).toUpperCase() !== "BUTTON") throw new Error("the Tools chip is not a button: " + tools.tagName);
+tools.click();
+if (went !== "#/new") throw new Error("the Tools chip does not open the form: " + went);
+
+// An example puts its sentence in the box.
+const idea = all(root, "idea")[0];
+if (!idea) throw new Error("there are no examples to start from");
+idea.click();
+if (box.value !== idea.textContent) throw new Error("an example did not reach the box");
+
+// The three cards and the recent list.
+for (const t of ["Waiting for you", "Today", "Runners", "Recent activity"]) {
+  if (!hasText(root, t)) throw new Error("the page has no " + t);
+}
+if (!hasText(root, "It is waiting for you")) throw new Error("the waiting card does not say why");
+if (!hasText(root, "$1.50")) throw new Error("the spend card is wrong");
+// The decision is one click away, under the name.
+const decide = all(root, "home-decide")[0];
+if (!decide || !decide.textContent.includes("Allow") || !decide.textContent.includes("Deny")) {
+  throw new Error("the waiting card offers no decision");
+}
+// Recent activity lists the runs, newest first.
+const list = all(root, "home-recent-list")[0];
+if (!list || list.childNodes.length !== 2) throw new Error("the recent list is wrong");
+if (list.textContent.indexOf("ask") > list.textContent.indexOf("done")) {
+  throw new Error("the recent list is not newest first");
+}
+console.log("OK");
+`
 
 // TestHomeConfirmClosesTheDialog pins hcc-bihk: pressing Start (or Edit
 // details) on the Home confirmation navigates to the agent or harness
@@ -484,6 +992,9 @@ class El {
     this.listeners = {};
     this.className = "";
     this._text = "";
+    // Views set inline style (the prompt box grows with what is typed); the
+    // stub keeps the object so nothing crashes on it.
+    this.style = {};
     // A details element starts closed, as in a browser: views set .open
     // and a person's toggle moves it.
     if (tag === "details") this.open = false;
@@ -527,7 +1038,18 @@ class El {
       if (!parts.includes(c)) parts.push(c);
       this.className = parts.join(" ");
     },
+    remove: (c) => {
+      const parts = (this.className || "").split(" ").filter((p) => p && p !== c);
+      this.className = parts.join(" ");
+    },
     contains: (c) => (this.className || "").split(" ").includes(c),
+    // toggle(name, force) as a browser's does: force says the state, and
+    // without it the class flips.
+    toggle: (c, force) => {
+      const on = force === undefined ? !this.classList.contains(c) : Boolean(force);
+      if (on) this.classList.add(c); else this.classList.remove(c);
+      return on;
+    },
   };
 
   get value() {
@@ -548,6 +1070,9 @@ class El {
     // attribute: the page (and this stub's harness) assigns it directly.
     if (k === "open" && this.tagName === "details") { this.open = v !== false && v !== "false"; return; }
     this.attrs[k] = String(v);
+    // A browser reflects the class attribute onto className; icon() sets
+    // the class that way, and the stub's queries read className.
+    if (k === "class") this.className = String(v);
     // (kept for readability: the branch above returns early)
     // A browser reflects a few attributes onto the element: the views
     // read type back after setting it, like the eye button does. For a
@@ -584,15 +1109,65 @@ class El {
     };
     return walk(this);
   }
+  // querySelectorAll: the same ".class" form as querySelector, every
+  // match depth-first, in document order.
+  querySelectorAll(sel) {
+    if (!sel.startsWith(".")) throw new Error("the stub's querySelectorAll only knows .class: " + sel);
+    const want = sel.slice(1);
+    const out = [];
+    const walk = (el) => {
+      for (const c of el.childNodes) {
+        if (c.nodeType !== 1) continue;
+        if ((c.className || "").split(" ").includes(want)) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
-  // A browser fires nothing on a disabled control.
-  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {} }); }
+  // A browser fires nothing on a disabled control, and a click event
+  // carries the methods a view may call on it (the row menu's trigger
+  // stops its click from reaching the row underneath).
+  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {}, stopPropagation() {} }); }
   removeChild(c) {
     const i = this.childNodes.indexOf(c);
     if (i < 0) return c;
     this.childNodes.splice(i, 1);
     c.parent = null;
     return c;
+  }
+  // remove() detaches the element from its parent, the way a browser's
+  // does: the row menu lifts its list onto the body and takes it away.
+  remove() { if (this.parent) this.parent.removeChild(this); }
+  // contains(): is this element the one, or one of its descendants? The
+  // row menu asks it of a press that may have landed outside the list.
+  contains(n) {
+    if (n === this) return true;
+    return (this.childNodes || []).some((c) => c.contains && c.contains(n));
+  }
+  // closest(): the nearest ancestor (or self) matching a simple selector -
+  // the row guard asks a click's target whether it landed inside one of
+  // the row's own controls. The selectors it knows: a tag, .class and
+  // [attr=value], comma separated.
+  closest(sel) {
+    const parts = String(sel).split(",").map((s) => s.trim()).filter(Boolean);
+    const hit = (el) => parts.some((p) => {
+      if (p.startsWith("[")) {
+        const m = /^\[([\w-]+)=([\w-]+)\]$/.exec(p);
+        return !!m && el.getAttribute(m[1]) === m[2];
+      }
+      if (p.startsWith(".")) return (el.className || "").split(" ").includes(p.slice(1));
+      return el.tagName === p.toLowerCase();
+    });
+    for (let n = this; n; n = n.parent) if (hit(n)) return n;
+    return null;
+  }
+  // getBoundingClientRect(): the measured box. A test gives an element one
+  // through _rect; without one the box is empty, and the views that place
+  // themselves (the row menu) do their arithmetic on it.
+  getBoundingClientRect() {
+    return this._rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
   }
   focus() { document.activeElement = this; }
   fire(k, ev) { for (const fn of this.listeners[k] || []) fn(ev || {}); }
@@ -622,13 +1197,17 @@ class El {
 globalThis.document = {
   activeElement: null,
   listeners: {},
+  // The theme lives on <html data-theme>; the stub gives it a dataset.
+  documentElement: { dataset: {} },
   // The root and the dialog: views reach the dialog by id, and a page
   // that mounts into a root finds one here.
   body: new El("body"),
   getElementById: () => null,
   createElement: (tag) => new El(tag),
+  createElementNS: (_ns, tag) => new El(tag),
   createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
   addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); },
+  removeEventListener(k, fn) { const a = this.listeners[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
 };
 // fireKey stands for a key pressed while nothing in particular has focus.
 const fireKey = (key) => {
@@ -643,6 +1222,14 @@ globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes
 // A view may add a window listener (hashchange); the stub keeps them.
 globalThis.window = { _l: {}, addEventListener(k, fn) { (this._l[k] = this._l[k] || []).push(fn); },
   removeEventListener(k, fn) { const a = this._l[k] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
+// A page deep-links its tab through the hash; the stub records the last one.
+globalThis.history = { url: null, replaceState(_s, _t, u) { this.url = u; } };
+// theme.js reads and writes localStorage. Without a stub, node's experimental
+// localStorage prints a warning to stderr, which lands in the captured output
+// and breaks the "stdout is exactly OK" check. A test that needs its own book
+// redefines this.
+globalThis.localStorage = { _s: {}, getItem(k) { return k in this._s ? this._s[k] : null; },
+  setItem(k, v) { this._s[k] = String(v); }, removeItem(k) { delete this._s[k]; } };
 
 // h mirrors the page's own helper: elements, attributes and text only.
 function h(tag, attrs, ...children) {
@@ -806,15 +1393,15 @@ console.log("OK");
 const shellBody = `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 
-// Sections are flat children of the agents area: a heading, then its rows.
-const sectionRows = (area, title) => {
-  let cur = null;
-  const out = [];
-  for (const c of area.childNodes) {
-    if ((c.className || "").includes("nav-sec")) cur = c.textContent;
-    else if (cur === title && (c.className || "").includes("nav-agent")) out.push(c);
-  }
-  return out;
+// hasClass reads a class from either road: h() sets .className, while an
+// icon built with createElementNS sets the class attribute. Both count.
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+// The agents fold is one sub-list under "Agents": every agent row lives in
+// the .nav-sub, in order, and there are no group labels.
+const subRows = (area) => {
+  const sub = area.childNodes.find((c) => hasClass(c, "nav-sub"));
+  return sub ? sub.childNodes.filter((c) => hasClass(c, "nav-agent")) : [];
 };
 
 let killed = 0;
@@ -843,6 +1430,8 @@ for (let i = 0; i < 10; i++) {
     finished: "2026-12-01T0" + i + ":00:00Z" }));
 }
 const api = async (method, path) => {
+  if (path === "/api/version") return { version: "v0.1.6" };
+  if (path === "/api/account") return { name: "HW" };
   if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
   return { agents, errors: {} };
 };
@@ -850,36 +1439,70 @@ const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => { 
 
 const mount = document.createElement("body");
 const shell = mountShell(deps, mount);
+await new Promise((r) => setTimeout(r, 0));
+// The foot's name and version arrive when the app is signed in - in the
+// real app, startApp() calls startFoot(); the test plays that part here.
+shell.startFoot();
+await new Promise((r) => setTimeout(r, 0));
 
 const sidebar = find(mount, ".sidebar");
 if (!sidebar) throw new Error("there is no sidebar");
-for (const label of ["New agent", "Agents", "Schedules", "Settings"]) {
+// The brand is the mark, the short name and the version on one line; the
+// full name rides in the link's title, as the sign-in page says it too.
+if (!hasText(sidebar, "hcc")) throw new Error("the brand is not the short name");
+const brand = find(sidebar, ".brand");
+if (!brand || brand.getAttribute("title") !== "Harness Control Center") {
+  throw new Error("the brand does not carry the full name");
+}
+if (!walk(brand).some((c) => hasClass(c, "brand-mark"))) throw new Error("the brand has no mark");
+// The badge wears the version the API answered with, on the same line.
+const ver = find(sidebar, ".brand-ver");
+if (!ver || ver.hidden === true || ver.textContent !== "v0.1.6") {
+  throw new Error("the version badge is wrong: " + (ver && ver.textContent));
+}
+// The foot wears the owner's name, from the Control Center's own setting.
+const accName = find(sidebar, ".account-name");
+if (!accName || accName.textContent !== "HW") {
+  throw new Error("the foot does not wear the owner's name: " + (accName && accName.textContent));
+}
+// The nav items are the destinations, each with an icon in front.
+for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "Network",
+  "Secrets & variables", "Tools", "Dashboard"]) {
   if (!hasText(sidebar, label)) throw new Error("the sidebar has no " + label);
 }
-if (!find(sidebar, "#stop-all")) throw new Error("the kill switch is not in the sidebar");
+const navItems = walk(sidebar).filter((c) => hasClass(c, "nav-item") && !hasClass(c, "nav-agent")
+  && !hasClass(c, "nav-all") && !hasClass(c, "nav-more"));
+if (navItems.length !== 10) throw new Error("the sidebar has " + navItems.length + " nav items, want 10");
+if (!navItems.every((a) => walk(a).some((c) => hasClass(c, "nav-ico")))) {
+  throw new Error("a nav item has no icon");
+}
 
-// Narrow screens: the sidebar folds behind a menu button, but the kill
-// switch must still be reachable without opening it.
+// The kill switch lives on the top bar, never inside the sidebar or the menu.
 const bar = find(mount, ".bar");
-if (!bar) throw new Error("there is no header for narrow screens");
-const menu = find(bar, ".nav-menu");
-if (!menu) throw new Error("the header has no menu button");
-if (menu.getAttribute("aria-expanded") !== "false") throw new Error("the menu starts open");
-if (!find(bar, "#stop-all-compact")) throw new Error("the kill switch is hidden behind the menu");
-menu.click();
-if (menu.getAttribute("aria-expanded") !== "true") throw new Error("the menu button does not open");
-if (!(sidebar.className || "").includes("open")) throw new Error("opening the menu did not show the sidebar");
-// A menu that covers the screen has to bring the keyboard with it.
-const inside = (el) => { for (let n = el; n; n = n.parent) if (n === sidebar) return true; return false; };
-if (!inside(document.activeElement)) throw new Error("opening the menu left the keyboard outside it");
-menu.click();
-if (menu.getAttribute("aria-expanded") !== "false") throw new Error("the menu button does not close");
-if (document.activeElement !== menu) throw new Error("closing the menu left the keyboard in a hidden drawer");
+if (!bar) throw new Error("there is no top bar");
+const stop = find(mount, "#stop-all");
+if (!stop) throw new Error("the kill switch is missing");
+if (walk(bar).indexOf(stop) < 0) throw new Error("the kill switch is not on the bar");
+if (walk(sidebar).indexOf(stop) >= 0) throw new Error("the kill switch is inside the sidebar");
+// It says what it does, in words as well as in an icon, so a newcomer does
+// not have to guess at a red square.
+const stopLabel = find(stop, ".stop-label");
+if (!stopLabel || stopLabel.textContent !== "Stop all") {
+  throw new Error("the kill switch does not say what it does: " + stop.textContent);
+}
+if (stop.getAttribute("aria-label") !== "Stop all") throw new Error("the kill switch has no accessible name");
+if (!stop.getAttribute("title")) throw new Error("the kill switch has no explanation");
+stop.click();
+if (killed !== 1) throw new Error("the kill switch did not reach the kill action: " + killed);
 
-// Both kill switches reach the same action.
-find(bar, "#stop-all-compact").click();
-find(sidebar, "#stop-all").click();
-if (killed !== 2) throw new Error("the kill switches did not reach the kill action: " + killed);
+// The menu button folds the sidebar on a narrow screen, and closes again.
+const menu = find(bar, ".nav-menu");
+if (!menu) throw new Error("the bar has no menu button");
+if (menu.getAttribute("aria-expanded") !== "false") throw new Error("the menu starts open");
+menu.click();
+if (!(sidebar.className || "").includes("open")) throw new Error("opening the menu did not show the sidebar");
+menu.click();
+if ((sidebar.className || "").includes("open")) throw new Error("the menu button does not close");
 
 // Pages render into the shell's main area, and the approvals banner and the
 // notice stay above it.
@@ -889,98 +1512,40 @@ if (bodyCol.childNodes.indexOf(shell.view) < bodyCol.childNodes.indexOf(find(mou
   throw new Error("the approvals banner is not above the page");
 }
 
+// The agents fold reads as one sub-list under "Agents": no group labels, the
+// order kept (what waits, then what runs, then the rest), and short.
 await shell.refreshAgents();
-const area = find(sidebar, ".nav-agents");
-const heads = area.childNodes.filter((c) => (c.className || "").includes("nav-sec")).map((c) => c.textContent);
-if (heads[0] !== "Needs you (1)") throw new Error("the first section is " + JSON.stringify(heads));
-if (!heads.includes("Running (1)")) throw new Error("there is no Running section: " + JSON.stringify(heads));
-if (!heads.includes("Recent")) throw new Error("there is no Recent section: " + JSON.stringify(heads));
-const needRows = sectionRows(area, "Needs you (1)");
-if (needRows.length !== 1 || !needRows[0].textContent.includes("ask")) {
-  throw new Error("Needs you holds " + needRows.map((r) => r.textContent).join("/"));
+const area = find(sidebar, ".nav-fold-box");
+if (walk(sidebar).some((c) => hasClass(c, "nav-sec"))) {
+  throw new Error("the fold still carries group labels");
 }
-// The hint says how much there is to do, not just that there is something.
-if (!needRows[0].textContent.includes("1 approval")) {
-  throw new Error("the hint does not say how much waits: " + needRows[0].textContent);
+const sub = find(sidebar, ".nav-sub");
+if (!sub) throw new Error("the agents are not a sub-list under Agents");
+if (area.childNodes.length !== 1 || area.childNodes[0] !== sub) {
+  throw new Error("the fold holds more than the one sub-list");
 }
-if (needRows[0].getAttribute("href") !== "#/agent/ask") {
-  throw new Error("an agent row does not open its agent page: " + needRows[0].getAttribute("href"));
+const rows = subRows(area);
+const names = rows.map((r) => r.textContent);
+if (!names[0].includes("ask") || !names[1].includes("busy")) {
+  throw new Error("the order is not needs-you then running: " + names.join("/"));
 }
-if (sectionRows(area, "Running (1)").map((r) => r.textContent).join() !== "busy") {
-  throw new Error("Running holds the wrong agents");
+// The badge says how much there is to do, not just that there is something.
+const badge0 = walk(rows[0]).find((c) => hasClass(c, "nav-badge"));
+if (!badge0 || badge0.textContent !== "1"
+  || !String(badge0.getAttribute("title") || "").includes("1 approval")) {
+  throw new Error("the badge does not say how much waits: " + names[0]);
 }
-// Recent stays short so the sidebar fits one screen, and what waits for a
-// person is never hidden by that cut.
-const recent = sectionRows(area, "Recent");
-if (recent.length !== 8) throw new Error("Recent shows " + recent.length + " rows, want 8");
+if (rows[0].getAttribute("href") !== "#/agent/ask") {
+  throw new Error("an agent row does not open its agent page: " + rows[0].getAttribute("href"));
+}
+// The sub-list stays short so the sidebar fits one screen: what waits and
+// what runs, then the five most recently used. "All agents (N)" says the
+// rest; there is no "+N more" line.
+if (rows.length !== 7) throw new Error("the sub-list shows " + rows.length + " rows, want 7");
+if (walk(sub).some((c) => hasClass(c, "nav-more"))) throw new Error("the fold still counts what it cut");
 
-// Supervised agents sit under their supervisor in the sidebar, foldable,
-// and not listed a second time on their own.
-const fold = find(sidebar, ".nav-fold");
-if (!fold) throw new Error("a supervisor with agents has no fold under it");
-if (!hasText(fold, "worker")) throw new Error("the fold does not hold the supervised agent");
-if (!sectionRows(area, "Recent").some((r) => r.textContent.includes("boss"))) {
-  throw new Error("the supervisor is not listed where it finished");
-}
-if (sectionRows(area, "Recent").some((r) => r.textContent.includes("worker"))) {
-  throw new Error("the supervised agent is listed on its own as well");
-}
-const wLink = find(fold, ".nav-agent");
-if (!wLink || !String(wLink.getAttribute("href")).includes("worker")) {
-  throw new Error("the folded row does not link to the agent");
-}
-if (recent.some((r) => r.textContent.includes("ask"))) {
-  throw new Error("an agent that waits for you is also listed under Recent");
-}
-
-// A runner that stopped answering is named where its agents are missing,
-// and does not empty the rest of the sidebar.
-const mount5 = document.createElement("body");
-const shell5 = mountShell({ ...deps, api: async () => ({
-  agents: [AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" })],
-  errors: { "hcc-dev": "ssh: connection refused" },
-}) }, mount5);
-await shell5.refreshAgents();
-if (!hasText(find(mount5, ".nav-agents"), "hcc-dev")) {
-  throw new Error("a runner that stopped answering is not named");
-}
-if (!find(find(mount5, ".nav-agents"), ".nav-agent")) throw new Error("one dead runner emptied the sidebar");
-
-// The dot colour follows the run's outcome (hcc-gb8a): a run that ended well
-// is green, a failed run red, running green, waiting yellow, and an agent that
-// never ran or could not be read stays grey.
-const mount9 = document.createElement("body");
-const shell9 = mountShell({ ...deps, api: async () => ({
-  agents: [
-    AG("done", { runner: "local", jobState: "succeeded", finished: "2026-12-02T00:06:00Z" }),
-    AG("never", { runner: "local" }),
-    AG("lost", { status: "unknown" }),
-    AG("bad", { status: "failed", runner: "local", jobState: "failed" }),
-    AG("go", { status: "running", runner: "local", jobState: "running" }),
-    AG("wait", { status: "needs_you", runner: "local", jobState: "awaiting_approval" }),
-  ],
-  errors: {},
-}) }, mount9);
-await shell9.refreshAgents();
-const rowsOf = (el, out = []) => {
-  for (const c of el.childNodes || []) {
-    if ((c.className || "").includes("nav-agent")) out.push(c);
-    rowsOf(c, out);
-  }
-  return out;
-};
-const dotOf = {};
-for (const r of rowsOf(find(mount9, ".nav-agents"))) {
-  dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
-}
-for (const [name, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
-  if (!(dotOf[name] || "").split(" ").includes(want)) {
-    throw new Error("the dot for " + name + " is " + dotOf[name] + ", want " + want);
-  }
-}
-
-// The total is agents, not runs.
-if (find(sidebar, ".nav-count").textContent !== String(agents.length)) {
+// The total is agents, not runs, and it opens the agents page.
+if (find(sidebar, ".nav-count").textContent.trim() !== "(" + agents.length + ")") {
   throw new Error("All agents counts " + find(sidebar, ".nav-count").textContent);
 }
 if (find(sidebar, ".nav-all").getAttribute("href") !== "#/agents") {
@@ -999,20 +1564,65 @@ if (find(mount2, ".nav-name").childNodes.some((c) => c.tagName === "img")) {
   throw new Error("an agent name became an element");
 }
 
-// An unreachable runner is a sentence, not an error wall, and a count from
-// before the outage must not stay on screen as if it were now.
+// The dot colour follows the run's outcome: green for a good run, red for a
+// failed one, yellow for waiting, grey for never ran or unreadable.
+const mount9 = document.createElement("body");
+const shell9 = mountShell({ ...deps, api: async () => ({
+  agents: [
+    AG("done", { runner: "local", jobState: "succeeded", finished: "2026-12-02T00:06:00Z" }),
+    AG("never", { runner: "local" }),
+    AG("lost", { status: "unknown" }),
+    AG("bad", { status: "failed", runner: "local", jobState: "failed" }),
+    AG("go", { status: "running", runner: "local", jobState: "running" }),
+    AG("wait", { status: "needs_you", runner: "local", jobState: "awaiting_approval" }),
+  ],
+  errors: {},
+}) }, mount9);
+await shell9.refreshAgents();
+const rowsOf = (el, out = []) => {
+  for (const c of el.childNodes || []) {
+    if (hasClass(c, "nav-agent")) out.push(c);
+    rowsOf(c, out);
+  }
+  return out;
+};
+const dotOf = {};
+for (const r of rowsOf(find(mount9, ".nav-fold-box"))) {
+  dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
+}
+for (const [nm, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
+  if (!(dotOf[nm] || "").split(" ").includes(want)) {
+    throw new Error("the dot for " + nm + " is " + dotOf[nm] + ", want " + want);
+  }
+}
+
+// A runner that stopped answering is named, and does not empty the fold.
+const mount5 = document.createElement("body");
+const shell5 = mountShell({ ...deps, api: async () => ({
+  agents: [AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" })],
+  errors: { "hcc-dev": "ssh: connection refused" },
+}) }, mount5);
+await shell5.refreshAgents();
+if (!hasText(find(mount5, ".nav-fold-box"), "hcc-dev")) {
+  throw new Error("a runner that stopped answering is not named");
+}
+if (!find(find(mount5, ".nav-fold-box"), ".nav-agent")) throw new Error("one dead runner emptied the sidebar");
+
+// An unreachable Control Center is a sentence, not an error wall, and a count
+// from before the outage must not stay on screen.
 const mount3 = document.createElement("body");
 const shell3 = mountShell({ ...deps, api: async () => { throw new Error("unreachable"); } }, mount3);
 await shell3.refreshAgents();
-if (!hasText(find(mount3, ".nav-agents"), "No runner is reachable")) {
-  throw new Error("an unreachable runner is not explained");
+if (!hasText(find(mount3, ".nav-fold-box"), "could not read its agent library")) {
+  throw new Error("an unreadable agent library is not explained");
 }
-if (find(mount3, ".nav-count").textContent !== "") {
+// The fold is replaced by the sentence, so the old count is gone with it.
+const count3 = find(mount3, ".nav-count");
+if (count3 && count3.textContent !== "") {
   throw new Error("a count from before the outage is still shown");
 }
 
-// The page and the sidebar share one fetch: the shell hands the same
-// payload to whoever subscribed, and never overlaps itself.
+// The page and the sidebar share one fetch, and never overlap themselves.
 let heard = 0;
 shell.subscribeAgents(() => { heard++; });
 await shell.refreshAgents();
@@ -1023,60 +1633,81 @@ if (!shell.agentsNow() || shell.agentsNow().agents.length !== agents.length) {
 let slow = 0;
 const shell6 = mountShell({
   ...deps,
-  api: async () => { slow++; await new Promise((r) => setTimeout(r, 0)); return { agents, errors: {} }; },
+  // Only the agent refreshes count: the brand's version badge asks once at
+  // mount and is not part of this.
+  api: async (method, path) => {
+    if (path === "/api/agents") slow++;
+    await new Promise((r) => setTimeout(r, 0));
+    return { agents, errors: {} };
+  },
 }, document.createElement("body"));
 await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
 if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
 
-// Needs you and Running stay short too: a storm of approvals must not push
-// the rest of the sidebar away, and the cut has to be said.
+// A wall of agents that all wait shows every one of them: what waits is
+// what a person came here to see, and nothing is cut behind a count.
 const many = [];
 for (let i = 0; i < 12; i++) many.push(AG("wait " + i, { status: "needs_you", approvals: 1 }));
 const shell7 = mountShell({ ...deps, api: async () => ({ agents: many, errors: {} }) }, document.createElement("body"));
 await shell7.refreshAgents();
-const area7 = find(shell7.sidebar, ".nav-agents");
-if (sectionRows(area7, "Needs you (12)").length !== 8) {
-  throw new Error("Needs you is uncapped: " + sectionRows(area7, "Needs you (12)").length + " rows");
+const area7 = find(shell7.sidebar, ".nav-fold-box");
+if (subRows(area7).length !== 12) {
+  throw new Error("the fold hides waiting agents: " + subRows(area7).length + " rows, want 12");
 }
-if (!hasText(area7, "+4 more")) throw new Error("the cut is not said: " + area7.textContent);
+if (walk(area7).some((c) => hasClass(c, "nav-more"))) throw new Error("the fold still counts what it cut");
 
-// The outage notice is one short line; the full sentence is the tooltip.
-const shell8 = mountShell({ ...deps, api: async () => ({ agents: [], errors: { "hcc-dev": "ssh: refused" } }) },
-  document.createElement("body"));
-await shell8.refreshAgents();
-const note8 = find(shell8.sidebar, ".nav-note");
-if (!note8) throw new Error("the outage is not said");
-if (note8.textContent.length > 40) throw new Error("the notice is not one short line: " + note8.textContent);
-if (!(note8.getAttribute("title") || "").includes("does not answer")) {
-  throw new Error("the tooltip does not say what the line means");
-}
-
-// The lit item follows the route: an agent page belongs to Agents.
+// The lit item follows the route: an agent page belongs to Agents, a runner
+// page to Runners.
 shell.setActiveNav("agent");
-const lit = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
-if (lit.length !== 1 || lit[0].textContent !== "Agents") {
+let lit = walk(sidebar).filter((c) => hasClass(c, "nav-item") && hasClass(c, "active"));
+if (lit.length !== 1 || !hasText(lit[0], "Agents")) {
   throw new Error("the lit item on an agent page is " + lit.map((c) => c.textContent).join("/"));
 }
-shell.setActiveNav("runner"); // runners live under Settings now
-const lit2 = find(sidebar, ".nav").childNodes.filter((c) => (c.className || "").includes("active"));
-if (lit2.length !== 1 || lit2[0].textContent !== "Settings") {
-  throw new Error("a runner page lit " + lit2.map((c) => c.textContent).join("/"));
+shell.setActiveNav("runner");
+lit = walk(sidebar).filter((c) => hasClass(c, "nav-item") && hasClass(c, "active"));
+if (lit.length !== 1 || !hasText(lit[0], "Runners")) {
+  throw new Error("a runner page lit " + lit.map((c) => c.textContent).join("/"));
 }
-// Logout sits in the drawer, above the kill switch - and only where it
-// does something: a paired phone (no onLogout) has no password session
-// to end.
+
+// Logout sits in the account menu and reaches onLogout; a paired phone
+// (no onLogout) is offered no logout at all.
+const accountBtn = find(sidebar, ".account");
+if (!accountBtn) throw new Error("there is no account button");
+accountBtn.click();
 const logout = find(mount, "#logout");
-if (!logout) throw new Error("no logout in the drawer");
-if (sidebar.childNodes.indexOf(logout) > sidebar.childNodes.indexOf(find(mount, "#stop-all"))) {
-  throw new Error("logout sits below Stop all");
-}
+if (!logout) throw new Error("no logout in the account menu");
 logout.click();
 if (!logouted) throw new Error("the button did not reach onLogout");
 {
   const m2 = document.createElement("body");
-  mountShell({ h, api, fmtTime: (s) => String(s), onKill: () => {}, homeTitle: () => "x" }, m2);
-  const has = (el, sel) => { const w = (e, o) => { o.push(e); for (const c of e.childNodes || []) w(c, o); return o; }; return w(el, []).some((c) => c.attrs && c.attrs.id === sel); };
-  if (has(m2, "logout")) throw new Error("a paired device was offered a logout");
+  mountShell({ h, api, fmtTime: (s) => String(s), onKill: () => {} }, m2);
+  if (walk(m2).some((c) => c.getAttribute && c.getAttribute("id") === "logout")) {
+    throw new Error("a paired device was offered a logout");
+  }
+}
+
+// The foot wears the signed-in face: the owner's name from the Control
+// Center's own setting, the initials it reduces to, and the small second
+// line naming what the menu holds.
+{
+  const foot = find(sidebar, ".account");
+  if (!hasText(foot, "HW")) throw new Error("the foot does not wear the owner's name: " + foot.textContent);
+  const av = find(foot, ".avatar");
+  if (!av || av.textContent !== "HW") throw new Error("the avatar is not the name's initials: " + (av && av.textContent));
+  if (!hasText(foot, "Devices · Sign-in")) throw new Error("the foot does not name its menu: " + foot.textContent);
+
+  const m4 = document.createElement("body");
+  mountShell({ ...deps, deviceName: "My Phone" }, m4);
+  const foot4 = find(m4, ".account");
+  if (!hasText(foot4, "My Phone")) throw new Error("a paired device does not show its own name");
+  const av4 = find(foot4, ".avatar");
+  if (av4.textContent !== "MP") throw new Error("the device avatar is " + av4.textContent);
+}
+// With no name readable - an unreachable Control Center, or none set - the
+// browser face is "You".
+{
+  const foot3 = find(mount3, ".account");
+  if (!hasText(foot3, "You")) throw new Error("a Control Center without a name does not say You: " + foot3.textContent);
 }
 console.log("OK");
 `
@@ -1106,128 +1737,141 @@ const byTag = (el, tag) => {
   return out;
 };
 
+globalThis.location = { hash: "", assign: () => {} };
+
 const AG = (name, extra) => Object.assign(
-  { name, description: "what " + name + " does", risk: "low", target: "server:hcc-dev", status: "idle" }, extra);
+  { name, description: "what " + name + " does", risk: "low", target: "server:hcc-dev",
+    status: "idle", model: "claude-x" }, extra);
 const agents = [
   AG("ask", { status: "needs_you", waiting: 1, approvals: 1, runner: "local", job: "job-a",
-    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z" }),
+    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z", model: "claude-opus-5-5" }),
   AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" }),
   AG("broken", { status: "failed", runner: "old", job: "job-c", jobState: "failed",
-    finished: "2026-12-01T22:00:00Z" }),
+    finished: "2026-12-01T22:00:00Z", risk: "high" }),
   AG("nightly", { status: "scheduled", nextRun: "2026-12-03T03:00:00Z" }),
   AG("gone-agent", { status: "unknown" }),
   AG("far", { status: "unknown", runner: "gone", runnerOffline: true }),
 ];
+// Twenty-four more, so the table has a second page to turn.
+for (let i = 0; i < 24; i++) {
+  agents.push(AG("extra-" + i, { runner: "local", jobState: "succeeded",
+    finished: "2026-12-02T10:0" + (i % 10) + ":00Z" }));
+}
 const api = async (method, path) => {
-  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
-  return { agents, errors: { gone: "no route to host" } };
+  if (path === "/api/agents") {
+    return { agents, errors: { gone: "no route to host" },
+      today: { costUSD: 0.41, tokens: 182000, known: true } };
+  }
+  if (path === "/api/jobs") {
+    return { jobs: [
+      { id: "j1", harness: "busy", runner: "local", state: "running", started: new Date().toISOString() },
+      { id: "j2", harness: "ask", runner: "local", state: "succeeded", started: new Date().toISOString() },
+      { id: "j3", harness: "broken", runner: "old", state: "failed", started: new Date().toISOString() },
+    ] };
+  }
+  throw new Error("unexpected call " + method + " " + path);
 };
-const deps = { h, api, fmtTime: (s) => String(s) };
+const deps = { h, api, fmtTime: (s) => String(s).slice(11, 16) };
 const root = document.createElement("div");
 const view = agentsView(deps, { root });
 await view.load();
 
-const rows = () => all(root, "agents-row");
-const rowNames = () => rows().map((r) => all(r, "agents-name")[0].textContent);
-if (rows().length !== 6) throw new Error("the page lists " + rows().length + " agents, want 6");
-// Each row says what it is doing in plain words, and opens its agent page.
-const ask = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
-if (!ask) throw new Error("ask is not listed");
-if (!byTag(ask, "a")[0].getAttribute("href").startsWith("#/agent/ask")) {
-  throw new Error("a row does not open the agent page");
+// The header and the one sentence under it.
+if (!hasText(root, "Agents")) throw new Error("the page is not named");
+if (!hasText(root, "Each agent runs in its own sandbox")) throw new Error("the sentence is missing");
+
+// The four figures of the strip, with the mockup's labels.
+for (const label of ["Running now", "Needs you", "Runs today", "Tokens today"]) {
+  if (!hasText(root, label)) throw new Error("no figure for " + label);
 }
-if (!ask.textContent.includes("needs you")) throw new Error("the state is not in plain words: " + ask.textContent);
-if (!ask.textContent.includes("what ask does")) throw new Error("the description is missing");
-if (!ask.textContent.includes("local")) throw new Error("the runner is missing");
-// The runner that did not answer is said out loud, not hidden.
-if (!hasText(root, "gone")) throw new Error("the unreachable runner is not named");
-// A schedule shows when it next runs; a finished run shows when it last ran.
-const nightly = rows().find((r) => all(r, "agents-name")[0].textContent === "nightly");
-if (!nightly.textContent.includes("2026-12-03T03:00:00Z")) {
-  throw new Error("a schedule does not show its next run: " + nightly.textContent);
-}
-// Nothing about an agent nobody could read is claimed.
-const gone = rows().find((r) => all(r, "agents-name")[0].textContent === "gone-agent");
-if (!gone.textContent.includes("cannot tell")) {
-  throw new Error("an unknown agent is reported as idle: " + gone.textContent);
+if (!hasText(root, "182k")) throw new Error("the token figure is not there");
+
+// The tabs, in the mockup's order and words.
+const tabEls = all(root, "tab");
+for (const t of ["All agents", "Running", "Needs you", "Scheduled"]) {
+  if (!tabEls.some((x) => x.textContent === t)) throw new Error("no tab for " + t);
 }
 
-// The search box narrows by name and description, on the spot.
-const box = byTag(root, "input")[0];
-if (!box || box.getAttribute("type") !== "search") throw new Error("there is no search box");
-const type = (v) => { box.value = v; for (const fn of box.listeners.input || []) fn({}); };
-type("nightly");
-if (rowNames().join() !== "nightly") throw new Error("search left " + rowNames().join("/"));
-type("what busy does");
-if (rowNames().join() !== "busy") throw new Error("search does not read descriptions");
-type("");
-if (rows().length !== 6) throw new Error("clearing the search did not bring the list back");
-
-// The chips filter by what a person means, and the runner menu by runner.
-const chip = (label) => all(root, "chip").find((c) => c.getAttribute("data-label") === label);
-for (const label of ["All", "Needs you", "Running", "Scheduled", "Failed"]) {
-  if (!chip(label)) throw new Error("there is no " + label + " chip");
+// The table: the mockup's columns, problems first.
+const rows = () => all(root, "row");
+const rowName = (r) => { const a = byTag(r, "a")[0]; return a && a.textContent; };
+if (rows().length !== 25) throw new Error("the first page shows " + rows().length + " rows");
+if (rowName(rows()[0]) !== "ask") throw new Error("the waiting agent is not first: " + rowName(rows()[0]));
+if (rowName(rows()[1]) !== "broken") throw new Error("the failed agent is not second: " + rowName(rows()[1]));
+const askRow = rows().find((r) => rowName(r) === "ask");
+if (!all(askRow, "mono").some((m) => m.textContent === "claude-opus-5-5")) {
+  throw new Error("the model column is missing: " + askRow.textContent);
 }
-chip("Failed").click();
-if (rowNames().join() !== "broken") throw new Error("Failed left " + rowNames().join("/"));
-chip("Needs you").click();
-if (rowNames().join() !== "ask") throw new Error("Needs you left " + rowNames().join("/"));
-chip("All").click();
-if (rows().length !== 6) throw new Error("All did not bring the list back");
-const sel = byTag(root, "select")[0];
-if (!sel) throw new Error("there is no runner filter");
-sel.value = "old";
-for (const fn of sel.listeners.change || []) fn({});
-if (rowNames().join() !== "broken") throw new Error("the runner filter left " + rowNames().join("/"));
-sel.value = "";
-for (const fn of sel.listeners.change || []) fn({});
-if (rows().length !== 6) throw new Error("clearing the runner filter did not bring the list back");
+if (!all(askRow, "risk").length) throw new Error("the risk badge is missing");
+const pillEl = all(askRow, "pill")[0];
+if (!pillEl || !pillEl.textContent.includes("needs you")) throw new Error("the last-run pill is missing");
+if (!all(pillEl, "dot").length) throw new Error("the pill has no dot");
 
-// The chip you clicked is the one that shows as chosen, and the chips say
-// how much there is - a filter that hides its own count is a guess.
-chip("Failed").click();
-if (!(chip("Failed").className || "").includes("on")) throw new Error("the chip you clicked is not the one lit");
-if ((chip("All").className || "").includes("on")) throw new Error("All glows while Failed is chosen");
-chip("All").click();
-if (!(chip("All").className || "").includes("on")) throw new Error("no chip is lit at the start");
-if (!chip("Needs you").textContent.includes("1")) {
-  throw new Error("the chips do not count: " + chip("Needs you").textContent);
+// A row is the thing you open.
+globalThis.location.hash = "";
+rows()[0].click();
+if (globalThis.location.hash !== "#/agent/ask") {
+  throw new Error("the row does not open the agent: " + globalThis.location.hash);
 }
 
-// The state is a dot and a soft badge, so it can be read at a glance.
-const askRow2 = rows().find((r) => all(r, "agents-name")[0].textContent === "ask");
-const statusBadge = all(askRow2, "badge").find((b) => (b.className || "").includes("b-"));
-if (!statusBadge || !(statusBadge.className || "").includes("b-needs_you")) {
-  throw new Error("no status badge on the row that needs you");
+// The row's menu holds the real actions - start it again, change it,
+// remove it - and not the opening of the page the row itself does.
+const dots = all(askRow, "row-menu")[0];
+if (!dots) throw new Error("the row has no menu");
+dots.click();
+const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!layer) throw new Error("the menu did not open");
+const items = [...layer.querySelectorAll(".row-menu-item")];
+if (items.map((b) => b.textContent).join("|") !== "Run now|Edit|Delete") {
+  throw new Error("the menu holds " + items.map((b) => b.textContent).join("|"));
 }
-if (!all(askRow2, "dot")[0]) throw new Error("no status dot on the row");
-// The name is the row's own control, not a link dressed as one.
-const open = byTag(askRow2, "a")[0];
-if (!(open.className || "").includes("agents-open")) throw new Error("the name is not the row's control");
-// The whole row answers to a click, so the table reads as a list of things
-// you open rather than a page of blue words.
-if (!(askRow2.listeners.click || []).length) throw new Error("the row itself is not a click target");
-// A runner that is meant for an offline runner is named, not a dash.
-const far = rows().find((r) => all(r, "agents-name")[0].textContent === "far");
-if (!far.textContent.includes("gone")) throw new Error("the offline runner is not named: " + far.textContent);
-if (!far.textContent.includes("offline")) throw new Error("it is not said to be offline: " + far.textContent);
-
-// Before there is anything, the page says what to do next.
-const empty = document.createElement("div");
-const viewE = agentsView({ ...deps, api: async () => ({ agents: [], errors: {} }) }, { root: empty });
-await viewE.load();
-if (!hasText(empty, "No agents yet")) throw new Error("the empty page does not say what to do");
-if (hasText(empty, "Home")) throw new Error("the empty page points at a Home page that does not exist yet");
-
-// An agent name is text, never markup.
-const nasty = document.createElement("div");
-const viewN = agentsView({ ...deps, api: async () => ({
-  agents: [AG("<img src=x onerror=alert(1)>", { status: "running" })], errors: {},
-}) }, { root: nasty });
-await viewN.load();
-if (all(nasty, "agents-name")[0].childNodes.some((c) => c.tagName === "img")) {
-  throw new Error("an agent name became an element");
+const delItem = items.find((b) => b.textContent === "Delete");
+if (!(delItem.className || "").includes("danger")) throw new Error("Delete is not marked dangerous");
+if (!layer.querySelectorAll(".row-pop-div").length) throw new Error("there is no divider before Delete");
+items.find((b) => b.textContent === "Edit").click();
+if (globalThis.location.hash !== "#/agent/ask/settings") {
+  throw new Error("Edit did not open the settings tab: " + globalThis.location.hash);
 }
+
+// The tabs filter, and the chosen one is the one lit. Picking a tab
+// rebuilds the row, so look the tabs up again after the click.
+const findTab = (label) => all(root, "tab").find((x) => x.textContent === label);
+findTab("Running").click();
+if (rows().length !== 1 || rowName(rows()[0]) !== "busy") {
+  throw new Error("the Running tab left " + rows().map(rowName).join("/"));
+}
+if (!(findTab("Running").className || "").includes("active")) throw new Error("the chosen tab is not lit");
+findTab("All agents").click();
+
+// The search narrows, and the filters narrow.
+const search = byTag(root, "input")[0];
+search.value = "broken";
+for (const fn of search.listeners.input || []) fn({});
+if (rows().length !== 1 || rowName(rows()[0]) !== "broken") {
+  throw new Error("the search left " + rows().map(rowName).join("/"));
+}
+search.value = "";
+for (const fn of search.listeners.input || []) fn({});
+// The filters are chips: open the list, pick the choice.
+const pick = (chip, label) => {
+  chip.click();
+  const item = all(chip.parent, "pop-item").find((o) => o.textContent === label);
+  if (!item) throw new Error("no option " + label + " in the list");
+  item.click();
+};
+const runnerChip = all(root, "chip-value")[0];
+pick(runnerChip, "old");
+if (rows().length !== 1 || rowName(rows()[0]) !== "broken") {
+  throw new Error("the runner filter left " + rows().map(rowName).join("/"));
+}
+pick(runnerChip, "all");
+
+// The footer counts, and the next page shows the rest.
+if (!hasText(root, "Showing 1–25 of 30")) throw new Error("the footer does not count the list");
+const next = byTag(root, "button").find((b) => b.textContent === "›");
+if (!next) throw new Error("there is no next page button");
+next.click();
+if (!hasText(root, "Showing 26–30 of 30")) throw new Error("the next page does not show the rest");
 console.log("OK");
 `
 
@@ -1241,6 +1885,1014 @@ console.log("OK");
 func TestConnectionsHideModels(t *testing.T) {
 	runViewTest(t, modelsBody, map[string]string{"MODELS_JS": "models.js"})
 }
+
+// TestModelsPageGroupsAndTabs checks the Models page as its mockup draws
+// it: the head with its add button, the bordered strip of four stats, the
+// three tabs, and the Models tab's table grouped under its connections -
+// a group row per connection saying what it is, with the lock when it
+// speaks plain http, the models under it with their price, their users
+// and their status, a connection that does not answer wearing a quiet row
+// of its own, and the foot counting the models. The Connections tab wears
+// the connection rows, the Prices tab what the runners charge.
+func TestModelsPageGroupsAndTabs(t *testing.T) {
+	runViewTest(t, modelsPageBody, map[string]string{"MODELS_JS": "models.js"})
+}
+
+const modelsPageBody = `
+const { modelsView } = await import(new URL("__MODELS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+// The stub's h() wears a class as the className property, not an
+// attribute, so the tests read it there.
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+let putBody = null;
+
+const PROVIDERS = [
+  { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [], usedModels: [] },
+  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [], usedModels: [] },
+  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [], usedModels: [] },
+];
+const MODELS = {
+  "mlx-server": [{ id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" }, { id: "mlx-community/gemma-4-12b-it-4bit" }],
+  "litellm-claude": [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }],
+};
+const api = async (method, path, body) => {
+  if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/harnesses") return [
+    { name: "daily-report", model: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" },
+    { name: "write-me-poem", model: "claude-opus-5-5" },
+    { name: "tree-version", model: "claude-opus-5-5" },
+  ];
+  if (path === "/api/agents") return { today: { costUSD: 0.41, tokens: 1200, known: true } };
+  if (path === "/api/runners") return [{ name: "mac" }, { name: "server" }];
+  // The settings answer is the runner's envelope: settings and bounds.
+  if (path === "/api/runners/mac/settings") return { settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 } } }, bounds: {} };
+  if (path === "/api/runners/server/settings") return {
+    settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 }, "claude-sonnet-5-5": { input: 3, output: 15 } } },
+    bounds: {},
+  };
+  if (path === "/api/providers" && method === "PUT") {
+    putBody = body;
+    for (const p of body.providers) {
+      const held = PROVIDERS.find((x) => x.name === p.name);
+      if (held) held.disabled = Boolean(p.disabled);
+    }
+    return { providers: PROVIDERS.map((p) => ({ ...p })) };
+  }
+  if (method === "POST" && path === "/api/providers/omlx/models") throw new Error("connection refused");
+  const m = /^\/api\/providers\/([^/]+)\/models$/.exec(path);
+  if (method === "POST" && m) return { models: MODELS[m[1]] || [] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__kids = flat;
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await modelsView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+// The head: the title, the lead, and the add button at its right. The
+// head is the first block of the page's own column.
+const head = root.childNodes[0];
+const h1 = byTag(head, "h1")[0];
+if (!h1 || h1.textContent !== "Models") throw new Error("the head is not titled Models");
+if (!hasText(head, "The language models your agents may think with")) throw new Error("the head has no lead");
+if (!byTag(head, "button").some((b) => b.textContent === "+ Add connection")) throw new Error("the head has no add button");
+
+// The stats: connections on and off, models offered and used, the
+// unencrypted ones in the warn colour, and today's spend.
+const stats = root.childNodes[1];
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join("/") !== "3/4/2/$0.41") throw new Error("the stats read " + vals.join("/"));
+if (cls(byTag(stats, "b")[2]) !== "warn") throw new Error("the unencrypted stat does not warn");
+for (const sub of ["2 on, 1 switched off", "used by 3 agents", "http in your own network", "on models with a price"]) {
+  if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
+}
+
+// The tabs, with Models the one picked.
+const tabBar = root.childNodes[2];
+const tabBtns = byTag(tabBar, "button").map((b) => b.textContent);
+if (tabBtns.join("/") !== "Models/Connections/Prices") throw new Error("the tabs read " + tabBtns.join("/"));
+if (!cls(byTag(tabBar, "button")[0]).includes("active")) throw new Error("Models is not the picked tab");
+const modelsPanel = root.childNodes[3];
+const connPanel = root.childNodes[4];
+const pricesPanel = root.childNodes[5];
+
+// The Models tab: a group row per connection, the models under it, the
+// unanswered connection wearing a quiet row of its own, and the foot
+// counting the models.
+if (!byTag(modelsPanel, "input").some((i) => i.getAttribute("placeholder") === "Search models…")) {
+  throw new Error("the table has no search box");
+}
+const trs = byTag(modelsPanel, "tr");
+const grp = trs.filter((t) => cls(t).includes("grp-row"));
+if (grp.length !== 3) throw new Error("there are " + grp.length + " group rows, not 3");
+if (!hasText(grp[0], "mlx-server") || !hasText(grp[0], "LiteLLM · http://mac.home:11234 · your network")) {
+  throw new Error("the first group row does not say what it is");
+}
+if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the http connection has no lock");
+if (byTag(grp[1], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the https connection wears a lock");
+if (!hasText(grp[2], "switched off")) throw new Error("the switched-off group does not say so");
+const rows = trs.filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (rows.length !== 5) throw new Error("there are " + rows.length + " model rows, not 5");
+if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the unanswered row is not dimmed");
+if (!hasText(rows[4], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
+if (!hasText(modelsPanel, "$5.00 / $25.00")) throw new Error("the priced model has no price");
+if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
+if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
+if (!hasText(modelsPanel, "answering") || !hasText(modelsPanel, "not answering")) throw new Error("the status column does not say");
+if (!hasText(modelsPanel, "Showing 1–5 of 5")) throw new Error("the foot does not count the models");
+
+// The Connections tab wears the connection rows with their switches.
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+if (modelsPanel.hidden !== true || connPanel.hidden !== false) throw new Error("the Connections tab did not open");
+if (!hasText(connPanel, "Edit")) throw new Error("the Connections tab has no Edit buttons");
+if (!byTag(connPanel, "input").some((i) => cls(i) === "switch")) throw new Error("the connection rows have no switch");
+
+// The Prices tab wears what the runners charge.
+byTag(tabBar, "button").find((b) => b.textContent === "Prices").click();
+if (pricesPanel.hidden !== false) throw new Error("the Prices tab did not open");
+if (!hasText(pricesPanel, "claude-opus-5-5") || !hasText(pricesPanel, "mac, server")) throw new Error("the prices miss a model or its runners");
+if (!hasText(pricesPanel, "$3.00") || !hasText(pricesPanel, "$15.00")) throw new Error("the prices miss a price");
+
+// A switch on the Connections tab saves and repaints: the connection
+// comes on, its models answer again, and the stats follow.
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+const sw = byTag(connPanel, "input").filter((i) => cls(i) === "switch")[2];
+sw.checked = true;
+sw.fire("change");
+await settle();
+if (!putBody) throw new Error("the switch did not save");
+if (!hasText(stats, "3 on")) throw new Error("the stats did not follow the switch");
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
+const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
+
+// Back on Models, the menu lives on the connection's group row: the rows
+// below it are models, and a menu on one of them would read as acting on
+// that model alone - while every action the menu offers reaches the whole
+// connection and the models under it.
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+const groups = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
+if (groups.length !== 3) throw new Error("there are " + groups.length + " group rows, not 3");
+const dots = groups.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
+if (dots.some((d) => !d)) throw new Error("a group row wears no menu");
+// The model rows wear none.
+const modelRows = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("row"));
+if (modelRows.some((t) => byTag(t, "button").some((b) => (b.className || "").split(" ").includes("row-menu")))) {
+  throw new Error("a model row wears the menu");
+}
+dots[0].click();
+let pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the row menu did not open");
+let labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (labels.join("|") !== "Edit connection|Switch off connection|Remove connection") {
+  throw new Error("the menu is wrong: " + labels.join("|"));
+}
+if (!pop.querySelectorAll(".row-pop-div").length) throw new Error("Remove connection sits above the divider");
+if (!pop.querySelectorAll(".row-menu-item")[2].classList.contains("danger")) throw new Error("Remove connection is not destructive");
+// The switch acts: it saves, the page repaints and the word flips to the
+// other one.
+pop.querySelectorAll(".row-menu-item")[1].click();
+await settle();
+const groups2 = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
+const dots2 = groups2.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
+dots2[0].click();
+pop = document.body.querySelectorAll(".row-pop-layer")[0];
+labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (labels[1] !== "Switch on connection") throw new Error("the switch did not flip: " + labels[1]);
+// Edit opens the connection's dialog.
+pop.querySelectorAll(".row-menu-item")[0].click();
+if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
+console.log("OK");
+`
+
+// TestNetworkPageLists checks the Network page as the system's list wears
+// it: the head with its add button, the strip of numbers (policies, the
+// host names they cover, the ones in the person's own network), and the
+// table of policies - their hosts in full, never cut, a port wearing its
+// number, the used-by count or "not attached" - with the row's ⋯ holding
+// Change and Remove, and the Used filter narrowing the rows.
+func TestNetworkPageLists(t *testing.T) {
+	runViewTest(t, networkBody, map[string]string{"NETWORK_JS": "network.js"})
+}
+
+const networkBody = `
+const { networkView } = await import(new URL("__NETWORK_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const POLICIES = [
+  { name: "github", description: "GitHub: the site, its API and downloads",
+    hosts: ["github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com"].map((host) => ({ host })),
+    usedBy: ["daily-report", "tree-version"] },
+  { name: "python-packages", description: "Python packages from PyPI (pip)",
+    hosts: [{ host: "pypi.org" }, { host: "files.pythonhosted.org" }], usedBy: [] },
+  { name: "nas", hosts: [{ host: "nas.lan", ports: [8443] }], private: true, usedBy: ["backup-report"] },
+];
+const api = async (method, path) => {
+  if (path === "/api/policies" && method === "GET") return { policies: POLICIES.map((p) => ({ ...p })) };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { throw err; },
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await networkView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+// The head: the title and the add button at its right.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Network") throw new Error("the head is not titled Network");
+if (!byTag(head, "button").some((b) => b.textContent === "+ Add policy")) throw new Error("the head has no add button");
+
+// The strip: three policies, eight host names between them, one in the
+// person's own network.
+const stats = root.childNodes[1];
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join("/") !== "3/8/1") throw new Error("the stats read " + vals.join("/"));
+for (const sub of ["2 attached to agents", "names only, never addresses", "policy reaches your own network"]) {
+  if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
+}
+
+// The table: every host in full, the port wearing its number, and the
+// used-by count or the quiet word.
+const table = root.childNodes[2];
+const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (rows.length !== 3) throw new Error("there are " + rows.length + " policy rows, not 3");
+const github = rows[0];
+// The chip cap: three hosts in the cell, the rest behind "+2 more", which
+// opens the whole list - the column keeps its width, the list stays whole.
+const ghTags = byTag(github, "span").filter((x) => cls(x) === "agent-tag").map((x) => x.textContent);
+if (ghTags.length !== 3) throw new Error("the github row wears " + ghTags.length + " host chips, not 3");
+const ghMore = byTag(github, "button").find((b) => cls(b).includes("chip-more"));
+if (!ghMore || ghMore.textContent !== "+2 more") throw new Error("the github row has no +2 more button");
+ghMore.click();
+if (!dialog.open) throw new Error("+2 more did not open the list");
+if (byTag(dialog, "span").filter((x) => cls(x) === "agent-tag").length !== 5) throw new Error("the opened list is not whole");
+if (byTag(dialog, "input").length) throw new Error("a five-host list is too short to search");
+dialog.close();
+if (!hasText(github, "GitHub: the site, its API and downloads")) throw new Error("the github row has no description");
+if (!hasText(github, "2 agents")) throw new Error("the github row does not count its agents");
+const nas = rows[2];
+if (!hasText(nas, "nas.lan:8443")) throw new Error("the port is not in the host");
+if (!hasText(nas, "own network")) throw new Error("the private policy does not say so");
+if (!hasText(rows[1], "not attached")) throw new Error("the unused policy does not say so");
+
+// The row's menu holds Change and Remove; Change opens the dialog. The
+// list is a layer on the body, never inside the table's card.
+const dots = byTag(table, "button").filter((b) => cls(b) === "row-menu");
+if (dots.length !== 3) throw new Error("there are " + dots.length + " row menus, not 3");
+dots[0].click();
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the row menu did not open");
+if (!byTag(pop, "button").some((b) => b.textContent === "Change") || !byTag(pop, "button").some((b) => b.textContent === "Remove")) {
+  throw new Error("the row menu has no Change and Remove");
+}
+byTag(pop, "button").find((b) => b.textContent === "Change").click();
+if (!dialog.open || !hasText(dialog, "Change github")) throw new Error("Change did not open the dialog");
+if (document.body.querySelectorAll(".row-pop-layer").length) throw new Error("the menu stayed open after Change");
+dialog.close();
+
+// The Used filter narrows the rows to the ones no agent carries.
+byTag(table, "button").find((b) => b.getAttribute("aria-label") === "Used:").click();
+byTag(table, "button").find((b) => b.textContent === "unused").click();
+const kept = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (kept.length !== 1 || !hasText(kept[0], "python-packages")) throw new Error("the Used filter kept " + kept.length);
+
+// And the search box finds a policy by the hosts it names.
+byTag(table, "button").find((b) => b.textContent === "all").click();
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search policies…");
+search.value = "pypi";
+search.fire("input");
+const found = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (found.length !== 1 || !hasText(found[0], "python-packages")) throw new Error("the search found " + found.length);
+console.log("OK");
+`
+
+func TestCredentialsPageLists(t *testing.T) {
+	runViewTest(t, credentialsBody, map[string]string{"CREDENTIALS_JS": "credentials.js"})
+}
+
+// rowMenuBody checks the row menu's own contract, component by component:
+// the list is a layer on the body and never inside the row (the rows sit
+// in cards that clip their overflow, and a clipped menu is a menu a person
+// cannot finish); the items are plain rows that wear their glyph, the
+// destructive ones after a divider and in the destructive colour; the
+// arrows walk them, Enter runs one, Escape, a press outside and a scroll
+// close it; the focus goes back to the trigger; and the place keeps the
+// list inside the viewport - below the button with its right edge on the
+// button's, flipped above when there is no room, shifted left when the
+// button sits at the edge.
+const rowMenuBody = `
+const { rowMenu } = await import(new URL("__COMPONENTS_JS__"));
+
+let opened = 0;
+const items = [
+  { label: "Open", icon: "external", fn: () => { opened += 1; } },
+  { label: "Stop", icon: "stop", danger: true, fn: () => { opened += 10; } },
+  { label: "Remove", icon: "trash", danger: true, fn: () => { opened += 100; } },
+];
+const wrap = rowMenu(h, "web-01", items);
+const btn = wrap.childNodes[0];
+if (btn.getAttribute("aria-label") !== "More for web-01") throw new Error("the trigger does not name its row");
+
+const layer = () => document.body.querySelectorAll(".row-pop-layer")[0];
+const fire = (k, ev) => { for (const fn of document.listeners[k] || []) fn(ev); };
+const esc = () => fire("keydown", { key: "Escape", preventDefault() {} });
+
+// Nothing lives inside the row until the menu opens.
+if (wrap.querySelectorAll(".row-pop-layer").length) throw new Error("the list lives inside the row");
+
+// Opening lifts the list onto the body.
+btn.click();
+const pop = layer();
+if (!pop) throw new Error("the menu did not open");
+if (!btn.classList.contains("open")) throw new Error("the trigger does not say the menu is open");
+const kids = pop.childNodes;
+if (kids.length !== 4) throw new Error("the list has " + kids.length + " children, not 4");
+if (kids[1].className !== "row-pop-div") throw new Error("there is no divider before the destructive rows");
+const itemBtns = pop.querySelectorAll(".row-menu-item");
+if (itemBtns.length !== 3) throw new Error("the list has " + itemBtns.length + " items, not 3");
+if (itemBtns.map((b) => b.textContent).join("|") !== "Open|Stop|Remove") {
+  throw new Error("the items are wrong: " + itemBtns.map((b) => b.textContent).join("|"));
+}
+if (itemBtns[0].classList.contains("danger")) throw new Error("Open wears the destructive colour");
+if (!itemBtns[1].classList.contains("danger") || !itemBtns[2].classList.contains("danger")) {
+  throw new Error("Stop and Remove are not destructive");
+}
+if (itemBtns.some((b) => b.getAttribute("role") !== "menuitem")) throw new Error("the items are not menu items");
+// Every item wears its glyph.
+if (pop.querySelectorAll(".row-menu-ico").length !== 3) throw new Error("an item has no glyph");
+// The panel takes the focus and nothing is marked: a menu opened by mouse
+// shows no selection, as the reference menus do, and the keyboard's ring
+// stays a keyboard thing.
+if (document.activeElement !== pop) throw new Error("the panel does not take the focus");
+if (itemBtns.some((b) => b.classList.contains("sel"))) throw new Error("an item is marked before any arrow key");
+
+// The arrows mark and walk: down from an unmarked list takes the first
+// item, up takes the last, and from there they walk.
+fire("keydown", { key: "ArrowDown", preventDefault() {} });
+if (!itemBtns[0].classList.contains("sel") || document.activeElement !== itemBtns[0]) {
+  throw new Error("ArrowDown did not mark the first item");
+}
+fire("keydown", { key: "ArrowDown", preventDefault() {} });
+if (!itemBtns[1].classList.contains("sel") || document.activeElement !== itemBtns[1]) {
+  throw new Error("ArrowDown did not walk to Stop");
+}
+fire("keydown", { key: "ArrowUp", preventDefault() {} });
+if (!itemBtns[0].classList.contains("sel")) throw new Error("ArrowUp did not walk back");
+
+// Enter runs the chosen item, closes the list and gives the focus back.
+fire("keydown", { key: "Enter", preventDefault() {} });
+if (opened !== 1) throw new Error("Enter did not run the item: " + opened);
+if (layer()) throw new Error("Enter left the list open");
+if (document.activeElement !== btn) throw new Error("the focus did not go back to the trigger");
+if (btn.classList.contains("open")) throw new Error("the trigger still says open");
+
+// Escape closes without running anything.
+btn.click();
+if (!layer()) throw new Error("the menu did not reopen");
+esc();
+if (layer()) throw new Error("Escape left the list open");
+if (opened !== 1) throw new Error("Escape ran an item");
+
+// A press inside the list keeps it open; a press outside closes it. (The
+// items of the reopened menu are new elements: the ones from the first
+// opening belong to a list that is gone.)
+btn.click();
+fire("keydown", { key: "ArrowUp", preventDefault() {} });
+if (!layer().querySelectorAll(".row-menu-item")[2].classList.contains("sel")) {
+  throw new Error("ArrowUp from an unmarked list did not mark the last item");
+}
+fire("pointerdown", { target: layer().querySelectorAll(".row-menu-item")[0] });
+if (!layer()) throw new Error("a press inside the list closed it");
+fire("pointerdown", { target: document.createElement("div") });
+if (layer()) throw new Error("a press outside did not close the list");
+
+// So does scrolling: the list is placed from the button's box, and a
+// scrolled page moves that box out from under it.
+btn.click();
+fire("scroll", {});
+if (layer()) throw new Error("scrolling did not close the list");
+
+// Opening a second menu closes the first: two lists at once is two
+// answers to one question.
+const wrap2 = rowMenu(h, "web-02", items);
+const btn2 = wrap2.childNodes[0];
+btn.click();
+btn2.click();
+if (document.body.querySelectorAll(".row-pop-layer").length !== 1) throw new Error("two menus are open at once");
+document.body.querySelectorAll(".row-pop-layer")[0].querySelectorAll(".row-menu-item")[2].click();
+if (opened !== 101) throw new Error("the wrong menu ran the item: " + opened);
+
+// The place: below the button, its right edge on the button's.
+globalThis.innerWidth = 1280;
+globalThis.innerHeight = 800;
+const create = document.createElement;
+document.createElement = (tag) => {
+  const e = create(tag);
+  if (tag === "div") e._rect = { left: 0, top: 0, right: 220, bottom: 150, width: 220, height: 150 };
+  return e;
+};
+btn._rect = { left: 300, top: 400, right: 328, bottom: 424, width: 28, height: 24 };
+btn.click();
+let p = layer();
+if (!p) throw new Error("the menu did not open for the place check");
+if (p.style.left !== "108px" || p.style.top !== "428px") {
+  throw new Error("the menu opened at " + p.style.left + "," + p.style.top);
+}
+esc();
+// No room below: it flips above the button.
+globalThis.innerHeight = 500;
+btn.click();
+p = layer();
+if (p.style.top !== "246px") throw new Error("the menu did not flip: top " + p.style.top);
+esc();
+// No room at the right either: it shifts left to stay inside.
+globalThis.innerWidth = 250;
+globalThis.innerHeight = 800;
+btn.click();
+p = layer();
+if (p.style.left !== "22px") throw new Error("the menu did not shift inside: left " + p.style.left);
+esc();
+// A button at the very left edge keeps the list on screen.
+btn._rect = { left: 0, top: 400, right: 28, bottom: 424, width: 28, height: 24 };
+btn.click();
+p = layer();
+if (p.style.left !== "8px") throw new Error("the menu left the viewport: " + p.style.left);
+esc();
+document.createElement = create;
+console.log("OK");
+`
+
+func TestRowMenuLayer(t *testing.T) {
+	runViewTest(t, rowMenuBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+// TestListRowGuard checks the row's navigation leaves its own controls
+// alone: a click on the row's dots opens the menu and does not navigate,
+// a click on the row's link navigates through the link and not through the
+// row, and a click on the row's own body does navigate. The user's report
+// was a row navigating from under its menu.
+func TestListRowGuard(t *testing.T) {
+	runViewTest(t, `
+const { listTable, rowMenu } = await import(new URL("__COMPONENTS_JS__"));
+
+const nav = [];
+const table = listTable(h, {
+  columns: [
+    { key: "name", label: "Name", render: (r) => h("a", { class: "name-link", href: "#/x/" + r.name }, r.name) },
+    { key: "state", label: "State", render: () => h("span", { class: "pill ok" }, "idle") },
+    { key: "act", label: "", render: (r) => rowMenu(h, r.name, [{ label: "Open", icon: "external", fn: () => {} }]) },
+  ],
+  rows: [{ name: "web-01" }],
+  onRow: (r) => nav.push(r.name),
+});
+const tr = table.el.querySelectorAll(".row")[0];
+if (!tr) throw new Error("the list has no row");
+
+// A click walks the target's own handlers and then the row's, stopping
+// where a handler stops it - the way a browser walks the path.
+const bubble = (target) => {
+  const ev = { target, preventDefault() {}, stopPropagation() { ev.stopped = true; } };
+  for (const fn of target.listeners.click || []) { fn(ev); if (ev.stopped) break; }
+  if (!ev.stopped) for (const fn of tr.listeners.click || []) fn(ev);
+};
+
+const trg = tr.querySelectorAll(".row-menu")[0];
+if (!trg) throw new Error("the row has no dots");
+bubble(trg);
+if (nav.length !== 0) throw new Error("the dots navigated the row: " + nav.join(","));
+if (!document.body.querySelectorAll(".row-pop-layer")[0]) throw new Error("the dots did not open the menu");
+bubble(trg);
+if (document.body.querySelectorAll(".row-pop-layer")[0]) throw new Error("the dots did not close the menu");
+if (nav.length !== 0) throw new Error("closing the menu navigated the row: " + nav.join(","));
+
+// The row's own body navigates.
+bubble(tr.childNodes[1]);
+if (nav.join(",") !== "web-01") throw new Error("the row did not navigate: " + nav.join(","));
+
+// The row's link navigates through the link, not through the row.
+bubble(tr.querySelectorAll(".name-link")[0]);
+if (nav.join(",") !== "web-01") throw new Error("the link navigated the row as well: " + nav.join(","));
+
+// The navigating row wears the affordance: the nav class, a tab stop, and
+// Enter opens it - while Enter that lands on the row's own control does not.
+if (!tr.classList.contains("navrow")) throw new Error("the navigating row does not wear navrow");
+if (tr.getAttribute("tabindex") !== "0") throw new Error("the navigating row is not a tab stop");
+for (const fn of tr.listeners.keydown || []) fn({ key: "Enter", target: tr, preventDefault() {} });
+if (nav.join(",") !== "web-01,web-01") throw new Error("Enter did not open the row: " + nav.join(","));
+const linkEl = tr.querySelectorAll(".name-link")[0];
+for (const fn of tr.listeners.keydown || []) fn({ key: "Enter", target: linkEl, preventDefault() {} });
+if (nav.join(",") !== "web-01,web-01") throw new Error("Enter on the row's link navigated the row: " + nav.join(","));
+
+// A row that does not navigate wears none of it.
+const plain = listTable(h, { columns: [{ key: "name", label: "Name" }], rows: [{ name: "x" }] });
+const ptr = plain.el.querySelectorAll(".row")[0];
+if ((ptr.className || "").split(" ").includes("navrow")) throw new Error("a row that does not navigate wears navrow");
+if (ptr.getAttribute("tabindex")) throw new Error("a row that does not navigate is a tab stop");
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+// TestWebChipCap pins the chip cap: a cell wears at most three chips and a
+// "+N more" that opens the whole list, and a list long enough to be worth
+// searching wears a search in the dialog.
+func TestWebChipCap(t *testing.T) {
+	runViewTest(t, `
+const { chipCap } = await import(new URL("__COMPONENTS_JS__"));
+const cls = (el) => el.className || "";
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const ui = { h, say: () => {}, fail: (e) => { throw e; } };
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const chip = (x) => h("span", { class: "agent-tag" }, x);
+
+// Three or fewer: the chips and no button at all.
+const few = chipCap(h, ui, ["a", "b", "c"], chip, {});
+if (byTag(few, "span").filter((x) => cls(x) === "agent-tag").length !== 3) throw new Error("three chips are not worn");
+if (byTag(few, "button").length) throw new Error("a short list has no +N more");
+
+// More than three: three chips and a button that opens the whole list.
+const many = chipCap(h, ui, Array.from({ length: 12 }, (_, i) => "tool-" + i), chip,
+  { title: "Tools", name: (x) => x });
+if (byTag(many, "span").filter((x) => cls(x) === "agent-tag").length !== 3) throw new Error("the cell wears more than three chips");
+const more = byTag(many, "button")[0];
+if (more.textContent !== "+9 more") throw new Error("the button reads " + more.textContent);
+more.click();
+if (!dialog.open) throw new Error("+9 more did not open the list");
+if (byTag(dialog, "span").filter((x) => cls(x) === "agent-tag").length !== 12) throw new Error("the opened list is not whole");
+const search = byTag(dialog, "input")[0];
+if (!search) throw new Error("a twelve-item list is worth searching");
+search.value = "tool-1";
+for (const fn of search.listeners.input || []) fn({});
+if (byTag(dialog, "span").filter((x) => cls(x) === "agent-tag").length !== 3) throw new Error("the search did not narrow to tool-1, tool-10, tool-11");
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+//nolint:gosec // the name says what the fixture holds; no credential is in it
+const credentialsBody = `
+const { credentialsView } = await import(new URL("__CREDENTIALS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const ISO = new Date(Date.now() - 3600e3).toISOString();
+const SECRETS = [
+  { name: "db-password", kind: "secret", hosts: [], scheme: "", port: 0, header: "", prefix: "",
+    runners: { "hcc-dev": "current", "hcc-dev2": "older" }, updated: ISO },
+  { name: "gh-token", kind: "web", hosts: ["api.github.com"], scheme: "http", port: 443,
+    header: "Authorization", prefix: "", runners: {}, updated: ISO },
+];
+const VARIABLES = [{ name: "DB_HOST", value: "db.lan", updated: ISO }];
+const SETS = [{ name: "homelab", secrets: ["db-password"], variables: ["DB_HOST"], updated: ISO }];
+const api = async (method, path) => {
+  if (method !== "GET") throw new Error("unexpected call " + method + " " + path);
+  if (path === "/api/credentials") return { credentials: SECRETS.map((c) => ({ ...c, runners: { ...c.runners } })) };
+  if (path === "/api/variables") return { variables: VARIABLES.map((v) => ({ ...v })) };
+  if (path === "/api/sets") return { sets: SETS.map((s) => ({ ...s })) };
+  if (path === "/api/runners?status=false") return [{ name: "hcc-dev", ssh: "hcc-dev" }, { name: "hcc-dev2", ssh: "hcc-dev2" }];
+  if (path === "/api/runners/hcc-dev/credentials") return { credentials: [{ name: "old-key", kind: "secret", hosts: [], runners: {}, updated: ISO }] };
+  if (path === "/api/runners/hcc-dev2/credentials") return { credentials: [] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { throw err; },
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+};
+const dialog = document.createElement("dialog");
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+
+await credentialsView(ui, "secrets");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("credentials-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head: the title and the add button of the open tab.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Secrets & variables") throw new Error("the head is not titled");
+if (!byTag(head, "button").some((b) => b.textContent === "+ New secret")) throw new Error("the head has no add button");
+
+// The strip: two secrets, one variable, one set.
+const stats = root.childNodes[1];
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join("/") !== "2/1/1") throw new Error("the stats read " + vals.join("/"));
+for (const sub of ["write-only, never shown again", "shown as plain text", "members given in one step"]) {
+  if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
+}
+
+// The tabs, and the secrets table: what each secret is used for, the copies
+// on the runners with their state, and the plain-http secret in the warn tint.
+const tabBar = root.childNodes[2];
+const secretsPanel = root.childNodes[3];
+const variablesPanel = root.childNodes[4];
+const setsPanel = root.childNodes[5];
+const table = secretsPanel.childNodes[0];
+const runnerBox = secretsPanel.childNodes[1];
+const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (rows.length !== 2) throw new Error("there are " + rows.length + " secret rows, not 2");
+const db = rows[0];
+if (!hasText(db, "The agent reads it")) throw new Error("the read secret does not say so");
+if (!hasText(db, "hcc-dev") || !hasText(db, "current") || !hasText(db, "older version")) throw new Error("the copies are not listed");
+if (!byTag(db, "button").some((b) => b.textContent === "copy now")) throw new Error("an older copy has no copy now");
+if (!hasText(db, "1 hour ago")) throw new Error("the row does not say when it changed");
+const gh = rows[1];
+if (!hasText(gh, "Added to requests to api.github.com")) throw new Error("the web secret does not name its hosts");
+if (!byTag(gh, "span").some((s) => cls(s) === "risk-tag" && s.textContent === "unencrypted")) throw new Error("plain http is not in the warn tint");
+
+// The runner-only list: a secret a runner holds but this page does not.
+if (!hasText(runnerBox, "old-key") || !hasText(runnerBox, "hcc-dev")) throw new Error("the runner-only list is missing");
+if (!byTag(runnerBox, "button").some((b) => b.textContent === "Remove from hcc-dev")) throw new Error("the runner-only row has no remove");
+
+// The row's menu holds Edit and Remove; Edit opens the dialog. The list is
+// a layer on the body, never inside the table's card.
+const dots = byTag(table, "button").filter((b) => cls(b) === "row-menu");
+if (dots.length !== 2) throw new Error("there are " + dots.length + " row menus, not 2");
+dots[0].click();
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the row menu did not open");
+if (!byTag(pop, "button").some((b) => b.textContent === "Edit") || !byTag(pop, "button").some((b) => b.textContent === "Remove")) {
+  throw new Error("the row menu has no Edit and Remove");
+}
+byTag(pop, "button").find((b) => b.textContent === "Edit").click();
+if (!dialog.open || !hasText(dialog, "Update secret db-password")) throw new Error("Edit did not open the dialog");
+if (document.body.querySelectorAll(".row-pop-layer").length) throw new Error("the menu stayed open after Edit");
+dialog.close();
+
+// Copy now asks before touching the runner that holds the older copy.
+byTag(db, "button").find((b) => b.textContent === "copy now").click();
+if (!dialog.open || !hasText(dialog, "Copy db-password to hcc-dev2?")) throw new Error("copy now did not open its dialog");
+dialog.close();
+
+// The Kind filter narrows to the web secrets, and the search finds by name.
+byTag(table, "button").find((b) => b.getAttribute("aria-label") === "Kind:").click();
+byTag(table, "button").find((b) => b.textContent === "web requests").click();
+let kept = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (kept.length !== 1 || !hasText(kept[0], "gh-token")) throw new Error("the Kind filter kept " + kept.length);
+byTag(table, "button").find((b) => b.textContent === "all").click();
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search secrets…");
+search.value = "db-";
+search.fire("input");
+kept = byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (kept.length !== 1 || !hasText(kept[0], "db-password")) throw new Error("the search found " + kept.length);
+
+// The Variables tab: its own add button, its own table, the secrets panel away.
+byTag(tabBar, "button").find((b) => b.textContent === "Variables").click();
+if (!byTag(head, "button").some((b) => b.textContent === "+ New variable")) throw new Error("the head button did not follow the tab");
+if (!secretsPanel.hidden || variablesPanel.hidden) throw new Error("the panels did not follow the tab");
+if (history.url !== "#/credentials/variables") throw new Error("the tab did not deep-link: " + history.url);
+const vrows = byTag(variablesPanel.childNodes[0], "tr").filter((t) => cls(t).includes("row"));
+if (vrows.length !== 1 || !hasText(vrows[0], "DB_HOST") || !hasText(vrows[0], "db.lan")) throw new Error("the variable row is wrong");
+
+// The Sets tab: the summary and the note that says what a set does.
+byTag(tabBar, "button").find((b) => b.textContent === "Sets").click();
+if (!byTag(head, "button").some((b) => b.textContent === "+ New set")) throw new Error("the head button did not follow the tab");
+if (!hasText(setsPanel, "Choosing a set in an agent adds")) throw new Error("the sets note is missing");
+const srows = byTag(setsPanel.childNodes[1], "tr").filter((t) => cls(t).includes("row"));
+if (srows.length !== 1 || !hasText(srows[0], "Secret: db-password · Variable: DB_HOST")) throw new Error("the set summary is wrong");
+console.log("OK");
+`
+
+func TestToolsPageLists(t *testing.T) {
+	runViewTest(t, toolsBody, map[string]string{"TOOLS_JS": "tools.js"})
+}
+
+// toolsBody drives the Tools page: the runners table with its mirror cell,
+// held count, blocked tags and dots, the problems-first order, the Mirror
+// filter and the search, the row menu's two deep links, the fact that the
+// 5s refresh asks only the list (the deny lists are asked once per visit),
+// the Tool sets tab, and the no-runners page.
+const toolsBody = `
+const { toolsView } = await import(new URL("__TOOLS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+
+const ISO = new Date(Date.now() - 60e3).toISOString();
+// Five runners: one answering with a healthy mirror, one that does not
+// answer at all, one whose mirror is not answering, one that answers but
+// keeps no cache, and one holding three packages - the count the sort pin
+// needs beside the twelve.
+let VIEWS = [
+  { name: "hcc-dev", ssh: "hcc-dev", status: {
+    target: "hcc-dev", images: ["claude-code"], maxConcurrent: 2, running: 0, queued: 0,
+    killed: false, lastContact: ISO,
+    toolCache: { packages: 12, bytes: 2048, cap: 8192, mirror: "ok", release: "3.24",
+      held: ["python3@3.12.8-r1"] },
+    tools: { "claude-code": ["nodejs@22.1.0"] } } },
+  { name: "mac-mini", error: "dial: connection refused" },
+  { name: "build-01", ssh: "build-01", status: {
+    target: "build-01", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
+    killed: false, lastContact: ISO,
+    toolCache: { packages: 0, bytes: 0, cap: 8192, mirror: "unreachable" } } },
+  { name: "cache-less", ssh: "cache-less", status: {
+    target: "cache-less", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
+    killed: false, lastContact: ISO } },
+  { name: "shelf-03", ssh: "shelf-03", status: {
+    target: "shelf-03", images: ["base"], maxConcurrent: 1, running: 0, queued: 0,
+    killed: false, lastContact: ISO,
+    toolCache: { packages: 3, bytes: 512, cap: 8192, mirror: "none" } } },
+];
+// The deny lists the settings endpoint answers with; mac-mini is down and
+// says nothing.
+const DENIES = { "hcc-dev": ["jq", "nc"], "build-01": [], "cache-less": [], "shelf-03": ["nc"] };
+// The agents as the library says them: one that asks for a whole set, one
+// that asks for a tool hcc-dev blocks, one that asks for nothing, and one
+// on the runner that is down.
+const AGENTS = [
+  { name: "py-work", runner: "hcc-dev", tools: ["python3", "py3-pip"] },
+  { name: "blocked-work", runner: "hcc-dev", tools: ["curl", "jq", "nc"] },
+  { name: "plain-work", runner: "cache-less", tools: [] },
+  { name: "lost-work", runner: "mac-mini", tools: ["git"] },
+];
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (method !== "GET") throw new Error("unexpected call " + method + " " + path);
+  if (path === "/api/runners") return VIEWS.map((v) => ({ ...v }));
+  if (path === "/api/agents") return { agents: AGENTS.map((a) => ({ ...a, tools: [...a.tools] })) };
+  const m = path.match(/^\/api\/runners\/([^/]+)\/settings$/);
+  if (m) {
+    const name = decodeURIComponent(m[1]);
+    if (!(name in DENIES)) throw new Error("runner does not answer: " + name);
+    return { settings: { toolsDeny: DENIES[name] } };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The refresh the page hands to every(): kept so the test can run one cycle.
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push(fn); },
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await toolsView(ui, "sets");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("tools-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head: the title and the lead, which speaks agent-first now.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Tools") throw new Error("the head is not titled");
+if (!hasText(head, "Each agent installs only the tools it asks for")) throw new Error("the lead is not the agent-first sentence");
+
+// The strip: the sets on offer, the agents using tools, the problems in
+// red, and the mirrors with what is not yet known said as such.
+const stats = root.childNodes[1];
+const statVals = byTag(stats, "b").map((b) => b.textContent);
+if (statVals.join("/") !== "5/3/2/1 of 3") throw new Error("the stats read " + statVals.join("/"));
+if (!byTag(stats, "b").some((b) => cls(b) === "bad" && b.textContent === "2")) {
+  throw new Error("the problem count is not red");
+}
+if (!hasText(stats, "named bundles the picker offers")) throw new Error("the sets figure does not explain itself");
+if (!byTag(stats, "span").some((s) => cls(s) === "bad" && s.textContent === "1 unreachable")) {
+  throw new Error("the unreachable mirrors are not red");
+}
+if (!hasText(stats, "1 blocked · 1 unknown")) throw new Error("the problem count does not say its kinds");
+
+// The tabs, in order, and the panels behind them: Tool sets is the first
+// and the default.
+const tabBar = root.childNodes[2];
+if (byTag(tabBar, "button").map((b) => b.textContent).join(",") !== "Tool sets,Agents,Runners") {
+  throw new Error("the tabs are not in order: " + byTag(tabBar, "button").map((b) => b.textContent).join(","));
+}
+const setsPanel = root.childNodes[3];
+const agentsPanel = root.childNodes[4];
+const runnersPanel = root.childNodes[5];
+if (setsPanel.hidden || !agentsPanel.hidden || !runnersPanel.hidden) throw new Error("the sets tab is not the default");
+if (history.url !== "#/tools/sets") throw new Error("the default tab did not deep-link: " + history.url);
+
+// The Tool sets tab: one row per set, its packages as tags with the cap,
+// and the agents that use it, linked. A set is not a row that navigates.
+const setsTable = setsPanel.childNodes[0];
+const srows = () => byTag(setsTable, "tr").filter((t) => cls(t).includes("row"));
+if (srows().length !== 5) throw new Error("there are " + srows().length + " sets, not 5");
+const py = srows().find((t) => hasText(t, "Python"));
+if (!py || !hasText(py, "python3") || !hasText(py, "py3-pip")) throw new Error("the Python set is wrong");
+if (!byTag(py, "a").some((a) => a.textContent === "py-work" && a.getAttribute("href") === "#/agent/py-work/settings")) {
+  throw new Error("the Python set does not link its user");
+}
+if (cls(py).includes("navrow")) throw new Error("a set row navigates");
+const cc = srows().find((t) => hasText(t, "C toolchain"));
+if (byTag(cc, "span").filter((x) => cls(x) === "tool-tag").length !== 3) throw new Error("the four-tool set wears more than three chips");
+const ccMore = byTag(cc, "button").find((b) => cls(b).includes("chip-more"));
+if (!ccMore || ccMore.textContent !== "+1 more") throw new Error("the four-tool set has no +1 more");
+// A set no agent uses says the dash, not an empty cell.
+const node = srows().find((t) => hasText(t, "Node"));
+if (!byTag(node, "span").some((s) => cls(s) === "muted" && s.textContent === "—")) throw new Error("an unused set does not say the dash");
+
+// The Agents tab: problems first, the blocked tool in red with its reason,
+// the down runner in yellow, the quiet agent in green.
+byTag(tabBar, "button").find((b) => b.textContent === "Agents").click();
+if (agentsPanel.hidden || !setsPanel.hidden || !runnersPanel.hidden) throw new Error("the agents tab did not switch");
+if (history.url !== "#/tools/agents") throw new Error("the agents tab did not deep-link: " + history.url);
+const agentsTable = agentsPanel.childNodes[0];
+const arows = () => byTag(agentsTable, "tr").filter((t) => cls(t).includes("row"));
+if (arows().length !== 4) throw new Error("there are " + arows().length + " agent rows, not 4");
+if (!hasText(arows()[0], "blocked-work")) throw new Error("the problems are not first: " + arows()[0].textContent);
+if (!byTag(arows()[0], "span").some((s) => cls(s) === "pill bad" && s.textContent === "blocked")) throw new Error("the blocked tool is not red");
+if (!hasText(arows()[0], "jq, nc are blocked on hcc-dev")) throw new Error("the blocked reason is missing: " + arows()[0].textContent);
+// The set blocked-work installed whole wears its name; nc, which is not in
+// a whole set, wears its own.
+if (!hasText(arows()[0], "HTTP and JSON") || !byTag(arows()[0], "span").some((s) => cls(s) === "tool-tag" && s.textContent === "nc")) {
+  throw new Error("the asked tools are not folded: " + arows()[0].textContent);
+}
+if (!byTag(arows()[1], "span").some((s) => cls(s) === "pill warn" && s.textContent === "unknown")) throw new Error("the down runner is not yellow");
+if (!hasText(arows()[1], "mac-mini is not answering")) throw new Error("the unknown reason is missing");
+if (hasText(arows()[1], "unknown: its runner")) throw new Error("the unknown reason repeats the pill's word");
+// The runner link is the table's quiet name link, not a bright one.
+if (!byTag(arows()[0], "a").some((a) => a.getAttribute("href") === "#/runner/hcc-dev" && cls(a).includes("tools-name"))) {
+  throw new Error("the runner link is not quiet");
+}
+if (!byTag(arows()[2], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the quiet agent is not green");
+// The whole set folded to its name: py-work installed Python whole.
+if (!hasText(arows()[3], "Python") || !hasText(arows()[3], "py-work")) throw new Error("the set is not folded: " + arows()[3].textContent);
+// The folded set wears its own chip, not the mono package one.
+if (!byTag(arows()[3], "span").some((x) => cls(x).includes("chip-set") && x.textContent === "Python")) {
+  throw new Error("the set name does not wear its own chip");
+}
+// A row click opens the agent's Settings, where the tools are chosen.
+arows()[0].click();
+if (globalThis.location.hash !== "#/agent/blocked-work/settings") throw new Error("the row did not open Settings: " + globalThis.location.hash);
+
+// The filters: problems only, and one runner. Each pick goes through the
+// chip the label names, so "all" cannot land on the wrong filter's list.
+const pickFilter = (label, opt) => {
+  const wrap = byTag(agentsTable, "span").find((s) => cls(s).includes("table-filter-wrap")
+    && (s.textContent || "").includes(label));
+  const optBtn = [...wrap.querySelectorAll(".pop-item")].find((b) => b.textContent === opt);
+  if (!optBtn) throw new Error("no option " + opt + " in " + label);
+  optBtn.click();
+};
+pickFilter("Status:", "blocked");
+if (arows().length !== 1 || !hasText(arows()[0], "blocked-work")) throw new Error("the blocked filter kept " + arows().length);
+pickFilter("Status:", "unknown");
+if (arows().length !== 1 || !hasText(arows()[0], "lost-work")) throw new Error("the unknown filter kept " + arows().length);
+pickFilter("Status:", "all problems");
+if (arows().length !== 2) throw new Error("the problems filter kept " + arows().length);
+pickFilter("Status:", "all");
+pickFilter("Runner:", "hcc-dev");
+if (arows().length !== 2) throw new Error("the runner filter kept " + arows().length);
+pickFilter("Runner:", "all");
+
+// The Runners tab: the fleet overview, the disk the cache holds, and the
+// row click landing on the brake.
+byTag(tabBar, "button").find((b) => b.textContent === "Runners").click();
+if (runnersPanel.hidden || !agentsPanel.hidden) throw new Error("the runners tab did not switch");
+const table = runnersPanel.childNodes[1];
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (rows().length !== 5) throw new Error("there are " + rows().length + " runner rows, not 5");
+if (!hasText(rows()[0], "build-01")) throw new Error("the problems are not first: " + rows()[0].textContent);
+const dev = rows().find((t) => hasText(t, "hcc-dev"));
+if (!hasText(dev, "2.0 KiB")) throw new Error("the disk cell does not read: " + dev.textContent);
+dev.click();
+if (globalThis.location.hash !== "#/runner/hcc-dev/blocked") throw new Error("the row did not open the brake: " + globalThis.location.hash);
+
+// The 5s refresh asks the list and nothing else: the agents and the deny
+// lists are asked once per visit, not on every cycle.
+calls.length = 0;
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (calls.join(";") !== "GET /api/runners") throw new Error("the cycle asked " + calls.join(";"));
+
+// The deep link: a tab named in the address opens on it.
+globalThis.__page = null;
+await toolsView(ui, "runners");
+await settle();
+const root2 = globalThis.__page;
+if (root2.childNodes[5].hidden || !root2.childNodes[3].hidden) throw new Error("the runners deep link did not open the runners tab");
+
+// No runners at all: the page says so instead of showing an empty table.
+VIEWS = [];
+globalThis.__page = null;
+await toolsView(ui, "runners");
+await settle();
+const root3 = globalThis.__page;
+if (!root3 || !hasText(root3, "No runners yet")) throw new Error("the empty page does not say there are no runners");
+console.log("OK");
+`
 
 // TestHarnessFormHiddenModel checks the harness form's model picker: a
 // model the connection hides is not in its list, and a harness that
@@ -1647,15 +3299,30 @@ const provSel = byTag(root, "select")[1];
 provSel.value = "anth";
 for (const fn of provSel.listeners.change || []) fn({});
 await new Promise((r) => setTimeout(r, 0));
-const modelSel = byTag(root, "select")[2];
-if (!byTag(modelSel, "option").some((o) => o.textContent === "claude-x")) {
-  throw new Error("the connection's models were not offered: " + byTag(modelSel, "option").map((o) => o.textContent));
+// The model is not a native select: the chip wears the whole chosen name and
+// the open list holds the full names.
+const modelBtn = byTag(root, "button").find((b) => String(b.className || "").split(" ").includes("model-value"));
+if (!modelBtn || modelBtn.textContent !== "claude-x") {
+  throw new Error("the model chip does not wear the chosen name: " + (modelBtn && modelBtn.textContent));
 }
-if (!sels.some((o) => o.includes("Once now") && o.includes("Every morning") && o.includes("Custom cron"))) {
-  throw new Error("the when choices are incomplete: " + sels.join(" | "));
+const modelPop = byTag(root, "div").find((d) => String(d.className || "").split(" ").includes("model-pop"));
+if (!modelPop || !byTag(modelPop, "button").some((b) => b.textContent === "claude-x")) {
+  throw new Error("the connection's models were not offered: " + (modelPop ? byTag(modelPop, "button").map((b) => b.textContent) : "no list"));
 }
-// The two cards, with what they say.
-if (!hasText(root, "2 agents wait for you")) throw new Error("the waiting card is wrong: " + root.textContent.slice(0, 200));
+// When is not a native select either: the chip wears the chosen words and
+// the open list holds the choices, so the caret follows the value directly.
+const whenPop = byTag(root, "div").find((d) => String(d.className || "").split(" ").includes("model-pop")
+  && byTag(d, "button").some((b) => b.textContent === "Custom cron"));
+if (!whenPop || !byTag(whenPop, "button").some((b) => b.textContent === "Once now")
+  || !byTag(whenPop, "button").some((b) => b.textContent === "Every morning")) {
+  throw new Error("the when choices are incomplete");
+}
+// The cards, with what they say: every waiting agent gets its own row, with
+// a link to its page.
+const waitHref = (n) => byTag(root, "a").some((x) => x.getAttribute("href") === "#/agent/" + n);
+if (!waitHref("a") || !waitHref("b")) {
+  throw new Error("the waiting card does not list the waiting agents: " + root.textContent.slice(0, 200));
+}
 if (!hasText(root, "$1.50")) throw new Error("the spend card is wrong");
 
 // The name comes from the sentence, not from a counter.
@@ -1839,7 +3506,7 @@ if (!hasText(bad, "host looks internal")) throw new Error("the reason it is not 
 // A model at a switched-off connection: the dialog says the sentence
 // out loud (not in a hover a phone cannot read) and Start stays off.
 const offBody = confirmBody(deps, {
-  check: { ...CHECK, offConnection: "lab", offWhy: "check-the-backups uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection." },
+  check: { ...CHECK, offConnection: "lab", offWhy: "check-the-backups uses the connection lab, which is switched off. Switch it on in Models > Connections, or edit the agent to use another connection." },
   facts: FACTS, onStart: () => {}, onEdit: () => {}, onBack: () => {},
 });
 if (!hasText(offBody, "uses the connection lab, which is switched off")) {
@@ -1975,9 +3642,9 @@ mode = "labFails";
 const root9 = document.createElement("div");
 const view9 = homeView(deps, { root: root9 });
 await view9.load();
-const m9 = byTag(root9, "select")[2];
-if (!byTag(m9, "option").some((o) => o.textContent === "claude-x")) {
-  throw new Error("the next connection's models were not offered: " + byTag(m9, "option").map((o) => o.textContent));
+const m9 = byTag(root9, "button").find((b) => String(b.className || "").split(" ").includes("model-value"));
+if (!m9 || m9.textContent !== "claude-x") {
+  throw new Error("the next connection's models were not offered: " + (m9 && m9.textContent));
 }
 if (!hasText(root9, "anth")) throw new Error("it does not say which connection the models come from");
 if (!hasText(root9, "lab")) throw new Error("it does not say which connection did not answer");
@@ -2061,7 +3728,7 @@ if (!rows[0].textContent.includes("I wrote <b>answer.txt</b>")) {
   throw new Error("the agent's text is not shown as text: " + rows[0].textContent);
 }
 if (rows[1].tagName !== "details") throw new Error("a tool call must be one line that opens");
-if (!rows[2].textContent.includes("you")) throw new Error("a message is not labelled: " + rows[2].textContent);
+if (!rows[2].textContent.includes("You")) throw new Error("a message is not labelled: " + rows[2].textContent);
 // A second poll with nothing new must not repeat anything.
 await timers[0]();
 if (log.childNodes.length !== 4) throw new Error("rows were duplicated: " + log.childNodes.length);
@@ -2084,6 +3751,7 @@ console.log("OK");
 const agentBody = `
 const { agentView, agentHash, deadLink } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
 
 const CHECK = {
   valid: true, name: "my agent", target: "server:hcc-dev", risk: "medium", reasons: ["it can connect to 1 named host"],
@@ -2151,7 +3819,7 @@ const api = async (method, path, body) => {
   return {};
 };
 const deps = {
-  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  h, api, fail: (e) => { globalThis.__fail = String((e && e.message) || e); }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
   confirmRun: async () => true,
@@ -2190,7 +3858,7 @@ if (!say(find(view.root, ".session-send-actions")).includes("End session")) {
 const dcol = find(view.root, ".agent-col");
 const dcls = (c) => (c.className || "").toString();
 const dAsk = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-asks"));
-const dMid = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-main"));
+const dMid = dcol.childNodes.findIndex((c) => dcls(c).includes("agent-tabpanel"));
 if (!(dAsk >= 0 && dAsk < dMid)) throw new Error("the desktop moved the asks below the conversation");
 
 // The panel: what it runs on, what it may reach, what it may spend, and what
@@ -2202,19 +3870,21 @@ if (!say(panel).includes("opus")) throw new Error("the panel does not say which 
 const said = (el) => (el.childNodes || [])
   .filter((c) => !(c.className || "").split(" ").includes("tip"))
   .map((c) => c.textContent || "").join("").trim();
-const hosts = byClass(panel, "agent-host");
+const hosts = byClass(view.root, "agent-host");
 if (hosts.length !== 2 || said(hosts[0]) !== "api.example.com") {
   throw new Error("May reach is wrong: " + hosts.map((x) => said(x)).join("/"));
 }
 if (!hosts[0].getAttribute("title") || !hosts[0].getAttribute("aria-describedby")) {
   throw new Error("a host is listed without saying what it is about it");
 }
-if (!say(panel).includes("your own network")) throw new Error("private-network access is not said out loud");
-if (!say(panel).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(panel).slice(0, 90));
-if (!say(panel).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(panel).slice(0, 120));
-const runRows = byClass(panel, "agent-run");
+if (!say(view.root).includes("your own network")) throw new Error("private-network access is not said out loud");
+if (!say(view.root).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(view.root).slice(0, 90));
+if (!say(view.root).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(view.root).slice(0, 120));
+// The runs tab is the Runs page's table: its rows are the table's rows,
+// and the "open" link wears the Runs page's own hash.
+const runRows = walk(view.root).filter((c) => c.tagName === "tr" && walk(c).some((x) => x.tagName === "td"));
 if (runRows.length !== 10) throw new Error("Runs shows " + runRows.length + " rows, want the last 10");
-if (!linkTo(runRows[0], "#/agent/my%20agent/r/")) throw new Error("a run in the panel is not a link to that run");
+if (!linkTo(runRows[0], "#/job/r/")) throw new Error("a run in the panel is not a link to that run");
 
 // An approval of THIS run is decided here, not in a banner elsewhere.
 const cards = byClass(view.root, "approval");
@@ -2229,8 +3899,14 @@ if (!posted.some((p) => p.startsWith("POST /api/runners/r/approvals/ap1"))) {
 
 // The actions.
 if (!button(view.root, "Run now")) throw new Error("there is no Run now");
-if (!linkTo(view.root, "#/harness/")) throw new Error("there is no way to edit the agent");
-if (!button(view.root, "Cancel run")) throw new Error("a session that runs offers no way to cancel it");
+if (linkTo(view.root, "#/harness/")) throw new Error("the header still wears an Edit button");
+// The cancel lives in the header's dots menu, as it does for a person.
+const dotsBtn = walk(view.root).find((c) => c.tagName === "button"
+  && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+if (!dotsBtn) throw new Error("the header has no dots");
+dotsBtn.click();
+const menuLayer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!button(menuLayer, "Cancel run")) throw new Error("a session that runs offers no way to cancel it");
 
 // A running job that is not a session: its console, no input, Stop offered.
 view = await render("running");
@@ -2238,7 +3914,13 @@ if (find(view.root, ".session-send")) throw new Error("a job that is not a sessi
 if (!say(view.root).includes("Running Firecracker")) throw new Error("the console is not shown while it runs");
 if (find(view.root, ".agent-answer")) throw new Error("a run that has not finished shows an answer it has not given");
 if (byTag(view.root, "details").length !== 0) throw new Error("a running job's console is folded away before it is over");
-if (!button(view.root, "Cancel run")) throw new Error("a running job offers no way to cancel it");
+const dots2 = walk(view.root).find((c) => c.tagName === "button"
+  && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+if (!dots2) throw new Error("the header has no dots");
+dots2.click();
+if (!button(document.body.querySelectorAll(".row-pop-layer")[0], "Cancel run")) {
+  throw new Error("a running job offers no way to cancel it");
+}
 
 // A finished job: no Stop, and what it handed back.
 view = await render("succeeded", { finished: "2026-12-02T00:10:00Z", results: { files: 2, bytes: 100 } });
@@ -2274,7 +3956,7 @@ CONSOLE_LINES.push("2026-11-18T20:30.15 [job-1:main] Successfully started microv
   "HCC-RESULT-BEGIN", "HCC-RESULT-END exit=0", "reboot: Power down");
 view = await render("succeeded", { finished: "2026-12-02T00:10:00Z" });
 if (!say(view.root).includes("The agent printed nothing.")) {
-  throw new Error("an empty answer is not said: " + say(find(view.root, ".agent-main")).slice(0, 120));
+  throw new Error("an empty answer is not said: " + say(find(view.root, ".agent-tabpanel")).slice(0, 120));
 }
 CONSOLE_LINES.length = 0;
 CONSOLE_LINES.push(...full);
@@ -2325,9 +4007,9 @@ if (say(panelH).includes("It has no network")) {
 }
 if (!say(panelH).includes("Cannot tell")) throw new Error("the panel does not say it does not know: " + say(panelH));
 
-// What the panel describes is the stored harness, which a person may have
-// edited since this run started. It has to say so.
-if (!say(find(view.root, ".agent-panel")).includes("stored harness")) {
+// What the page describes is the stored harness, which a person may have
+// edited since this run started. The tab that shows it has to say so.
+if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("stored agent")) {
   throw new Error("the panel does not say what it describes");
 }
 
@@ -2349,8 +4031,12 @@ const viewT = agentView({ ...deps, api: withTrigger },
   { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
 await viewT.load();
 if (button(viewT.root, "Run now")) throw new Error("a scheduled harness offers Run now, which would add a schedule under a plain yes");
-const schedLink = linkTo(viewT.root, "#/harness/");
-if (!schedLink || !say(schedLink).toLowerCase().includes("schedule")) {
+// The Edit link also points at the harness page: the schedule link is the
+// one whose own words say schedule.
+const schedLink = walk(viewT.root).find((c) => c.tagName === "a" &&
+  String(c.getAttribute("href") || "").startsWith("#/harness/") &&
+  (c.textContent || "").toLowerCase().includes("schedule"));
+if (!schedLink) {
   throw new Error("a scheduled harness gives no way to add its schedule where that is confirmed");
 }
 
@@ -2382,7 +4068,7 @@ const viewP = agentView({ ...deps, api: pwApi, say: (m) => { toldP = m; } },
 await viewP.load();
 button(viewP.root, "Run now").click();
 await new Promise((r) => setTimeout(r, 0));
-if (!toldP.includes("harness page")) throw new Error("the password dead end is not explained: " + toldP);
+if (!toldP.includes("its page")) throw new Error("the password dead end is not explained: " + toldP);
 
 // One load at a time: a runner slower than the poll must not stack loads up.
 view = await render("running");
@@ -2425,7 +4111,7 @@ if (!start || !start.includes('"runner":"r"')) {
 // Its connection switched off: Run now is off, the sentence stands on
 // the page (not in a hover), and clicking it starts nothing.
 posted.length = 0;
-const OFF_WHY = "my agent uses the connection lab, which is switched off. Switch it on in Settings > Connections, or edit the agent to use another connection.";
+const OFF_WHY = "my agent uses the connection lab, which is switched off. Switch it on in Models > Connections, or edit the agent to use another connection.";
 const offApi = async (method, path, body) => {
   posted.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
   if (path.startsWith("/api/harnesses/")) {
@@ -2494,7 +4180,11 @@ if (agentHash({ harness: "a b", runner: "r/x", id: "job 1" }) !== "#/agent/a%20b
 // A supervised agent names who watches it, and an answered gate says who
 // decided it, and why.
 view = await render("waiting", { session: true, supervisor: "boss" });
-if (!say(find(view.root, ".agent-panel")).includes("Supervised by: boss")) {
+// The card's facts are a label column and a value column, as the mockup's
+// card is: the pair, not one run of words.
+const supKv = (byClass(find(view.root, ".agent-panel"), "agent-kv")[0].childNodes || [])
+  .map((c) => (c.textContent || "").trim());
+if (!supKv.includes("Supervised by") || !supKv.includes("boss")) {
   throw new Error("the panel does not say who supervises this agent: " + say(find(view.root, ".agent-panel")));
 }
 const asksText = say(find(view.root, ".agent-asks"));
@@ -2511,7 +4201,9 @@ view = await render("waiting", { session: true, supervise: {
   approvalsAt: [new Date(Date.now() - day * 2).toISOString(), new Date(Date.now() - day / 2).toISOString()],
   maxPerDay: 5,
 } });
-const ptext = say(find(view.root, ".agent-panel"));
+// The count lives in the tab that says what the harness allows, not in the
+// right column of facts.
+const ptext = say(byClass(view.root, "agent-tabpanel")[2]);
 if (!ptext.includes("Approved in the last day: 1 of 5")) {
   throw new Error("the panel does not count the approvals: " + ptext);
 }
@@ -2525,7 +4217,7 @@ if (!posted.some((p) => p === "POST /api/runners/r/jobs/job-1/revoke-approve")) 
 }
 view = await render("waiting", { session: true, supervise: { approveRevoked: true, maxPerDay: 5 } });
 if (button(view.root, "Take away approving")) throw new Error("approving already taken away is offered again");
-if (!say(find(view.root, ".agent-panel")).includes("taken away")) {
+if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("taken away")) {
   throw new Error("the panel does not say approving was taken away");
 }
 
@@ -2539,6 +4231,267 @@ if (say(find(view.root, ".agent-panel")).includes("Approved in the last day")) {
   throw new Error("the panel counts approvals that cannot exist");
 }
 
+console.log("OK");
+`
+
+// TestAgentPageTabsAndRightColumn checks the agent page as the mockup draws
+// it: a header with the name, its state in a pill and the ways to act, a
+// one-line meta, four tabs of which one shows at a time, and a right column
+// of four cards - the session, the budget with its bar, the reach and the
+// tools - beside the conversation.
+func TestAgentPageTabsAndRightColumn(t *testing.T) {
+	runViewTest(t, agentTabsBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+const agentTabsBody = `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+
+const CHECK = {
+  valid: true, name: "my agent", target: "server:hcc-dev", risk: "high",
+  // The real reasons start with the verb (internal/policy/explain.go): the
+  // panel prefixes "Because it ".
+  reasons: ["can connect to 2 named hosts"], explain: ["It may reach 2 addresses."], trigger: "",
+  reach: { hosts: [{ host: "api.example.com", ports: [443] }, { host: "*.files.example.com", ports: [443] }], private: true },
+  maxCostUSD: 1.0, maxTokens: 1000000,
+};
+function job(state, extra) {
+  return Object.assign({ id: "job-1", harness: "my agent", runner: "r", state: state, model: "opus",
+    created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
+    usage: { inputTokens: 20000, outputTokens: 2055, costUSD: 0.0, costKnown: true } }, extra || {});
+}
+// DOC is what the Control Center's decoder answers: the stored harness as
+// the form reads it.
+const DOC = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness",
+  metadata: { name: "my agent" },
+  spec: { runtime: "claude-code", prompt: "Print the installed tree version.",
+    sandbox: { image: "claude-code" },
+    model: { provider: "anthropic", name: "claude-opus-5-5", endpoint: "https://api.anthropic.com" } },
+};
+const runs = [];
+// /api/jobs answers newest first, so the list runs that way too.
+for (let i = 0; i < 14; i++) runs.push(job("succeeded", { id: "job-" + (13 - i) }));
+const calls = [];
+const api = async (method, path, body) => {
+  calls.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness\nname: my agent\n", check: CHECK };
+  if (path === "/api/agents") {
+    return { agents: [{ name: "my agent", description: "Prints the installed tree version", status: "waiting", runner: "r" }], errors: {} };
+  }
+  if (path === "/api/jobs") return { jobs: runs, errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path.endsWith("/console")) {
+    return { text: "HCC-TOOLS installed: tree, make\nHCC-RESULT-BEGIN\nhi\nHCC-RESULT-END exit=0" };
+  }
+  if (path.endsWith("/session")) {
+    return { events: [
+      { seq: 1, at: "2026-12-02T00:05:00Z", kind: "text", author: "user", text: "tree --version" },
+      { seq: 2, at: "2026-12-02T00:05:01Z", kind: "tool", author: "agent", text: "Bash: tree --version" },
+      { seq: 3, at: "2026-12-02T00:05:02Z", kind: "tool_result", author: "agent", text: "tree v2.3.2" },
+      { seq: 4, at: "2026-12-02T00:05:03Z", kind: "text", author: "agent", text: "The installed version is tree v2.3.2." },
+      { seq: 5, at: "2026-12-02T00:05:04Z", kind: "turn_end", author: "system", text: "" },
+    ] };
+  }
+  if (path.endsWith("/jobs/job-1")) return job("waiting", { session: true, lastEvent: "2026-12-02T00:05:00Z" });
+  // The Settings tab wears the edit form, and the form reads the world:
+  // these are the answers it needs to mount without a Control Center.
+  if (path === "/api/runners") return [];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harness/decode") return { doc: DOC };
+  if (path === "/api/harness/encode") return { yaml: "kind: Harness\nname: my agent\n", check: CHECK };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses") return [];
+  if (method === "PUT" && path === "/api/harnesses") return { name: "my agent" };
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "17 s", fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
+  confirmRun: async () => true,
+};
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (el, cls) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const button = (el, text) => walk(el).find((c) => c.tagName === "button" && c.textContent === text) || null;
+const linkTo = (el, hrefStart) =>
+  walk(el).find((c) => c.tagName === "a" && String(c.getAttribute("href") || "").startsWith(hrefStart)) || null;
+
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+await view.load();
+
+// The header: the name, its state in a pill, and the ways to act.
+const head = find(root, ".agent-top");
+if (!head) throw new Error("there is no header");
+if (!say(head).includes("my agent")) throw new Error("the header does not name the agent: " + say(head));
+if (!byClass(head, "pill").length) throw new Error("the header has no state pill");
+if (linkTo(root, "#/harness/")) throw new Error("the header still wears an Edit button");
+if (!button(root, "Run now")) throw new Error("the header has no Run now");
+if (!walk(root).some((c) => (c.className || "").toString().split(" ").includes("row-menu-wrap"))) {
+  throw new Error("the header has no row menu");
+}
+// The one-line meta under it says what it does and where it runs.
+if (!hasText(root, "runs on r")) throw new Error("the meta does not say where it runs");
+if (!hasText(root, "Prints the installed tree version")) throw new Error("the meta does not say what it does");
+
+// The four tabs, in the mockup's order, and the Runs tab counts the runs.
+const tabEls = byClass(root, "tab");
+const labels = tabEls.map((t) => t.textContent);
+if (labels.length !== 4) throw new Error("the tabs are " + labels.join("/"));
+if (labels[0] !== "Conversation" || labels[1].indexOf("Runs (14") !== 0
+  || labels[2] !== "What it may do" || labels[3] !== "Settings") {
+  throw new Error("the tabs are " + labels.join("/"));
+}
+
+// One panel at a time, and the conversation is the one that shows first.
+const panels = byClass(root, "agent-tabpanel");
+if (panels.length !== 4) throw new Error("there are " + panels.length + " tab panels");
+if (panels.filter((p) => p.hidden !== true).length !== 1) throw new Error("more than one panel shows");
+if (panels[0].hidden !== false) throw new Error("the conversation does not show first");
+if (!find(panels[0], ".session-send")) throw new Error("a live session has no way to answer it");
+
+// The Settings tab wears the edit form: the cards, the Form / YAML switch
+// and the save bar, dead until something changes.
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+tabEls[3].click();
+if (panels[0].hidden !== true || panels[3].hidden !== false) throw new Error("Settings did not switch");
+await tick(10); await tick(10);
+const bar = byClass(panels[3], "save-bar")[0];
+if (!bar) throw new Error("the Settings tab has no save bar");
+const saveBtn = byClass(bar, "save-btn")[0];
+if (!saveBtn || saveBtn.disabled !== true) throw new Error("the save bar saves before anything changed");
+// The session column belongs to the conversation: on Settings it and the
+// button that opens its sheet step aside.
+const sideEl = find(root, ".agent-side");
+const detailsEl = find(root, ".details-button");
+if (!sideEl || sideEl.hidden !== true) throw new Error("the session column shows on the Settings tab");
+if (!detailsEl || detailsEl.hidden !== true) throw new Error("the details button shows on the Settings tab");
+if ((detailsEl.textContent || "") !== "Session details") throw new Error("the details button does not say what it opens");
+// With the side column gone the split drops its side track, so the editor,
+// the switch and the save bar end together at the content's right edge.
+const split = find(root, ".agent-split");
+if (!split || !split.classList.contains("solo")) throw new Error("the split keeps its side track on the Settings tab");
+// The phone strip fades the edge it overflows past: the classes follow
+// scrollLeft against scrollWidth, repainted on scroll.
+const strip = find(root, ".tabs");
+if (!strip) throw new Error("there is no tab strip");
+strip.scrollWidth = 400; strip.clientWidth = 100; strip.scrollLeft = 0;
+strip.fire("scroll");
+if (strip.classList.contains("fade-start")) throw new Error("the strip fades its left edge at the start");
+if (!strip.classList.contains("fade-end")) throw new Error("the overflowing strip does not fade its right edge");
+strip.scrollLeft = 300;
+strip.fire("scroll");
+if (!strip.classList.contains("fade-start")) throw new Error("the scrolled strip does not fade its left edge");
+if (strip.classList.contains("fade-end")) throw new Error("the strip fades its right edge at the end");
+strip.scrollLeft = 0; strip.scrollWidth = 100;
+strip.fire("scroll");
+if (strip.classList.contains("fade-start") || strip.classList.contains("fade-end")) throw new Error("the strip fades an edge of a strip that does not overflow");
+// The check panel reads the reason the way the policy says it.
+if (panels[3].textContent.indexOf("Because it can connect to 2 named hosts") < 0) {
+  throw new Error("the check panel does not read the reason: TAIL=" + panels[3].textContent.slice(-300));
+}
+if (panels[3].textContent.indexOf("it it") >= 0) throw new Error("the check panel doubles the it");
+const switchBox = byClass(panels[3], "segmented")[0];
+if (!switchBox) throw new Error("there is no Form / YAML switch");
+const sw = (word) => [...switchBox.childNodes].find((b) => b.textContent === word);
+sw("YAML").click();
+await tick(10);
+const ta = byClass(panels[3], "yaml")[0];
+if (!ta || ta.hidden !== false) throw new Error("the YAML view does not show");
+if ((ta.value || "").indexOf("kind: Harness") < 0) throw new Error("the YAML view is empty");
+sw("Form").click();
+await tick(10);
+// A change makes the bar say so, and a save answers it.
+if (!byClass(panels[3], "form-section").length) throw new Error("the Settings tab has no form");
+const firstInput = walk(panels[3]).find((c) => c.tagName === "input" && (c.listeners.input || []).length);
+if (!firstInput) throw new Error("the form has no field to change");
+firstInput.value = "changed";
+for (const fn of firstInput.listeners.input || []) fn({});
+await tick(10);
+if (saveBtn.disabled !== false) throw new Error("a change did not wake the save bar");
+if ((byClass(bar, "save-note")[0].textContent || "").indexOf("Unsaved") < 0) throw new Error("the bar does not say what changed");
+// A name the server would refuse says so under the field at once and keeps
+// Save dead; fixing it puts both back.
+firstInput.value = "my agent";
+for (const fn of firstInput.listeners.input || []) fn({});
+await tick(10);
+const nameErr = byClass(panels[3], "field-error")[0];
+if (!nameErr || nameErr.hidden !== false) throw new Error("a name with a space shows no error");
+if (saveBtn.disabled !== true) throw new Error("an invalid name does not keep Save dead");
+firstInput.value = "my-agent";
+for (const fn of firstInput.listeners.input || []) fn({});
+await tick(10);
+if (nameErr.hidden !== true) throw new Error("a fixed name keeps the error");
+if (saveBtn.disabled !== false) throw new Error("a fixed name does not wake Save");
+// Leaving with changes asks: a No keeps the page, a Yes walks on.
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[1].click(); };
+tabEls[0].click();
+await tick(10);
+if (panels[3].hidden !== false) throw new Error("a No left the Settings tab");
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+tabEls[0].click();
+await tick(10);
+if (panels[3].hidden !== true) throw new Error("a Yes did not leave the Settings tab");
+// Back on the form: Discard puts it back, and a save answers the bar.
+tabEls[3].click();
+await tick(10);
+const bar2 = byClass(panels[3], "save-bar")[0];
+if (!bar2) throw new Error("the Settings tab lost its save bar");
+const save2 = byClass(bar2, "save-btn")[0];
+if (save2.disabled !== false) throw new Error("the changes did not stay across the tab");
+byClass(bar2, "save-discard")[0].click();
+await tick(10); await tick(10);
+if (save2.disabled !== true) throw new Error("Discard did not put the form back");
+const inp2 = walk(panels[3]).find((c) => c.tagName === "input" && (c.listeners.input || []).length);
+inp2.value = "changed-again";
+for (const fn of inp2.listeners.input || []) fn({});
+await tick(10);
+const errNow = byClass(panels[3], "field-error")[0];
+if (errNow.hidden !== true) throw new Error("validateName did not answer: nlisteners=" + (inp2.listeners.input || []).length + " errText=" + (errNow.textContent || "") );
+save2.click();
+await tick(10); await tick(10);
+if ((byClass(bar2, "save-note")[0].textContent || "").indexOf("Saved") < 0) throw new Error("the save did not answer the bar: " + (globalThis.__fail || "no fail") + " note=" + (byClass(bar2, "save-note")[0].textContent || "") + " calls=" + calls.join(",") + " disabled=" + save2.disabled + " errHidden=" + (byClass(panels[3], "field-error")[0] || {}).hidden + " errText=" + ((byClass(panels[3], "field-error")[0] || {}).textContent || "") + " inp2val=" + inp2.value + " inp2isName=" + (inp2.getAttribute("name") || "?"));
+// The address names the tab: a deep link opens on it.
+globalThis.location.hash = "#/agent/my agent/settings";
+const root2 = document.createElement("div");
+const view2 = agentView(deps, { harness: "my agent", tab: "settings", root: root2 });
+await view2.load();
+await tick(10); await tick(10);
+const panels2 = byClass(root2, "agent-tabpanel");
+if (panels2.length !== 4 || panels2[3].hidden !== false) throw new Error("the settings deep link did not open the tab");
+
+// Runs holds the last runs, as links to them.
+tabEls[1].click();
+if (panels[1].hidden !== false) throw new Error("Runs did not switch");
+if (sideEl.hidden !== false) throw new Error("the session column does not come back");
+if (detailsEl.hidden !== false) throw new Error("the details button does not come back");
+if (split.classList.contains("solo")) throw new Error("the split keeps its solo column off the Settings tab");
+if (!linkTo(panels[1], "#/job/r/job-13")) throw new Error("Runs does not link the runs");
+
+// What it may do holds the reach and the limits.
+tabEls[2].click();
+if (panels[2].hidden !== false) throw new Error("What it may do did not switch");
+if (panels[2].textContent.indexOf("api.example.com") < 0) throw new Error("What it may do does not say the reach");
+if (panels[2].textContent.indexOf("$1.00") < 0) throw new Error("What it may do does not say the spend limit");
+
+// The right column: the four cards, as the mockup stacks them.
+const side = find(root, ".agent-side");
+if (!side) throw new Error("there is no right column");
+for (const t of ["This session", "Budget", "May reach", "Tools in the sandbox"]) {
+  if (!hasText(side, t)) throw new Error("the right column has no " + t + " card");
+}
+if (say(side).indexOf("opus") < 0) throw new Error("the right column does not say the model");
+if (!byClass(side, "agent-bar").length) throw new Error("the budget has no bar");
+if (!byClass(side, "agent-tag").length) throw new Error("the right column has no tags");
 console.log("OK");
 `
 
@@ -2702,18 +4655,28 @@ console.log("OK");
 `, map[string]string{"TOOLCACHE_JS": "toolcache.js", "FORMAT_JS": "format.js"})
 
 	// The gate: the runner page shows this card and nothing else in its
-	// place, and the maintenance it replaced is gone.
+	// place, and the maintenance it replaced is gone. The card lives on the
+	// runner's page (runners.js); the Tools page (tools.js) lists what the
+	// runners hold and offers no maintenance either.
+	runners, err := os.ReadFile("web/runners.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(runners), "toolCacheCard(") {
+		t.Error("the runner page no longer shows the tool cache card")
+	}
 	app, err := os.ReadFile("web/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(app)
-	if !strings.Contains(src, "toolCacheCard(") {
-		t.Error("the runner page no longer shows the tool cache card")
+	toolsPage, err := os.ReadFile("web/tools.js")
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, gone := range []string{"changeTools", "Change the tools"} {
-		if strings.Contains(src, gone) {
-			t.Errorf("app.js still has %q: tool maintenance was meant to leave this page", gone)
+		if strings.Contains(src, gone) || strings.Contains(string(toolsPage), gone) {
+			t.Errorf("the app or the Tools page still has %q: tool maintenance was meant to leave these pages", gone)
 		}
 	}
 	// The page must use the formatter the test above ran, not one of its own.
@@ -2730,6 +4693,490 @@ console.log("OK");
 			t.Errorf("%s is not served to a paired device", mod)
 		}
 	}
+}
+
+// TestFmtTime checks the clock every page reads: one format for the whole
+// UI, in the locale the browser speaks. The test names the locale so the
+// answer does not move with the machine's, and the strings carry no zone so
+// the hour does not move with the machine's either.
+func TestFmtTime(t *testing.T) {
+	runViewTest(t, `
+const { fmtTime, NO_AGE } = await import(new URL("__FORMAT_JS__"));
+if (fmtTime("2026-12-17T21:05:00", "en-US") !== "9:05 PM") {
+  throw new Error("en-US evening is not 9:05 PM: " + fmtTime("2026-12-17T21:05:00", "en-US"));
+}
+if (fmtTime("2026-12-17T09:00:00", "en-US") !== "9:00 AM") {
+  throw new Error("en-US morning keeps a leading zero: " + fmtTime("2026-12-17T09:00:00", "en-US"));
+}
+if (fmtTime("2026-12-17T21:05:00", "de-DE") !== "21:05") {
+  throw new Error("de-DE is not 24-hour: " + fmtTime("2026-12-17T21:05:00", "de-DE"));
+}
+if (fmtTime("") !== NO_AGE || fmtTime("not a time", "en-US") !== NO_AGE) {
+  throw new Error("nothing or nonsense is not a dash");
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
+// TestFmtWhen checks that a moment carries as much date as it needs: today
+// is the clock alone, the days around it name the day, and anything further
+// out carries its short date. A fixed noon stands in for the machine's clock
+// so the day boundaries do not move with it.
+func TestFmtWhen(t *testing.T) {
+	runViewTest(t, `
+const { fmtWhen, NO_AGE } = await import(new URL("__FORMAT_JS__"));
+const now = new Date(2026, 11, 17, 12, 0, 0);
+const at = (d) => new Date(2026, 11, d, 9, 0, 0);
+if (fmtWhen(at(17), now, "en-US") !== "9:00 AM") throw new Error("today wears a date: " + fmtWhen(at(17), now, "en-US"));
+if (fmtWhen(at(18), now, "en-US") !== "tomorrow 9:00 AM") throw new Error("tomorrow: " + fmtWhen(at(18), now, "en-US"));
+if (fmtWhen(at(16), now, "en-US") !== "yesterday 9:00 AM") throw new Error("yesterday: " + fmtWhen(at(16), now, "en-US"));
+if (fmtWhen(at(20), now, "en-US") !== "Sun 9:00 AM") throw new Error("weekday: " + fmtWhen(at(20), now, "en-US"));
+if (fmtWhen(at(14), now, "en-US") !== "Mon 9:00 AM") throw new Error("past weekday: " + fmtWhen(at(14), now, "en-US"));
+if (fmtWhen(at(27), now, "en-US") !== "Dec 27, 9:00 AM") throw new Error("far future: " + fmtWhen(at(27), now, "en-US"));
+if (fmtWhen(at(7), now, "en-US") !== "Dec 7, 9:00 AM") throw new Error("far past: " + fmtWhen(at(7), now, "en-US"));
+if (fmtWhen("", now, "en-US") !== NO_AGE || fmtWhen("not a time", now, "en-US") !== NO_AGE) {
+  throw new Error("nothing or nonsense is not a dash");
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
+// TestRelTimeWords checks the two words for the newest moment: the agents
+// table writes "now", the runners table writes "just now", and both wear
+// the same words for everything older and for nothing at all.
+func TestRelTimeWords(t *testing.T) {
+	runViewTest(t, `
+const { relTime, fmtTime } = await import(new URL("__FORMAT_JS__"));
+const s = new Date().toISOString();
+if (relTime(s, fmtTime) !== "now") throw new Error("agents word: " + relTime(s, fmtTime));
+if (relTime(s, fmtTime, true) !== "just now") throw new Error("runners word: " + relTime(s, fmtTime, true));
+if (relTime(null, fmtTime, true) !== "—") throw new Error("nothing is not a dash");
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
+// TestRunnersListFiguresAndTable checks the Runners list: the figures over
+// the fleet, the rows in the mockup's order (the ones that do not answer
+// first, then the full ones, then the quiet), the update tag on a runner
+// that runs an older version, and the search and status filters.
+func TestRunnersListFiguresAndTable(t *testing.T) {
+	runViewTest(t, `
+const { runnersView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const refs = [
+  { name: "gpu-box-07", ssh: "gpu" },
+  { name: "openclaw-agent-01", ssh: "oc" },
+  { name: "build-12", ssh: "b" },
+  { name: "local", socket: "/run/hcc/runner.sock" },
+  { name: "hcc-dev", ssh: "hcc-dev" },
+];
+const statuses = {
+  "gpu-box-07": { name: "gpu-box-07", ssh: "gpu", error: "connection refused", lastContact: ago(50) },
+  "openclaw-agent-01": { name: "openclaw-agent-01", ssh: "oc", error: "connection refused" },
+  "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 4, queued: 3, maxConcurrent: 4, schedules: 1, version: "v0.1.6", lastContact: ago(1) } },
+  "local": { name: "local", status: { target: "local", running: 1, queued: 0, waiting: 1, maxConcurrent: 2, schedules: 0, version: "v0.1.6", lastContact: ago(0) } },
+  "hcc-dev": { name: "hcc-dev", ssh: "hcc-dev", status: { target: "server:hcc-dev", running: 0, queued: 0, maxConcurrent: 4, schedules: 2, version: "v0.1.5", lastContact: ago(3) } },
+};
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["hcc-dev"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  // This Mac's runner, set up and idle: the list puts it first, as the
+  // mockup does.
+  if (path === "/api/local") return { ready: true, registered: true, socket: "/run/hcc/runner.sock", setup: { running: 0, steps: [] } };
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+// The update rule the page hands over, over the version above.
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: () => {}, fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+
+// The figures, each in its own strip.
+const stats = byTag(root, "div").filter((d) => (d.className || "") === "stat");
+if (stats.length !== 4) throw new Error("the page has " + stats.length + " figures, not four");
+for (const [i, want] of [
+  ["Runners53 answering"],
+  ["Not answering2see the rows below"],
+  ["Jobs running5of 10 slots · 1 session waiting for you"],
+  ["Need an update1older than this Control Center"],
+].entries()) {
+  if (!text(stats[i]).includes(want)) throw new Error("figure " + i + " does not say " + want + ": " + text(stats[i]));
+}
+
+// The rows in the mockup's order, and what each wears beside its name.
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const said = rows().map((tr) => text(tr));
+if (said.length !== 5) throw new Error("the table has " + said.length + " rows: " + said.join(" | "));
+if (!said[0].includes("gpu-box-07") || !said[0].includes("not answering")) throw new Error("row 0: " + said[0]);
+if (!said[1].includes("openclaw-agent-01") || !said[1].includes("not answering")) throw new Error("row 1: " + said[1]);
+if (!said[2].includes("build-12") || !said[2].includes("full, 3 queued")) throw new Error("row 2: " + said[2]);
+if (!said[3].includes("local")) throw new Error("row 3: " + said[3]);
+if (!said[4].includes("hcc-dev")) throw new Error("row 4: " + said[4]);
+// The runner on an older version wears the tag, and its own version.
+if (!said[4].includes("update") || !said[4].includes("v0.1.5")) throw new Error("the old runner wears no tag: " + said[4]);
+if (said[3].includes("update")) throw new Error("a current runner wears the tag: " + said[3]);
+// The tag is a button now, wearing the yellow tint and the version it
+// would bring in its title; an empty cell is the em dash in the cell's
+// own font.
+const tag = walk(rows()[4]).find((c) => c.tagName === "button" && (c.className || "").split(" ").includes("update-pill"));
+if (!tag || tag.textContent.trim() !== "update") throw new Error("the update pill is not the button the row wears: " + said[4]);
+if (tag.getAttribute("title") !== "Update to v0.1.6") throw new Error("the idle pill does not name the version: " + (tag.getAttribute("title") || ""));
+if (tag.getAttribute("disabled") !== null) throw new Error("the idle pill is disabled");
+const cell = (tr, i) => tr.childNodes[i].textContent;
+if (cell(rows()[0], 4) !== "—") throw new Error("an empty version is not a dash: " + cell(rows()[0], 4));
+// The Jobs column says which of a runner's runs are sessions waiting for
+// a person: the runner counts them as running, and the cell says so.
+const ji = byTag(root, "th").findIndex((t) => (t.textContent || "").trim().startsWith("Jobs"));
+if (ji < 0) throw new Error("the table has no Jobs column");
+if (cell(rows()[3], ji) !== "1 of 2 · 1 session waiting for you") throw new Error("the Jobs column: " + cell(rows()[3], ji));
+// The last contact: the memory the Control Center keeps for a runner
+// that answered and then stopped, the dash for one never heard from, and
+// the runners table's "just now" for the one that answered this minute.
+if (cell(rows()[0], 5) !== "50 min ago") throw new Error("a down runner's remembered contact: " + cell(rows()[0], 5));
+if (cell(rows()[1], 5) !== "—") throw new Error("a runner never seen wears a contact: " + cell(rows()[1], 5));
+if (cell(rows()[3], 5) !== "just now") throw new Error("the local runner's contact: " + cell(rows()[3], 5));
+if (cell(rows()[4], 5) !== "3 min ago") throw new Error("hcc-dev's contact: " + cell(rows()[4], 5));
+
+// The search narrows, and clears again.
+const search = byTag(root, "input").find((i) => (i.className || "") === "table-search");
+search.value = "hcc";
+for (const f of search.listeners.input || []) f({});
+if (rows().length !== 1 || !text(rows()[0]).includes("hcc-dev")) throw new Error("search does not narrow: " + rows().length);
+search.value = "";
+for (const f of search.listeners.input || []) f({});
+if (rows().length !== 5) throw new Error("clearing the search does not bring the rows back");
+
+// The status filter narrows to the runners that do not answer.
+const chip = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "Status:");
+chip.click();
+const down = byTag(root, "button").find((b) => (b.className || "").includes("pop-item") && b.textContent === "not answering");
+down.click();
+if (rows().length !== 2) throw new Error("the status filter does not narrow: " + rows().length);
+
+// Every row wears the dots: Edit is there for every runner, so the two
+// rows the filter left both carry a menu.
+const menus = byTag(root, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"));
+if (menus.length !== 2) throw new Error("the rows carry " + menus.length + " menus");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
+// TestRunnerListUpdatePill checks the list's update pill through its faces
+// - idle, updating, failed, done - the guard in front of a runner with
+// jobs running, and that the row's click leaves the pill alone.
+func TestRunnerListUpdatePill(t *testing.T) {
+	runViewTest(t, `
+// The page's dialog, before the module reads it at import: the sudo case
+// hands itself to the runner page's install dialog, and this test opens it.
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const { runnersView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+globalThis.location = { hash: "" };
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const refs = [
+  { name: "build-12", ssh: "b" },
+  { name: "hcc-dev", ssh: "hcc-dev" },
+];
+const statuses = {
+  "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 4, queued: 3, maxConcurrent: 4, schedules: 0, version: "v0.1.5", lastContact: ago(1) } },
+  "hcc-dev": { name: "hcc-dev", ssh: "hcc-dev", status: { target: "server:hcc-dev", running: 0, queued: 0, maxConcurrent: 4, schedules: 0, version: "v0.1.5", lastContact: ago(3) } },
+};
+const calls = [];
+const install = { running: true, error: "" };
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: ["hcc-dev", "b"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  if (path === "/api/local") return { ready: true, registered: true, socket: "", setup: { running: false, steps: [] } };
+  if (path === "/api/runners/build-12/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/hcc-dev/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/build-12/install" || path === "/api/runners/hcc-dev/install") {
+    return { running: install.running, error: install.error };
+  }
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + path);
+};
+const said = [];
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+// The update rule the page hands over, over the version above.
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const rowOf = (name) => rows().find((tr) => text(tr).includes(name));
+const pillOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("update-pill"));
+
+// The idle pill: the yellow tag as a button, naming the version it would
+// bring in its title, and the row's click leaves it alone.
+const dev = pillOf("hcc-dev");
+if (!dev || dev.textContent.trim() !== "update") throw new Error("the idle pill is not there");
+if (dev.getAttribute("title") !== "Update to v0.1.6") throw new Error("the idle pill does not name the version");
+rowOf("hcc-dev").fire("click", { target: dev });
+if (globalThis.location.hash !== "") throw new Error("the pill's row navigated: " + globalThis.location.hash);
+
+// The guard: a runner with jobs running asks before it is restarted, and
+// a no leaves it alone.
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[1].click(); };
+pillOf("build-12").fire("click");
+await tick(30);
+if (calls.some((c) => c.includes("build-12/install"))) throw new Error("the guard did not hold: " + calls.join("; "));
+if (!pillOf("build-12")) throw new Error("the refused runner lost its pill");
+
+// Updating: the click starts the install and the pill wears the spinner.
+globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+pillOf("hcc-dev").fire("click");
+await tick(30);
+const busy = pillOf("hcc-dev");
+if (!busy || !busy.textContent.includes("updating")) throw new Error("the pill does not say updating");
+if (busy.getAttribute("disabled") === null) throw new Error("the updating pill is not disabled");
+if ((busy.childNodes[0] || {}).className !== "spin") throw new Error("the updating pill wears no spinner");
+
+// Failed: the install answers with an error that is not the sudo case,
+// and the pill turns red with the reason in its title and in a notice.
+install.running = false;
+install.error = "the host refused the key exchange";
+await tick(2500);
+const bad = pillOf("hcc-dev");
+if (!bad || !bad.textContent.includes("update failed")) throw new Error("the failed pill is not there");
+if (!(bad.getAttribute("title") || "").includes("the host refused the key exchange")) throw new Error("the failed pill hides the reason");
+if (!said.some((m) => m.includes("the host refused the key exchange"))) throw new Error("the failure wears no notice");
+
+// The sudo case does not die in a red pill: the attempt hands itself to
+// the runner page's dialog, which has the password field, and the pill
+// stands down to idle while it waits.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+install.error = "sudo needs your password: enter it and install again";
+pillOf("hcc-dev").fire("click");
+await tick(2500);
+const dlg = shown[shown.length - 1];
+if (!dlg) throw new Error("the sudo case opened no dialog");
+const pw = walk(dlg).find((el) => el.tagName === "input" && el.getAttribute("type") === "password");
+if (!pw) throw new Error("the dialog has no password field");
+if (!pillOf("hcc-dev") || pillOf("hcc-dev").textContent.trim() !== "update") throw new Error("the pill is not idle while the dialog waits");
+const close = walk(dlg).find((b) => b.tagName === "button" && (b.textContent || "").trim() === "Close");
+if (!close) throw new Error("the dialog has no Close");
+close.click();
+if (!pillOf("hcc-dev") || pillOf("hcc-dev").textContent.trim() !== "update") throw new Error("a cancel did not leave the pill idle");
+
+// Retried, and done: the install answers clean, the pill goes and the
+// notice says the version it brought.
+install.error = "";
+pillOf("hcc-dev").fire("click");
+await tick(30);
+if (!pillOf("hcc-dev").textContent.includes("updating")) throw new Error("the retry does not update");
+await tick(2500);
+if (pillOf("hcc-dev")) throw new Error("the finished update wears a pill");
+if (!said.some((m) => m.includes("Updated hcc-dev to v0.1.6"))) throw new Error("the success wears no notice: " + said.join(" | "));
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
+// TestRunnerDetailTabsAndSaveBar checks the runner's own page: the five
+// tabs with the runs count, the settings cards with the save bar under
+// them, the deny card moving to the Blocked tools tab and back, and the
+// words for a runner that does not answer in the picker and the side.
+func TestRunnerDetailTabsAndSaveBar(t *testing.T) {
+	runViewTest(t, `
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const facts = { target: "server:local", running: 1, queued: 0, maxConcurrent: 2, schedules: 0,
+  version: "v0.1.6", lastContact: ago(0), images: ["base", "claude-code"],
+  toolCache: { mirror: "ok", release: "3.24", bytes: 10, cap: 100 } };
+const me = { name: "local", socket: "/run/hcc/runner.sock", status: facts };
+const down = { name: "openclaw-agent-01", ssh: "oc", error: "connection refused", lastContact: ago(502) };
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["oc"] };
+  if (path === "/api/runners/local") return me;
+  if (path === "/api/runners/openclaw-agent-01") return down;
+  if (path === "/api/runners") return [me, down];
+  if (path === "/api/jobs") return { jobs: [
+    { runner: "local", id: "j1", harness: "write-me-poem", state: "succeeded", started: ago(30) },
+    { runner: "local", id: "j2", harness: "tree-version", state: "failed", started: ago(60) },
+  ] };
+  if (path === "/api/runners/local/settings") return {
+    settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+      retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+      minScheduleInterval: "15m", pricing: {}, toolsDeny: ["tree", "nmap"] },
+    bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+  throw new Error("unexpected " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+const ui = { h, api, say: () => {}, fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+  plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+await runnerView(ui, "local");
+await new Promise((r) => setTimeout(r, 30));
+
+// The five tabs, the runs tab wearing the count of this runner's runs.
+const tabs = byTag(root, "button").filter((b) => (b.className || "").split(" ").includes("tab"));
+const labels = tabs.map((b) => b.textContent);
+if (labels.length !== 5 || !labels.includes("Runs (2)")) {
+  throw new Error("the tabs are not five with the runs count: " + labels.join(" | "));
+}
+const click = (word) => {
+  const b = tabs.find((x) => x.textContent.startsWith(word));
+  if (!b) throw new Error("no tab called " + word);
+  b.click();
+};
+
+// The header: the name, its state, and the ways to act. The picker and the
+// "+ Add runner" belong to the list now, and the This runner card is gone.
+const h1 = byTag(root, "h1")[0];
+if (!h1 || h1.textContent !== "local") throw new Error("the header does not name the runner: " + (h1 ? h1.textContent : "none"));
+if (!text(root).includes("answering")) throw new Error("the header has no state pill");
+if (byTag(root, "button").some((b) => (b.className || "").startsWith("rc"))) throw new Error("the picker cards stay on the runner page");
+if (byTag(root, "button").some((b) => b.textContent === "+ Add runner")) throw new Error("the runner page still offers Add runner");
+if (text(root).includes("This runner")) throw new Error("the This runner card stays");
+if (byTag(root, "button").some((b) => b.textContent === "Update runner")) throw new Error("the header offers an update that does not exist");
+if (!text(root).includes("server:local")) throw new Error("the meta line misses the target");
+// The dots hold the actions: stop while jobs run, remove under a divider.
+// The trigger is the header's bordered one, left of the update button.
+const dots = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "More for local");
+if (!dots) throw new Error("the header has no row menu");
+if ((dots.className || "").split(" ").indexOf("button") < 0) throw new Error("the header's dots are not the bordered trigger");
+const acts = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("actions"));
+if (!acts || !acts.childNodes[0] || !((acts.childNodes[0].className || "").split(" ").includes("row-menu-wrap"))) {
+  throw new Error("the dots do not sit left of the update button");
+}
+dots.click();
+const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!layer) throw new Error("the row menu did not open");
+const items = [...layer.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (!items.includes("Stop all jobs") || !items.includes("Remove")) throw new Error("the menu lacks the actions: " + items.join(" | "));
+if (!layer.querySelectorAll(".row-pop-div").length) throw new Error("there is no divider before Remove");
+dots.click();
+
+// The side column: the state, and the recent runs with their words.
+const side = text(root);
+if (!side.includes("answering") || !side.includes("1 running, 0 queued")) {
+  throw new Error("the side column misses the state: " + side.slice(0, 400));
+}
+if (!side.includes("Alpine 3.24 · ok")) {
+  throw new Error("the side column misses the mirror's release: " + side.slice(0, 400));
+}
+// The Runs page's words: "finished", not the state's log name.
+if (!side.includes("write-me-poem") || !side.includes("finished ·")) {
+  throw new Error("the recent runs miss a run: " + side.slice(0, 400));
+}
+
+// The panels wear their tab's name, so the test can ask which one shows.
+const panel = (id) => byTag(root, "div").find((d) => (d.className || "").split(" ").includes("runner-panel-" + id));
+const contains = (el, x) => walk(el).includes(x);
+
+// The Settings tab: the cards, and the save bar under them.
+click("Settings");
+const page = text(panel("settings"));
+for (const word of ["Capacity", "Finished jobs", "Waiting for people", "Model prices", "Blocked tools"]) {
+  if (!page.includes(word)) throw new Error("the settings lack " + word);
+}
+if (!page.includes("Jobs at once") || !page.includes("each job is one VM")) {
+  throw new Error("a field lost its explanation: " + page.slice(0, 400));
+}
+// The disk field wears its unit beside the value and keeps its bound in
+// the field, not in the hint; the prices are rows that fit the card.
+if (!page.includes("reserved for each job") || !page.includes("MiB")) {
+  throw new Error("the disk field lost its unit or its short hint: " + page.slice(0, 400));
+}
+const disk = byTag(panel("settings"), "input").find((i) => i.getAttribute("value") === "4096");
+if (!disk || disk.getAttribute("max") !== "8192") throw new Error("the disk field lost its bound");
+if (byTag(panel("settings"), "table").length !== 0) throw new Error("the prices are still a table");
+if (byTag(panel("settings"), "div").filter((d) => (d.className || "").split(" ").includes("price-row")).length < 1) {
+  throw new Error("the prices have no rows");
+}
+const bar = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("save-bar"));
+if (!bar) throw new Error("the settings have no save bar");
+if (!text(bar).includes("Save and restart")) throw new Error("the save bar's button: " + text(bar));
+if (bar.hidden) throw new Error("the save bar is hidden on the settings tab");
+// The sentence that says what saving means wears the bar's note, and the
+// bar offers its way out as soon as a field is touched.
+if (!text(bar).includes("Saving restarts the runner")) throw new Error("the save bar's note: " + text(bar));
+const discardBtn = byTag(root, "button").find((b) => (b.className || "").split(" ").includes("save-discard"));
+if (!discardBtn || !discardBtn.hidden) throw new Error("the clean save bar already offers Discard");
+byTag(panel("settings"), "form")[0].fire("input");
+if (discardBtn.hidden) throw new Error("Discard does not appear once a field changed");
+if (panel("settings").hidden || !panel("blocked").hidden) throw new Error("the settings panel does not show");
+
+// The Blocked tools tab wears the deny card; the settings tab gives it back.
+click("Blocked tools");
+const deny = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Tool to block");
+if (!deny) throw new Error("the blocked tools tab has no box to block a tool");
+if (deny.getAttribute("placeholder") !== "Tool to block, e.g. jq") {
+  throw new Error("the block box's placeholder: " + deny.getAttribute("placeholder"));
+}
+if (!byTag(root, "button").some((b) => b.textContent === "Block")) throw new Error("the block box has no Block button");
+if (bar.hidden) throw new Error("the save bar is hidden on the blocked tools tab");
+if (panel("blocked").hidden) throw new Error("the blocked tools panel is hidden");
+if (contains(panel("blocked"), deny) === false) throw new Error("the deny card is not on the blocked tools tab");
+if (contains(panel("settings"), deny)) throw new Error("the deny card stays on the settings tab");
+click("Settings");
+if (!contains(panel("settings"), deny)) throw new Error("the settings tab lost the deny card");
+if (panel("settings").hidden) throw new Error("the settings panel is hidden again");
+
+// A runner that does not answer: its own page says so in words, keeps the
+// raw error in its Details, and says what the settings need.
+const root2 = document.createElement("div");
+const ui2 = { ...ui, show: (...kids) => set(root2, ...kids) };
+await runnerView(ui2, "openclaw-agent-01");
+await new Promise((r) => setTimeout(r, 30));
+const t2 = text(root2);
+if (!t2.includes("not answering")) throw new Error("the down runner's page does not say so: " + t2.slice(0, 300));
+if (!t2.includes("connection refused")) throw new Error("the down runner's raw error is lost: " + t2.slice(0, 300));
+if (!t2.includes("Settings can be changed while the runner answers.")) {
+  throw new Error("the settings say nothing about the quiet runner");
+}
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
 }
 
 // TestRunnerPageUpdateAndDown checks two things the runner page's own
@@ -2750,24 +5197,25 @@ console.log("OK");
 // app.js cannot be imported here, so the page's update helpers and its
 // Status card are taken verbatim and run against the real DOM stub.
 func TestRunnerPageUpdateAndDown(t *testing.T) {
-	app, err := os.ReadFile("web/app.js")
+	app, err := os.ReadFile("web/runners.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(app)
 	i := strings.Index(src, "let installable = null;")
-	j := strings.Index(src[i:], "// runnerCard is a runner on the overview")
+	j := strings.Index(src[i:], "// runnerView is one runner's page")
 	if i < 0 || j < 0 {
-		t.Fatal("app.js no longer holds the runner page's update helpers")
+		t.Fatal("runners.js no longer holds the runner page's update helpers")
 	}
 	taken := src[i : i+j]
-	for _, name := range []string{"hasUpdateButton", "statusCard", "installingNotice", "const DOWN"} {
+	for _, name := range []string{"hasUpdateButton", "installingNotice", "const DOWN", "updateTo"} {
 		if !strings.Contains(taken, name) {
-			t.Fatalf("the taken text lost %s - app.js changed shape", name)
+			t.Fatalf("the taken text lost %s - runners.js changed shape", name)
 		}
 	}
 	runViewTest(t, `
 const { settingsPanel } = await import(new URL("__SETTINGS_JS__"));
+const { runnerActions } = await import(new URL("__RUNNERS_JS__"));
 // append and set mirror app.js: nodes go in as they are, strings become
 // text nodes, and a null child (a part shown only sometimes) is skipped.
 const append = (el, kids) => {
@@ -2778,6 +5226,7 @@ const append = (el, kids) => {
 };
 const set = (el, ...kids) => { el.replaceChildren(); append(el, kids); };
 const fmtTime = (s) => String(s);
+const fmtWhen = (s) => String(s);
 `+taken+`
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
@@ -2789,7 +5238,10 @@ const facts = { version: "1.0.0", target: "hcc-dev", running: 0, queued: 0, maxC
   schedules: 0, lastContact: "2026-12-06T00:00:00Z", images: ["claude-code"] };
 const overSsh = { name: "dev", ssh: "hcc-dev", status: facts };
 const onThisMac = { name: "mac", socket: "/tmp/hcc.sock", status: facts };
-const updates = (r) => runnerActions(r, false, () => {}).filter((b) => b && b.textContent === "Update runner").length;
+const api = async () => { throw new Error("no api in this harness"); };
+const say = () => {};
+const fail = (e) => { throw e; };
+const updates = (r) => runnerActions({ h, api, say, fail, updateTo, hasUpdateButton }, r, false, () => {}).filter((b) => b && b.textContent === "Update runner").length;
 
 // An ssh runner on an older version than this Control Center carries: the
 // button is on the page.
@@ -2837,31 +5289,8 @@ if (!said.includes("Update it on the machine that runs it first.")) {
   throw new Error("the notice does not say what to do instead: " + said);
 }
 
-// A runner that does not answer says so once, however its error reads.
-const refused = "dial unix /run/hcc/runner.sock: connect: connection refused";
-const down = document.createElement("div");
-statusCard(down, { name: "dev", ssh: "hcc-dev", error: refused }, "");
-// Counted on the card itself: its textContent is the whole subtree once,
-// where walking it would count every nested element again.
-eq(count(down.textContent, "The runner does not answer."), 1, "the down sentence on a dead runner");
-if (byTag(down, "details").length !== 1) throw new Error("a raw error that says something new has no Details");
-if (!text(down).includes("connection refused")) throw new Error("the raw error is lost: " + text(down));
-
-// An error that reads the same as the summary gets no disclosure that would
-// open onto the line already on the screen.
-const same = document.createElement("div");
-statusCard(same, { name: "dev", ssh: "hcc-dev", error: DOWN }, "");
-eq(byTag(same, "details").length, 0, "Details over the same sentence");
-eq(count(same.textContent, "The runner does not answer."), 1, "the down sentence when the error repeats it");
-
-// And a runner that answers keeps its facts and is not called down.
-const up = document.createElement("div");
-statusCard(up, overSsh, "2.0.0");
-if (text(up).includes("does not answer")) throw new Error("an answering runner is said to be down: " + text(up));
-if (!text(up).includes("claude-code")) throw new Error("the facts are gone: " + text(up));
-if (!text(up).includes("Version 2.0.0 is available.")) throw new Error("the version note is gone: " + text(up));
 console.log("OK");
-`, map[string]string{"SETTINGS_JS": "settings.js"})
+`, map[string]string{"SETTINGS_JS": "settings.js", "RUNNERS_JS": "runners.js"})
 }
 
 // TestSettingsSaveTakesTheTypedDenyName is hcc-0mox: a name typed into
@@ -2931,6 +5360,48 @@ console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js"})
 }
 
+// TestThemeSwitchesAndPersists pins the two-theme system: Graphite is the
+// default, the moon button toggles, the choice is remembered, and a later
+// initTheme reads it back so a reload paints in the chosen theme.
+func TestThemeSwitchesAndPersists(t *testing.T) {
+	runViewTest(t, `
+const store = {};
+globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+const { initTheme } = await import(new URL("__THEME_JS__"));
+const theme = initTheme();
+if (theme.get() !== "graphite") throw new Error("the default theme is not graphite: " + theme.get());
+if (document.documentElement.dataset.theme !== "graphite") throw new Error("graphite was not applied to <html>");
+theme.toggle();
+if (theme.get() !== "light") throw new Error("the toggle did not reach light: " + theme.get());
+if (store["hcc-theme"] !== "light") throw new Error("light was not remembered: " + JSON.stringify(store));
+theme.toggle();
+if (theme.get() !== "graphite") throw new Error("the toggle did not return to graphite");
+theme.set("light");
+const again = initTheme();
+if (again.get() !== "light") throw new Error("a remembered theme was not restored: " + again.get());
+console.log("OK");
+`, map[string]string{"THEME_JS": "theme.js"})
+}
+
+// TestIconsAreBuiltNotParsed pins that icons are built with createElementNS
+// from fixed path data (never parsed from a string) and take currentColor so
+// they read in both themes.
+func TestIconsAreBuiltNotParsed(t *testing.T) {
+	runViewTest(t, `
+const { icon, ICON_NAMES } = await import(new URL("__ICONS_JS__"));
+for (const name of ["home", "agents", "search", "moon", "stop"]) {
+  if (!ICON_NAMES.includes(name)) throw new Error(name + " is not an icon name");
+  const svg = icon(name);
+  if (svg.tagName !== "svg") throw new Error(name + " is not an svg: " + svg.tagName);
+  if (svg.getAttribute("stroke") !== "currentColor") throw new Error(name + " does not take currentColor");
+  const path = svg.childNodes[0];
+  if (!path || path.tagName !== "path" || !path.getAttribute("d")) throw new Error(name + " has no path data");
+}
+if (icon("nope").childNodes[0].getAttribute("d") === "") throw new Error("an unknown icon has no fallback");
+console.log("OK");
+`, map[string]string{"ICONS_JS": "icons.js"})
+}
+
 // TestNoticeToast checks the toast (hcc-nb9k): a success shows and leaves on
 // its own, an error stays with a dismiss button until it is dismissed, and an
 // empty message clears it. The element's role/aria-live live in shell.js; this
@@ -2972,7 +5443,7 @@ console.log("OK");
 // as excluded; a new silent save trips this test.
 func TestSaveActionsSay(t *testing.T) {
 	excluded := []string{"/signout", "/signin", "/password", "/download", "/messages",
-		`/end"`, "/models", "/test", "/decode", "/encode", "/api/sessions"}
+		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/api/sessions"}
 	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
 	entries, err := os.ReadDir("web")
 	if err != nil {
@@ -3198,6 +5669,10 @@ await devicesView(ui);
 await new Promise((r) => setTimeout(r, 0));
 if (calls.some((c) => c.includes("/api/remote"))) throw new Error("the phone asked for the desktop settings");
 if (calls.some((c) => c.includes("/api/service"))) throw new Error("the phone asked for the stay-up switch");
+const section = [...root.childNodes].find((e) => e.tagName === "section");
+if (!section || !(section.className || "").includes("devices-root")) throw new Error("the phone face does not wear the column");
+const h1 = [...section.childNodes].flatMap((n) => [...n.childNodes]).find((e) => e.tagName === "h1");
+if (!h1 || h1.textContent !== "Devices") throw new Error("the phone face is not titled Devices");
 const text = root.textContent;
 if (!text.includes("Pixel 8 (this device)")) throw new Error("this device is not marked: " + text);
 if (!text.includes("Office Mac")) throw new Error("the other device is missing");
@@ -3214,6 +5689,108 @@ console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
 }
 
+// TestDevicesPageOnTheNewShell checks the Devices page wears the column:
+// the section, the head, the cards in their order, and the paired devices
+// as one list table without a frame of its own inside its card.
+func TestDevicesPageOnTheNewShell(t *testing.T) {
+	runViewTest(t, `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/remote") {
+    return { listen: "192.168.1.10:7443", hosts: ["hcc.test"], running: true, ownCA: true,
+      fingerprint: "AA:BB", effectiveHosts: ["192.168.1.10:7443", "hcc.test", "mac.local"] };
+  }
+  if (path === "/api/devices") {
+    return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" }] };
+  }
+  if (path === "/api/service") return { supported: true, installed: false };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: () => {},
+};
+await devicesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => el.textContent || "";
+const section = walk(root).find((e) => e.tagName === "section");
+if (!section || !(section.className || "").includes("devices-root")) throw new Error("the page does not wear the column: " + (section && section.className));
+const h1 = walk(root).find((e) => e.tagName === "h1");
+if (!h1 || h1.textContent !== "Devices") throw new Error("the head is not titled");
+if (!text(root).includes("never port-forward")) throw new Error("the lead does not warn about the internet");
+for (const t of ["Remote access", "Always within reach", "The certificate a phone must trust",
+  "Add a device", "This address answers to", "Paired devices"]) {
+  if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
+}
+const table = walk(root).find((e) => e.tagName === "table" && (e.className || "").includes("list-table"));
+if (!table) throw new Error("the paired devices are not a list table");
+if (!(table.className || "").includes("bare")) throw new Error("the paired table wears a second frame inside its card");
+if (!text(table).includes("Pixel")) throw new Error("the paired device is not listed");
+if (!text(root).includes("AA:BB")) throw new Error("the CA fingerprint is missing");
+if (!text(root).includes("mac.local")) throw new Error("the answers-to list is missing");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Remove")) throw new Error("no Remove button");
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestSigninSettingsOnTheNewShell checks Settings > Sign-in on the column:
+// the head, the name card, the password card, the sessions list with its
+// marked browser, the pointer to the Devices page, and the one act that
+// ends every browser at once.
+func TestSigninSettingsOnTheNewShell(t *testing.T) {
+	runViewTest(t, `
+const { signinSettingsView } = await import(new URL("__SIGNIN_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/signin/state") return { passwordSet: true };
+  if (path === "/api/session") return { viaLink: false };
+  if (path === "/api/sessions") return { current: "s2", sessions: [
+    { id: "s1", browser: "Chrome on macOS", listener: "local", createdAt: "2026-12-01T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" },
+    { id: "s2", browser: "Safari on this Mac", listener: "local", createdAt: "2026-12-04T08:00:00Z", lastSeen: "2026-12-05T09:10:00Z" },
+  ] };
+  if (path === "/api/devices") return { devices: [{ name: "Pixel" }] };
+  if (path === "/api/account") return { name: "HW" };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+let said = "";
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: (m) => { said = m; },
+  onSignedOut: () => { said = "signed out"; },
+};
+await signinSettingsView(ui);
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => el.textContent || "";
+const section = walk(root).find((e) => e.tagName === "section");
+if (!section || !(section.className || "").includes("signin-root")) throw new Error("the page does not wear the column: " + (section && section.className));
+const h1 = walk(root).find((e) => e.tagName === "h1");
+if (!h1 || h1.textContent !== "Sign-in") throw new Error("the head is not titled");
+for (const t of ["Your name", "Change password", "Signed in now", "Paired devices", "Sign out everywhere"]) {
+  if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
+}
+const name = walk(root).find((e) => e.tagName === "input" && e.attrs && e.attrs.type === "text");
+if (!name || name.value !== "HW") throw new Error("the name box does not wear the saved name");
+const marked = walk(root).filter((e) => e.tagName === "tr" && text(e).includes("This browser"));
+if (marked.length !== 1) throw new Error("exactly one browser is marked as this one");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Sign out all others")) throw new Error("no way to end the others at once");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Sign out")) throw new Error("no way to end one browser");
+if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Change password")) throw new Error("no password form");
+const link = walk(root).find((e) => e.tagName === "a" && (e.getAttribute("href") || "").includes("/devices"));
+if (!link) throw new Error("no way to the Devices page");
+if (!text(root).includes("Pixel")) throw new Error("the paired device is not named");
+console.log("OK");
+`, map[string]string{"SIGNIN_JS": "signin.js"})
+}
+
 // On a phone the agent page: no Edit link, a Details button that opens the
 // panel as a bottom sheet, and a run-now that names the saved harness
 // instead of carrying YAML.
@@ -3222,7 +5799,15 @@ func TestAgentPagePhone(t *testing.T) {
 const { agentView } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 globalThis.location = { hash: "", assign: () => {} };
-globalThis.onShowModal = (d) => { if (d.id === "ask") d.childNodes[1].childNodes[0].click(); };
+// The ask dialog answers with its first button; the open-session dialog
+// answers with "Start a new run anyway", because this test's agent has an
+// open session and the run it expects is the one started anyway.
+globalThis.onShowModal = (d) => {
+  if (d.id !== "ask") return;
+  const btns = d.childNodes[d.childNodes.length - 1].childNodes;
+  const start = [...btns].find((b) => b.textContent === "Start a new run anyway");
+  (start || btns[0]).click();
+};
 const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
 const current = { id: "job-1", harness: "my agent", runner: "r", state: "waiting", session: true,
   created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", lastEvent: "2026-12-02T00:05:00Z" };
@@ -3246,6 +5831,7 @@ const ASK = { id: "ap1", jobId: "job-1", runner: "r", harness: "my agent", actio
 const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
+  fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
   confirmRun: async () => true,
 };
@@ -3255,19 +5841,19 @@ const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", ro
 await view.load();
 const el = (pred) => walk(root).find(pred);
 if (el((c) => c.tagName === "a" && c.textContent === "Edit")) throw new Error("a phone offers to edit a harness");
-const details = el((c) => c.tagName === "button" && c.textContent === "Details");
-if (!details) throw new Error("no Details button on the phone agent page");
+const details = el((c) => c.tagName === "button" && c.textContent === "Session details");
+if (!details) throw new Error("no Session details button on the phone agent page");
 details.click();
 const panel = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-panel"));
 if (!panel || !(panel.className || "").toString().split(" ").includes("sheet-open")) throw new Error("Details did not open the sheet");
-if (details.textContent !== "Close details") throw new Error("the button did not follow the sheet");
+if (details.textContent !== "Close session details") throw new Error("the button did not follow the sheet");
 details.click();
 if ((panel.className || "").toString().split(" ").includes("sheet-open")) throw new Error("the sheet did not close");
 // The conversation is the page: it comes first, and the pending approval
 // reads as the last thing in the column, not as a header over it.
 const col = el((c) => (c.className || "").toString().split(" ").includes("agent-col"));
 const cls = (c) => (c.className || "").toString();
-const midIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-main"));
+const midIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-tabpanel"));
 const askIdx = col.childNodes.findIndex((c) => cls(c).includes("agent-asks"));
 if (!(midIdx >= 0 && askIdx > midIdx)) throw new Error("the phone put the approval above the conversation");
 // The reply row replies; it does not end sessions.
@@ -3276,9 +5862,13 @@ if (!sendRow) throw new Error("no reply row");
 if (walk(sendRow).some((c) => c.tagName === "button" && c.textContent === "End session")) {
   throw new Error("End session sits in the phone reply row");
 }
-// Details carries it instead, and it works.
-const end = walk(panel).find((c) => c.tagName === "button" && c.textContent === "End session");
-if (!end) throw new Error("no End session in the phone Details sheet");
+// The dots menu in the header carries it instead, and it works.
+const menu = el((c) => c.tagName === "button" && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+if (!menu) throw new Error("the phone header has no dots menu");
+menu.click();
+// The menu's list lives on the body, over the row, not inside the header.
+const end = walk(document.body).find((c) => c.tagName === "button" && c.textContent === "End session");
+if (!end) throw new Error("no End session in the phone dots menu");
 end.click();
 await new Promise((r) => setTimeout(r, 0));
 if (!posted.includes("POST /api/runners/r/jobs/job-1/end")) throw new Error("End session posted nothing");
@@ -3323,52 +5913,316 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
-// TestScheduleRow checks the Schedules row: the last run shows when it
-// started (in the reader's time) beside the link to the job it made, an old
-// schedule (saved before the time was kept) shows the link alone, and a
-// schedule with no job shows a dash. The "will fail: connection switched
-// off" badge is for a schedule that can still fire - active or paused - and
-// a finished one stays quiet.
-func TestScheduleRow(t *testing.T) {
-	runViewTest(t, `
-const { scheduleRow } = await import(new URL("__SCHEDULES_JS__"));
-const badge = (text, kind) => h("span", { class: "badge " + (kind || "") }, text);
-const fmtTime = (s) => (s ? "T[" + s + "]" : "–");
-const ui = { h, api: async () => ({}), fail: (e) => { throw e; }, badge, fmtTime };
-const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
-// textContent already aggregates the descendants, so take it from the root.
-const text = (el) => el.textContent || "";
-const cells = (row) => walk(row).filter((c) => c.tagName === "td");
-const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + ", want " + JSON.stringify(want)); };
-
-// A schedule that ran: the last-run cell (the 7th) holds the time and the link.
-const ran = cells(scheduleRow(ui, { id: "s1", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j1", lastRunAt: "2026-12-04T23:34:00Z" }));
-const lastRun = text(ran[6]);
-if (!lastRun.includes("T[2026-12-04T23:34:00Z]")) throw new Error("the last-run time is missing: " + lastRun);
-if (!lastRun.includes("open")) throw new Error("the job link is missing: " + lastRun);
-const link = walk(ran[6]).find((c) => c.tagName === "a");
-if (!link || !String(link.getAttribute("href")).includes("j1")) throw new Error("the link does not point at the job");
-
-// An old schedule (no lastRunAt): the link alone, no time, no stray dash.
-eq(text(cells(scheduleRow(ui, { id: "s2", runner: "r", harness: "h", state: "active", runs: 1, lastJob: "j2" }))[6]).trim(), "open", "an old schedule");
-
-// No job at all: a dash.
-eq(text(cells(scheduleRow(ui, { id: "s3", runner: "r", harness: "h", state: "active", runs: 0 }))[6]).trim(), "–", "a schedule that never ran");
-
-// The will-fail badge: active and paused carry it, finished does not.
-const off = (state) => text(scheduleRow(ui, { id: "s", runner: "r", harness: "h", state, runs: 0, offConnection: "conn" }));
-if (!off("active").includes("will fail")) throw new Error("an active schedule lost the warning");
-if (!off("paused").includes("will fail")) throw new Error("a paused schedule lost the warning");
-if (off("finished").includes("will fail")) throw new Error("a finished schedule kept the warning");
-
-// A narrow screen stacks the row as a card: the labelled cells carry
-// their column's names, the actions cell carries none.
-const labels = ran.map((c) => c.getAttribute("data-label"));
-eq(labels.slice(0, 8).join(","), "State,Harness,Runner,When,Runs,Next run,Last run,Detail", "a schedule row's column names");
-eq(labels[8], null, "the actions cell carries no column name");
-console.log("OK");
-`, map[string]string{"SCHEDULES_JS": "schedules.js"})
+// TestSchedulesPageLists drives the Schedules page on the new shell: the
+// stats strip, the unreachable-runner notice, the rows (the state pill with
+// its sentence and the runner's message under it, the will-fail warning a
+// finished schedule does not wear, the cron and the loop, the runs count,
+// the two times, the job link), the row menu's Pause/Resume/Delete with
+// Delete's question, the
+// State filter, the search, the Runs sort by count, the lead button and the
+// 5s cycle - and the no-schedules page.
+func TestSchedulesPageLists(t *testing.T) {
+	runViewTest(t, schedulesBody, map[string]string{"SCHEDULES_JS": "schedules.js"})
 }
+
+// schedulesBody drives the page above end to end against a mocked API.
+const schedulesBody = `
+const { schedulesView } = await import(new URL("__SCHEDULES_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+
+// ask's dialog is kept, not answered on show: the test presses its buttons,
+// as a person would.
+const dialogs = [];
+globalThis.onShowModal = (d) => { dialogs.push(d); };
+
+// The notices the page says after its actions.
+const notices = [];
+
+// Five schedules: an active one that will fail at a switched-off connection,
+// a paused one with a message, an active loop that never ran, a finished one
+// that keeps its warning quiet, and an old paused one (a job, no time).
+let SCHEDULES = [
+  { id: "sch-1", runner: "hcc-dev", harness: "nightly report", state: "active",
+    cron: "0 7 * * *", runs: 12, nextRun: "2026-12-03T07:00:00Z",
+    lastJob: "job-12", lastRunAt: "2026-12-02T07:00:00Z",
+    offConnection: "ollama", offWhy: "nightly report uses the connection ollama, which is switched off." },
+  { id: "sch-2", runner: "mac-mini", harness: "issue triage", state: "paused",
+    cron: "*/30 * * * *", runs: 3, message: "paused" },
+  { id: "sch-3", runner: "build-01", harness: "flake hunter", state: "active",
+    maxRuns: 5, interval: 1800000000000, runs: 0 },
+  { id: "sch-4", runner: "hcc-dev", harness: "old cleanup", state: "finished",
+    cron: "0 1 * * *", runs: 9, lastJob: "job-9", lastRunAt: "2026-11-30T01:00:00Z",
+    offConnection: "gone", offWhy: "old cleanup uses the connection gone, which is switched off.",
+    message: "stopped: run 9 ended succeeded" },
+  { id: "sch-5", runner: "shelf-03", harness: "weekly digest", state: "paused",
+    maxRuns: 1, runs: 1, lastJob: "job-5" },
+];
+let ERRORS = { "cache-02": "dial: connection refused" };
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (method === "GET" && path === "/api/schedules") {
+    return { schedules: SCHEDULES.map((s) => ({ ...s })), errors: ERRORS };
+  }
+  if (method === "POST" && /^\/api\/runners\/[^/]+\/schedules\/sch-\d\/(pause|resume)$/.test(path)) return {};
+  if (method === "DELETE" && /^\/api\/runners\/[^/]+\/schedules\/sch-\d$/.test(path)) return {};
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The refresh the page hands to every(): kept so the test can run one cycle.
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  say: (msg) => { notices.push(msg); },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await schedulesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("schedules-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head says what schedules are.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Schedules") throw new Error("the head is not titled");
+if (!hasText(head, "run on their own")) throw new Error("the lead does not say what a schedule does");
+
+// The strip of numbers: five schedules, one that will fail, and the next
+// run named.
+const stats = root.childNodes[1];
+const statVals = byTag(stats, "b").map((b) => b.textContent);
+if (statVals[0] !== "5" || statVals[1] !== "1" || statVals[2] !== "T[2026-12-03T07:00:00Z]") {
+  throw new Error("the stats read " + statVals.join("/"));
+}
+if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "1")) {
+  throw new Error("the will-fail count does not wear its warning");
+}
+if (!hasText(stats, "2 active")) throw new Error("the stats do not say how many are active");
+if (!hasText(stats, "at a switched-off connection")) throw new Error("the stats do not explain the warning");
+if (!hasText(stats, "on nightly report")) throw new Error("the next run is not named");
+
+// The notice, the (hidden) empty slot and the table are blocks of the
+// page's own column, so the section's gap is the air between them.
+const notice = root.childNodes[2];
+if (notice.hidden) throw new Error("the unreachable runner is not said");
+if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")) {
+  throw new Error("the notice does not name the runner: " + notice.textContent);
+}
+const table = root.childNodes[4];
+if (!table || !hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+let kept = rows();
+if (kept.length !== 5) throw new Error("there are " + kept.length + " rows, not 5");
+// The will-fail row first; the rest have no next run, so by name.
+const order = ["nightly report", "flake hunter", "issue triage", "old cleanup", "weekly digest"];
+order.forEach((name, i) => {
+  if (!hasText(kept[i], name)) throw new Error("row " + i + " is not " + name + ": " + kept[i].textContent);
+});
+
+// The will-fail row: the state pill with its sentence, the warning pill
+// with the reason, the agent link, the cron, the runs, both times, the job
+// link, and the empty detail as a dash.
+const r1 = kept[0];
+const statePill = byTag(r1, "span").find((s) => cls(s) === "pill ok");
+if (!statePill || !hasText(statePill, "active")) throw new Error("the state pill is missing");
+if (!String(statePill.getAttribute("title") || "").includes("on its own")) {
+  throw new Error("the state pill does not explain itself: " + statePill.getAttribute("title"));
+}
+const warn = byTag(r1, "span").find((s) => cls(s) === "pill bad");
+if (!warn || warn.textContent !== "will fail") throw new Error("the will-fail warning is missing");
+if (warn.getAttribute("title") !== "nightly report uses the connection ollama, which is switched off.") {
+  throw new Error("the warning does not carry the reason");
+}
+if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
+if (!hasText(r1, "0 7 * * *")) throw new Error("the cron is missing");
+if (!byTag(r1, "span").some((s) => cls(s).includes("mono") && s.textContent === "0 7 * * *")) {
+  throw new Error("the cron is not the table's shared muted mono");
+}
+if (!hasText(table, "When (UTC)")) throw new Error("the When column does not say its times are UTC");
+if (!hasText(r1, "12 runs")) throw new Error("the runs count is missing");
+if (!hasText(r1, "T[2026-12-02T07:00:00Z] · open")) throw new Error("the last run is missing");
+const jobLink = byTag(r1, "a").find((a) => a.textContent === "open");
+if (!jobLink || jobLink.getAttribute("href") !== "#/job/hcc-dev/job-12") throw new Error("the job link is wrong");
+if (!cls(jobLink).includes("link-button")) throw new Error("the job link is not a quiet link");
+if (byTag(r1, "div").some((d) => cls(d) === "sched-msg")) {
+  throw new Error("a schedule with no message wears one");
+}
+
+// A finished schedule keeps its warning quiet, and says why it stopped
+// under its state in the short form, with the full sentence in the
+// pill's tooltip.
+const r4 = kept[3];
+if (byTag(r4, "span").some((s) => cls(s) === "pill bad")) throw new Error("a finished schedule still warns");
+const short = byTag(r4, "span").find((s) => cls(s) === "sched-msg-text");
+if (!short || short.textContent !== "after run 9") {
+  throw new Error("the finished schedule's short form is wrong: " + (short ? short.textContent : "none"));
+}
+if (hasText(r4, "stopped: run 9 ended succeeded")) {
+  throw new Error("the full sentence is in the cell, not the tooltip");
+}
+const pill4 = byTag(r4, "span").find((s) => cls(s) === "pill mute");
+if (!String(pill4.getAttribute("title") || "").includes("stopped: run 9 ended succeeded")) {
+  throw new Error("the pill's tooltip does not carry the full sentence");
+}
+// A message that repeats the pill's word is the pill said twice: the
+// paused schedule whose message is "paused" wears the pill alone.
+if (byTag(kept[2], "div").some((d) => cls(d) === "sched-msg")) {
+  throw new Error("a message that repeats the pill's word is said twice");
+}
+
+// The loop row: the loop in words, and no run yet.
+const r3 = kept[1];
+if (!hasText(r3, "loop · 5 runs") || !hasText(r3, "every 30 min")) {
+  throw new Error("the loop is wrong: " + r3.textContent);
+}
+if (!hasText(r3, "0 runs")) throw new Error("the loop that never ran does not say so");
+
+// The old schedule (a job, no time): the link alone, one run, a dash next.
+const r5 = kept[4];
+if (!hasText(r5, "loop · 1 run")) throw new Error("a single-run loop is not singular: " + r5.textContent);
+const tds = byTag(r5, "td");
+if (tds[4].textContent !== "1 run") throw new Error("the old schedule's runs read: " + tds[4].textContent);
+if (tds[5].textContent.trim() !== "—") throw new Error("the old schedule's next run is not a dash");
+if (tds[6].textContent.trim() !== "open") throw new Error("the old schedule's last run is not the link alone");
+if (byTag(tds[6], "a")[0].getAttribute("href") !== "#/job/shelf-03/job-5") throw new Error("the old schedule's job link is wrong");
+
+// The row menus: the active rows offer Pause, the paused ones Resume, and
+// every row offers Delete.
+const menus = () => byTag(table, "button").filter((b) => cls(b) === "row-menu");
+if (menus().length !== 5) throw new Error("there are " + menus().length + " row menus, not 5");
+const openPop = (i) => {
+  menus()[i].click();
+  return document.body.querySelectorAll(".row-pop-layer")[0];
+};
+let pop = openPop(0);
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Pause|Delete") {
+  throw new Error("the active row's menu is wrong");
+}
+byTag(pop, "button").find((b) => b.textContent === "Pause").click();
+await settle();
+if (!calls.includes("POST /api/runners/hcc-dev/schedules/sch-1/pause")) {
+  throw new Error("Pause did not act: " + calls.join(";"));
+}
+if (!notices.includes("Paused nightly report.")) {
+  throw new Error("Pause did not say so: " + notices.join(";"));
+}
+pop = openPop(2);
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Resume|Delete") {
+  throw new Error("the paused row's menu is wrong");
+}
+byTag(pop, "button").find((b) => b.textContent === "Resume").click();
+await settle();
+if (!calls.includes("POST /api/runners/mac-mini/schedules/sch-2/resume")) {
+  throw new Error("Resume did not act: " + calls.join(";"));
+}
+
+// Delete asks first: Cancel sends nothing, Yes deletes.
+dialogs.length = 0;
+calls.length = 0;
+pop = openPop(0);
+byTag(pop, "button").find((b) => b.textContent === "Delete").click();
+await settle();
+if (dialogs.length !== 1) throw new Error("Delete did not ask");
+const dlg = dialogs[0];
+if (!hasText(dlg, "Delete this schedule?")) throw new Error("the question is missing");
+if (!hasText(dlg, "Its past jobs are kept")) throw new Error("the question does not say what is kept");
+let btns = dlg.childNodes[1].childNodes;
+btns[1].click();
+await settle();
+if (calls.some((c) => c.startsWith("DELETE"))) throw new Error("Cancel still deleted");
+pop = openPop(0);
+byTag(pop, "button").find((b) => b.textContent === "Delete").click();
+await settle();
+btns = dialogs[dialogs.length - 1].childNodes[1].childNodes;
+btns[0].click();
+await settle();
+if (!calls.includes("DELETE /api/runners/hcc-dev/schedules/sch-1")) {
+  throw new Error("Yes did not delete: " + calls.join(";"));
+}
+if (!notices.includes("Deleted nightly report.")) {
+  throw new Error("Delete did not say so: " + notices.join(";"));
+}
+
+// The State filter: paused keeps the two paused schedules.
+const chip = () => byTag(table, "button").find((b) => b.getAttribute("aria-label") === "State:");
+const option = (label) => byTag(table, "button").find((b) => b.textContent === label);
+chip().click();
+option("paused").click();
+kept = rows();
+if (kept.length !== 2 || !hasText(kept[0], "issue triage") || !hasText(kept[1], "weekly digest")) {
+  throw new Error("the paused filter kept " + kept.length);
+}
+chip().click();
+option("all").click();
+kept = rows();
+if (kept.length !== 5) throw new Error("the filter did not come back");
+
+// The search finds a schedule by name.
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search schedules…");
+search.value = "digest";
+search.fire("input");
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "weekly digest")) throw new Error("the search found " + kept.length);
+search.value = "";
+search.fire("input");
+
+// The Runs header sorts by the count, not by the words.
+byTag(table, "button").find((b) => b.getAttribute("title") === "Sort by Runs").click();
+kept = rows();
+if (!hasText(kept[0], "flake hunter")) throw new Error("the runs sort does not start at zero");
+if (!hasText(kept[4], "nightly report")) throw new Error("the runs sort does not end at twelve");
+
+// The lead button lands on the agents.
+const lead = byTag(table, "button").find((b) => b.textContent === "Choose an agent to schedule");
+if (!lead) throw new Error("there is no lead button");
+lead.click();
+if (globalThis.location.hash !== "#/agents") throw new Error("the lead button did not deep-link");
+
+// The 5s refresh asks the list and nothing else.
+calls.length = 0;
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (calls.join(";") !== "GET /api/schedules") throw new Error("the cycle asked " + calls.join(";"));
+
+// No schedules at all: the page says so instead of showing an empty table.
+SCHEDULES = [];
+ERRORS = {};
+globalThis.__page = null;
+await schedulesView(ui);
+await settle();
+const root2 = globalThis.__page;
+if (!root2 || !hasText(root2, "No schedules yet")) throw new Error("the empty page does not say there are no schedules");
+if (!hasText(root2, "when you start it")) throw new Error("the empty page does not say how a schedule comes to be");
+if (!root2.childNodes[4].hidden) throw new Error("the empty page still shows its table");
+if (!root2.childNodes[2].hidden) throw new Error("the empty page still shows a notice");
+console.log("OK");
+`
 
 // TestAskDialog checks the app's own question (ask.js), which stands in
 // for window.confirm: yes answers true, Cancel and Escape answer false,
@@ -3473,6 +6327,7 @@ const api = async (method, path, body) => {
 const deps = {
   h, api, fail: () => {}, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
   fmtTime: (s) => String(s).slice(11, 19), fmtBytes: (n) => n + " B",
+  fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: true,
   confirmRun: async () => true,
 };
@@ -3484,14 +6339,25 @@ await view.load();
 const el = (pred) => walk(root).find(pred);
 
 // Cancel run asks first: no answer, no cancel; no, no cancel; yes, cancel.
-el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+// The cancel sits in the header's dots menu, so the menu opens first.
+const menuBtn = (word) => {
+  const dots = el((c) => c.tagName === "button"
+    && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+  if (!dots) throw new Error("the header has no dots");
+  dots.click();
+  const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+  const b = layer && walk(layer).find((c) => c.tagName === "button" && c.textContent === word);
+  if (!b) throw new Error("the dots menu has no " + word);
+  return b;
+};
+menuBtn("Cancel run").click();
 await tick();
 if (!last() || !last().textContent.includes("Cancel this run")) throw new Error("cancel run did not ask: " + (last() && last().textContent));
 if (posted.some((p) => p.includes("/cancel"))) throw new Error("cancel ran before an answer");
 btns(last())[1].click();
 await tick();
 if (posted.some((p) => p.includes("/cancel"))) throw new Error("answering no still cancelled");
-el((c) => c.tagName === "button" && c.textContent === "Cancel run").click();
+menuBtn("Cancel run").click();
 await tick();
 btns(last())[0].click();
 await tick();
@@ -3526,14 +6392,306 @@ console.log("OK");
 	}
 }
 
+func TestRunsPageLists(t *testing.T) {
+	runViewTest(t, runsBody, map[string]string{"RUNS_JS": "runs.js"})
+}
+
+// runsBody drives the page above end to end against a mocked API.
+const runsBody = `
+const { jobsView } = await import(new URL("__RUNS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+
+// Seven runs: a finished one with usage and results, a failed one with
+// its error, a running helper, a waiting one, a timed-out one, a cancelled
+// one that never started and a queued one that never started. The list is
+// not in the page's order on purpose: the table sorts it newest first.
+let JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded",
+    created: "2026-12-16T07:00:00Z", started: "2026-12-16T07:00:05Z", finished: "2026-12-16T07:04:00Z",
+    usage: { inputTokens: 1200, outputTokens: 340, costUSD: 0.0123, costKnown: true },
+    results: { files: 3 } },
+  { id: "j2", runner: "build-box", harness: "flake hunter", state: "failed",
+    created: "2026-12-16T06:00:00Z", started: "2026-12-16T06:00:02Z", finished: "2026-12-16T06:01:00Z",
+    error: "the agent said: I cannot reach the network" },
+  { id: "j3", runner: "hcc-dev", harness: "helper run", state: "running",
+    created: "2026-12-16T05:30:00Z", started: "2026-12-16T05:30:01Z", parent: "j1" },
+  { id: "j4", runner: "mac-mini", harness: "issue triage", state: "waiting",
+    created: "2026-12-15T09:00:00Z", started: "2026-12-15T09:00:03Z" },
+  { id: "j5", runner: "build-box", harness: "old cleanup", state: "timed_out",
+    created: "2026-12-14T01:00:00Z", started: "2026-12-14T01:00:01Z", finished: "2026-12-14T02:00:00Z" },
+  { id: "j6", runner: "mac-mini", harness: "weekly digest", state: "cancelled",
+    created: "2026-12-13T08:00:00Z" },
+  // The newest by created time and the last in the list the API sent: a
+  // queued run has no start, so its created time is what orders it.
+  { id: "j7", runner: "hcc-dev", harness: "morning standup prep", state: "queued",
+    created: "2026-12-16T09:00:00Z" },
+];
+let ERRORS = { "cache-02": "dial: connection refused" };
+let RUNNERS = [{ name: "hcc-dev" }, { name: "build-box" }, { name: "mac-mini" }];
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (method === "GET" && path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: ERRORS };
+  if (method === "GET" && path.startsWith("/api/runners")) return RUNNERS.map((r) => ({ ...r }));
+  throw new Error("unexpected call " + method + " " + path);
+};
+// The refresh the page hands to every(): kept so the test can run one cycle.
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "—"),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await jobsView(ui, "", "");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("runs-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head says what the page is.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Runs") throw new Error("the head is not titled");
+if (!hasText(head, "newest first")) throw new Error("the lead does not say the order");
+if (!hasText(head, "UTC")) throw new Error("the lead does not say where the times come from");
+
+// The strip of numbers: six runs, one that failed, and the last run named.
+const stats = root.childNodes[1];
+const statVals = byTag(stats, "b").map((b) => b.textContent);
+if (statVals[0] !== "7" || statVals[1] !== "2" || statVals[2] !== "T[2026-12-16T09:00:00Z]") {
+  throw new Error("the stats read " + statVals.join("/"));
+}
+if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "2")) {
+  throw new Error("the ended-badly count does not wear its warning");
+}
+if (!hasText(stats, "3 not finished")) throw new Error("the stats do not say how many are unfinished");
+if (!hasText(stats, "Ended badly")) throw new Error("the stats do not say what they count");
+if (!hasText(stats, "look at them")) throw new Error("the stats do not explain the warning");
+if (!hasText(stats, "on morning standup prep")) throw new Error("the last run is not named");
+
+// The notice: the unreachable runner.
+const notice = root.childNodes[2];
+if (notice.hidden) throw new Error("the unreachable runner is not said");
+if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")) {
+  throw new Error("the notice does not name the runner: " + notice.textContent);
+}
+
+const table = root.childNodes[4];
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+let kept = rows();
+if (kept.length !== 7) throw new Error("there are " + kept.length + " rows, not 7");
+// Newest first by start, and by created for a run that has not started:
+// the list the API sent is not in that order, and the table fixes it.
+const order = ["morning standup prep", "nightly report", "flake hunter", "helper run", "issue triage", "old cleanup", "weekly digest"];
+order.forEach((name, i) => {
+  if (!hasText(kept[i], name)) throw new Error("row " + i + " is not " + name + ": " + kept[i].textContent);
+});
+
+// The queued run sits at the top: it has not started, so the created time
+// is what its Started column wears.
+const r0 = kept[0];
+if (!hasText(r0, "queued")) throw new Error("the queued run does not say so");
+if (!hasText(r0, "T[2026-12-16T09:00:00Z]")) throw new Error("the queued run has no created time");
+
+// The finished run: the state in plain words with its sentence, the agent
+// link, the usage, the results.
+const r1 = kept[1];
+const pill1 = byTag(r1, "span").find((s) => cls(s).includes("pill"));
+if (!pill1 || !hasText(pill1, "finished")) throw new Error("the state pill is missing: " + (pill1 ? pill1.textContent : "none"));
+if (!cls(pill1).includes("ok")) throw new Error("a finished run is not green");
+if (!String(pill1.getAttribute("title") || "").includes("results were kept")) {
+  throw new Error("the state pill does not explain itself: " + pill1.getAttribute("title"));
+}
+if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
+if (!cls(byTag(r1, "a")[0]).includes("runs-name")) {
+  throw new Error("the agent link is not the name style");
+}
+if (!hasText(r1, "1540 tokens")) throw new Error("the usage is missing");
+if (!hasText(r1, "3 files")) throw new Error("the results are missing");
+if (!hasText(r1, "T[2026-12-16T07:00:05Z]")) throw new Error("the started time is missing");
+if (!hasText(r1, "4 min")) throw new Error("the duration is missing");
+if (byTag(r1, "div").some((d) => cls(d) === "runs-msg")) throw new Error("a run with no error wears one");
+// The row itself is the way into the run: it wears the navrow's Tab and
+// Enter of its own, so the table carries no column of a link beside it -
+// a ninth column is what pushed the table past its card at 1280.
+if (!cls(r1).includes("navrow")) throw new Error("the run row is not navigable");
+if (r1.getAttribute("tabindex") !== "0") throw new Error("the run row is not in the tab order");
+globalThis.location.hash = "";
+r1.click();
+if (globalThis.location.hash !== "#/job/hcc-dev/j1") throw new Error("the row does not open the job: " + globalThis.location.hash);
+
+// The failed run: its error under the state, the full sentence in the tooltip.
+const r2 = kept[2];
+const err = byTag(r2, "span").find((s) => cls(s) === "runs-msg-text");
+if (!err || err.textContent !== "the agent said: I cannot reach the network") {
+  throw new Error("the error line is missing: " + (err ? err.textContent : "none"));
+}
+const pill2 = byTag(r2, "span").find((s) => cls(s).includes("pill"));
+if (!cls(pill2).includes("bad")) throw new Error("a failed run is not red");
+if (!String(pill2.getAttribute("title") || "").includes("I cannot reach the network")) {
+  throw new Error("the pill's tooltip does not carry the error");
+}
+
+// The helper: whose run it helps, and the two cells a running job has no
+// answer for yet.
+const r3 = kept[3];
+if (!hasText(r3, "helper of j1")) throw new Error("the helper does not say whose run it is");
+const usage3 = byTag(r3, "td")[5];
+const res3 = byTag(r3, "td")[6];
+if (usage3.textContent.trim() !== "—") throw new Error("the missing usage is not a dash: " + usage3.textContent);
+if (!String(usage3.childNodes[0].getAttribute("title") || "").includes("No usage recorded")) {
+  throw new Error("the missing usage does not explain itself");
+}
+if (res3.textContent.trim() !== "—") throw new Error("the missing results are not a dash");
+if (!String(res3.childNodes[0].getAttribute("title") || "").includes("No files handed back")) {
+  throw new Error("the missing results do not explain themselves");
+}
+if (!hasText(r3, "so far")) throw new Error("a running job's duration is not the time so far");
+
+// The waiting run asks in plain words; the timed-out and cancelled ones
+// say what happened to them.
+if (!hasText(kept[4], "waits for you")) throw new Error("the waiting run does not say it waits");
+if (!hasText(kept[5], "ran out of time")) throw new Error("the timed-out run does not say so");
+// A run a person stopped is not a failure: its pill stays quiet, and the
+// ended-badly count keeps it out, so the number and the rows agree.
+if (!hasText(kept[6], "stopped")) throw new Error("the cancelled run does not say so");
+const pill6 = byTag(kept[6], "span").find((s) => cls(s).includes("pill"));
+if (cls(pill6).includes("bad")) throw new Error("a stopped run wears a failure colour");
+if (!hasText(kept[6], "T[2026-12-13T08:00:00Z]")) throw new Error("the never-started run has no created time");
+
+// The row opens its job.
+globalThis.location.hash = "";
+kept[0].click();
+if (globalThis.location.hash !== "#/job/hcc-dev/j7") throw new Error("the row click does not open its job: " + globalThis.location.hash);
+
+// The State filter: failed keeps the one failed run, and the address says so.
+const chip = (label) => byTag(table, "button").find((b) => b.getAttribute("aria-label") === label);
+// The choices live in the chip's open list; the chip itself wears the
+// chosen words, so a match on text alone could hit the chip instead.
+const option = (label) => byTag(table, "button").find((b) => cls(b).includes("pop-item") && b.textContent === label);
+// The runner chip's own list: its "all" would otherwise be the state
+// chip's "all", which the table wears first.
+const optIn = (chipLabel, label) => {
+  const wrap = byTag(table, "span").find((s) => cls(s).includes("table-filter-wrap")
+    && byTag(s, "button").some((b) => b.getAttribute("aria-label") === chipLabel));
+  return byTag(wrap, "button").find((b) => cls(b).includes("pop-item") && b.textContent === label);
+};
+chip("State:").click();
+option("failed").click();
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "flake hunter")) throw new Error("the failed filter kept " + kept.length);
+if (globalThis.location.hash !== "#/runs/failed") throw new Error("the state filter did not write the address: " + globalThis.location.hash);
+chip("State:").click();
+option("all").click();
+kept = rows();
+if (kept.length !== 7) throw new Error("the filter did not come back");
+
+// The runner filter narrows to one runner's runs.
+globalThis.location.hash = "";
+chip("Runner:").click();
+option("build-box").click();
+kept = rows();
+if (kept.length !== 2 || !hasText(kept[0], "flake hunter") || !hasText(kept[1], "old cleanup")) {
+  throw new Error("the runner filter kept " + kept.length);
+}
+if (globalThis.location.hash !== "#/runs/build-box") throw new Error("the runner filter did not write the address");
+chip("Runner:").click();
+optIn("Runner:", "all").click();
+kept = rows();
+if (kept.length !== 7) throw new Error("the runner filter did not come back");
+
+// The search finds a run by its agent.
+const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search runs…");
+if (!search) throw new Error("there is no search box");
+search.value = "triage";
+search.fire("input");
+kept = rows();
+if (kept.length !== 1 || !hasText(kept[0], "issue triage")) throw new Error("the search found " + kept.length);
+search.value = "";
+search.fire("input");
+
+// The Started header already wears the page's own order, newest first;
+// clicking it turns the order over, oldest first.
+byTag(table, "button").find((b) => b.getAttribute("title") === "Sort by Started").click();
+kept = rows();
+if (!hasText(kept[0], "weekly digest")) {
+  throw new Error("the started sort does not start at the oldest");
+}
+if (!hasText(kept[6], "morning standup prep")) {
+  throw new Error("the started sort does not end at the newest");
+}
+
+// The lead button lands on the agents.
+const lead = byTag(table, "button").find((b) => b.textContent === "Choose an agent to run");
+if (!lead) throw new Error("there is no lead button");
+lead.click();
+if (globalThis.location.hash !== "#/agents") throw new Error("the lead button did not deep-link");
+
+// The 3s refresh asks the jobs and the runners.
+calls.length = 0;
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (calls.join(";") !== "GET /api/jobs;GET /api/runners?status=false") throw new Error("the cycle asked " + calls.join(";"));
+
+// No runs at all: the page says so instead of showing an empty page.
+const keepJobs = JOBS;
+JOBS = [];
+ERRORS = {};
+globalThis.__page = null;
+await jobsView(ui, "", "");
+await settle();
+const root2 = globalThis.__page;
+if (!root2 || !hasText(root2, "No runs yet")) throw new Error("the empty page does not say there are no runs");
+if (!hasText(root2, "Start an agent")) throw new Error("the empty page does not say how a run comes to be");
+if (!root2.childNodes[4].hidden) throw new Error("the empty page still shows its table");
+if (!root2.childNodes[2].hidden) throw new Error("the empty page still shows a notice");
+
+// A known runner with no runs says so in the table's own empty line.
+JOBS = [ { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded" } ];
+globalThis.__page = null;
+await jobsView(ui, "", "build-box");
+await settle();
+const root3 = globalThis.__page;
+if (!hasText(root3, "No runs on build-box yet.")) throw new Error("the runner with no runs does not say so: " + root3.textContent);
+JOBS = keepJobs;
+console.log("OK");
+`
+
 // TestRunsPageRunnerFilter checks the runs page filters by runner: the
-// address's runner preselects the runner select and narrows the table, and
+// address's runner preselects the runner chip and narrows the table, and
 // an address naming a runner that is not here shows every run with a note.
 func TestRunsPageRunnerFilter(t *testing.T) {
 	runViewTest(t, `
 const { jobsView, runsSplit, runsURL } = await import(new URL("__RUNS_JS__"));
 const eq = (g, w, what) => { if (JSON.stringify(g) !== JSON.stringify(w)) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
-eq(runsSplit("failed", ""), { state: "failed", runner: "" }, "a state view");
+eq(runsSplit("failed", ""), { state: "failed", runner: "" }, "the state view");
 eq(runsSplit("build-box", ""), { state: "", runner: "build-box" }, "a runner view");
 eq(runsSplit("failed", "build-box"), { state: "failed", runner: "build-box" }, "state and runner");
 eq(runsSplit("", ""), { state: "", runner: "" }, "everything");
@@ -3542,8 +6700,19 @@ eq(runsURL("failed", "build-box"), "#/runs/failed/build-box", "state and runner 
 eq(runsURL("failed", ""), "#/runs/failed", "the state address");
 eq(runsURL("", ""), "#/runs", "the bare address");
 
-const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
 const text = (el) => el.textContent || "";
+globalThis.location = { hash: "" };
 const JOBS = [
   { id: "j1", runner: "build-box", harness: "alpha", state: "succeeded" },
   { id: "j2", runner: "other", harness: "beta", state: "failed" },
@@ -3556,40 +6725,246 @@ const api = async (method, path) => {
 const render = async (runner) => {
   const root = document.createElement("div");
   const ui = { h, api, set: (el, ...k) => el.replaceChildren(...k), show: (...els) => root.replaceChildren(...els),
-    fail: (e) => { throw e; }, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), fmtDuration: () => "1 min",
-    fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w, every: () => {} };
+    fail: (e) => { throw e; }, every: () => {}, fmtWhen: (s) => String(s), fmtDuration: () => "1 min",
+    fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w };
   await jobsView(ui, runner, "");
   return root;
 };
-const bodyRows = (root) => walk(root).find((c) => c.tagName === "tbody").childNodes.filter((c) => c.tagName === "tr");
+const rows = (root) => byTag(root, "tr").filter((t) => cls(t).includes("row"));
 
-// The address's runner narrows the table and preselects the select.
+// The address's runner narrows the table and preselects the chip.
 const one = await render("build-box");
-eq(bodyRows(one).length, 1, "only build-box's run");
-if (!text(bodyRows(one)[0]).includes("build-box")) throw new Error("the shown run is not build-box's");
-const sel = walk(one).find((c) => c.tagName === "select" && c.getAttribute("name") === "jobs-runner");
-const chosen = sel.childNodes.find((c) => c.getAttribute && c.getAttribute("selected") != null);
-eq(chosen && chosen.getAttribute("value"), "build-box", "the runner select is preselected");
+eq(rows(one).length, 1, "only build-box's run");
+if (!text(rows(one)[0]).includes("build-box")) throw new Error("the shown run is not build-box's");
+const chip = byTag(one, "button").find((b) => b.getAttribute("aria-label") === "Runner:");
+eq(chip.textContent, "build-box", "the runner chip is preselected");
 
 // A runner that is not here shows every run, with a note saying so.
 const unk = await render("nosuch");
+const unkRows = rows(unk);
 if (!text(unk).includes("nosuch is not a runner here")) throw new Error("no unknown-runner note");
-eq(bodyRows(unk).length, 2, "an unknown runner shows every run");
+eq(unkRows.length, 2, "an unknown runner shows every run");
 
 // The table stacks its rows as cards on a narrow screen: it wears the
-// stacking class, and every cell carries its column's name.
-const table = walk(one).find((c) => c.tagName === "table");
-eq(table.className, "stack-table", "the runs table stacks on a narrow screen");
-eq(bodyRows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
-  "State,Harness,Runner,Started,Duration,Usage,Results,Detail", "a run row's column names");
+// stacking class through listTable, and every cell carries its column's
+// name. The last two columns (the row's menu and its open link) have no
+// name of their own, so the list ends with the two empty labels they wear.
+const table = byTag(one, "table")[0];
+if (!cls(table).includes("stack-table")) throw new Error("the runs table does not stack on a narrow screen: " + cls(table));
+eq(rows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
+  "State,Agent,Runner,Started,Duration,Usage,Results,", "a run row's column names");
 console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
-// TestStackedTables checks the narrow-screen swap is real: the runs and
-// schedules tables wear the class the stylesheet stacks, and the
-// stylesheet stacks it only under the phone width, where the row's own
-// buttons would otherwise sit off to the right of a sideways scroll.
+func TestDashboardPageOnTheNewShell(t *testing.T) {
+	runViewTest(t, dashBody, map[string]string{"DASHBOARD_JS": "dashboard.js"})
+}
+
+// dashBody drives the dashboard above end to end against a mocked API: the
+// page wears the column and the head, the filters and the strip of numbers,
+// the notice of what needs a person, the two charts with their legends and
+// table fallbacks, and the four summary tables. Then it moves the range,
+// filters by runner and empties the jobs, so the re-rendered page and its
+// empty words are pinned too.
+const dashBody = `
+const { dashboardView } = await import(new URL("__DASHBOARD_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const has = (el, s) => (el.textContent || "").includes(s);
+
+globalThis.location = { hash: "" };
+
+// Jobs inside and outside the last 24 hours, with and without usage, a
+// helper (its usage counts with its parent), one from a schedule.
+const now = Date.now();
+const ago = (ms) => new Date(now - ms).toISOString();
+let JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", model: "claude-opus-5-5", state: "succeeded",
+    created: ago(3600e3), started: ago(3600e3 - 5000), finished: ago(3600e3 - 240e3),
+    usage: { inputTokens: 1200, outputTokens: 340, costUSD: 0.0123, costKnown: true } },
+  { id: "j2", runner: "build-box", harness: "flake hunter", state: "failed",
+    created: ago(7200e3), started: ago(7200e3), finished: ago(7140e3),
+    error: "the agent said: I cannot reach the network" },
+  { id: "j3", runner: "hcc-dev", harness: "helper run", state: "running",
+    created: ago(60e3), started: ago(60e3), parent: "j1" },
+  { id: "j4", runner: "mac-mini", harness: "issue triage", state: "waiting",
+    created: ago(120e3), started: ago(120e3), schedule: "s1" },
+  // Outside the 24h range: it must not reach the strip or the charts.
+  { id: "j5", runner: "build-box", harness: "old cleanup", state: "timed_out",
+    created: ago(26 * 3600e3), started: ago(26 * 3600e3), finished: ago(25 * 3600e3) },
+];
+let RUNNERS = [
+  { name: "hcc-dev", status: { running: 1, queued: 0, maxConcurrent: 2 } },
+  { name: "build-box", status: { running: 0, queued: 0, maxConcurrent: 2 } },
+  { name: "oc" },
+];
+let SCHEDULES = [
+  { id: "s1", harness: "issue triage", runner: "mac-mini", state: "paused" },
+  { id: "s2", harness: "nightly report", runner: "hcc-dev", state: "active", nextRun: ago(-3600e3) },
+];
+let APPROVALS = [{ id: "a1" }];
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/schedules") return { schedules: SCHEDULES.map((s) => ({ ...s })), errors: {} };
+  if (path === "/api/approvals") return { approvals: APPROVALS.map((a) => ({ ...a })), errors: {} };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); for (const k of kids.flat()) { if (k === undefined || k === null || k === false) continue; el.append(k.nodeType === 1 ? k : document.createTextNode(String(k))); } },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push([ms, fn]); },
+  fmtTime: (s) => "T[" + s + "]",
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  localPanel: () => null,
+};
+
+await dashboardView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+if (!cls(root).includes("dash-root")) throw new Error("the page does not wear the column: " + cls(root));
+
+// The head says what the page is.
+const head = root.childNodes[0];
+if (byTag(head, "h1")[0].textContent !== "Dashboard") throw new Error("the head is not titled");
+if (!has(head, "needs you")) throw new Error("the lead does not say what the page is for");
+
+// The filters: three ranges, the first pressed, and a runner choice.
+const ranges = byTag(root, "button").filter((b) => b.getAttribute("aria-pressed") !== null);
+if (ranges.length !== 3) throw new Error("the range buttons are " + ranges.length);
+if (ranges[0].getAttribute("aria-pressed") !== "true") throw new Error("the first range is not pressed");
+// The runner filter is the Home chip: it wears its value, holds the
+// choices closed until the hand opens it, and offers every runner.
+const chipBtn = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "Runner:");
+if (!chipBtn) throw new Error("the runner filter chip is missing");
+if (chipBtn.textContent !== "all") throw new Error("the runner chip does not wear its value: " + chipBtn.textContent);
+const chipPop = chipBtn.parent.childNodes.find((n) => n.nodeType === 1 && cls(n).includes("model-pop"));
+if (!chipPop || !chipPop.hidden) throw new Error("the runner chip's list is missing or open");
+if (byTag(chipPop, "button").map((b) => b.textContent).join(",") !== "all,hcc-dev,build-box,oc") {
+  throw new Error("the runner chip offers " + byTag(chipPop, "button").map((b) => b.textContent).join(","));
+}
+
+// The notice: one approval, one unreachable runner, one failed job, one
+// paused schedule - all four in their own words.
+const notice = byTag(root, "div").find((d) => cls(d).includes("notice-box"));
+if (!notice) throw new Error("the notice of what needs a person is missing");
+for (const s of ["1 request waits for your decision", "Runner oc is unreachable.", "1 job failed in this range.", "1 schedule is paused."]) {
+  if (!has(notice, s)) throw new Error("the notice does not say: " + s);
+}
+
+// The strip of numbers: two running, four jobs in the range, half of the
+// finished ones succeeded, 1540 tokens, one cent.
+const stats = byTag(root, "div").find((d) => cls(d).includes("stats"));
+if (!stats) throw new Error("the strip of numbers is missing");
+const vals = byTag(stats, "b").map((b) => b.textContent);
+if (vals.join(",") !== "2,4,50%,1.5K,$0.01") throw new Error("the strip reads " + vals.join(","));
+for (const s of ["0 queued · 4 slots", "1 started by schedules", "1 of 2 succeeded · 1 failed", "1.2K in · 340 out", "all models priced"]) {
+  if (!has(stats, s)) throw new Error("the strip does not say: " + s);
+}
+
+// The charts: a stacked column chart per hour with its legend and its
+// table fallback, and the heatmap with its scale.
+const svgs = byTag(root, "svg");
+const chart = svgs.find((s) => s.getAttribute("aria-label") === "Jobs per hour by outcome");
+if (!chart) throw new Error("the jobs chart is missing or mislabelled");
+if (!has(chart.parent.parent, "Succeeded") || !has(chart.parent.parent, "Failed")) {
+  throw new Error("the chart legend does not name the outcomes");
+}
+const details = byTag(root, "details")[0];
+if (!details || byTag(details, "summary")[0].textContent !== "Show as table") throw new Error("the table fallback is missing");
+if (byTag(details, "tr").length < 2) throw new Error("the fallback table has no rows");
+const heat = svgs.find((s) => s.getAttribute("aria-label") === "Model tokens per hour");
+if (!heat) throw new Error("the heatmap is missing or mislabelled");
+if (!has(root, "busiest hour 1,540 tokens")) throw new Error("the heatmap scale does not say its busiest hour");
+
+// The four summary tables, as the system's lists, in the system's words:
+// an agent is what runs a job, so the page never says "harness".
+if (!has(root, "Avg. time") || !has(root, "Input tokens")) throw new Error("a summary table is missing its head");
+if (!has(root, "By agent")) throw new Error("the first summary table is not titled By agent");
+if (has(root, "Harness")) throw new Error("the page still says harness");
+const agentLink = byTag(root, "a").find((a) => (a.getAttribute("href") || "").startsWith("#/agent/"));
+if (!agentLink || agentLink.getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the harness table does not link its first row");
+// The next runs table links its agents the same way: two schedules, two links.
+if (byTag(root, "a").filter((a) => (a.getAttribute("href") || "").startsWith("#/agent/")).length < 2) {
+  throw new Error("the next runs table does not link its agents");
+}
+if (!has(root, "(not recorded)")) throw new Error("the model table does not say what it has no model for");
+if (!has(root, "unreachable")) throw new Error("the notice does not say the down runner");
+if (!has(root, "not answering")) throw new Error("the runner table does not wear the list's words");
+if (!has(root, "T[" + ago(-3600e3) + "]")) throw new Error("the next runs table does not say when");
+
+// The page refreshes itself on its own interval.
+if (cycles.length !== 1 || cycles[0][0] !== 15000) throw new Error("the page does not refresh every 15 seconds");
+
+// Moving the range re-renders in days.
+ranges[1].click();
+await settle();
+if (ranges[1].getAttribute("aria-pressed") !== "true" || ranges[0].getAttribute("aria-pressed") !== "false") {
+  throw new Error("the pressed range did not move");
+}
+if (!byTag(root, "svg").some((s) => s.getAttribute("aria-label") === "Jobs per day by outcome")) throw new Error("the chart did not change its buckets");
+if (!has(root, "Tokens by day and hour")) throw new Error("the heatmap did not change its title");
+
+// Filtering by runner narrows the notice and the strip: open the chip,
+// pick build-box from its list.
+chipBtn.click();
+await settle();
+const pick = byTag(chipPop, "button").find((b) => b.textContent === "build-box");
+if (!pick) throw new Error("the runner chip lost its choices");
+pick.click();
+await settle();
+const notice2 = byTag(root, "div").find((d) => cls(d).includes("notice-box"));
+// The timed-out job counts as failed in this ruling, so the week holds two.
+if (!has(notice2, "2 jobs failed in this range.")) throw new Error("the filtered notice lost the failed jobs");
+if (has(notice2, "unreachable")) throw new Error("the filtered notice kept another runner's problem");
+const stats2 = byTag(root, "div").find((d) => cls(d).includes("stats"));
+// The range is the week by now, so build-box's timed-out job from a day
+// and a half ago is inside it: two jobs, none succeeded.
+const vals2 = byTag(stats2, "b").map((b) => b.textContent);
+if (vals2.join(",") !== "0,2,0%,0,$0.00") throw new Error("the filtered strip reads " + vals2.join(","));
+
+// With no jobs at all, every block says so in its own words, and the
+// success rate wears the dash rather than a blank or a zero. The page
+// keeps what the last load said, so the refresh cycle runs first.
+JOBS = [];
+await cycles[0][1]();
+await settle();
+ranges[2].click();
+await settle();
+const stats3 = byTag(root, "div").find((d) => cls(d).includes("stats"));
+if (byTag(stats3, "b")[2].textContent !== "—") throw new Error("the empty success rate is not a dash");
+if (!has(root, "No jobs in this range.")) throw new Error("the empty page does not say so");
+if (!has(root, "No model usage in this range.")) throw new Error("the empty heatmap does not say so");
+console.log("OK");
+`
+
+// TestStackedTables checks the narrow-screen swap is real: the tables wear
+// the class the stylesheet stacks, and the stylesheet stacks it only under
+// the phone width, where the row's own buttons would otherwise sit off to
+// the right of a sideways scroll. The redesigned pages wear it through
+// listTable, which builds every new-shell table as "list-table
+// stack-table"; no page builds its own table any more - the runs page was
+// the last of the old shell's, and it wears the class through listTable
+// now too.
 func TestStackedTables(t *testing.T) {
 	css, err := os.ReadFile("web/style.css")
 	if err != nil {
@@ -3604,60 +6979,42 @@ func TestStackedTables(t *testing.T) {
 	if !strings.Contains(src[rule:], ".stack-table td[data-label]::before { content: attr(data-label);") {
 		t.Error("the stacked cells do not carry their column's name")
 	}
-	for _, f := range []string{"web/schedules.js", "web/runs.js"} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(b), `class: "stack-table"`) {
-			t.Errorf("%s does not wear the stacking class", f)
-		}
+	comp, err := os.ReadFile("web/components.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(comp), `class: "list-table stack-table"`) {
+		t.Error("listTable does not wear the stacking class")
 	}
 }
 
-// The All agents list keeps a card-per-row shape for phones beside the
-// desktop table.
-func TestAgentsPageCards(t *testing.T) {
-	runViewTest(t, `
-const { agentsView } = await import(new URL("__AGENTS_JS__"));
-const api = async () => ({ agents: [], errors: {} });
-const deps = { h, api, fmtTime: (s) => String(s).slice(11, 19) };
-const root = document.createElement("div");
-const page = agentsView(deps, { root });
-page.set([{ name: "haiku", status: "running", runner: "r", lastEvent: "2026-12-02T10:00:00Z" }], {});
-const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
-const cards = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agents-cards"));
-if (!cards) throw new Error("no card list beside the table");
-if (!cards.textContent.includes("haiku")) throw new Error("the card does not name the agent");
-if (!cards.textContent.includes("running")) throw new Error("the card does not say the state");
-console.log("OK");
-`, map[string]string{"AGENTS_JS": "agents.js"})
-}
-
-// The narrow bar carries the stop button outside the drawer: an emergency
-// control must not hide behind a menu at 390px.
+// The top bar carries the stop button outside the drawer: an emergency
+// control must not hide behind a menu at 390px. The bar also names the page
+// in its breadcrumb.
 func TestBarStopAndTitle(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 let killed = 0;
-let logouted = 0;
 const api = async () => ({ agents: [], errors: {} });
-const deps = { h, api, fmtTime: (s) => String(s), onKill: () => { killed++; }, onLogout: () => { logouted++; } };
+const deps = { h, api, fmtTime: (s) => String(s), onKill: () => { killed++; }, onLogout: () => {} };
 const mount = document.createElement("div");
 const shell = mountShell(deps, mount);
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const bar = walk(mount).find((c) => (c.className || "").toString().split(" ").includes("bar"));
-if (!bar) throw new Error("no narrow bar");
-const stop = walk(bar).find((c) => c.tagName === "button" && c.textContent === "Stop all");
+if (!bar) throw new Error("no top bar");
+// The stop button is an icon button labelled "Stop all"; it sits on the bar.
+const stop = walk(bar).find((c) => c.getAttribute && c.getAttribute("id") === "stop-all");
 if (!stop) throw new Error("the bar has no stop button");
+if (stop.getAttribute("aria-label") !== "Stop all") throw new Error("the stop button is not labelled");
 stop.click();
 if (killed !== 1) throw new Error("the bar's stop did not reach the kill switch");
-const title = walk(bar).find((c) => (c.className || "").toString().split(" ").includes("bar-title"));
-if (!title) throw new Error("the bar has no page title");
-shell.setActiveNav("agents");
-if (title.textContent !== "Agents") throw new Error("title after agents: " + title.textContent);
-shell.setActiveNav("devices");
-if (title.textContent !== "Devices") throw new Error("title after devices: " + title.textContent);
+// The breadcrumb names the page.
+const crumbs = walk(bar).find((c) => (c.className || "").toString().split(" ").includes("crumbs"));
+if (!crumbs) throw new Error("the bar has no breadcrumb");
+shell.setBreadcrumb([{ label: "Agents" }]);
+if (crumbs.textContent !== "Agents") throw new Error("crumb after agents: " + crumbs.textContent);
+shell.setBreadcrumb([{ label: "Devices" }]);
+if (crumbs.textContent !== "Devices") throw new Error("crumb after devices: " + crumbs.textContent);
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
@@ -4142,7 +7499,7 @@ await settle(); await settle();
 // The sets are offered before anything is chosen, and say what they do.
 if (!text().includes("Start from a set")) throw new Error("no sets are offered");
 if (!setBtn("C toolchain")) throw new Error("the C toolchain set is not offered");
-if (!text().includes(" - Add")) throw new Error("a set button does not say it adds");
+if (!text().includes(" — Add")) throw new Error("a set button does not say it adds");
 
 // Choosing one adds its tools as rows in the chosen block, each with a
 // Remove button of its own.
@@ -4558,23 +7915,229 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
-// TestShellBarTitles checks the narrow-screen header names each page the
-// way the page names itself: the usage page's own heading is Dashboard,
-// so the bar must not call it Spending.
+// TestShellBarTitles checks the top bar names the page you are on: the
+// breadcrumb carries the current page (and, for a trail, marks the last
+// piece as here), and the moon button switches the theme and back.
 func TestShellBarTitles(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 const mount = document.createElement("div");
 const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {}, homeTitle: () => "Agents" }, mount);
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
-const bar = walk(mount).find((c) => c.className === "bar-title");
-if (!bar) throw new Error("no bar title in the shell");
-shell.setActiveNav("usage");
-if (bar.textContent !== "Dashboard") throw new Error("the usage bar says " + bar.textContent + ", the page says Dashboard");
-shell.setActiveNav("agents");
-if (bar.textContent !== "Agents") throw new Error("the agents bar says " + bar.textContent);
+const crumbs = find(mount, ".crumbs");
+if (!crumbs) throw new Error("the top bar has no breadcrumb");
+shell.setBreadcrumb([{ label: "Dashboard" }]);
+if (crumbs.textContent !== "Dashboard") throw new Error("the crumb says " + crumbs.textContent);
+// A trail joins with separators; the last piece is the page you are on.
+shell.setBreadcrumb([{ label: "Runners" }, { label: "local" }]);
+if (!crumbs.textContent.includes("Runners") || !crumbs.textContent.includes("local")) {
+  throw new Error("the trail lost a piece: " + crumbs.textContent);
+}
+const here = walk(crumbs).filter((c) => (c.className || "").includes("crumb-here"));
+if (here.length !== 1 || here[0].textContent !== "local") throw new Error("the last crumb is not marked as the current page");
+// The theme button switches the theme and back, on <html data-theme>.
+const theme = find(mount, ".theme");
+if (!theme) throw new Error("the top bar has no theme button");
+const before = document.documentElement.dataset.theme;
+theme.click();
+if (document.documentElement.dataset.theme === before) throw new Error("the theme button did not switch the theme");
+theme.click();
+if (document.documentElement.dataset.theme !== before) throw new Error("the theme button did not switch back");
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestPaletteKeyboard walks the ⌘K palette the way a keyboard user does: the
+// shortcut opens it with the caret in the field, the arrows walk the hits
+// with the mark on one and wrap at the ends, Enter follows the marked hit, a
+// fresh query puts the mark back on the first, and a query nothing matches
+// says so in words instead of showing an empty list. It also pins the
+// palette's shape: a head per group, every agent findable with no silent
+// cap, the account pages in, the status dot on an agent's row, and the
+// keyboard footer under the list.
+func TestPaletteKeyboard(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const mount = document.createElement("div");
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+// One agent in each state the sidebar's fold sorts by: waiting, running,
+// an agent with no status but a finished run (the mock's "summarizer"),
+// plain idles, and one scheduled for later with nothing to sort it by.
+const AGENTS = [
+  { name: "waiting-one", status: "needs_you" },
+  { name: "summarizer", runner: "pve1", job: "j4", jobState: "succeeded", finished: ago(3 * 3600e3) },
+  ...Array.from({ length: 15 }, (_, i) => ({ name: "scout-" + i, status: i === 0 ? "running" : "idle" })),
+  { name: "later-one", status: "scheduled", nextRun: ago(-6 * 3600e3) },
+];
+const shell = mountShell({ h, api: async () => ({ agents: AGENTS, errors: {} }), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
+await shell.refreshAgents();
+for (let i = 0; i < 100 && !shell.agentsNow(); i++) await new Promise((r) => setTimeout(r, 0));
+if (!shell.agentsNow()) throw new Error("the shell never loaded its agents");
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const fire = (el, kind, ev) => { for (const fn of el.listeners[kind] || []) fn(Object.assign({ preventDefault() {} }, ev)); };
+const dlg = walk(mount).find((c) => c.tagName === "dialog");
+if (!dlg) throw new Error("the palette dialog is not in the document");
+// The shortcut opens it, and the caret lands in the field.
+fire(document, "keydown", { key: "k", metaKey: true });
+if (!dlg.open) throw new Error("the palette did not open on the shortcut");
+const field = () => walk(dlg).find((c) => c.tagName === "input");
+if (document.activeElement !== field()) throw new Error("the palette field did not take the caret");
+const rows = () => walk(dlg).filter((c) => (c.className || "").includes("palette-row"));
+if (!rows().length) throw new Error("the open palette lists nothing");
+// The palette wears the sidebar's shape: a head per group, in order.
+const heads = () => walk(dlg).filter((c) => (c.className || "").includes("palette-head")).map((c) => c.textContent);
+if (heads().join(",") !== "Pages,Agents,Account") throw new Error("the palette heads are " + heads().join(","));
+// Every agent is findable: no silent cap between the sidebar and the list.
+const agentRows = () => rows().filter((r) => String(r.getAttribute("href") || "").startsWith("#/agent/"));
+if (agentRows().length !== AGENTS.length) throw new Error("the palette lists " + agentRows().length + " of " + AGENTS.length + " agents");
+// And in the sidebar's order: waiting, running, then the rest newest
+// first, with the agents nothing can sort by last.
+const wantOrder = ["waiting-one", "scout-0", "summarizer",
+  ...Array.from({ length: 14 }, (_, i) => "scout-" + (i + 1)), "later-one"];
+const gotOrder = agentRows().map((r) => r.textContent.trim());
+if (gotOrder.join(",") !== wantOrder.join(",")) throw new Error("the palette's agents are in the wrong order: " + gotOrder.join(","));
+// The account pages are jumps like the others.
+const hrefs = rows().map((r) => String(r.getAttribute("href") || ""));
+if (!hrefs.includes("#/devices") || !hrefs.includes("#/signin-settings")) throw new Error("the palette has no Devices or Sign-in");
+// An agent's row wears its status dot, as the sidebar's does.
+const dotOf = (r) => walk(r).find((c) => (c.className || "").split(" ").includes("dot"));
+const scout0 = rows().find((r) => String(r.getAttribute("href") || "") === "#/agent/scout-0");
+if (!scout0) throw new Error("the running agent has no palette row");
+const d0 = dotOf(scout0);
+if (!d0 || !String(d0.className).split(" ").includes("g")) throw new Error("the running agent's row wears no green dot");
+// The footer names the keys, under the list.
+const foot = walk(dlg).find((c) => (c.className || "").includes("palette-foot"));
+if (!foot || foot.textContent !== "↑↓ to move · Enter to open · Esc to close") throw new Error("the palette has no keyboard footer");
+const marked = () => rows().findIndex((r) => (r.className || "").split(" ").includes("sel"));
+if (marked() !== 0) throw new Error("the first hit does not wear the mark");
+// The arrows walk the hits and wrap; the mark is a class on the row.
+fire(field(), "keydown", { key: "ArrowDown" });
+if (marked() !== 1) throw new Error("ArrowDown did not move the mark to the second hit");
+fire(field(), "keydown", { key: "ArrowUp" });
+if (marked() !== 0) throw new Error("ArrowUp did not bring the mark back");
+fire(field(), "keydown", { key: "ArrowUp" });
+if (marked() !== rows().length - 1) throw new Error("ArrowUp did not wrap to the last hit");
+// Enter follows the marked hit and closes the palette.
+fire(field(), "keydown", { key: "Enter" });
+if (dlg.open) throw new Error("Enter did not follow the marked hit");
+// The other hand's shortcut opens it again; a fresh query puts the mark
+// back on the first hit, and a query nothing matches says so in words.
+fire(document, "keydown", { key: "k", ctrlKey: true });
+if (!dlg.open) throw new Error("Ctrl+K did not open the palette");
+const input = field();
+input.value = "run";
+fire(input, "input", {});
+if (marked() !== 0) throw new Error("a fresh query did not reset the mark");
+fire(input, "keydown", { key: "ArrowDown" });
+if (marked() !== 1) throw new Error("the marked hit did not move on the second opening");
+input.value = "zzz";
+fire(input, "input", {});
+if (!walk(dlg).some((c) => c.tagName === "p" && c.textContent === "Nothing matches.")) {
+  throw new Error("the empty palette does not say nothing matches");
+}
+if (rows().length) throw new Error("the empty palette still lists rows");
+// Escape closes the palette, typed in or not: the page owns the key
+// because a browser build does not always run the dialog's own cancel.
+fire(document, "keydown", { key: "Escape" });
+if (dlg.open) throw new Error("Escape did not close the palette");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestShellGroupsAndAccountMenu checks the grouped sidebar and the account
+// menu: the group names are caps in order, the account button opens a menu
+// holding Devices / Sign-in / Log out, and device mode trims the sidebar to
+// the reduced set (the setup and observability groups go, the agents fold
+// stays).
+func TestShellGroupsAndAccountMenu(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const mount = document.createElement("body");
+const shell = mountShell({ h, api: async () => ({ agents: [], errors: {} }), fmtTime: (s) => String(s), onKill: () => {}, onLogout: () => {} }, mount);
+const sidebar = find(mount, ".sidebar");
+// The group names are small grey caps, in order.
+const groups = walk(sidebar).filter((c) => hasClass(c, "nav-group")).map((c) => c.textContent);
+if (groups.join(",") !== "AGENTS,SETUP,OBSERVABILITY") throw new Error("the groups are " + groups.join(","));
+// The account button opens a menu with Devices, Sign-in and Log out.
+const account = find(sidebar, ".account");
+if (!account) throw new Error("there is no account button");
+const menu = find(sidebar, ".account-menu");
+if (!menu || menu.hidden !== true) throw new Error("the account menu starts open");
+account.click();
+if (menu.hidden !== false) throw new Error("the account button does not open the menu");
+for (const word of ["Devices", "Sign-in", "Log out"]) {
+  if (!hasText(menu, word)) throw new Error("the account menu has no " + word);
+}
+// Device mode trims the sidebar: SETUP and OBSERVABILITY go, the fold stays.
+shell.setDeviceMode(true);
+const hidden = walk(sidebar).filter((c) => (hasClass(c, "nav-group") || hasClass(c, "nav-item")) && c.hidden === true).map((c) => c.textContent);
+if (!hidden.some((x) => x.includes("Runners")) || !hidden.some((x) => x.includes("Dashboard"))) {
+  throw new Error("device mode did not hide the setup and observability groups: " + hidden.join("/"));
+}
+if (find(sidebar, ".nav-fold-box").hidden === true) throw new Error("device mode hid the agents fold");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestShellTopBarKeepsStopAll checks the emergency control: Stop all sits on
+// the top bar - on screen at every width, never inside the menu or the
+// sidebar - it is the only kill switch, and it reaches the kill action.
+func TestShellTopBarKeepsStopAll(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+let killed = 0;
+const mount = document.createElement("body");
+mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), onKill: () => { killed++; } }, mount);
+const bar = find(mount, ".bar");
+const stop = find(mount, "#stop-all");
+if (!stop) throw new Error("there is no Stop all");
+if (walk(bar).indexOf(stop) < 0) throw new Error("Stop all is not on the bar");
+const sidebar = find(mount, ".sidebar");
+if (walk(sidebar).indexOf(stop) >= 0) throw new Error("Stop all is inside the sidebar");
+const switches = walk(mount).filter((c) => c.getAttribute && c.getAttribute("id") === "stop-all");
+if (switches.length !== 1) throw new Error("there are " + switches.length + " kill switches, want 1");
+stop.click();
+stop.click();
+if (killed !== 2) throw new Error("Stop all did not reach the kill action: " + killed);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestRouterRedirectsOldSettings checks the old addresses still land on a
+// real page: the Settings hub and its sub-routes redirect to the new places,
+// and a prototype name under settings falls back instead of crashing.
+func TestRouterRedirectsOldSettings(t *testing.T) {
+	runViewTest(t, `
+const { resolveRoute } = await import(new URL("__ROUTER_JS__"));
+const calls = [];
+const views = {
+  redirect: (h) => calls.push("redirect " + h),
+  notFound: () => calls.push("notFound"),
+};
+const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls.join(";"); };
+const eq = (got, want, what) => { if (got !== want) throw new Error(what + ": " + got + ", want " + want); };
+// The Settings hub is gone; old bookmarks land on the new pages.
+eq(at("#/settings"), "redirect #/runners", "the bare hub");
+eq(at("#/settings/runners"), "redirect #/runners", "settings runners");
+eq(at("#/settings/models"), "redirect #/models", "settings models");
+eq(at("#/settings/network"), "redirect #/network", "settings network");
+eq(at("#/settings/credentials"), "redirect #/credentials", "settings credentials");
+eq(at("#/settings/tools"), "redirect #/tools", "settings tools");
+eq(at("#/settings/agents"), "redirect #/agents", "settings agents");
+eq(at("#/settings/runs"), "redirect #/runs", "settings runs");
+eq(at("#/settings/devices"), "redirect #/devices", "settings devices");
+eq(at("#/settings/signin-settings"), "redirect #/signin-settings", "settings sign-in");
+// A prototype name under settings is not a page: it falls back, not a crash.
+eq(at("#/settings/toString"), "redirect #/runners", "a prototype name under settings");
+// The other moved front pages still redirect.
+eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
+eq(at("#/usage"), "redirect #/dashboard", "the old usage page");
+eq(at("#/harnesses"), "redirect #/agents", "the old harnesses page");
+console.log("OK");
+`, map[string]string{"ROUTER_JS": "router.js"})
 }
 
 // TestFormMCPTools checks the MCP server row's "Allowed tools" field:
@@ -4924,22 +8487,32 @@ console.log("OK");
 	if !strings.Contains(signin, "width: min(100% - 2rem, 26rem)") {
 		t.Error("the sign-in card no longer has its centered measure")
 	}
-	// The tile and the page: app.js holds both; a drift in either name
-	// fails here before the browser finds it.
+	// The tile lives in app.js and the page in signin.js; a drift in
+	// either name fails here before the browser finds it.
 	app, err := os.ReadFile("web/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(app)
 	for _, want := range []string{
 		`href: "#/signin-settings"`,
 		"Your password, and signing out every browser.",
-		"signinSettings: () => signinSettingsView()",
-		`h("h1", {}, "Sign-in")`,
+		"signinSettings: () => signinSettingsView({",
+	} {
+		if !strings.Contains(string(app), want) {
+			t.Errorf("app.js no longer contains %q", want)
+		}
+	}
+	page, err := os.ReadFile("web/signin.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"export async function signinSettingsView",
+		`pageHeader(h, "Sign-in"`,
 		"Sign out everywhere",
 	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("app.js no longer contains %q", want)
+		if !strings.Contains(string(page), want) {
+			t.Errorf("signin.js no longer contains %q", want)
 		}
 	}
 }
@@ -4997,12 +8570,10 @@ console.log("OK");
 // border. The layout itself is measured in a headless browser (the DOM
 // stub computes no CSS); this keeps the rule from being dropped.
 func TestDialogScrollsInside(t *testing.T) {
-	css, err := os.ReadFile("web/style.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(css)
-	i := strings.Index(src, "dialog {")
+	src := readStyleCSS(t)
+	// Anchor to the line start: ".palette-dialog {" also holds the substring
+	// "dialog {", but the rule this pins is the dialog element's own.
+	i := strings.Index(src, "\ndialog {")
 	if i < 0 {
 		t.Fatal("style.css no longer has the dialog rule")
 	}
@@ -5019,6 +8590,419 @@ func TestDialogScrollsInside(t *testing.T) {
 		t.Error("the dialog's buttons no longer have space above them")
 	}
 }
+
+// readStyleCSS reads the stylesheet the browser loads.
+func readStyleCSS(t *testing.T) string {
+	t.Helper()
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(css)
+}
+
+// mediaBlock returns the whole @media block that starts with opener, braces
+// and all, so a test can pin what a width does without parsing CSS.
+func mediaBlock(t *testing.T, src, opener string) string {
+	t.Helper()
+	i := strings.Index(src, opener)
+	if i < 0 {
+		t.Fatalf("style.css has no %q", opener)
+	}
+	j := strings.Index(src[i:], "{")
+	if j < 0 {
+		t.Fatalf("style.css has no body for %q", opener)
+	}
+	depth := 0
+	for k := i + j; k < len(src); k++ {
+		switch src[k] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return src[i : k+1]
+			}
+		}
+	}
+	t.Fatalf("style.css has unbalanced braces after %q", opener)
+	return ""
+}
+
+// rule returns the first rule whose selector is name (with its brace), so a
+// test can pin one declaration without reading the whole sheet.
+func rule(t *testing.T, src, name string) string {
+	t.Helper()
+	i := strings.Index(src, name)
+	if i < 0 {
+		t.Fatalf("style.css has no rule %q", name)
+	}
+	j := strings.Index(src[i:], "}")
+	if j < 0 {
+		t.Fatalf("style.css has no end to the %q rule", name)
+	}
+	return src[i : i+j+1]
+}
+
+// TestNarrowDrawerKeepsTheKillSwitchVisible: on a narrow screen the sidebar
+// is a drawer over the page, and a drawer that covers the top bar hides the
+// kill switch - the one control that has to stay reachable at every width.
+// The bar therefore sits above the drawer and its scrim, and the drawer's
+// own content starts below the bar.
+func TestNarrowDrawerKeepsTheKillSwitchVisible(t *testing.T) {
+	src := readStyleCSS(t)
+	if !strings.Contains(src, "--bar-h:") {
+		t.Fatal("style.css no longer fixes the top bar's height")
+	}
+	block := mediaBlock(t, src, "@media (max-width: 56rem)")
+	bar, side, scrim := rule(t, block, ".bar {"), rule(t, block, ".sidebar {"), rule(t, block, ".sidebar.open ~ .nav-scrim {")
+	if !strings.Contains(bar, "height: var(--bar-h)") {
+		t.Errorf("the narrow bar no longer has the height the drawer avoids: %s", bar)
+	}
+	if !strings.Contains(side, "padding-top: var(--bar-h)") {
+		t.Errorf("the drawer's content no longer starts below the bar: %s", side)
+	}
+	// The bar paints over the drawer and the scrim: 6 over 5 over 4.
+	z := func(what, r string) int {
+		t.Helper()
+		i := strings.Index(r, "z-index: ")
+		if i < 0 {
+			t.Fatalf("the narrow %s has no z-index: %s", what, r)
+		}
+		rest := r[i+len("z-index:"):]
+		if j := strings.IndexAny(rest, ";}"); j >= 0 {
+			rest = rest[:j]
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(rest))
+		if err != nil {
+			t.Fatalf("the narrow %s z-index is not a number: %s", what, r)
+		}
+		return n
+	}
+	barZ, sideZ, scrimZ := z("bar", bar), z("sidebar", side), z("scrim", scrim)
+	if barZ <= sideZ || sideZ <= scrimZ {
+		t.Errorf("the bar (z %d) does not sit over the drawer (z %d) and the scrim (z %d)", barZ, sideZ, scrimZ)
+	}
+	// The words go only on the very narrowest screens; the button keeps its
+	// accessible name either way (shell.js sets it).
+	narrow := mediaBlock(t, src, "@media (max-width: 480px)")
+	if !strings.Contains(narrow, ".stop-label { display: none; }") {
+		t.Errorf("the kill switch no longer drops its words when narrow:\n%s", narrow)
+	}
+}
+
+// TestSidebarNavScrollsWithTheFootPinned: at a short window height the nav
+// has more items than fit. It scrolls, and the account stays pinned at the
+// foot instead of scrolling away with it.
+func TestSidebarNavScrollsWithTheFootPinned(t *testing.T) {
+	src := readStyleCSS(t)
+	nav := rule(t, src, ".nav {")
+	for _, want := range []string{"flex: 1", "overflow-y: auto"} {
+		if !strings.Contains(nav, want) {
+			t.Errorf("the nav no longer says %q: %s", want, nav)
+		}
+	}
+	side := rule(t, src, ".sidebar {")
+	if !strings.Contains(side, "flex-direction: column") {
+		t.Errorf("the sidebar is no longer a column, so the foot cannot stay put: %s", side)
+	}
+	if !strings.Contains(side, "height: 100vh") {
+		t.Errorf("the sidebar no longer fills the window: %s", side)
+	}
+}
+
+// TestComponentsRenderTextOnly: the shared pieces take names and errors
+// that come from agents. A string with markup in it has to land as text,
+// never as an element, however it is passed.
+func TestComponentsRenderTextOnly(t *testing.T) {
+	runViewTest(t, componentsTextBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+const componentsTextBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const EVIL = '<img src=x onerror=alert(1)>';
+
+const withText = [
+  C.pageHeader(h, EVIL, EVIL),
+  C.statRow(h, [{ label: EVIL, value: EVIL, sub: EVIL }]),
+  C.tabs(h, [{ id: "a", label: EVIL }], "a", () => {}),
+  C.card(h, EVIL, EVIL),
+  C.cardGrid(h, C.card(h, EVIL)),
+  C.pill(h, EVIL, "bad"),
+  C.emptyState(h, EVIL),
+];
+const made = [...withText, C.dot(h, "g")];
+for (const el of made) {
+  for (const n of walk(el)) {
+    if (n.tagName === "img" || n.tagName === "script" || n.tagName === "svg") {
+      throw new Error("a component parsed markup into an element");
+    }
+  }
+}
+// Everything that carries words keeps them, as text.
+for (const el of withText) {
+  if (!String(el.textContent).includes(EVIL)) {
+    throw new Error("a component dropped the text it was given");
+  }
+}
+console.log("OK");
+`
+
+// TestComponentsShapes: the pieces carry the classes the stylesheet paints,
+// the active tab is the picked one, and picking a tab reaches the page.
+func TestComponentsShapes(t *testing.T) {
+	runViewTest(t, componentsShapeBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+const componentsShapeBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+
+const head = C.pageHeader(h, "Runners", "Every machine that runs agents.");
+if (!hasClass(head, "page-head")) throw new Error("the header has no class");
+if (!head.textContent.includes("Runners") || !head.textContent.includes("Every machine")) {
+  throw new Error("the header lost its words: " + head.textContent);
+}
+if (C.pageHeader(h, "Runners").textContent.includes("undefined")) {
+  throw new Error("a header without a blurb says undefined");
+}
+
+const stats = C.statRow(h, [
+  { label: "Runs today", value: "12", sub: "$1.40" },
+  { label: "Runners", value: "2" },
+]);
+if (!hasClass(stats, "stats")) throw new Error("the stat row has no class");
+const cells = stats.childNodes.filter((c) => hasClass(c, "stat"));
+if (cells.length !== 2) throw new Error("the stat row has " + cells.length + " cells");
+if (!cells[0].textContent.includes("Runs today") || !cells[0].textContent.includes("12") || !cells[0].textContent.includes("$1.40")) {
+  throw new Error("a stat cell lost a part: " + cells[0].textContent);
+}
+if (cells[1].textContent.includes("undefined")) throw new Error("a stat without a sub says undefined");
+
+let picked = "";
+const tabs = C.tabs(h, [{ id: "all", label: "All" }, { id: "failed", label: "Failed" }], "failed", (id) => { picked = id; });
+if (!hasClass(tabs, "tabs")) throw new Error("the tabs have no class");
+const tabEls = tabs.childNodes.filter((c) => hasClass(c, "tab"));
+if (tabEls.length !== 2) throw new Error("the tabs have " + tabEls.length + " tabs");
+if (!hasClass(tabEls[1], "active") || hasClass(tabEls[0], "active")) throw new Error("the wrong tab is active");
+if (tabEls[1].getAttribute("aria-selected") !== "true") throw new Error("the active tab is not announced");
+tabEls[0].click();
+if (picked !== "all") throw new Error("picking a tab reached " + picked);
+
+const body = h("p", {}, "inside");
+const one = C.card(h, "Waiting for you", body);
+if (!hasClass(one, "card")) throw new Error("a card has no class");
+if (!one.textContent.includes("Waiting for you") || !one.textContent.includes("inside")) {
+  throw new Error("a card lost its title or its body");
+}
+const bare = C.card(h, null, body);
+if (walk(bare).some((c) => hasClass(c, "card-title"))) throw new Error("a card without a title grew one");
+
+const grid = C.cardGrid(h, one, C.card(h, null, body));
+if (!hasClass(grid, "card-grid") || grid.childNodes.length !== 2) throw new Error("the card grid is wrong");
+
+const p = C.pill(h, "failed", "bad");
+if (!hasClass(p, "pill") || !hasClass(p, "bad")) throw new Error("a pill has no kind: " + p.className);
+if (p.textContent !== "failed") throw new Error("a pill lost its text");
+
+for (const [kind, want] of [["g", "g"], ["r", "r"], ["y", "y"], ["n", "n"]]) {
+  const d = C.dot(h, kind);
+  if (!hasClass(d, "dot") || !hasClass(d, want)) throw new Error("a dot is " + d.className + ", want " + want);
+}
+
+const empty = C.emptyState(h, "No agents yet.");
+if (!hasClass(empty, "empty") || empty.textContent !== "No agents yet.") throw new Error("the empty state is wrong");
+console.log("OK");
+`
+
+// TestListTableSearchFilterSortPage: the list table narrows by search and
+// by filter, re-orders when a sortable header is clicked, pages at 25 with
+// a count that says so, and wraps a long name instead of cutting it.
+func TestListTableSearchFilterSortPage(t *testing.T) {
+	runViewTest(t, listTableBody, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+const listTableBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const findOne = (el, sel) => walk(el).find((c) => hasClass(c, sel));
+
+const LONG = "L".repeat(120);
+const rows = [];
+for (let i = 0; i < 30; i++) rows.push({ name: "run-" + i, state: i % 3 === 0 ? "failed" : "ok" });
+rows.push({ name: LONG, state: "ok" });
+
+let sorts = 0;
+let pickedRow = null;
+let pickedFilter = null;
+const T = C.listTable(h, {
+  columns: [
+    { key: "name", label: "Name", sortable: true, render: (r) => r.name },
+    { key: "state", label: "State", sortable: true, render: (r) => r.state },
+  ],
+  rows,
+  pageSize: 25,
+  sort: { key: "name", dir: "asc" },
+  onSort: () => { sorts++; },
+  onRow: (r) => { pickedRow = r; },
+  filters: [{
+    id: "state", label: "State",
+    options: [{ id: "all", label: "All" }, { id: "failed", label: "Failed" }],
+    value: "all",
+    onPick: (v) => { pickedFilter = v; },
+    match: (r, v) => v === "all" || r.state === v,
+  }],
+  empty: "Nothing here.",
+});
+const el = T.el;
+
+const bodyRows = () => {
+  const tb = walk(el).find((c) => c.tagName === "tbody");
+  return tb.childNodes.filter((c) => c.tagName === "tr");
+};
+const count = () => findOne(el, "page-count").textContent;
+
+// Pages of 25, and the footer says how many there are.
+if (bodyRows().length !== 25) throw new Error("the first page shows " + bodyRows().length + " rows");
+if (!count().includes("1–25") || !count().includes("of 31")) throw new Error("the count is wrong: " + count());
+
+// A long name is whole, and nothing cuts it with an ellipsis.
+const longCell = walk(el).find((c) => c.tagName === "td" && c.textContent === LONG);
+if (!longCell) throw new Error("the long name is not whole in a cell");
+for (const bad of ["ellipsis", "truncate", "nav-name"]) {
+  if (hasClass(longCell, bad)) throw new Error("the long name cell carries " + bad);
+}
+
+// Typing narrows, and the count follows.
+const search = findOne(el, "table-search");
+search.value = "run-3";
+search.fire("input");
+if (bodyRows().length !== 1 || bodyRows()[0].textContent.indexOf("run-3") < 0) {
+  throw new Error("the search left " + bodyRows().length + " rows");
+}
+if (!count().includes("of 1")) throw new Error("the count did not follow the search: " + count());
+search.value = "";
+search.fire("input");
+
+// A filter narrows, and the page is told what was picked. The filter is a
+// chip: open its list and pick the choice.
+const chip = findOne(el, "chip-value");
+chip.click();
+const failedOpt = walk(el).find((c) => hasClass(c, "pop-item") && c.textContent === "Failed");
+if (!failedOpt) throw new Error("the filter list has no Failed");
+failedOpt.click();
+if (pickedFilter !== "failed") throw new Error("the filter did not reach the page");
+if (bodyRows().length !== 10) throw new Error("the filter left " + bodyRows().length + " rows, want 10");
+if (!count().includes("of 10")) throw new Error("the count did not follow the filter: " + count());
+chip.click();
+walk(el).find((c) => hasClass(c, "pop-item") && c.textContent === "All").click();
+
+// A sortable header re-orders, and the page is told. The list starts
+// ascending, so the first click turns it around: "run-9" sorts after
+// "run-29" as text, and the long name (an upper-case L) sorts first of
+// all when ascending.
+const first = () => bodyRows()[0].textContent;
+const head = walk(el).find((c) => c.tagName === "button" && hasClass(c, "th-sort"));
+if (!head) throw new Error("a sortable column has no header button");
+head.click();
+if (sorts !== 1) throw new Error("the sort did not reach the page");
+if (first().indexOf("run-9") !== 0) throw new Error("descending starts with " + first().slice(0, 6));
+head.click();
+if (first().indexOf(LONG.slice(0, 6)) !== 0) throw new Error("ascending starts with " + first().slice(0, 6));
+// The header wears the sort: the direction on the column that sorts, a
+// faint two-way arrow on the ones that do not.
+const signs = walk(el).filter((c) => hasClass(c, "th-sign"));
+if (signs.length !== 2) throw new Error("the sortable columns have " + signs.length + " signs");
+if (signs[0].textContent !== "▲" || !hasClass(signs[0], "on")) throw new Error("the sorted column shows " + signs[0].textContent);
+if (signs[1].textContent !== "⇅" || hasClass(signs[1], "on")) throw new Error("an unsorted column shows " + signs[1].textContent);
+
+// Paging: the next page holds the rest, and the count says so. The pager
+// is the mockup's glyphs, so the next page is the forward arrow.
+const next = walk(el).find((c) => c.tagName === "button" && c.textContent === "›");
+if (!next) throw new Error("the pager has no forward arrow");
+next.click();
+if (bodyRows().length !== 6) throw new Error("the second page shows " + bodyRows().length + " rows");
+if (!count().includes("26–31")) throw new Error("the second page count is wrong: " + count());
+
+// A row reaches the page that drew it.
+bodyRows()[0].click();
+if (!pickedRow || typeof pickedRow.name !== "string") throw new Error("a row click did not reach the page");
+
+// Problems first, in the order they came.
+const mixed = [{ n: 1, bad: false }, { n: 2, bad: true }, { n: 3, bad: false }, { n: 4, bad: true }];
+const ordered = C.byProblem(mixed, (r) => r.bad).map((r) => r.n);
+if (ordered.join() !== "2,4,1,3") throw new Error("byProblem ordered " + ordered.join());
+
+// An empty result says so, in the page's own words.
+search.value = "nothing matches this";
+search.fire("input");
+if (!findOne(el, "table-empty") || findOne(el, "table-empty").textContent !== "Nothing here.") {
+  throw new Error("an empty table does not say why");
+}
+console.log("OK");
+`
+
+// TestSaveBarSticksAndSays: the save bar is on a long form, its Save is
+// dead until something changed, and pressing it reaches the page once.
+// The stick itself is a stylesheet fact, pinned from the CSS.
+func TestSaveBarSticksAndSays(t *testing.T) {
+	runViewTest(t, saveBarBody, map[string]string{"COMPONENTS_JS": "components.js"})
+	src := readStyleCSS(t)
+	r := rule(t, src, ".save-bar {")
+	for _, want := range []string{"position: sticky", "bottom: 0"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("the save bar no longer sticks: %s", r)
+		}
+	}
+}
+
+const saveBarBody = `
+const C = await import(new URL("__COMPONENTS_JS__"));
+const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+
+let saved = 0;
+const bar = C.saveBar(h, { onSave: () => { saved++; }, dirty: false });
+if (!hasClass(bar.el, "save-bar")) throw new Error("the save bar has no class");
+const save = walk(bar.el).find((c) => c.tagName === "button" && hasClass(c, "save-btn"));
+if (!save) throw new Error("the save bar has no Save button");
+if (!save.disabled) throw new Error("Save is offered before anything changed");
+save.click();
+if (saved !== 0) throw new Error("Save ran while nothing was dirty");
+bar.setDirty(true);
+if (save.disabled) throw new Error("Save is still dead after a change");
+save.click();
+if (saved !== 1) throw new Error("Save did not reach onSave");
+bar.setDirty(false);
+if (!save.disabled) throw new Error("Save stays alive after the change was saved");
+
+// The bar wears its state and offers the way out: a word on the left in
+// its colour, Discard beside Save while there is something to throw away.
+const note = walk(bar.el).find((c) => hasClass(c, "save-note"));
+const discard = walk(bar.el).find((c) => hasClass(c, "save-discard"));
+if (!discard || !discard.hidden) throw new Error("Discard is offered while nothing changed");
+if (note.textContent !== "Nothing to save yet.") throw new Error("the clean state reads " + note.textContent);
+let discarded = 0;
+const bar2 = C.saveBar(h, { onSave: () => {}, onDiscard: () => { discarded++; }, dirty: true });
+const d2 = walk(bar2.el).find((c) => hasClass(c, "save-discard"));
+const n2 = walk(bar2.el).find((c) => hasClass(c, "save-note"));
+if (d2.hidden) throw new Error("Discard is hidden while something changed");
+if (n2.textContent !== "Unsaved changes" || !hasClass(n2, "warn")) throw new Error("the dirty state reads " + n2.textContent);
+d2.click();
+if (discarded !== 1) throw new Error("Discard did not reach the page");
+bar2.setSaved();
+if (n2.textContent !== "✓ Saved" || !hasClass(n2, "ok")) throw new Error("the saved state reads " + n2.textContent);
+if (!d2.hidden) throw new Error("Discard stays after a save");
+
+const dirty = C.saveBar(h, { onSave: () => {}, dirty: true });
+if (walk(dirty.el).find((c) => hasClass(c, "save-btn")).disabled) {
+  throw new Error("a bar that starts dirty offers no Save");
+}
+console.log("OK");
+`
 
 // TestSigninStorage checks the book a session lives in - the part
 // app.js owns: the staying book only for a stay session, the tab's book
@@ -5041,7 +9025,10 @@ func TestSigninStorage(t *testing.T) {
 	}
 	// The keys, the state and the four helpers, verbatim from app.js:
 	// the same text the page runs.
-	helpers := cut("const SESSION_KEY", "function storeSession") + "\n" +
+	// The state sits above the mount now (the shell reads it while it
+	// mounts), so the keys and the state are taken in two slices.
+	helpers := cut("let session", "const appRoot") + "\n" +
+		cut("const SESSION_KEY", "function storeSession") + "\n" +
 		cut("function storeSession", "function forgetSession") + "\n" +
 		cut("function forgetSession", "function loadSession") + "\n" +
 		cut("function loadSession", "function storeLinkSession") + "\n" +
@@ -5395,18 +9382,19 @@ const deps = {
   },
   fail: () => {}, badge: (t, k) => h("span", { class: "badge " + (k || t) }, t), say: () => {},
   fmtTime: (s) => String(s), fmtBytes: (n) => n + " B",
+  fmtDuration: () => "5m",
   plural: (n, w) => n + " " + w, sessionView, remote: false,
   confirmRun: async () => true,
 };
-for (const [risk, cls] of [["low", "badge low"], ["medium", "badge medium"], ["high", "badge high"]]) {
+// The meta line wears the mockup's risk tag: its words and its level in the
+// class, so the colour follows the level.
+for (const [risk, cls] of [["low", "risk low"], ["medium", "risk medium"], ["high", "risk"]]) {
   CHECK = { valid: true, name: "my agent", target: "server:r", risk, reasons: [], explain: ["Runs the agent on r."] };
   const root = document.createElement("div");
   const view = agentView(deps, { harness: "my agent", runner: "r", id: "j1", root });
   if (view.load) await view.load();
-  const row = walk(root).find((c) => c.className === "agent-row" && (c.childNodes[0].textContent || "").startsWith("Risk:"));
-  if (!row) throw new Error("no Risk row for " + risk);
-  const span = walk(row).find((c) => c.tagName === "span");
-  if (!span || span.className !== cls) throw new Error(risk + " badge class: " + (span && span.className));
+  const chip = walk(root).find((c) => c.className === cls && (c.textContent || "") === risk + " risk");
+  if (!chip) throw new Error("no risk tag for " + risk);
 }
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
@@ -5419,6 +9407,7 @@ console.log("OK");
 func TestSignedInBlock(t *testing.T) {
 	runViewTest(t, `
 const { signedInBlock, pairedBlock } = await import(new URL("__SESSIONS_JS__"));
+const { fmtWhen } = await import(new URL("__FORMAT_JS__"));
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
 const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
@@ -5436,7 +9425,9 @@ const rows = byTag(block, "tr");
 eq(rows.length, 3, "the rows plus the header");
 if (!text(block).includes("Chrome on macOS")) throw new Error("no browser named");
 if (!text(block).includes("Unknown browser")) throw new Error("an unnamed browser is not said so");
-if (!text(block).includes("2026-12-01 10:00")) throw new Error("no signed-in stamp");
+// The stamp wears the same words every other table wears, so the pin is
+// the formatter's own answer for that moment, not a frozen string.
+if (!text(block).includes(fmtWhen("2026-12-01T10:00:00Z"))) throw new Error("no signed-in stamp");
 if (!text(block).includes("before this list existed")) throw new Error("an unknown stamp is not said in words");
 const marked = rows.filter((c) => text(c).includes("This browser"));
 eq(marked.length, 1, "exactly one marked row");
@@ -5453,7 +9444,7 @@ const paired = pairedBlock({ h }, ["Mac", "Pixel"]);
 if (!text(paired).includes("Mac, Pixel.")) throw new Error("the paired names are missing");
 if (!byTag(paired, "a")[0].getAttribute("href").includes("/devices")) throw new Error("no way to the Devices page");
 console.log("OK");
-`, map[string]string{"SESSIONS_JS": "sessions.js"})
+`, map[string]string{"SESSIONS_JS": "sessions.js", "FORMAT_JS": "format.js"})
 }
 
 func TestNoPlusOnlyButtons(t *testing.T) {
@@ -5698,4 +9689,269 @@ if (!text(root).includes("is not in the library any more")) throw new Error("no 
 if (!text(root).includes("Watches: loop, w.")) throw new Error("the watches line is missing");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestPhoneSweepRules pins the phone sweep: the shared rules inside the
+// 700px media block, the three dedicated blocks that must sit after the
+// base rules they override (a plain rule later in the file beats an
+// earlier media rule of equal specificity, which is how the price grid,
+// the runner picker and the act row each regressed once), and the page
+// markup the CSS depends on.
+func TestPhoneSweepRules(t *testing.T) {
+	src := readStyleCSS(t)
+
+	for _, want := range []string{
+		// Tabs stay on one line and scroll sideways with no visible bar.
+		".tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }",
+		".tabs::-webkit-scrollbar { display: none; }",
+		".tab { white-space: nowrap; flex: none; }",
+		// The head's button goes under the lead, the lead full width.
+		".head.head-side { flex-direction: column; align-items: flex-start; }",
+		// Search takes the line, the chips sit together under it.
+		".table-tools { flex-wrap: wrap; }",
+		".table-tools .table-search { flex: 1 1 100%; }",
+		// The chip is a 40px box: the outline is an inset shadow, not a
+		// border, so the 40px control inside it does not make it 42.
+		".chip, .chip.table-filter-wrap {",
+		"min-height: 40px; padding: 0 10px;",
+		"border: 0; box-shadow: inset 0 0 0 1px var(--border);",
+		".chip select, .chip button.chip-value { min-height: 40px; padding: 0; }",
+		// The stat strip: no stray border at the grid's right edge, an
+		// odd last tile spans both columns.
+		".stats .stat:nth-child(2n) { border-right: 0; }",
+		".stats .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }",
+		// The stacked card: the dot column goes, the name cell carries
+		// its dot inline, the label never takes more than its share.
+		".stack-table td.col-dot { display: none; }",
+		".cell-dot-name .dot { display: inline-block; }",
+		".stack-table td::before { max-width: 45%; text-align: left; flex: none; }",
+		".stack-table td { text-align: right; }",
+		".stack-table td > * { min-width: 0; text-align: right; }",
+		".stack-table td.detail { text-align: left; }",
+		".stack-table td.detail > * { text-align: left; }",
+		".stack-table td.detail::before { display: block; }",
+		// The act row: right inside the card's padding, no divider
+		// above it, no empty strip, no divider under the last row.
+		".stack-table td.col-act, .stack-table td.cell-act, .stack-table td:has(.row-menu-wrap) {",
+		"width: auto; justify-content: flex-end; align-items: center;",
+		".stack-table td.cell-act { border-bottom: 0; justify-content: flex-end; }",
+		".stack-table td.cell-act:empty { display: none; }",
+		".stack-table tr td:last-child { border-bottom: 0; }",
+		// The save bar: the note a line, the buttons full width under it.
+		".save-bar { flex-direction: column; align-items: stretch; }",
+		".save-bar button { width: 100%; }",
+		// A card's subtitle goes under its title.
+		".card .card-title { flex-direction: column; align-items: flex-start; gap: 0.15rem; }",
+		".card-title .card-why { margin-left: 0; }",
+		// The composer: the field beside Send, End session its own line.
+		// The actions box dissolves so its two buttons are flex items of
+		// the wrapping bar itself.
+		".session-bare .session-send { flex-wrap: wrap; }",
+		".session-bare .session-send-actions { display: contents; }",
+		".session-bare .end-session { flex: 1 1 100%; }",
+		// Home: the actions keep the composer's padding, the approval
+		// buttons take the line under the question.
+		".home-boxwrap .home-actions { padding: 0.6rem 0.75rem; }",
+		".home-wait-row { flex-wrap: wrap; }",
+		".home-decide { flex: 1 1 100%; justify-content: flex-end; }",
+		// The models' group row: name and tag one line, details under.
+		".stack-table td:has(.grp-lock) { flex-wrap: wrap; }",
+		".stack-table td:has(.grp-lock) > b { order: 1; }",
+		".stack-table td:has(.grp-lock) > .grp-lock { order: 2; }",
+		".stack-table td:has(.grp-lock) > small { order: 3; flex-basis: 100%; }",
+		// The agent meta line: each item owns its separator, so a
+		// missing last item leaves no dangling dot; on a phone the
+		// gap separates the items and no separator leads a wrapped
+		// line as a stray bullet.
+		// The bare table inside a card: the rows are lines inside the
+		// card's frame, a divider between them and no border of their
+		// own; the network's About column is a phone row and the
+		// description under the name a desktop one.
+		".stack-table.bare tr {",
+		".stack-table.bare tr + tr { border-top: 1px solid var(--border); }",
+		".about-only { display: none; }",
+		".col-about { display: none; }",
+		// The palette on a phone is the icon it already is, and the
+		// keyboard's mark wears the hover's background.
+		".palette-row:hover, .palette-row.sel { background: var(--badge-bg); }",
+		".palette span, .palette kbd { display: none; }",
+		".palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;",
+		// The palette's shape: the group heads, the flex row with its
+		// page icon, the 60vh scroll frame, the keyboard footer - and
+		// on a phone the anchored dialog, the finger-sized row and no
+		// footer.
+		".palette-list { display: grid; gap: 2px; margin-top: 0.5rem; max-height: 60vh; overflow-y: auto; }",
+		".palette-head { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;",
+		".palette-row { display: flex; align-items: center; gap: 0.5rem;",
+		".palette-row .palette-ico { width: 17px; height: 17px; flex: none; color: var(--muted); }",
+		".palette-foot { font-size: 12px; color: var(--muted);",
+		".palette-dialog { margin: calc(var(--bar-h) + 12px) auto auto; }",
+		".palette-row { min-height: 40px; }",
+		".palette-foot { display: none; }",
+		// The agent's runs table fits its narrow column without a
+		// sideways scroll on a desktop.
+		".table-wrap table.list-table.runs-compact { width: 100%; }",
+		".table-wrap table.list-table.runs-compact td:first-child { min-width: 0; }",
+		".agent-meta .meta-item { white-space: nowrap; }",
+		`.agent-meta .meta-item::before { content: "·"; margin-right: 14px;`,
+		".agent-meta .meta-item::before { content: none; }",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("style.css lost the phone rule %q", want)
+		}
+	}
+
+	// The three dedicated blocks must sit after the base rules they
+	// override: the base comes later in the file, and a plain rule
+	// later in the file beats an earlier media rule of equal
+	// specificity.
+	for _, pair := range []struct{ name, base, override string }{
+		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
+		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act:not(.grp-cell),"},
+		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
+		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},
+		{"palette phone icon", ".palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px;", ".palette { width: 40px; height: 40px;"},
+		// The phone palette rules override the base ones, so the base
+		// rules must sit before the phone block in the file.
+		{"palette dialog anchor", ".palette-dialog { border: 0; padding: 0; background: transparent; max-width: none;", ".palette-dialog { margin: calc(var(--bar-h) + 12px) auto auto; }"},
+		{"palette row touch", ".palette-row { display: flex;", ".palette-row { min-height: 40px; }"},
+		{"palette foot", ".palette-foot { font-size: 12px;", ".palette-foot { display: none; }"},
+	} {
+		i := strings.Index(src, pair.base)
+		j := strings.Index(src, pair.override)
+		if i < 0 || j < 0 {
+			t.Errorf("style.css lost the %s rule %q or %q", pair.name, pair.base, pair.override)
+			continue
+		}
+		if j < i {
+			t.Errorf("the %s phone block sits before the base rule it overrides; a later plain rule would outrank it again", pair.name)
+		}
+	}
+
+	// The pages the CSS depends on: the name cell that carries its dot
+	// inline, the meta items that own their separator, the composer's own
+	// line, the detail cells that stack label over value, the labelled
+	// price inputs.
+	for _, pin := range []struct{ file, want string }{
+		{"web/runners.js", `class: "cell-dot-name"`},
+		{"web/tools.js", `class: "cell-dot-name"`},
+		{"web/components.js", `class: "meta-item"`},
+		{"web/session.js", "end-session"},
+		{"web/network.js", `cls: "detail col-about"`},
+		{"web/credentials.js", `cls: "detail"`},
+		{"web/settings.js", "Input price per million tokens"},
+		{"web/settings.js", "Input $/1M"},
+		{"web/agent.js", `empty: "No runs yet."`},
+		{"web/agent.js", `cls: "runs-compact"`},
+		{"web/shell.js", "mount.append(paletteDialog)"},
+		{"web/shell.js", `"aria-label": "Search or jump to"`},
+		{"web/shell.js", `class: "palette-head"`},
+		{"web/shell.js", `class: "palette-foot"`},
+		{"web/dashboard.js", `class: "stack-table"`},
+	} {
+		b, err := os.ReadFile(pin.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), pin.want) {
+			t.Errorf("%s lost %q", pin.file, pin.want)
+		}
+	}
+}
+
+// TestWebMarkdown pins the conversation's markdown renderer against the
+// things agent-written text can carry: links of every scheme, images, raw
+// HTML, nested and unclosed markers, and a hundred thousand characters.
+// The renderer may only make the tags its allowlist names, and only the
+// attributes the CSS needs.
+func TestWebMarkdown(t *testing.T) {
+	runViewTest(t, `
+const { renderMarkdown, ALLOWED_TAGS } = await import(new URL("__MARKDOWN_JS__"));
+
+const collect = (el, out) => {
+  out = out || [];
+  for (const c of el.childNodes || []) {
+    if (c.nodeType === 1) { out.push(c); collect(c, out); }
+  }
+  return out;
+};
+const BT = String.fromCharCode(96); // the code fence and span, without ending the Go string
+const host = document.createElement("div");
+const paint = (text) => { host.replaceChildren(...renderMarkdown(h, text)); return host; };
+const samples = [];
+const shot = (text) => { samples.push(paint(text)); return host; };
+
+// Links: only http and https become anchors, and they carry the whole URL
+// in the title and open away from this page. Every other scheme stays text.
+shot("see [the docs](https://example.com/a?b=1) and [bad](javascript:alert(1)) and [data](data:text/html,x) and [file](file:///etc/passwd)");
+const links = collect(host).filter((e) => e.tagName === "a");
+if (links.length !== 1) throw new Error("there are " + links.length + " anchors, want 1");
+if (links[0].getAttribute("href") !== "https://example.com/a?b=1") throw new Error("the link is not the http one");
+if (links[0].getAttribute("rel") !== "noopener noreferrer" || links[0].getAttribute("target") !== "_blank") {
+  throw new Error("the link does not open away from this page");
+}
+if (links[0].getAttribute("title") !== "https://example.com/a?b=1") throw new Error("the link hides its URL");
+for (const s of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd"]) {
+  if (!hasText(host, s)) throw new Error("a bad scheme vanished: " + s);
+}
+
+// Images are never loaded: the source stays text, and no img node exists.
+shot("![pixel](https://example.com/x.png)");
+if (collect(host).some((e) => e.tagName === "img")) throw new Error("an image was loaded");
+if (!hasText(host, "![pixel](https://example.com/x.png)")) throw new Error("the image source is not text");
+
+// Raw HTML stays text: the parser has no markup to parse into.
+shot("<script>alert(1)</script> and <img src=x onerror=alert(1)>");
+if (collect(host).some((e) => e.tagName === "script" || e.tagName === "img")) throw new Error("HTML became markup");
+if (!hasText(host, "<script>alert(1)</script>")) throw new Error("the HTML is not shown as written");
+
+// The markers a person writes render as nodes.
+shot("**bold** and *italic* and " + BT + "code" + BT + "\n# Head\n## Sub");
+const tags = collect(host).map((e) => e.tagName);
+for (const want of ["b", "i", "code"]) {
+  if (!tags.includes(want)) throw new Error("the " + want + " marker did not render");
+}
+if (!collect(host).some((e) => (e.className || "").includes("md-h1"))) throw new Error("the heading did not render");
+
+// Fences: a block with its code, closed or not.
+shot(BT + BT + BT + "sh\nmake build\n");
+if (!collect(host).some((e) => e.tagName === "pre")) throw new Error("the fence did not render a code block");
+if (!hasText(host, "make build")) throw new Error("the code is missing");
+shot(BT + BT + BT + "unclosed\nrest of the text");
+if (!hasText(host, "rest of the text")) throw new Error("an unclosed fence ate the text");
+
+// Lists nest one level; quotes and rules render.
+shot("- a\n  - b\n- c\n\n> quoted\n\n---");
+const uls = collect(host).filter((e) => e.tagName === "ul");
+if (uls.length !== 2) throw new Error("there are " + uls.length + " lists, want two (one nested)");
+if (!collect(host).some((e) => e.tagName === "hr")) throw new Error("the rule did not render");
+if (!collect(host).some((e) => (e.className || "").includes("md-quote"))) throw new Error("the quote did not render");
+
+// A pipe table renders as a table.
+shot("| a | b |\n| --- | --- |\n| 1 | 2 |");
+if (!collect(host).some((e) => e.tagName === "table")) throw new Error("the table did not render");
+if (!hasText(host, "1")) throw new Error("the table lost its cells");
+
+// The hostile bulk: twenty thousand lines of nested markers, stray asterisks
+// and an unclosed fence. It parses, it does not throw, and it is fast.
+const big = Array.from({ length: 20000 }, (_, i) => {
+  if (i % 7 === 0) return "**bold " + i + "** and *it* and " + BT + "c" + i + BT;
+  if (i % 5 === 0) return "word * " + i + " ";
+  return "plain " + i + " ";
+}).join("\n") + "\n" + BT + BT + BT + "never closed";
+const t0 = Date.now();
+shot(big);
+const ms = Date.now() - t0;
+if (ms > 5000) throw new Error("the parser took " + ms + "ms on 20k lines");
+
+// Every node the parser ever made is on the allowlist, and nothing wears
+// an attribute beyond the ones the CSS and the link need.
+for (const el of samples.flatMap((s) => collect(s))) {
+  if (!ALLOWED_TAGS.includes(el.tagName)) throw new Error("the parser made a " + el.tagName);
+  for (const bad of ["onerror", "onload", "onclick", "style", "src"]) {
+    if (el.getAttribute(bad) !== null) throw new Error(el.tagName + " wears " + bad);
+  }
+}
+console.log("OK");
+`, map[string]string{"MARKDOWN_JS": "markdown.js"})
 }

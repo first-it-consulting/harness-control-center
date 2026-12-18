@@ -276,6 +276,42 @@ func TestAgentsEndpointTodaySpendUnknown(t *testing.T) {
 // The sidebar groups agents under their supervisor, so the agent view
 // carries who supervises it and whom a supervisor holds - read from the
 // newest run, where the person's approval actually wrote them.
+// The list carries the model each agent runs: the table has a column for
+// it, and "which model is this?" is one of the first questions a newcomer
+// asks of a list of agents. An agent without a model section says nothing
+// rather than an empty string.
+func TestAgentsCarryTheirModel(t *testing.T) {
+	ts := newTestServer(t)
+	withModel := strings.Replace(okHarness, "  prompt: hi\n",
+		"  prompt: hi\n  model: {name: claude-x, endpoint: https://api.anthropic.com}\n", 1)
+	for _, y := range []string{withModel, harnessNamed("plain", "no model section")} {
+		if code := ts.do(http.MethodPut, "/api/harnesses", map[string]string{"yaml": y}, nil); code != http.StatusOK {
+			t.Fatalf("save: %d", code)
+		}
+	}
+	var out struct {
+		Agents []AgentView `json:"agents"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/agents: %d", code)
+	}
+	if len(out.Agents) != 2 {
+		t.Fatalf("agents: %+v", out.Agents)
+	}
+	for _, a := range out.Agents {
+		switch a.Name {
+		case "hello":
+			if a.Model != "claude-x" {
+				t.Errorf("the agent does not carry its model: %+v", a)
+			}
+		case "plain":
+			if a.Model != "" {
+				t.Errorf("an agent without a model wears one: %+v", a)
+			}
+		}
+	}
+}
+
 func TestAgentsCarryTheirSupervision(t *testing.T) {
 	ts := newTestServer(t)
 	for _, name := range []struct{ name, desc string }{{"boss", "watches"}, {"worker", "works"}} {
@@ -306,5 +342,26 @@ func TestAgentsCarryTheirSupervision(t *testing.T) {
 	}
 	if by["worker"].Supervisor != "boss" {
 		t.Errorf("the agent view says it is supervised by %q, want boss", by["worker"].Supervisor)
+	}
+}
+
+// TestAgentsEndpointCarriesTools pins that the agents list tells the Tools
+// page what each agent asks the runner to install, so that page needs no
+// second read of every harness file.
+func TestAgentsEndpointCarriesTools(t *testing.T) {
+	ts := newTestServer(t)
+	yaml := "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: py, description: python work}\n" +
+		"spec:\n  runtime: claude-code\n  prompt: hi\n  permissions:\n    tools:\n      install: [python3, py3-pip, curl]\n"
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]string{"yaml": yaml}, nil); code != http.StatusOK {
+		t.Fatalf("save py: %d", code)
+	}
+	var out struct {
+		Agents []AgentView `json:"agents"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/agents: %d", code)
+	}
+	if len(out.Agents) != 1 || strings.Join(out.Agents[0].Tools, ",") != "python3,py3-pip,curl" {
+		t.Errorf("agents: %+v, want the install list on the agent", out.Agents)
 	}
 }

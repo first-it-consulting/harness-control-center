@@ -4,9 +4,10 @@
 // Every line here was written by an agent or by a person, so it is only
 // ever put on the page as text - never parsed as HTML.
 
-const WHO = { agent: "agent", user: "you", system: "system", supervisor: "supervisor" };
+const WHO = { agent: "agent", user: "You", system: "system", supervisor: "supervisor" };
 
 import { TERMINAL } from "./states.js";
+import { renderMarkdown } from "./markdown.js";
 import { ask } from "./ask.js";
 
 const POLL_MS = 1000; // new lines from the agent
@@ -14,9 +15,12 @@ const JOB_MS = 5000; // the job's own state and usage
 
 // sessionView returns the conversation of one live session, with an input
 // to answer and a button to end it. `job` is the job as the caller last saw
-// it; the view keeps its state and usage fresh by itself.
-export function sessionView(deps, jobPath, job) {
+// it; the view keeps its state and usage fresh by itself. opts.bare drops
+// the heading and the facts column: the agent page wears them elsewhere
+// (the right column), so the conversation is the whole card.
+export function sessionView(deps, jobPath, job, opts) {
   const { h, api, fail, badge, fmtTime, remote } = deps;
+  const bare = Boolean(opts && opts.bare);
 
   let events = [];
   let last = 0; // sequence number of the last event we show
@@ -34,23 +38,28 @@ export function sessionView(deps, jobPath, job) {
   const errLine = h("p", { class: "muted" });
   errLine.hidden = true;
   const input = h("textarea", {
-    rows: remote ? "1" : "3",
+    rows: remote || bare ? "1" : "3",
     placeholder: done ? "This session has ended." : "Write to the agent. Enter sends, Shift+Enter starts a new line.",
+    // The bare composer is one line, as the mockup's is: the long hint
+    // rides in the tooltip instead of wrapping inside it.
+    title: "Enter sends, Shift+Enter starts a new line.",
   });
   const sendBtn = h("button", { class: "primary", type: "submit" }, "Send");
-  const endBtn = h("button", { class: "button", type: "button", onclick: endSession }, "End session");
+  const endBtn = h("button", { class: "button end-session", type: "button", onclick: endSession }, "End session");
 
-  const root = h("div", { class: "session" },
-    h("div", { class: "session-main" },
-      h("h2", {}, "Conversation"),
-      log,
-      h("form", { class: "session-send", onsubmit: (e) => { e.preventDefault(); send(); } },
-        input,
-        // On a phone the reply row is just the reply; ending the session
-        // is not an emergency control, so it waits in the Details sheet.
-        h("div", { class: "session-send-actions" }, sendBtn, remote ? null : endBtn)),
-      errLine),
-    h("div", { class: "session-side" }, h("h2", {}, "This session"), side));
+  const main = h("div", { class: "session-main" },
+    bare ? null : h("h2", {}, "Conversation"),
+    log,
+    h("form", { class: "session-send", onsubmit: (e) => { e.preventDefault(); send(); } },
+      input,
+      // On a phone the reply row is just the reply; ending the session
+      // is not an emergency control, so it waits in the Details sheet.
+      h("div", { class: "session-send-actions" }, sendBtn, remote ? null : endBtn)),
+    errLine);
+  const root = bare
+    ? h("div", { class: "session-bare" }, main)
+    : h("div", { class: "session" }, main,
+      h("div", { class: "session-side" }, h("h2", {}, "This session"), side));
 
   // What an ended session offers: nothing to write with, and no button that
   // would only come back with "this session is over".
@@ -58,6 +67,7 @@ export function sessionView(deps, jobPath, job) {
     const off = ended || done;
     input.disabled = off;
     input.placeholder = off ? "This session has ended."
+      : bare ? "Write a message…"
       : "Write to the agent. Enter sends, Shift+Enter starts a new line.";
     sendBtn.disabled = off;
     endBtn.hidden = off;
@@ -127,24 +137,50 @@ export function sessionView(deps, jobPath, job) {
     const who = WHO[e.author] || e.author;
     const at = fmtTime(e.at);
     if (e.kind === "tool" || e.kind === "tool_result") {
-      // One line, the whole thing on click: a turn can hold dozens of these.
+      // One compact grey line, the whole thing on click: a turn can hold
+      // dozens of these. The mockup writes them as the glyph, the tool's
+      // name and what it was given or handed back - the who and the clock
+      // ride in the full text under the click.
       const d = h("details", { class: "session-row " + e.kind });
+      const line = (e.text || "").split("\n")[0].trim();
+      const colon = e.kind === "tool" ? line.indexOf(":") : -1;
+      const name = colon > 0 ? line.slice(0, colon) : null;
+      const rest = colon > 0 ? line.slice(colon + 1).trim() : line;
+      // The result's head is bolded the way the tool line bolds the tool
+      // name: the words that name what came back - the first word, plus any
+      // word after it that carries a number, as a version does.
+      const tokens = rest.split(/\s+/).filter(Boolean);
+      let head = 0;
+      while (head < tokens.length && (head === 0 || /\d/.test(tokens[head]))) head++;
+      const headText = e.kind === "tool_result" && head > 0 ? tokens.slice(0, head).join(" ") : null;
+      const tailText = headText ? tokens.slice(head).join(" ") : rest;
       d.append(h("summary", {},
-        h("span", { class: "session-who" }, who),
-        h("span", { class: "session-kind" }, e.kind === "tool" ? "used a tool" : "tool result"),
-        h("span", { class: "session-brief" }, brief(e.text)),
-        h("span", { class: "session-at" }, at)));
+        h("span", { class: "session-kind" }, e.kind === "tool" ? "used " : "result"),
+        name ? h("b", {}, name) : null,
+        h("span", { class: "session-brief" },
+          headText
+            ? [" · ", h("b", {}, headText), tailText ? " " + brief(tailText) : ""]
+            : rest ? " · " + brief(rest) : "")));
       d.append(h("pre", { class: "session-full" }, e.text));
       return d;
     }
     if (e.kind === "turn_end" || e.kind === "notice") {
       return h("p", { class: "session-line " + e.kind }, e.kind === "turn_end"
-        ? h("span", { class: "session-brief" }, "End of turn" + (e.text ? " (" + e.text + ")" : "") + " - waiting for a message")
+        ? h("span", { class: "session-brief" }, "End of turn" + (e.text ? " (" + e.text + ")" : "") +
+          " · waiting for your message")
         : h("span", { class: "session-brief" }, e.text));
     }
+    // The mockup writes your own words in the body face and the agent's in
+    // the mono one.
+    // The words as a person reads them: markdown rendered, prose in the
+    // body face, code in mono. The text has been through safetext before
+    // it got here, and the renderer builds only from its allowlist.
+    const body = e.author === "user"
+      ? h("div", { class: "session-plain md-body" }, ...renderMarkdown(h, e.text))
+      : h("div", { class: "session-text md-body" }, ...renderMarkdown(h, e.text));
     return h("div", { class: "session-row " + e.kind + " " + e.author },
       h("div", { class: "session-meta" }, h("span", { class: "session-who" }, who), h("span", { class: "session-at" }, at)),
-      h("pre", { class: "session-text" }, e.text));
+      body);
   }
 
   function render() {
@@ -229,7 +265,7 @@ export function sessionView(deps, jobPath, job) {
     clearInterval(timer);
     clearInterval(jobTimer);
     log.appendChild(h("p", { class: "muted" },
-      "This session is no longer on the runner - its job was cleared from the list. What is above is all that is left."));
+      "This session is no longer on the runner — its job was cleared from the list. What is above is all that is left."));
   }
 
   return root;

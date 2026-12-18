@@ -1,22 +1,262 @@
 // One page per agent: what this run is, whether it waits for you, what it
 // may touch, what it spent, and what else it has run.
 //
-// The frame is the same whether the run is a live session or a job that came
-// and went: only the middle changes - the conversation, or the console and
-// what it handed back. Approvals that belong to this run are decided here,
-// not in a banner somewhere else, because the question is about this run.
+// The page is the mockup's: a header with the name, its state in a pill and
+// the ways to act; a one-line meta; four tabs - the conversation, the runs,
+// what it may do, the definition - over a left column; and a right column of
+// four cards: this session, the budget, the reach and the tools. The frame is
+// the same whether the run is a live session or a job that came and went: only
+// the conversation changes. Approvals that belong to this run are decided
+// here, not in a banner somewhere else, because the question is about this
+// run.
 
+import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
+import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, plainState } from "./states.js";
+import { fmtUsage } from "./format.js";
 import { tip } from "./shell.js";
-import { ask, approvalQuestion, cancelQuestion } from "./ask.js";
+import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
+import { freeSlots, openSessions, queuedReasonPlain } from "./slots.js";
+import { deleteAgent, harnessEditor } from "./harness-form.js";
 
 const MAX_RUNS = 10;
+
+// The dash: a cell whose value does not exist says so, and never sits
+// blank where a value would be.
+const UNKNOWN = "—";
+
+// TABS are the four ways the mockup lets a person look at one agent; the
+// runs tab wears the count of this agent's runs in its label.
+const TABS = [
+  { id: "conversation", label: "Conversation" },
+  { id: "runs", label: "Runs" },
+  { id: "maydo", label: "What it may do" },
+  { id: "settings", label: "Settings" },
+];
+
+// TAB_IDS are the tabs an address can name: #/agent/<name>/<tab> wears one
+// of them, and a runner or a job id that happens to be spelled like a tab
+// would read as the tab - the addresses keep their own words for a reason.
+export const TAB_IDS = TABS.map((t) => t.id);
+
+// leaveGuard is the mounted agent page's word on a navigation that would
+// lose unsaved work: one slot, replaced by each mount, so a page that is
+// gone never answers for a page that is not.
+let leaveGuard = null;
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("hashchange", () => { if (leaveGuard) leaveGuard(); });
+}
+
+// setKids replaces a node's children, skipping the empty ones: the editor
+// writes its check panel through the set() every page hands it (the app
+// shell has the same helper for its own pages).
+function setKids(el, ...children) {
+  el.replaceChildren();
+  for (const c of children.flat()) {
+    if (c === undefined || c === null || c === false) continue;
+    el.append(c);
+  }
+}
+
+// pillKind is the state of a run in the pill's colour: waiting is the one
+// that asks something of a person, over is the one that went wrong, and the
+// rest are quiet.
+function pillKind(state) {
+  if (state === "waiting" || state === "needs_you" || state === "awaiting_approval") return "warn";
+  // Queued wears the neutral grey: green reads as working, and a run that
+  // waits for a slot is not working yet.
+  if (state === "queued") return "mute";
+  if (state === "succeeded" || state === "running" || state === "provisioning" || state === "starting") return "ok";
+  if (state === "failed" || state === "timed_out" || state === "over_budget" || state === "cancelled") return "bad";
+  if (state === "scheduled") return "info";
+  return "mute";
+}
+
+// DOT_KIND is the pill's colour as the dot inside it: the mockup's pill is
+// its colour and its words behind a dot of the same colour.
+const DOT_KIND = { ok: "g", warn: "y", bad: "r", info: "n", mute: "n" };
+
+// statePill is the state as the mockup writes it: the dot and the words in
+// one pill.
+function statePill(h, state) {
+  const kind = pillKind(state);
+  return pill(h, [dot(h, DOT_KIND[kind] || "n"), " " + plainState(state)], kind);
+}
+
+// riskChip is the mockup's risk tag: a small tinted rectangle in the meta
+// line, not the pill the badges wear.
+function riskChip(h, risk) {
+  const mid = risk === "low" || risk === "medium" ? " " + risk : "";
+  return h("span", { class: "risk" + mid }, risk + " risk");
+}
+
+// fmtTimeout says a harness's time limit in words: the runner writes it as
+// "30m" or "1h", the budget card reads it as minutes or hours.
+function fmtTimeout(s) {
+  const m = /^(\d+)m$/.exec(s || "");
+  const hh = /^(\d+)h$/.exec(s || "");
+  const sec = /^(\d+)s$/.exec(s || "");
+  if (m) return m[1] + " min";
+  if (hh) return hh[1] + " h";
+  if (sec) return sec[1] + " s";
+  return s || "";
+}
+
+// toolsFromConsole reads the tools a run installed out of the console: the
+// guest prints one HCC-TOOLS line naming them, and that is the honest list -
+// the catalog would only say what could be installed.
+function toolsFromConsole(text) {
+  const out = [];
+  for (const line of String(text || "").split("\n")) {
+    const at = line.indexOf("HCC-TOOLS");
+    if (at < 0) continue;
+    const rest = line.slice(at + "HCC-TOOLS".length);
+    const colon = rest.indexOf(":");
+    const names = (colon < 0 ? rest : rest.slice(colon + 1)).split(",");
+    for (const n of names) {
+      const t = n.trim();
+      if (t) out.push(t);
+    }
+  }
+  return out;
+}
 
 // agentHash is the link to one run of one agent. Names are encoded because a
 // harness is called whatever its author called it.
 export function agentHash(job) {
   return "#/agent/" + encodeURIComponent(job.harness) + "/" +
     encodeURIComponent(job.runner) + "/" + encodeURIComponent(job.id);
+}
+
+// makeAgentRunner is the "Run now" path, shared by the agent page's button
+// and the All agents list's row menu: the same reads, the same checks, the
+// same confirmation dialog and the same start, so a run begun from the list
+// is the run the page would have begun. getKnown answers the job the caller
+// last saw this agent on - the page reads its own, the list reads its row.
+export function makeAgentRunner(deps) {
+  const { api, say, fail, harness, remote, confirmRun, getKnown } = deps;
+
+  // get runs one call and answers fallback instead of throwing: one dead
+  // runner must not blank the answer.
+  async function get(fn, fallback) {
+    try {
+      return await fn();
+    } catch {
+      return fallback;
+    }
+  }
+
+  // pickRunner says where the run would go: the runner that runs it now, or
+  // the only reachable runner this harness fits. Where there is a real choice
+  // it says so and starts nothing - where your agent runs is not a guess.
+  async function pickRunner(c) {
+    const known = getKnown ? getKnown() : null;
+    if (known && known.runner) return known.runner;
+    const target = (c && c.target) || "";
+    const all = (await get(() => api("GET", "/api/runners"), [])) || [];
+    const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
+    if (fit.length === 1) return fit[0].name;
+    say(fit.length === 0
+      ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
+        "), so nothing was started."
+      : "More than one runner fits this agent (" + fit.map((x) => x.name).join(", ") +
+        "). Start it from its page, where you choose which one.", true);
+    return null;
+  }
+
+  // runNow starts this harness again. It only starts what it can say the
+  // runner will accept, and it shows the same explanation the harness page
+  // shows before anything is confirmed.
+  async function runNow() {
+    // Read again, here, now: what is confirmed has to be what is about to
+    // run, not what a poll fetched two seconds ago.
+    let d;
+    try {
+      d = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
+    } catch {
+      d = null;
+    }
+    // The phone never receives the stored YAML (it starts by name), so it
+    // must not demand it here; the desktop confirms exactly the text it read.
+    if (!d || !d.check || !d.check.valid || (!remote && !d.yaml)) {
+      say("The stored agent could not be read, or is not valid, so nothing was started.", true);
+      return;
+    }
+    if (d.check.trigger) {
+      say("This agent runs on its own; add its schedule from its page, where you confirm that.", true);
+      return;
+    }
+    // Read again means: the connection switch may have moved since the
+    // page was drawn. The run would refuse; say it instead of asking.
+    if (d.check.offConnection) {
+      say(d.check.offWhy, true);
+      return;
+    }
+    const where = await pickRunner(d.check);
+    if (!where) return;
+    if (remote && d.check.supervising) {
+      say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
+      return;
+    }
+    // An agent that already has a session open is a decision, not a start:
+    // continuing that session is usually what was meant, and a new run
+    // takes another slot. The dialog says which, and the way through a
+    // keyboard takes is the safe one.
+    const jd = await get(() => api("GET", "/api/jobs"), null);
+    const open = openSessions((jd && jd.jobs) || [], harness);
+    if (open.length) {
+      const all = await get(() => api("GET", "/api/runners"), []);
+      const st = ((Array.isArray(all) ? all : []).find((x) => x.name === where) || {}).status;
+      const free = freeSlots(st);
+      const pick = await askChoice(
+        harness + (open.length === 1 ? " already has an open session." : " already has " + open.length + " open sessions."),
+        [{ label: "Continue the open session", primary: true }, { label: "Start a new run anyway" }, { label: "Cancel" }],
+        "A new run takes another slot: " + (free === null
+          ? "how many are free is not known."
+          : free + " of " + st.maxConcurrent + " free on " + where) + ".");
+      if (pick === null || pick === "Cancel") return;
+      if (pick === "Continue the open session") {
+        const j = open[0];
+        location.hash = agentHash({ harness, runner: j.runner, id: j.id });
+        return;
+      }
+    }
+    // The confirmation is the structured dialog (runconfirm.js), not one
+    // plain block of the engine's lines: what the person reads is what
+    // the engine said, grouped and with its warnings at the top.
+    if (!(await confirmRun(d.check, { runner: where, supervises: (d.check.supervises || []).slice() }))) return;
+    try {
+      // From a phone the run names the saved harness and the Control
+      // Center loads the file itself; from the desktop the confirmed
+      // text is sent as read.
+      const body = remote
+        ? { name: harness, runner: where, confirmed: true }
+        : { runner: where, yaml: d.yaml, confirmed: true };
+      // What starts must be what the confirmation named: a supervisor's
+      // run carries that list, and the Control Center refuses if the
+      // library changed since.
+      if (d.check.supervising) body.supervises = (d.check.supervises || []).slice();
+      const r = await api("POST", "/api/runs", body);
+      if (r.schedule) {
+        say("Added schedule " + r.schedule + " on " + r.runner + ".");
+        location.hash = "#/schedules";
+        return;
+      }
+      say("Started.");
+      location.hash = agentHash({ harness, runner: r.runner, id: r.id });
+    } catch (err) {
+      if (err && err.data && err.data.needPassword) {
+        // Its credentials are copied to the runner first, which may need a
+        // password this page does not have a field for.
+        say("Its credentials are copied to the runner first and that needs your password: " +
+          "start it from its page, which asks for it.", true);
+        return;
+      }
+      fail(err);
+    }
+  }
+
+  return { runNow };
 }
 
 // agentAnswer picks the agent's own words out of the console. The guest
@@ -64,55 +304,106 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
+  let description = null; // read once: the harness description rarely moves
 
-  const top = h("div", { class: "agent-top" });
-  // The switched-off-connection sentence, once, under the actions.
+  const head = h("div", { class: "agent-top" });
+  const meta = h("div", { class: "agent-meta" });
+  // The switched-off-connection sentence, once, under the header.
   const offWarn = h("div", {});
+  // The queued run's reason and the agent's open sessions, each in its own
+  // block under the header: both are about the run above them, and both
+  // wear nothing when there is nothing to say.
+  const qWarn = h("div", {});
+  const openSlot = h("div", {});
+  const tabBar = h("div", { class: "agent-tabs" });
   const asks = h("div", { class: "agent-asks" });
-  const middle = h("div", { class: "agent-main" });
-  const panel = h("div", { class: "agent-panel" });
-  // On a phone the right panel becomes a bottom sheet: a Details button
-  // opens it over a scrim, and the conversation stays full screen below.
+  // One panel per tab; the one that shows is the one not hidden.
+  const panels = {
+    conversation: h("div", { class: "agent-tabpanel", hidden: true }),
+    runs: h("div", { class: "agent-tabpanel", hidden: true }),
+    maydo: h("div", { class: "agent-tabpanel", hidden: true }),
+    settings: h("div", { class: "agent-tabpanel", hidden: true }),
+  };
+  const panelOrder = [panels.conversation, panels.runs, panels.maydo, panels.settings];
+  // The address names the tab the page opens on: a deep link to the
+  // Settings tab wears the form, and the browser's back button walks the
+  // tabs the way it walks any address.
+  let tab = TAB_IDS.includes(opts.tab) ? opts.tab : "conversation";
+  for (const p of panelOrder) p.hidden = true;
+  panels[tab].hidden = false;
+  // The form's own changes: the save bar wears them and a leave asks.
+  let dirtySettings = false;
+  let settingsMounted = false;
+  let firstDraw = true;
+  let lastMine = [];
+  // The runners' own limits, read with the rest of the page: the sentence
+  // a queued run wears needs the runner it waits for.
+  let runnerStatuses = {};
+  let lastGood = location.hash;
+  let restoring = false;
+  // The right column: on a phone it is the sheet the Details button opens.
+  const side = h("div", { class: "agent-side agent-panel" });
   const sheetScrim = h("div", { class: "sheet-scrim", "aria-hidden": "true", hidden: true,
     onclick: () => setSheet(false) });
   let sheetOpen = false;
   if (remote) {
-    // On a phone the panel is a dialog over the page: readers are told
+    // On a phone the column is a dialog over the page: readers are told
     // so, and Escape is the way back out.
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-modal", "true");
-    panel.setAttribute("aria-label", "Agent details");
+    side.setAttribute("role", "dialog");
+    side.setAttribute("aria-modal", "true");
+    side.setAttribute("aria-label", "Session details");
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && sheetOpen) setSheet(false);
     });
   }
   function setSheet(on) {
     sheetOpen = on;
-    panel.className = "agent-panel" + (on ? " sheet-open" : "");
+    side.className = "agent-side agent-panel" + (on ? " sheet-open" : "");
     sheetScrim.hidden = !on;
-    detailsBtn.textContent = on ? "Close details" : "Details";
+    detailsBtn.textContent = on ? "Close session details" : "Session details";
     detailsBtn.setAttribute("aria-expanded", on ? "true" : "false");
   }
   const detailsBtn = h("button", {
     class: "details-button", type: "button", "aria-expanded": "false",
     onclick: () => setSheet(!sheetOpen),
-  }, "Details");
+  }, "Session details");
+  // The session column belongs to the conversation: the Settings tab wears
+  // the form at the full width, so the column and the button that opens
+  // its sheet step aside while it is worn.
+  const split = h("div", { class: "agent-split" },
+    h("div", { class: "agent-col" }, remote ? [...panelOrder, asks] : [asks, ...panelOrder]),
+    side);
+  function paintChrome() {
+    const onSettings = tab === "settings";
+    side.hidden = onSettings;
+    detailsBtn.hidden = onSettings;
+    // The hidden side still wears its grid track, which would leave the
+    // settings editor overflowing a column narrower than its own minimum:
+    // the split drops to one column while the tab is worn.
+    split.classList.toggle("solo", onSettings);
+    if (onSettings && sheetOpen) setSheet(false);
+  }
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
-  root.replaceChildren(top, offWarn,
-    h("div", { class: "agent-split" },
-      h("div", { class: "agent-col" }, remote ? [middle, asks] : [asks, middle]), panel),
-    sheetScrim);
+  root.replaceChildren(head, meta, openSlot, offWarn, qWarn, tabBar, split, sheetScrim);
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
   let known = null;            // the last job we managed to read
   let scheds = [];             // this harness's schedules, fetched with the rest
+  let doc = null;              // the stored harness: its YAML and its check
 
   let busy = false;
+
+  // The Run now path, shared with the All agents list's row menu: the page
+  // reads its own last job for where the run would go.
+  const { runNow } = makeAgentRunner({
+    api, say, fail, harness, remote, confirmRun,
+    getKnown: () => known,
+  });
 
   // load reads the page again. One at a time: a runner that answers slower
   // than the poll must not stack loads up behind it, or their answers arrive
@@ -135,9 +426,12 @@ export function agentView(deps, opts) {
   }
 
   async function loadOnce() {
-    const check = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
+    doc = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
     const jobs = (await get(() => api("GET", "/api/jobs"), { jobs: [] })).jobs || [];
     const mine = jobs.filter((j) => j.harness === harness);
+    const allR = await get(() => api("GET", "/api/runners"), []);
+    runnerStatuses = {};
+    (Array.isArray(allR) ? allR : []).forEach((r) => { if (r && r.status) runnerStatuses[r.name] = r.status; });
     if (!runner || !id) {
       const newest = mine[0];   // /api/jobs is newest first
       if (newest) { runner = newest.runner; id = newest.id; }
@@ -148,10 +442,20 @@ export function agentView(deps, opts) {
       ? await get(() => api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id)), null)
       : null;
     if (job) known = job;
+    if (description === null) {
+      // The description lives in the library, not in the check: read it
+      // once, and let a failure leave the meta without it.
+      const d = await get(() => api("GET", "/api/agents"), null);
+      const hit = ((d && d.agents) || []).find((a) => a && a.name === harness);
+      description = (hit && hit.description) || "";
+    }
     const shown = job || known;
-    draw(check && check.check ? check.check : null, shown, mine);
-    if (!(shown && shown.session)) await loadConsole(shown);
-    drawMiddle(shown);
+    // The console is read for every job, sessions included: the tools card
+    // reads the HCC-TOOLS line out of it, and a live session installs tools
+    // while it runs.
+    await loadConsole(shown);
+    draw(doc && doc.check ? doc.check : null, shown, mine);
+    drawConversation(shown);
     await loadAsks(shown);
   }
 
@@ -165,43 +469,154 @@ export function agentView(deps, opts) {
     }
   }
 
+  function paintTabs(mine) {
+    lastMine = mine;
+    tabBar.replaceChildren(tabs(h, TABS.map((t) => (t.id === "runs"
+      ? { id: t.id, label: "Runs (" + mine.length + ")" } : t)), tab, (pick) => setTab(pick)));
+    watchTabsFade((tabBar.childNodes || [])[0] || tabBar);
+  }
+
+  // On a phone the tab strip scrolls sideways: the tab the page is on comes
+  // into view when the page switches to it, so a deep link does not open on
+  // a strip whose active word sits off-screen.
+  function showActiveTab() {
+    const go = () => {
+      const list = (tabBar.childNodes || [])[0] || tabBar;
+      // childNodes is a NodeList in a browser: it has no find.
+      const act = Array.from(list.childNodes || []).find((c) => {
+        const cls = (c.className || "").split(" ");
+        return cls.includes("tab") && cls.includes("active");
+      });
+      if (act && act.scrollIntoView) {
+        act.scrollIntoView({ block: "nearest", inline: "nearest" });
+        // Not flush against the edge: the active word keeps a breath of
+        // padding, so the strip never reads as cut off mid-word.
+        const lr = list.getBoundingClientRect();
+        const ar = act.getBoundingClientRect();
+        if (ar.right > lr.right - 16) list.scrollLeft += ar.right - (lr.right - 16);
+        else if (ar.left < lr.left + 16) list.scrollLeft -= (lr.left + 16) - ar.left;
+      }
+    };
+    go();
+    // The page can grow a scrollbar a tick later - the settings form mounts
+    // after its reads and makes the page tall - and a taller page narrows
+    // the strip, leaving the active word clipped: a second look once the
+    // layout settles.
+    setTimeout(go, 0);
+  }
+
+  // setTab is the one way onto another tab, from a click or from the
+  // address: a form with changes of its own asks before it lets go, and
+  // the address follows the tab so the back button walks them.
+  function setTab(pick) {
+    if (pick === tab) return;
+    if (dirtySettings && tab === "settings") {
+      ask("You have unsaved changes to this agent. Leave the Settings tab anyway?").then((ok) => {
+        if (ok) { dirtySettings = false; applyTab(pick); }
+      });
+      return;
+    }
+    applyTab(pick);
+  }
+
+  function applyTab(pick) {
+    tab = pick;
+    for (const p of panelOrder) p.hidden = true;
+    panels[tab].hidden = false;
+    paintChrome();
+    if (tab === "settings") drawSettings();
+    paintTabs(lastMine);
+    const want = "#/agent/" + encodeURIComponent(harness) + "/" + tab;
+    if (location.hash !== want) {
+      // The route answers the hash with a setTab for the tab the page is
+      // already on, so nothing remounts; the flag keeps guardLeave quiet
+      // while the address catches up with the page.
+      restoring = true;
+      location.hash = want;
+      setTimeout(() => { restoring = false; }, 0);
+    }
+    lastGood = location.hash;
+    showActiveTab();
+  }
+
+  // guardLeave answers the address when the page would lose unsaved work:
+  // the navigation already happened by the time a hashchange fires, so the
+  // address goes back first and the question follows. A no keeps the page;
+  // a yes walks to where the address wanted to go.
+  function guardLeave() {
+    if (restoring || !dirtySettings) return;
+    const to = location.hash;
+    if (to === lastGood) return;
+    if (to.indexOf("#/agent/" + encodeURIComponent(harness)) === 0) { lastGood = to; return; }
+    restoring = true;
+    location.hash = lastGood;
+    ask("You have unsaved changes to this agent. Leave anyway?").then((ok) => {
+      restoring = false;
+      if (ok) { dirtySettings = false; location.hash = to; }
+    });
+  }
+  leaveGuard = guardLeave;
+
+  // drawSettings mounts the edit form once, the first time the Settings
+  // tab is worn: the form reads a dozen things and a person who never
+  // opens it should not pay for them.
+  function drawSettings() {
+    if (settingsMounted) return;
+    settingsMounted = true;
+    // The form makes the page tall once it mounts, and a tall page narrows
+    // the phone's tab strip: the active word gets a look once more after.
+    Promise.resolve(harnessEditor({
+      h, api, set: setKids, fail, say, badge,
+      show: (nodes) => panels.settings.replaceChildren(...(Array.isArray(nodes) ? nodes : [nodes])),
+    }, harness, null, {
+      embed: (body) => panels.settings.replaceChildren(body),
+      onDirty: (d) => { dirtySettings = d; },
+    })).then(showActiveTab, () => {});
+  }
+
+  // draw is the header, the meta and everything but the conversation.
   function draw(c, j, mine) {
     const state = j ? j.state : "unknown";
     const done = j ? TERMINAL.has(state) : false;
-    const acts = [];
+    const hasCheck = Boolean(c) && c.valid;
+    let runAct;
     if (c && c.valid && c.trigger) {
       // Starting a harness with a trigger adds a schedule or a loop: the
       // runner runs it again on its own, without asking. That needs the
       // explicit "I want it unattended" confirmation, which the harness page
       // asks for - so this page points there instead of asking a yes/no.
-      acts.push(h("a", {
+      runAct = h("a", {
         class: "button primary", href: "#/harness/" + encodeURIComponent(harness),
         title: c.trigger === "loop"
-          ? "This harness runs several times in a row on its own. The harness page asks you to confirm that."
-          : "This harness runs again and again on its own. The harness page asks you to confirm that.",
-      }, c.trigger === "loop" ? "Add the loop" : "Add the schedule"));
+          ? "This agent runs several times in a row on its own. Its page asks you to confirm that."
+          : "This agent runs again and again on its own. Its page asks you to confirm that.",
+      }, c.trigger === "loop" ? "Add the loop" : "Add the schedule");
     } else if (c && c.valid && c.offConnection) {
       // Its model's connection is switched off: the run would be
       // refused, so the button is off and the sentence is said out
       // loud below, not hidden in a hover.
-      acts.push(h("button", { class: "primary", type: "button", disabled: true }, "Run now"));
-    } else if (c && c.valid && c.offConnection) {
-      // The button stays off for the disabled click too; runNow re-reads
-      // and would refuse again, but nothing should even be asked.
-      acts.push(h("button", { class: "primary", type: "button", disabled: true }, "Run now"));
+      runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
     } else {
-      acts.push(h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now"));
+      runAct = h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now");
     }
-    if (!remote) acts.push(h("a", { class: "button", href: "#/harness/" + encodeURIComponent(harness) }, "Edit"));
+    // The mockup's row: the dots and the run at the right. Editing lives on
+    // the Settings tab now, not in a button beside the run.
+    const acts = [];
     acts.push(detailsBtn);
-    if (!done && j) acts.push(h("button", { class: "danger", type: "button", onclick: () => stop(j) }, "Cancel run"));
-    top.replaceChildren(
-      h("div", {}, h("h1", {}, harness),
-        h("p", { class: "muted" }, j
-          ? plainState(state) + " - run " + j.id + (j.runner ? " on " + j.runner : "") +
-            (j.started ? ", started " + fmtTime(j.started) : "")
-          : "Nothing has run yet, or no runner answered.")),
-      h("div", { class: "actions" }, ...acts));
+    // The dots hold what does not fit in the row: stopping a run that is
+    // still alive, ending a session from a phone, where the reply row
+    // carries no End, and deleting the agent - which never depends on
+    // what is running, so the dots are always there, the way the runner's
+    // header always wears its own. Both detail headers then read
+    // [dots][primary], and the danger item wears the divider rowMenu
+    // draws before it.
+    const items = [];
+    if (!done && j) items.push({ label: "Cancel run", fn: () => stop(j) });
+    if (remote && j && j.session && !TERMINAL.has(j.state)) items.push({ label: "End session", fn: () => endFromSheet(j) });
+    items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail }, harness) });
+    acts.push(rowMenu(h, harness, items, { bordered: true }));
+    acts.push(runAct);
+    pageHead(h, head, harness, [statePill(h, state)], acts);
     // Said out loud under the actions, where a phone reads it too.
     // A disabled button's tooltip is shown by no browser and read by no
     // phone - the sentence lives in this box, next to the button.
@@ -209,20 +624,237 @@ export function agentView(deps, opts) {
       ? [h("div", { class: "warn-box" }, c.offWhy, " ",
         h("a", { href: "#/models" }, "Switch it on in Settings > Connections"))]
       : []));
+    // A queued run wears the reason it is queued under the header: which
+    // runner is full and who holds its slots, so the wait is a story and
+    // not a word. The short form, as the runs table wears it under its row.
+    const qReason = j && j.state === "queued" ? queuedReasonPlain(j, mine, runnerStatuses[j.runner]) : "";
+    qWarn.replaceChildren(...(qReason ? [h("p", { class: "muted agent-qreason" }, qReason)] : []));
+    drawOpen(mine);
 
-    drawPanel(c, j, mine, scheds);
-    if (!j) {
-      middle.append(h("p", { class: "muted" },
-        "No runner reachable, so there is nothing to show about this agent yet."));
+    // The one line under the header: what it does, where it runs, when it
+    // last ran and for how long, and how much it may touch. The runner's
+    // name is the one word on the line that is not muted. The last run is
+    // the agent's newest finished run, not this one: a run in progress has
+    // not finished, and the mockup's line speaks of the last time it ran.
+    const parts = [description || null];
+    parts.push(j || runner ? h("span", {}, "runs on ", h("b", {}, (j && j.runner) || runner)) : null);
+    const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
+    parts.push(lastRun
+      ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
+        (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
+      : "has not run yet");
+    if (hasCheck && c.risk) parts.push(riskChip(h, c.risk));
+    pageMeta(h, meta, parts);
+
+    paintTabs(mine);
+    drawRuns(mine);
+    drawMaydo(c, j, mine, scheds, hasCheck);
+    // The Settings tab wears the form, mounted the first time it shows.
+    if (tab === "settings") drawSettings();
+    drawSide(c, j, hasCheck);
+    paintChrome();
+    // The first draw answers the address: a deep link to a tab other than
+    // the first brings its word into view on the phone's scrolling strip.
+    if (firstDraw) {
+      firstDraw = false;
+      if (tab !== "conversation") showActiveTab();
     }
   }
 
-  function drawMiddle(j) {
+  // The runs tab is the Runs page's table in a narrow column: the same
+  // columns, the same pills, the same "open" - a bullet list was the one
+  // place on the page that never went through the shared table. The link
+  // is the Runs page's own hash, not the API path jobPath() serves.
+  const runHash = (j) => "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id);
+
+  function drawRuns(mine) {
+    const table = listTable(h, {
+      columns: [
+        { key: "state", label: "State", render: (j) => statePill(h, j.state) },
+        { key: "started", label: "Started", render: (j) => h("span", { class: "nowrap" }, fmtWhen(j.started || j.created)) },
+        { key: "duration", label: "Duration", render: (j) => h("span", { class: "nowrap" }, fmtDuration(j.started, j.finished)) },
+        {
+          key: "usage", label: "Usage",
+          render: (j) => (j.usage
+            ? h("span", { class: "nowrap" }, fmtUsage(j.usage))
+            : h("span", {
+                class: "muted nowrap",
+                title: "No usage recorded: the job used no model, or the runner no longer has its details",
+              }, UNKNOWN)),
+        },
+        {
+          key: "results", label: "Results",
+          render: (j) => (j.results && j.results.files > 0
+            ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
+            : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
+        },
+        {
+          key: "open", label: "", cls: "col-act",
+          render: (j) => h("a", { class: "link-button", href: runHash(j) }, "open"),
+        },
+      ],
+      rows: mine.slice(0, MAX_RUNS),
+      empty: "No runs yet.",
+      chrome: false,
+      // The agent column is narrower than the runs page: the compact
+      // cells let all six columns fit without a sideways scroll. The
+      // table wears the runs page's card frame, and its stacked rows and
+      // act row on a phone come with the standard table.
+      cls: "runs-compact",
+      onRow: (j) => { location.hash = runHash(j); },
+    });
+    panels.runs.replaceChildren(table.el);
+  }
+
+  function drawMaydo(c, j, mine, scheds, hasCheck) {
+    const unknown = h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.");
+    const reach = (hasCheck && c.reach) || { hosts: [] };
+    const hosts = reach.hosts || [];
+    const budget = [];
+    if (hasCheck && c.maxCostUSD) budget.push("$" + c.maxCostUSD.toFixed(2));
+    if (hasCheck && c.maxTokens) budget.push(plural(c.maxTokens, "token"));
+    panels.maydo.replaceChildren(
+      // Said once, at the top: the panel describes the harness as it is
+      // stored now, which someone may have edited while this run was going.
+      h("p", { class: "agent-note muted" },
+        "What the stored agent says now, not what this run was given."),
+      section("May reach",
+        !hasCheck ? unknown
+          : hosts.length === 0 ? h("p", { class: "muted" }, "It has no network.")
+          // The port is nearly always 443, so it rides on the explanation
+          // rather than in the middle of every line.
+          : h("ul", { class: "agent-hosts" }, hosts.map((host) => tip(h("li", {
+            class: "agent-host",
+          }, host.host), "It may connect to " + host.host + " on port " +
+            (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
+        hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
+      section("Limits",
+        h("p", {}, j && j.usage
+          ? j.usage.inputTokens.toLocaleString() + " in / " + j.usage.outputTokens.toLocaleString() + " out" +
+            (j.usage.costKnown ? " ($" + j.usage.costUSD.toFixed(4) + ")" : "")
+          : "nothing spent yet"),
+        budget.length ? h("p", { class: "muted" }, "Limited to " + budget.join(" and ") +
+          // The cost cap only bites where the runner knows what the model
+          // costs; saying "limited to $2.50" alone would promise more.
+          (hasCheck && c.maxCostUSD ? " (the cost cap applies to models the runner has a price for)" : "") + ".") : null,
+        j && j.parent ? h("p", { class: "muted" }, "Shared with the agent that started it.") : null),
+      section("Risk",
+        hasCheck && c.risk ? h("p", {}, badge(c.risk, c.risk, c.risk)) : unknown,
+        hasCheck && c.reasons && c.reasons.length
+          ? h("ul", {}, c.reasons.map((r) => h("li", {}, r))) : null,
+        hasCheck && c.explain && c.explain.length
+          ? h("ul", { class: "muted" }, c.explain.map((r) => h("li", {}, r))) : null),
+      // A supervisor decides its agents' gates only while a person lets it.
+      // The count is its own limit, written on the job when it started.
+      ...(j && j.supervise && j.supervise.maxPerDay ? [section("Approving",
+        h("p", {}, "Approved in the last day: " + approvedToday(j.supervise) +
+          " of " + j.supervise.maxPerDay + "."),
+        j.supervise.approveRevoked
+          ? h("p", {}, "Approving was taken away: only you can answer its agents' requests now.")
+          : settled() ? null : h("p", {},
+            h("button", { class: "danger", type: "button", onclick: () => takeAway(j) }, "Take away approving"),
+            h("span", { class: "muted" }, " It cannot decide any more; only you can answer its agents.")))] : []),
+      section("Schedule", scheds.length === 0 ? h("p", { class: "muted" }, "It runs when you start it.")
+        : h("ul", {}, scheds.map((sc) => h("li", {},
+          h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
+          " " + sc.state + (sc.nextRun ? ", next " + fmtWhen(sc.nextRun) : ""),
+          // Same warning as the Schedules page: this one will fail. A
+          // finished schedule can not fire again, so it stays quiet.
+          sc.offConnection && sc.state !== "finished"
+            ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off"))
+            : null)))));
+  }
+
+  // drawSide is the right column: the four cards the mockup stacks there.
+  function drawSide(c, j, hasCheck) {
+    const reach = (hasCheck && c.reach) || { hosts: [] };
+    const hosts = reach.hosts || [];
+    const used = j && j.usage ? (j.usage.inputTokens || 0) + (j.usage.outputTokens || 0) : 0;
+    const maxTokens = hasCheck ? c.maxTokens : 0;
+    const maxCost = hasCheck ? c.maxCostUSD : 0;
+    const width = maxTokens ? Math.min(100, Math.round((used / maxTokens) * 1000) / 10) : 0;
+    // The bar's width is a CSSOM write, not a style attribute: the served
+    // page's CSP takes styles only from its own sheets.
+    const fill = h("i");
+    fill.style.width = width + "%";
+    side.replaceChildren(
+      card(h, "This session",
+        h("div", { class: "agent-kv" },
+          h("span", {}, "State"), h("span", {}, statePill(h, j ? j.state : "unknown")),
+          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || "unknown"),
+          h("span", {}, "Model"), h("span", { class: "mono" }, (j && j.model) || "not known until a run reports it"),
+          h("span", {}, "Started"), h("span", {}, j && j.started ? fmtWhen(j.started) : "-"),
+          // The mockup's card has no supervised case; when there is one, the
+          // page still says who decides for this agent.
+          j && j.supervisor ? h("span", {}, "Supervised by") : null,
+          j && j.supervisor ? h("span", {}, j.supervisor) : null)),
+      card(h, "Budget",
+        h("div", { class: "agent-budget-top" },
+          h("b", {}, used.toLocaleString() + " tokens"),
+          h("span", { class: "muted" }, maxTokens ? "of " + maxTokens.toLocaleString() : "no limit written")),
+        h("div", { class: "agent-bar" }, fill),
+        h("small", { class: "muted" }, [
+          maxCost
+            ? "$" + ((j && j.usage && j.usage.costKnown) ? j.usage.costUSD.toFixed(2) : "0.00") + " of $" + maxCost.toFixed(2)
+            : "no spend limit written in the agent",
+          hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
+        ].filter(Boolean).join(" · "))),
+      card(h, "May reach",
+        hosts.length === 0 && hasCheck
+          ? h("p", { class: "muted" }, "It has no network.")
+          : chipCap(h, deps, hosts, (host) => tip(h("span", { class: "agent-tag" }, host.host),
+            "It may connect to " + host.host + " on port " +
+            (host.ports || [443]).join(", ") + ", and to nothing else it does not name."),
+            { title: "Hosts this agent may reach", name: (x) => x.host }),
+        !hasCheck ? h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.")
+          : reach.private ? h("p", { class: "muted agent-note" }, "Nothing else on the internet. May also reach your own network.") : null),
+      card(h, "Tools in the sandbox",
+        toolsFromConsole(consoleText.textContent).length
+          ? chipCap(h, deps, toolsFromConsole(consoleText.textContent), (t) => h("span", { class: "agent-tag" }, t),
+            { title: "Tools reported in the sandbox", name: (x) => x })
+          : h("p", { class: "muted" }, "Nothing reported yet.")));
+  }
+
+  // drawOpen wears the agent's open sessions as one slim line under the
+  // header meta: each session a chip - its start time linked to the
+  // conversation, the one the conversation shows outlined with the word
+  // "shown" inside - and a small End beside it that asks first, as the
+  // End session button does. A card between the header and the tabs
+  // pushed the tabs down, and two bare links could not be told apart.
+  function drawOpen(mine) {
+    const open = openSessions(mine, harness);
+    if (!open.length) { openSlot.replaceChildren(); return; }
+    const shown = known && known.id ? known.id : "";
+    openSlot.replaceChildren(h("p", { class: "agent-open-line" },
+      h("span", {}, open.length + (open.length === 1 ? " open session:" : " open sessions:")),
+      ...open.map((j) => {
+        const at = fmtWhen(j.started || j.created);
+        const isShown = j.id === shown;
+        return h("span", { class: "agent-open-chip" + (isShown ? " shown" : "") },
+          h("a", {
+            class: "agent-open-time",
+            href: agentHash({ harness, runner: j.runner, id: j.id }),
+            title: "Show the conversation of the session that started " + at,
+          }, dot(h, "y"), " " + at + (isShown ? " shown" : "")),
+          h("button", {
+            class: "agent-open-end pill-hit", type: "button",
+            "aria-label": "End the session that started " + at,
+            title: "End the session that started " + at,
+            onclick: () => endFromSheet(j),
+          }, "End"));
+      })));
+  }
+
+  function drawConversation(j) {
     if (j && j.session) {
       const path = jobPath(j);
       if (sessionMounted !== path) {
         sessionMounted = path;
-        middle.replaceChildren(sessionView({ h, api, fail, badge, fmtTime, remote }, path, j));
+        // The mockup's left column is one card: the chat and the composer
+        // inside it, no heading and no facts of its own - the right column
+        // carries the facts.
+        panels.conversation.replaceChildren(h("div", { class: "card agent-chat" },
+          sessionView({ h, api, fail, badge, fmtTime, remote }, path, j, { bare: true })));
       }
       return;
     }
@@ -235,7 +867,7 @@ export function agentView(deps, opts) {
       // that order, because that is the order a person wants it in.
       kids.push(h("h2", {}, "Answer"),
         answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
-          : h("pre", { class: "agent-answer" }, answer),
+          : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
         ...results(j),
         h("details", { class: "agent-log" },
           h("summary", {}, "Technical log (sandbox console)"),
@@ -247,7 +879,11 @@ export function agentView(deps, opts) {
         h("p", { class: "muted" }, "What the sandbox printed while it ran. Control characters are shown visibly."),
         consoleText);
     }
-    middle.replaceChildren(...kids);
+    if (!j) {
+      kids.push(h("p", { class: "muted" },
+        "No runner reachable, so there is nothing to show about this agent yet."));
+    }
+    panels.conversation.replaceChildren(...kids);
   }
 
   function results(j) {
@@ -283,83 +919,8 @@ export function agentView(deps, opts) {
     }
   }
 
-  function drawPanel(c, j, mine, scheds) {
-    const hasCheck = Boolean(c) && c.valid;
-    const unknown = h("p", { class: "muted" }, "Cannot tell: the stored harness could not be read.");
-    const reach = (hasCheck && c.reach) || { hosts: [] };
-    const hosts = reach.hosts || [];
-    const budget = [];
-    if (hasCheck && c.maxCostUSD) budget.push("$" + c.maxCostUSD.toFixed(2));
-    if (hasCheck && c.maxTokens) budget.push(plural(c.maxTokens, "token"));
-    panel.replaceChildren(
-      // Said once, at the top: the panel describes the harness as it is
-      // stored now, which someone may have edited while this run was going.
-      h("p", { class: "agent-note muted" },
-        "What the stored harness says now, not what this run was given."),
-      section("Environment",
-        row("Runner", (j && j.runner) || "unknown"),
-        hasCheck && c.target && c.target !== (j && j.runner) ? row("Meant for", c.target) : null,
-        row("Model", (j && j.model) || "not known until a run reports it"),
-        j && j.supervisor ? row("Supervised by", j.supervisor) : null,
-        hasCheck && c.risk ? row("Risk", badge(c.risk, c.risk, c.risk)) : null),
-      section("May reach",
-        !hasCheck ? unknown
-          : hosts.length === 0 ? h("p", { class: "muted" }, "It has no network.")
-          // The port is nearly always 443, so it rides on the explanation
-          // rather than in the middle of every line.
-          : h("ul", { class: "agent-hosts" }, hosts.map((host) => tip(h("li", {
-            class: "agent-host",
-          }, host.host), "It may connect to " + host.host + " on port " +
-            (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
-        hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
-      section("Budget",
-        h("p", {}, j && j.usage
-          ? j.usage.inputTokens.toLocaleString() + " in / " + j.usage.outputTokens.toLocaleString() + " out" +
-            (j.usage.costKnown ? " ($" + j.usage.costUSD.toFixed(4) + ")" : "")
-          : "nothing spent yet"),
-        budget.length ? h("p", { class: "muted" }, "Limited to " + budget.join(" and ") +
-          // The cost cap only bites where the runner knows what the model
-          // costs; saying "limited to $2.50" alone would promise more.
-          (hasCheck && c.maxCostUSD ? " (the cost cap applies to models the runner has a price for)" : "") + ".") : null,
-        j && j.parent ? h("p", { class: "muted" }, "Shared with the agent that started it.") : null),
-      // A supervisor decides its agents' gates only while a person lets it.
-      // The count is its own limit, written on the job when it started.
-      ...(j && j.supervise && j.supervise.maxPerDay ? [section("Approving",
-        h("p", {}, "Approved in the last day: " + approvedToday(j.supervise) +
-          " of " + j.supervise.maxPerDay + "."),
-        j.supervise.approveRevoked
-          ? h("p", {}, "Approving was taken away: only you can answer its agents' requests now.")
-          : settled() ? null : h("p", {},
-            h("button", { class: "danger", type: "button", onclick: () => takeAway(j) }, "Take away approving"),
-            h("span", { class: "muted" }, " It cannot decide any more; only you can answer its agents.")))] : []),
-      section("Schedule", scheds.length === 0 ? h("p", { class: "muted" }, "It runs when you start it.")
-        : h("ul", {}, scheds.map((sc) => h("li", {},
-          h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
-          " " + sc.state + (sc.nextRun ? ", next " + fmtTime(sc.nextRun) : ""),
-          // Same warning as the Schedules page: this one will fail. A
-          // finished schedule can not fire again, so it stays quiet.
-          sc.offConnection && sc.state !== "finished"
-            ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off"))
-            : null)))),
-      // A phone's reply row carries no End session; this is where it lives
-      // instead, with the rest of what the run is.
-      ...(remote && j && j.session && !TERMINAL.has(j.state) ? [section("Session",
-        h("p", {},
-          h("button", { class: "button", type: "button", onclick: () => endFromSheet(j) }, "End session"),
-          h("span", { class: "muted" }, " The agent is closed and the job finishes with its results.")))] : []),
-      section("Runs", mine.length === 0 ? h("p", { class: "muted" }, "No runs to show.")
-        : h("ul", { class: "agent-runs" }, mine.slice(0, MAX_RUNS).map((k) => h("li", { class: "agent-run" },
-          h("a", { href: agentHash(k) }, k.id),
-          h("span", { class: "muted" }, " " + plainState(k.state) + (k.finished ? " " + fmtTime(k.finished) : "")))))));
-  }
-
   function section(title, ...kids) {
     return h("section", { class: "agent-sec" }, h("h2", {}, title), ...kids.filter(Boolean));
-  }
-  function row(k, v) {
-    // The value may be a node (the risk badge); only plain values are
-    // stringified, or a badge would arrive as "[object Object]".
-    return h("p", { class: "agent-row" }, h("b", {}, k + ": "), v && v.nodeType ? v : String(v));
   }
 
   function jobPath(j) {
@@ -413,7 +974,7 @@ export function agentView(deps, opts) {
       h("h2", {}, "It asks to: ", (a.actions || []).join(", ")),
       h("p", {}, h("code", {}, a.method + " " + a.host + a.path)),
       a.details && a.details.length > 0 && h("ul", {}, a.details.map((d) => h("li", {}, h("code", {}, d)))),
-      h("p", { class: "muted" }, "It refuses itself at " + fmtTime(a.expires) + " if nobody decides."),
+      h("p", { class: "muted" }, "It refuses itself at " + fmtWhen(a.expires) + " if nobody decides."),
       h("div", { class: "actions" },
         h("button", { class: "primary", type: "button", onclick: decide(true) }, "Approve"),
         h("button", { class: "danger", type: "button", onclick: decide(false) }, "Deny")));
@@ -438,7 +999,7 @@ export function agentView(deps, opts) {
 
   async function takeAway(j) {
     if (!(await ask("Take approving away from this supervisor?\n\n" +
-      "It cannot decide its agents' requests any more - only you can answer them, until this run ends."))) return;
+      "It cannot decide its agents' requests any more — only you can answer them, until this run ends."))) return;
     try {
       await api("POST", jobPath(j) + "/revoke-approve");
       say("Approving taken away: only you can answer its agents now.");
@@ -446,92 +1007,6 @@ export function agentView(deps, opts) {
     } catch (err) {
       fail(err);
     }
-  }
-
-  // runNow starts this harness again. It only starts what it can say the
-  // runner will accept, and it shows the same explanation the harness page
-  // shows before anything is confirmed.
-  async function runNow() {
-    // Read again, here, now: what is confirmed has to be what is about to
-    // run, not what a poll fetched two seconds ago.
-    let doc;
-    try {
-      doc = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
-    } catch {
-      doc = null;
-    }
-    // The phone never receives the stored YAML (it starts by name), so it
-    // must not demand it here; the desktop confirms exactly the text it read.
-    if (!doc || !doc.check || !doc.check.valid || (!remote && !doc.yaml)) {
-      say("The stored harness could not be read, or is not valid, so nothing was started.", true);
-      return;
-    }
-    if (doc.check.trigger) {
-      say("This harness runs on its own; add its schedule from the harness page, where you confirm that.", true);
-      return;
-    }
-    // Read again means: the connection switch may have moved since the
-    // page was drawn. The run would refuse; say it instead of asking.
-    if (doc.check.offConnection) {
-      say(doc.check.offWhy, true);
-      return;
-    }
-    const where = await pickRunner(doc.check);
-    if (!where) return;
-    if (remote && doc.check.supervising) {
-      say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
-      return;
-    }
-    // The confirmation is the structured dialog (runconfirm.js), not one
-    // plain block of the engine's lines: what the person reads is what
-    // the engine said, grouped and with its warnings at the top.
-    if (!(await confirmRun(doc.check, { runner: where, supervises: (doc.check.supervises || []).slice() }))) return;
-    try {
-      // From a phone the run names the saved harness and the Control
-      // Center loads the file itself; from the desktop the confirmed
-      // text is sent as read.
-      const body = remote
-        ? { name: harness, runner: where, confirmed: true }
-        : { runner: where, yaml: doc.yaml, confirmed: true };
-      // What starts must be what the confirmation named: a supervisor's
-      // run carries that list, and the Control Center refuses if the
-      // library changed since.
-      if (doc.check.supervising) body.supervises = (doc.check.supervises || []).slice();
-      const r = await api("POST", "/api/runs", body);
-      if (r.schedule) {
-        say("Added schedule " + r.schedule + " on " + r.runner + ".");
-        location.hash = "#/schedules";
-        return;
-      }
-      say("Started.");
-      location.hash = agentHash({ harness, runner: r.runner, id: r.id });
-    } catch (err) {
-      if (err && err.data && err.data.needPassword) {
-        // Its credentials are copied to the runner first, which may need a
-        // password this page does not have a field for.
-        say("Its credentials are copied to the runner first and that needs your password: " +
-          "start it from the harness page, which asks for it.", true);
-        return;
-      }
-      fail(err);
-    }
-  }
-
-  // pickRunner says where the run would go: the runner that runs it now, or
-  // the only reachable runner this harness fits. Where there is a real choice
-  // it says so and starts nothing - where your agent runs is not a guess.
-  async function pickRunner(c) {
-    if (known && known.runner) return known.runner;
-    const target = (c && c.target) || "";
-    const all = (await get(() => api("GET", "/api/runners"), [])) || [];
-    const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
-    if (fit.length === 1) return fit[0].name;
-    say(fit.length === 0
-      ? "No reachable runner fits this harness (it is meant for " + (target || "an unknown target") +
-        "), so nothing was started."
-      : "More than one runner fits this harness (" + fit.map((x) => x.name).join(", ") +
-        "). Start it from the harness page, where you choose which one.", true);
-    return null;
   }
 
   async function stop(j) {
@@ -554,5 +1029,5 @@ export function agentView(deps, opts) {
     }
   }
 
-  return { root, load, settled };
+  return { root, load, settled, setTab };
 }

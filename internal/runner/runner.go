@@ -459,7 +459,7 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 	for _, g := range grants {
 		name, _, _ := strings.Cut(g, "@")
 		if deny[name] {
-			return nil, nil, nil, nil, fmt.Errorf("tool %q is blocked on this runner (Settings > Blocked tools)", name)
+			return nil, nil, nil, nil, fmt.Errorf("tool %q is blocked on this runner (%s)", name, r.blockedWhere())
 		}
 	}
 	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
@@ -467,6 +467,17 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 		return nil, nil, nil, nil, err
 	}
 	return pkgs, files, resolved, fetched, nil
+}
+
+// blockedWhere names the place the brake is worn, so the error points a
+// person at the page that shows it: the runner's own page, Blocked tools
+// tab. The runner process knows its target ("local" or "server:<name>"),
+// and the name part of that target is the runner's name in the UI.
+func (r *Runner) blockedWhere() string {
+	if r.cfg.Target == "" {
+		return "this runner's page, Blocked tools tab"
+	}
+	return "Runners > " + strings.TrimPrefix(r.cfg.Target, "server:") + " > Blocked tools"
 }
 
 // resolveToolSet resolves the grants against the image's catalog and, for
@@ -1032,9 +1043,19 @@ func (r *Runner) Status() Status {
 			offered[name] = cat.Packages()
 		}
 	}
+	// A waiting session is inside Running already; counting it apart is
+	// what lets the UI say "2 of 2 · 2 sessions waiting for you" instead
+	// of a full runner with no explanation.
+	waiting := 0
+	for _, j := range r.jobs {
+		if j.State == StateWaiting || j.State == StateAwaitingApproval {
+			waiting++
+		}
+	}
 	st := Status{
 		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
-		Running: r.running, Queued: len(r.queue), Killed: r.killed, Schedules: len(r.schedules), Tools: offered,
+		Running: r.running, Queued: len(r.queue), Waiting: waiting,
+		Killed: r.killed, Schedules: len(r.schedules), Tools: offered,
 		LastContact: r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {
