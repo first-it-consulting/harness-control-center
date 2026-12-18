@@ -868,3 +868,59 @@ func TestE2EMCPHarnessYAML(t *testing.T) {
 		t.Errorf("SSE server = %+v", s.Spec.MCP.Servers)
 	}
 }
+
+// TestE2EMCPRemoteProbe probes a real public MCP server that needs no
+// account - the runner's own probe, through the runner's own proxy shape
+// and its TLS inspection - and keeps the server's own tool list. It needs
+// no VM: the remote probe is a proxy and an http client, so it runs in the
+// test process on the runner host.
+func TestE2EMCPRemoteProbe(t *testing.T) {
+	e := setupE2E(t)
+	ca, err := egress.NewCA([]string{fakeHost}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	factory := func(ej runner.EgressJob) (sandbox.Proxy, error) {
+		engine, err := policy.New(ej.Harness)
+		if err != nil {
+			return nil, err
+		}
+		return &egress.Proxy{
+			Policy:       engine,
+			AllowPrivate: ej.Harness.Spec.Permissions.Network.AllowPrivateNetworks,
+			JobID:        ej.JobID,
+			Log:          log,
+			Meter:        ej.Meter,
+			Local:        ej.Local,
+			CA:           ca,
+		}, nil
+	}
+	r, err := runner.New(runner.Config{
+		Provider: e.provider,
+		Target:   e.cfg.Target,
+		Egress:   factory,
+		Log:      log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	// A public MCP server that answers without an account: DeepWiki's, a
+	// read-only search over public wikis.
+	ans, err := r.ProbeMCPServer(ctx, spec.MCPServer{
+		Name: "deepwiki", Type: "http", URL: "https://mcp.deepwiki.com/mcp",
+	})
+	if err != nil {
+		t.Fatalf("the remote probe failed: %v", err)
+	}
+	if len(ans.Tools) == 0 {
+		t.Fatal("the probe listed no tools")
+	}
+	names := make([]string, 0, len(ans.Tools))
+	for _, tl := range ans.Tools {
+		names = append(names, tl.Name)
+	}
+	t.Logf("the probe listed %d tools: %s", len(names), strings.Join(names, ", "))
+}
