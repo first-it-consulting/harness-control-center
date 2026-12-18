@@ -189,7 +189,110 @@ func (e *Engine) Risk() (Risk, []string) {
 			rate(RiskHigh, "decides approvals for other agents by its prompt")
 		}
 	}
+	// Every MCP server the agent uses says what it adds: the highest tier
+	// wins over the harness's own rules and the servers' alike.
+	for _, srv := range e.h.Spec.MCP.Servers {
+		rateMCPServer(srv, rate, say)
+	}
 	return risk, why
+}
+
+// rateMCPServer rates one MCP server the agent uses and says what it adds
+// (the design's risk table, section 7). A plugin server adds nothing here:
+// a plugin's risk is the plugin's own - its manifest's permissions, rated
+// where plugins are rated - and the server entry only names it. The
+// agent-sandbox rows of the table are refused by the validator in phase 1,
+// so they carry no rules yet either.
+func rateMCPServer(srv spec.MCPServer, rate func(Risk, string), say func(string)) {
+	switch srv.Transport() {
+	case "http", "sse":
+		// The remote server is reached through the agent's own network
+		// access, which is already rated above: what the server adds is
+		// the address and, when it acts as the person, the credential
+		// the runner adds.
+		host, _, _ := srv.EndpointHostPort()
+		reason := fmt.Sprintf("can use the MCP server %s at %s", srv.Name, host)
+		if srv.Credential != "" {
+			reason += fmt.Sprintf(" with your credential %s (added by the runner; the agent never sees it)", srv.Credential)
+		}
+		rate(RiskLow, reason)
+		if srv.Transport() == "sse" {
+			// SSE cannot be filtered by the relay, so a tool list or a
+			// gate would promise a filter that does not run (the spec
+			// refuses both): the whole toolset is open. Worth saying; it
+			// adds no score of its own.
+			say("the agent may call every tool it offers (SSE cannot be filtered)")
+		}
+	case "stdio":
+		rateStdioMCPServer(srv, rate, say)
+	}
+}
+
+// rateStdioMCPServer rates a stdio server: the program the runner starts in
+// a sandbox of its own, what that sandbox may reach (its allowlist plus the
+// registry its launcher fetches the package from) and which secrets it
+// holds. The sandbox is the server's, not the agent's: what it can do is
+// what the server's own code and package do.
+func rateStdioMCPServer(srv spec.MCPServer, rate func(Risk, string), _ func(string)) {
+	var secrets []string
+	for _, k := range sortedEnvKeys(srv.Env) {
+		if v := srv.Env[k]; v.Secret != "" {
+			secrets = append(secrets, v.Secret)
+		}
+	}
+	var wildcard, named []string
+	for _, h := range srv.Egress {
+		if strings.HasPrefix(h, "*") {
+			wildcard = append(wildcard, h)
+		} else {
+			named = append(named, h)
+		}
+	}
+	pkg, hasPkg := srv.Package()
+	reach := mcpReach(srv)
+	if len(secrets) == 0 && len(wildcard) == 0 && len(named) == 0 && !hasPkg {
+		rate(RiskSafe, fmt.Sprintf("runs the MCP server %s in a sandbox of its own, with no network", srv.Name))
+		return
+	}
+	for _, secret := range secrets {
+		if len(reach) == 0 {
+			rate(RiskMedium, fmt.Sprintf("holds your secret %s; it has no network, so it cannot send it anywhere", secret))
+			continue
+		}
+		rate(RiskMedium, fmt.Sprintf("holds your secret %s; it could send it to %s", secret, strings.Join(reach, ", ")))
+	}
+	for _, h := range wildcard {
+		rate(RiskMedium, fmt.Sprintf("the MCP server %s may reach %s", srv.Name, describeEgress(h, nil)))
+	}
+	if len(named) > 0 {
+		rate(RiskLow, fmt.Sprintf("the MCP server %s may reach %s", srv.Name, strings.Join(named, ", ")))
+	}
+	if hasPkg {
+		if pkg.Pinned {
+			rate(RiskLow, fmt.Sprintf("fetches %s %s from %s at every run", pkg.Name, pkg.Version, strings.Join(srv.RegistryHosts(), ", ")))
+		} else {
+			rate(RiskMedium, fmt.Sprintf("fetches the newest version of %s at every run (not pinned)", pkg.Name))
+		}
+	}
+}
+
+// mcpReach is everything a stdio server's own sandbox may reach: its
+// allowlist, plus the registry its launcher fetches the package from.
+func mcpReach(srv spec.MCPServer) []string {
+	reach := append(slices.Clone(srv.Egress), srv.RegistryHosts()...)
+	slices.Sort(reach)
+	return slices.Compact(reach)
+}
+
+// sortedEnvKeys are an MCP server's env keys in order, so the reasons and
+// the explanation say the same things every run.
+func sortedEnvKeys(env map[string]spec.EnvValue) []string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // isPrivateHost says whether a host can only mean a machine on the
@@ -346,9 +449,16 @@ func (e *Engine) Explain() []string {
 	}
 
 	for _, m := range s.MCP.Servers {
-		if m.URL != "" {
-			lines = append(lines, fmt.Sprintf("Can use the MCP server %s at %s (through its network access above).", m.Name, m.URL))
-		} else {
+		switch m.Transport() {
+		case "http", "sse":
+			line := fmt.Sprintf("Can use the MCP server %s at %s (through its network access above).", m.Name, m.URL)
+			if m.Credential != "" {
+				line += fmt.Sprintf(" It acts with your credential %s for that host (added by the runner; the agent never sees it).", m.Credential)
+			}
+			lines = append(lines, line)
+		case "stdio":
+			lines = append(lines, explainStdioMCPServer(m)...)
+		default:
 			lines = append(lines, fmt.Sprintf("Can use the MCP server %s: the runner's plugin %s, started for this job in a sandbox "+
 				"of its own with its own permissions (see \"hcc plugins\"). It sees what the agent sends it.", m.Name, m.Plugin))
 		}
@@ -370,6 +480,38 @@ func (e *Engine) Explain() []string {
 		lines = append(lines, "Asks you before: "+strings.Join(s.Approvals.RequireFor, ", ")+
 			". To catch these, every connection it makes is inspected (only HTTPS works then). While it waits, the job pauses but its time limit keeps running; "+
 			"if nobody decides in time (30 minutes by default), the action is refused.")
+	}
+	return lines
+}
+
+// explainStdioMCPServer says where a stdio server runs, what its own
+// sandbox may reach and which secrets it holds: the plan the risk rating
+// summarises, in the lines a person reads before starting.
+func explainStdioMCPServer(m spec.MCPServer) []string {
+	lines := []string{fmt.Sprintf("Runs the MCP server %s in a sandbox of its own, started for this job like a plugin: "+
+		"it sees what the agent sends it, and nothing else of the agent's.", m.Name)}
+	reg := m.RegistryHosts()
+	reach := mcpReach(m)
+	switch {
+	case len(reach) == 0:
+		lines = append(lines, "Its sandbox has no network: it cannot reach any host.")
+	case len(reg) > 0:
+		lines = append(lines, fmt.Sprintf("Its sandbox may reach only: %s - the runner fetches its package from the registry at every run.", strings.Join(reach, ", ")))
+	default:
+		lines = append(lines, fmt.Sprintf("Its sandbox may reach only: %s.", strings.Join(reach, ", ")))
+	}
+	var secrets []string
+	for _, k := range sortedEnvKeys(m.Env) {
+		if v := m.Env[k]; v.Secret != "" {
+			secrets = append(secrets, v.Secret)
+		}
+	}
+	if len(secrets) > 0 {
+		word := "secret"
+		if len(secrets) > 1 {
+			word = "secrets"
+		}
+		lines = append(lines, fmt.Sprintf("It holds your %s %s (in its own environment; the agent never sees it).", word, strings.Join(secrets, ", ")))
 	}
 	return lines
 }
