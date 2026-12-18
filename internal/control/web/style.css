@@ -1068,13 +1068,23 @@ input.ports { max-width: 8rem; }
 /* The picker's rows are one line: the name, the kind, the risk and the
    tools centred on one baseline, the note pushed to the right, and no
    line of its own on the phone. */
-.list-row.check.pick-row { flex-wrap: nowrap; gap: 8px; }
-.list-row.check.pick-row > .muted:last-child { margin-left: auto; }
+.list-row.check.pick-row { flex-wrap: nowrap; gap: 8px; align-items: center; }
 .list-row.check.pick-row > * { white-space: nowrap; }
-/* On the phone the tool count is the first thing to go: the name, the kind,
-   the risk and the note still fit on one line. */
+/* The words of a picker row live in one inner flex container, centred on
+   one line: baselines taken from different font sizes sit at different
+   heights. The count closes the row at the right. */
+.list-row.check.pick-row > .pick-mid { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+/* .small wears a top margin for stacked text; on one centred line it would
+   push its border box half that margin below the centre. */
+.list-row.check.pick-row > .pick-mid > * { white-space: nowrap; margin: 0; }
+.list-row.check.pick-row > input { margin: 0; }
+.list-row.check.pick-row > .pick-mid > .pick-tools { margin-left: auto; }
+.list-row.check.pick-row .pick-kind { line-height: 1; }
+.list-row.check.pick-row .risk { vertical-align: middle; }
+/* On the phone the kind word is the first thing to go: the name, the risk
+   and the count ("3 tools · already added") still fit on one line. */
 @media (max-width: 700px) {
-  .list-row.check.pick-row .pick-tools { display: none; }
+  .list-row.check.pick-row .pick-kind { display: none; }
 }
 /* A separator wears its own margin: a space at the end of a flex item is
    trimmed, and "Python· Add" reads as one word. */

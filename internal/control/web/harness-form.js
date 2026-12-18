@@ -1805,14 +1805,18 @@ function mcpPickerDialog(ed) {
     const note = used ? "already added"
       : missing ? "not installed on any runner"
         : s.plugin && holder ? "on " + holder.name : null;
+    // One inner flex container holds the words of the row, centred on one
+    // line: a baseline set from different font sizes sits at different
+    // heights. The count wears pick-tools so the phone drops it first, and
+    // carries the note with it ("3 tools · already added").
+    const count = (s.toolsCache ? s.toolsCache.tools.length + " tools" : "not tested")
+      + (note ? " · " + note : "");
     return h("label", { class: "list-row check pick-row" + (disabled ? " off" : "") }, box,
-      h("b", {}, s.name),
-      h("span", { class: "muted small" }, kindOf(s)),
-      h("span", { class: "risk " + s.risk, title: (s.riskWhy || []).join("; ") }, s.risk),
-      // The tool count wears pick-tools so the phone drops it first and
-      // the row - note included - stays on one line.
-      h("span", { class: "muted small pick-tools" }, s.toolsCache ? s.toolsCache.tools.length + " tools" : "not tested"),
-      note ? h("span", { class: "muted small" }, note) : null);
+      h("span", { class: "pick-mid" },
+        h("b", {}, s.name),
+        h("span", { class: "muted small pick-kind" }, kindOf(s)),
+        h("span", { class: "risk " + s.risk, title: (s.riskWhy || []).join("; ") }, s.risk),
+        h("span", { class: "muted small pick-tools" }, count)));
   };
   const paint = () => {
     const shown = cat.filter((s) => (kind === "all" || kindOf(s) === kind)
