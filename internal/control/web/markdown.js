@@ -192,8 +192,10 @@ function codeBlock(h, code, lang) {
       }
     },
   }, "Copy");
+  // The fence's language on the left of the bar, "text" when the fence
+  // named none: a bar with only a button in it reads as an empty header.
   return h("div", { class: "md-codeblock" },
-    h("div", { class: "md-codebar" }, lang ? h("span", { class: "md-lang" }, lang) : null, btn),
+    h("div", { class: "md-codebar" }, h("span", { class: "md-lang" }, lang || "text"), btn),
     h("pre", { class: "md-code" }, code));
 }
 
