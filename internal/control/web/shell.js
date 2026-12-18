@@ -429,12 +429,18 @@ export function mountShell(deps, mount) {
     const words = a.approvals > 0
       ? a.approvals + (a.approvals === 1 ? " approval" : " approvals") + " waiting"
       : a.waiting > 0 ? "waits for you" : "";
+    // Several open sessions is more than a dot can say: the count rides in
+    // muted words on the name's own line. One session - or none - wears
+    // nothing, because a single one is the dot's own story.
+    const many = a.waiting > 1
+      ? h("span", { class: "muted", title: a.waiting + " open sessions" }, " (" + a.waiting + ")")
+      : null;
     return h("a", {
       class: "nav-item nav-agent" + (a.name === activeAgent ? " active" : ""),
       href: "#/agent/" + encodeURIComponent(a.name),
       title: a.name + " — " + agentWords(a), onclick: () => setOpen(false),
     }, h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
-      h("span", { class: "nav-name" }, a.name),
+      h("span", { class: "nav-name" }, a.name, many),
       count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count) : null);
   }
 

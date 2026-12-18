@@ -126,7 +126,14 @@ export function agentsView(deps, opts) {
         key: "last", label: "Last run",
         render: (a) => {
           const [kind, word, dotKind] = lastRun(a);
-          return h("span", { class: "pill " + kind }, dot(h, dotKind), word);
+          // Several sessions waiting for you is more than the pill's word:
+          // the count rides beside it in muted words, as in the sidebar's
+          // row, and one - or none - wears nothing.
+          return h("span", { class: "nowrap" },
+            h("span", { class: "pill " + kind }, dot(h, dotKind), word),
+            a.waiting > 1
+              ? h("span", { class: "muted", title: a.waiting + " open sessions" }, " · " + a.waiting + " open")
+              : null);
         },
       },
       {

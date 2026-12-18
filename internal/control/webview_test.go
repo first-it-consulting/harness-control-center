@@ -190,6 +190,47 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
+// TestShellSidebarSessionCount checks the sidebar's answer to several open
+// sessions: the count rides in muted words on the name's own line, and one
+// session - or none - wears nothing, because a single one is the dot's story.
+func TestShellSidebarSessionCount(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents: [
+    { name: "write-me-poem", status: "needs_you", waiting: 2, target: "server:h" },
+    { name: "lone", status: "needs_you", waiting: 1, target: "server:h" },
+    { name: "quiet", status: "idle", target: "server:h" },
+  ], errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+await shell.refreshAgents();
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const rows = () => walk(mount).filter((c) => c.tagName === "a" && (c.className || "").includes("nav-agent"));
+const row = (name) => rows().find((r) => r.textContent.includes(name));
+const many = row("write-me-poem");
+if (!many || !many.textContent.includes("write-me-poem (2)")) {
+  throw new Error("the row does not count the open sessions: " + (many ? many.textContent : "no row"));
+}
+const muted = walk(many).find((c) => (c.className || "").toString().split(" ").includes("muted"));
+if (!muted) throw new Error("the count is not muted");
+if ((muted.getAttribute("title") || "") !== "2 open sessions") {
+  throw new Error("the count's tooltip says: " + muted.getAttribute("title"));
+}
+const lone = row("lone");
+if (!lone || lone.textContent.includes("(")) {
+  throw new Error("one session wears a count: " + (lone ? lone.textContent : "no row"));
+}
+const quiet = row("quiet");
+if (!quiet || quiet.textContent.includes("(")) {
+  throw new Error("no session wears a count: " + (quiet ? quiet.textContent : "no row"));
+}
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
 // TestDrawerCloses checks that a drawer a person opened on a narrow screen
 // can be put down again without hunting for the button that opened it.
 func TestDrawerCloses(t *testing.T) {
@@ -497,6 +538,43 @@ const link = walk(root).find((c) => c.tagName === "a" && (c.textContent || "").i
 if (!link) throw new Error("no open sessions line: " + root.textContent);
 if (link.textContent !== "2 open sessions →") throw new Error("the line says: " + link.textContent);
 if (link.getAttribute("href") !== "#/runs/needs_you") throw new Error("the link goes to " + link.getAttribute("href"));
+console.log("OK");
+`
+	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
+}
+
+// TestAgentsListSessionCount checks the list's answer to several open
+// sessions: the count rides beside the Last run pill in muted words on the
+// agent's own row, and one session - or none - wears nothing.
+func TestAgentsListSessionCount(t *testing.T) {
+	body := `
+const { agentsView } = await import(new URL("__AGENTS_JS__"));
+globalThis.location = { hash: "#/agents" };
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [
+    { name: "write-me-poem", status: "needs_you", runner: "local", waiting: 2 },
+    { name: "lone", status: "needs_you", runner: "local", waiting: 1 },
+  ], errors: {} };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const root = document.createElement("div");
+const view = agentsView({
+  h, api, fmtTime: (s) => String(s || ""), say: () => {}, fail: (e) => { throw e; },
+  remote: false, confirmRun: async () => true, crumb: () => {},
+}, { root });
+await view.load();
+const counted = walk(root).filter((c) => c.tagName && (c.getAttribute("title") || "") === "2 open sessions");
+if (counted.length !== 1) throw new Error("the list counts the open sessions " + counted.length + " times");
+if (!counted[0].textContent.includes("2 open")) throw new Error("the count's words: " + counted[0].textContent);
+let row = counted[0];
+while (row && row.tagName !== "tr") row = row.parent;
+if (!row || !row.textContent.includes("write-me-poem")) {
+  throw new Error("the count is on the wrong row: " + (row ? row.textContent : "no row"));
+}
+const one = walk(root).filter((c) => c.tagName && (c.getAttribute("title") || "") === "1 open sessions");
+if (one.length !== 0) throw new Error("one session wears a count");
 console.log("OK");
 `
 	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
