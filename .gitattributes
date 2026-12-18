@@ -5,3 +5,8 @@
 # them exactly as committed. They are the only embedded files whose bytes
 # are pinned; the embedded web/ tree is parsed, not hashed.
 internal/local/keys/** -text
+# The notes example's source is copied byte for byte into mcpnotes_test.go
+# and compared there; a checkout that rewrote its line endings would break
+# that comparison the way it breaks the keys pin. Git keeps it exactly as
+# committed.
+examples/plugins/notes-mcp/server.py -text
