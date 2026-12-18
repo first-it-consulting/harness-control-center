@@ -498,7 +498,7 @@ func TestLibrary(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(ts.dir, "harnesses", "broken.yaml"), []byte("nope: ["), 0o600)
 	var list []Entry
 	ts.do(http.MethodGet, "/api/harnesses", nil, &list)
-	if len(list) != 2 || list[0].Name != "broken" || list[0].Error == "" || list[1].Risk != "low" || list[1].Description != "says hello" {
+	if len(list) != 2 || list[0].Name != "broken" || list[0].Error == "" || list[1].Risk != "safe" || list[1].Description != "says hello" {
 		t.Errorf("list = %+v", list)
 	}
 	var got struct {
@@ -546,7 +546,7 @@ func TestCheck(t *testing.T) {
 	ts := newTestServer(t)
 	var c Check
 	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": okHarness}, &c)
-	if !c.Valid || c.Name != "hello" || c.Risk != "low" || c.Target != "local" {
+	if !c.Valid || c.Name != "hello" || c.Risk != "safe" || c.Target != "local" {
 		t.Errorf("check = %+v", c)
 	}
 	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  bogus: 1", 1)}, &c)
@@ -979,7 +979,9 @@ func TestSchedulesThroughTheUI(t *testing.T) {
 	doc := okHarness + "  trigger: {schedule: '0 4 * * *'}\n"
 	var c Check
 	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": doc}, &c)
-	if c.Trigger != "schedule" || c.Risk != "medium" {
+	// A schedule alone is low: it runs unattended, but it can reach
+	// nothing else (ADR-0028).
+	if c.Trigger != "schedule" || c.Risk != "low" {
 		t.Errorf("check = %+v", c)
 	}
 	var added map[string]string

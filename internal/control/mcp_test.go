@@ -63,7 +63,7 @@ func TestMCPServerIsReadOnly(t *testing.T) {
 		res := r["result"].(map[string]any)
 		return res["content"].([]any)[0].(map[string]any)["text"].(string), res["isError"].(bool)
 	}
-	if s, isErr := text(res[2]); isErr || !strings.Contains(s, `"risk": "low"`) || !strings.Contains(s, "no network access") {
+	if s, isErr := text(res[2]); isErr || !strings.Contains(s, `"risk": "safe"`) || !strings.Contains(s, "no network access") {
 		t.Errorf("explain = %s", s)
 	}
 	if s, _ := text(res[3]); !strings.Contains(s, `"name": "hello"`) {

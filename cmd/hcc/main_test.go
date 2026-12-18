@@ -64,7 +64,7 @@ func TestExplain(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("exit %d", code)
 	}
-	for _, want := range []string{"Risk: low", "no network access"} {
+	for _, want := range []string{"Risk: safe", "no network access"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}

@@ -142,8 +142,10 @@ export function agentsView(deps, opts) {
       },
       {
         key: "risk", label: "Risk",
+        // The word carries the level; the tooltip carries the engine's
+        // reasons, so the rating is never a bare coloured word.
         render: (a) => a.risk
-          ? h("span", { class: "risk" + (a.risk === "low" ? " low" : ""), title: why(a.risk) }, a.risk)
+          ? h("span", { class: "risk " + a.risk, title: (a.riskWhy || []).join("; ") || why(a.risk) }, a.risk)
           : h("span", { class: "muted" }, "—"),
       },
       {

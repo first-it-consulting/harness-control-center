@@ -748,8 +748,8 @@ td.detail { color: var(--muted); max-width: 26rem; overflow-wrap: anywhere; }
 }
 
 .badge { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: var(--badge-bg); color: var(--muted); white-space: nowrap; }
-.badge.succeeded, .badge.low { color: var(--ok); }
-.badge.running, .badge.provisioning, .badge.queued, .badge.waiting { color: var(--accent); }
+.badge.succeeded, .badge.safe { color: var(--ok); }
+.badge.running, .badge.provisioning, .badge.queued, .badge.waiting, .badge.low { color: var(--accent); }
 .badge.failed, .badge.timed_out, .badge.over_budget, .badge.high, .badge.killed { color: var(--danger); }
 .badge.cancelled, .badge.medium, .badge.awaiting_approval { color: var(--warn); }
 
@@ -1163,9 +1163,13 @@ textarea:disabled { opacity: 0.5; cursor: not-allowed; background: var(--badge-b
 .agent-meta b { color: var(--text); font-weight: 600; }
 /* The mockup's risk tag: a small tinted rectangle, not the pill badges
    wear. */
+/* The four levels wear four tints (ADR-0028): safe green, low the quiet
+   blue, medium amber, high red - and the word says the level, so the
+   colour is never the only thing carrying it. */
 .risk { display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 7px;
-  background: #ef444422; color: var(--bad); }
-.risk.low { background: #22c55e22; color: var(--ok); }
+  background: #ef444422; color: var(--critical); }
+.risk.safe { background: #22c55e22; color: var(--ok); }
+.risk.low { background: #4f7cff1f; color: var(--accent); }
 .risk.medium { background: #eab30822; color: var(--warn); }
 /* The list's update pill: the mockup's yellow tag as a button, with the
    spinner a running update wears. The row's click leaves a button alone,
@@ -2194,10 +2198,12 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .run-line a:hover { text-decoration: underline; }
 .run-line small { display: block; color: var(--muted); }
 /* The risk tag: a tinted chip, red for the runs that can hurt, green for
-   the ones that cannot. */
+   the ones that cannot, the quiet blue for the ones that can reach a
+   little, amber for the ones worth reading (ADR-0028). */
 .risk { font-size: 11px; border-radius: 6px; padding: 1px 7px;
   background: rgb(239 68 68 / 0.13); color: var(--critical); }
-.risk.low { background: rgb(34 197 94 / 0.13); color: var(--good); }
+.risk.safe { background: rgb(34 197 94 / 0.13); color: var(--good); }
+.risk.low { background: rgb(79 124 255 / 0.14); color: var(--accent); }
 .risk.medium { background: rgb(234 179 8 / 0.13); color: var(--warn); }
 /* The name in a row is a link in the row's own words, bold: the row opens
    the agent, and the name is where the hand lands. */

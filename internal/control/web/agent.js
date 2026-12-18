@@ -84,10 +84,10 @@ function statePill(h, state) {
 }
 
 // riskChip is the mockup's risk tag: a small tinted rectangle in the meta
-// line, not the pill the badges wear.
-function riskChip(h, risk) {
-  const mid = risk === "low" || risk === "medium" ? " " + risk : "";
-  return h("span", { class: "risk" + mid }, risk + " risk");
+// line, not the pill the badges wear. The tooltip carries the engine's
+// reasons, so the tag is never a bare coloured word.
+function riskChip(h, risk, reasons) {
+  return h("span", { class: "risk " + risk, title: (reasons || []).join("; ") }, risk + " risk");
 }
 
 // fmtTimeout says a harness's time limit in words: the runner writes it as
@@ -643,7 +643,7 @@ export function agentView(deps, opts) {
       ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
         (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
       : "has not run yet");
-    if (hasCheck && c.risk) parts.push(riskChip(h, c.risk));
+    if (hasCheck && c.risk) parts.push(riskChip(h, c.risk, c.reasons));
     pageMeta(h, meta, parts);
 
     paintTabs(mine);

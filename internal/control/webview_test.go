@@ -1744,7 +1744,8 @@ const AG = (name, extra) => Object.assign(
     status: "idle", model: "claude-x" }, extra);
 const agents = [
   AG("ask", { status: "needs_you", waiting: 1, approvals: 1, runner: "local", job: "job-a",
-    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z", model: "claude-opus-5-5" }),
+    jobState: "awaiting_approval", lastEvent: "2026-12-02T00:09:00Z", model: "claude-opus-5-5",
+    riskWhy: ["can connect to 1 named host", "can act with your credentials"] }),
   AG("busy", { status: "running", runner: "local", job: "job-b", jobState: "running" }),
   AG("broken", { status: "failed", runner: "old", job: "job-c", jobState: "failed",
     finished: "2026-12-01T22:00:00Z", risk: "high" }),
@@ -1802,7 +1803,15 @@ const askRow = rows().find((r) => rowName(r) === "ask");
 if (!all(askRow, "mono").some((m) => m.textContent === "claude-opus-5-5")) {
   throw new Error("the model column is missing: " + askRow.textContent);
 }
-if (!all(askRow, "risk").length) throw new Error("the risk badge is missing");
+// The risk tag wears its level in the class and the engine's reasons in
+// the tooltip, so the word is never a bare coloured word (ADR-0028).
+const riskEl = all(askRow, "risk")[0];
+if (!riskEl || riskEl.className !== "risk low") {
+  throw new Error("the risk tag does not wear its level: " + (riskEl && riskEl.className));
+}
+if (riskEl.getAttribute("title") !== "can connect to 1 named host; can act with your credentials") {
+  throw new Error("the risk tag does not say why: " + riskEl.getAttribute("title"));
+}
 const pillEl = all(askRow, "pill")[0];
 if (!pillEl || !pillEl.textContent.includes("needs you")) throw new Error("the last-run pill is missing");
 if (!all(pillEl, "dot").length) throw new Error("the pill has no dot");
@@ -9387,14 +9396,16 @@ const deps = {
   confirmRun: async () => true,
 };
 // The meta line wears the mockup's risk tag: its words and its level in the
-// class, so the colour follows the level.
-for (const [risk, cls] of [["low", "risk low"], ["medium", "risk medium"], ["high", "risk"]]) {
-  CHECK = { valid: true, name: "my agent", target: "server:r", risk, reasons: [], explain: ["Runs the agent on r."] };
+// class, so the colour follows the level, and the engine's reasons in the
+// tooltip, so the tag is never a bare coloured word (ADR-0028).
+for (const [risk, cls] of [["safe", "risk safe"], ["low", "risk low"], ["medium", "risk medium"], ["high", "risk high"]]) {
+  CHECK = { valid: true, name: "my agent", target: "server:r", risk, reasons: ["the rule for " + risk], explain: ["Runs the agent on r."] };
   const root = document.createElement("div");
   const view = agentView(deps, { harness: "my agent", runner: "r", id: "j1", root });
   if (view.load) await view.load();
   const chip = walk(root).find((c) => c.className === cls && (c.textContent || "") === risk + " risk");
   if (!chip) throw new Error("no risk tag for " + risk);
+  if ((chip.getAttribute("title") || "") !== "the rule for " + risk) throw new Error("the tag does not say why for " + risk);
 }
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
