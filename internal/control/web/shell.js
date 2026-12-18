@@ -26,6 +26,7 @@ const GROUPS = [
   { name: "Setup", items: [
     { id: "runners", label: "Runners", href: "#/runners", ico: "runners" },
     { id: "models", label: "Models", href: "#/models", ico: "models" },
+    { id: "mcp-servers", label: "MCP servers", href: "#/mcp-servers", ico: "mcp" },
     { id: "network", label: "Network", href: "#/network", ico: "network" },
     { id: "credentials", label: "Secrets & variables", href: "#/credentials", ico: "secrets" },
     { id: "tools", label: "Tools", href: "#/tools", ico: "tools" },
@@ -38,6 +39,7 @@ const GROUPS = [
 // The detail pages that light one of the items above while you are inside
 // them.
 const TABS = { runner: "runners", runners: "runners", models: "models", network: "network",
+  "mcp-servers": "mcp-servers", "mcp-server": "mcp-servers",
   credentials: "credentials", tools: "tools", harness: "agents", harnesses: "agents", new: "home", home: "home",
   agent: "agents", agents: "agents", job: "agents", jobs: "agents", runs: "runs",
   usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners" };

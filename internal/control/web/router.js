@@ -11,6 +11,7 @@ const CRUMB = {
   runner: "Runner", models: "Models", network: "Network", credentials: "Secrets & variables",
   tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", devices: "Devices",
   settings: "Settings", "signin-settings": "Sign-in",
+  "mcp-servers": "MCP servers", "mcp-server": "MCP server",
 };
 
 // GROUP_OF names the sidebar group each route lives in, so the breadcrumb
@@ -23,6 +24,7 @@ const GROUP_OF = {
   job: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
   new: "Agents", schedules: "Agents", runs: "Agents",
   runners: "Setup", runner: "Setup", models: "Setup", network: "Setup",
+  "mcp-servers": "Setup", "mcp-server": "Setup",
   credentials: "Setup", tools: "Setup", settings: "Setup",
   // Devices and Sign-in belong to the account, not to a sidebar group.
   devices: "Account", "signin-settings": "Account",
@@ -42,6 +44,11 @@ export function crumbFor(parts) {
   // list it came from: Setup › Runners › <name>.
   if (parts[0] === "runner" && parts[1]) {
     return [{ label: GROUP_OF.runner }, { label: CRUMB.runners, href: "#/runners" }, { label: parts[1] }];
+  }
+  // An MCP server's page walks back the same way: Setup › MCP servers ›
+  // <name>. The tab is not in the crumb, as on the runner's page.
+  if (parts[0] === "mcp-server" && parts[1]) {
+    return [{ label: GROUP_OF["mcp-server"] }, { label: CRUMB["mcp-servers"], href: "#/mcp-servers" }, { label: parts[1] }];
   }
   const group = GROUP_OF[parts[0]];
   const page = CRUMB[parts[0]] || (parts[0] ? "Harness Control Center" : "Home");
@@ -79,6 +86,8 @@ export function resolveRoute(hash, views) {
     credentials: () => views.credentials(parts[1]),
     models: () => views.models(),
     network: () => views.network(),
+    "mcp-servers": () => views.mcpServers(),
+    "mcp-server": () => views.mcpServer(parts[1], parts[2]),
     tools: () => views.tools(parts[1]),
     schedules: () => views.schedules(),
     sessions: () => (parts[1] && parts[2] ? views.sessions(parts[1], parts[2]) : views.redirect("#/agents")),
