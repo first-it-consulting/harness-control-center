@@ -210,7 +210,7 @@ export async function toolsView(ui, tab) {
       {
         key: "runner", label: "Runner", sortable: true,
         render: (a) => (a.runner
-          ? h("a", { class: "tools-name", href: "#/runner/" + encodeURIComponent(a.runner) }, a.runner)
+          ? h("a", { class: "tools-name sub", href: "#/runner/" + encodeURIComponent(a.runner) }, a.runner)
           : quiet(h, UNKNOWN)),
       },
       {
