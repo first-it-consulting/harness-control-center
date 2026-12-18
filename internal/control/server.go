@@ -270,6 +270,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("PUT /api/mcp-servers/{name}", s.mcpServerPut)
 	mux.HandleFunc("DELETE /api/mcp-servers/{name}", s.mcpServerDelete)
 	mux.HandleFunc("POST /api/mcp-servers/import", s.mcpServersImport)
+	mux.HandleFunc("POST /api/mcp-servers/{name}/test", s.mcpServerTest)
 	mux.HandleFunc("POST /api/harness/decode", s.harnessDecode)
 	mux.HandleFunc("POST /api/harness/encode", s.harnessEncode)
 	mux.HandleFunc("GET /api/harness/limits", s.harnessLimits)

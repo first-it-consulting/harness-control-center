@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,10 +13,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
 
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
+	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
@@ -30,6 +34,15 @@ import (
 
 // maxMCPCatalogue bounds the catalogue, as MaxHarnesses bounds the library.
 const maxMCPCatalogue = 1000
+
+// mcpProbeTimeout bounds the round trip of one probe: the runner bounds
+// its own probe (runner.DefaultProbeTimeout); this leaves room for the
+// sandbox start and the answer coming back.
+const mcpProbeTimeout = 90 * time.Second
+
+// maxCachedToolBytes bounds one cached tool description: a description is
+// a line of text on a page, not a payload.
+const maxCachedToolBytes = 1024
 
 const catalogueHeader = "# The Control Center's MCP server catalogue: what agents name in spec.mcp.servers.\n" +
 	"# A secret is a reference ({secret: NAME}) to the credential store beside this file,\n" +
@@ -528,6 +541,107 @@ func (s *Server) mcpServerDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("mcp server deleted", "server", name)
 	writeJSON(w, http.StatusOK, map[string]string{"name": name})
+}
+
+// mcpServerTest answers POST /api/mcp-servers/{name}/test?runner=<r>:
+// the entry goes to that runner as it stands, the runner starts it in its
+// own sandbox, asks for its tools and stops it again - the probe runs
+// only there, never here, which holds definitions, not servers. What the
+// runner answered is cached in the catalogue, neutralised and bounded: a
+// server writes what it likes, and the catalogue shows what a person can
+// read safely.
+func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	runnerName := r.URL.Query().Get("runner")
+	if runnerName == "" {
+		writeError(w, http.StatusBadRequest, errors.New("which runner? add ?runner=<name>"))
+		return
+	}
+	s.mcpMu.Lock()
+	f, err := s.loadMCPServers()
+	s.mcpMu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	srv, ok := f.Servers[name]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no MCP server called " + name})
+		return
+	}
+	c, err := s.client(runnerName)
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), mcpProbeTimeout)
+	defer cancel()
+	ans, err := c.Probe(ctx, srv)
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	// The runner bounds what it reads; a runner of another version is
+	// held to the same bound here, so the catalogue never grows past it.
+	if len(ans.Tools) > runner.MaxProbeTools {
+		writeError(w, http.StatusBadGateway, fmt.Errorf("the server offered more than %d tools", runner.MaxProbeTools))
+		return
+	}
+	tools := cachedTools(ans.Tools)
+	s.mcpMu.Lock()
+	// The probe took a while: reload, so a save that landed meanwhile is
+	// not overwritten, and the entry must still be there.
+	f, err = s.loadMCPServers()
+	if err == nil {
+		if _, ok := f.Servers[name]; !ok {
+			err = errNotFound("no MCP server called " + name)
+		}
+	}
+	var cached *mcpToolsCache
+	if err == nil {
+		c := mcpToolsCache{Runner: runnerName, At: time.Now().UTC(), Version: ans.ServerInfo.Version, Tools: tools}
+		f.ToolsCache[name] = c
+		if err = s.saveMCPServers(f); err == nil {
+			cached = &c
+		}
+	}
+	srvNow := f.Servers[name]
+	s.mcpMu.Unlock()
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	s.log.Info("mcp server tested", "server", name, "runner", runnerName, "tools", len(tools))
+	risk, why := policy.RateMCPServer(srvNow)
+	v := mcpServerView{MCPServer: srvNow, UsedBy: s.mcpUsedByMap()[name], Risk: risk.String(), RiskWhy: why, ToolsCache: cached}
+	writeJSON(w, http.StatusOK, map[string]any{"server": v})
+}
+
+// cachedTools is what a probe's answer keeps: each name and description
+// neutralised - a server writes what it likes, and the catalogue shows
+// what a person can read safely - and each description bounded.
+func cachedTools(tools []runner.ProbeTool) []mcpToolEntry {
+	out := make([]mcpToolEntry, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, mcpToolEntry{
+			Name:        safetext.Line(t.Name),
+			Description: truncateCached(safetext.Line(t.Description), maxCachedToolBytes),
+		})
+	}
+	return out
+}
+
+// truncateCached cuts s to at most n bytes, at a rune boundary: a cached
+// description is cut, never mangled.
+func truncateCached(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // mcpImportBody is POST /api/mcp-servers/import: a pasted mcpServers

@@ -560,3 +560,163 @@ func TestMCPCatalogueBound(t *testing.T) {
 		t.Fatalf("replace in a full catalogue: %d", code)
 	}
 }
+
+// mcpProbeRunner is a runner that answers one probe: the answer it hands
+// back, or a failure. It records the definitions it was asked to probe.
+type mcpProbeRunner struct {
+	sock   string
+	mu     sync.Mutex
+	probes []spec.MCPServer
+	answer runner.ProbeAnswer
+	status int // non-zero: fail with this status and message
+	msg    string
+}
+
+func newMCPProbeRunner(t *testing.T) *mcpProbeRunner {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "hcct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	f := &mcpProbeRunner{sock: filepath.Join(dir, "p.sock")}
+	l, err := net.Listen("unix", f.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/mcp/probe", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Server spec.MCPServer `json:"server"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.probes = append(f.probes, in.Server)
+		answer, status, msg := f.answer, f.status, f.msg
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if status != 0 {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+			return
+		}
+		if err := json.NewEncoder(w).Encode(answer); err != nil {
+			t.Error(err)
+		}
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ErrorLog: stdlog.New(io.Discard, "", 0)}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return f
+}
+
+func TestMCPServerTestEndpoint(t *testing.T) {
+	ts := newTestServer(t)
+	f := newMCPProbeRunner(t)
+	ts.addRunner(t, "local", f.sock)
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	// What a hostile server says: control characters, a bidi override, a
+	// newline, and a description past the bound.
+	f.mu.Lock()
+	f.answer = runner.ProbeAnswer{
+		Tools: []runner.ProbeTool{
+			{Name: "add_note\x1b[2J", Description: "stores\x1b[2J a \u202enote\n" + strings.Repeat("d", 2000)},
+			{Name: "search", Description: "finds things"},
+		},
+		ServerInfo: runner.ProbeServerInfo{Name: "gh", Version: "9.9.9"},
+	}
+	f.mu.Unlock()
+
+	var out struct {
+		Server mcpServerView `json:"server"`
+	}
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, &out); code != http.StatusOK {
+		t.Fatalf("test: %d", code)
+	}
+	// The definition went to the runner as it stands.
+	f.mu.Lock()
+	probes := slices.Clone(f.probes)
+	f.mu.Unlock()
+	if len(probes) != 1 || probes[0].Name != "github" || probes[0].URL != "https://api.github.com/mcp" {
+		t.Fatalf("probed = %+v", probes)
+	}
+	c := out.Server.ToolsCache
+	if c == nil || c.Runner != "local" || c.Version != "9.9.9" || len(c.Tools) != 2 {
+		t.Fatalf("toolsCache = %+v", c)
+	}
+	if c.At.IsZero() {
+		t.Error("the cache has no time")
+	}
+	first := c.Tools[0]
+	if strings.Contains(first.Name, "\x1b") || !strings.Contains(first.Name, "^[") {
+		t.Errorf("the name kept its escape: %q", first.Name)
+	}
+	if strings.Contains(first.Description, "\x1b") || strings.Contains(first.Description, "\u202e") || strings.Contains(first.Description, "\n") {
+		t.Errorf("the description kept hostile text: %q", first.Description[:40])
+	}
+	if !strings.Contains(first.Description, `\u202e`) || !strings.Contains(first.Description, `\n`) {
+		t.Errorf("the description was not neutralised: %q", first.Description[:40])
+	}
+	if len(first.Description) > 1024 {
+		t.Errorf("the description is %d bytes, want at most 1024", len(first.Description))
+	}
+	// The cache is stored: the entry shows it.
+	var got struct {
+		Server mcpServerView `json:"server"`
+	}
+	if code := ts.do(http.MethodGet, "/api/mcp-servers/github", nil, &got); code != http.StatusOK {
+		t.Fatalf("get: %d", code)
+	}
+	if got.Server.ToolsCache == nil || len(got.Server.ToolsCache.Tools) != 2 {
+		t.Errorf("the stored entry has no cache: %+v", got.Server.ToolsCache)
+	}
+}
+
+func TestMCPServerTestEndpointFailures(t *testing.T) {
+	ts := newTestServer(t)
+	f := newMCPProbeRunner(t)
+	ts.addRunner(t, "local", f.sock)
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	// A probe that fails is a failure, and nothing is cached.
+	f.mu.Lock()
+	f.status = http.StatusBadGateway
+	f.msg = "the server did not answer initialize"
+	f.mu.Unlock()
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, nil); code != http.StatusBadGateway {
+		t.Errorf("failed probe: %d", code)
+	}
+	var got struct {
+		Server mcpServerView `json:"server"`
+	}
+	ts.do(http.MethodGet, "/api/mcp-servers/github", nil, &got)
+	if got.Server.ToolsCache != nil {
+		t.Error("a failed probe cached tools")
+	}
+	// More tools than the cap: refused, nothing cached.
+	f.mu.Lock()
+	f.status = 0
+	f.msg = ""
+	f.answer = runner.ProbeAnswer{Tools: make([]runner.ProbeTool, runner.MaxProbeTools+1)}
+	f.mu.Unlock()
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, nil); code != http.StatusBadGateway {
+		t.Errorf("over the cap: %d", code)
+	}
+	// An unknown runner, an unknown server, no runner named.
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=nosuch", nil, nil); code != http.StatusNotFound {
+		t.Errorf("unknown runner: %d", code)
+	}
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/nope/test?runner=local", nil, nil); code != http.StatusNotFound {
+		t.Errorf("unknown server: %d", code)
+	}
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test", nil, nil); code != http.StatusBadRequest {
+		t.Errorf("no runner: %d", code)
+	}
+}

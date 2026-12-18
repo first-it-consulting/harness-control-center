@@ -17,6 +17,7 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // Client talks to a runner daemon.
@@ -121,6 +122,21 @@ func (c *Client) Submit(ctx context.Context, harnessYAML []byte) (string, error)
 		return "", err
 	}
 	return out.ID, nil
+}
+
+// Probe tests one MCP server definition on this runner: the runner starts
+// the server in its own sandbox, asks for its tools and stops it again.
+// The answer is the server's tools and its idea of its own name and
+// version.
+func (c *Client) Probe(ctx context.Context, srv spec.MCPServer) (runner.ProbeAnswer, error) {
+	body, err := json.Marshal(struct {
+		Server spec.MCPServer `json:"server"`
+	}{srv})
+	if err != nil {
+		return runner.ProbeAnswer{}, err
+	}
+	var out runner.ProbeAnswer
+	return out, c.do(ctx, http.MethodPost, "/v1/mcp/probe", bytes.NewReader(body), &out)
 }
 
 // AddSchedule sends a harness that has a trigger.

@@ -290,6 +290,63 @@ func FilterToolsList(body []byte, contentType string, allow func(string) bool) (
 	}
 }
 
+// ResponseJSON pulls the JSON-RPC response to the request with the given
+// id (compact JSON) out of a streamable HTTP answer. contentType decides
+// how the body is read, as FilterToolsList's does: "application/json" (one
+// JSON-RPC message or batch) and "text/event-stream" (MCP's SSE responses;
+// parameters such as charset are accepted). In a stream the answer is the
+// data of the event that responds to the id; other events are skipped.
+// Whoever calls this refuses instead (fail closed): a body it cannot read
+// strictly, a stream with no such response, a message that is not a
+// response, or an answer to another request is an error, and no error
+// quotes the body.
+func ResponseJSON(body []byte, contentType, id string) ([]byte, error) {
+	if id == "" {
+		return nil, errors.New("no request id to answer")
+	}
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(contentType)), ";")
+	switch base {
+	case "application/json":
+		return responseInBody(body, id)
+	case "text/event-stream":
+		for _, ev := range splitSSE(body) {
+			if !ev.hasData {
+				continue
+			}
+			if out, err := responseInBody(bytes.TrimSpace(ev.data), id); err == nil {
+				return out, nil
+			}
+		}
+		return nil, errors.New("the stream holds no response to the request")
+	default:
+		return nil, fmt.Errorf("its content type %q is not one a server answers in", contentType)
+	}
+}
+
+// responseInBody reads one JSON-RPC message or batch strictly and returns
+// the message that is the response to id.
+func responseInBody(body []byte, id string) ([]byte, error) {
+	msgs, _, err := rawMessages(body)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range msgs {
+		var f struct {
+			JSONRPC string          `json:"jsonrpc"`
+			Method  *string         `json:"method"`
+			ID      json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal(m, &f); err != nil {
+			return nil, fmt.Errorf("not a JSON-RPC message: %w", err)
+		}
+		if f.JSONRPC != "2.0" || f.Method != nil || compact(f.ID) != id {
+			continue
+		}
+		return m, nil
+	}
+	return nil, fmt.Errorf("no response to request %s", id)
+}
+
 // filterJSONTools filters one JSON-RPC message or batch.
 func filterJSONTools(body []byte, allow func(string) bool) ([]byte, error) {
 	msgs, batch, err := rawMessages(body)

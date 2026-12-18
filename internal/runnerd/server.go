@@ -51,6 +51,7 @@ import (
 //	DELETE /v1/plugins/{name}
 //	GET  /v1/plugins/{name}/log the plugin's last run's console
 //	GET  /v1/credentials        the credentials it can broker, without secrets
+//	POST /v1/mcp/probe          test one MCP server definition (no job)
 //	GET  /v1/tools/available    the tool names it can offer (ADR-0026)
 //
 // Every request counts as contact (runner.Runner.Contact).
@@ -92,6 +93,7 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/approvals/decisions", s.approvalDecisions)
 	mux.HandleFunc("POST /v1/approvals/{id}", s.decide)
 	mux.HandleFunc("GET /v1/tools/available", s.toolsAvailable)
+	mux.HandleFunc("POST /v1/mcp/probe", s.mcpProbe)
 	mux.HandleFunc("GET /v1/events", s.events)
 	mux.HandleFunc("POST /v1/kill", s.kill)
 	mux.HandleFunc("POST /v1/resume", s.resume)
@@ -630,6 +632,35 @@ func (s *Server) resume(w http.ResponseWriter, _ *http.Request) {
 	s.r.Resume()
 	s.log.Info("runner resumed")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "accepting"})
+}
+
+// mcpProbe tests one MCP server definition: the Control Center's
+// catalogue holds definitions; the runner is where servers run, so this
+// is where they are tested. The server starts in its own sandbox, answers
+// initialize and tools/list, and stops again; the answer is its tools and
+// its idea of its own name and version.
+func (s *Server) mcpProbe(w http.ResponseWriter, req *http.Request) {
+	var in struct {
+		Server spec.MCPServer `json:"server"`
+	}
+	dec := json.NewDecoder(io.LimitReader(req.Body, spec.MaxDocumentBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("expected a JSON object with the server definition"))
+		return
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, errors.New("one server per probe"))
+		return
+	}
+	ans, err := s.r.ProbeMCPServer(req.Context(), in.Server)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.log.Info("mcp server probed", "server", in.Server.Name, "tools", len(ans.Tools))
+	writeJSON(w, http.StatusOK, ans)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -88,6 +88,10 @@ type Config struct {
 	// ApprovalTimeout bounds how long a gated request waits for a
 	// decision (default DefaultApprovalTimeout).
 	ApprovalTimeout time.Duration
+	// ProbeTimeout bounds one MCP server test (default
+	// DefaultProbeTimeout): a server that never answers costs the caller
+	// this long, not forever.
+	ProbeTimeout time.Duration
 	// sessionIdle overrides a live session's idle timeout. Tests use it to
 	// watch a session time out without waiting for a real one; production
 	// leaves it 0 and the harness's spec.session.idleTimeout applies.
@@ -267,6 +271,9 @@ func New(cfg Config) (*Runner, error) {
 	}
 	if cfg.ApprovalTimeout <= 0 {
 		cfg.ApprovalTimeout = DefaultApprovalTimeout
+	}
+	if cfg.ProbeTimeout <= 0 {
+		cfg.ProbeTimeout = DefaultProbeTimeout
 	}
 	if cfg.MinScheduleInterval <= 0 {
 		cfg.MinScheduleInterval = DefaultMinScheduleInterval
