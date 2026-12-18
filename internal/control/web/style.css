@@ -2065,7 +2065,10 @@ dialog#ask { width: min(520px, 92vw); }
 }
 .agent-open-chip.shown { border-color: var(--accent); }
 .agent-open-time { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; text-decoration: none; }
-.agent-open-time:hover, .agent-open-time:focus-visible { text-decoration: underline; }
+/* The underline belongs to the links that switch the conversation. The
+   shown chip is a span, not a link: its blue ring and the word inside
+   mark it, and no state - hover or focus - may underline it. */
+a.agent-open-time:hover, a.agent-open-time:focus-visible { text-decoration: underline; }
 button.agent-open-end {
   height: 24px; padding: 0 10px; border-radius: 6px;
   background: none; border: 1px solid var(--border); color: var(--muted);

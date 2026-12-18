@@ -550,26 +550,41 @@ func TestAgentsNeedsYouSubline(t *testing.T) {
 	body := `
 const { agentsView } = await import(new URL("__AGENTS_JS__"));
 globalThis.location = { hash: "#/agents" };
-const api = async (method, path) => {
-  if (path === "/api/agents") return { agents: [
-    { name: "write-me-poem", status: "needs_you", runner: "local" },
-    { name: "tree-version", status: "needs_you", runner: "local" },
-    { name: "quiet", status: "idle", runner: "local" }], errors: {} };
-  if (path === "/api/jobs") return { jobs: [], errors: {} };
-  return {};
-};
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
-const root = document.createElement("div");
-const view = agentsView({
-  h, api, fmtTime: (s) => String(s || ""), say: () => {}, fail: (e) => { throw e; },
-  remote: false, confirmRun: async () => true, crumb: () => {},
-}, { root });
-await view.load();
-const card = walk(root).find((c) => (c.className || "").toString().split(" ").includes("stat") && text(c).includes("Needs you"));
-if (!card) throw new Error("no Needs-you figure: " + root.textContent.slice(0, 300));
-if (!text(card).includes("2 sessions wait for you")) throw new Error("the subline contradicts the figure: " + text(card));
-if (text(card).includes("nobody is waiting")) throw new Error("the subline still says nobody: " + text(card));
+const render = async (agents) => {
+  const api = async (method, path) => {
+    if (path === "/api/agents") return { agents, errors: {} };
+    if (path === "/api/jobs") return { jobs: [], errors: {} };
+    return {};
+  };
+  const root = document.createElement("div");
+  const view = agentsView({
+    h, api, fmtTime: (s) => String(s || ""), say: () => {}, fail: (e) => { throw e; },
+    remote: false, confirmRun: async () => true, crumb: () => {},
+  }, { root });
+  await view.load();
+  const card = walk(root).find((c) => (c.className || "").toString().split(" ").includes("stat") && text(c).includes("Needs you"));
+  if (!card) throw new Error("no Needs-you figure: " + root.textContent.slice(0, 300));
+  return text(card);
+};
+// The figure counts the agents; the subline counts the open sessions that
+// wait across them, so "2" beside five waiting sessions cannot happen.
+const two = await render([
+  { name: "write-me-poem", status: "needs_you", runner: "local", waiting: 3 },
+  { name: "tree-version", status: "needs_you", runner: "local", waiting: 2 },
+  { name: "quiet", status: "idle", runner: "local" }]);
+if (!two.includes("5 sessions across 2 agents")) throw new Error("the subline does not count the sessions: " + two);
+if (two.includes("nobody is waiting")) throw new Error("the subline still says nobody: " + two);
+// One agent with one session keeps the plain words.
+const one = await render([
+  { name: "write-me-poem", status: "needs_you", runner: "local", waiting: 1 },
+  { name: "quiet", status: "idle", runner: "local" }]);
+if (!one.includes("1 session waits for you")) throw new Error("the single session lost its plain words: " + one);
+// One agent with several sessions says its own count.
+const many = await render([
+  { name: "write-me-poem", status: "needs_you", runner: "local", waiting: 3 }]);
+if (!many.includes("3 sessions wait for you")) throw new Error("one agent with three sessions: " + many);
 console.log("OK");
 `
 	runViewTest(t, body, map[string]string{"AGENTS_JS": "agents.js"})
@@ -8476,6 +8491,24 @@ func TestStackedTables(t *testing.T) {
 	}
 	if !strings.Contains(string(comp), `class: "list-table stack-table"`) {
 		t.Error("listTable does not wear the stacking class")
+	}
+}
+
+// TestShownChipNeverUnderlines pins the open-session chip's decoration: the
+// underline belongs to the links that switch the conversation, and the
+// shown chip - a span, marked by its blue ring and the word inside - wears
+// none in any state, hover or focus included.
+func TestShownChipNeverUnderlines(t *testing.T) {
+	css, err := os.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	if !strings.Contains(src, "a.agent-open-time:hover, a.agent-open-time:focus-visible { text-decoration: underline; }") {
+		t.Fatal("style.css does not scope the chip's hover underline to the links")
+	}
+	if strings.Contains(src, "\n.agent-open-time:hover") {
+		t.Error("style.css underlines the shown chip again: the hover rule is unscoped")
 	}
 }
 
