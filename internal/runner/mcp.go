@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,9 @@ type MCPPlugins interface {
 	CheckMCP(plugin string) error
 	// StartMCP starts plugin for a job; it runs until ctx ends.
 	StartMCP(ctx context.Context, jobID, plugin string) (MCPConn, error)
+	// StartInline starts p, the synthetic plugin spec.InlinePlugin built
+	// for an inline stdio server: no store lookup, no bundle of files.
+	StartInline(ctx context.Context, jobID string, p *spec.Plugin) (MCPConn, error)
 }
 
 // MCPConn is a connection to a running MCP server plugin.
@@ -49,19 +53,35 @@ const (
 // mcpAPI relays one job's plugin MCP servers.
 type mcpAPI struct {
 	r       *Runner
-	job     *job              // set under r.mu before the guest exists
-	servers map[string]string // server name → plugin
+	job     *job                 // set under r.mu before the guest exists
+	servers map[string]mcpTarget // server name → what serves it
 
 	mu    sync.Mutex
 	conns map[string]MCPConn
 }
 
-// pluginServers returns h's MCP servers that are plugins.
-func pluginServers(h *spec.Harness) map[string]string {
-	out := map[string]string{}
+// mcpTarget is one of a job's MCP servers the relay serves: an installed
+// plugin by name, or an inline stdio server as its synthetic plugin.
+type mcpTarget struct {
+	Plugin string
+	Inline *spec.Plugin
+}
+
+// pluginServers returns h's MCP servers the relay serves: installed
+// plugins and inline stdio servers, each as its synthetic plugin. An
+// inline server InlinePlugin refuses was refused at submit (checkMCP);
+// should one ever reach here it is left out, and the relay answers "no
+// such MCP server" - fail closed.
+func pluginServers(h *spec.Harness) map[string]mcpTarget {
+	out := map[string]mcpTarget{}
 	for _, s := range h.Spec.MCP.Servers {
-		if s.Plugin != "" {
-			out[s.Name] = s.Plugin
+		switch {
+		case s.Plugin != "":
+			out[s.Name] = mcpTarget{Plugin: s.Plugin}
+		case s.Transport() == "stdio":
+			if p, err := spec.InlinePlugin(s); err == nil {
+				out[s.Name] = mcpTarget{Inline: p}
+			}
 		}
 	}
 	return out
@@ -69,7 +89,7 @@ func pluginServers(h *spec.Harness) map[string]string {
 
 func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimPrefix(req.URL.Path, "/hcc/v1/mcp/")
-	plugin, ok := a.servers[name]
+	target, ok := a.servers[name]
 	if !ok {
 		http.Error(w, "no such MCP server", http.StatusNotFound)
 		return
@@ -126,7 +146,7 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	conn, err := a.conn(j, name, plugin)
+	conn, err := a.conn(j, name, target)
 	if err != nil {
 		writeRPC(w, mcp.ErrorResponse(msg.ID, mcp.CodeUnavailable, "the MCP server could not start: "+err.Error()))
 		return
@@ -210,9 +230,10 @@ func (a *mcpAPI) gate(ctx context.Context, j *job, server string, msg mcp.Messag
 	return nil
 }
 
-// conn returns the connection to a server, starting its plugin on first
-// use. A failed start is retried on the next message.
-func (a *mcpAPI) conn(j *job, name, plugin string) (MCPConn, error) {
+// conn returns the connection to a server, starting what serves it on
+// first use: the installed plugin, or the inline server's synthetic
+// plugin. A failed start is retried on the next message.
+func (a *mcpAPI) conn(j *job, name string, target mcpTarget) (MCPConn, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if c, ok := a.conns[name]; ok {
@@ -221,7 +242,17 @@ func (a *mcpAPI) conn(j *job, name, plugin string) (MCPConn, error) {
 	if a.r.cfg.MCP == nil {
 		return nil, errors.New("this runner cannot run MCP plugins")
 	}
-	c, err := a.r.cfg.MCP.StartMCP(j.ctx, j.ID, plugin)
+	var (
+		c   MCPConn
+		err error
+	)
+	what := target.Plugin
+	if target.Inline != nil {
+		what = target.Inline.Metadata.Name
+		c, err = a.r.cfg.MCP.StartInline(j.ctx, j.ID, target.Inline)
+	} else {
+		c, err = a.r.cfg.MCP.StartMCP(j.ctx, j.ID, target.Plugin)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +260,7 @@ func (a *mcpAPI) conn(j *job, name, plugin string) (MCPConn, error) {
 		a.conns = map[string]MCPConn{}
 	}
 	a.conns[name] = c
-	a.r.cfg.Log.Info("MCP server started", "job", j.ID, "server", name, "plugin", plugin)
+	a.r.cfg.Log.Info("MCP server started", "job", j.ID, "server", name, "plugin", what)
 	return c, nil
 }
 
@@ -239,21 +270,62 @@ func writeRPC(w http.ResponseWriter, b []byte) {
 	_, _ = w.Write(b) //nolint:gosec // JSON-RPC for the agent's MCP client, not a page
 }
 
-// checkMCP rejects a harness whose plugin MCP servers this runner cannot
-// run.
+// checkMCP rejects a harness whose MCP servers this runner cannot run: an
+// installed plugin the store does not have, or an inline stdio server
+// whose program or launcher the image's catalog does not offer.
 func (r *Runner) checkMCP(h *spec.Harness) error {
 	var errs []error
-	for name, plugin := range pluginServers(h) {
-		if r.cfg.MCP == nil {
-			errs = append(errs, fmt.Errorf("MCP server %s: this runner cannot run MCP plugins", name))
-			continue
-		}
-		if err := r.cfg.MCP.CheckMCP(plugin); err != nil {
-			errs = append(errs, fmt.Errorf("MCP server %s: %w", name, err))
+	for _, s := range h.Spec.MCP.Servers {
+		switch {
+		case s.Plugin != "":
+			if r.cfg.MCP == nil {
+				errs = append(errs, fmt.Errorf("MCP server %s: this runner cannot run MCP plugins", s.Name))
+				continue
+			}
+			if err := r.cfg.MCP.CheckMCP(s.Plugin); err != nil {
+				errs = append(errs, fmt.Errorf("MCP server %s: %w", s.Name, err))
+			}
+		case s.Transport() == "stdio":
+			if r.cfg.MCP == nil {
+				errs = append(errs, fmt.Errorf("MCP server %s: this runner cannot run MCP plugins", s.Name))
+				continue
+			}
+			p, err := spec.InlinePlugin(s)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("MCP server %s: %w", s.Name, err))
+				continue
+			}
+			if err := r.checkInlineMCP(s.Name, p); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("runner: %w", err)
+	}
+	return nil
+}
+
+// checkInlineMCP reports whether the runner's image offers everything an
+// inline server's sandbox needs: its packages from the image's tool
+// catalog, the way the plugin manager resolves them at start. The store is
+// not consulted - an inline server is not an installed plugin.
+func (r *Runner) checkInlineMCP(name string, p *spec.Plugin) error {
+	img := p.Spec.Sandbox.Image
+	if !slices.Contains(r.cfg.Images, img) {
+		return fmt.Errorf("MCP server %s: unknown image %q", name, img)
+	}
+	cat := r.cfg.Tools[img]
+	offered := map[string]bool{}
+	for _, pkg := range cat.Packages() {
+		n, _, _ := strings.Cut(pkg, "@")
+		offered[n] = true
+	}
+	for _, g := range p.Spec.Permissions.Tools.Install {
+		pkg, _, _ := strings.Cut(g, "@")
+		if !offered[pkg] {
+			return fmt.Errorf("MCP server %s needs %s, which runner %s cannot install", name, pkg, r.cfg.Target)
+		}
 	}
 	return nil
 }

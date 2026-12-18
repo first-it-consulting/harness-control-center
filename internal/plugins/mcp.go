@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -58,6 +59,32 @@ func (m *Manager) StartMCP(ctx context.Context, jobID, plugin string) (runner.MC
 	if err != nil {
 		return nil, err
 	}
+	return m.startSession(ctx, jobID, plugin, p, bundle)
+}
+
+// StartInline implements runner.MCPPlugins: an inline stdio server runs as
+// the synthetic plugin the runner built for it (spec.InlinePlugin) - no
+// store lookup, and no bundle of files, an empty one so the guest still
+// finds its drive.
+func (m *Manager) StartInline(ctx context.Context, jobID string, p *spec.Plugin) (runner.MCPConn, error) {
+	return m.startSession(ctx, jobID, p.Metadata.Name, p, emptyPluginBundle)
+}
+
+// emptyPluginBundle is a tar archive with no files: the guest unpacks a
+// bundle drive before it runs a plugin's command, and an inline server has
+// no files of its own.
+var emptyPluginBundle = func() []byte {
+	var b bytes.Buffer
+	// Closing writes the end-of-archive marker; a bytes.Buffer write
+	// never fails, so the error is nothing to handle.
+	_ = tar.NewWriter(&b).Close()
+	return b.Bytes()
+}()
+
+// startSession takes one of the plugin sandbox slots and runs the plugin
+// until ctx (its job) ends, serving its stdio to the session. name is for
+// the logs: the plugin's, or the synthetic plugin's.
+func (m *Manager) startSession(ctx context.Context, jobID, name string, p *spec.Plugin, bundle []byte) (runner.MCPConn, error) {
 	wait, cancel := context.WithTimeout(ctx, slotWait)
 	defer cancel()
 	select {
@@ -71,11 +98,11 @@ func (m *Manager) StartMCP(ctx context.Context, jobID, plugin string) (runner.MC
 		defer func() { <-m.vms }()
 		err := m.runPlugin(ctx, id, p, bundle, runOpts{local: s})
 		if err != nil && ctx.Err() == nil {
-			m.cfg.Log.Warn("MCP plugin stopped", "plugin", plugin, "job", jobID, "run", id, "err", err)
+			m.cfg.Log.Warn("MCP plugin stopped", "plugin", name, "job", jobID, "run", id, "err", err)
 		}
 		s.end(err)
 	})
-	m.cfg.Log.Info("MCP plugin started", "plugin", plugin, "job", jobID, "run", id)
+	m.cfg.Log.Info("MCP plugin started", "plugin", name, "job", jobID, "run", id)
 	return s, nil
 }
 
