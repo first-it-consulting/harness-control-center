@@ -91,7 +91,7 @@ await new Promise((r) => fake.listen(fakeSock, r));
 
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/network", "#/credentials",
-  "#/tools", "#/dashboard", "#/devices", "#/signin-settings"];
+  "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings"];
 
 let chrome = null;
 let ws = null;
@@ -194,7 +194,8 @@ try {
   const seed = await evalJS(`(async () => {
     const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
     const yaml = ["apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: smoke-agent",
-      "spec:", "  runtime: claude-code", "  prompt: Write a haiku.", "  sandbox:", "    image: claude-code", ""].join("\\n");
+      "spec:", "  runtime: claude-code", "  prompt: Write a haiku.", "  sandbox:", "    image: claude-code",
+      "  permissions:", "    tools:", "      install: [curl, jq]", ""].join("\\n");
     const a = await fetch("/api/harnesses", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ yaml: yaml, replaces: "" }) });
     // A second agent, so the crumb and the header can be watched when one
     // detail page gives way to another the way the palette's jump walks.
@@ -254,7 +255,10 @@ try {
     "#/models":              { h1: "Models",                   crumb: "Models",             nav: "models",      row: "smoke-conn" },
     "#/network":             { h1: "Network",                  crumb: "Network",            nav: "network",     row: "smoke-net" },
     "#/credentials":         { h1: "Secrets & variables",      crumb: "Secrets & variables", nav: "credentials", row: "smoke-secret" },
-    "#/tools":               { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 1 },
+    "#/tools":               { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 5 },
+    "#/tools/sets":          { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 5, row: "Python" },
+    "#/tools/agents":        { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 2, row: "smoke-agent" },
+    "#/tools/runners":       { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 4, row: "smoke-runner" },
     "#/dashboard":           { h1: "Dashboard",                crumb: "Dashboard",          nav: "dashboard" },
     "#/devices":             { h1: "Devices",                  crumb: "Devices",            nav: null },
     "#/signin-settings":     { h1: "Sign-in",                  crumb: "Sign-in",            nav: null },

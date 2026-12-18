@@ -1171,6 +1171,9 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
    keeps its width while the fleet grows. The list behind the button is the
    same list, whole. */
 .chip-cap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* The agents tab's status: the pill and the reason beside it, wrapping as
+   one unit on a phone. */
+.agent-status { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip-cap-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 60vh; overflow-y: auto; }
 .agent-tag, .tool-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; }

@@ -344,3 +344,24 @@ func TestAgentsCarryTheirSupervision(t *testing.T) {
 		t.Errorf("the agent view says it is supervised by %q, want boss", by["worker"].Supervisor)
 	}
 }
+
+// TestAgentsEndpointCarriesTools pins that the agents list tells the Tools
+// page what each agent asks the runner to install, so that page needs no
+// second read of every harness file.
+func TestAgentsEndpointCarriesTools(t *testing.T) {
+	ts := newTestServer(t)
+	yaml := "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: py, description: python work}\n" +
+		"spec:\n  runtime: claude-code\n  prompt: hi\n  permissions:\n    tools:\n      install: [python3, py3-pip, curl]\n"
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]string{"yaml": yaml}, nil); code != http.StatusOK {
+		t.Fatalf("save py: %d", code)
+	}
+	var out struct {
+		Agents []AgentView `json:"agents"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/agents: %d", code)
+	}
+	if len(out.Agents) != 1 || strings.Join(out.Agents[0].Tools, ",") != "python3,py3-pip,curl" {
+		t.Errorf("agents: %+v, want the install list on the agent", out.Agents)
+	}
+}

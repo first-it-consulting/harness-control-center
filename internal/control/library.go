@@ -42,6 +42,10 @@ type Entry struct {
 	// Supervisor names the harness that watches this one (ADR-0023), so
 	// the list can answer who watches whom without reading every file.
 	Supervisor string `json:"supervisor,omitempty"`
+	// Tools are the packages the agent asks the runner to install
+	// (spec.permissions.tools.install), so a page about tools can say what
+	// each agent asks for without reading every file a second time.
+	Tools []string `json:"tools,omitempty"`
 	// Error says why a file in the library is not a valid harness (it was
 	// edited outside the Control Center).
 	Error string `json:"error,omitempty"`
@@ -81,6 +85,7 @@ func (l *Library) List() ([]Entry, error) {
 			if h.Spec.Model != nil {
 				e.Model = h.Spec.Model.Name
 			}
+			e.Tools = h.Spec.Permissions.Tools.Install
 			if eng, perr := policy.New(h); perr == nil {
 				risk, _ := eng.Risk()
 				e.Risk = risk.String()

@@ -2705,11 +2705,21 @@ let VIEWS = [
 // The deny lists the settings endpoint answers with; mac-mini is down and
 // says nothing.
 const DENIES = { "hcc-dev": ["jq", "nc"], "build-01": [], "cache-less": [], "shelf-03": ["nc"] };
+// The agents as the library says them: one that asks for a whole set, one
+// that asks for a tool hcc-dev blocks, one that asks for nothing, and one
+// on the runner that is down.
+const AGENTS = [
+  { name: "py-work", runner: "hcc-dev", tools: ["python3", "py3-pip"] },
+  { name: "blocked-work", runner: "hcc-dev", tools: ["curl", "jq", "nc"] },
+  { name: "plain-work", runner: "cache-less", tools: [] },
+  { name: "lost-work", runner: "mac-mini", tools: ["git"] },
+];
 const calls = [];
 const api = async (method, path) => {
   calls.push(method + " " + path);
   if (method !== "GET") throw new Error("unexpected call " + method + " " + path);
   if (path === "/api/runners") return VIEWS.map((v) => ({ ...v }));
+  if (path === "/api/agents") return { agents: AGENTS.map((a) => ({ ...a, tools: [...a.tools] })) };
   const m = path.match(/^\/api\/runners\/([^/]+)\/settings$/);
   if (m) {
     const name = decodeURIComponent(m[1]);
@@ -2736,167 +2746,137 @@ const ui = {
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
 };
 
-await toolsView(ui, "runners");
+await toolsView(ui, "sets");
 await settle();
 const root = globalThis.__page;
 if (!root) throw new Error("the view never showed its page");
 if (!cls(root).includes("tools-root")) throw new Error("the page does not wear the column: " + cls(root));
 
-// The head, the strip of numbers and the tabs.
+// The head: the title and the lead, which speaks agent-first now.
 const head = root.childNodes[0];
 if (byTag(head, "h1")[0].textContent !== "Tools") throw new Error("the head is not titled");
+if (!hasText(head, "Each agent installs only the tools it asks for")) throw new Error("the lead is not the agent-first sentence");
+
+// The strip: the sets on offer, the agents using tools, the problems in
+// red, and the mirrors with what is not yet known said as such.
 const stats = root.childNodes[1];
 const statVals = byTag(stats, "b").map((b) => b.textContent);
-if (statVals.join("/") !== "5/15/1 of 3") throw new Error("the stats read " + statVals.join("/"));
-if (!hasText(stats, "4 answering")) throw new Error("the stats do not say how many answer");
-if (!hasText(stats, "held across all runners")) throw new Error("the stats do not explain the packages");
+if (statVals.join("/") !== "5/3/2/1 of 3") throw new Error("the stats read " + statVals.join("/"));
+if (!byTag(stats, "b").some((b) => cls(b) === "bad" && b.textContent === "2")) {
+  throw new Error("the problem count is not red");
+}
+if (!hasText(stats, "named bundles the picker offers")) throw new Error("the sets figure does not explain itself");
 if (!byTag(stats, "span").some((s) => cls(s) === "bad" && s.textContent === "1 unreachable")) {
   throw new Error("the unreachable mirrors are not red");
 }
+
+// The tabs, in order, and the panels behind them: Tool sets is the first
+// and the default.
 const tabBar = root.childNodes[2];
-if (!byTag(tabBar, "button").some((b) => b.textContent === "Runners")) throw new Error("there is no Runners tab");
-if (!byTag(tabBar, "button").some((b) => b.textContent === "Tool sets")) throw new Error("there is no Tool sets tab");
-const runnersPanel = root.childNodes[3];
-const setsPanel = root.childNodes[4];
-
-// The runners table: problems first, by name, then the healthy runners.
-const table = runnersPanel.childNodes[1];
-if (!hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
-const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
-let kept = rows();
-if (kept.length !== 5) throw new Error("there are " + kept.length + " runner rows, not 5");
-if (!hasText(kept[0], "build-01")) throw new Error("the problems are not first: " + kept[0].textContent);
-if (!hasText(kept[1], "mac-mini")) throw new Error("the down runner is not second");
-if (!hasText(kept[2], "cache-less")) throw new Error("the cache-less runner is not third");
-if (!hasText(kept[3], "hcc-dev")) throw new Error("hcc-dev is not fourth");
-if (!hasText(kept[4], "shelf-03")) throw new Error("shelf-03 is not last");
-
-// The healthy row: the mirror with its release, the held count, the blocked
-// tags, and the name that links to the runner's page.
-const dev = kept[3];
-if (!hasText(dev, "Alpine 3.24 · ok")) throw new Error("the mirror cell does not read: " + dev.textContent);
-if (!hasText(dev, "12 packages")) throw new Error("the held count is missing");
-const devTags = byTag(dev, "span").filter((s) => cls(s) === "tool-tag").map((s) => s.textContent);
-if (devTags.join(",") !== "jq,nc") throw new Error("the blocked tags are " + devTags.join(","));
-if (byTag(dev, "a")[0].getAttribute("href") !== "#/runner/hcc-dev") throw new Error("the name does not link to the runner");
-
-// The unreachable mirror wears red, the empty deny list says none.
-const bad = kept[0];
-if (!byTag(bad, "span").some((s) => cls(s) === "mirror-bad" && s.textContent === "unreachable")) {
-  throw new Error("the unreachable mirror is not red");
+if (byTag(tabBar, "button").map((b) => b.textContent).join(",") !== "Tool sets,Agents,Runners") {
+  throw new Error("the tabs are not in order: " + byTag(tabBar, "button").map((b) => b.textContent).join(","));
 }
-if (!hasText(bad, "0 packages")) throw new Error("the empty cache still counts");
-if (!byTag(bad, "span").some((s) => cls(s) === "muted" && s.textContent === "none")) {
-  throw new Error("an empty deny list does not say none");
-}
+const setsPanel = root.childNodes[3];
+const agentsPanel = root.childNodes[4];
+const runnersPanel = root.childNodes[5];
+if (setsPanel.hidden || !agentsPanel.hidden || !runnersPanel.hidden) throw new Error("the sets tab is not the default");
+if (history.url !== "#/tools/sets") throw new Error("the default tab did not deep-link: " + history.url);
 
-// The down runner: no status, so the mirror and the deny list are dashes,
-// and its dot is red. The healthy runner's dot is green.
-const down = kept[1];
-if (!hasText(down, "—")) throw new Error("the down runner says nothing about its mirror");
-const dotKind = (tr) => {
-  const d = byTag(tr, "span").find((s) => cls(s).startsWith("dot "));
-  return d ? cls(d).slice(4) : "";
+// The Tool sets tab: one row per set, its packages as tags with the cap,
+// and the agents that use it, linked. A set is not a row that navigates.
+const setsTable = setsPanel.childNodes[0];
+const srows = () => byTag(setsTable, "tr").filter((t) => cls(t).includes("row"));
+if (srows().length !== 5) throw new Error("there are " + srows().length + " sets, not 5");
+const py = srows().find((t) => hasText(t, "Python"));
+if (!py || !hasText(py, "python3") || !hasText(py, "py3-pip")) throw new Error("the Python set is wrong");
+if (!byTag(py, "a").some((a) => a.textContent === "py-work" && a.getAttribute("href") === "#/agent/py-work/settings")) {
+  throw new Error("the Python set does not link its user");
+}
+if (cls(py).includes("navrow")) throw new Error("a set row navigates");
+const cc = srows().find((t) => hasText(t, "C toolchain"));
+if (byTag(cc, "span").filter((x) => cls(x) === "tool-tag").length !== 3) throw new Error("the four-tool set wears more than three chips");
+const ccMore = byTag(cc, "button").find((b) => cls(b).includes("chip-more"));
+if (!ccMore || ccMore.textContent !== "+1 more") throw new Error("the four-tool set has no +1 more");
+// A set no agent uses says the dash, not an empty cell.
+const node = srows().find((t) => hasText(t, "Node"));
+if (!byTag(node, "span").some((s) => cls(s) === "muted" && s.textContent === "—")) throw new Error("an unused set does not say the dash");
+
+// The Agents tab: problems first, the blocked tool in red with its reason,
+// the down runner in yellow, the quiet agent in green.
+byTag(tabBar, "button").find((b) => b.textContent === "Agents").click();
+if (agentsPanel.hidden || !setsPanel.hidden || !runnersPanel.hidden) throw new Error("the agents tab did not switch");
+if (history.url !== "#/tools/agents") throw new Error("the agents tab did not deep-link: " + history.url);
+const agentsTable = agentsPanel.childNodes[0];
+const arows = () => byTag(agentsTable, "tr").filter((t) => cls(t).includes("row"));
+if (arows().length !== 4) throw new Error("there are " + arows().length + " agent rows, not 4");
+if (!hasText(arows()[0], "blocked-work")) throw new Error("the problems are not first: " + arows()[0].textContent);
+if (!byTag(arows()[0], "span").some((s) => cls(s) === "pill bad" && s.textContent === "blocked")) throw new Error("the blocked tool is not red");
+if (!hasText(arows()[0], "jq, nc are blocked on hcc-dev")) throw new Error("the blocked reason is missing: " + arows()[0].textContent);
+// The set blocked-work installed whole wears its name; nc, which is not in
+// a whole set, wears its own.
+if (!hasText(arows()[0], "HTTP and JSON") || !byTag(arows()[0], "span").some((s) => cls(s) === "tool-tag" && s.textContent === "nc")) {
+  throw new Error("the asked tools are not folded: " + arows()[0].textContent);
+}
+if (!byTag(arows()[1], "span").some((s) => cls(s) === "pill warn" && s.textContent === "unknown")) throw new Error("the down runner is not yellow");
+if (!hasText(arows()[1], "mac-mini is not answering")) throw new Error("the unknown reason is missing");
+if (!byTag(arows()[2], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the quiet agent is not green");
+// The whole set folded to its name: py-work installed Python whole.
+if (!hasText(arows()[3], "Python") || !hasText(arows()[3], "py-work")) throw new Error("the set is not folded: " + arows()[3].textContent);
+// A row click opens the agent's Settings, where the tools are chosen.
+arows()[0].click();
+if (globalThis.location.hash !== "#/agent/blocked-work/settings") throw new Error("the row did not open Settings: " + globalThis.location.hash);
+
+// The filters: problems only, and one runner. Each pick goes through the
+// chip the label names, so "all" cannot land on the wrong filter's list.
+const pickFilter = (label, opt) => {
+  const wrap = byTag(agentsTable, "span").find((s) => cls(s).includes("table-filter-wrap")
+    && (s.textContent || "").includes(label));
+  const optBtn = [...wrap.querySelectorAll(".pop-item")].find((b) => b.textContent === opt);
+  if (!optBtn) throw new Error("no option " + opt + " in " + label);
+  optBtn.click();
 };
-if (dotKind(dev) !== "g") throw new Error("the answering runner is not green");
-if (dotKind(down) !== "r") throw new Error("the down runner is not red");
+pickFilter("Status:", "problems");
+if (arows().length !== 2) throw new Error("the problems filter kept " + arows().length);
+pickFilter("Status:", "all");
+pickFilter("Runner:", "hcc-dev");
+if (arows().length !== 2) throw new Error("the runner filter kept " + arows().length);
+pickFilter("Runner:", "all");
 
-// The runner that answers but keeps no cache says "none" in all three
-// cells: the dash is for a runner that did not answer, and this one did.
-const bare = kept[2];
-const bareNones = byTag(bare, "span").filter((s) => cls(s) === "muted" && s.textContent === "none").length;
-if (bareNones !== 3) throw new Error("the cache-less runner has " + bareNones + " none cells, not 3");
+// The Runners tab: the fleet overview, the disk the cache holds, and the
+// row click landing on the brake.
+byTag(tabBar, "button").find((b) => b.textContent === "Runners").click();
+if (runnersPanel.hidden || !agentsPanel.hidden) throw new Error("the runners tab did not switch");
+const table = runnersPanel.childNodes[1];
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+if (rows().length !== 5) throw new Error("there are " + rows().length + " runner rows, not 5");
+if (!hasText(rows()[0], "build-01")) throw new Error("the problems are not first: " + rows()[0].textContent);
+const dev = rows().find((t) => hasText(t, "hcc-dev"));
+if (!hasText(dev, "2.0 KiB")) throw new Error("the disk cell does not read: " + dev.textContent);
+dev.click();
+if (globalThis.location.hash !== "#/runner/hcc-dev/blocked") throw new Error("the row did not open the brake: " + globalThis.location.hash);
 
-// A mirror that is not configured says so in full: the bare word "none"
-// belongs to the empty cell, not to the state.
-const shelf = kept[4];
-if (!byTag(shelf, "span").some((s) => cls(s) === "muted" && s.textContent === "none configured")) {
-  throw new Error("the unconfigured mirror does not say none configured");
-}
-if (byTag(shelf, "span").some((s) => cls(s) === "muted" && s.textContent === "none")) {
-  throw new Error("the unconfigured mirror wears the empty cell's word");
-}
-
-// The row's menu opens the runner's page or lands on its Images & tools tab.
-const menus = byTag(table, "button").filter((b) => cls(b) === "row-menu");
-if (menus.length !== 5) throw new Error("there are " + menus.length + " row menus, not 5");
-menus[3].click();
-const pop = document.body.querySelectorAll(".row-pop-layer")[0];
-if (!pop) throw new Error("the row menu did not open");
-const items = byTag(pop, "button").map((b) => b.textContent);
-if (items.join("|") !== "Open runner page|Manage tools") throw new Error("the menu holds " + items.join("|"));
-byTag(pop, "button").find((b) => b.textContent === "Manage tools").click();
-if (globalThis.location.hash !== "#/runner/hcc-dev/images") {
-  throw new Error("Manage tools did not deep-link: " + globalThis.location.hash);
-}
-
-// The Mirror filter: problem keeps the two, ok keeps the healthy one.
-const chip = () => byTag(table, "button").find((b) => b.getAttribute("aria-label") === "Mirror:");
-const option = (label) => byTag(table, "button").find((b) => b.textContent === label);
-chip().click();
-option("problem").click();
-kept = rows();
-if (kept.length !== 2) throw new Error("the problem filter kept " + kept.length);
-chip().click();
-option("ok").click();
-kept = rows();
-if (kept.length !== 1 || !hasText(kept[0], "hcc-dev")) throw new Error("the ok filter kept " + kept.length);
-chip().click();
-option("all").click();
-
-// The search finds a runner by name.
-const search = byTag(table, "input").find((i) => i.getAttribute("placeholder") === "Search runners…");
-search.value = "build";
-search.fire("input");
-kept = rows();
-if (kept.length !== 1 || !hasText(kept[0], "build-01")) throw new Error("the search found " + kept.length);
-search.value = "";
-search.fire("input");
-
-// The Packages held header sorts by the count, not by the words: three
-// packages before twelve, which the words would order the other way.
-byTag(table, "button").find((b) => b.getAttribute("title") === "Sort by Packages held").click();
-kept = rows();
-const at3 = kept.findIndex((t) => hasText(t, "3 packages"));
-const at12 = kept.findIndex((t) => hasText(t, "12 packages"));
-if (at3 < 0 || at12 < 0 || at3 > at12) {
-  throw new Error("the held sort put twelve before three: " + at3 + ", " + at12);
-}
-
-// The 5s refresh asks the list and nothing else: the deny lists are asked
-// once per visit, not on every cycle.
+// The 5s refresh asks the list and nothing else: the agents and the deny
+// lists are asked once per visit, not on every cycle.
 calls.length = 0;
 if (cycles.length !== 1) throw new Error("the page did not start its refresh");
 await cycles[0]();
 await settle();
 if (calls.join(";") !== "GET /api/runners") throw new Error("the cycle asked " + calls.join(";"));
 
-// The Tool sets tab: one row per set, its tools as tags, and the note that
-// says where the runner fetches them from.
-byTag(tabBar, "button").find((b) => b.textContent === "Tool sets").click();
-if (!runnersPanel.hidden || setsPanel.hidden) throw new Error("the panels did not follow the tab");
-if (history.url !== "#/tools/sets") throw new Error("the tab did not deep-link: " + history.url);
-// The note sits above the search, as the Secrets page's sets note does.
-if (!setsPanel.childNodes[0].textContent.includes("The runner fetches these")) {
-  throw new Error("the sets note is not above the table");
-}
-const setsTable = setsPanel.childNodes[1];
-const srows = byTag(setsTable, "tr").filter((t) => cls(t).includes("row"));
-if (srows.length !== 5) throw new Error("there are " + srows.length + " sets, not 5");
-if (!hasText(srows[0], "Python") || !hasText(srows[0], "python3") || !hasText(srows[0], "py3-pip")) {
-  throw new Error("the Python set is wrong: " + srows[0].textContent);
-}
-if (!hasText(setsPanel, "The runner fetches these from its mirror when an agent asks for them.")) {
-  throw new Error("the sets note is missing");
-}
+// The deep link: a tab named in the address opens on it.
+globalThis.__page = null;
+await toolsView(ui, "runners");
+await settle();
+const root2 = globalThis.__page;
+if (root2.childNodes[5].hidden || !root2.childNodes[3].hidden) throw new Error("the runners deep link did not open the runners tab");
 
 // No runners at all: the page says so instead of showing an empty table.
 VIEWS = [];
 globalThis.__page = null;
 await toolsView(ui, "runners");
 await settle();
-const root2 = globalThis.__page;
-if (!root2 || !hasText(root2, "No runners yet")) throw new Error("the empty page does not say there are no runners");
+const root3 = globalThis.__page;
+if (!root3 || !hasText(root3, "No runners yet")) throw new Error("the empty page does not say there are no runners");
 console.log("OK");
 `
 
