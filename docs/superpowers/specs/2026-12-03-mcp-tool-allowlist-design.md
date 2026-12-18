@@ -53,7 +53,7 @@ Spec:
 mcp:
   servers:
     - name: gmail
-      url: https://gmail-mcp.internal.alphasix.de/mcp
+      url: https://gmail-mcp.example/mcp
       tools: [search_threads, get_thread, list_labels, add_label, mark_read, create_draft]
 ```
 
