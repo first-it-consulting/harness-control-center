@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,13 +17,16 @@ type Risk int
 
 // Risk levels, from least to most dangerous.
 const (
-	RiskLow Risk = iota
+	RiskSafe Risk = iota
+	RiskLow
 	RiskMedium
 	RiskHigh
 )
 
 func (r Risk) String() string {
 	switch r {
+	case RiskSafe:
+		return "safe"
 	case RiskLow:
 		return "low"
 	case RiskMedium:
@@ -32,73 +36,120 @@ func (r Risk) String() string {
 	}
 }
 
-// Risk scores the harness's permissions. The rules are intentionally
-// simple so the UI can show why a harness got its rating:
+// Risk rates the harness's permissions by explicit rules; the highest
+// matching tier wins and every rule that matched says itself in the
+// reasons, so the rating is never a bare word (ADR-0028):
 //
-//	+1 any network egress     +1 any wildcard egress
-//	+1 any credential         +1 network AND credentials (exfiltration path)
-//	+1 any subagents          +2 private networks
-//	+1 http model endpoint    +1 runs unattended (schedule or loop)
-//	+3 secrets handed to the agent (always high: it can read and send them)
-//	+1 controls other agents  +3 decides approvals for them by its prompt
-//
-// 0 is low, 1-2 medium, 3+ high.
+//	safe    nothing scored: only its model, no other grant at all
+//	low     named hosts besides the model, credentials, subagents,
+//	        a schedule or loop
+//	medium  wildcard hosts, the private network when the model does not
+//	        sit on it, an unencrypted model on a public host, controls
+//	        other agents
+//	high    secrets in the sandbox, wildcard hosts together with
+//	        credentials, decides approvals for other agents
 //
 // A reason may also be said without scoring: some things are worth telling
 // the person deciding whether to start a harness even though they add no
-// risk of their own. Those are marked where they are added.
+// risk of their own. Those are marked where they are added. The model's
+// own plumbing - reaching the model, the credential that talks to it, the
+// private network the model sits on - is said, not scored: it is why the
+// harness exists, and scoring it rated every harness with a model medium
+// or high no matter how little else it could do.
 func (e *Engine) Risk() (Risk, []string) {
 	p := e.h.Spec.Permissions
-	score := 0
+	risk := RiskSafe
 	var why []string
-	bump := func(n int, reason string) {
-		score += n
+	// rate adds a reason and lifts the rating to at least tier.
+	rate := func(tier Risk, reason string) {
+		if tier > risk {
+			risk = tier
+		}
 		why = append(why, reason)
 	}
-	// say is bump without the score.
+	// say adds a reason without lifting the rating.
 	say := func(reason string) { why = append(why, reason) }
-	if len(p.Network.Egress) > 0 {
-		// One pass decides whether anything is wildcarded: a host like
-		// "*.example.com" opens every name under it, which is a different
-		// thing from an allowlist and has to be said differently.
-		wildcard := false
-		for _, r := range p.Network.Egress {
-			if strings.HasPrefix(r.Host, "*.") {
-				wildcard = true
+
+	// The model's own endpoint, to tell the model's plumbing apart from
+	// every other grant.
+	modelHost, modelPort, modelScheme := "", 0, ""
+	if m := e.h.Spec.Model; m != nil {
+		modelScheme, modelHost, modelPort = m.EndpointHostPort()
+	}
+	modelPrivate := modelHost != "" && isPrivateHost(modelHost)
+	// A rule is the model's own when it names the model's host and either
+	// only the model's port or no port list at all: the model's machine and
+	// nothing else.
+	isModelRule := func(r spec.EgressRule) bool {
+		return r.Host == modelHost && (len(r.Ports) == 0 || (len(r.Ports) == 1 && r.Ports[0] == modelPort))
+	}
+	wildcard, named, modelRules, privateNamed := 0, 0, 0, false
+	for _, r := range p.Network.Egress {
+		switch {
+		case r.Host == "*" || strings.HasPrefix(r.Host, "*."):
+			wildcard++
+		case isModelRule(r):
+			modelRules++
+		default:
+			named++
+			if isPrivateHost(r.Host) {
+				privateNamed = true
+			}
+		}
+	}
+	if wildcard > 0 {
+		rate(RiskMedium, "can reach the internet")
+		rate(RiskMedium, "uses wildcard hosts")
+	}
+	if named > 0 {
+		if named == 1 {
+			rate(RiskLow, "can connect to 1 named host")
+		} else {
+			rate(RiskLow, fmt.Sprintf("can connect to %d named hosts", named))
+		}
+	}
+	// The model's own credential is said, not scored: without it the model
+	// cannot answer. Any other credential is a grant of its own.
+	credsModelOnly := false
+	if m := e.h.Spec.Model; m != nil && m.Credential != "" && len(p.Credentials) > 0 {
+		credsModelOnly = true
+		for _, c := range p.Credentials {
+			if c != m.Credential {
+				credsModelOnly = false
 				break
 			}
 		}
-		// The words have to match the grant. An allowlist of named hosts is
-		// not the open internet, and the person deciding whether to start
-		// this should not have to work out which of the two they are looking
-		// at. The score is the same either way: what adds the risk is that the
-		// agent can make outbound connections at all.
-		switch {
-		case wildcard:
-			bump(1, "can reach the internet")
-		case len(p.Network.Egress) == 1:
-			bump(1, "can connect to 1 named host")
-		default:
-			bump(1, fmt.Sprintf("can connect to %d named hosts", len(p.Network.Egress)))
-		}
-		if wildcard {
-			bump(1, "uses wildcard hosts")
-		}
 	}
 	if len(p.Credentials) > 0 {
-		bump(1, "can act with your credentials")
-		if len(p.Network.Egress) > 0 {
-			bump(1, "combines network access with credentials")
+		if credsModelOnly {
+			say("acts with its model's own credential")
+		} else {
+			rate(RiskLow, "can act with your credentials")
+			if wildcard > 0 {
+				// The exfiltration path: roam, and act as the person.
+				rate(RiskHigh, "can reach the internet with your credentials")
+			}
 		}
 	}
 	if len(p.Secrets) > 0 {
-		bump(3, "can read secrets itself (and could send them where it may connect)")
+		rate(RiskHigh, "can read secrets itself (and could send them where it may connect)")
 	}
 	if p.Subagents.Max > 0 {
-		bump(1, "can start subagents")
+		rate(RiskLow, "can start subagents")
 	}
 	if p.Network.AllowPrivateNetworks {
-		bump(2, "can reach your private network")
+		// The grant matters when the model does not sit on that network:
+		// then the agent can reach the person's LAN for reasons of its own.
+		// Private names in the allowlist are named hosts like any other -
+		// the allowlist limits them by name, the flag only decides whether
+		// a name's address is reachable at all.
+		if modelPrivate {
+			if !privateNamed {
+				say("its model is on your own network")
+			}
+		} else {
+			rate(RiskMedium, "can reach your private network")
+		}
 	}
 	if len(p.Tools.Install) > 0 {
 		// Said, but not scored (ADR-0026, ADR-0027): the runner host reaches
@@ -111,30 +162,52 @@ func (e *Engine) Risk() (Risk, []string) {
 		// rating on their own.
 		say("may make the runner fetch packages from its mirror, which may be Alpine's community repository, reviewed less closely than main")
 	}
-	if m := e.h.Spec.Model; m != nil {
-		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
-			bump(1, "talks to its model unencrypted (http)")
+	if modelScheme != "" {
+		// An unencrypted model on the person's own network is said: the
+		// traffic never leaves it. On a public host it scores: prompts,
+		// code and the credential cross someone else's network in clear
+		// text.
+		switch {
+		case modelScheme == "http" && modelPrivate:
+			say("its model is on your own network, unencrypted (http)")
+		case modelScheme == "http":
+			rate(RiskMedium, "talks to its model unencrypted (http)")
+		case modelPrivate:
+			say("its model is on your own network")
+		}
+		if modelRules > 0 {
+			say(fmt.Sprintf("reaches its model at %s:%d", modelHost, modelPort))
 		}
 	}
 	if t := e.h.Spec.Trigger; t.Schedule != "" || t.Loop != nil {
-		bump(1, "runs again and again without anyone watching")
+		rate(RiskLow, "runs again and again without anyone watching")
 	}
 	// A supervisor acts on other agents, and approving for them is the
 	// dangerous half: it decides by a prompt, on text it only read.
 	if su := e.h.Spec.Supervise; su != nil {
-		bump(1, "controls other agents")
+		rate(RiskMedium, "controls other agents")
 		if su.Approve.Enabled {
-			bump(3, "decides approvals for other agents by its prompt")
+			rate(RiskHigh, "decides approvals for other agents by its prompt")
 		}
 	}
-	switch {
-	case score == 0:
-		return RiskLow, why
-	case score <= 2:
-		return RiskMedium, why
-	default:
-		return RiskHigh, why
+	return risk, why
+}
+
+// isPrivateHost says whether a host can only mean a machine on the
+// person's own network: a private or loopback address literal, or a name
+// in a suffix reserved for home and local networks. The proxy decides for
+// real at connection time; this is for the rating's words.
+func isPrivateHost(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate() || ip.IsLoopback()
 	}
+	host = strings.ToLower(host)
+	for _, suffix := range []string{".lan", ".local", ".home.arpa", ".internal"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Explain describes in plain language what the harness can do. It is

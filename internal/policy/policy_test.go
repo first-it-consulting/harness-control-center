@@ -71,8 +71,8 @@ func TestDefaultDeniesEverything(t *testing.T) {
 			t.Errorf("%s: empty reason", name)
 		}
 	}
-	if risk, _ := e.Risk(); risk != RiskLow {
-		t.Errorf("Risk = %v, want low", risk)
+	if risk, _ := e.Risk(); risk != RiskSafe {
+		t.Errorf("Risk = %v, want safe", risk)
 	}
 }
 
@@ -238,11 +238,11 @@ func TestRisk(t *testing.T) {
 		doc  string
 		want Risk
 	}{
-		{"offline", base, RiskLow},
-		{"network only", base + "  permissions: {network: {egress: [{host: a.com}]}}\n", RiskMedium},
-		{"credentials only", base + "  permissions: {credentials: [x]}\n", RiskMedium},
-		{"network and credentials", base + "  permissions: {network: {egress: [{host: a.com}]}, credentials: [x]}\n", RiskHigh},
-		{"private networks", base + "  permissions: {network: {allowPrivateNetworks: true, egress: [{host: nas.lan}]}}\n", RiskHigh},
+		{"offline", base, RiskSafe},
+		{"network only", base + "  permissions: {network: {egress: [{host: a.com}]}}\n", RiskLow},
+		{"credentials only", base + "  permissions: {credentials: [x]}\n", RiskLow},
+		{"network and credentials", base + "  permissions: {network: {egress: [{host: a.com}]}, credentials: [x]}\n", RiskLow},
+		{"private networks", base + "  permissions: {network: {allowPrivateNetworks: true, egress: [{host: nas.lan}]}}\n", RiskMedium},
 		{"everything", granted, RiskHigh},
 	}
 	for _, tt := range tests {
@@ -251,8 +251,8 @@ func TestRisk(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("Risk = %v (%v), want %v", got, why, tt.want)
 			}
-			if got != RiskLow && len(why) == 0 {
-				t.Error("non-low risk without reasons")
+			if got != RiskSafe && len(why) == 0 {
+				t.Error("non-safe risk without reasons")
 			}
 		})
 	}
@@ -276,11 +276,122 @@ func TestRiskNamesWhatTheNetworkGrantIs(t *testing.T) {
 		!slices.Contains(why, "uses wildcard hosts") {
 		t.Errorf("a wildcard still says what it opens: %v", why)
 	}
-	// The words changed, the score did not.
-	for _, doc := range []string{one, two, wide} {
-		if r, why := mustEngine(t, doc).Risk(); r != RiskMedium {
-			t.Errorf("the wording changed the score (%v): %v", why, doc)
+	// The words changed, the tiers moved with the rules (ADR-0028): an
+	// allowlist of named hosts is low, a wildcard is medium.
+	for doc, want := range map[string]Risk{one: RiskLow, two: RiskLow, wide: RiskMedium} {
+		if r, why := mustEngine(t, doc).Risk(); r != want {
+			t.Errorf("the wording changed the tier (%v), want %s: %v", why, want, doc)
 		}
+	}
+}
+
+// The model's own plumbing, said without scoring: its host and port in the
+// allowlist, the credential that talks to it, the network it sits on.
+const modelOnLan = `  model: {name: m, endpoint: 'http://nas.lan:11434', credential: llm}
+  permissions:
+    credentials: [llm]
+    network:
+      allowPrivateNetworks: true
+      egress: [{host: nas.lan, ports: [11434]}]
+`
+
+const modelOnPublic = `  model: {name: m, endpoint: 'https://api.anthropic.com', credential: anthropic}
+  permissions:
+    credentials: [anthropic]
+    network: {egress: [{host: api.anthropic.com}]}
+`
+
+// TestRiskTiers pins the four levels on harnesses shaped like the ones
+// people actually run, and the boundary of every rule (ADR-0028): the
+// model's plumbing is said without scoring, every other grant rates, and
+// the highest matching tier wins.
+func TestRiskTiers(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+		want Risk
+		says []string // reasons that must be said, scored or not
+	}{
+		{"nothing at all", base, RiskSafe, nil},
+		{"hello-offline", base + modelOnLan, RiskSafe, []string{
+			"its model is on your own network, unencrypted (http)",
+			"acts with its model's own credential",
+			"reaches its model at nas.lan:11434",
+		}},
+		{"write-me-poem", base + modelOnPublic, RiskSafe, []string{
+			"acts with its model's own credential",
+			"reaches its model at api.anthropic.com:443",
+		}},
+		{"tree-version", base + strings.Replace(modelOnPublic,
+			"network: {egress: [{host: api.anthropic.com}]}",
+			"network: {egress: [{host: api.anthropic.com}]}\n    tools: {install: [tree]}", 1), RiskSafe,
+			[]string{"may make the runner fetch packages"}},
+		{"ping-truenas", base + strings.Replace(strings.Replace(modelOnLan,
+			"credentials: [llm]", "credentials: [llm, truenas]", 1),
+			"egress: [{host: nas.lan, ports: [11434]}]",
+			"egress: [{host: nas.lan, ports: [11434]}, {host: truenas.lan}]", 1), RiskLow, []string{
+			"can connect to 1 named host",
+			"can act with your credentials",
+		}},
+		{"my-harness", base + "  permissions:\n    secrets: [{name: db-password, env: PGPASSWORD}]\n", RiskHigh,
+			[]string{"can read secrets itself"}},
+		// The model's host listed in the allowlist twice is still the
+		// model's own plumbing, not a second grant.
+		{"model host listed twice", base + strings.Replace(modelOnLan,
+			"egress: [{host: nas.lan, ports: [11434]}]",
+			"egress: [{host: nas.lan, ports: [11434]}, {host: nas.lan, ports: [11434]}]", 1), RiskSafe, nil},
+		// A credential that serves more than the model is a grant of its
+		// own, even when the model's plumbing is otherwise said.
+		{"credential for the model and another host", base + strings.Replace(modelOnLan,
+			"credentials: [llm]", "credentials: [llm, gitlab]", 1), RiskLow,
+			[]string{"can act with your credentials"}},
+		// A wildcard that covers the model's host is still a wildcard.
+		{"wildcard covering the model host", base + `  model: {name: m, endpoint: 'http://llm.example.com:4000', credential: llm}
+  permissions:
+    credentials: [llm]
+    network: {egress: [{host: "*.example.com", ports: [4000]}]}
+`, RiskMedium, []string{
+			"can reach the internet",
+			"uses wildcard hosts",
+		}},
+		// The model's plumbing is said only while it stays the model's:
+		// http to a model on a public host crosses someone else's network.
+		{"unencrypted model on a public host", base + strings.Replace(strings.Replace(modelOnPublic,
+			"https://api.anthropic.com", "http://api.anthropic.com", 1),
+			"network: {egress: [{host: api.anthropic.com}]}",
+			"network: {egress: [{host: api.anthropic.com, ports: [80]}]}", 1), RiskMedium,
+			[]string{"talks to its model unencrypted (http)"}},
+		// The exfiltration path: roam, and act as the person.
+		{"wildcard with credentials", base + "  permissions: {network: {egress: [{host: \"*.example.com\"}]}, credentials: [x]}\n", RiskHigh,
+			[]string{"can reach the internet with your credentials"}},
+		// The private grant rates when the model does not sit on it.
+		{"private network without a model on it", base + "  permissions: {network: {allowPrivateNetworks: true, egress: [{host: nas.lan}]}}\n", RiskMedium,
+			[]string{"can reach your private network"}},
+		{"subagents", base + "  permissions: {subagents: {max: 1}}\n", RiskLow, []string{"can start subagents"}},
+		{"schedule", base + "  trigger: {schedule: '0 2 * * *'}\n", RiskLow, []string{"runs again and again without anyone watching"}},
+		{"controls other agents", base + strings.Replace(modelOnPublic,
+			"  permissions:", "  session: {}\n  permissions:", 1) + "  supervise: {maxStarts: 1}\n", RiskMedium,
+			[]string{"controls other agents"}},
+		{"decides approvals", base + strings.Replace(modelOnPublic,
+			"  permissions:", "  session: {}\n  permissions:", 1) + "  supervise: {maxStarts: 1, approve: {enabled: true, maxPerDay: 7}}\n", RiskHigh,
+			[]string{"decides approvals for other agents by its prompt"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, why := mustEngine(t, tt.doc).Risk()
+			if got != tt.want {
+				t.Errorf("Risk = %v (%v), want %v", got, why, tt.want)
+			}
+			joined := strings.Join(why, " | ")
+			for _, want := range tt.says {
+				if !strings.Contains(joined, want) {
+					t.Errorf("the rating does not say %q: %v", want, why)
+				}
+			}
+			if got != RiskSafe && len(why) == 0 {
+				t.Error("a rating without reasons")
+			}
+		})
 	}
 }
 
@@ -389,7 +500,9 @@ const modelHarness = base + `
 func TestModelEndpointMustBeAllowed(t *testing.T) {
 	e := mustEngine(t, modelHarness)
 	risk, why := e.Risk()
-	if risk != RiskHigh || !slices.Contains(why, "talks to its model unencrypted (http)") {
+	// The model is on a public host over http: the clear text crosses
+	// someone else's network, so this scores (ADR-0028).
+	if risk != RiskMedium || !slices.Contains(why, "talks to its model unencrypted (http)") {
 		t.Errorf("risk %v %v", risk, why)
 	}
 	explained := strings.Join(e.Explain(), "\n")
@@ -423,7 +536,7 @@ func TestExplainTriggers(t *testing.T) {
 			t.Errorf("loop explanation missing %q:\n%s", want, text)
 		}
 	}
-	if risk, why := e.Risk(); risk != RiskMedium || !slices.Contains(why, "runs again and again without anyone watching") {
+	if risk, why := e.Risk(); risk != RiskLow || !slices.Contains(why, "runs again and again without anyone watching") {
 		t.Errorf("loop risk = %s %v", risk, why)
 	}
 	e = mustEngine(t, base+"  trigger: {schedule: '0 2 * * *'}\n")
@@ -546,7 +659,7 @@ func TestSecretsAreHighRiskAndExplained(t *testing.T) {
 
 func TestEnvIsExplainedWithoutRisk(t *testing.T) {
 	e := mustEngine(t, base+"  env: {REGION: eu, DB_HOST: db.lan}\n")
-	if risk, why := e.Risk(); risk != RiskLow {
+	if risk, why := e.Risk(); risk != RiskSafe {
 		t.Errorf("risk %v %v", risk, why)
 	}
 	if got := strings.Join(e.Explain(), "\n"); !strings.Contains(got, "Sets the environment variables DB_HOST, REGION for the agent (not secret") {

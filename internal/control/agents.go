@@ -35,6 +35,9 @@ type AgentView struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Risk        string `json:"risk,omitempty"`
+	// RiskWhy are the reasons behind Risk, in the engine's own words: the
+	// list shows them in the tooltip so the word is never bare (ADR-0028).
+	RiskWhy []string `json:"riskWhy,omitempty"`
 	// Model is the model the agent runs, from its harness: the list shows it
 	// because "which model is this?" is one of the first questions asked.
 	Model  string `json:"model,omitempty"`
@@ -150,6 +153,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			Name:        e.Name,
 			Description: e.Description,
 			Risk:        e.Risk,
+			RiskWhy:     e.RiskWhy,
 			Model:       e.Model,
 			Target:      e.Target,
 			Tools:       e.Tools,

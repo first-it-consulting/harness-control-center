@@ -104,7 +104,7 @@ func TestRunWithYes(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 	}
-	for _, want := range []string{"Risk: low", "Started job job-", "running", "succeeded after", "--- console ---", "HCC-GUEST-UP"} {
+	for _, want := range []string{"Risk: safe", "Started job job-", "running", "succeeded after", "--- console ---", "HCC-GUEST-UP"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}

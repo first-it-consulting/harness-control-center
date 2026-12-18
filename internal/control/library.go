@@ -35,6 +35,9 @@ type Entry struct {
 	Runtime     string `json:"runtime,omitempty"`
 	Target      string `json:"target,omitempty"`
 	Risk        string `json:"risk,omitempty"`
+	// RiskWhy are the reasons behind Risk, in the engine's own words: a
+	// list shows them beside the word so the rating is never bare (ADR-0028).
+	RiskWhy []string `json:"riskWhy,omitempty"`
 	// Model is the identifier of the model the harness runs, so a list of
 	// agents can say which model each one uses without reading every file
 	// a second time.
@@ -87,8 +90,9 @@ func (l *Library) List() ([]Entry, error) {
 			}
 			e.Tools = h.Spec.Permissions.Tools.Install
 			if eng, perr := policy.New(h); perr == nil {
-				risk, _ := eng.Risk()
+				risk, why := eng.Risk()
 				e.Risk = risk.String()
+				e.RiskWhy = why
 			}
 		} else {
 			e.Error = err.Error()

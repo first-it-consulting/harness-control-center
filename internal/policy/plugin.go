@@ -10,21 +10,26 @@ import (
 
 // ExplainPlugin describes in plain language what a plugin is and may do,
 // with a risk rating: shown before it is installed (ADR-0013). Its
-// sandbox's permissions are rated like a harness's, and a notifier gets
-// one more point: it sees every job on the runner.
+// sandbox's permissions are rated by the same rules as a harness's
+// (ADR-0028), and a notifier rates at least medium on top: it sees every
+// job on the runner.
 func ExplainPlugin(p *spec.Plugin) (Risk, []string, []string) {
 	h, err := p.Harness("local")
 	if err != nil {
 		return RiskHigh, []string{"invalid manifest"}, []string{err.Error()}
 	}
 	e := &Engine{h: h}
-	_, why := e.Risk()
-	score := len(why)
+	risk, why := e.Risk()
 	s := p.Spec
 	var lines []string
 	switch s.Type {
 	case spec.PluginNotifier:
-		score++
+		// A notifier is told about every job on the runner: it reads what
+		// every agent on it wrote and sent, which is more than any one
+		// harness grants itself, so it rates at least medium (ADR-0028).
+		if risk < RiskMedium {
+			risk = RiskMedium
+		}
 		why = append(why, "learns about every job on the runner")
 		lines = append(lines, fmt.Sprintf("A notifier: is told about %s, for every job on the runner (with harness names, "+
 			"states and messages, some written by agents), and passes that on. Each batch runs for at most %s.",
@@ -42,13 +47,6 @@ func ExplainPlugin(p *spec.Plugin) (Risk, []string, []string) {
 			l = strings.ReplaceAll(l, "The agent never sees", "The plugin never sees")
 			lines = append(lines, strings.ReplaceAll(l, "The agent cannot install", "The plugin cannot install"))
 		}
-	}
-	risk := RiskHigh
-	switch {
-	case score == 0:
-		risk = RiskLow
-	case score <= 2:
-		risk = RiskMedium
 	}
 	return risk, why, lines
 }
