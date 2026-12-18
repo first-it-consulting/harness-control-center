@@ -67,7 +67,7 @@ export function kindOf(srv) {
 
 // isSSE says whether the server speaks SSE: the transport the relay
 // cannot filter, so it carries no tool list and cannot be probed.
-const isSSE = (srv) => srv.type === "sse";
+export const isSSE = (srv) => srv.type === "sse";
 
 // hostOf is a remote server's host name, for the sentences that name it.
 function hostOf(url) {

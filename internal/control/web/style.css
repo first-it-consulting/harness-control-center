@@ -1048,6 +1048,11 @@ input.ports { max-width: 8rem; }
    card wears, on a button so it stays a button. */
 .link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: none; cursor: pointer; font: inherit; }
 .link-button:hover, .link-button:focus-visible { text-decoration: underline; }
+/* The picker's filter row: the search takes the room it can, the two
+   selects keep their own, and on a phone the row wraps instead of
+   pushing past the frame. */
+.picker-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+.picker-filters > input { flex: 1 1 10rem; min-width: 0; }
 /* The quiet link: a link in a table cell that is not a call to action.
    The text colour, the underline only on hover - the way the Tools page
    links a runner's name. */
