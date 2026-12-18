@@ -285,6 +285,23 @@ func TestImportMCPServers(t *testing.T) {
 		}
 	})
 
+	t.Run("a token in the URL never surfaces", func(t *testing.T) {
+		for _, tt := range []struct{ raw, token, want string }{
+			{"https://x.example.com/mcp?api_key=ghpquerytok", "ghpquerytok", "the query carries a token"},
+			{"https://x.example.com/mcp?v=1", "", "must not contain credentials, a query or a fragment"},
+			{"https://usr:ghpusertok@x.example.com/mcp", "ghpusertok", "put the password in a credential"},
+			{"https://x.example.com/ghppathtok /seg", "ghppathtok", "url is not valid"},
+		} {
+			err := importFail(t, `{"mcpServers":{"x":{"type":"http","url":"`+tt.raw+`"}}}`)
+			if !strings.Contains(err, tt.want) {
+				t.Errorf("url %s: error = %q, want it to say %q", tt.raw, err, tt.want)
+			}
+			if tt.token != "" && strings.Contains(err, tt.token) {
+				t.Errorf("url %s: the error carries the token: %q", tt.raw, err)
+			}
+		}
+	})
+
 	t.Run("streamable-http is read as http", func(t *testing.T) {
 		res := importOK(t, `{"mcpServers":{"jira":{"type":"streamable-http","url":"https://jira.example.com/mcp"}}}`)
 		if len(res.Servers) != 1 || res.Servers[0].Type != "http" || res.Servers[0].Transport() != "http" {

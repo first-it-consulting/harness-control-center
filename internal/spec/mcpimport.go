@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/first-it-consulting/harness-control-center/internal/mcp"
@@ -36,6 +38,58 @@ func jsonFaultOffset(data []byte) int {
 		return int(syn.Offset)
 	}
 	return 0
+}
+
+// importURLMsg checks a remote server's URL the way the validator does,
+// in sentences that never quote it: the validator's parse error carries
+// the whole URL and its path error the path, and a pasted URL is where
+// tokens hide. It returns "" when the URL passes. The host name may be
+// named in what comes back: it is a routing name, not a value.
+func importURLMsg(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "url is not valid"
+	}
+	switch {
+	case u.Scheme != "https":
+		return "must be an https:// URL"
+	case u.User != nil:
+		return "put the password in a credential"
+	case u.RawQuery != "" || u.Fragment != "" || u.Opaque != "":
+		if importTokenQuery(u.RawQuery) {
+			// The broker adds a credential as a header, never as a
+			// query parameter - an https CONNECT proxy never sees the
+			// query at all - so the parameter is refused, not moved.
+			return "the query carries a token: put it in a credential (the runner adds it as a header), and drop the parameter"
+		}
+		return "must not contain credentials, a query or a fragment"
+	case !urlPathRe.MatchString(u.EscapedPath()):
+		return "url is not valid"
+	}
+	if err := ValidateEgressHost(NormalizeHost(u.Hostname()), false); err != nil {
+		return err.Error()
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "port must be a number between 1 and 65535"
+		}
+	}
+	return ""
+}
+
+// importTokenQuery says whether a URL query carries a parameter whose
+// name looks like a credential's: key, token, secret, auth, password.
+func importTokenQuery(query string) bool {
+	values, _ := url.ParseQuery(query)
+	for name := range values {
+		l := strings.ToLower(name)
+		if strings.Contains(l, "key") || strings.Contains(l, "token") ||
+			strings.Contains(l, "secret") || strings.Contains(l, "auth") ||
+			strings.Contains(l, "password") {
+			return true
+		}
+	}
+	return false
 }
 
 // ImportResult is what ImportMCPServers read from a pasted mcpServers
@@ -164,7 +218,14 @@ func ImportMCPServers(data []byte) (ImportResult, error) {
 		// permissions: the import does not know the harness that will
 		// use the server, and deny by default until it does.
 		n := len(errs)
+		// importServer checked a remote server's URL itself, in
+		// sentences that never quote it; the validator's own URL errors
+		// can quote it, and say nothing the check did not.
+		remoteURL := s.URL != "" && (s.Transport() == "http" || s.Transport() == "sse")
 		validateMCP(&MCP{Servers: []MCPServer{s}}, &Permissions{}, nil, func(path, format string, args ...any) {
+			if remoteURL && strings.HasSuffix(path, ".url") {
+				return
+			}
 			rest := strings.TrimPrefix(path, "spec.mcp.servers[0]")
 			if rest == path {
 				// Not a per-server path; the import bounds itself.
@@ -275,6 +336,19 @@ func importServer(st *importState, original, name string, raw json.RawMessage) (
 	case "streamable-http", "streamableHttp":
 		st.res.Notes = append(st.res.Notes, fmt.Sprintf("%s: type %s is read as http", original, s.Type))
 		s.Type = "http"
+	}
+	// A remote server's URL is checked here, in sentences that never
+	// quote it: a pasted URL is exactly where a token hides (a query
+	// parameter, userinfo, a path), and the validator's own words can
+	// carry it - a parse error the whole URL, an "invalid path" the
+	// path. The import's check stands in for all of the validator's URL
+	// errors for such a server (ImportMCPServers drops those).
+	if s.URL != "" {
+		if t := s.Transport(); t == "http" || t == "sse" {
+			if msg := importURLMsg(s.URL); msg != "" {
+				add(".url", msg)
+			}
+		}
 	}
 	importEnv(st, add, &s, obj["env"])
 	importHeaders(st, add, &s, obj["headers"])
