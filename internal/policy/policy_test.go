@@ -326,9 +326,10 @@ func TestRiskTiers(t *testing.T) {
 			"network: {egress: [{host: api.anthropic.com}]}",
 			"network: {egress: [{host: api.anthropic.com}]}\n    tools: {install: [tree]}", 1), RiskSafe,
 			[]string{"may make the runner fetch packages"}},
-		// A named private host is scored with the grant: the flag reaches
-		// the whole LAN, not just the names in the allowlist, so a private
-		// model with a named private host beside it is not low (ADR-0028).
+		// A named private host is scored with the grant: the flag lifts the
+		// proxy's resolved-IP check, not the allowlist, so any allowed name
+		// may answer a private address - a private model with a named
+		// private host beside it is not low (ADR-0028).
 		{"ping-truenas", base + strings.Replace(strings.Replace(modelOnLan,
 			"credentials: [llm]", "credentials: [llm, truenas]", 1),
 			"egress: [{host: nas.lan, ports: [11434]}]",
