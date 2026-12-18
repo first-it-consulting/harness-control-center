@@ -1,23 +1,41 @@
 # Harness Control Center
 
-> **Status: pre-alpha.** The harness spec, policy engine, Firecracker
-> sandbox, runner daemon, CLI, egress proxy, credential broker and the
-> Claude Code runtime work: an agent runs in a confined microVM, reaches
-> exactly the hosts its harness allows, and uses credentials it never
-> sees, within a token budget enforced at the proxy. Its files come back
-> as a sanitized archive. Harnesses can run on a schedule or in a loop, and
-> ask a human before chosen actions (approval gates). The
-> web UI (`hcc control serve`) manages harnesses, schedules, runners and
-> jobs.
-> "Harness Control Center" is a working codename.
+> [!WARNING]
+> **Alpha software - not for production.** Expect breaking changes: the
+> harness format, the web UI and the runner protocol can change between
+> versions, and your data or settings may need to be redone when you
+> upgrade. If something breaks or misbehaves, please
+> [open an issue](https://github.com/first-it-consulting/harness-control-center/issues).
 
 Run AI agents on your own machines, safely, without being an expert.
+
+"Harness Control Center" is a working codename.
 
 You describe a task in plain words. The Control Center turns it into a
 **harness**: the task plus exactly what the agent may do, where it runs,
 when it runs, and how much it may spend. A **runner** on your computer or
 on your own server starts the agent in a sandbox and stops it when a limit is hit.
 You watch every agent, its logs and its spending in one place.
+
+## What works today
+
+The harness spec, policy engine, Firecracker sandbox, runner daemon, CLI,
+egress proxy, credential broker and the Claude Code runtime work: an agent
+runs in a confined microVM, reaches exactly the hosts its harness allows,
+and uses credentials it never sees, within a token budget enforced at the
+proxy. Its files come back as a sanitized archive. Harnesses can run on a
+schedule or in a loop, and ask a human before chosen actions (approval
+gates). The web UI (`hcc control serve`) manages harnesses, schedules,
+runners and jobs.
+
+Not done yet:
+
+- **The MCP servers catalogue.** Standard MCP server definitions (stdio
+  commands with secrets in the environment, SSE, per-server egress) are
+  still being built; today a harness names remote servers by URL and
+  installed plugins only.
+- **Plugins install in the UI.** The runner page lists installed plugins,
+  but there is no install button yet.
 
 ## Safety model, in one paragraph
 

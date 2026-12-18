@@ -128,3 +128,7 @@ release:
   # A hand-run rebuild of a release (reproducible: the same bytes) may
   # replace what an earlier, partly failed run uploaded.
   replace_existing_artifacts: true
+  # Alpha: every release is a pre-release, as release-please also marks it
+  # ("prerelease" in release-please-config.json). Tags are plain vX.Y.Z, so
+  # `auto` would not mark them. Remove when the project leaves alpha.
+  prerelease: true
