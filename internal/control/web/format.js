@@ -53,6 +53,15 @@ export function fmtTime(s, locale) {
   return isNaN(d) ? NO_AGE : d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
 
+// fmtTimeSecs is fmtTime with seconds: the moments a list has to tell
+// apart when two of them share a minute ("9:42:05 AM" beside "9:42 AM"
+// would be two words for one minute).
+export function fmtTimeSecs(s, locale) {
+  if (!s) return NO_AGE;
+  const d = new Date(s);
+  return isNaN(d) ? NO_AGE : d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
 // relTime says when something last happened in the words the mockup uses:
 // "now", "N min ago", a time of day, "yesterday", or the date. A dash for
 // nothing at all. The clock is a parameter so the page can hand over the
@@ -82,20 +91,32 @@ export function relTime(s, fmt, justNow) {
 // and a time that is today must not wear one. `now` and `locale` are
 // parameters so a test can pin the answer; pages pass neither.
 export function fmtWhen(s, now, locale) {
+  return whenWith(s, now, locale, fmtTime);
+}
+
+// fmtWhenSecs is fmtWhen with seconds on the clock: for the lists that
+// wear two moments of the same minute and must not wear one word twice.
+export function fmtWhenSecs(s, now, locale) {
+  return whenWith(s, now, locale, fmtTimeSecs);
+}
+
+// whenWith is fmtWhen's shape with the clock as a parameter: the date a
+// moment needs is the same whatever precision the clock wears.
+function whenWith(s, now, locale, clock) {
   if (!s) return NO_AGE;
   const d = new Date(s);
   if (isNaN(d)) return NO_AGE;
   const at = now ? new Date(now) : new Date();
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
   const diff = Math.round((day(d) - day(at)) / 86400000);
-  const clock = fmtTime(d, locale);
-  if (diff === 0) return clock;
+  const said = clock(d, locale);
+  if (diff === 0) return said;
   if (diff === 1 || diff === -1) {
     const rel = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(diff, "day");
-    return rel + " " + clock;
+    return rel + " " + said;
   }
-  if (diff > -7 && diff < 7) return d.toLocaleDateString(locale, { weekday: "short" }) + " " + clock;
-  return d.toLocaleDateString(locale, { month: "short", day: "numeric" }) + ", " + clock;
+  if (diff > -7 && diff < 7) return d.toLocaleDateString(locale, { weekday: "short" }) + " " + said;
+  return d.toLocaleDateString(locale, { month: "short", day: "numeric" }) + ", " + said;
 }
 
 // fmtUsage says a job's metered usage the way every page wears it: the

@@ -52,6 +52,26 @@ function tokensWord(n) {
   return n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
 }
 
+// needsYouSubline says what the "Needs you" figure counts, in words: the
+// figure is the number of agents that wait for you, and the subline the
+// open sessions that wait across them - "5 sessions across 2 agents" - so
+// the two never disagree the way "2" beside "2 sessions wait for you"
+// did while five sessions waited. One session waiting keeps the plain
+// words; a need without a session (an approval, say) says the agents.
+// Approvals are named beside the sentence when there are any.
+function needsYouSubline(needs, approvals) {
+  if (!needs.length) return "nobody is waiting";
+  const sessions = needs.reduce((n, a) => n + (a.waiting || 0), 0);
+  const tail = approvals
+    ? " · " + approvals + (approvals === 1 ? " approval waiting" : " approvals waiting")
+    : "";
+  if (!sessions) return needs.length + (needs.length === 1 ? " agent waits for you" : " agents wait for you") + tail;
+  if (sessions === 1 && needs.length === 1) return "1 session waits for you" + tail;
+  if (sessions === 1) return "1 session across " + needs.length + " agents" + tail;
+  if (needs.length === 1) return sessions + " sessions wait for you" + tail;
+  return sessions + " sessions across " + needs.length + " agents" + tail;
+}
+
 export function agentsView(deps, opts) {
   const { h, api, fmtTime, say, fail, crumb, remote, confirmRun } = deps;
   const root = opts.root;
@@ -126,7 +146,14 @@ export function agentsView(deps, opts) {
         key: "last", label: "Last run",
         render: (a) => {
           const [kind, word, dotKind] = lastRun(a);
-          return h("span", { class: "pill " + kind }, dot(h, dotKind), word);
+          // Several sessions waiting for you is more than the pill's word:
+          // the count rides beside it in muted words, as in the sidebar's
+          // row, and one - or none - wears nothing.
+          return h("span", { class: "nowrap" },
+            h("span", { class: "pill " + kind }, dot(h, dotKind), word),
+            a.waiting > 1
+              ? h("span", { class: "muted", title: a.waiting + " open sessions" }, " · " + a.waiting + " open")
+              : null);
         },
       },
       {
@@ -211,9 +238,7 @@ export function agentsView(deps, opts) {
       },
       {
         label: "Needs you", value: String(needs.length), cls: needs.length ? "warn" : "",
-        sub: approvals
-          ? approvals + (approvals === 1 ? " approval waiting" : " approvals waiting")
-          : "nobody is waiting",
+        sub: needsYouSubline(needs, approvals),
       },
       {
         label: "Runs today", value: String(ranToday.length),

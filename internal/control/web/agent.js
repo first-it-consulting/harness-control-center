@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, plainState } from "./states.js";
-import { fmtUsage } from "./format.js";
+import { fmtUsage, fmtWhenSecs as fmtWhenSecsDefault } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
 import { freeSlots, openSessions, queuedReasonPlain } from "./slots.js";
@@ -43,8 +43,15 @@ export const TAB_IDS = TABS.map((t) => t.id);
 // lose unsaved work: one slot, replaced by each mount, so a page that is
 // gone never answers for a page that is not.
 let leaveGuard = null;
+// followAddress is the same slot for the other half of the address: a
+// session chip is a link, and the browser walks to it without remounting
+// the page, so the mounted page re-reads the runner and the job from it.
+let followAddress = null;
 if (typeof window !== "undefined" && window.addEventListener) {
-  window.addEventListener("hashchange", () => { if (leaveGuard) leaveGuard(); });
+  window.addEventListener("hashchange", () => {
+    if (leaveGuard) leaveGuard();
+    if (followAddress) followAddress();
+  });
 }
 
 // setKids replaces a node's children, skipping the empty ones: the editor
@@ -134,7 +141,7 @@ export function agentHash(job) {
 // is the run the page would have begun. getKnown answers the job the caller
 // last saw this agent on - the page reads its own, the list reads its row.
 export function makeAgentRunner(deps) {
-  const { api, say, fail, harness, remote, confirmRun, getKnown } = deps;
+  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted } = deps;
 
   // get runs one call and answers fallback instead of throwing: one dead
   // runner must not blank the answer.
@@ -244,6 +251,10 @@ export function makeAgentRunner(deps) {
       }
       say("Started.");
       location.hash = agentHash({ harness, runner: r.runner, id: r.id });
+      // The start answer is the page's cue to read again at once: the
+      // address follows it, and a page that was settled and stopped its
+      // poll must not stay frozen on the run that just ended.
+      if (onStarted) onStarted(r);
     } catch (err) {
       if (err && err.data && err.data.needPassword) {
         // Its credentials are copied to the runner first, which may need a
@@ -304,7 +315,7 @@ function isMarkerLine(line) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
   let description = null; // read once: the harness description rarely moves
@@ -398,11 +409,33 @@ export function agentView(deps, opts) {
 
   let busy = false;
 
+  // wakePage is what a change on this page answers with: read the page
+  // again, and wake the poll if it has stopped. A settled page stops its
+  // poll (app.js), so a run begun from here - or an address walked to -
+  // must wake it again, or the new run is read once and then frozen.
+  function wakePage() {
+    load().catch(() => {});
+    if (wake) wake();
+  }
+
+  // The start answer names the run that began: the page follows it at once,
+  // so the new job is what is read next - and the address that follows it
+  // finds the page already there.
+  function onStarted(r) {
+    if (r && r.runner) {
+      runner = r.runner;
+      id = r.id;
+      sessionMounted = null;
+    }
+    wakePage();
+  }
+
   // The Run now path, shared with the All agents list's row menu: the page
   // reads its own last job for where the run would go.
   const { runNow } = makeAgentRunner({
     api, say, fail, harness, remote, confirmRun,
     getKnown: () => known,
+    onStarted,
   });
 
   // load reads the page again. One at a time: a runner that answers slower
@@ -556,6 +589,33 @@ export function agentView(deps, opts) {
     });
   }
   leaveGuard = guardLeave;
+
+  // followAddressNow re-reads the address into the mounted page: a session
+  // chip links to #/agent/<name>/<runner>/<id>, and by the time a
+  // hashchange fires the browser has already walked there - without this
+  // the conversation keeps the job the page mounted with until a reload.
+  // The old conversation's own loops stop when the panel replaces them.
+  function followAddressNow() {
+    if (!root.isConnected) return;
+    let parts;
+    try {
+      parts = (location.hash || "").replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+    } catch {
+      return; // a malformed address names nothing; the page keeps what it has
+    }
+    if (parts[0] !== "agent" || parts[1] !== harness) return;
+    // A word that names a tab is the tab's own business (the route answers
+    // it with a setTab); only a runner and a job name a conversation.
+    if (TAB_IDS.includes(parts[2])) return;
+    const r = parts[2] || "";
+    const i = parts[3] || "";
+    if (r === runner && i === id) return;
+    runner = r;
+    id = i;
+    sessionMounted = null;
+    wakePage();
+  }
+  followAddress = followAddressNow;
 
   // drawSettings mounts the edit form once, the first time the Settings
   // tab is worn: the form reads a dozen things and a person who never
@@ -825,17 +885,30 @@ export function agentView(deps, opts) {
     const open = openSessions(mine, harness);
     if (!open.length) { openSlot.replaceChildren(); return; }
     const shown = known && known.id ? known.id : "";
+    // Two sessions started in the same minute would wear the same word on
+    // their chips, and a row of identical chips is a row nobody clicks with
+    // intent. When a minute wears two sessions, the chips of that minute
+    // wear seconds too. The shown chip is plain text inside its ring: it is
+    // not a way out, it is where you already are.
+    const minutes = open.map((j) => {
+      const d = new Date(j.started || j.created || 0);
+      return isNaN(d) ? "" : d.toDateString() + " " + d.getHours() + ":" + d.getMinutes();
+    });
+    const clash = minutes.some((m, i) => m !== "" && minutes.indexOf(m) !== i);
     openSlot.replaceChildren(h("p", { class: "agent-open-line" },
       h("span", {}, open.length + (open.length === 1 ? " open session:" : " open sessions:")),
       ...open.map((j) => {
-        const at = fmtWhen(j.started || j.created);
+        const at = clash ? fmtWhenSecs(j.started || j.created) : fmtWhen(j.started || j.created);
         const isShown = j.id === shown;
         return h("span", { class: "agent-open-chip" + (isShown ? " shown" : "") },
-          h("a", {
-            class: "agent-open-time",
-            href: agentHash({ harness, runner: j.runner, id: j.id }),
-            title: "Show the conversation of the session that started " + at,
-          }, dot(h, "y"), " " + at + (isShown ? " shown" : "")),
+          isShown
+            ? h("span", { class: "agent-open-time", title: "This is the conversation shown." },
+              dot(h, "y"), " " + at + " shown")
+            : h("a", {
+              class: "agent-open-time",
+              href: agentHash({ harness, runner: j.runner, id: j.id }),
+              title: "Show the conversation of the session that started " + at,
+            }, dot(h, "y"), " " + at),
           h("button", {
             class: "agent-open-end pill-hit", type: "button",
             "aria-label": "End the session that started " + at,
