@@ -447,11 +447,11 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head { margin-bottom: 0; }
-.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
 .models-root .table-search { flex: 0 1 300px; }
@@ -851,6 +851,12 @@ textarea.yaml {
   width: 100%; min-height: 32rem; resize: vertical; padding: 0.75rem; border-radius: var(--radius);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); tab-size: 2;
 }
+/* The paste box: as tall as its rows, no more, so the preview under it
+   stays in the window at a laptop's height. */
+textarea.paste {
+  width: 100%; resize: vertical; padding: 0.75rem; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
 ul.explain { padding-left: 1.1rem; margin: 0.5rem 0; }
 ul.explain li { margin: 0.3rem 0; }
 /* The check panel's two readings wear two heads: the reasons under their
@@ -1024,6 +1030,16 @@ input.ports { max-width: 8rem; }
 .list-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .list-row > .actions { flex: 0 0 auto; margin: 0; }
 .small { font-size: 0.85rem; }
+/* A tool is a name and a sentence: one line each, the sentence muted,
+   both cut with an ellipsis and the whole sentence in the title, so a
+   server with forty tools stays a card and not a scroll. */
+.tool-row { display: flex; align-items: baseline; gap: 10px; min-width: 0;
+  padding: 8px 1rem; border-top: 1px solid var(--border); }
+.tool-row:first-child { border-top: none; }
+.tool-row .tool-name { flex: 0 1 auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-row .tool-desc { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 0.85rem;
+  line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The mockup's mono is 12px everywhere it appears, table or card. */
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
   white-space: pre-wrap; }
@@ -1032,6 +1048,11 @@ input.ports { max-width: 8rem; }
    card wears, on a button so it stays a button. */
 .link-button { background: none; border: none; padding: 0; color: var(--accent); text-decoration: none; cursor: pointer; font: inherit; }
 .link-button:hover, .link-button:focus-visible { text-decoration: underline; }
+/* The quiet link: a link in a table cell that is not a call to action.
+   The text colour, the underline only on hover - the way the Tools page
+   links a runner's name. */
+.quiet-link { color: var(--text); text-decoration: none; }
+.quiet-link:hover, .quiet-link:focus-visible { text-decoration: underline; }
 fieldset.choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
 fieldset.choice legend { padding: 0 0.25rem; color: var(--muted); }
 .form-stack.nested { padding-left: 1rem; border-left: 2px solid var(--border); }
@@ -1050,6 +1071,9 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .row.tight > input:not(.switch) { flex: 1 1 auto; }
 .actions.spread { display: flex; justify-content: space-between; }
 .ok-text { color: var(--ok); }
+/* A cell that says something went wrong wears the same colour the
+   figures wear for it. */
+.fail-text { color: var(--critical); }
 .error-text { color: var(--danger); }
 
 /* Icons from the UI's own SVG files, drawn in the text colour. */
@@ -2097,6 +2121,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The runners list: the figure a problem wears its colour in, and the
    words beside a runner's name that say what is wrong with it. */
 .stat b.bad { color: var(--critical); }
+/* A figure can be a way into the list: the MCP page's "Need attention"
+   picks the failed-test filter when clicked, so it wears the pointer and
+   the underline a link wears. */
+.stats .stat-click { cursor: pointer; }
+.stats .stat-click:hover b { text-decoration: underline; }
 .runner-problem { margin-left: 8px; font-size: 12px; }
 .runner-problem.bad { color: var(--critical); }
 .runner-problem.warn { color: var(--warning); }

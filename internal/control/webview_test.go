@@ -2257,7 +2257,7 @@ if (!(riskSpan.getAttribute("title") || "").includes("a remote server")) throw n
 if (gtc[4].textContent !== "2") throw new Error("github's tool count reads " + gtc[4].textContent);
 if (gtc[5].textContent !== "1 agent") throw new Error("github's used-by reads " + gtc[5].textContent);
 const usedLink = byTag(gtc[5], "a")[0];
-if (!usedLink || !cls(usedLink).includes("link-button") || usedLink.getAttribute("href") !== "#/mcp-server/github/used") {
+if (!usedLink || !cls(usedLink).includes("quiet-link") || usedLink.getAttribute("href") !== "#/mcp-server/github/used") {
   throw new Error("github's used-by count is not a quiet link to the tab");
 }
 
@@ -2272,7 +2272,13 @@ if (!plugLink || plugLink.textContent !== "as plugin gh-plugin" || plugLink.getA
 }
 if (byTag(plc[3], "span").some((s) => cls(s).includes("risk"))) throw new Error("the plugin server wears a bare risk chip");
 if (!hasText(cells(rowOf("local-tool"))[2], "its own sandbox")) throw new Error("the local server does not say where it runs");
-if (cells(rowOf("sentry"))[4].textContent.trim() !== "not tested") throw new Error("the untested server does not say so");
+const sentryTools = cells(rowOf("sentry"))[4];
+if (sentryTools.textContent.trim() !== "test failed") throw new Error("the failed server does not say so: " + sentryTools.textContent);
+const failSpan = byTag(sentryTools, "span")[0];
+if (!failSpan || !cls(failSpan).includes("fail-text") || !(failSpan.getAttribute("title") || "").includes("did not answer initialize")) {
+  throw new Error("the failed cell does not wear the colour with the reason");
+}
+if (cells(rowOf("gh-package"))[4].textContent.trim() !== "not tested") throw new Error("the untested server does not say so");
 if (cells(rowOf("sentry"))[5].textContent.trim() !== "none") throw new Error("the unused server does not say none");
 
 // The search finds a server by the tools a probe learned about it, names
@@ -2295,7 +2301,7 @@ const chip = (label) => byTag(root, "button").find((b) => b.getAttribute("aria-l
 const pops = () => byTag(root, "div").filter((d) => cls(d).includes("model-pop"));
 const pick = (label, item) => {
   chip(label).click();
-  const idx = { "Kind:": 0, "Risk:": 1, "Runner:": 2 }[label];
+  const idx = { "Kind:": 0, "Risk:": 1, "Runner:": 2, "Test:": 3 }[label];
   const btn = [...pops()[idx].querySelectorAll(".pop-item")].find((b) => b.textContent === item);
   if (!btn) throw new Error("the " + label + " filter has no " + item);
   btn.click();
@@ -2309,6 +2315,17 @@ if (rows().length !== 4 || hasText(table, "gh-plugin")) throw new Error("the run
 pick("Runner:", "mac");
 if (rows().length !== 5) throw new Error("the runner filter hid a server the runner can run");
 pick("Runner:", "all");
+
+// The Need attention figure is the way to the failed rows: clicking it
+// picks the Test: failed filter, the chip says so, and the reset brings
+// every row back.
+const needStat = byTag(strip, "div").filter((d) => cls(d).includes("stat-click"))[0];
+if (!needStat || !hasText(needStat, "Need attention")) throw new Error("the need-attention figure is not clickable");
+needStat.click();
+if (rows().length !== 1 || !hasText(rows()[0], "sentry")) throw new Error("the figure did not filter to the failed test: " + rows().length);
+if (!chip("Test:").textContent.includes("failed")) throw new Error("the Test chip does not say failed");
+pick("Test:", "all");
+if (rows().length !== 5) throw new Error("the Test filter did not reset");
 
 // The row opens the server's page.
 globalThis.location = { hash: "" };
@@ -2581,6 +2598,7 @@ if (!y2.includes("MY_TOKEN:") || !y2.includes("secret: gh-token")) throw new Err
 clickBtn("Paste config");
 const ta = byTag(dialog, "textarea")[0];
 if (!ta) throw new Error("the paste way has no textarea");
+if (ta.getAttribute("rows") !== "10" || !cls(ta).includes("paste")) throw new Error("the paste box is not the ten-row paste box");
 ta.value = '{"mcpServers":{"pasted":{"url":"https://p.example/mcp"}}}';
 clickBtn("Preview");
 await settle();
@@ -2754,8 +2772,8 @@ if (panel(5).hidden || !panel(3).hidden) throw new Error("the Tools tab is not t
 // The Tools tab: what the probe learned, and the button that probes
 // again - with the runner the tab chose, so the dialog does not ask.
 const tools = panel(5);
-if (!hasText(tools, "Last tested on mac")) throw new Error("the tools tab does not say where it was tested");
-if (!hasText(tools, "1.2.0")) throw new Error("the tools tab does not carry the version");
+if (!hasText(tools, "Server version 1.2.0")) throw new Error("the tools tab does not carry the version");
+if (hasText(tools, "Last tested on")) throw new Error("the tools tab repeats the meta line");
 if (!hasText(tools, "create_issue") || !hasText(tools, "Open an issue")) throw new Error("the cached tools are not listed");
 const testBtn = byTag(tools, "button").find((b) => b.textContent === "Test on mac");
 if (!testBtn) throw new Error("the tools tab offers no test button");
@@ -2896,7 +2914,7 @@ await mcpServerPage(ui, "gh-package", "overview");
 await settle();
 if (!hasText(panel(3), "Pinned to that version.")) throw new Error("the pinned package does not say so");
 
-// A long tool list folds: the first dozen, the search over names and
+// A long tool list folds: the first twenty, the search over names and
 // descriptions, and the show-all that lifts the cap.
 srv = { name: "many-tools", url: "https://many.example/mcp", type: "http", risk: "low", riskWhy: [], usedBy: [],
   toolsCache: { runner: "mac", at: "2026-12-18T09:00:00Z", version: "1.0.0",
@@ -2904,8 +2922,12 @@ srv = { name: "many-tools", url: "https://many.example/mcp", type: "http", risk:
 await mcpServerPage(ui, "many-tools", "tools");
 await settle();
 const mt = panel(5);
-const toolRows = () => byTag(mt, "div").filter((d) => cls(d).includes("list-row"));
-if (toolRows().length !== 12) throw new Error("the long list is not folded to 12: " + toolRows().length);
+const toolRows = () => byTag(mt, "div").filter((d) => cls(d).includes("tool-row"));
+if (toolRows().length !== 20) throw new Error("the long list is not folded to 20: " + toolRows().length);
+const firstName = byTag(toolRows()[0], "span").find((s) => cls(s).includes("tool-name"));
+if (!firstName || firstName.getAttribute("title") !== "tool_0") throw new Error("the tool row does not carry the name's title");
+const firstDesc = byTag(toolRows()[0], "span").find((s) => cls(s).includes("tool-desc"));
+if (!firstDesc || firstDesc.getAttribute("title") !== "does thing 0") throw new Error("the tool row does not carry the description's title");
 const showAllBtn = byTag(mt, "button").find((b) => b.textContent === "Show all 40");
 if (!showAllBtn) throw new Error("the long list has no show-all");
 showAllBtn.click();

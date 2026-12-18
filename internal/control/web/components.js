@@ -18,8 +18,14 @@ export function pageHeader(h, title, blurb) {
 
 // statRow is one bordered strip of numbers: a label, the value, and an
 // optional second line under it.
+// A stat may carry an onclick: the figure then becomes a way into the
+// list (the MCP page's "Need attention" picks the failed-test filter),
+// and wears the pointer and the hover underline a link wears.
 export function statRow(h, stats) {
-  return h("div", { class: "stats" }, (stats || []).map((s) => h("div", { class: "stat" },
+  return h("div", { class: "stats" }, (stats || []).map((s) => h("div", {
+    class: s.onclick ? "stat stat-click" : "stat",
+    onclick: s.onclick || undefined,
+  },
     h("small", {}, s.label),
     h("b", { class: s.cls || undefined }, s.value),
     s.sub ? h("small", { class: "stat-sub" }, s.sub) : null)));

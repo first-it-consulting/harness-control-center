@@ -27,7 +27,7 @@ const egressSentence = (host) => "An agent that uses this server must be allowed
 // TOOLS_CAP is how many tools the Tools tab lists before it folds: a
 // server can offer a hundred, and a list a person cannot finish is a list
 // they stop reading. The search and the show-all button are the way out.
-const TOOLS_CAP = 12;
+const TOOLS_CAP = 20;
 
 // The name's shape, as the server's syntax has it (internal/spec):
 // 1-63 lowercase letters, digits or '-', starting and ending with a
@@ -391,14 +391,19 @@ export async function mcpServersView(ui) {
       },
       {
         key: "tools", label: "Tools",
-        render: (r) => (r.toolsCache ? String(r.toolsCache.tools.length) : h("span", { class: "muted" }, "not tested")),
+        render: (r) => (r.testFailed
+          // A failed test is the cell's news: the count would hide it
+          // behind a number that reads as "all well". The red says it,
+          // the title tells why.
+          ? h("span", { class: "fail-text", title: r.testFailed.message }, "test failed")
+          : r.toolsCache ? String(r.toolsCache.tools.length) : h("span", { class: "muted" }, "not tested")),
       },
       {
         key: "used", label: "Used by",
         render: (r) => ((r.usedBy || []).length > 0
           // The count is the way to the server's Used by tab: a person
           // who wonders "who" clicks the number.
-          ? h("a", { class: "link-button", href: "#/mcp-server/" + encodeURIComponent(r.name) + "/used" },
+          ? h("a", { class: "quiet-link", href: "#/mcp-server/" + encodeURIComponent(r.name) + "/used" },
             r.usedBy.length + (r.usedBy.length === 1 ? " agent" : " agents"))
           : h("span", { class: "muted" }, "none")),
       },
@@ -422,6 +427,13 @@ export async function mcpServersView(ui) {
         id: "runner", label: "Runner:", value: "",
         options: [{ id: "", label: "all" }],
         match: (r, v) => !v || canRunOn(page, r, v),
+      },
+      {
+        // The figure's way into the list: "Need attention" picks this, and
+        // the rows left are the servers whose last test failed.
+        id: "test", label: "Test:", value: "all",
+        options: [{ id: "all", label: "all" }, { id: "failed", label: "failed" }],
+        match: (r, v) => v === "all" || (v === "failed" && Boolean(r.testFailed)),
       },
     ],
     rows: [],
@@ -455,7 +467,8 @@ export async function mcpServersView(ui) {
       { label: "MCP servers", value: String(n), sub: used === 0 ? "none used by agents yet" : used + " used by agents" },
       { label: "Tested", value: tested + " of " + n, sub: n - tested === 0 ? "every server tested" : (n - tested) + " never tested" },
       { label: "Need attention", value: String(failed), cls: failed > 0 ? "bad" : undefined,
-        sub: failed === 0 ? "no failed tests" : failed === 1 ? "last test failed" : "last tests failed" },
+        sub: failed === 0 ? "no failed tests" : failed === 1 ? "last test failed" : "last tests failed",
+        onclick: failed > 0 ? () => table.setValue("test", "failed") : undefined },
       { label: "Medium or higher", value: String(med), sub: med === 0 ? "none at medium or higher" : "medium or higher risk" },
     ]));
   }
@@ -693,7 +706,7 @@ function addDialog(page) {
   // stored.
   function pastePanel() {
     const ta = h("textarea", {
-      rows: "8", spellcheck: "false", class: "yaml",
+      rows: "10", spellcheck: "false", class: "paste",
       placeholder: '{"mcpServers": {"github": {"url": "https://api.github.com/mcp"}}}',
       "aria-label": "mcpServers block (JSON)",
     });
@@ -1093,8 +1106,10 @@ export async function mcpServerPage(ui, name, tab0) {
     const srv = page.srv;
     const c = srv.toolsCache;
     const kids = [];
-    if (c) {
-      kids.push(h("p", { class: "muted" }, "Last tested on " + c.runner + " " + fmtWhen(c.at) + (c.version ? ", version " + c.version : "") + "."));
+    if (c && c.version) {
+      // The meta line above already says when and where the probe ran;
+      // the tab says only what the probe learned about the server itself.
+      kids.push(h("p", { class: "muted" }, "Server version " + c.version + "."));
     }
     if (srv.testFailed) {
       kids.push(h("p", { class: "error-box" }, "The last test failed " + fmtWhen(srv.testFailed.at) + ": " + srv.testFailed.message));
@@ -1130,7 +1145,7 @@ export async function mcpServerPage(ui, name, tab0) {
   // toolsCard is the probe's tools: the list, and - past TOOLS_CAP of
   // them - the search and the show-all that keep a long list finishable.
   // A search shows every hit and lifts the cap; the toggle is the way
-  // back to the first dozen.
+  // back to the first twenty.
   function toolsCard(tools) {
     const listBox = h("div", { class: "list" });
     let showAll = false;
@@ -1141,9 +1156,9 @@ export async function mcpServerPage(ui, name, tab0) {
       const hits = tools.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q));
       const shown = q || showAll ? hits : hits.slice(0, TOOLS_CAP);
       set(listBox, shown.length > 0
-        ? shown.map((t) => h("div", { class: "list-row" }, h("div", { class: "list-main" },
-          h("div", { class: "mono" }, t.name),
-          t.description ? h("div", { class: "muted small" }, t.description) : null)))
+        ? shown.map((t) => h("div", { class: "tool-row" },
+          h("span", { class: "tool-name", title: t.name }, t.name),
+          t.description ? h("span", { class: "tool-desc", title: t.description }, t.description) : null))
         : h("p", { class: "muted" }, "No tool matches."));
       toggle.textContent = showAll ? "Show fewer" : "Show all " + hits.length;
       toggle.hidden = Boolean(q) || hits.length <= TOOLS_CAP;
