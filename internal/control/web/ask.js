@@ -69,7 +69,8 @@ export function ask(question, yes = "Yes", no = "Cancel") {
 // the question saying what a choice costs. It resolves to the label of the
 // button pressed, or null for Escape or another question taking its place.
 // The first button wears the accent and takes the focus, so the way through
-// a keyboard takes is the way through a mouse.
+// a keyboard takes is the way through a mouse; a button marked danger wears
+// the red and is never the one the focus lands on.
 export function askChoice(question, buttons, note) {
   if (open) open(null);
   return new Promise((resolve) => {
@@ -106,15 +107,19 @@ export function askChoice(question, buttons, note) {
       resolve(answer);
     };
     open = finish;
-    (buttons || []).forEach((b, i) => {
+    (buttons || []).forEach((b) => {
       const label = b && b.label ? b.label : "OK";
       const btn = document.createElement("button");
       btn.type = "button";
-      if (b && b.primary) btn.className = "primary";
+      // A destructive button wears the red and never takes the focus: the
+      // way through a keyboard is the way through a mouse, and the way
+      // through a mouse is the calm one.
+      if (b && b.danger) btn.className = "danger";
+      else if (b && b.primary) btn.className = "primary";
       btn.textContent = label;
       btn.addEventListener("click", () => finish(label));
       row.append(btn);
-      if (i === 0) first = btn;
+      if (!first && !(b && b.danger)) first = btn;
     });
     dlg.replaceChildren(...kids, row);
     dlg.addEventListener("cancel", () => finish(null), { once: true });

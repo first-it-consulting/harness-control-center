@@ -9,7 +9,7 @@
 // them. Everything a runner can be asked to do (install, update, stop)
 // lives in the row's menu and on the runner's own page.
 
-import { ask } from "./ask.js";
+import { ask, askChoice } from "./ask.js";
 import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
 import { fmtTime, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
@@ -170,6 +170,21 @@ export function runnerActions(ui, r, pending, after) {
     class: it.danger ? "danger" : it.primary ? "primary" : undefined,
     onclick: it.fn,
   }, it.label));
+}
+
+// updateWaitingQuestion is the sentence the update waits behind: what a
+// restart would end, and the two ways out of waiting. The list and the
+// runner's own page wear the same words.
+export function updateWaitingQuestion(waiting) {
+  return "This runner has " + waiting + (waiting === 1 ? " job running." : " jobs running.") +
+    " Updating restarts it and would end them. Wait until they finish, or stop them first.";
+}
+
+// updateWaitingStop is the confirmation before jobs are stopped on
+// purpose: they end where they are, and the update takes the runner.
+export function updateWaitingStop(name, up, waiting) {
+  return "Stop " + waiting + (waiting === 1 ? " job" : " jobs") + " on " + name +
+    " and update it to " + up + "? The jobs end where they are.";
 }
 
 // needsSudoPassword says whether an install error is the host's sudo
@@ -379,13 +394,16 @@ export async function runnersView(ui) {
   // The pill's click: the same two endpoints the runner page's update takes,
   // with the guard in front - a runner with jobs running asks before it is
   // restarted - and the pill wearing what happens while it runs.
-  const startUpdate = async (s) => {
+  const startUpdate = async (s, stopping) => {
     const name = s.ref.name;
     const r = s.v || s.ref;
     const st = s.st;
     const up = updOf(s);
     if (!up || phaseOf(s) === "updating") return;
-    if (st && st.running + st.queued > 0) {
+    // The guard stands for the clicks that arrive with jobs running from
+    // elsewhere (a retry after a failure); the waiting pill asks its own
+    // question, and stopping the jobs on purpose answers it.
+    if (!stopping && st && st.running + st.queued > 0) {
       const ok = await ask("Jobs are running or queued on " + name + " (" + st.running + " running, "
         + st.queued + " waiting). Updating restarts the runner and would end them. Update anyway?");
       if (!ok) return;
@@ -421,6 +439,39 @@ export async function runnersView(ui) {
     load();
   };
 
+  // waitingJobs is what a restart would end on this runner: the jobs
+  // running and the jobs queued behind them, as the runner itself counts
+  // them. Zero wears no waiting state, and the count is the runner's own
+  // state, so the pill wears the waiting back to plain when the jobs end.
+  const waitingJobs = (s) => {
+    const st = s.st;
+    return st && !st.killed ? st.running + st.queued : 0;
+  };
+
+  // updateWaiting is the pill's click while jobs run: the explanation and
+  // the two ways out. Stopping them first is the way through that keeps
+  // the update and ends the jobs on purpose; Cancel keeps the jobs, and
+  // the pill keeps waiting, as the runner's own state says. A cancel is
+  // not a failed update: nothing was tried, so nothing failed.
+  const updateWaiting = async (s) => {
+    const name = s.ref.name;
+    const up = updOf(s);
+    const waiting = waitingJobs(s);
+    if (!up || !waiting) return;
+    const pick = await askChoice(updateWaitingQuestion(waiting),
+      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
+    if (pick !== "Stop them and update") return;
+    if (!(await ask(updateWaitingStop(name, up, waiting)))) return;
+    try {
+      await api("POST", "/api/runners/" + encodeURIComponent(name) + "/kill");
+      say("Stopping every job on " + name + ".");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    await startUpdate(s, true);
+  };
+
   // The update pill: the mockup's yellow tag, as a button. It wears what the
   // attempt is doing - nothing when none runs, "updating…" with a spinner
   // while one does, the red and the reason when one failed - and the row's
@@ -443,7 +494,21 @@ export async function runnersView(ui) {
         onclick: () => startUpdate(s),
       }, " update failed");
     }
+    // Nothing to update to wears no pill, waiting or not: the waiting
+    // state is the update's own, and an update that cannot happen wears
+    // nothing at all.
     if (!up) return null;
+    // Jobs running: the update waits, and says so before the click. The
+    // amber is the update's own, and the count is the runner's own state.
+    const waiting = waitingJobs(s);
+    if (waiting > 0) {
+      return h("button", {
+        class: "risk medium update-pill pill-hit", type: "button",
+        title: waiting + (waiting === 1 ? " job" : " jobs") + " running on " + name +
+          ". Updating restarts the runner and would end them.",
+        onclick: () => updateWaiting(s),
+      }, " update waits: " + waiting + (waiting === 1 ? " job" : " jobs") + " running");
+    }
     return h("button", {
       class: "risk medium update-pill pill-hit", type: "button",
       title: "Update to " + up,
@@ -895,20 +960,52 @@ export async function runnerView(ui, name, tab0) {
   const doUpdate = () => (r.localUpdate
     ? updateLocal(ui, r, reload)
     : installRunner(ui, r, updateTo(r), reload));
+  // The waiting state as on the list: jobs running, the update wears the
+  // count and the click asks the same question, so a restart is never a
+  // surprise on either page.
+  const waitingJobs = () => {
+    const st = r.status;
+    return st && !st.killed ? st.running + st.queued : 0;
+  };
+  const updateWaiting = async () => {
+    const waiting = waitingJobs();
+    const up = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
+    if (!waiting || !up) return;
+    const pick = await askChoice(updateWaitingQuestion(waiting),
+      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
+    if (pick !== "Stop them and update") return;
+    if (!(await ask(updateWaitingStop(r.name, up, waiting)))) return;
+    try {
+      await api("POST", path + "/kill");
+      say("Stopping every job on " + r.name + ".");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    doUpdate();
+  };
   const paintHead = () => {
     const st = r.status;
     const update = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
+    const waiting = waitingJobs();
     // The dots come first and the update after, as the agent page wears
     // its dots beside the run: the bordered trigger, the same menu.
     pageHead(h, head, r.name,
       [statePill(h, r),
-        update && h("button", {
-          class: "pill warn pill-hit", type: "button",
-          title: "Update " + r.name + " to " + update,
-          onclick: doUpdate,
-        }, dot(h, "y"), " update " + update)],
+        update && waiting > 0
+          ? h("button", {
+            class: "pill warn pill-hit", type: "button",
+            title: waiting + (waiting === 1 ? " job" : " jobs") + " running on " + r.name +
+              ". Updating restarts the runner and would end them.",
+            onclick: updateWaiting,
+          }, dot(h, "y"), " update waits: " + waiting + (waiting === 1 ? " job" : " jobs") + " running")
+          : update && h("button", {
+            class: "pill warn pill-hit", type: "button",
+            title: "Update " + r.name + " to " + update,
+            onclick: doUpdate,
+          }, dot(h, "y"), " update " + update)],
       [rowMenu(h, r.name, menuItems(st), { bordered: true }),
-        update && h("button", { class: "primary", type: "button", onclick: doUpdate }, "Update runner")]);
+        update && h("button", { class: "primary", type: "button", onclick: waiting > 0 ? updateWaiting : doUpdate }, "Update runner")]);
     const parts = [
       r.ssh ? "Server over ssh" : "This Mac (local)",
       st ? st.target : "target: set when it was installed",

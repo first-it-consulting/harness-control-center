@@ -6202,6 +6202,217 @@ console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
 }
 
+// TestRunnerListUpdateWaitingPill checks the list's answer to an update
+// while jobs run: the amber pill counts them before the click, the click
+// explains and offers the two ways out, Cancel acts nothing and is not a
+// failed update, the pill wears the update back by itself when the jobs
+// end, and stopping them on purpose stops them and then updates.
+func TestRunnerListUpdateWaitingPill(t *testing.T) {
+	runViewTest(t, `
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const { runnersView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+globalThis.location = { hash: "" };
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const refs = [{ name: "build-12", ssh: "b" }];
+const statuses = {
+  "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 2, queued: 1, maxConcurrent: 4, schedules: 0, version: "v0.1.5", lastContact: ago(1) } },
+};
+const calls = [];
+const install = { running: true, error: "" };
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: ["b"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  if (path === "/api/local") return { ready: true, registered: true, socket: "", setup: { running: false, steps: [] } };
+  if (path === "/api/runners/build-12/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/build-12/install") return { running: install.running, error: install.error };
+  if (path === "/api/runners/build-12/kill" && method === "POST") return {};
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + path);
+};
+const said = [];
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+let pollFn = null;
+const ui = {
+  h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: (ms, fn) => { pollFn = fn; },
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const rowOf = (name) => rows().find((tr) => text(tr).includes(name));
+const pillOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("update-pill"));
+// The waiting pill: the amber, counting the jobs a restart would end.
+const wait = pillOf("build-12");
+if (!wait || wait.textContent.trim() !== "update waits: 3 jobs running") {
+  throw new Error("the waiting pill is not there: " + (wait ? wait.textContent : "none"));
+}
+if (!(wait.getAttribute("title") || "").includes("3 jobs running on build-12")) {
+  throw new Error("the waiting pill does not say whose jobs: " + wait.getAttribute("title"));
+}
+// The click explains, and the calm way out is the one the focus lands on.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+wait.fire("click");
+await tick(30);
+const dlg = shown[shown.length - 1];
+if (!dlg) throw new Error("the waiting pill opened no dialog");
+const wantQ = "This runner has 3 jobs running. Updating restarts it and would end them. Wait until they finish, or stop them first.";
+if (!text(dlg).includes(wantQ)) throw new Error("the dialog does not explain: " + text(dlg).slice(0, 300));
+const btns = dlg.childNodes[dlg.childNodes.length - 1].childNodes;
+if (btns.map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
+  throw new Error("the dialog's ways out are: " + btns.map((b) => b.textContent).join("|"));
+}
+if ((btns[0].className || "") !== "danger") throw new Error("stopping them is not red: " + btns[0].className);
+if (document.activeElement !== btns[1]) throw new Error("the keyboard lands on the destructive button");
+// Cancel keeps the jobs: nothing is stopped, nothing is updated, and the
+// pill keeps waiting - a cancel is not a failed update.
+btns[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("/kill") || c.includes("build-12/install"))) {
+  throw new Error("the cancel acted: " + calls.join("; "));
+}
+if (pillOf("build-12").textContent.trim() !== "update waits: 3 jobs running") {
+  throw new Error("the cancel left the pill: " + pillOf("build-12").textContent);
+}
+// The jobs end and the pill wears the update back, by itself.
+statuses["build-12"].status.running = 0;
+statuses["build-12"].status.queued = 0;
+await pollFn();
+await tick(30);
+if (pillOf("build-12").textContent.trim() !== "update") {
+  throw new Error("the pill did not wear the update back: " + pillOf("build-12").textContent);
+}
+// Stopping them on purpose: the jobs go, and the update takes the runner.
+statuses["build-12"].status.running = 2;
+statuses["build-12"].status.queued = 1;
+await pollFn();
+await tick(30);
+globalThis.onShowModal = (d) => {
+  const row = d.childNodes[d.childNodes.length - 1];
+  row.childNodes[0].click();
+};
+pillOf("build-12").fire("click");
+await tick(60);
+if (!calls.some((c) => c === "POST /api/runners/build-12/kill")) {
+  throw new Error("stopping them posted nothing: " + calls.join("; "));
+}
+if (!calls.some((c) => c === "POST /api/runners/build-12/install")) {
+  throw new Error("the update did not start: " + calls.join("; "));
+}
+if (!pillOf("build-12").textContent.includes("updating")) {
+  throw new Error("the pill does not say updating: " + pillOf("build-12").textContent);
+}
+// The install answers clean and the attempt ends: the page stops asking,
+// the pill stands down, and the test's node can leave.
+install.running = false;
+await tick(2500);
+if (pillOf("build-12")) throw new Error("the finished update wears a pill");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
+// TestRunnerPageUpdateWaitingPill checks the runner's own page wears the
+// same waiting state as the list: the amber pill in the header counts the
+// jobs, the click asks the same question, Cancel acts nothing, and the
+// pill wears the update back when the jobs end.
+func TestRunnerPageUpdateWaitingPill(t *testing.T) {
+	runViewTest(t, `
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const facts = { target: "server:hcc-dev", running: 2, queued: 1, maxConcurrent: 2, schedules: 0,
+  version: "v0.1.6", lastContact: ago(0), images: ["claude-code"] };
+const dev = { name: "dev", ssh: "hcc-dev", status: facts };
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: ["hcc-dev"] };
+  if (path === "/api/runner-version") return { version: "v0.1.7" };
+  if (path === "/api/runners/dev") return dev;
+  if (path === "/api/runners") return [dev];
+  if (path === "/api/jobs") return { jobs: [] };
+  if (path === "/api/runners/dev/settings") return {
+    settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+      retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+      minScheduleInterval: "15m", pricing: {}, toolsDeny: [] },
+    bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+  if (path === "/api/runners/dev/kill" && method === "POST") return {};
+  throw new Error("unexpected " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+let pollFn = null;
+const ui = { h, api, say: () => {}, fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: (ms, fn) => { pollFn = fn; },
+  fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+  plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+await runnerView(ui, "dev");
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const warnPill = () => byTag(root, "button").find((b) => (b.className || "").split(" ").includes("pill") && (b.className || "").split(" ").includes("warn"));
+// The header wears the waiting count, as the list does.
+const wait = warnPill();
+if (!wait || wait.textContent.trim() !== "update waits: 3 jobs running") {
+  throw new Error("the header's waiting pill is not there: " + (wait ? wait.textContent : "none"));
+}
+// The click asks the same question, and Cancel acts nothing.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+wait.fire("click");
+await tick(30);
+const dlg = shown[shown.length - 1];
+if (!dlg) throw new Error("the waiting pill opened no dialog");
+const wantQ = "This runner has 3 jobs running. Updating restarts it and would end them. Wait until they finish, or stop them first.";
+if (!text(dlg).includes(wantQ)) throw new Error("the dialog does not explain: " + text(dlg).slice(0, 300));
+const btns = dlg.childNodes[dlg.childNodes.length - 1].childNodes;
+if (btns.map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
+  throw new Error("the dialog's ways out are: " + btns.map((b) => b.textContent).join("|"));
+}
+btns[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("/kill"))) throw new Error("the cancel stopped jobs: " + calls.join("; "));
+// The jobs end and the header wears the update back.
+facts.running = 0;
+facts.queued = 0;
+await pollFn();
+await tick(30);
+const idle = warnPill();
+if (!idle || idle.textContent.trim() !== "update v0.1.7") {
+  throw new Error("the header did not wear the update back: " + (idle ? idle.textContent : "none"));
+}
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
 // TestRunnerDetailTabsAndSaveBar checks the runner's own page: the five
 // tabs with the runs count, the settings cards with the save bar under
 // them, the deny card moving to the Blocked tools tab and back, and the
