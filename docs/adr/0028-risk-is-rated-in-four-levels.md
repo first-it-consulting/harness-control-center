@@ -35,10 +35,10 @@ which rule put it there.
   - **safe** - nothing scored.
   - **low** - named hosts besides the model, credentials that are not the
     model's own, subagents, a schedule or loop.
-  - **medium** - wildcard hosts, the private network whenever the grant
-    reaches beyond the model itself (a named private host, or a model that
-    is not on it), an unencrypted model on a public host, controls other
-    agents.
+  - **medium** - wildcard hosts, the private-network grant when the harness
+    has a name that could answer a private address beside the model's own
+    reach - a named private host, or a model that is not on the network -
+    an unencrypted model on a public host, controls other agents.
   - **high** - secrets in the sandbox, wildcard hosts together with
     credentials, decides approvals for other agents by its prompt.
 - **The model's plumbing is said, not scored.** "Only for the model" has a
@@ -53,13 +53,15 @@ which rule put it there.
     credential a grant of its own; the policy cannot see which hosts a
     credential serves (they live on the runner), so it rates the list as a
     whole.
-  - The private-network grant is said only when the model's own reach is the
+  - The private-network grant lifts the proxy's resolved-IP check, not the
+    allowlist: the names still limit what may be reached, but any of them -
+    a named private host, or a public or wildcard name whose DNS answers a
+    private address (rebinding) - may land on the person's network once the
+    flag is set. The grant is said only when the model's own reach is the
     only private thing in the harness: the model's host on the person's
     network (a private or loopback address, or a name in `.lan`, `.local`,
-    `.home.arpa`, `.internal`) and no named private host beside it. It
-    rates medium whenever the grant reaches further - a named private host,
-    or a model that is not on the network - because the flag reaches the
-    whole LAN, not just the names in the allowlist.
+    `.home.arpa`, `.internal`) and no named private host beside it; it
+    rates medium otherwise.
   - An http model on the person's own network is said ("its model is on your
     own network, unencrypted (http)"); the same model on a public host
     scores, because the clear text crosses someone else's network.

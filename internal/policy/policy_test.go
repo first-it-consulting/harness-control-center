@@ -339,6 +339,14 @@ func TestRiskTiers(t *testing.T) {
 		}},
 		{"my-harness", base + "  permissions:\n    secrets: [{name: db-password, env: PGPASSWORD}]\n", RiskHigh,
 			[]string{"can read secrets itself"}},
+		// The flag lifts the proxy's resolved-IP check, not the allowlist:
+		// a public name may answer a private address (rebinding), so the
+		// grant rates medium even with no private name in the allowlist
+		// and a model that is not on the network (ADR-0028).
+		{"rebinding reach", base + strings.Replace(modelOnPublic,
+			"network: {egress: [{host: api.anthropic.com}]}",
+			"network:\n      allowPrivateNetworks: true\n      egress: [{host: api.anthropic.com}, {host: files.example.com}]", 1),
+			RiskMedium, []string{"can reach your private network", "can connect to 1 named host"}},
 		// The model's host listed in the allowlist twice is still the
 		// model's own plumbing, not a second grant.
 		{"model host listed twice", base + strings.Replace(modelOnLan,
