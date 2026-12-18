@@ -1,5 +1,7 @@
 # Model pickers show only models an agent can use
 
+Status: implemented in #67 (27f1528).
+
 - Date: 2026-12-03
 - Status: approved by the user ("ja, plane beides danach ein")
 

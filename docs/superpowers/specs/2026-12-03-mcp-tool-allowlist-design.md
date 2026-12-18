@@ -1,5 +1,7 @@
 # MCP servers: only the tools a harness names
 
+Status: implemented in #68 (fc1f35b).
+
 - Date: 2026-12-03
 - Status: approved by the user ("passt, schreib es")
 - Extends ADR-0014 (MCP)

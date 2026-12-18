@@ -1,5 +1,7 @@
 # Web UI redesign: navigation, look and list pages
 
+Status: implemented in #90 (daf5aa9).
+
 Date: 2026-12-16. Status: approved by the owner after reviewing mockups.
 
 ## Why
