@@ -235,6 +235,23 @@ func (v *EnvValue) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalYAML implements yaml.Marshaler: the mirror of UnmarshalYAML, so
+// a server the import produced round-trips through the catalogue file.
+func (v EnvValue) MarshalYAML() (any, error) {
+	if v.Secret != "" {
+		return map[string]string{"secret": v.Secret}, nil
+	}
+	return v.Value, nil
+}
+
+// MarshalJSON implements json.Marshaler for the same two shapes.
+func (v EnvValue) MarshalJSON() ([]byte, error) {
+	if v.Secret != "" {
+		return json.Marshal(map[string]string{"secret": v.Secret})
+	}
+	return json.Marshal(v.Value)
+}
+
 // Transport is the server's transport: "stdio", "http", "sse" or
 // "plugin". type wins when written; otherwise command means stdio, plugin
 // means a plugin and url means http, as in the standard format.
