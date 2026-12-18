@@ -421,9 +421,13 @@ func validateMCP(m *MCP, p *Permissions, approvals []string, add addFunc) {
 }
 
 // validateMCPStdio checks a stdio server's own fields: the arguments that
-// may not choose a registry, the bounds of args, env, egress and cwd, and
-// where the server runs.
+// may not choose a registry, the bounds of args, the line breaks the command
+// and the args may not hold (an inline server runs as a plugin, whose
+// command items may not), env, egress and cwd, and where the server runs.
 func validateMCPStdio(path string, s MCPServer, add addFunc) {
+	if strings.ContainsAny(s.Command, "\x00\n\r") {
+		add(path+".command", "must be 1-1024 characters, without line breaks")
+	}
 	if len(s.Args) > MaxMCPArgs {
 		add(path+".args", "at most %d arguments", MaxMCPArgs)
 	}
@@ -432,6 +436,8 @@ func validateMCPStdio(path string, s MCPServer, add addFunc) {
 		switch {
 		case len(a) > MaxMCPArgBytes:
 			add(p, "an argument is at most %d bytes", MaxMCPArgBytes)
+		case a == "" || strings.ContainsAny(a, "\x00\n\r"):
+			add(p, "must be 1-1024 characters, without line breaks")
 		case a == "--registry" || strings.HasPrefix(a, "--registry=") ||
 			a == "--index-url" || strings.HasPrefix(a, "--index-url=") ||
 			a == "--extra-index-url" || strings.HasPrefix(a, "--extra-index-url="):
