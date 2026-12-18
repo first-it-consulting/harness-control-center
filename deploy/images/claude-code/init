@@ -64,6 +64,45 @@ run_plugin() {
 	chown -R agent:agent /home/agent/plugin
 	echo "$ptask" | jq -c '.events[]?' >/tmp/events.jsonl
 	chown agent:agent /tmp/events.jsonl
+	# The plugin's variables (spec.env): not secret, exported as given. The
+	# runner checked the names; checked here again, values never evaluated.
+	for sname in $(printf '%s' "$ptask" | jq -r '.env // {} | keys[]'); do
+		case "$sname" in
+		*[!A-Za-z0-9_]* | [0-9]*) echo "hcc: variable $sname: invalid name, skipped" ;;
+		*) export "$sname=$(printf '%s' "$ptask" | jq -r --arg n "$sname" '.env[$n]')" ;;
+		esac
+	done
+	# Secrets handed to the plugin's own process (ADR-0020): variables it
+	# inherits, or files in its home. The runner resolved them from its own
+	# store; the names are checked here again, and no value is ever
+	# evaluated by the shell. The runner masks them in the console.
+	NSECRETS=$(printf '%s' "$ptask" | jq '.secrets // [] | length')
+	i=0
+	while [ "$i" -lt "$NSECRETS" ]; do
+		sname=$(printf '%s' "$ptask" | jq -r ".secrets[$i].name")
+		senv=$(printf '%s' "$ptask" | jq -r ".secrets[$i].env // empty")
+		sfile=$(printf '%s' "$ptask" | jq -r ".secrets[$i].file // empty")
+		if [ -n "$senv" ]; then
+			case "$senv" in
+			*[!A-Za-z0-9_]* | [0-9]*) echo "hcc: secret $sname: invalid variable name, skipped" ;;
+			*)
+				svalue=$(printf '%s' "$ptask" | jq -r ".secrets[$i].value")
+				export "$senv=$svalue"
+				svalue=
+				;;
+			esac
+		elif [ -n "$sfile" ]; then
+			case "$sfile" in
+			/* | *..* | *[!A-Za-z0-9._/-]*) echo "hcc: secret $sname: invalid file name, skipped" ;;
+			*)
+				mkdir -p "/home/agent/$(dirname "$sfile")"
+				(umask 077 && printf '%s' "$ptask" | jq -j ".secrets[$i].value" >"/home/agent/$sfile")
+				;;
+			esac
+		fi
+		i=$((i + 1))
+	done
+	if [ "$NSECRETS" -gt 0 ]; then chown -R agent:agent /home/agent; fi
 	# The command line, shell-quoted (jq's @sh), for the -c string below.
 	# Its arguments must not travel to su as arguments of su's own: busybox
 	# su parses an option-looking argument anywhere in its tail as one of

@@ -1432,8 +1432,8 @@ func forwardsFor(h *spec.Harness) []TaskForward {
 	return out
 }
 
-// TaskSecret is a secret for the agent: as the environment variable Env
-// or the file File below its home.
+// TaskSecret is a secret for the agent or a plugin: as the environment
+// variable Env or the file File below its home.
 type TaskSecret struct {
 	Name  string `json:"name"`
 	Env   string `json:"env,omitempty"`

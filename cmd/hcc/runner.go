@@ -173,17 +173,20 @@ func serve(configPath string, log *slog.Logger) error {
 		}
 		rcfg.Egress = egressFactory(blocked, cfg.Credentials, log)
 	}
-	// Secrets for the agent (ADR-0020) come from the same store, read
-	// for every job; only those of kind "secret" are ever handed out.
+	// Secrets for the agent and the plugins (ADR-0020) come from the same
+	// store, read for every job and every plugin run; only those of kind
+	// "secret" are ever handed out.
+	var secretsFor func(*spec.Harness) (map[string]string, error)
 	if cfg.Credentials != "" {
 		store := cfg.Credentials
-		rcfg.Secrets = func(h *spec.Harness) (map[string]string, error) {
+		secretsFor = func(h *spec.Harness) (map[string]string, error) {
 			creds, err := credentials.Load(store)
 			if err != nil {
 				return nil, err
 			}
 			return credentials.ForAgent(creds, h)
 		}
+		rcfg.Secrets = secretsFor
 	}
 	// Plugins (ADR-0013): each run in a sandbox of its own, with its own
 	// share of the VM identities. MCP server plugins run for jobs
@@ -192,6 +195,7 @@ func serve(configPath string, log *slog.Logger) error {
 	mgr := plugins.NewManager(plugins.Config{
 		Store: pluginStore, Provider: provider, Egress: rcfg.Egress, Images: images, Tools: catalogs,
 		Target: cfg.Target, MaxVMs: cfg.PluginVMs(), Console: runnerd.ConsoleFunc(cfg.StateDir, log), Log: log,
+		Secrets: secretsFor,
 	})
 	if cfg.PluginVMs() > 0 {
 		rcfg.MCP = mgr
