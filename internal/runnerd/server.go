@@ -18,6 +18,7 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/plugins"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 	"github.com/first-it-consulting/harness-control-center/internal/version"
@@ -659,7 +660,7 @@ func (s *Server) mcpProbe(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	s.log.Info("mcp server probed", "server", in.Server.Name, "tools", len(ans.Tools))
+	s.log.Info("mcp server probed", "server", safetext.LogField(in.Server.Name), "tools", len(ans.Tools))
 	writeJSON(w, http.StatusOK, ans)
 }
 

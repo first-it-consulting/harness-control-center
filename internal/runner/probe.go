@@ -302,6 +302,14 @@ func remotePost(ctx context.Context, client *http.Client, endpoint, body, sessio
 	if session != "" {
 		req.Header.Set("Mcp-Session-Id", session)
 	}
+	// Not a request forgery: the endpoint is the operator's own server -
+	// the URL of a catalogue definition, https and all, the spec refusing
+	// anything else - and the only client reaching here in production is
+	// the probe's, built in probeRemoteServer with its transport pointed
+	// at a per-probe egress proxy whose allowlist holds that server's host
+	// and port and nothing else, resolved and checked as for a job. The
+	// request cannot be aimed anywhere else. The tests call
+	// remoteHandshake with a local test server and no proxy.
 	return client.Do(req)
 }
 

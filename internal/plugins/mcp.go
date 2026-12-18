@@ -13,6 +13,7 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/mcp"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
@@ -98,11 +99,11 @@ func (m *Manager) startSession(ctx context.Context, jobID, name string, p *spec.
 		defer func() { <-m.vms }()
 		err := m.runPlugin(ctx, id, p, bundle, runOpts{local: s})
 		if err != nil && ctx.Err() == nil {
-			m.cfg.Log.Warn("MCP plugin stopped", "plugin", name, "job", jobID, "run", id, "err", err)
+			m.cfg.Log.Warn("MCP plugin stopped", "plugin", safetext.LogField(name), "job", safetext.LogField(jobID), "run", safetext.LogField(id), "err", err)
 		}
 		s.end(err)
 	})
-	m.cfg.Log.Info("MCP plugin started", "plugin", name, "job", jobID, "run", id)
+	m.cfg.Log.Info("MCP plugin started", "plugin", safetext.LogField(name), "job", safetext.LogField(jobID), "run", safetext.LogField(id))
 	return s, nil
 }
 

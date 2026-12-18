@@ -792,7 +792,7 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, statusFor(err), err)
 		return
 	}
-	s.log.Info("mcp server tested", "server", name, "runner", runnerName, "tools", len(tools))
+	s.log.Info("mcp server tested", "server", safetext.LogField(name), "runner", safetext.LogField(runnerName), "tools", len(tools))
 	risk, why := policy.RateMCPServer(srv)
 	v := mcpServerView{MCPServer: srv, UsedBy: s.mcpUsedByMap()[name], Risk: risk.String(), RiskWhy: why, ToolsCache: cached}
 	writeJSON(w, http.StatusOK, map[string]any{"server": v})

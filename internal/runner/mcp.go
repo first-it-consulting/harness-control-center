@@ -13,6 +13,7 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/mcp"
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
@@ -260,7 +261,7 @@ func (a *mcpAPI) conn(j *job, name string, target mcpTarget) (MCPConn, error) {
 		a.conns = map[string]MCPConn{}
 	}
 	a.conns[name] = c
-	a.r.cfg.Log.Info("MCP server started", "job", j.ID, "server", name, "plugin", what)
+	a.r.cfg.Log.Info("MCP server started", "job", safetext.LogField(j.ID), "server", safetext.LogField(name), "plugin", safetext.LogField(what))
 	return c, nil
 }
 
