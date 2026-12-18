@@ -183,14 +183,14 @@ func TestLocalNames(t *testing.T) {
 
 func TestLocalNamesFrom(t *testing.T) {
 	cases := map[string][]string{
-		"Helges-MacBook-Pro":           {"helges-macbook-pro.local"},
-		"helges-macbook-pro.":          {"helges-macbook-pro.local"},
-		"helges-macbook-pro.fritz.box": {"helges-macbook-pro.fritz.box"}, // already fully qualified
-		"helges-macbook-pro.local":     {"helges-macbook-pro.local"},     // already a Bonjour name
-		"":                             nil,
-		"-bad":                         nil,
-		"h cc":                         nil,
-		"host..broken":                 nil,
+		"My-MacBook-Pro":           {"my-macbook-pro.local"},
+		"my-macbook-pro.":          {"my-macbook-pro.local"},
+		"my-macbook-pro.fritz.box": {"my-macbook-pro.fritz.box"}, // already fully qualified
+		"my-macbook-pro.local":     {"my-macbook-pro.local"},     // already a Bonjour name
+		"":                         nil,
+		"-bad":                     nil,
+		"h cc":                     nil,
+		"host..broken":             nil,
 	}
 	for in, want := range cases {
 		got := localNamesFrom(in)

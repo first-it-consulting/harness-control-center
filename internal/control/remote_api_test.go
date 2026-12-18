@@ -467,7 +467,7 @@ func TestPairBaseIPv6(t *testing.T) {
 // pairing URL is the listener's address even when names are configured.
 func TestPairBaseUsesAddressNotName(t *testing.T) {
 	ts := newTestServer(t)
-	ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"helges-macbook-pro.fritz.box"}}, nil)
+	ts.do("PUT", "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"my-macbook-pro.fritz.box"}}, nil)
 	t.Cleanup(func() { ts.s.remoteStop() })
 	url, _ := ts.s.RemoteInfo()
 	if !strings.HasPrefix(url, "https://127.0.0.1:") {

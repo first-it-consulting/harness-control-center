@@ -11172,7 +11172,7 @@ console.log("OK");
 func TestKeepsPrivatePermission(t *testing.T) {
 	runViewTest(t, `
 const { keepsPrivatePermission, isPrivateHost } = await import(new URL("__HARNESS_FORM_JS__"));
-const model = "helges-macbook-pro.fritz.box";
+const model = "my-macbook-pro.fritz.box";
 if (!isPrivateHost(model) || !isPrivateHost("nas.lan") || !isPrivateHost("router") || isPrivateHost("github.com")) {
   throw new Error("private classification is wrong");
 }
