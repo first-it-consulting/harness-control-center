@@ -1235,9 +1235,12 @@ func (s *Server) checkDoc(yamlDoc string) Check {
 	if err != nil {
 		return Check{Errors: []string{err.Error()}}
 	}
+	// The errors name a server by its name, never by its raw spec path:
+	// the person reads "MCP server svc-001", not "spec.mcp.servers[0]".
+	names := mcpNames([]byte(yamlDoc))
 	c, h := checkHarness(string(resolved))
 	if h == nil {
-		return c
+		return mapMCPPaths(names, c)
 	}
 	if h.Spec.Supervise != nil {
 		c.Supervising = true
@@ -1282,7 +1285,7 @@ func (s *Server) checkDoc(yamlDoc string) Check {
 			c.OffWhy = offConnectionWhy(c.Name, conn)
 		}
 	}
-	return c
+	return mapMCPPaths(names, c)
 }
 
 // libraryParse reads a library entry as a harness: its document resolved

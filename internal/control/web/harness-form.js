@@ -1350,8 +1350,11 @@ function tools(ed) {
     set(sets, open.length === 0 ? null
       : h("div", { class: "tool-sets" },
           h("span", { class: "muted" }, "Start from a set: "),
+          // The space sits at the end of the bold run: a space at the
+          // start of a flex item is trimmed, and "Python— Add" reads as
+          // one word.
           open.map((s) => h("button", { type: "button", class: "chip", onclick: () => addSet(s) },
-            h("b", {}, s.name), h("span", { class: "muted" }, " — Add")))));
+            h("b", {}, s.name + " "), h("span", { class: "muted" }, "· Add")))));
 
     const all = answer.names || [];
     const wanted = typed.trim();
@@ -1386,7 +1389,7 @@ function tools(ed) {
     const listed = answer.mirror === "ok";
     const free = wanted !== "" && !listed && answer.mirror !== "none" && !rows.includes(wanted) && !chosen.includes(wanted)
       ? h("button", { type: "button", class: "picker-row picker-free", onclick: () => add(wanted) },
-          h("b", {}, "Add " + wanted), h("span", { class: "muted" }, " — checked when the run starts"))
+          h("b", {}, "Add " + wanted + " "), h("span", { class: "muted" }, "— checked when the run starts"))
       : null;
     // One row per name the runner answered with. A chosen tool stays
     // visible and says "added" instead of hiding: searching for a name that
@@ -1397,10 +1400,10 @@ function tools(ed) {
       const cls = "picker-row" + (exact ? " picker-exact" : "");
       if (chosen.includes(n)) {
         return h("div", { class: cls + " picker-added", "data-tool": n },
-          h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — added"));
+          h("b", {}, toolLabel(offered.get(n) || n) + " "), h("span", { class: "muted" }, "— added"));
       }
       return h("button", { type: "button", class: cls + " picker-add", "data-tool": n, onclick: () => add(n) },
-        h("b", {}, toolLabel(offered.get(n) || n)), h("span", { class: "muted" }, " — Add"));
+        h("b", {}, toolLabel(offered.get(n) || n) + " "), h("span", { class: "muted" }, "— Add"));
     };
     const kids = [];
     if (answer.failed) {
@@ -1668,6 +1671,12 @@ function mcpRow(ed, item, i, cat) {
     extra.push(h("span", { class: "muted" }, "defined in the YAML; edit it there"));
   } else {
     if (!entry) extra.push(h("span", { class: "muted" }, "not in the catalogue"));
+    if (entry && entry.url) {
+      // What picking a remote server granted: its host, under Internet and
+      // network. The row says so, so the grant is visible where the server
+      // is, not only on the Network card.
+      extra.push(h("span", { class: "muted" }, "adds " + endpointOf(entry.url).host + " to what it may reach"));
+    }
     if (isSSE(entry || item)) {
       extra.push(h("span", { class: "muted" }, "SSE cannot be filtered"));
     } else if (entry) {
@@ -1680,6 +1689,41 @@ function mcpRow(ed, item, i, cat) {
       } }, "Remove"));
   }
   return h("div", { class: "granted" }, head, ...extra);
+}
+
+// filterChip is the list's filter button: the chosen words on a chip, the
+// small triangle after them, and the open list of choices - the same
+// controls the catalogue page wears, so a picker feels like the page it
+// picks from.
+function filterChip(h, label, options, value, onPick) {
+  let cur = value;
+  const btn = h("button", {
+    type: "button", class: "chip-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": label,
+  });
+  const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  const draw = () => {
+    btn.textContent = cur;
+    pop.replaceChildren(...options.map((o) => h("button", {
+      type: "button", class: "pop-item" + (o === cur ? " on" : ""),
+      role: "option", "aria-selected": o === cur ? "true" : "false",
+      onclick: () => {
+        pop.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+        cur = o;
+        draw();
+        onPick(o);
+      },
+    }, o)));
+  };
+  btn.addEventListener("click", () => {
+    pop.hidden = !pop.hidden;
+    btn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
+  });
+  draw();
+  return h("span", { class: "chip table-filter-wrap" },
+    h("span", { class: "chip-label" }, label), btn,
+    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
 }
 
 // mcpPickerDialog offers the catalogue: a search over names and tools, the
@@ -1700,9 +1744,9 @@ function mcpPickerDialog(ed) {
   let kind = "all";
   let risk = "all";
   const list = h("div", { class: "list" });
-  const addBtn = h("button", { type: "button", class: "button primary", disabled: true }, "Add 0");
+  const addBtn = h("button", { type: "button", class: "button primary", disabled: true }, "Add 0 servers");
   const sync = () => {
-    addBtn.textContent = "Add " + picked.size;
+    addBtn.textContent = "Add " + picked.size + (picked.size === 1 ? " server" : " servers");
     addBtn.disabled = picked.size === 0;
   };
   addBtn.addEventListener("click", () => {
@@ -1731,7 +1775,9 @@ function mcpPickerDialog(ed) {
       box.disabled = true;
       box.setAttribute("disabled", "");
     }
-    box.checked = picked.has(s.name);
+    // A server the harness already names wears its checked box, switched
+    // off: the box says the state, the switch says it cannot change.
+    box.checked = used || picked.has(s.name);
     box.addEventListener("change", () => {
       if (box.checked) picked.add(s.name); else picked.delete(s.name);
       sync();
@@ -1740,7 +1786,7 @@ function mcpPickerDialog(ed) {
       : missing ? "not installed on any runner"
         : s.plugin && holder ? "on " + holder.name : null;
     return h("label", { class: "list-row check" + (disabled ? " off" : "") }, box,
-      h("span", { class: "mono" }, s.name),
+      h("b", {}, s.name),
       h("span", { class: "muted small" }, kindOf(s)),
       h("span", { class: "risk " + s.risk, title: (s.riskWhy || []).join("; ") }, s.risk),
       h("span", { class: "muted small" }, s.toolsCache ? s.toolsCache.tools.length + " tools" : "not tested"),
@@ -1758,20 +1804,19 @@ function mcpPickerDialog(ed) {
     type: "search", placeholder: "Search servers…", "aria-label": "Search servers",
     oninput: () => { q = search.value.trim().toLowerCase(); paint(); },
   });
-  const kindSel = h("select", {
-    "aria-label": "Kind:",
-    onchange: () => { kind = kindSel.value; paint(); },
-  }, ["all", "Remote", "Package", "Local", "Plugin"].map((k) => h("option", { value: k }, k)));
-  const riskSel = h("select", {
-    "aria-label": "Risk:",
-    onchange: () => { risk = riskSel.value; paint(); },
-  }, ["all", "safe", "low", "medium", "high"].map((k) => h("option", { value: k }, k)));
+  // The filters wear the list's chip buttons, not native selects: a
+  // select is as wide as its longest choice, and the person filtering a
+  // catalogue expects the same controls as on the catalogue's page.
+  const kindChip = filterChip(h, "Kind:", ["all", "Remote", "Package", "Local", "Plugin"], "all",
+    (v) => { kind = v; paint(); });
+  const riskChip = filterChip(h, "Risk:", ["all", "safe", "low", "medium", "high"], "all",
+    (v) => { risk = v; paint(); });
   set(dlg,
     h("h2", {}, "Add an MCP server"),
-    h("p", { class: "muted" }, "The catalogue, by name: the run resolves the name to its entry. Picking a remote server adds its host to Internet and network."),
-    h("div", { class: "picker-filters" }, search, kindSel, riskSel),
+    h("p", { class: "muted" }, "Pick the servers this agent may use. Picking a remote server also lets the agent reach its host."),
+    h("div", { class: "picker-filters" }, search, kindChip, riskChip),
     list,
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => dlg.close() }, "Cancel"), addBtn));
+    h("div", { class: "actions sticky-foot" }, h("button", { type: "button", onclick: () => dlg.close() }, "Cancel"), addBtn));
   paint();
   sync();
   dlg.showModal();

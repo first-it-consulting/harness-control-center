@@ -896,6 +896,9 @@ dialog { border: 1px solid var(--border); border-radius: var(--radius); backgrou
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 /* The buttons sit clear of the field above them and of the frame's edge. */
 dialog .actions { margin-top: 1rem; }
+/* A dialog's footer stays with the person while its list scrolls: with a
+   hundred servers the Add button would otherwise sit below the fold. */
+dialog .actions.sticky-foot { position: sticky; bottom: 0; background: var(--surface); padding-top: 0.5rem; }
 .empty { padding: 2rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
 .warn-box { border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -253,6 +254,66 @@ func (s *Server) resolveMCP(doc []byte) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// mcpEntryName is the name one MCP server entry wears, or "" for an entry
+// that carries none: a reference's and an inline entry's alike.
+func mcpEntryName(entry *yaml.Node) string {
+	if entry == nil || entry.Kind != yaml.MappingNode {
+		return ""
+	}
+	for i := 0; i+1 < len(entry.Content); i += 2 {
+		if entry.Content[i].Kind == yaml.ScalarNode && entry.Content[i].Value == "name" &&
+			entry.Content[i+1].Kind == yaml.ScalarNode {
+			return entry.Content[i+1].Value
+		}
+	}
+	return ""
+}
+
+// mcpNames lists the names the document's MCP servers wear, in order: the
+// name a reference or an inline entry carries, or "" for an entry that
+// carries none. The check's errors name a server by these, so no raw spec
+// path reaches the panel.
+func mcpNames(doc []byte) []string {
+	dec := yaml.NewDecoder(bytes.NewReader(doc))
+	var names []string
+	for {
+		var n yaml.Node
+		err := dec.Decode(&n)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return names
+		}
+		seq := mcpServersNode(&n)
+		if seq == nil {
+			continue
+		}
+		for _, entry := range seq.Content {
+			names = append(names, mcpEntryName(entry))
+		}
+	}
+	return names
+}
+
+// mapMCPPaths rewrites the check's errors so no raw spec path reaches the
+// panel: spec.mcp.servers[i] becomes the server's name, and a field of it
+// becomes the server's field. An entry that carries no name wears its
+// position, so the sentence still says which server it is about.
+func mapMCPPaths(names []string, c Check) Check {
+	for i, name := range names {
+		label := "MCP server " + name
+		if name == "" {
+			label = "MCP server #" + strconv.Itoa(i+1)
+		}
+		for j, e := range c.Errors {
+			e = strings.ReplaceAll(e, fmt.Sprintf("spec.mcp.servers[%d].", i), label+"'s ")
+			c.Errors[j] = strings.ReplaceAll(e, fmt.Sprintf("spec.mcp.servers[%d]", i), label)
+		}
+	}
+	return c
 }
 
 // mcpServersNode finds spec.mcp.servers in one document, nil when the

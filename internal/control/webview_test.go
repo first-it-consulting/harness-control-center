@@ -8353,7 +8353,7 @@ await settle(); await settle();
 // The sets are offered before anything is chosen, and say what they do.
 if (!text().includes("Start from a set")) throw new Error("no sets are offered");
 if (!setBtn("C toolchain")) throw new Error("the C toolchain set is not offered");
-if (!text().includes(" — Add")) throw new Error("a set button does not say it adds");
+if (!text().includes("· Add")) throw new Error("a set button does not say it adds");
 
 // Choosing one adds its tools as rows in the chosen block, each with a
 // Remove button of its own.
@@ -10973,6 +10973,7 @@ const prows = () => byTag(dialog, "label").filter((l) => cls(l).includes("list-r
 if (prows().length !== 5) throw new Error("the picker lists " + prows().length + " servers");
 const ghPick = prows().find((l) => hasText(l, "github"));
 if (byTag(ghPick, "input")[0].getAttribute("disabled") === null || !hasText(ghPick, "already added")) throw new Error("a server already added is not marked");
+if (byTag(ghPick, "input")[0].checked !== true) throw new Error("an already-added server does not wear its checked box");
 const orphanPick = prows().find((l) => hasText(l, "orphan-plugin"));
 if (byTag(orphanPick, "input")[0].getAttribute("disabled") === null || !hasText(orphanPick, "not installed on any runner")) throw new Error("a plugin no runner holds is not refused");
 const plugPick = prows().find((l) => hasText(l, "gh-plugin"));
@@ -10983,18 +10984,21 @@ search.fire("input");
 if (prows().length !== 1 || !hasText(prows()[0], "github")) throw new Error("the search did not find github by a tool name");
 search.value = "";
 search.fire("input");
-const kindSel = byTag(dialog, "select").find((s) => s.getAttribute("aria-label") === "Kind:");
-kindSel.value = "Plugin";
-kindSel.fire("change");
+const kindChip = byTag(dialog, "button").find((b) => b.getAttribute("aria-label") === "Kind:");
+if (!kindChip) throw new Error("the picker has no kind filter chip");
+const popItems = () => byTag(dialog, "button").filter((b) => cls(b).includes("pop-item"));
+kindChip.click();
+popItems().find((b) => b.textContent === "Plugin").click();
 if (prows().length !== 2) throw new Error("the kind filter did not narrow to plugins: " + prows().length);
-kindSel.value = "all";
-kindSel.fire("change");
-const addDlg = byTag(dialog, "button").find((b) => /^Add \d+$/.test(b.textContent));
-if (addDlg.textContent !== "Add 0" || addDlg.disabled !== true) throw new Error("the add button starts empty: " + addDlg.textContent);
+kindChip.click();
+popItems().find((b) => b.textContent === "all").click();
+if (prows().length !== 5) throw new Error("the kind filter did not come back: " + prows().length);
+const addDlg = byTag(dialog, "button").find((b) => /^Add \d+ servers?$/.test(b.textContent));
+if (addDlg.textContent !== "Add 0 servers" || addDlg.disabled !== true) throw new Error("the add button starts empty: " + addDlg.textContent);
 const plugBox = byTag(prows().find((l) => hasText(l, "gh-plugin")), "input")[0];
 plugBox.checked = true;
 plugBox.fire("change");
-if (addDlg.textContent !== "Add 1") throw new Error("the add button does not count: " + addDlg.textContent);
+if (addDlg.textContent !== "Add 1 server") throw new Error("the add button does not count: " + addDlg.textContent);
 addDlg.click();
 if (dialog.open) throw new Error("the picker stayed open after adding");
 const servers = DOC.spec.mcp.servers;
@@ -11007,7 +11011,7 @@ byTag(globalThis.__page, "button").find((b) => b.textContent === "+ Add MCP serv
 const dBox = byTag(prows().find((l) => hasText(l, "docs")), "input")[0];
 dBox.checked = true;
 dBox.fire("change");
-byTag(dialog, "button").find((b) => b.textContent === "Add 1").click();
+byTag(dialog, "button").find((b) => b.textContent === "Add 1 server").click();
 const egress = (DOC.spec.permissions && DOC.spec.permissions.network && DOC.spec.permissions.network.egress) || [];
 if (egress.length !== 1 || egress[0].host !== "mcp.example.com") throw new Error("picking a remote server did not grant its host: " + JSON.stringify(egress));
 if (!said.some((s) => s.includes("now allowed under Internet and network: mcp.example.com"))) throw new Error("the add does not say what it granted");
