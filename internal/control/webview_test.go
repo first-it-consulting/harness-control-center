@@ -6065,7 +6065,7 @@ if (stats.length !== 4) throw new Error("the page has " + stats.length + " figur
 for (const [i, want] of [
   ["Runners53 answering"],
   ["Not answering2see the rows below"],
-  ["Jobs running5of 10 slots · 1 session waiting for you"],
+  ["Jobs running5of 10 slots · 3 queued"],
   ["Need an update1older than this Control Center"],
 ].entries()) {
   if (!text(stats[i]).includes(want)) throw new Error("figure " + i + " does not say " + want + ": " + text(stats[i]));
@@ -6096,7 +6096,7 @@ if (cell(rows()[0], 4) !== "—") throw new Error("an empty version is not a das
 // a person: the runner counts them as running, and the cell says so.
 const ji = byTag(root, "th").findIndex((t) => (t.textContent || "").trim().startsWith("Jobs"));
 if (ji < 0) throw new Error("the table has no Jobs column");
-if (cell(rows()[3], ji) !== "1 of 2 · 1 session waiting for you") throw new Error("the Jobs column: " + cell(rows()[3], ji));
+if (cell(rows()[3], ji) !== "1 of 2") throw new Error("the Jobs column: " + cell(rows()[3], ji));
 // The last contact: the memory the Control Center keeps for a runner
 // that answered and then stopped, the dash for one never heard from, and
 // the runners table's "just now" for the one that answered this minute.
@@ -6318,7 +6318,7 @@ const rowOf = (name) => rows().find((tr) => text(tr).includes(name));
 const pillOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("update-pill"));
 // The waiting pill: the amber, counting the jobs a restart would end.
 const wait = pillOf("build-12");
-if (!wait || wait.textContent.trim() !== "update waits: 2 running, 1 queued") {
+if (!wait || wait.textContent.trim() !== "update waits: 3 jobs (2 running, 1 queued)") {
   throw new Error("the waiting pill is not there: " + (wait ? wait.textContent : "none"));
 }
 if (!(wait.getAttribute("title") || "").includes("2 running, 1 queued on build-12")) {
@@ -6352,7 +6352,7 @@ await tick(30);
 if (calls.some((c) => c.includes("/kill") || c.includes("build-12/install"))) {
   throw new Error("the cancel acted: " + calls.join("; "));
 }
-if (pillOf("build-12").textContent.trim() !== "update waits: 2 running, 1 queued") {
+if (pillOf("build-12").textContent.trim() !== "update waits: 3 jobs (2 running, 1 queued)") {
   throw new Error("the cancel left the pill: " + pillOf("build-12").textContent);
 }
 // The jobs end and the pill wears the update back, by itself.
@@ -6445,7 +6445,7 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 const warnPill = () => byTag(root, "button").find((b) => (b.className || "").split(" ").includes("pill") && (b.className || "").split(" ").includes("warn"));
 // The header wears the waiting count, as the list does.
 const wait = warnPill();
-if (!wait || wait.textContent.trim() !== "update waits: 2 running, 1 queued") {
+if (!wait || wait.textContent.trim() !== "update waits: 3 jobs (2 running, 1 queued)") {
   throw new Error("the header's waiting pill is not there: " + (wait ? wait.textContent : "none"));
 }
 // While jobs run the update is not the easy yes: the header's blue primary
@@ -6455,6 +6455,8 @@ const updBtn = () => byTag(root, "button").find((b) => (b.textContent || "").tri
 if (!updBtn() || (updBtn().className || "").split(" ").includes("primary")) {
   throw new Error("the update is the easy yes while jobs run: " + (updBtn() ? updBtn().className : "none"));
 }
+// The status card labels both counts, so it cannot be misread as one.
+if (!text(root).includes("2 running + 1 queued")) throw new Error("the status card does not label the breakdown: " + text(root).slice(0, 400));
 // The recent runs' dots wear the state's own colour: awaiting approval
 // waits for you, in the amber, as the word beside it says.
 const line = walk(root).find((c) => (c.className || "").toString().split(" ").includes("run-line"));
@@ -6584,9 +6586,11 @@ if (!items.includes("Stop all jobs") || !items.includes("Remove")) throw new Err
 if (!layer.querySelectorAll(".row-pop-div").length) throw new Error("there is no divider before Remove");
 dots.click();
 
-// The side column: the state, and the recent runs with their words.
+// The side column: the state, and the recent runs with their words. The
+// jobs wear the count alone when nothing queues behind: "1 running", not
+// a "1 running, 0 queued" that reads like two numbers.
 const side = text(root);
-if (!side.includes("answering") || !side.includes("1 running, 0 queued")) {
+if (!side.includes("answering") || !side.includes("1 running") || side.includes("0 queued")) {
   throw new Error("the side column misses the state: " + side.slice(0, 400));
 }
 if (!side.includes("Alpine 3.24 · ok")) {

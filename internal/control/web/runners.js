@@ -19,13 +19,6 @@ import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
 
-// waitingNote is the sentence a runner wears when some of its runs are
-// sessions waiting for a person. The runner counts those as running already
-// - their VM stays up until the session ends - so this says which they are,
-// and a full runner reads as two questions owed instead of busy work.
-const waitingNote = (st) => (st && st.waiting
-  ? " · " + st.waiting + (st.waiting === 1 ? " session" : " sessions") + " waiting for you"
-  : "");
 
 // runnerFields returns the inputs for a runner entry, filled from ref, and
 // a function that reads them back. The page passes its h() and the ssh
@@ -183,10 +176,20 @@ function jobCounts(st) {
 }
 
 // jobCountsText is that count in words, both numbers: "2 running, 1 queued",
-// or "2 running" when nothing waits behind. The pill and its tooltip wear
-// it, so the numbers on a row (slots, queue, pill) never disagree.
+// or "2 running" when nothing waits behind. The pill's tooltip and the
+// question wear it, so the numbers on a row never disagree.
 function jobCountsText(c) {
   return c.running + " running" + (c.queued ? ", " + c.queued + " queued" : "");
+}
+
+// waitingPill is the pill's own words: the total a restart would end, with
+// the breakdown in parentheses - "3 jobs (2 running, 1 queued)". The pill
+// owns its count, so a reader cannot take it for the runner's load beside
+// it, and the total is the number the restart actually ends.
+function waitingPill(c) {
+  const total = c.running + c.queued;
+  if (!c.queued) return total + (total === 1 ? " job" : " jobs") + " running";
+  return total + " jobs (" + c.running + " running, " + c.queued + " queued)";
 }
 
 // updateWaitingQuestion is the sentence the update waits behind: what a
@@ -521,7 +524,7 @@ export async function runnersView(ui) {
         title: jobCountsText(c) + " on " + name +
           ". Updating restarts the runner and would end them.",
         onclick: () => updateWaiting(s),
-      }, " update waits: " + jobCountsText(c));
+      }, " update waits: " + waitingPill(c));
     }
     return h("button", {
       class: "risk medium update-pill pill-hit", type: "button",
@@ -587,7 +590,7 @@ export async function runnersView(ui) {
       // The sort key is the count, not the words: "10 of 12" must not land
       // before "2 of 4" under the cell's text.
       { key: "jobs", label: "Jobs", sortable: true, sortValue: (s) => (s.st ? s.st.running : -1),
-        render: (s) => s.st ? s.st.running + " of " + s.st.maxConcurrent + waitingNote(s.st) : "—" },
+        render: (s) => s.st ? s.st.running + " of " + s.st.maxConcurrent : "—" },
       {
         key: "version", label: "Version", sortable: true,
         render: (s) => {
@@ -635,16 +638,18 @@ export async function runnersView(ui) {
     const down = states.filter((s) => Boolean(s.v) && !s.ref.installing && !s.st).length;
     const running = states.reduce((n, s) => n + (s.st ? s.st.running : 0), 0);
     const slots = states.reduce((n, s) => n + (s.st ? s.st.maxConcurrent : 0), 0);
-    const waiting = states.reduce((n, s) => n + (s.st && s.st.waiting ? s.st.waiting : 0), 0);
+    const queued = states.reduce((n, s) => n + (s.st ? s.st.queued : 0), 0);
     const updates = states.filter((s) => updOf(s)).length;
     set(stats, statRow(h, [
       { label: "Runners", value: String(allRefs.length), sub: answered + " answering" },
       { label: "Not answering", value: String(down), cls: down ? "bad" : undefined, sub: down ? "see the rows below" : "none" },
+      // The subline counts what the figure counts - the runner's own jobs -
+      // so it wears the slots and the queue, and never a session waiting
+      // for a person: that is the Needs-you figure's business, not the
+      // runner's slots.
       {
         label: "Jobs running", value: String(running),
-        sub: "of " + slots + " slots" + (waiting
-          ? " · " + waiting + (waiting === 1 ? " session" : " sessions") + " waiting for you"
-          : ""),
+        sub: "of " + slots + " slots" + (queued ? " · " + queued + " queued" : ""),
       },
       { label: "Need an update", value: String(updates), cls: updates ? "warn" : undefined, sub: "older than this Control Center" },
     ]));
@@ -927,8 +932,10 @@ export async function runnerView(ui, name, tab0) {
         h("div", { class: "error-box" }, r.error)),
       st && h("dl", { class: "facts" },
         h("dt", {}, "State"), h("dd", {}, statePill(h, r)),
+        // Both counts, labeled: "2 running + 1 queued" cannot be misread
+        // as one number the way "2 running, 1 queued" can.
         h("dt", {}, "Jobs"), h("dd", {},
-          st.running + " running, " + st.queued + " queued" + waitingNote(st)),
+          st.running + " running" + (st.queued ? " + " + st.queued + " queued" : "")),
         h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
         h("dt", {}, "Tool mirror"), h("dd", {}, mirrorText(st)),
         h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),
@@ -1012,7 +1019,7 @@ export async function runnerView(ui, name, tab0) {
             title: jobCountsText(c) + " on " + r.name +
               ". Updating restarts the runner and would end them.",
             onclick: updateWaiting,
-          }, dot(h, "y"), " update waits: " + jobCountsText(c))
+          }, dot(h, "y"), " update waits: " + waitingPill(c))
           : update && h("button", {
             class: "pill warn pill-hit", type: "button",
             title: "Update " + r.name + " to " + update,
