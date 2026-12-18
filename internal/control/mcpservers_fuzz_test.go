@@ -14,6 +14,12 @@ func FuzzMCPRefsIn(f *testing.F) {
 	f.Add([]byte("mcp:\n  servers:\n    - name: github\n      credential: x\n"))
 	f.Add([]byte("\x00\xfe\xff"))
 	f.Fuzz(func(t *testing.T, doc []byte) {
-		_ = mcpRefsIn(doc)
+		for name := range mcpRefsIn(doc) {
+			// The scan only names what a reference could be: a name the
+			// catalogue could hold.
+			if !nameRe.MatchString(name) {
+				t.Fatalf("reference %q is not a valid name", name)
+			}
+		}
 	})
 }
