@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -574,6 +575,49 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, statusFor(err), err)
 		return
 	}
+	// The probe needs what the server needs: its credential and the
+	// secrets its env names. They go to the runner first, exactly as a
+	// run's do (ADR-0019): only those names, only to that runner,
+	// recorded in the copies store like a run. A name the Control Center
+	// does not hold is a refusal before anything is sent - the probe
+	// would only come back with the server's own 401, and the person
+	// deserves the reason.
+	type granted struct{ name, kind string }
+	var names []granted
+	if srv.Credential != "" {
+		names = append(names, granted{srv.Credential, "credential"})
+	}
+	for _, k := range slices.Sorted(maps.Keys(srv.Env)) {
+		if ev := srv.Env[k]; ev.Secret != "" {
+			names = append(names, granted{ev.Secret, "secret"})
+		}
+	}
+	if len(names) > 0 {
+		for _, g := range names {
+			_, _, held, err := s.storedCredential(g.name)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			if !held {
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error": fmt.Sprintf("%s %q is not in the Control Center", g.kind, g.name),
+				})
+				return
+			}
+		}
+		cctx, ccancel := context.WithTimeout(r.Context(), adminTimeout)
+		list := make([]string, len(names))
+		for i, g := range names {
+			list[i] = g.name
+		}
+		err = s.copyCredentials(cctx, runnerName, list, nil, false)
+		ccancel()
+		if err != nil {
+			writeCopyResult(w, err, nil)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), mcpProbeTimeout)
 	defer cancel()
 	ans, err := c.Probe(ctx, srv)
@@ -590,32 +634,46 @@ func (s *Server) mcpServerTest(w http.ResponseWriter, r *http.Request) {
 	tools := cachedTools(ans.Tools)
 	s.mcpMu.Lock()
 	// The probe took a while: reload, so a save that landed meanwhile is
-	// not overwritten, and the entry must still be there.
+	// not overwritten. The answer describes the entry as it stood when the
+	// probe started: if the entry changed or went away meanwhile, the
+	// answer is not cached - a stale tools list under a new definition is
+	// a lie the page would tell.
 	f, err = s.loadMCPServers()
-	if err == nil {
-		if _, ok := f.Servers[name]; !ok {
-			err = errNotFound("no MCP server called " + name)
-		}
-	}
 	var cached *mcpToolsCache
 	if err == nil {
-		c := mcpToolsCache{Runner: runnerName, At: time.Now().UTC(), Version: ans.ServerInfo.Version, Tools: tools}
-		f.ToolsCache[name] = c
-		if err = s.saveMCPServers(f); err == nil {
-			cached = &c
+		now, ok := f.Servers[name]
+		switch {
+		case !ok:
+			err = errNotFound("no MCP server called " + name)
+		case !reflect.DeepEqual(now, srv):
+			err = errMCPServerChanged
+		default:
+			c := mcpToolsCache{Runner: runnerName, At: time.Now().UTC(), Version: ans.ServerInfo.Version, Tools: tools}
+			f.ToolsCache[name] = c
+			if err = s.saveMCPServers(f); err == nil {
+				cached = &c
+			}
 		}
 	}
-	srvNow := f.Servers[name]
 	s.mcpMu.Unlock()
 	if err != nil {
+		if errors.Is(err, errMCPServerChanged) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		writeError(w, statusFor(err), err)
 		return
 	}
 	s.log.Info("mcp server tested", "server", name, "runner", runnerName, "tools", len(tools))
-	risk, why := policy.RateMCPServer(srvNow)
-	v := mcpServerView{MCPServer: srvNow, UsedBy: s.mcpUsedByMap()[name], Risk: risk.String(), RiskWhy: why, ToolsCache: cached}
+	risk, why := policy.RateMCPServer(srv)
+	v := mcpServerView{MCPServer: srv, UsedBy: s.mcpUsedByMap()[name], Risk: risk.String(), RiskWhy: why, ToolsCache: cached}
 	writeJSON(w, http.StatusOK, map[string]any{"server": v})
 }
+
+// errMCPServerChanged is a probe's answer meeting a definition that
+// changed while the probe ran: the answer is not cached, and the person
+// is told to test again.
+var errMCPServerChanged = errors.New("the server changed while it was being tested; test it again")
 
 // cachedTools is what a probe's answer keeps: each name and description
 // neutralised - a server writes what it likes, and the catalogue shows

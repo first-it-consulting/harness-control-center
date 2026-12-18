@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/mcp"
+	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
@@ -164,7 +167,7 @@ func (r *Runner) probeRemoteServer(ctx context.Context, s spec.MCPServer) (Probe
 	if host == "" {
 		return ProbeAnswer{}, errors.New("the server's url cannot be read")
 	}
-	h, err := spec.Parse([]byte(probeHarnessYAML(host, port)))
+	h, err := spec.Parse([]byte(probeHarnessYAML(host, port, s.Credential)))
 	if err != nil {
 		return ProbeAnswer{}, err
 	}
@@ -191,16 +194,45 @@ func (r *Runner) probeRemoteServer(ctx context.Context, s spec.MCPServer) (Probe
 	client := &http.Client{Transport: &http.Transport{
 		Proxy:               http.ProxyURL(&url.URL{Scheme: "http", Host: l.Addr().String()}),
 		TLSHandshakeTimeout: 15 * time.Second,
+		TLSClientConfig:     probeTLSConfig(proxy),
 	}}
-	return remoteHandshake(ctx, client, s.URL)
+	return remoteHandshake(ctx, client, s.URL, s.Credential)
+}
+
+// probeTLSConfig trusts the job's own CA alongside the system roots: a
+// brokered host - one the proxy adds a credential to - is answered with a
+// certificate the job's CA signs, and the probe's client has to trust it
+// to read the answer. A proxy that brokers nothing hands out no CA, and
+// the system roots are all there is.
+func probeTLSConfig(proxy sandbox.Proxy) *tls.Config {
+	cp, ok := proxy.(interface{ CAPEM() []byte })
+	if !ok {
+		return nil
+	}
+	pem := cp.CAPEM()
+	if len(pem) == 0 {
+		return nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	pool.AppendCertsFromPEM(pem)
+	return &tls.Config{RootCAs: pool}
 }
 
 // probeHarnessYAML is the harness a probe's egress proxy is built from:
-// one rule, the server's own host and port, and nothing else. Private
+// one rule, the server's own host and port, and nothing else - plus the
+// server's credential, granted as a run grants it, so the broker adds its
+// header to the probe's requests exactly as it does in a job. Private
 // hosts are allowed as in the catalogue's own validation (a server may
 // live on the LAN): the allowlist - this one host - is the boundary, and
 // the probe grants an agent nothing.
-func probeHarnessYAML(host string, port int) string {
+func probeHarnessYAML(host string, port int, credential string) string {
+	granted := ""
+	if credential != "" {
+		granted = fmt.Sprintf("    credentials: [%q]\n", credential)
+	}
 	return fmt.Sprintf(`apiVersion: %s
 kind: %s
 metadata: {name: mcp-probe}
@@ -208,23 +240,24 @@ spec:
   runtime: claude-code
   prompt: probe
   permissions:
-    network:
+%s    network:
       allowPrivateNetworks: true
       egress: [{host: %q, ports: [%d]}]
-`, spec.APIVersion, spec.Kind, host, port)
+`, spec.APIVersion, spec.Kind, granted, host, port)
 }
 
 // remoteHandshake performs the MCP handshake over streamable HTTP: the
 // initialize answer, the initialized notification, the tool list. A
 // session id the server hands out on initialize goes back on every later
 // request, as the protocol requires; a server that hands out none needs
-// none.
-func remoteHandshake(ctx context.Context, client *http.Client, endpoint string) (ProbeAnswer, error) {
+// none. credential names what the probe's broker added to its requests,
+// so a refusal to authenticate can say what to check.
+func remoteHandshake(ctx context.Context, client *http.Client, endpoint, credential string) (ProbeAnswer, error) {
 	resp, err := remotePost(ctx, client, endpoint, probeInitRequest, "")
 	if err != nil {
 		return ProbeAnswer{}, fmt.Errorf("the server did not answer initialize: %w", err)
 	}
-	body, err := readAnswer(resp, "1")
+	body, err := readAnswer(resp, "1", credential)
 	if err != nil {
 		return ProbeAnswer{}, err
 	}
@@ -246,7 +279,7 @@ func remoteHandshake(ctx context.Context, client *http.Client, endpoint string) 
 	if err != nil {
 		return ProbeAnswer{}, fmt.Errorf("the server did not answer tools/list: %w", err)
 	}
-	body, err = readAnswer(resp, "2")
+	body, err = readAnswer(resp, "2", credential)
 	if err != nil {
 		return ProbeAnswer{}, err
 	}
@@ -271,15 +304,20 @@ func remotePost(ctx context.Context, client *http.Client, endpoint, body, sessio
 }
 
 // readAnswer reads one request's answer: the status must be a success,
-// the body bounded, and the JSON-RPC response the one to id.
-func readAnswer(resp *http.Response, id string) ([]byte, error) {
+// the body bounded, and the JSON-RPC response the one to id. A refusal to
+// authenticate names the credential the probe sent, so the person knows
+// what to check; without one there is nothing to name.
+func readAnswer(resp *http.Response, id, credential string) ([]byte, error) {
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && credential != "" {
+			return nil, fmt.Errorf("the server answered HTTP %d; the probe used credential %q for it", resp.StatusCode, credential)
+		}
+		return nil, fmt.Errorf("the server answered HTTP %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, probeMaxBody))
 	if err != nil {
 		return nil, fmt.Errorf("the server's answer cannot be read: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the server answered HTTP %d", resp.StatusCode)
 	}
 	out, err := mcp.ResponseJSON(body, resp.Header.Get("Content-Type"), id)
 	if err != nil {

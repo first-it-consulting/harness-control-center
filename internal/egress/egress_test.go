@@ -2,7 +2,9 @@ package egress
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -518,5 +520,27 @@ func TestSubagentAPIPanicIsContained(t *testing.T) {
 	// The proxy still serves.
 	if code, _, _ := rawRequest(t, proxy, "GET /hcc/ca.pem HTTP/1.1\r\nHost: proxy\r\n\r\n"); code != http.StatusNotFound {
 		t.Errorf("after a panic: %d", code)
+	}
+}
+
+// TestCAPEM checks the accessor a probe's client trusts a brokered host
+// through: the job's CA certificate, or nil when the proxy brokers
+// nothing.
+func TestCAPEM(t *testing.T) {
+	if got := (&Proxy{}).CAPEM(); got != nil {
+		t.Errorf("CAPEM = %q, want nil", got)
+	}
+	ca, err := NewCA([]string{"example.com"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := (&Proxy{CA: ca}).CAPEM()
+	if !bytes.Equal(got, ca.PEM()) {
+		t.Error("CAPEM is not the CA's certificate")
+	}
+	// A client can trust it: the certificate loads into a pool.
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(got) {
+		t.Error("the CA's PEM does not load into a pool")
 	}
 }

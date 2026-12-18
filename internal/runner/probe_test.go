@@ -58,7 +58,7 @@ func probeTestServer(t *testing.T, contentType string) (*httptest.Server, *[]str
 
 func TestRemoteHandshake(t *testing.T) {
 	srv, sessions := probeTestServer(t, "text/event-stream")
-	ans, err := remoteHandshake(context.Background(), srv.Client(), srv.URL)
+	ans, err := remoteHandshake(context.Background(), srv.Client(), srv.URL, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestRemoteHandshakeJSON(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	ans, err := remoteHandshake(context.Background(), srv.Client(), srv.URL)
+	ans, err := remoteHandshake(context.Background(), srv.Client(), srv.URL, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestRemoteHandshakeRefusals(t *testing.T) {
 		},
 	} {
 		srv := httptest.NewServer(handler)
-		if _, err := remoteHandshake(context.Background(), srv.Client(), srv.URL); err == nil {
+		if _, err := remoteHandshake(context.Background(), srv.Client(), srv.URL, ""); err == nil {
 			t.Errorf("%s: the probe accepted the answer", name)
 		}
 		srv.Close()
@@ -202,7 +202,7 @@ func TestProbeJobID(t *testing.T) {
 }
 
 func TestProbeHarnessYAML(t *testing.T) {
-	h, err := spec.Parse([]byte(probeHarnessYAML("api.github.com", 8443)))
+	h, err := spec.Parse([]byte(probeHarnessYAML("api.github.com", 8443, "")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,5 +212,34 @@ func TestProbeHarnessYAML(t *testing.T) {
 	}
 	if len(net.Egress) != 1 || net.Egress[0].Host != "api.github.com" || len(net.Egress[0].Ports) != 1 || net.Egress[0].Ports[0] != 8443 {
 		t.Errorf("egress = %+v, want exactly the server's host and port", net.Egress)
+	}
+	if len(h.Spec.Permissions.Credentials) != 0 {
+		t.Errorf("a server without a credential granted %v", h.Spec.Permissions.Credentials)
+	}
+	// A server with a credential: the probe harness grants it, as a run
+	// does, so the broker adds its header to the probe's requests.
+	h, err = spec.Parse([]byte(probeHarnessYAML("api.github.com", 443, "github")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Spec.Permissions.Credentials) != 1 || h.Spec.Permissions.Credentials[0] != "github" {
+		t.Errorf("credentials = %v, want [github]", h.Spec.Permissions.Credentials)
+	}
+}
+
+// A server that refuses the probe's credential: the error names it, so
+// the person knows what to check; without one there is nothing to name.
+func TestRemoteHandshakeRefusedAuth(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	_, err := remoteHandshake(context.Background(), srv.Client(), srv.URL, "github")
+	if err == nil || !strings.Contains(err.Error(), `credential "github"`) || !strings.Contains(err.Error(), "401") {
+		t.Errorf("refusal = %v, want the status and the credential", err)
+	}
+	_, err = remoteHandshake(context.Background(), srv.Client(), srv.URL, "")
+	if err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "credential") {
+		t.Errorf("refusal without a credential = %v", err)
 	}
 }

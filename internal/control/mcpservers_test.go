@@ -54,6 +54,17 @@ func mcpPut(ts *testServer, name, entry string) int {
 	return ts.do(http.MethodPut, "/api/mcp-servers/"+name, map[string]string{"yaml": entry}, nil)
 }
 
+// mcpSeedGithubCredential stores the credential mcpCatalogGithub names,
+// so a probe of that server can copy it to the runner first. The value
+// is a test value, never a real secret.
+func mcpSeedGithubCredential(t *testing.T, ts *testServer) {
+	t.Helper()
+	sec := "test-github-value"
+	if code := ts.do(http.MethodPut, "/api/credentials/github", credentialChange{Hosts: []string{"api.github.com"}, Scheme: "https", Port: 443, Header: "Authorization", Secret: &sec}, nil); code != http.StatusOK {
+		t.Fatalf("seed credential: %d", code)
+	}
+}
+
 // mcpFakeRunner is a runner on a unix socket that records what it is
 // given and answers the few endpoints a run reads: its status, the job
 // and schedule it is handed, and the store its broker reads.
@@ -564,12 +575,14 @@ func TestMCPCatalogueBound(t *testing.T) {
 // mcpProbeRunner is a runner that answers one probe: the answer it hands
 // back, or a failure. It records the definitions it was asked to probe.
 type mcpProbeRunner struct {
-	sock   string
-	mu     sync.Mutex
-	probes []spec.MCPServer
-	answer runner.ProbeAnswer
-	status int // non-zero: fail with this status and message
-	msg    string
+	sock      string
+	storeFile string
+	mu        sync.Mutex
+	probes    []spec.MCPServer
+	answer    runner.ProbeAnswer
+	status    int // non-zero: fail with this status and message
+	msg       string
+	before    func() // runs when a probe arrives, before answering
 }
 
 func newMCPProbeRunner(t *testing.T) *mcpProbeRunner {
@@ -579,12 +592,23 @@ func newMCPProbeRunner(t *testing.T) *mcpProbeRunner {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	f := &mcpProbeRunner{sock: filepath.Join(dir, "p.sock")}
+	f := &mcpProbeRunner{sock: filepath.Join(dir, "p.sock"), storeFile: filepath.Join(dir, "store", "credentials.yaml")}
+	// The store file must exist for the Control Center to copy into it.
+	if err := os.MkdirAll(filepath.Dir(f.storeFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.storeFile, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	l, err := net.Listen("unix", f.sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/credentials", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(runnerd.CredentialList{Store: f.storeFile})
+	})
 	mux.HandleFunc("POST /v1/mcp/probe", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Server spec.MCPServer `json:"server"`
@@ -596,8 +620,11 @@ func newMCPProbeRunner(t *testing.T) *mcpProbeRunner {
 		}
 		f.mu.Lock()
 		f.probes = append(f.probes, in.Server)
-		answer, status, msg := f.answer, f.status, f.msg
+		answer, status, msg, before := f.answer, f.status, f.msg, f.before
 		f.mu.Unlock()
+		if before != nil {
+			before()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if status != 0 {
 			w.WriteHeader(status)
@@ -621,6 +648,7 @@ func TestMCPServerTestEndpoint(t *testing.T) {
 	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
 		t.Fatalf("put: %d", code)
 	}
+	mcpSeedGithubCredential(t, ts)
 	// What a hostile server says: control characters, a bidi override, a
 	// newline, and a description past the bound.
 	f.mu.Lock()
@@ -685,6 +713,7 @@ func TestMCPServerTestEndpointFailures(t *testing.T) {
 	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
 		t.Fatalf("put: %d", code)
 	}
+	mcpSeedGithubCredential(t, ts)
 	// A probe that fails is a failure, and nothing is cached.
 	f.mu.Lock()
 	f.status = http.StatusBadGateway
@@ -718,5 +747,147 @@ func TestMCPServerTestEndpointFailures(t *testing.T) {
 	}
 	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test", nil, nil); code != http.StatusBadRequest {
 		t.Errorf("no runner: %d", code)
+	}
+}
+
+// TestMCPServerTestChangedMidProbe checks that a probe's answer is cached
+// only against the definition it probed: a save that lands while the
+// probe runs means the answer is refused (409), not cached under the new
+// definition.
+func TestMCPServerTestChangedMidProbe(t *testing.T) {
+	ts := newTestServer(t)
+	f := newMCPProbeRunner(t)
+	ts.addRunner(t, "local", f.sock)
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	mcpSeedGithubCredential(t, ts)
+	f.mu.Lock()
+	f.answer = runner.ProbeAnswer{
+		Tools:      []runner.ProbeTool{{Name: "search", Description: "finds things"}},
+		ServerInfo: runner.ProbeServerInfo{Name: "gh", Version: "9.9.9"},
+	}
+	f.before = func() {
+		// The definition changes while the probe runs.
+		if code := mcpPut(ts, "github", "type: http\nurl: https://gitlab.com/mcp\n"); code != http.StatusOK {
+			t.Errorf("put during the probe: %d", code)
+		}
+	}
+	f.mu.Unlock()
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, nil); code != http.StatusConflict {
+		t.Fatalf("changed mid-probe: %d", code)
+	}
+	var got struct {
+		Server mcpServerView `json:"server"`
+	}
+	if code := ts.do(http.MethodGet, "/api/mcp-servers/github", nil, &got); code != http.StatusOK {
+		t.Fatalf("get: %d", code)
+	}
+	if got.Server.ToolsCache != nil {
+		t.Error("a changed entry cached the old answer")
+	}
+	if got.Server.URL != "https://gitlab.com/mcp" {
+		t.Errorf("url = %q, want the new definition", got.Server.URL)
+	}
+}
+
+// TestMCPServerTestCopiesNames checks that a probe sends what the server
+// needs first: the server's credential and its env secret references go
+// to the runner through the same copy path a run uses, and the copies
+// store records them like a run's copy.
+func TestMCPServerTestCopiesNames(t *testing.T) {
+	ts := newTestServer(t)
+	f := newMCPProbeRunner(t)
+	ts.addRunner(t, "local", f.sock)
+	// The Control Center holds what the probe needs: a credential for
+	// the remote server, a secret for the stdio one.
+	sec := "test-github-value"
+	if code := ts.do(http.MethodPut, "/api/credentials/github", credentialChange{Hosts: []string{"api.github.com"}, Scheme: "https", Port: 443, Header: "Authorization", Secret: &sec}, nil); code != http.StatusOK {
+		t.Fatalf("seed credential: %d", code)
+	}
+	tok := "test-note-value"
+	if code := ts.do(http.MethodPut, "/api/credentials/notes-token", credentialChange{Kind: credentials.KindSecret, Secret: &tok}, nil); code != http.StatusOK {
+		t.Fatalf("seed secret: %d", code)
+	}
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put github: %d", code)
+	}
+	if code := mcpPut(ts, "notes", "command: notes-server\nenv:\n  TOKEN: {secret: notes-token}\n"); code != http.StatusOK {
+		t.Fatalf("put notes: %d", code)
+	}
+	f.mu.Lock()
+	f.answer = runner.ProbeAnswer{Tools: []runner.ProbeTool{{Name: "search"}}}
+	f.mu.Unlock()
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/github/test?runner=local", nil, nil); code != http.StatusOK {
+		t.Fatalf("test github: %d", code)
+	}
+	if code := ts.do(http.MethodPost, "/api/mcp-servers/notes/test?runner=local", nil, nil); code != http.StatusOK {
+		t.Fatalf("test notes: %d", code)
+	}
+	// Both names reached the runner's store.
+	have, err := credentials.Load(f.storeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := have["github"]; !ok {
+		t.Error("the credential never reached the runner")
+	}
+	if e, ok := have["notes-token"]; !ok || e.Kind != credentials.KindSecret {
+		t.Errorf("the secret never reached the runner: %+v", have["notes-token"])
+	}
+	// The copies store recorded them, as a run's copy does.
+	var list struct {
+		Credentials []CredentialView `json:"credentials"`
+	}
+	if code := ts.do(http.MethodGet, "/api/credentials", nil, &list); code != http.StatusOK {
+		t.Fatalf("list: %d", code)
+	}
+	seen := 0
+	for _, c := range list.Credentials {
+		if c.Name != "github" && c.Name != "notes-token" {
+			continue
+		}
+		seen++
+		if c.Runners["local"] != "current" {
+			t.Errorf("%s: runners = %v, want local current", c.Name, c.Runners)
+		}
+	}
+	if seen != 2 {
+		t.Errorf("the listing holds %d of the two names", seen)
+	}
+}
+
+// TestMCPServerTestMissingName checks that a name the Control Center
+// does not hold is a refusal before anything is sent: the runner is
+// never asked to probe, and the error names what is missing.
+func TestMCPServerTestMissingName(t *testing.T) {
+	ts := newTestServer(t)
+	f := newMCPProbeRunner(t)
+	ts.addRunner(t, "local", f.sock)
+	if code := mcpPut(ts, "github", mcpCatalogGithub); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	if code := mcpPut(ts, "notes", "command: notes-server\nenv:\n  TOKEN: {secret: absent-token}\n"); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	for name, want := range map[string]string{
+		"github": `credential "github" is not in the Control Center`,
+		"notes":  `secret "absent-token" is not in the Control Center`,
+	} {
+		var out map[string]any
+		if code := ts.do(http.MethodPost, "/api/mcp-servers/"+name+"/test?runner=local", nil, &out); code != http.StatusConflict {
+			t.Errorf("%s: %d, want 409", name, code)
+			continue
+		}
+		if msg, _ := out["error"].(string); msg != want {
+			t.Errorf("%s: error = %q, want %q", name, msg, want)
+		}
+	}
+	// Nothing was sent: the runner was never asked to probe.
+	f.mu.Lock()
+	probes := len(f.probes)
+	f.mu.Unlock()
+	if probes != 0 {
+		t.Errorf("the runner probed %d times", probes)
 	}
 }
