@@ -4315,6 +4315,42 @@ func TestHarnessFormHiddenModel(t *testing.T) {
 	runViewTest(t, harnessFormBody, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// TestHarnessFormCarriesTheLocalDeclaration pins the fix for the agents
+// that kept rating medium after their connection declared it runs in the
+// person's own network: the form never carried the declaration, so the
+// file never said it. Picking a local provider puts it on the model,
+// picking a public one takes it back, and an agent saved before the form
+// carried it gets it on load - once - so one Save puts the file in line.
+func TestHarnessFormCarriesTheLocalDeclaration(t *testing.T) {
+	runViewTest(t, `
+const { applyProvider, declareLocalOnLoad } = await import(new URL("__HARNESS_FORM_JS__"));
+const home = { name: "home-llm", url: "http://mac-studio.fritz.box:11234", local: true, private: true };
+const pub = { name: "cloud", url: "https://api.example.com", private: false };
+const ed = { doc: {}, ctx: { providers: [home, pub] } };
+applyProvider(ed, home);
+if (!ed.doc.spec.model || ed.doc.spec.model.local !== true) {
+  throw new Error("the local provider's declaration did not ride into the model: " + JSON.stringify(ed.doc.spec.model));
+}
+if (ed.doc.spec.permissions.network.allowPrivateNetworks !== true) {
+  throw new Error("the local provider's private flag did not ride either");
+}
+applyProvider(ed, pub);
+if (ed.doc.spec.model.local !== undefined) {
+  throw new Error("switching to a public provider left the declaration on: " + JSON.stringify(ed.doc.spec.model));
+}
+// An agent saved before the form carried it: one load adds it, once.
+const old = { spec: { model: { name: "m", endpoint: "http://mac-studio.fritz.box:11234" } } };
+if (declareLocalOnLoad(old, [home]) !== true) throw new Error("the load did not add the declaration");
+if (old.spec.model.local !== true) throw new Error("the load did not set local: " + JSON.stringify(old.spec.model));
+if (declareLocalOnLoad(old, [home]) !== false) throw new Error("the load added the declaration twice");
+const publicAgent = { spec: { model: { name: "m", endpoint: "https://api.example.com" } } };
+if (declareLocalOnLoad(publicAgent, [home]) !== false) throw new Error("a public connection added the declaration");
+const declared = { spec: { model: { name: "m", endpoint: "http://mac-studio.fritz.box:11234", local: true } } };
+if (declareLocalOnLoad(declared, [home]) !== false) throw new Error("an already declared agent was touched");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 const modelsBody = `
 const { modelsView } = await import(new URL("__MODELS_JS__"));
 

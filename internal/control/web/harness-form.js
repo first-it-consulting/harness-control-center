@@ -78,6 +78,7 @@ export async function harnessEditor(ui, name, template, opts) {
   show(h("p", { class: "muted" }, "Loading…"));
   let ctx;
   let doc;
+  let localAdded = false;
   try {
     const [runners, providers, policies, limits, decoded, mcpCatalog] = await Promise.all([
       api("GET", "/api/runners"),
@@ -96,6 +97,11 @@ export async function harnessEditor(ui, name, template, opts) {
     const harnesses = Array.isArray(harnessList) ? harnessList : [];
     ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses, mcpServers: mcpCatalog };
     doc = decoded.doc;
+    // An agent saved before the form carried the connection's declaration
+    // keeps a rating that no longer matches its connection: the form adds
+    // the declaration the connection makes now, and the save bar wears the
+    // change like any other, so one Save puts the file in line.
+    localAdded = declareLocalOnLoad(doc, providers);
   } catch (err) {
     fail(err);
     return;
@@ -157,6 +163,7 @@ export async function harnessEditor(ui, name, template, opts) {
       h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
   }
 
+  if (localAdded) changed(ed);
   await loadCredentials(ed);
   render(ed);
   validateName(ed);
@@ -664,8 +671,11 @@ function modelPicker(ed, path, conn, { label, required = false, empty = "", hint
 
 // applyProvider points the model at a provider (null: the runtime's
 // default), taking back what the previous one was granted and granting
-// what this one needs.
-function applyProvider(ed, p) {
+// what this one needs. The connection's own declaration - that its model
+// runs in the person's own network - rides into the model with it, as it
+// does when home.js builds a harness: switching to a provider without the
+// declaration takes it back, because the model is a new object here.
+export function applyProvider(ed, p) {
   const doc = ed.doc;
   const prev = get(doc, "spec.model");
   if (prev) {
@@ -684,6 +694,7 @@ function applyProvider(ed, p) {
     return;
   }
   const m = { name: (prev && prev.name) || "", endpoint: p.url };
+  if (p.local) m.local = true;
   if (p.credential) {
     m.credential = p.credential;
     const creds = get(doc, "spec.permissions.credentials") || [];
@@ -696,6 +707,21 @@ function applyProvider(ed, p) {
     put(doc, "spec.permissions.network.egress", [...rules, e.port === 443 ? { host: e.host } : { host: e.host, ports: [e.port] }]);
   }
   if (p.private) put(doc, "spec.permissions.network.allowPrivateNetworks", true);
+}
+
+// declareLocalOnLoad adds the connection's own declaration to an agent
+// saved before the form carried it: the model's endpoint names a
+// connection that declares its model runs in the person's own network,
+// and the spec does not say so yet. One Save then puts the file in line
+// with the rating's words. It returns whether the doc changed, so the
+// caller can wear the change in the save bar like any other.
+export function declareLocalOnLoad(doc, providers) {
+  const m = doc && doc.spec && doc.spec.model;
+  if (!m || !m.endpoint || m.local) return false;
+  const prov = (providers || []).find((p) => p && p.local && sameURL(p.url, m.endpoint));
+  if (!prov) return false;
+  m.local = true;
+  return true;
 }
 
 // samePorts: a rule's ports are just port (no ports means 443).
@@ -872,9 +898,12 @@ function closePicker(ed) {
   ed.pickerHost = null;
 }
 
-// PRIVATE_SUFFIXES are the name endings that only exist at home, as the
-// engine itself classifies them; a single label is private too.
-const PRIVATE_SUFFIXES = [".lan", ".local", ".home", ".fritz.box", ".internal"];
+// PRIVATE_SUFFIXES are the name endings that only exist at home or at a
+// company, exactly the parser's own list (internal/spec's privateNames,
+// pinned by a Go test that reads this file): a single label is private
+// too. The rating, the form and the parser must agree on what "internal"
+// means, or a name can be private for one and public for another.
+const PRIVATE_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp", ".fritz.box"];
 // keepsPrivatePermission counts EVERY private row left in the egress
 // list - the model's own host, a credential's, a policy's, or an added
 // one - so removing an added private host never cuts the agent off from
