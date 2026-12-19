@@ -10,14 +10,18 @@ import (
 
 // pricingConfig is a runner.yaml the CLI can load: the socket names a
 // path nothing listens on, so the daemon-less face is the one tested.
+// Every path is joined, never concatenated with a "/": on Windows a
+// slash between backslashes is not a clean separator, and the config
+// validation refuses any path Clean would rewrite into another one.
 func pricingConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	config := filepath.Join(dir, "runner.yaml")
-	text := "target: local\nmaxConcurrent: 1\nrunnerUser: me\nsocket: " + dir + "/r.sock\nstateDir: " + dir + "/state\n" +
-		"toolsDenyFile: " + dir + "/tools-deny\nprovider: vz\n" +
-		"vz: {stagingDir: " + dir + "/staging, imageRoot: " + dir + "/images}\n" +
-		"images: {base: {kernel: " + dir + "/images/Image, rootfs: " + dir + "/images/base.ext4}}\n"
+	text := "target: local\nmaxConcurrent: 1\nrunnerUser: me\nsocket: " + filepath.Join(dir, "r.sock") +
+		"\nstateDir: " + filepath.Join(dir, "state") + "\n" +
+		"toolsDenyFile: " + filepath.Join(dir, "tools-deny") + "\nprovider: vz\n" +
+		"vz: {stagingDir: " + filepath.Join(dir, "staging") + ", imageRoot: " + filepath.Join(dir, "images") + "}\n" +
+		"images: {base: {kernel: " + filepath.Join(dir, "images", "Image") + ", rootfs: " + filepath.Join(dir, "images", "base.ext4") + "}}\n"
 	if err := os.WriteFile(config, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
