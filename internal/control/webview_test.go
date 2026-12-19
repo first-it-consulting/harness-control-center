@@ -13179,6 +13179,56 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestAgentMetaFoldIn pins the agent page's one line under the header: a
+// run in progress says so ("running since ..." - or "starting up" before
+// it has started), and never "has not run yet" under a pill that says
+// running. A finished run still says "last run".
+func TestAgentMetaFoldIn(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: [], trigger: "" };
+const job = (state, extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r", state,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
+  usage: { inputTokens: 0, outputTokens: 0, costUSD: 0, costKnown: true } }, extra || {});
+let current = job("running");
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [current], errors: {} };
+  if (path === "/api/runners") return [];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/agents") return { agents: [], errors: {} };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.endsWith("/jobs/job-1")) return current;
+  throw new Error("unexpected " + path);
+};
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t),
+  say: () => {}, fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), confirmRun: async () => true,
+};
+const render = async () => {
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+  await view.load();
+  return root.textContent;
+};
+// A run in progress says so: the line does not claim the agent has never
+// run while the pill above it says running.
+let line = await render();
+if (!line.includes("running since 00:00:01")) throw new Error("a running agent's line: " + line.slice(0, 400));
+// Before it has started: "starting up".
+current = job("queued", { started: null });
+line = await render();
+if (!line.includes("starting up")) throw new Error("an agent that has not started its line: " + line.slice(0, 400));
+// A finished run still says "last run", and never "running since".
+current = job("succeeded", { finished: "2026-12-02T00:05:00Z" });
+line = await render();
+if (!line.includes("last run")) throw new Error("a finished agent's line lost its last run");
+if (line.includes("running since")) throw new Error("a finished agent still says running");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
 
 // TestAgentRunnerPickStopped pins the "Run now" path's answer when every
 // runner that fits is stopped by the kill switch: that is not "no runner

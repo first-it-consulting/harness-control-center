@@ -735,14 +735,19 @@ export function agentView(deps, opts) {
     // last ran and for how long, and how much it may touch. The runner's
     // name is the one word on the line that is not muted. The last run is
     // the agent's newest finished run, not this one: a run in progress has
-    // not finished, and the mockup's line speaks of the last time it ran.
+    // not finished, and the mockup's line speaks of the last time it ran -
+    // unless nothing has ever finished, and this one is going right now:
+    // then the line says so, instead of "has not run yet" under a pill
+    // that says running.
     const parts = [description || null];
     parts.push(j || runner ? h("span", {}, "runs on ", h("b", {}, (j && j.runner) || runner)) : null);
     const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
     parts.push(lastRun
       ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
         (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
-      : "has not run yet");
+      : j && !TERMINAL.has(j.state)
+        ? (j.started ? "running since " + fmtWhen(j.started) : "starting up")
+        : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk, c.reasons));
     pageMeta(h, meta, parts);
 
