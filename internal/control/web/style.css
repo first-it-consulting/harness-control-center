@@ -177,12 +177,15 @@ code { overflow-wrap: anywhere; }
 /* A name wraps, never an ellipsis: the sidebar's words are the agent's own
    words, and they are allowed to take a second line. */
 .nav-name { min-width: 0; overflow-wrap: anywhere; }
-/* The mockup writes the whole link in one accent colour, count included:
-   a grey number inside an accent sentence reads as two different things. */
+/* The count wears the link's own colour: a grey number inside a coloured
+   sentence reads as two different things. */
 .nav-count { color: inherit; font-size: 13px; }
-/* The mockup's "All agents" sits flush under the last agent, like every
-   other row in the fold: no margin of its own. */
-.nav-all { display: block; margin-top: 0; color: var(--accent); font-size: 13px; }
+/* "All agents" is a quiet way out, not a call to action: muted at rest and
+   the accent under the pointer or the keyboard's focus, as the user asked.
+   It sits flush under the last agent, like every other row in the fold,
+   and only shows while agents are left out of the fold. */
+.nav-all { display: block; margin-top: 0; color: var(--muted); font-size: 13px; }
+.nav-all:hover, .nav-all:focus-visible { color: var(--accent); }
 /* inline-block so a dot also works in a running line of text, not only in
    a flex row (components.js puts them in sentences). */
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; vertical-align: middle; background: var(--idle); }

@@ -235,11 +235,14 @@ console.log("OK");
 
 // TestShellSidebarStateDotsAndWords pins the fix for the green dot that
 // read as "running": the dot is the agent's state - green runs, yellow
-// waits for you, red ended badly, grey is idle - and the states whose grey
-// or green dot can be misread wear their word at the row's end, "idle",
-// "running" and "scheduled". The list's Last run pill asks the same
-// agentState, and this test holds both surfaces to the same dot for every
-// agent.
+// waits for you, red ended badly, grey is idle - and the word at the row's
+// end always says what the agent is doing now: "running", "scheduled" or
+// "idle". An agent whose last run failed and that runs nothing now wears a
+// red dot with the word "idle", because nothing is running; the dot's
+// colour carries the result, the word the present. Waiting agents keep
+// their "(N)" and badge instead of a word. The list's Last run pill asks
+// the same agentState, and this test holds both surfaces to the same dot
+// for every agent.
 func TestShellSidebarStateDotsAndWords(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
@@ -282,14 +285,16 @@ const wordOf = (r) => {
   return null;
 };
 // name: [sidebar dot, sidebar word, list pill's dot, list pill's word]
+// The word says what the agent does now; a failed last run with nothing
+// running wears "idle", not silence.
 const want = {
   go: ["g", "running", "g", "running"],
   wait: ["y", null, "y", "needs you"],
-  bad: ["r", null, "r", "failed"],
+  bad: ["r", "idle", "r", "failed"],
   done: ["n", "idle", "n", "succeeded"],
   fresh: ["n", "idle", "n", "never ran"],
-  slow: ["r", null, "r", "ran out of time"],
-  stopped: ["r", null, "r", "failed"],
+  slow: ["r", "idle", "r", "ran out of time"],
+  stopped: ["r", "idle", "r", "failed"],
   nightly: ["n", "scheduled", "n", "scheduled"],
   lost: ["n", null, "n", "cannot tell"],
 };
@@ -328,6 +333,59 @@ if (!lit || wordOf(lit) !== "idle") {
 }
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js", "AGENTS_JS": "agents.js"})
+}
+
+// TestShellSidebarAllAgentsLink pins the fold's "All agents" link: it is
+// there while agents are left out of the fold, under the last agent listed,
+// and it stays there across a poll that changes nothing and across a route
+// change. It used to vanish on the first such poll: the sub-list was rebuilt
+// before the change was judged, which moved the shared link element into a
+// sub-list that was never put on the page, and the fold lost it until the
+// next change. When every agent fits, the link is not there - it would lead
+// nowhere new.
+func TestShellSidebarAllAgentsLink(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const AG = (name) => ({ name, description: "", risk: "low", target: "server:h", status: "idle" });
+// Eleven agents: the fold lists the five most recent and the link tells
+// about the rest.
+const many = Array.from({ length: 11 }, (_, i) => AG("agent-" + String(i).padStart(2, "0")));
+let agents = many;
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const link = () => walk(mount).find((c) => hasClass(c, "nav-all"));
+const sub = () => walk(mount).find((c) => hasClass(c, "nav-sub"));
+const rows = () => (sub() ? sub().childNodes : []).filter((c) => hasClass(c, "nav-agent"));
+await shell.refreshAgents();
+// The link is there, under the last agent listed, telling the count.
+const l = link();
+if (!l) throw new Error("the fold lists five of eleven agents and wears no All agents link");
+if (!l.textContent.includes("All agents") || !l.textContent.includes("(11)")) {
+  throw new Error("the link does not tell the count: " + JSON.stringify(l.textContent));
+}
+const kids = sub().childNodes;
+if (kids[kids.length - 1] !== l) throw new Error("the link does not sit under the last agent");
+if (rows().length !== 5) throw new Error("the fold lists " + rows().length + " agents, want five");
+// A second poll with the same answer: the fold does not change, and the
+// link must not be dragged out of it with the rebuild.
+await shell.refreshAgents();
+if (!link()) throw new Error("the link vanished on a poll that changed nothing");
+// A route change repaints the fold (the lit row moves); the link stays.
+shell.setActiveNav("agent", "agent-03");
+if (!link()) throw new Error("the link vanished on a route change");
+// When every agent fits, the link is not there.
+agents = many.slice(0, 3);
+await shell.refreshAgents();
+if (link()) throw new Error("the link shows although all three agents fit the fold");
+if (rows().length !== 3) throw new Error("the fold lists " + rows().length + " agents, want three");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
 }
 
 // TestDrawerCloses checks that a drawer a person opened on a narrow screen
@@ -1145,6 +1203,260 @@ if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("cancel 
 if (location.hash !== "#/agents") throw new Error("cancel moved: " + location.hash);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentPageLiveStateRepaints checks that a run the page watches keeps
+// its face current: when the turn ends and the job waits for a person, the
+// header pill, the open sessions line, the This session card and the Budget
+// card all say the new state - and the conversation is not remounted, so
+// what was typed and what was said stay where they are. This is the page
+// half of the live update; that the poll keeps asking after the address
+// moved is app.js's half, and the real-app smoke is where it is pinned.
+func TestAgentPageLiveStateRepaints(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+// One job whose state and usage move under the page, the way a turn ending
+// moves them on the runner.
+let job = { id: "s1", harness: "my agent", runner: "r", state: "running", session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z" };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+// The conversation is a mock that counts its mounts: the repaint must not
+// touch it, so the count stays one and the element stays the same one.
+let mounts = 0;
+let conv = null;
+const sessionView = (d, path) => {
+  mounts++;
+  conv = h("div", { class: "mock-session" }, "conversation of " + path);
+  return conv;
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {},
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The run is going: the three state pills - the header's, the Runs row's
+// and the This session card's - all say running, no session waits for a
+// person, and the budget is empty.
+let pills = byClass(root, "pill");
+if (pills.length < 3) throw new Error("the page wears " + pills.length + " state pills");
+if (!pills[0].textContent.includes("running")) throw new Error("the header pill says: " + pills[0].textContent);
+if (!pills[1].textContent.includes("running")) throw new Error("the Runs row's pill says: " + pills[1].textContent);
+if (!pills[2].textContent.includes("running")) throw new Error("the This session pill says: " + pills[2].textContent);
+if (byClass(root, "agent-open-line").length !== 0) throw new Error("a running job wears an open sessions line");
+if (!hasText(root, "0 tokens")) throw new Error("the budget does not start at 0 tokens: " + root.textContent.slice(0, 300));
+// The turn ends: the job waits for a person and has spent its tokens. The
+// page reads again - this is what the poll's tick does - and every face
+// must turn with it, without the conversation being remounted.
+job = Object.assign({}, job, { state: "waiting", usage: { inputTokens: 5000, outputTokens: 6122, costKnown: false } });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+pills = byClass(root, "pill");
+if (pills.length < 3) throw new Error("the page wears " + pills.length + " state pills");
+if (!pills[0].textContent.includes("waits for you")) throw new Error("the header pill still says: " + pills[0].textContent);
+if (!pills[1].textContent.includes("waits for you")) throw new Error("the Runs row's pill still says: " + pills[1].textContent);
+if (!pills[2].textContent.includes("waits for you")) throw new Error("the This session pill still says: " + pills[2].textContent);
+const line = byClass(root, "agent-open-line")[0];
+if (!line || !line.textContent.includes("1 open session:")) {
+  throw new Error("the waiting session wears no open sessions line: " + root.textContent.slice(0, 300));
+}
+const shown = byClass(line, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
+if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
+if (!/11,?122 tokens/.test(root.textContent)) {
+  throw new Error("the budget did not follow the usage: " + root.textContent.slice(0, 400));
+}
+if (mounts !== 1) throw new Error("the conversation was remounted " + mounts + " times");
+const still = byClass(root, "mock-session");
+if (still.length !== 1 || still[0] !== conv) throw new Error("the conversation element changed under the page");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentPageEndThenRunNowStreamsTheNewSession checks the face a person
+// meets after ending a session and starting the agent again: the page
+// follows the new run at once, the conversation is the new session's - the
+// old one's words gone, "Nothing said yet." until the new agent speaks -
+// and the new session's turns stream into the panel without a reload.
+func TestAgentPageEndThenRunNowStreamsTheNewSession(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+let s3 = { id: "s3", harness: "my agent", runner: "r", state: "waiting", session: true, created: AT, started: AT, lastEvent: AT };
+const s3events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the first session's words" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+let s4 = null;
+let s4events = [];
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: s4 ? [s4, s3] : [s3], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 1 } }];
+  if (path === "/api/runners/r/jobs/s3") return s3;
+  if (method === "POST" && path === "/api/runners/r/jobs/s3/end") { s3 = Object.assign({}, s3, { state: "succeeded" }); return {}; }
+  if (path === "/api/runners/r/jobs/s4") return s4;
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    const evs = path.includes("/s4") ? s4events : s3events;
+    return { events: evs.filter((e) => e.seq > after) };
+  }
+  if (method === "POST" && path === "/api/runs") {
+    s4 = { id: "s4", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT };
+    return { runner: "r", id: "s4" };
+  }
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+let wakes = 0;
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => { wakes++; },
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The page opened on the session that waits, and its words come with the
+// view's first poll - the two poll loops are the first two intervals.
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(root, "the first session's words")) {
+  throw new Error("the open session's words are not shown: " + root.textContent.slice(0, 300));
+}
+if (byClass(root, "session-bare").length !== 1) throw new Error("the conversation is not one bare session view");
+// Ending the session ends it on the runner too.
+const endBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+if (!endBtn) throw new Error("no End session button");
+endBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/r/jobs/s3/end")) throw new Error("End session posted nothing: " + posted.join(","));
+if (s3.state !== "succeeded") throw new Error("the ended session still says " + s3.state);
+// Run now starts the agent again: the page follows the new run at once.
+const runBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "Run now");
+if (!runBtn) throw new Error("no Run now button");
+runBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (wakes !== 1) throw new Error("the start answer woke the poll " + wakes + " times");
+if (!posted.includes("GET /api/runners/r/jobs/s4")) throw new Error("the page did not read the new job: " + posted.join(","));
+if (location.hash !== "#/agent/my%20agent/r/s4") throw new Error("the address does not name the new run: " + location.hash);
+// The conversation is the new session's now: the old words are gone and
+// the new one has not spoken yet.
+if (hasText(root, "the first session's words")) throw new Error("the ended session's words are still on the page");
+if (byClass(root, "session-bare").length !== 1) throw new Error("the conversation did not remount for the new session");
+if (!hasText(root, "Nothing said yet.")) throw new Error("the new conversation does not wait for words: " + root.textContent.slice(0, 300));
+// The new agent speaks: its turn streams into the panel, without a reload.
+// The new view's loops are the intervals after the first session's two.
+s4events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the new session's words" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[2]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(root, "the new session's words")) {
+  throw new Error("the new session's words did not stream in: " + root.textContent.slice(0, 400));
+}
+if (!hasText(root, "End of turn")) throw new Error("the new session's end of turn is not shown");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestAgentPageReloadShowsTheConversation checks the reload: a page opened
+// fresh on a session must show what the agent said - while the session
+// runs and after it ended. The runner keeps an ended session's
+// conversation for people to come back to read, so the view asks for it at
+// once, however the job's state reads at mount; a view that only ever asks
+// for what is new would sit on "Nothing said yet." for good.
+func TestAgentPageReloadShowsTheConversation(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+// One session with words on the runner, in either state.
+const events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "words the agent said" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+let state = "running";
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [{ id: "s1", harness: "my agent", runner: "r", state, session: true, created: AT, started: AT, lastEvent: AT }], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return { id: "s1", harness: "my agent", runner: "r", state, session: true, created: AT, started: AT, lastEvent: AT };
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+// A page as a reload leaves it: fresh, on the session the runner knows.
+const openPage = async () => {
+  const t0 = timers.length;
+  const root = document.createElement("div");
+  const deps = {
+    h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+    fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+    fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+    plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+    confirmRun: async () => true, wake: () => {},
+  };
+  const view = agentView(deps, { harness: "my agent", root });
+  await view.load();
+  await new Promise((r) => setTimeout(r, 10));
+  // The view's first poll, as the second second on the page would bring it.
+  await timers[t0]();
+  await new Promise((r) => setTimeout(r, 10));
+  return root;
+};
+// A running session: the words are there, as they always were.
+if (!hasText(await openPage(), "words the agent said")) {
+  throw new Error("a reload on a running session shows no conversation");
+}
+// An ended session: the runner still has the words, and a reload must show
+// them too - not "Nothing said yet." for good.
+state = "succeeded";
+if (!hasText(await openPage(), "words the agent said")) {
+  throw new Error("a reload on an ended session shows no conversation: the view never asks for the history the runner keeps");
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
 // TestHomeCountsOpenSessions checks Home's waiting card counts the

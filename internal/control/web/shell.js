@@ -445,13 +445,26 @@ export function mountShell(deps, mount) {
       lastKey = "";
       return;
     }
-    const sub = h("div", { class: "nav-sub" }, ...rows, allAgents);
-    const kids = note ? [sub, note] : [sub];
-    const key = (activeAgent || "") + "|" + kids.map((k) => k.textContent + "#" + tips(k) + "#" + dots(k)).join("|");
-    if (key !== lastKey) {
-      foldBox.replaceChildren(...kids);
-      lastKey = key;
-    }
+    // The key is judged before anything is built. The shared "All agents"
+    // link rides inside the fold's sub-list, and building a sub-list moves
+    // the link into it: a pass that turns out to be a no-op would strand
+    // the link in a sub-list nobody wears, and the fold would lose it
+    // until the next change - the link that showed for a few seconds after
+    // a click and then vanished. The link's own visibility is part of the
+    // key too: the sixth agent left out of the fold changes nothing else
+    // about the rows, and the link has to appear with it.
+    const link = rest.length > MAX_RECENT;
+    const parts = rows.map((r) => r.textContent + "#" + tips(r) + "#" + dots(r));
+    if (note) parts.push(note.textContent + "#" + tips(note) + "#" + dots(note));
+    const key = (activeAgent || "") + "|" + (link ? "all" : "-") + "|" + parts.join("|");
+    if (key === lastKey) return;
+    // The link shows only when agents are left out of the fold: when every
+    // agent fits, "All agents (N)" would lead nowhere new.
+    const sub = rows.length === 0 ? null
+      : h("div", { class: "nav-sub" }, ...rows, link ? allAgents : null);
+    const kids = [sub, note].filter(Boolean);
+    foldBox.replaceChildren(...kids);
+    lastKey = key;
   }
 
   function tips(k) {
@@ -470,14 +483,22 @@ export function mountShell(deps, mount) {
   function row(a) {
     // The mockup's count: a small round yellow badge with the number, at the
     // row's right. The words behind it say what the number means. Beside it
-    // at the row's end, the state word for the states whose grey or green
-    // dot can be misread: "idle", "running" and "scheduled". A green dot
-    // that only means "finished" once read as "running", and a grey dot
-    // wears the word that says which grey it is; the words never sit beside
-    // the name, which would squeeze it.
+    // at the row's end, the word for what the agent is doing NOW: "idle",
+    // "running" or "scheduled". The word never sits beside the name, which
+    // would squeeze it.
+    //
+    // The word says the present and the dot's colour says the state: a
+    // green dot that only means "finished" once read as "running", so
+    // running and scheduled wear their word; an agent whose last run failed
+    // and that runs nothing now wears a red dot with the word "idle",
+    // because the word must not claim a failure is still happening - the
+    // list's Last run pill carries the result. Waiting agents wear their
+    // "(N)" and badge instead of a word, and an unknown state wears nothing
+    // rather than a wrong one.
     const st = agentState(a);
-    const stateWord = st === "idle" || st === "running" || st === "scheduled"
-      ? h("span", { class: "muted nav-state" }, st)
+    const NOW = { idle: "idle", running: "running", scheduled: "scheduled", failed: "idle" };
+    const stateWord = NOW[st]
+      ? h("span", { class: "muted nav-state" }, NOW[st])
       : null;
     const count = a.approvals > 0 ? String(a.approvals) : null;
     const words = a.approvals > 0

@@ -514,6 +514,14 @@ async function agentPage(harness, runner, id) {
     // tab deep link on the page already mounted puts the light back.
     shell.setActiveNav("agents", harness);
     liveAgent.setTab(tab);
+    // The address moved, and route() stopped the shared poller for every
+    // hashchange before resolving it; this branch answers before the mount
+    // path below starts a poll of its own. Without resuming here the page
+    // on screen freezes on what it read before the address moved - a run
+    // started from the page, an open-session chip clicked, back or forward
+    // would leave the header, the sessions line and the budget stale until
+    // a reload, while only the conversation kept streaming.
+    liveAgent.resume();
     return;
   }
   const root = h("div", {});
@@ -527,7 +535,13 @@ async function agentPage(harness, runner, id) {
     // then frozen until a reload.
     wake: () => { if (!refresh && page.root.isConnected) every(2000, tick); } },
     { harness, runner: r, id: j, tab, root });
-  liveAgent = { harness, root, setTab: page.setTab };
+  liveAgent = { harness, root, setTab: page.setTab,
+    // resume restarts the poll the way the wake hook above does, for the
+    // liveAgent branch: the address moved, route() stopped the shared
+    // poller, and that branch answers before the mount path starts a new
+    // one. tick is defined just below and only ever runs after this
+    // closure is called, the same as the wake hook's.
+    resume: () => { if (!refresh && root.isConnected) every(2000, tick); } };
   const tick = async () => {
     await page.load();
     // A run that is over has nothing left to watch: stop asking every runner

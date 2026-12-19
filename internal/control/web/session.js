@@ -238,6 +238,12 @@ export function sessionView(deps, jobPath, job, opts) {
 
   render();
   renderSide();
+  // Ask for what is there at once, however the job's state reads at mount:
+  // the runner keeps an ended session's conversation for people to come
+  // back to read, and a view that only ever asks for what is new would sit
+  // on "Nothing said yet." for good on a reload of a finished session. The
+  // loops below then only ask for what is newer.
+  poll().catch(lost);
 
   // Both loops stop on their own once the view is off the page (the router
   // replaced it) or the session ended.
