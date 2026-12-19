@@ -47,6 +47,7 @@ const DOT_KIND = { ok: "g", warn: "y", bad: "r", info: "n", mute: "n" };
 const STATE_OPTIONS = [
   { id: "", label: "all" },
   { id: "failed", label: "failed" },
+  { id: "bad", label: "ended badly" },
   { id: "stopped", label: "stopped" },
   { id: "active", label: "running or waiting" },
   { id: "needs_you", label: "waiting for you" },
@@ -55,6 +56,10 @@ const STATE_OPTIONS = [
 const STATE_MATCH = {
   "": () => true,
   failed: (j) => j.state === "failed",
+  // The states the pills paint red, gathered: the "Ended badly" card above
+  // the list leads here, and a card whose number is the list's length must
+  // land on a view whose length is the same number.
+  bad: (j) => ["failed", "timed_out", "over_budget"].includes(j.state),
   stopped: (j) => ["timed_out", "over_budget", "cancelled"].includes(j.state),
   active: (j) => !TERMINAL.has(j.state),
   needs_you: (j) => OPEN.has(j.state),
@@ -285,14 +290,19 @@ export async function jobsView(ui, filter, runnerParam) {
     set(stats, statRow(h, [
       // The count is the runs that have not reached an end: running,
       // waiting, queued and starting up all count, and the words say so.
-      { label: "Runs", value: String(list.length), sub: active + " not finished" },
+      // The card leads to that view, on this runner when one is set: a
+      // number on a card is a question, and the list is the answer.
+      { label: "Runs", value: String(list.length), sub: active + " not finished",
+        href: list.length ? runsURL("active", runner) : "" },
       {
         label: "Ended badly", value: String(bad), cls: bad ? "warn" : "",
         sub: bad ? "look at them" : "none",
+        href: bad ? runsURL("bad", runner) : "",
       },
       {
         label: "Last run", value: last ? fmtWhen(last.j.started || last.j.created) : UNKNOWN,
         sub: last ? "on " + last.j.harness : "nothing has run",
+        href: last ? jobPath(last.j) : "",
       },
     ]));
   };

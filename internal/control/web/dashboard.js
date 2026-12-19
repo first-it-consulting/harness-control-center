@@ -8,7 +8,7 @@
 // the shell's column: the head, the filters, the notice, the strip of
 // numbers, the charts and the summary tables, each a block of its own.
 
-import { card, dot, listTable, pageHeader, pill, statRow } from "./components.js";
+import { card, dot, filterChip, listTable, pageHeader, pill, statRow } from "./components.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -137,36 +137,26 @@ export async function dashboardView(ui) {
   // The runner filter is the Home chip, not a native select: a select is as
   // wide as its longest name, so the caret sits far from the value it
   // follows. The chip wears the chosen name sized to it, with the mockup's
-  // small triangle after, as every list's filters do.
-  const runnerBtn = h("button", {
-    type: "button", class: "chip-value",
-    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Runner:",
+  // small triangle after, as every list's filters do - the shared chip, so
+  // the whole chip answers a hand and the list closes like every other's.
+  const runnerChip = filterChip(h, {
+    label: "Runner:", value: runnerFilter,
+    options: [{ id: "", label: "all" }],
+    onPick: (v) => {
+      runnerFilter = v;
+      savePrefs({ range: range.id, runner: runnerFilter });
+      render();
+    },
   });
-  const runnerPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-  const runnerChip = h("span", { class: "chip table-filter-wrap" },
-    h("span", { class: "chip-label" }, "Runner:"), runnerBtn,
-    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), runnerPop);
+  // The choices arrive with the data. The chip is the filter now: when the
+  // world loses the chosen runner, the chip falls back to "all" and the
+  // page follows it, so the face and the filter never disagree.
   const drawRunnerList = () => {
-    const options = [{ id: "", label: "all" }, ...(data ? data.runners.map((r) => ({ id: r.name, label: r.name })) : [])];
-    const cur = options.find((o) => o.id === runnerFilter);
-    runnerBtn.textContent = cur ? cur.label : runnerFilter;
-    runnerPop.replaceChildren(...options.map((o) => h("button", {
-      type: "button", class: "pop-item" + (o.id === runnerFilter ? " on" : ""),
-      role: "option", "aria-selected": o.id === runnerFilter ? "true" : "false",
-      onclick: () => {
-        runnerPop.hidden = true;
-        runnerBtn.setAttribute("aria-expanded", "false");
-        runnerFilter = o.id;
-        savePrefs({ range: range.id, runner: runnerFilter });
-        drawRunnerList();
-        render();
-      },
-    }, o.label)));
+    if (!data) return;
+    runnerChip.setOptions([{ id: "", label: "all" },
+      ...(data.runners || []).map((r) => ({ id: r.name, label: r.name }))]);
+    runnerFilter = runnerChip.value;
   };
-  runnerBtn.addEventListener("click", () => {
-    runnerPop.hidden = !runnerPop.hidden;
-    runnerBtn.setAttribute("aria-expanded", runnerPop.hidden ? "false" : "true");
-  });
   drawRunnerList();
 
   const notice = h("div", { class: "notice-box", hidden: true });
@@ -183,7 +173,7 @@ export async function dashboardView(ui) {
     localPanel ? localPanel(ui, true) : null,
     h("div", { class: "dash-filters" },
       h("div", { class: "segmented", role: "group", "aria-label": "Time range" }, ...rangeButtons),
-      runnerChip),
+      runnerChip.el),
     notice,
     statsSlot,
     chartsRow,

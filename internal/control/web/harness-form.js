@@ -1,6 +1,6 @@
 import { ask } from "./ask.js";
 import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.js";
-import { pill, saveBar } from "./components.js";
+import { filterChip, pill, saveBar } from "./components.js";
 import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
 // The harness editor: a form for everyone, and the same harness as YAML
@@ -1740,41 +1740,6 @@ function reachOf(entry) {
   return "runs in its own sandbox" + (from && args ? " · fetches " + args + " from " + from : "");
 }
 
-// filterChip is the list's filter button: the chosen words on a chip, the
-// small triangle after them, and the open list of choices - the same
-// controls the catalogue page wears, so a picker feels like the page it
-// picks from.
-function filterChip(h, label, options, value, onPick) {
-  let cur = value;
-  const btn = h("button", {
-    type: "button", class: "chip-value",
-    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": label,
-  });
-  const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-  const draw = () => {
-    btn.textContent = cur;
-    pop.replaceChildren(...options.map((o) => h("button", {
-      type: "button", class: "pop-item" + (o === cur ? " on" : ""),
-      role: "option", "aria-selected": o === cur ? "true" : "false",
-      onclick: () => {
-        pop.hidden = true;
-        btn.setAttribute("aria-expanded", "false");
-        cur = o;
-        draw();
-        onPick(o);
-      },
-    }, o)));
-  };
-  btn.addEventListener("click", () => {
-    pop.hidden = !pop.hidden;
-    btn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
-  });
-  draw();
-  return h("span", { class: "chip table-filter-wrap" },
-    h("span", { class: "chip-label" }, label), btn,
-    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
-}
-
 // mcpPickerDialog offers the catalogue: a search over names and tools, the
 // kind and risk filters, and a checkbox per server. A server the harness
 // already names is marked and cannot be picked twice; a plugin no runner
@@ -1862,10 +1827,16 @@ function mcpPickerDialog(ed) {
   // The filters wear the list's chip buttons, not native selects: a
   // select is as wide as its longest choice, and the person filtering a
   // catalogue expects the same controls as on the catalogue's page.
-  const kindChip = filterChip(h, "Kind:", ["all", "Remote", "Package", "Local", "Plugin"], "all",
-    (v) => { kind = v; paint(); });
-  const riskChip = filterChip(h, "Risk:", ["all", "safe", "low", "medium", "high"], "all",
-    (v) => { risk = v; paint(); });
+  const kindChip = filterChip(h, {
+    label: "Kind:", value: "all",
+    options: ["all", "Remote", "Package", "Local", "Plugin"].map((s) => ({ id: s, label: s })),
+    onPick: (v) => { kind = v; paint(); },
+  }).el;
+  const riskChip = filterChip(h, {
+    label: "Risk:", value: "all",
+    options: ["all", "safe", "low", "medium", "high"].map((s) => ({ id: s, label: s })),
+    onPick: (v) => { risk = v; paint(); },
+  }).el;
   set(dlg,
     h("h2", {}, "Add an MCP server"),
     h("p", { class: "muted" }, "Pick the servers this agent may use. Picking a remote server also lets the agent reach its host."),

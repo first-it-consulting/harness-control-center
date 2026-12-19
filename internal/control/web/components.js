@@ -22,13 +22,26 @@ export function pageHeader(h, title, blurb) {
 // list (the MCP page's "Need attention" picks the failed-test filter),
 // and wears the pointer and the hover underline a link wears.
 export function statRow(h, stats) {
-  return h("div", { class: "stats" }, (stats || []).map((s) => h("div", {
-    class: s.onclick ? "stat stat-click" : "stat",
-    onclick: s.onclick || undefined,
-  },
-    h("small", {}, s.label),
-    h("b", { class: s.cls || undefined }, s.value),
-    s.sub ? h("small", { class: "stat-sub" }, s.sub) : null)));
+  return h("div", { class: "stats" }, (stats || []).map((s) => {
+    const face = [
+      h("small", {}, s.label),
+      h("b", { class: s.cls || undefined }, s.value),
+      s.sub ? h("small", { class: "stat-sub" }, s.sub) : null,
+    ];
+    // A card that leads somewhere is a link: the hand, the keyboard and
+    // the focus ring come with the element, and nothing else has to
+    // remember them. A card whose act is not a place is a button in all
+    // but the name. A card that is only information stays a div.
+    if (s.href) return h("a", { class: "stat stat-click", href: s.href }, ...face);
+    if (s.onclick) {
+      const el = h("div", { class: "stat stat-click", role: "button", tabindex: "0", onclick: s.onclick }, ...face);
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); s.onclick(); }
+      });
+      return el;
+    }
+    return h("div", { class: "stat" }, ...face);
+  }));
 }
 
 // The edge fade: on a phone the strip overflows sideways, and a clipped
@@ -307,6 +320,85 @@ export function byProblem(rows, isProblem) {
 }
 
 // listTable is the table every list page wears: a lead node (the page's own
+// filterChip is the list's filter button: the chosen words on a chip, the
+// small triangle after them, and the open list of choices - the one control
+// every list's filters wear, so a picker feels like the page it picks from.
+//
+// The whole chip is the toggle's reach: a hand aims at the triangle or at
+// the label as often as at the words, so the click rides the wrap and only
+// the open list's own choices answer inside it. The list closes on a press
+// outside the chip and on Escape, the way every other popover does, and the
+// listeners ride the open and leave with it: a chip torn down with its page
+// leaves nothing behind that still listens.
+//
+// options are {id, label} pairs, value is the chosen id and onPick is told
+// what was picked. set() moves the choice without asking, and setOptions()
+// refills the list when the world it lists has changed, falling back to the
+// first choice when the chosen one is gone from it.
+export function filterChip(h, opts) {
+  let options = (opts.options || []).slice();
+  let value = opts.value;
+  const btn = h("button", {
+    type: "button", class: "chip-value",
+    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": opts.label,
+  });
+  const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  const wrap = h("span", { class: "chip table-filter-wrap" },
+    h("span", { class: "chip-label" }, opts.label), btn,
+    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
+  function onDown(ev) { if (!wrap.contains(ev.target)) close(); }
+  function onKey(ev) { if (ev.key === "Escape") close(); }
+  function close() {
+    pop.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("keydown", onKey, true);
+  }
+  function open() {
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+  }
+  wrap.addEventListener("click", (ev) => {
+    // The open list's own choices answer for themselves; everywhere else on
+    // the chip - the label, the words, the triangle - is the toggle.
+    if (pop.contains(ev.target)) return;
+    if (pop.hidden) open(); else close();
+  });
+  function drawList() {
+    const cur = options.find((o) => o.id === value);
+    btn.textContent = cur ? cur.label : value;
+    pop.replaceChildren(...options.map((o) => h("button", {
+      type: "button", class: "pop-item" + (o.id === value ? " on" : ""),
+      role: "option", "aria-selected": o.id === value ? "true" : "false",
+      // The press answers for itself and stops here: drawing the list
+      // again detaches this very button, and a click that went on to the
+      // wrap would read the detached target as "not one of mine" and
+      // open the list over the run that was just picked.
+      onclick: (ev) => {
+        ev.stopPropagation();
+        close();
+        value = o.id;
+        drawList();
+        if (opts.onPick) opts.onPick(value);
+      },
+    }, o.label)));
+  }
+  drawList();
+  return {
+    el: wrap,
+    set(v) { value = v; drawList(); },
+    setOptions(list) {
+      options = (list || []).slice();
+      if (!options.some((o) => o.id === value)) value = options.length ? options[0].id : "";
+      drawList();
+    },
+    get value() { return value; },
+    close,
+  };
+}
+
 // button, usually), a search box, the page's filters, sortable headers,
 // rows of 25 and a footer that says how many there are and pages through
 // them. Search, sorting and paging happen here, on the rows the page hands
@@ -339,38 +431,17 @@ export function listTable(h, opts) {
   // mockup's small triangle 4px after, and the open list holds the choices.
   const sels = {};
   const filters = state.filters.map((f) => {
-    const btn = h("button", {
-      type: "button", class: "chip-value",
-      "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": f.label,
+    const chip = filterChip(h, {
+      label: f.label, options: f.options, value: f.value,
+      onPick: (v) => {
+        f.value = v;
+        if (f.onPick) f.onPick(v);
+        state.page = 1;
+        draw();
+      },
     });
-    const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-    const wrap = h("span", { class: "chip table-filter-wrap" },
-      h("span", { class: "chip-label" }, f.label), btn,
-      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
-    btn.addEventListener("click", () => {
-      pop.hidden = !pop.hidden;
-      btn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
-    });
-    function drawList() {
-      const cur = (f.options || []).find((o) => o.id === f.value);
-      btn.textContent = cur ? cur.label : f.value;
-      pop.replaceChildren(...(f.options || []).map((o) => h("button", {
-        type: "button", class: "pop-item" + (o.id === f.value ? " on" : ""),
-        role: "option", "aria-selected": o.id === f.value ? "true" : "false",
-        onclick: () => {
-          pop.hidden = true;
-          btn.setAttribute("aria-expanded", "false");
-          f.value = o.id;
-          drawList();
-          if (f.onPick) f.onPick(f.value);
-          state.page = 1;
-          draw();
-        },
-      }, o.label)));
-    }
-    drawList();
-    sels[f.id] = { set(value) { f.value = value; drawList(); } };
-    return wrap;
+    sels[f.id] = chip;
+    return chip.el;
   });
   // The trail is whatever the page puts at the right end of the tools row:
   // the runners list says "Problems first" there, as its mockup does.
@@ -407,39 +478,22 @@ export function listTable(h, opts) {
   const count = h("span", { class: "page-count" });
   // The rows-per-page menu is the same chip as the filters: the chosen
   // number on its face, the choices in the list behind it.
-  const sizeBtn = h("button", {
-    type: "button", class: "chip-value",
-    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Rows per page",
+  const sizeChip = filterChip(h, {
+    label: "Rows per page:",
+    options: [25, 50, 100].map((n) => ({ id: String(n), label: String(n) })),
+    value: String(state.size),
+    onPick: (v) => {
+      state.size = Number(v);
+      state.page = 1;
+      draw();
+    },
   });
-  const sizePop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-  sizeBtn.addEventListener("click", () => {
-    sizePop.hidden = !sizePop.hidden;
-    sizeBtn.setAttribute("aria-expanded", sizePop.hidden ? "false" : "true");
-  });
-  function drawSize() {
-    sizeBtn.textContent = String(state.size);
-    sizePop.replaceChildren(...[25, 50, 100].map((n) => h("button", {
-      type: "button", class: "pop-item" + (n === state.size ? " on" : ""),
-      role: "option", "aria-selected": n === state.size ? "true" : "false",
-      onclick: () => {
-        state.size = n;
-        sizePop.hidden = true;
-        sizeBtn.setAttribute("aria-expanded", "false");
-        drawSize();
-        state.page = 1;
-        draw();
-      },
-    }, String(n))));
-  }
-  drawSize();
   // The pager as the mockup writes it: the count, then the glyphs - a back
   // arrow, the page numbers with the chosen one lit, a forward arrow - in
   // one tight run, single spaces between.
   const pageBar = h("span", { class: "page-pages" });
   const foot = h("div", { class: "table-foot" },
-    h("span", { class: "chip table-filter-wrap" },
-      h("span", { class: "chip-label" }, "Rows per page:"), sizeBtn,
-      h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), sizePop),
+    sizeChip.el,
     count, h("span", { class: "page-gap" }, "·"), pageBar);
 
   function pageBtn(label, n, on, dis) {
@@ -657,8 +711,7 @@ export function listTable(h, opts) {
     setValue(id, value) {
       const f = state.filters.find((x) => x.id === id);
       if (!f) return;
-      if (sels[id]) sels[id].set(value);
-      else f.value = value;
+      if (sels[id]) { sels[id].set(value); f.value = value; }
       state.page = 1;
       draw();
     },
@@ -666,8 +719,10 @@ export function listTable(h, opts) {
       const f = state.filters.find((x) => x.id === id);
       if (!f || !sels[id]) return;
       f.options = options;
-      if (!options.some((o) => o.id === f.value)) f.value = options.length ? options[0].id : "";
-      sels[id].set(f.value);
+      // The chip picks the fallback itself when the chosen one is gone
+      // from the new list, and says what it chose.
+      sels[id].setOptions(options);
+      f.value = sels[id].value;
       state.page = 1;
       draw();
     },

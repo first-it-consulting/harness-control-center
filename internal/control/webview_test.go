@@ -2014,7 +2014,18 @@ class El {
   // A browser fires nothing on a disabled control, and a click event
   // carries the methods a view may call on it (the row menu's trigger
   // stops its click from reaching the row underneath).
-  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {}, stopPropagation() {} }); }
+  // click() presses the way a hand does: the event starts on this element
+  // and bubbles to its parents, carrying the target and a stopPropagation
+  // that actually stops. A stub that did not bubble would hide the whole
+  // class of handlers that ride a wrap or a row instead of the button.
+  click() {
+    if (this.disabled) return;
+    let stopped = false;
+    const ev = { target: this, preventDefault() {}, stopPropagation() { stopped = true; } };
+    for (let el = this; el && !stopped; el = el.parent) {
+      for (const fn of (el.listeners.click || []).slice()) fn(ev);
+    }
+  }
   removeChild(c) {
     const i = this.childNodes.indexOf(c);
     if (i < 0) return c;
@@ -9303,8 +9314,274 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
+// TestRunsChipsAnswerTheHandAndCardsLeadSomewhere pins the two halves of
+// the runs page's controls: the whole filter chip answers a hand - the
+// label, the triangle and the words all toggle the list, a press outside
+// closes it and Escape closes it, and a poll leaves it open - and the
+// strip of numbers leads somewhere: a card whose number is a claim is a
+// link to the view whose length is that number, on the runner the page is
+// already showing, and the last run leads to its own job.
+func TestRunsChipsAnswerTheHandAndCardsLeadSomewhere(t *testing.T) {
+	runViewTest(t, `
+const { jobsView } = await import(new URL("__RUNS_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const has = (el, s) => (el.textContent || "").includes(s);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+globalThis.location = { hash: "" };
+const now = Date.now();
+const ago = (ms) => new Date(now - ms).toISOString();
+// Two runs ended badly (failed and timed_out), one still runs, one is
+// well: the bad view's length is two, the unfinished one, and the card
+// above the list has to say the same numbers.
+const JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded", created: ago(3600e3), started: ago(3600e3), finished: ago(3500e3) },
+  { id: "j2", runner: "hcc-dev", harness: "flake hunter", state: "failed", created: ago(2000e3), started: ago(2000e3), finished: ago(1900e3), error: "the agent said no" },
+  { id: "j3", runner: "hcc-dev", harness: "old cleanup", state: "timed_out", created: ago(1000e3), started: ago(1000e3), finished: ago(900e3) },
+  { id: "j4", runner: "hcc-dev", harness: "helper run", state: "running", created: ago(100e3), started: ago(100e3) },
+];
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners?status=false") return [{ name: "hcc-dev", ssh: "hcc-dev" }];
+  if (path === "/api/runners") return [{ name: "hcc-dev", status: { target: "server:h", running: 1, queued: 0, maxConcurrent: 2 } }];
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "—"),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+// The page is opened on one runner: the cards' links keep that runner.
+await jobsView(ui, "", "hcc-dev");
+await settle();
+const root = globalThis.__page;
+const stats = root.childNodes[1];
+const cards = byTag(stats, "a");
+if (cards.length !== 3) throw new Error("the strip wears " + cards.length + " links, not 3");
+if (cards[0].getAttribute("href") !== "#/runs/active/hcc-dev") {
+  throw new Error("the Runs card does not lead to the unfinished: " + cards[0].getAttribute("href"));
+}
+if (cards[1].getAttribute("href") !== "#/runs/bad/hcc-dev") {
+  throw new Error("the Ended badly card does not lead to the bad view on this runner: " + cards[1].getAttribute("href"));
+}
+if (cards[2].getAttribute("href") !== "#/job/hcc-dev/j4") {
+  throw new Error("the Last run card does not lead to the newest run: " + cards[2].getAttribute("href"));
+}
+
+const table = root.childNodes[4];
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+const wrapOf = (label) => byTag(root, "span").find((s) => cls(s).includes("table-filter-wrap") && has(s, label));
+const popOf = (w) => byTag(w, "div").find((d) => cls(d).includes("model-pop"));
+const caretOf = (w) => byTag(w, "span").find((s) => cls(s).includes("chip-caret"));
+const labelOf = (w) => byTag(w, "span").find((s) => cls(s).includes("chip-label"));
+const faceOf = (w) => byTag(w, "button").find((b) => cls(b).includes("chip-value"));
+const optIn = (w, label) => byTag(popOf(w), "button").find((b) => b.textContent === label);
+const pressOutside = () => { for (const fn of document.listeners.pointerdown || []) fn({ target: root }); };
+
+// The triangle is the hand's aim at a dropdown, and the label too.
+const state = wrapOf("State:");
+caretOf(state).click();
+if (popOf(state).hidden) throw new Error("the triangle does not open the list");
+pressOutside();
+if (!popOf(state).hidden) throw new Error("a press outside did not close the list");
+labelOf(state).click();
+if (popOf(state).hidden) throw new Error("the label does not open the list");
+fireKey("Escape");
+if (!popOf(state).hidden) throw new Error("Escape did not close the list");
+faceOf(state).click();
+if (popOf(state).hidden) throw new Error("the words stopped opening the list");
+
+// A pick narrows the list and says so in the address, on this runner.
+optIn(state, "ended badly").click();
+if (globalThis.location.hash !== "#/runs/bad/hcc-dev") {
+  throw new Error("the pick did not lead to the bad view on this runner: " + globalThis.location.hash);
+}
+if (rows().length !== 2) throw new Error("the bad view holds " + rows().length + " runs, not 2");
+if (!popOf(state).hidden) throw new Error("the list stayed open over the picked run");
+if (!has(faceOf(state), "ended badly")) throw new Error("the chip does not wear the pick: " + faceOf(state).textContent);
+
+// The runner chip lists the runners there are, not only "all".
+const runner = wrapOf("Runner:");
+labelOf(runner).click();
+const choices = byTag(popOf(runner), "button").map((b) => b.textContent);
+if (choices.join(",") !== "all,hcc-dev") throw new Error("the runner chip lists " + choices.join(","));
+pressOutside();
+
+// A poll repaints the rows and leaves the open list open.
+labelOf(state).click();
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (popOf(state).hidden) throw new Error("the poll closed the open list");
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
 func TestDashboardPageOnTheNewShell(t *testing.T) {
 	runViewTest(t, dashBody, map[string]string{"DASHBOARD_JS": "dashboard.js"})
+}
+
+// TestFilterChipFallsBackWhenTheChoiceIsGone pins the refill: a list whose
+// world changed (a runner removed, a connection gone) refills its choices,
+// and a chip wearing a choice the new list no longer holds falls back to
+// the first one instead of showing a name that is not in its own list.
+func TestFilterChipFallsBackWhenTheChoiceIsGone(t *testing.T) {
+	runViewTest(t, `
+const { filterChip } = await import(new URL("__COMPONENTS_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const has = (el, s) => (el.textContent || "").includes(s);
+const picked = [];
+const chip = filterChip(h, {
+  label: "Runner:", value: "gpu",
+  options: [{ id: "", label: "all" }, { id: "gpu", label: "gpu" }, { id: "oc", label: "oc" }],
+  onPick: (v) => picked.push(v),
+});
+const root = document.createElement("div");
+root.append(chip.el);
+const pop = byTag(chip.el, "div").find((d) => cls(d).includes("model-pop"));
+const face = byTag(chip.el, "button").find((b) => cls(b).includes("chip-value"));
+if (!has(face, "gpu")) throw new Error("the chip does not wear its choice: " + face.textContent);
+
+// The world loses the chosen runner: the chip falls back to the first
+// choice and says so on its face.
+chip.setOptions([{ id: "", label: "all" }, { id: "oc", label: "oc" }]);
+if (chip.value !== "") throw new Error("the chip kept a choice its list no longer holds: " + chip.value);
+if (!has(face, "all")) throw new Error("the face does not follow the fallback: " + face.textContent);
+
+// A pick tells the page and closes the list.
+const caret = byTag(chip.el, "span").find((s) => cls(s).includes("chip-caret"));
+caret.click();
+if (pop.hidden) throw new Error("the caret does not open the list");
+const oc = byTag(pop, "button").find((b) => b.textContent === "oc");
+oc.click();
+if (picked.join(",") !== "oc") throw new Error("the page was told " + picked.join(","));
+if (!pop.hidden) throw new Error("the list stayed open over the pick");
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+// TestDashboardChipAnswersTheHand pins the dashboard's runner chip to the
+// shared chip's behaviour: the whole chip toggles the list, a press outside
+// and Escape close it, a pick narrows the page and is remembered in this
+// browser, and the face wears what the filter is.
+func TestDashboardChipAnswersTheHand(t *testing.T) {
+	runViewTest(t, `
+const { dashboardView } = await import(new URL("__DASHBOARD_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const has = (el, s) => (el.textContent || "").includes(s);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+globalThis.location = { hash: "" };
+const now = Date.now();
+const ago = (ms) => new Date(now - ms).toISOString();
+const JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded", created: ago(3600e3), started: ago(3600e3), finished: ago(3500e3),
+    usage: { inputTokens: 100, outputTokens: 50, costUSD: 0.01, costKnown: true } },
+  { id: "j2", runner: "build-box", harness: "flake hunter", state: "failed", created: ago(2000e3), started: ago(2000e3), finished: ago(1900e3) },
+];
+const RUNNERS = [
+  { name: "hcc-dev", status: { running: 0, queued: 0, maxConcurrent: 2 } },
+  { name: "build-box", status: { running: 0, queued: 0, maxConcurrent: 2 } },
+];
+const api = async (method, path) => {
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: () => {},
+  fmtTime: (s) => "T[" + s + "]",
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  localPanel: () => null,
+};
+await dashboardView(ui);
+await settle();
+const root = globalThis.__page;
+const wrap = byTag(root, "span").find((s) => cls(s).includes("table-filter-wrap") && has(s, "Runner:"));
+if (!wrap) throw new Error("the dashboard has no runner chip");
+const pop = byTag(wrap, "div").find((d) => cls(d).includes("model-pop"));
+const caret = byTag(wrap, "span").find((s) => cls(s).includes("chip-caret"));
+const label = byTag(wrap, "span").find((s) => cls(s).includes("chip-label"));
+const face = byTag(wrap, "button").find((b) => cls(b).includes("chip-value"));
+const pressOutside = () => { for (const fn of document.listeners.pointerdown || []) fn({ target: root }); };
+
+caret.click();
+if (pop.hidden) throw new Error("the triangle does not open the list");
+pressOutside();
+if (!pop.hidden) throw new Error("a press outside did not close the list");
+label.click();
+if (pop.hidden) throw new Error("the label does not open the list");
+fireKey("Escape");
+if (!pop.hidden) throw new Error("Escape did not close the list");
+
+// The choices are the runners there are, and a pick narrows and sticks.
+label.click();
+const pick = byTag(pop, "button").find((b) => b.textContent === "build-box");
+if (!pick) throw new Error("the chip does not list build-box");
+pick.click();
+if (!pop.hidden) throw new Error("the list stayed open over the pick");
+if (!has(face, "build-box")) throw new Error("the chip does not wear the pick: " + face.textContent);
+const prefs = JSON.parse(localStorage.getItem("hcc-dashboard") || "{}");
+if (prefs.runner !== "build-box") throw new Error("the pick was not remembered: " + JSON.stringify(prefs));
+console.log("OK");
+`, map[string]string{"DASHBOARD_JS": "dashboard.js"})
 }
 
 // dashBody drives the dashboard above end to end against a mocked API: the

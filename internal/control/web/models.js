@@ -452,11 +452,14 @@ function priceCell(h, page, r) {
       h("span", { class: "price-fields" },
         h("label", { class: "price-field" }, h("span", { class: "muted small" }, "In"), inBox),
         h("label", { class: "price-field" }, h("span", { class: "muted small" }, "Out"), outBox)),
+      // The editor's own buttons answer for themselves: a press on them
+      // must not bubble to the cell, whose handler would read the closed
+      // editor as "nothing open" and open it again.
       h("span", { class: "row tight" },
-        h("button", { type: "button", class: "button", onclick: () => savePrice(page, r, inBox, outBox) }, "Save"),
-        h("button", { type: "button", class: "button", onclick: () => close() }, "Cancel"),
+        h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); savePrice(page, r, inBox, outBox); } }, "Save"),
+        h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); close(); } }, "Cancel"),
         cell && cell.kind === "you"
-          ? h("button", { type: "button", class: "button", onclick: () => clearPrice(page, r) }, "Clear")
+          ? h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); clearPrice(page, r); } }, "Clear")
           : null));
     set(wrap, pop);
     place();
