@@ -179,6 +179,10 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("GET /api/harnesses", s.harnesses)
 	mux.HandleFunc("GET /api/harnesses/{name}", s.remoteHarnessGet)
 	mux.HandleFunc("GET /api/local", s.localState)
+	// The display preferences are read here so the phone wears the same
+	// settings as the computer. Changing them is the computer's job: the
+	// catch-all below refuses the write, and a phone that tries is told so.
+	mux.HandleFunc("GET /api/preferences", s.preferencesGet)
 	// Steering: messages, endings, cancels, approvals, schedules, kill,
 	// resume. A device may stop and start what is stopped: Resume-all is
 	// the exact inverse of kill-all, and resumes nothing a hand pause left

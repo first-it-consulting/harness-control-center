@@ -103,12 +103,24 @@ function saveCache(p) {
 }
 
 // readCache wears the last document this browser saw, so the first paint
-// after a reload is already in the owner's format. app.js calls it at
-// start, before the server's answer arrives; a test that never calls it
-// wears the defaults and never touches storage.
+// after a reload is already in the owner's format, and tells the
+// subscribers (the theme) so they paint it too. app.js calls it at start,
+// before the server's answer arrives; a test that never calls it wears the
+// defaults and never touches storage.
 export function readCache() {
-  const doc = loadCache();
+  let doc = loadCache();
+  if (!doc) {
+    // The theme used to live under its own key. A browser that chose one
+    // before preferences existed keeps that choice until the server's
+    // answer replaces it.
+    try {
+      const old = localStorage.getItem("hcc-theme");
+      if (old === "light") doc = { theme: "light" };
+      else if (old === "graphite") doc = { theme: "dark" };
+    } catch { /* private mode */ }
+  }
   if (doc) current = sanitize(doc);
+  for (const fn of subs.slice()) fn(current);
   return current;
 }
 
@@ -127,6 +139,19 @@ export function applyPrefs(doc) {
 // getPrefs answers the document the pages read now.
 export function getPrefs() {
   return current;
+}
+
+// withPrefs runs fn against a document without wearing it: the example
+// line on the Preferences page shows a format the owner has not saved
+// yet, and nothing else may see it - no cache, no subscribers, no rev.
+export function withPrefs(doc, fn) {
+  const prev = current;
+  current = sanitize(doc);
+  try {
+    return fn();
+  } finally {
+    current = prev;
+  }
 }
 
 // getRev answers the revision the last read or write carried: the number

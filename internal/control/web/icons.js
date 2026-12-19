@@ -33,6 +33,9 @@ const PATHS = {
   dashboard: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   devices: "M8 2h8v20H8zM11 18h2",
   signin: "M15 3h4v18h-4M10 17l5-5-5-5M15 12H3",
+  // The Preferences page: three sliders, each with its knob. Not from the
+  // mockup's set: the page is newer than the drawings.
+  prefs: "M4 7h7M15 7h5M11 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M4 12h3M11 12h9M7 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M4 17h9M17 17h3M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
   moon: "M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z",
   sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v3M12 20v3M4.2 4.2l2 2M17.8 17.8l2 2M1 12h3M20 12h3M4.2 19.8l2-2M17.8 6.2l2-2",

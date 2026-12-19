@@ -14,6 +14,7 @@ import { agentState, plainState } from "./states.js";
 import { dot } from "./components.js";
 import { icon, logoMark, setIcon } from "./icons.js";
 import { initTheme } from "./theme.js";
+import { savePrefs, subscribePrefs } from "./prefs.js";
 
 // The sidebar groups, in order. Each item has an icon name (icons.js) and
 // the hash it leads to. "Agents" folds out the live agents.
@@ -124,13 +125,16 @@ export function mountShell(deps, mount) {
   const themeRow = h("button", {
     class: "account-menu-item account-theme", type: "button", role: "switch",
     "aria-checked": "true", "aria-label": "Dark mode",
-    onclick: () => { theme.toggle(); paintTheme(); },
+    onclick: () => toggleTheme(),
   }, icon("moon", "account-menu-ico"), h("span", {}, "Dark mode"), h("span", { class: "switch", "aria-hidden": "true" }));
   const accountMenu = h("div", { class: "account-menu", hidden: true },
     accountHead, h("div", { class: "account-menu-div" }),
     h("a", { class: "account-menu-item", href: "#/devices",
       onclick: () => setAccountOpen(false) },
       icon("devices", "account-menu-ico"), h("span", {}, "Devices")),
+    h("a", { class: "account-menu-item", href: "#/account-preferences",
+      onclick: () => setAccountOpen(false) },
+      icon("prefs", "account-menu-ico"), h("span", {}, "Preferences")),
     h("a", { class: "account-menu-item", href: "#/signin-settings",
       onclick: () => setAccountOpen(false) },
       icon("lock", "account-menu-ico"), h("span", {}, "Password & sessions")),
@@ -237,7 +241,7 @@ export function mountShell(deps, mount) {
     onclick: () => openPalette(),
   }, icon("search"), h("span", {}, "Search or jump to…"), h("kbd", {}, "⌘K"));
   const themeBtn = h("button", {
-    class: "theme", type: "button", onclick: () => { theme.toggle(); paintTheme(); },
+    class: "theme", type: "button", onclick: () => toggleTheme(),
   });
   // The kill switch lives in the top bar, so it is on screen at every width
   // and never inside the menu.
@@ -323,6 +327,22 @@ export function mountShell(deps, mount) {
     themeRow.setAttribute("aria-checked", dark ? "true" : "false");
   }
   paintTheme();
+  // A preference change from anywhere - the Preferences page's save,
+  // another face, the start-up load - keeps the button in step.
+  subscribePrefs(paintTheme);
+
+  // The moon button and the menu's Dark mode row are one act: the choice
+  // paints at once and is saved, so every face wears it. The toggle always
+  // writes an explicit choice - a "system" theme leaves via the Preferences
+  // page. A save the server refuses (a phone, an unreachable Control
+  // Center) leaves this page painted as asked; the next read wears what
+  // the server holds.
+  function toggleTheme() {
+    const next = theme.get() === "graphite" ? "light" : "dark";
+    theme.setPref(next);
+    paintTheme();
+    savePrefs((p) => ({ ...p, theme: next }), api).catch(() => {});
+  }
 
   const bar = h("header", { class: "bar" }, menu, crumb, paletteBtn, themeBtn, stopBar);
 
@@ -396,6 +416,7 @@ export function mountShell(deps, mount) {
       { head: "Agents", items: agentsInSidebarOrder((last && last.agents) || []).map((a) => ({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name), dot: agentDot(a) })) },
       { head: "Account", items: [
         { label: "Devices", href: "#/devices", ico: "devices" },
+        { label: "Preferences", href: "#/account-preferences", ico: "prefs" },
         { label: "Password & sessions", href: "#/signin-settings", ico: "lock" },
       ] },
     ];
@@ -656,7 +677,7 @@ export function mountShell(deps, mount) {
       const on = a.getAttribute("data-nav") === tab && !(activeAgent && tab === "agents");
       a.className = "nav-item" + (on ? " active" : "");
     }
-    if (route === "devices" || route === "signin-settings") account.classList.add("active");
+    if (route === "devices" || route === "signin-settings" || route === "account-preferences") account.classList.add("active");
     else account.classList.remove("active");
     if (last) renderFold((last && last.agents) || [], (last && last.errors) || {});
   }

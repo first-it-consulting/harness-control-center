@@ -106,7 +106,7 @@ await new Promise((r) => fake.listen(fakeSock, r));
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/mcp-servers", "#/mcp-server/smoke-mcp", "#/network", "#/credentials",
   "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
-  "#/account-security", "#/job/smoke-runner/gone-job", "#/sessions/smoke-runner/gone-session",
+  "#/account-preferences", "#/account-security", "#/job/smoke-runner/gone-job", "#/sessions/smoke-runner/gone-session",
   "#/harness", "#/harness/smoke-agent", "#/agent/smoke-agent/runs", "#/agent/smoke-agent/maydo",
   "#/usage", "#/jobs", "#/harnesses", "#/settings/models", "#/nowhere"];
 
@@ -288,6 +288,7 @@ try {
     "#/dashboard":           { h1: "Dashboard",                crumb: "Dashboard",          nav: "dashboard" },
     "#/devices":             { h1: "Devices",                  crumb: "Devices",            nav: null },
     "#/signin-settings":     { h1: "Password & sessions",      crumb: "Password & sessions", nav: null },
+    "#/account-preferences": { h1: "Preferences",              crumb: "Preferences",         nav: null },
     // The deep link the account menu retired: it redirects to the page
     // above, so it has to land on it wearing the same face.
     "#/account-security":    { h1: "Password & sessions",      crumb: "Password & sessions", nav: null },

@@ -2355,6 +2355,30 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
   .field { grid-template-columns: 1fr; gap: 6px; }
   .field input, .field-val { width: 100%; justify-self: stretch; }
 }
+/* The preferences page: the rows wear the same .field grid, but their
+   controls are not all 120px inputs. A select needs the width of its
+   words (and gives up its own border inside the .field-val box, the way
+   an input does); the time zone is a filter over a list, a column of its
+   own; and the notices switch must not inherit the plain input's 120px -
+   .field input comes later in this file than input.switch and would win
+   the tie. These rules sit after .field's own for the same reason. */
+.prefs-root .field-val { width: auto; min-width: 12rem; max-width: 22rem; }
+.prefs-root .field-val select { border: 0; background: none; padding: 7px 0; width: 100%; min-width: 0; }
+.prefs-root .field input.switch { width: 2.4rem; }
+.prefs-root .zone-pick { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 18rem; justify-self: start; }
+/* The filter box and the list are the zone row's own controls: the plain
+   .field input rule (120px) must not shrink the filter to a stub. */
+.prefs-root .zone-pick input, .prefs-root .zone-pick select { width: 100%; }
+/* The event checkboxes line up under the control column: the .field grid
+   is 220px plus its 16px gap. */
+.prefs-root .pref-notices { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 4px 236px; }
+/* The global label is a column (name over field); a checkbox label is a
+   row, the way label.check wears it. */
+.prefs-root .pref-check { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+.prefs-example { margin: 2px 0 10px; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  .prefs-root .pref-notices { padding-left: 0; }
+}
 .card-title .card-why { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
 /* The runner page's mockup writes its section heads in ordinary words at
    fifteen pixels with a line under them and the explanation at the right,

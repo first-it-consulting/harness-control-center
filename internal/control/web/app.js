@@ -9,6 +9,8 @@ import { runnersView, runnerView, runnerFields, updateTo, hasUpdateButton } from
 import { credentialsView } from "./credentials.js";
 import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, fmtWhenSecs, plural, relAgo } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
+import { preferencesView } from "./preferences.js";
+import { getPrefs, loadPrefs, readCache } from "./prefs.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
 import { modelsView } from "./models.js";
@@ -393,6 +395,7 @@ function route() {
     schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, relAgo, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
+    preferences: () => preferencesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
     signinSettings: () => signinSettingsView({
       h, api, set, show, fail, say,
@@ -995,6 +998,14 @@ async function startApp() {
     window.removeEventListener("hashchange", route);
     setBare(false);
   }
+  // The preferences arrive now, once the session is read: every face
+  // wears the owner's document, the phone included. A bare address then
+  // opens where the owner said; an address that names a page is respected.
+  await loadPrefs(api);
+  const startPage = getPrefs().startPage;
+  if (startPage !== "home" && (!location.hash || location.hash === "#" || location.hash === "#/")) {
+    location.replace("#/" + startPage);
+  }
   // The foot's name and version arrive now, once the session is read: at
   // mount the shell does not know whether this face is signed in.
   shell.startFoot();
@@ -1017,5 +1028,10 @@ async function startApp() {
     shell.refreshRunners();
   }, 5000);
 }
+
+// The last document this browser saw is worn at once, so the first paint
+// is already in the owner's format; startApp's load replaces it with the
+// server's answer when the session is read.
+readCache();
 
 start();

@@ -89,6 +89,7 @@ const views = {
   usage: () => calls.push("usage"),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
   signinSettings: () => calls.push("signinSettings"),
+  preferences: () => calls.push("preferences"),
   notFound: () => calls.push("notFound"),
 };
 const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls.join(";"); };
@@ -116,6 +117,7 @@ eq(at("#/mcp-servers"), "mcpServers", "the MCP servers list");
 eq(at("#/mcp-server/github"), "mcpServer github undefined", "an MCP server");
 eq(at("#/mcp-server/github/tools"), "mcpServer github tools", "an MCP server's tab");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
+eq(at("#/account-preferences"), "preferences", "the preferences page");
 eq(at("#/account-security"), "redirect #/signin-settings", "the account-security alias");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "usage", "the dashboard route");
@@ -154,6 +156,7 @@ eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "t
 eq(cr(["agent"]), "Agents", "an agent address without a name wears the list's crumb");
 eq(cr(["devices"]), "Devices", "the account's pages wear their own names");
 eq(cr(["signin-settings"]), "Password & sessions", "the password page's crumb");
+eq(cr(["account-preferences"]), "Preferences", "the preferences page's crumb");
 eq(cr(["harness"]), "Agents › New agent", "the new editor's crumb");
 eq(cr(["new"]), "Agents › New agent", "the other new address wears the same crumb");
 eq(cr(["harness", "web-01"]), "Agents › web-01 › Edit", "the editor's crumb names the agent");
@@ -8089,27 +8092,279 @@ console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js"})
 }
 
-// TestThemeSwitchesAndPersists pins the two-theme system: Graphite is the
-// default, the moon button toggles, the choice is remembered, and a later
-// initTheme reads it back so a reload paints in the chosen theme.
-func TestThemeSwitchesAndPersists(t *testing.T) {
+// TestThemeFollowsPreferences pins the prefs-driven theme: "system" follows
+// the computer, "light" and "dark" are the two faces, a change from any
+// face repaints through the subscriber, the moon button's setPref paints
+// before its save lands, and the old "hcc-theme" key migrates into a theme
+// preference so a browser that chose one before preferences existed keeps
+// its choice until the server's answer replaces it.
+func TestThemeFollowsPreferences(t *testing.T) {
 	runViewTest(t, `
-const store = {};
-globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+let sysDark = false;
+const mqListeners = [];
+globalThis.matchMedia = () => ({ get matches() { return sysDark; },
+  addEventListener: (k, fn) => mqListeners.push(fn), addListener: (fn) => mqListeners.push(fn) });
+const { applyPrefs, readCache, getPrefs } = await import(new URL("__PREFS_JS__"));
 const { initTheme } = await import(new URL("__THEME_JS__"));
 const theme = initTheme();
-if (theme.get() !== "graphite") throw new Error("the default theme is not graphite: " + theme.get());
-if (document.documentElement.dataset.theme !== "graphite") throw new Error("graphite was not applied to <html>");
-theme.toggle();
-if (theme.get() !== "light") throw new Error("the toggle did not reach light: " + theme.get());
-if (store["hcc-theme"] !== "light") throw new Error("light was not remembered: " + JSON.stringify(store));
-theme.toggle();
-if (theme.get() !== "graphite") throw new Error("the toggle did not return to graphite");
-theme.set("light");
-const again = initTheme();
-if (again.get() !== "light") throw new Error("a remembered theme was not restored: " + again.get());
+// The default is "system": on a light computer the page paints light.
+if (theme.get() !== "light") throw new Error("system on a light computer painted " + theme.get());
+if (document.documentElement.dataset.theme !== "light") throw new Error("the theme was not applied to <html>");
+// A dark computer paints graphite, and a system change repaints while the
+// preference is still "system"...
+sysDark = true;
+applyPrefs({ theme: "system" });
+if (theme.get() !== "graphite") throw new Error("system on a dark computer did not paint graphite: " + theme.get());
+sysDark = false;
+for (const fn of mqListeners) fn();
+if (theme.get() !== "light") throw new Error("the system change did not repaint: " + theme.get());
+// ...but never over an explicit face.
+applyPrefs({ theme: "dark" });
+if (theme.get() !== "graphite") throw new Error("dark did not paint graphite");
+sysDark = true;
+for (const fn of mqListeners) fn();
+if (theme.get() !== "graphite") throw new Error("a system change overrode an explicit choice");
+// The moon button's handle paints at once, before the save that carries
+// the choice has landed.
+theme.setPref("light");
+if (theme.get() !== "light") throw new Error("setPref did not paint light: " + theme.get());
+// The old key migrates: with no prefs cache, a browser that chose light
+// (or graphite) before preferences existed wears that choice.
+globalThis.localStorage.removeItem("hcc-prefs");
+globalThis.localStorage.setItem("hcc-theme", "light");
+readCache();
+if (getPrefs().theme !== "light") throw new Error("the old theme key did not migrate: " + getPrefs().theme);
+if (theme.get() !== "light") throw new Error("the migrated theme did not paint: " + theme.get());
+globalThis.localStorage.removeItem("hcc-prefs");
+globalThis.localStorage.setItem("hcc-theme", "graphite");
+readCache();
+if (getPrefs().theme !== "dark") throw new Error("graphite did not migrate to dark: " + getPrefs().theme);
+if (theme.get() !== "graphite") throw new Error("the migrated graphite did not paint: " + theme.get());
 console.log("OK");
-`, map[string]string{"THEME_JS": "theme.js"})
+`, map[string]string{"PREFS_JS": "prefs.js", "THEME_JS": "theme.js"})
+}
+
+// TestPreferencesPage pins the Preferences page against a mocked server:
+// the controls wear the document the server answered, the zone picker
+// narrows to what its filter box says, the example line wears the draft
+// (German grouping now, the ISO day once the date format changes), a
+// change makes the bar dirty, Save PUTs the whole document with the rev
+// the page read and says so, the store takes the new document and its new
+// rev, the notices switch asks nothing of a browser that already allows
+// notices, Discard puts the saved document back, a refusing browser turns
+// the switch off again with a word, and from a phone the save is blocked
+// with the reason on the bar.
+func TestPreferencesPage(t *testing.T) {
+	runViewTest(t, `
+const { preferencesView } = await import(new URL("__PREFERENCES_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+const DOC = {
+  rev: 3,
+  timeFormat: "24h",
+  dateFormat: "dmy",
+  timeZone: "Europe/Berlin",
+  numberFormat: "de",
+  timesInLists: "relative",
+  theme: "dark",
+  rowsPerPage: 50,
+  startPage: "agents",
+  notifications: { enabled: true, events: ["needs_you", "run_failed"] },
+};
+let doc = JSON.parse(JSON.stringify(DOC));
+const puts = [];
+const api = async (method, path, body) => {
+  if (method === "GET" && path === "/api/preferences") return JSON.parse(JSON.stringify(doc));
+  if (method === "PUT" && path === "/api/preferences") {
+    puts.push(JSON.parse(JSON.stringify(body)));
+    doc = { ...JSON.parse(JSON.stringify(body)), rev: doc.rev + 1 };
+    return JSON.parse(JSON.stringify(doc));
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const said = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: (m) => said.push(m),
+  fail: (err) => { throw err; },
+  deviceName: "",
+};
+
+// The browser's notice permission: granted until the test refuses it.
+let perm = "granted";
+let asked = 0;
+globalThis.Notification = {
+  get permission() { return perm; },
+  requestPermission: async () => { asked++; return perm; },
+};
+
+await preferencesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+// The head and the three cards.
+const head = root.childNodes[0];
+const h1 = byTag(head, "h1")[0];
+if (!h1 || h1.textContent !== "Preferences") throw new Error("the head is not titled Preferences");
+const cards = byTag(root, "div").filter((d) => cls(d).includes("card"));
+const cardOf = (title) => cards.find((c) => hasText(c, title));
+for (const t of ["Times and dates", "The page", "Desktop notices"]) {
+  if (!cardOf(t)) throw new Error("the card " + t + " is missing");
+}
+
+// Every control wears the document the server answered.
+const selOf = (label) => byTag(root, "select").find((s) => s.getAttribute("aria-label") === label);
+const worn = [["Time format", "24h"], ["Date format", "dmy"], ["Times in lists", "relative"],
+  ["Number format", "de"], ["Theme", "dark"], ["Rows per page", "50"], ["Start page", "agents"]];
+for (const [label, v] of worn) {
+  const sel = selOf(label);
+  if (!sel) throw new Error("there is no " + label + " control");
+  if (sel.value !== v) throw new Error(label + " wears " + sel.value + ", not " + v);
+}
+
+// The zone picker: the document's zone, the browser's whole list, and a
+// filter box that narrows it.
+const zone = byTag(root, "div").find((d) => cls(d).includes("zone-pick"));
+if (!zone) throw new Error("there is no zone picker");
+const zoneSel = byTag(zone, "select")[0];
+if (zoneSel.value !== "Europe/Berlin") throw new Error("the zone wears " + zoneSel.value);
+if (byTag(zoneSel, "option").length < 100) throw new Error("the zone list is not the browser's zones");
+const zoneFilter = byTag(zone, "input").find((i) => i.getAttribute("type") === "search");
+zoneFilter.value = "tokyo";
+zoneFilter.fire("input");
+const zones = byTag(zoneSel, "option").map((o) => o.getAttribute("value"));
+if (!zones.includes("Asia/Tokyo") || zones.includes("Europe/Berlin")) throw new Error("the filter did not narrow the zones");
+zoneFilter.value = "";
+zoneFilter.fire("input");
+if (byTag(zoneSel, "option").length < 100) throw new Error("the filter did not bring the zones back");
+
+// The event checkboxes and the notices switch wear the document.
+const labels = byTag(root, "label").filter((l) => cls(l).includes("pref-check"));
+if (labels.length !== 3) throw new Error("there are " + labels.length + " event checkboxes");
+const boxOf = (text) => byTag(labels.find((l) => hasText(l, text)), "input")[0];
+if (!boxOf("An agent needs you").checked || !boxOf("A run fails").checked || boxOf("A run finishes").checked) {
+  throw new Error("the event checkboxes do not wear the document");
+}
+const notif = byTag(root, "input").find((i) => cls(i).includes("switch"));
+if (!notif.checked) throw new Error("the notices switch is not on");
+
+// The example line wears the draft: the German grouping now...
+const example = byTag(root, "p").find((p) => cls(p).includes("prefs-example"));
+if (!example || !example.textContent.includes("1.234,5")) {
+  throw new Error("the example does not wear the German number: " + (example && example.textContent));
+}
+// ...and the day it picks up when the date format changes.
+const before = example.textContent;
+const dateSel = selOf("Date format");
+dateSel.value = "iso";
+dateSel.fire("change");
+if (example.textContent === before) throw new Error("the example did not follow the draft");
+if (!/\d{4}-\d{2}-\d{2}/.test(example.textContent)) throw new Error("the example does not wear the ISO day: " + example.textContent);
+
+// The bar is dirty and the save is live.
+const barOf = (r) => byTag(r, "div").find((d) => cls(d).includes("save-bar"));
+const btnOf = (bar, what) => byTag(bar, "button").find((b) => cls(b).includes(what));
+let bar = barOf(root);
+let saveBtn = btnOf(bar, "save-btn");
+if (saveBtn.disabled) throw new Error("the save is dead on a dirty form");
+if (btnOf(bar, "save-discard").hidden) throw new Error("the discard is hidden on a dirty form");
+if (!hasText(bar, "Unsaved changes")) throw new Error("the bar does not say the form is dirty");
+
+// Save: the whole document with the rev the page read, and the change.
+saveBtn.click();
+await settle();
+if (puts.length !== 1) throw new Error("the save did not PUT once: " + puts.length);
+const put = puts[0];
+if (put.rev !== 3) throw new Error("the PUT did not carry the rev the page read: " + put.rev);
+for (const [k, v] of [["timeFormat", "24h"], ["dateFormat", "iso"], ["timeZone", "Europe/Berlin"],
+  ["numberFormat", "de"], ["timesInLists", "relative"], ["theme", "dark"], ["rowsPerPage", 50], ["startPage", "agents"]]) {
+  if (put[k] !== v) throw new Error("the PUT carries " + k + "=" + JSON.stringify(put[k]) + ", not " + JSON.stringify(v));
+}
+if (put.notifications.enabled !== true || put.notifications.events.join(",") !== "needs_you,run_failed") {
+  throw new Error("the PUT does not carry the notices: " + JSON.stringify(put.notifications));
+}
+if (!said.includes("Preferences saved.")) throw new Error("the save did not say so: " + JSON.stringify(said));
+if (!hasText(bar, "✓ Saved")) throw new Error("the bar does not say saved");
+
+// The store wears the new document and its new rev.
+const { getPrefs, getRev } = await import(new URL("__PREFS_JS__"));
+if (getRev() !== 4) throw new Error("the store did not take the new rev: " + getRev());
+if (getPrefs().dateFormat !== "iso") throw new Error("the store did not wear the change");
+
+// With the permission granted the switch asks nothing.
+notif.checked = false;
+notif.fire("change");
+await settle();
+notif.checked = true;
+notif.fire("change");
+await settle();
+if (asked !== 0) throw new Error("the switch asked a browser that already allows notices");
+
+// Discard puts the saved document back: the date was saved as iso, and a
+// further change is thrown away.
+dateSel.value = "mdy";
+dateSel.fire("change");
+btnOf(bar, "save-discard").click();
+await settle();
+if (selOf("Date format").value !== "iso") throw new Error("the discard did not put the saved document back");
+bar = barOf(root);
+saveBtn = btnOf(bar, "save-btn");
+if (!saveBtn.disabled) throw new Error("the save is live on a clean form");
+if (!hasText(bar, "Nothing to save yet.")) throw new Error("the clean bar does not say so: " + bar.textContent);
+
+// The notices switch asks the browser, and turns itself off when it refuses.
+perm = "denied";
+const notif2 = byTag(root, "input").find((i) => cls(i).includes("switch"));
+notif2.checked = false;
+notif2.fire("change");
+await settle();
+notif2.checked = true;
+notif2.fire("change");
+await settle();
+if (asked !== 1) throw new Error("the switch did not ask the refusing browser once: " + asked);
+if (notif2.checked) throw new Error("the switch stayed on after the refusal");
+if (!said.includes("This browser did not allow desktop notices.")) {
+  throw new Error("the refusal was not said: " + JSON.stringify(said));
+}
+
+// From a phone the save is blocked, with the reason on the bar.
+await preferencesView({ ...ui, deviceName: "phone" });
+await settle();
+const root2 = globalThis.__page;
+const bar2 = barOf(root2);
+if (!hasText(bar2, "From a phone")) throw new Error("the phone bar does not say why: " + bar2.textContent);
+const sel2 = byTag(root2, "select").find((s) => s.getAttribute("aria-label") === "Time format");
+sel2.value = "12h";
+sel2.fire("change");
+if (!btnOf(bar2, "save-btn").disabled) throw new Error("the phone can save");
+if (puts.length !== 1) throw new Error("the phone PUT: " + puts.length);
+
+console.log("OK");
+`, map[string]string{"PREFERENCES_JS": "preferences.js", "PREFS_JS": "prefs.js"})
 }
 
 // TestIconsAreBuiltNotParsed pins that icons are built with createElementNS
@@ -11291,14 +11546,16 @@ console.log("OK");
 
 // TestShellGroupsAndAccountMenu checks the grouped sidebar and the account
 // menu: the group names are caps in order, the account button opens a menu
-// holding the face and the rows (Devices / Password & sessions / Dark mode /
-// Log out, each a glyph and its words), the menu closes on Escape and on a
-// press outside it, the Dark mode row switches the theme like the top bar's
-// button, the word "Sign-in" is gone from the shell, and device mode trims
-// the sidebar to the reduced set (the setup and observability groups go,
-// the agents fold stays).
+// holding the face and the rows (Devices / Preferences / Password & sessions
+// / Dark mode / Log out, each a glyph and its words), the menu closes on
+// Escape and on a press outside it, the Dark mode row switches the theme
+// like the top bar's button, the word "Sign-in" is gone from the shell, and
+// device mode trims the sidebar to the reduced set (the setup and
+// observability groups go, the agents fold stays). The computer asks for
+// the dark face, so the "system" theme starts on it and the row checked.
 func TestShellGroupsAndAccountMenu(t *testing.T) {
 	runViewTest(t, `
+globalThis.matchMedia = () => ({ matches: true, addEventListener: () => {}, addListener: () => {} });
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
@@ -11317,11 +11574,11 @@ account.click();
 if (menu.hidden !== false) throw new Error("the account button does not open the menu");
 // The header block wears the foot's face: the name and the role.
 if (!hasText(menu, "Owner")) throw new Error("the menu header does not wear the role");
-// Every row is a glyph and its words: Devices, Password & sessions,
-// Theme, Log out. Nobody signs in to a control center they are already
-// signed in to, so the word "Sign-in" is gone from the shell.
+// Every row is a glyph and its words: Devices, Preferences, Password &
+// sessions, Dark mode, Log out. Nobody signs in to a control center they
+// are already signed in to, so the word "Sign-in" is gone from the shell.
 const fire = (el, kind, ev) => { for (const fn of el.listeners[kind] || []) fn(Object.assign({ preventDefault() {} }, ev)); };
-for (const word of ["Devices", "Password & sessions", "Dark mode", "Log out"]) {
+for (const word of ["Devices", "Preferences", "Password & sessions", "Dark mode", "Log out"]) {
   const row = walk(menu).find((c) => hasClass(c, "account-menu-item") && hasText(c, word));
   if (!row) throw new Error("the menu has no " + word + " row");
   if (!walk(row).some((c) => hasClass(c, "account-menu-ico"))) throw new Error("the " + word + " row has no icon");

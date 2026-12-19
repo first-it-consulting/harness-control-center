@@ -11,7 +11,7 @@ const CRUMB = {
   runner: "Runner", models: "Models", network: "Network", credentials: "Secrets & variables",
   tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", devices: "Devices",
   settings: "Settings", "signin-settings": "Password & sessions",
-  "account-security": "Password & sessions",
+  "account-security": "Password & sessions", "account-preferences": "Preferences",
   "mcp-servers": "MCP servers", "mcp-server": "MCP server",
 };
 
@@ -120,6 +120,10 @@ export function resolveRoute(hash, views) {
     schedules: () => views.schedules(),
     sessions: () => (parts[1] && parts[2] ? views.sessions(parts[1], parts[2]) : views.redirect("#/agents")),
     devices: () => views.devices(),
+    // The Preferences page: the account pages keep the "account-" prefix
+    // the old "#/settings/<page>" bookmarks wore, and the crumb wears the
+    // page's own name alone, as the other account pages do.
+    "account-preferences": () => views.preferences(),
     // The Settings hub is gone: the sidebar's groups are its successor. An
     // old "#/settings/<page>" bookmark lands on that page now; the bare hub
     // (and anything else under it) lands on the first setup page.
