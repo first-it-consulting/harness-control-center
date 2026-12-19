@@ -122,7 +122,7 @@ function durationMs(j) {
 // jobsView renders the runs page. deps come in as ui:
 // { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural }.
 export async function jobsView(ui, filter, runnerParam) {
-  const { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural, say } = ui;
+  const { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, listTime, listTimeTip, plural, say } = ui;
   const { state, runner } = runsSplit(filter, runnerParam);
   const stats = h("div", {});
   const notice = h("div", { class: "notice-box", hidden: true });
@@ -208,7 +208,8 @@ export async function jobsView(ui, filter, runnerParam) {
         // The date wraps at its spaces when the column is narrow: the
         // table fitting its card beats one line per cell at a laptop
         // width, and at a wide one the column has the room to not wrap.
-        render: (j) => h("span", {}, fmtWhen(j.started || j.created)),
+        render: (j) => h("span", { title: listTimeTip(j.started || j.created) || undefined },
+          listTime(j.started || j.created)),
       },
       {
         key: "duration", label: "Duration", sortable: true, sortValue: durationMs,

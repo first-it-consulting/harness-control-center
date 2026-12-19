@@ -11,7 +11,7 @@
 
 import { ask, askChoice } from "./ask.js";
 import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
-import { fmtTime, relTime } from "./format.js";
+import { fmtTime, listTime, listTimeTip, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 import { settingsCards } from "./settings.js";
 import { plainState } from "./states.js";
@@ -640,7 +640,11 @@ export async function runnersView(ui) {
       // never heard from.
       { key: "contact", label: "Last contact", sortable: true, render: (s) => {
           const at = (s.st && s.st.lastContact) || s.lc;
-          return at ? relTime(at, fmtTime, true) : "—";
+          // The list's word for the moment, with the exact one in the
+          // tooltip when the words are the relative ones.
+          return at
+            ? h("span", { class: "nowrap", title: listTimeTip(at) || undefined }, listTime(at))
+            : "—";
         } },
       { key: "menu", label: "", render: menu },
     ],

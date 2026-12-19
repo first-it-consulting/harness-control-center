@@ -8,7 +8,7 @@
 
 import { byProblem, dot, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
 import { agentState, why } from "./states.js";
-import { fmtCompact, money, relTime } from "./format.js";
+import { fmtCompact, listTime, listTimeTip, money } from "./format.js";
 import { makeAgentRunner } from "./agent.js";
 import { deleteAgent } from "./harness-form.js";
 import { runsURL } from "./runs.js";
@@ -185,7 +185,8 @@ export function agentsView(deps, opts) {
       },
       {
         key: "used", label: "Last used",
-        render: (a) => h("span", { class: "nowrap" }, relTime(a.lastEvent || a.finished, fmtTime)),
+        render: (a) => h("span", { class: "nowrap", title: listTimeTip(a.lastEvent || a.finished) || undefined },
+          listTime(a.lastEvent || a.finished)),
       },
       { key: "menu", label: "", cls: "cell-act", render: menu },
     ],

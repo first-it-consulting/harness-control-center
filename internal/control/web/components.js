@@ -8,6 +8,7 @@
 // row menu, which lifts its list onto the body: a menu trapped inside a
 // card that clips its overflow is a menu a person cannot finish.
 import { icon } from "./icons.js";
+import { getPrefs } from "./prefs.js";
 
 // pageHeader names the page and, when there is one, says what it is for.
 export function pageHeader(h, title, blurb) {
@@ -433,8 +434,9 @@ export function filterChip(h, opts) {
 }
 
 // button, usually), a search box, the page's filters, sortable headers,
-// rows of 25 and a footer that says how many there are and pages through
-// them. Search, sorting and paging happen here, on the rows the page hands
+// the owner's rows per page (a list may name its own) and a footer that
+// says how many there are and pages through them. Search, sorting and
+// paging happen here, on the rows the page hands
 // over; a filter narrows through the match(row, value) the page supplies,
 // and tells the page what was picked, with the select it was picked in.
 // A long name wraps in its cell: a cut name is a name you cannot read.
@@ -447,7 +449,7 @@ export function listTable(h, opts) {
   const state = {
     q: String(opts.search || "").trim().toLowerCase(),
     page: opts.page || 1,
-    size: opts.pageSize || 25,
+    size: opts.pageSize || getPrefs().rowsPerPage,
     sort: opts.sort ? { key: opts.sort.key, dir: opts.sort.dir } : null,
     filters: (opts.filters || []).map((f) => ({ id: f.id, label: f.label, options: f.options, value: f.value, onPick: f.onPick, match: f.match })),
   };
@@ -513,7 +515,7 @@ export function listTable(h, opts) {
   // number on its face, the choices in the list behind it.
   const sizeChip = filterChip(h, {
     label: "Rows per page:",
-    options: [25, 50, 100].map((n) => ({ id: String(n), label: String(n) })),
+    options: [10, 25, 50, 100].map((n) => ({ id: String(n), label: String(n) })),
     value: String(state.size),
     onPick: (v) => {
       state.size = Number(v);

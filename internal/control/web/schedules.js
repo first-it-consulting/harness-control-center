@@ -114,7 +114,7 @@ function lastRunCell(h, ui, s) {
   if (s.lastJobState) face.push(dot(h, jobDot(s.lastJobState)), " " + plainState(s.lastJobState));
   if (s.lastRunAt) {
     if (face.length) face.push(" · ");
-    face.push(h("span", {}, ui.relAgo(s.lastRunAt)));
+    face.push(h("span", { title: ui.listTimeTip(s.lastRunAt) || undefined }, ui.listTime(s.lastRunAt)));
   }
   const attrs = {
     class: "link-button nowrap",
@@ -132,7 +132,7 @@ function lastRunCell(h, ui, s) {
 // schedulesView renders the page (ui.show) and keeps it fresh (ui.every).
 // deps come in as ui: { h, api, set, show, fail, say, every, fmtWhen, plural }.
 export async function schedulesView(ui) {
-  const { h, api, set, show, fail, say, every, fmtWhen, relAgo, fmtWhenSecs, plural } = ui;
+  const { h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, plural } = ui;
   const stats = h("div", {});
   const notice = h("div", { class: "notice-box", hidden: true });
   const emptySlot = h("div", { hidden: true });

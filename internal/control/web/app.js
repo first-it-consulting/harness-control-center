@@ -7,7 +7,7 @@ import { runConfirmBody } from "./runconfirm.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { runnersView, runnerView, runnerFields, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
-import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, fmtWhenSecs, plural, relAgo } from "./format.js";
+import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
 import { preferencesView } from "./preferences.js";
 import { getPrefs, loadPrefs, readCache } from "./prefs.js";
@@ -379,7 +379,7 @@ function route() {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
     agents: () => agentsPage(),
-    runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural, say }, f, r),
+    runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, listTime, listTimeTip, plural, say }, f, r),
     usage: () => dashboardView({ h, api, set, show, every, fail, fmtTime, fmtWhen, fmtDuration, localPanel }),
     agent: (r, j, s) => agentPage(r, j, s),
     job: (r, j) => redirectToAgent(r, j),
@@ -392,7 +392,7 @@ function route() {
     mcpServer: (n, t) => mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
-    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, relAgo, plural }),
+    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     preferences: () => preferencesView({ h, api, set, show, fail, say, deviceName }),

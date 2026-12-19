@@ -2365,7 +2365,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .prefs-root .field-val { width: auto; min-width: 12rem; max-width: 22rem; }
 .prefs-root .field-val select { border: 0; background: none; padding: 7px 0; width: 100%; min-width: 0; }
 .prefs-root .field input.switch { width: 2.4rem; }
-.prefs-root .zone-pick { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 18rem; justify-self: start; }
+/* The zone column wears the same width as every other control in the
+   cards (the .field-val box), filter box included: one width across the
+   page, not a narrower column for the one compound control. */
+.prefs-root .zone-pick { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 22rem; justify-self: start; }
 /* The filter box and the list are the zone row's own controls: the plain
    .field input rule (120px) must not shrink the filter to a stub. */
 .prefs-root .zone-pick input, .prefs-root .zone-pick select { width: 100%; }

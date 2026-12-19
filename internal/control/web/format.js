@@ -345,6 +345,22 @@ export function relAgo(s, now) {
   return Math.floor(days / 30) + " mo ago";
 }
 
+// listTime is how a list writes a moment: the relative words ("2 h ago")
+// or the exact moment, in the format the owner chose. relTime's clock and
+// weekday shapes stay for the pages that are not lists.
+export function listTime(s, now) {
+  return getPrefs().timesInLists === "exact" ? fmtWhen(s, now) : relAgo(s, now);
+}
+
+// listTimeTip is the tooltip a list cell wears beside its relative words:
+// the exact moment, so the short words lose nothing. In the exact format
+// the cell already says the moment, and with no moment there is nothing
+// to say.
+export function listTimeTip(s, now) {
+  if (!s || getPrefs().timesInLists === "exact") return "";
+  return fmtWhen(s, now);
+}
+
 // shortDay is a date in the words a muted second line wears: the locale's
 // compact day ("Dec 18", "18. Dez."), or the owner's chosen format in
 // full, and the year beside it when the date is not this year's - a

@@ -28,7 +28,7 @@ const EVENTS = [["needs_you", "An agent needs you"], ["run_failed", "A run fails
 export async function preferencesView(ui) {
   const { h, api, set, show, fail } = ui;
   const head = pageHeader(h, "Preferences",
-    "How every page writes times, dates, numbers and lists. The choice is kept on this Control Center, so every face signed in to it wears the same settings.");
+    "How every page writes times, dates, numbers and lists. The choice is kept on this Control Center, so every device signed in to it uses the same settings.");
   const root = h("section", { class: "prefs-root" });
   show(root);
   set(root, head, h("p", { class: "muted" }, "Loading…"));
@@ -153,8 +153,11 @@ function render(ui, root, head, saved) {
 
   // Desktop notices: off until turned on, and the browser asks its own
   // permission question when the switch goes on. The events are what the
-  // notices are for.
+  // notices are for - and while the switch is off they are not being
+  // watched, so their boxes sleep and their words dim, keeping the state
+  // the person chose for when the switch wakes them again.
   const eventBoxes = {};
+  const eventLabels = {};
   const syncEvents = () => {
     draft = {
       ...draft,
@@ -164,6 +167,13 @@ function render(ui, root, head, saved) {
       },
     };
     dirty();
+  };
+  const syncNoticeState = () => {
+    const on = draft.notifications.enabled;
+    for (const [id] of EVENTS) {
+      eventBoxes[id].disabled = !on;
+      eventLabels[id].className = "pref-check" + (on ? "" : " muted");
+    }
   };
   const notifSwitch = h("input", { type: "checkbox", class: "switch", "aria-label": "Desktop notices" });
   notifSwitch.checked = draft.notifications.enabled;
@@ -178,12 +188,20 @@ function render(ui, root, head, saved) {
       }
       if (granted !== "granted") {
         notifSwitch.checked = false;
+        // The browser said no: the setting stays off, whatever the switch
+        // had been showing, and the boxes sleep with it.
+        if (draft.notifications.enabled) {
+          draft = { ...draft, notifications: { ...draft.notifications, enabled: false } };
+          dirty();
+        }
         say("This browser did not allow desktop notices.");
+        syncNoticeState();
         return;
       }
     }
     draft = { ...draft, notifications: { ...draft.notifications, enabled: notifSwitch.checked } };
     dirty();
+    syncNoticeState();
   });
   const notices = card(h, "Desktop notices",
     row(h, "Desktop notices", "The browser asks its own question when you turn this on.", notifSwitch, true),
@@ -192,8 +210,11 @@ function render(ui, root, head, saved) {
       box.checked = draft.notifications.events.includes(id);
       box.addEventListener("change", syncEvents);
       eventBoxes[id] = box;
-      return h("label", { class: "pref-check" }, box, h("span", {}, text));
+      const label = h("label", { class: "pref-check" }, box, h("span", {}, text));
+      eventLabels[id] = label;
+      return label;
     })));
+  syncNoticeState();
 
   const bar = saveBar(h, {
     cleanNote: ui.deviceName

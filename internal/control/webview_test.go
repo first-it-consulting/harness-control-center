@@ -856,6 +856,8 @@ const ui = {
   fail: (err) => { throw err; },
   every: () => {},
   fmtWhen: (s) => (s ? "T" : "—"),
+  listTime: (s) => (s ? "T" : "—"),
+  listTimeTip: (s) => (s ? "tip" : ""),
   fmtDuration: () => "—",
   fmtUsage: () => "—",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
@@ -7054,7 +7056,7 @@ func TestFormattersFollowPreferences(t *testing.T) {
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const { applyPrefs } = await import(new URL("__PREFS_JS__"));
 const { fmtTime, fmtTimeSecs, fmtHour, fmtDate, fmtShortDate, fmtWeekday, fmtDayLabel,
-  fmtNumber, fmtBytes, money, fmtWhen } = await import(new URL("__FORMAT_JS__"));
+  fmtNumber, fmtBytes, money, fmtWhen, listTime, listTimeTip } = await import(new URL("__FORMAT_JS__"));
 const eq = (got, want, what) => {
   if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + " != " + JSON.stringify(want));
 };
@@ -7111,8 +7113,75 @@ applyPrefs({ rev: 0, timeZone: "UTC" });
 eq(fmtWeekday("2026-12-20T12:00:00Z", "short", "en-US"), "Sun", "weekday short");
 eq(fmtWeekday("2026-12-20T12:00:00Z", "long", "de-DE"), "Sonntag", "weekday long");
 eq(fmtDayLabel("2026-12-20T12:00:00Z", "en-US"), "Sun, Dec 20", "weekday with its date");
+
+// The lists' times follow the preference: the relative words with the
+// exact moment in the tooltip, or the exact moment with nothing behind it.
+const at = "2026-12-19T10:00:00Z";
+const now = "2026-12-19T12:00:00Z";
+applyPrefs({ rev: 0, timeZone: "UTC", timesInLists: "relative" });
+eq(listTime(at, now), "2 h ago", "the list's relative word");
+eq(listTimeTip(at, now), fmtWhen(at, now), "the tooltip carries the exact moment");
+applyPrefs({ rev: 0, timeZone: "UTC", timesInLists: "exact" });
+eq(listTime(at, now), fmtWhen(at, now), "the list's exact moment");
+eq(listTimeTip(at, now), "", "the exact moment needs no tooltip");
+eq(listTimeTip(null, now), "", "nothing to say about nothing");
 console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestListTableWearsTheRowsPerPage pins the rows-per-page preference into
+// the shared list: the table opens at the owner's count, the footer chip
+// wears the chosen count and offers the four, a pick is the list's own
+// override and redraws at that count, and a list that names its own count
+// keeps it over the preference.
+func TestListTableWearsTheRowsPerPage(t *testing.T) {
+	runViewTest(t, `
+const { listTable } = await import(new URL("__COMPONENTS_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const rows = Array.from({ length: 60 }, (_, i) => ({ name: "row-" + i }));
+const cols = [{ key: "name", label: "Name" }];
+
+applyPrefs({ rowsPerPage: 50 });
+const table = listTable(h, { columns: cols, rows });
+const shown = (t) => byTag(t.el, "tbody")[0].childNodes.length;
+if (shown(table) !== 50) throw new Error("the table opens at " + shown(table) + " rows, not the owner's 50");
+
+// The chip wears the chosen count and offers the four.
+const chip = byTag(table.el, "span").find((c) => cls(c).includes("table-filter-wrap")
+  && (c.textContent || "").includes("Rows per page:"));
+if (!chip) throw new Error("there is no rows-per-page chip");
+const chipBtn = byTag(chip, "button").find((b) => cls(b).includes("chip-value"));
+if (chipBtn.textContent !== "50") throw new Error("the chip wears " + chipBtn.textContent);
+chipBtn.click();
+const pop = byTag(chip, "div").find((d) => cls(d).includes("filter-pop"));
+if (!pop || pop.hidden) throw new Error("the chip does not open");
+const picks = byTag(pop, "button").map((b) => b.textContent);
+if (picks.join(",") !== "10,25,50,100") throw new Error("the choices read " + picks.join(","));
+
+// A pick is the list's own override: it redraws at that count and stays.
+byTag(pop, "button").find((b) => b.textContent === "10").click();
+if (shown(table) !== 10) throw new Error("the list's own pick did not redraw at 10: " + shown(table));
+if (chipBtn.textContent !== "10") throw new Error("the chip did not follow the pick");
+table.setRows(rows);
+if (shown(table) !== 10) throw new Error("a new list of rows forgot the list's own count");
+
+// A list that names its own count keeps it over the preference.
+applyPrefs({ rowsPerPage: 25 });
+const own = listTable(h, { columns: cols, rows, pageSize: 100 });
+if (shown(own) !== 60) throw new Error("the list's own pageSize did not win: " + shown(own));
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js", "PREFS_JS": "prefs.js"})
 }
 
 // TestPrefsStore checks the client's half of the preferences: a corrupted
@@ -8269,6 +8338,7 @@ const boxOf = (text) => byTag(labels.find((l) => hasText(l, text)), "input")[0];
 if (!boxOf("An agent needs you").checked || !boxOf("A run fails").checked || boxOf("A run finishes").checked) {
   throw new Error("the event checkboxes do not wear the document");
 }
+if (boxOf("An agent needs you").disabled) throw new Error("the event boxes sleep while the switch is on");
 const notif = byTag(root, "input").find((i) => cls(i).includes("switch"));
 if (!notif.checked) throw new Error("the notices switch is not on");
 
@@ -8315,14 +8385,19 @@ const { getPrefs, getRev } = await import(new URL("__PREFS_JS__"));
 if (getRev() !== 4) throw new Error("the store did not take the new rev: " + getRev());
 if (getPrefs().dateFormat !== "iso") throw new Error("the store did not wear the change");
 
-// With the permission granted the switch asks nothing.
+// With the permission granted the switch asks nothing - and while it is
+// off the event boxes sleep and their words dim, keeping their state.
 notif.checked = false;
 notif.fire("change");
 await settle();
+if (!boxOf("An agent needs you").disabled) throw new Error("the event boxes stay live while the switch is off");
+if (!labels.every((l) => cls(l).includes("muted"))) throw new Error("the sleeping event words are not muted");
 notif.checked = true;
 notif.fire("change");
 await settle();
 if (asked !== 0) throw new Error("the switch asked a browser that already allows notices");
+if (boxOf("An agent needs you").disabled) throw new Error("the event boxes stay asleep while the switch is on");
+if (labels.some((l) => cls(l).includes("muted"))) throw new Error("the awake event words wear the mute");
 
 // Discard puts the saved document back: the date was saved as iso, and a
 // further change is thrown away.
@@ -9009,7 +9084,8 @@ const ui = {
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
   fmtWhenSecs: (s) => (s ? "S[" + s + "]" : "–"),
-  relAgo: (s) => (s ? "REL[" + s + "]" : "–"),
+  listTime: (s) => (s ? "REL[" + s + "]" : "–"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
 };
 
@@ -9350,7 +9426,8 @@ const ui = {
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
   fmtWhenSecs: (s) => (s ? "S[" + s + "]" : "–"),
-  relAgo: (s) => (s ? "REL[" + s + "]" : "–"),
+  listTime: (s) => (s ? "REL[" + s + "]" : "–"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
 };
 
@@ -9674,6 +9751,8 @@ const ui = {
   fail: (err) => { throw err; },
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  listTime: (s) => (s ? "T[" + s + "]" : "—"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
   fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
   fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "—"),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
@@ -9935,7 +10014,8 @@ const api = async (method, path) => {
 const render = async (runner) => {
   const root = document.createElement("div");
   const ui = { h, api, set: (el, ...k) => el.replaceChildren(...k), show: (...els) => root.replaceChildren(...els),
-    fail: (e) => { throw e; }, every: () => {}, fmtWhen: (s) => String(s), fmtDuration: () => "1 min",
+    fail: (e) => { throw e; }, every: () => {}, fmtWhen: (s) => String(s), listTime: (s) => String(s), listTimeTip: () => "",
+    fmtDuration: () => "1 min",
     fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w };
   await jobsView(ui, runner, "");
   return root;
@@ -10024,6 +10104,8 @@ const ui = {
   fail: (err) => { throw err; },
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  listTime: (s) => (s ? "T[" + s + "]" : "—"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
   fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
   fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "—"),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
