@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -209,7 +210,13 @@ type job struct {
 // Runner runs jobs. It is safe for concurrent use.
 type Runner struct {
 	cfg Config
-	wg  sync.WaitGroup // one per job not yet terminal
+	// priceMu guards pricing: the price table this runner wears now,
+	// which the Control Center may replace without a restart (ADR-0030).
+	// cfg.Pricing is the table the runner started with; pricing is the
+	// table it wears, cloned from it and swapped in whole.
+	pricing map[string]budget.Price
+	priceMu sync.RWMutex
+	wg      sync.WaitGroup // one per job not yet terminal
 	// indexes holds the mirror indexes this runner has verified, so a job
 	// and a search do not each pull the mirror's whole package list.
 	indexes *toolIndexes
@@ -281,6 +288,10 @@ func New(cfg Config) (*Runner, error) {
 	r := &Runner{cfg: cfg, jobs: map[string]*job{}, subs: map[chan Event]struct{}{},
 		schedules: map[string]*schedule{}, wake: make(chan struct{}, 1), approvals: map[string]*pendingApproval{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
+	r.pricing = maps.Clone(cfg.Pricing)
+	if r.pricing == nil {
+		r.pricing = map[string]budget.Price{}
+	}
 	r.root, r.cancelRoot = context.WithCancel(context.Background())
 	r.indexes = newToolIndexes(toolIndexTTL, cfg.Now)
 	r.lastContact = cfg.LastContact
@@ -1111,10 +1122,25 @@ func (r *Runner) price(h *spec.Harness) *budget.Price {
 	if h.Spec.Model == nil {
 		return nil
 	}
-	if p, ok := r.cfg.Pricing[h.Spec.Model.Name]; ok {
+	r.priceMu.RLock()
+	defer r.priceMu.RUnlock()
+	if p, ok := r.pricing[h.Spec.Model.Name]; ok {
 		return &p
 	}
 	return nil
+}
+
+// SetPricing wears a new price table without a restart (ADR-0030): the
+// jobs already running keep the price they started with, because a job's
+// meter holds its own price, and every job the runner starts next wears
+// the new table.
+func (r *Runner) SetPricing(table map[string]budget.Price) {
+	r.priceMu.Lock()
+	defer r.priceMu.Unlock()
+	r.pricing = maps.Clone(table)
+	if r.pricing == nil {
+		r.pricing = map[string]budget.Price{}
+	}
 }
 
 // stopOverBudget stops a job whose budget is exhausted.

@@ -3,9 +3,11 @@ package runnerd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -228,16 +230,8 @@ func (s Settings) Check(current Settings, b SettingsBounds) error {
 	if s.ContactTimeout == "off" && current.ContactTimeout != "off" && !b.ContactTimeoutOff {
 		add("contactTimeout can be turned off only in the runner's configuration file")
 	}
-	if len(s.Pricing) > MaxPricedModels {
-		add("at most %d models can have a price", MaxPricedModels)
-	}
-	for model, p := range s.Pricing {
-		if !pricedModelRe.MatchString(model) {
-			add("invalid model name %q in pricing", model)
-		}
-		if !validPrice(p.InputPerMTok) || !validPrice(p.OutputPerMTok) {
-			add("pricing for %q must be between 0 and %g USD per million tokens", model, maxPrice)
-		}
+	if err := validatePricing(s.Pricing); err != nil {
+		errs = append(errs, err)
 	}
 	if _, err := normalizeDeny(s.ToolsDeny); err != nil {
 		add("%s", err)
@@ -245,7 +239,58 @@ func (s Settings) Check(current Settings, b SettingsBounds) error {
 	return errors.Join(errs...)
 }
 
+// validatePricing checks a price table on its own: the count, every model
+// name, and every price.
+func validatePricing(table map[string]budget.Price) error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if len(table) > MaxPricedModels {
+		add("at most %d models can have a price", MaxPricedModels)
+	}
+	for model, p := range table {
+		if !pricedModelRe.MatchString(model) {
+			add("invalid model name %q in pricing", model)
+		}
+		if !validPrice(p.InputPerMTok) || !validPrice(p.OutputPerMTok) {
+			add("pricing for %q must be between 0 and %g USD per million tokens", model, maxPrice)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func validPrice(p float64) bool { return !math.IsNaN(p) && p >= 0 && p <= maxPrice }
+
+// ApplyPricing writes a price table into the runner configuration at path,
+// replacing the prices it held and keeping everything else in the file
+// (and its comments) (ADR-0030). It restarts nothing: the runner wears a
+// new table from its next jobs, and a job already running keeps the price
+// it started with, because a job's meter holds its own price.
+func ApplyPricing(path string, table map[string]budget.Price) error {
+	if err := validatePricing(table); err != nil {
+		return err
+	}
+	f, err := os.Open(path) //nolint:gosec // the operator chooses the config file
+	if err != nil {
+		return err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes))
+	fi, statErr := f.Stat()
+	_ = f.Close() // read-only
+	if err != nil {
+		return err
+	}
+	if statErr != nil {
+		return statErr
+	}
+	out, err := withPricing(data, table)
+	if err != nil {
+		return err
+	}
+	if _, err := parseConfig(out, path); err != nil {
+		return err
+	}
+	return replaceFile(path, out, fi)
+}
 
 // ApplySettings writes s into the runner configuration at path, keeping
 // everything else in the file (and its comments), and writes its tool deny
@@ -321,35 +366,64 @@ func withSettings(data []byte, s Settings) ([]byte, error) {
 	if len(s.Pricing) == 0 {
 		deleteKey(root, "pricing")
 	} else {
-		pricing := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		models := make([]string, 0, len(s.Pricing))
-		for m := range s.Pricing {
-			models = append(models, m)
-		}
-		slices.Sort(models)
-		for _, m := range models {
-			p := s.Pricing[m]
-			price := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
-			// Untagged: "1" reads as a float too, without "!!float".
-			setScalar(price, "input", strconv.FormatFloat(p.InputPerMTok, 'f', -1, 64), "")
-			setScalar(price, "output", strconv.FormatFloat(p.OutputPerMTok, 'f', -1, 64), "")
-			pricing.Content = append(pricing.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: m}, price)
-		}
-		setNode(root, "pricing", pricing)
+		setNode(root, "pricing", pricingNode(s.Pricing))
 	}
+	return encodeDoc(&doc)
+}
+
+// withPricing returns the YAML document data with table as its prices,
+// keeping everything else in the file.
+func withPricing(data []byte, table map[string]budget.Price) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("runnerd: the configuration is not a YAML mapping")
+	}
+	root := doc.Content[0]
+	if len(table) == 0 {
+		deleteKey(root, "pricing")
+	} else {
+		setNode(root, "pricing", pricingNode(table))
+	}
+	return encodeDoc(&doc)
+}
+
+// pricingNode is the configuration's pricing mapping: one flow mapping per
+// model, sorted so a rewrite is stable.
+func pricingNode(table map[string]budget.Price) *yaml.Node {
+	pricing := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	models := make([]string, 0, len(table))
+	for m := range table {
+		models = append(models, m)
+	}
+	slices.Sort(models)
+	for _, m := range models {
+		p := table[m]
+		price := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+		// Untagged: "1" reads as a float too, without "!!float".
+		setScalar(price, "input", strconv.FormatFloat(p.InputPerMTok, 'f', -1, 64), "")
+		setScalar(price, "output", strconv.FormatFloat(p.OutputPerMTok, 'f', -1, 64), "")
+		pricing.Content = append(pricing.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: m}, price)
+	}
+	return pricing
+}
+
+// encodeDoc writes a document back as YAML, refusing a document the
+// encoder would mangle: odd keys (a mapping or a comment as a key) can come
+// out as a document that no longer parses, and the runner's configuration
+// is not a thing to break.
+func encodeDoc(doc *yaml.Node) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	if err := enc.Encode(doc); err != nil {
 		return nil, err
 	}
 	if err := enc.Close(); err != nil {
 		return nil, err
 	}
-	// The YAML encoder does not always write back what it read: odd keys
-	// (a mapping or a comment as a key) can come out as a document that no
-	// longer parses. Refuse to write such a file rather than break the
-	// runner's configuration.
 	var check map[string]any
 	if err := yaml.Unmarshal(buf.Bytes(), &check); err != nil {
 		return nil, errors.New("runnerd: the configuration cannot be rewritten safely; edit the file by hand")
@@ -431,15 +505,61 @@ func replaceFile(path string, data []byte, old os.FileInfo) (err error) {
 }
 
 // EnableSettings serves GET /v1/settings: cfg's settings (those the
-// runner runs with) and this host's bounds. config is cfg's file.
+// runner runs with) and this host's bounds, and PUT /v1/pricing: a price
+// table the Control Center resolved (ADR-0030), written into cfg's file
+// and worn by the runner without a restart. config is cfg's file.
 //
 // The view is built per request, because the tool deny list is read from
 // its file again every time: a runner that has not restarted still shows
-// the list it would apply.
+// the list it would apply. The prices are the live table, not the one cfg
+// started with: a pushed table is worn from the next job, and the view
+// says so.
 func (s *Server) EnableSettings(config string, cfg *Config) {
+	s.settingsConfig = config
+	s.pricingMu.Lock()
+	s.livePricing = maps.Clone(cfg.Pricing)
+	if s.livePricing == nil {
+		s.livePricing = map[string]budget.Price{}
+	}
+	s.pricingMu.Unlock()
 	s.mux.HandleFunc("GET /v1/settings", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, SettingsView{Settings: cfg.Settings(), Bounds: HostBounds(), Config: config})
+		v := cfg.Settings()
+		s.pricingMu.Lock()
+		v.Pricing = maps.Clone(s.livePricing)
+		s.pricingMu.Unlock()
+		writeJSON(w, http.StatusOK, SettingsView{Settings: v, Bounds: HostBounds(), Config: config})
 	})
+	s.mux.HandleFunc("PUT /v1/pricing", s.setPricing)
+}
+
+// setPricing wears a price table the Control Center pushed: it checks the
+// table, writes it into the runner's file, and hands it to the runner,
+// which wears it from its next jobs. Nothing restarts, and a job already
+// running keeps the price it started with.
+func (s *Server) setPricing(w http.ResponseWriter, r *http.Request) {
+	var table map[string]budget.Price
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err := dec.Decode(&table); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the price table is not a JSON mapping"})
+		return
+	}
+	if err := validatePricing(table); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := ApplyPricing(s.settingsConfig, table); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	s.pricingMu.Lock()
+	s.livePricing = maps.Clone(table)
+	if s.livePricing == nil {
+		s.livePricing = map[string]budget.Price{}
+	}
+	s.pricingMu.Unlock()
+	s.r.SetPricing(table)
+	s.log.Info("prices applied", "models", len(table))
+	writeJSON(w, http.StatusOK, map[string]string{"runner": "prices applied"})
 }
 
 // ErrNoSettings is returned by a runner older than its settings API.
@@ -454,4 +574,20 @@ func (c *Client) Settings(ctx context.Context) (SettingsView, error) {
 		return v, ErrNoSettings
 	}
 	return v, err
+}
+
+// Pricing sends the runner the price table the Control Center resolved
+// (ADR-0030): the runner writes it into its file and wears it from its
+// next jobs, without a restart. ErrNoSettings from a runner older than
+// the pricing API.
+func (c *Client) Pricing(ctx context.Context, table map[string]budget.Price) error {
+	body, err := json.Marshal(table)
+	if err != nil {
+		return err
+	}
+	err = c.do(ctx, http.MethodPut, "/v1/pricing", bytes.NewReader(body), nil)
+	if apiErr := (*APIError)(nil); errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return ErrNoSettings
+	}
+	return err
 }

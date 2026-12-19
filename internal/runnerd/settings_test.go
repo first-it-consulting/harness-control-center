@@ -115,6 +115,61 @@ func TestApplySettings(t *testing.T) {
 	}
 }
 
+// TestApplyPricingReplaces is the file side of ADR-0030: a pushed table
+// replaces the prices the file held and keeps everything else (and its
+// comments); an empty table takes the prices away; a table the bounds
+// refuse is refused with the file left alone.
+func TestApplyPricingReplaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX paths")
+	}
+	path, _ := writeSettingsConfig(t)
+	table := map[string]budget.Price{"new-model": {InputPerMTok: 3, OutputPerMTok: 15}, "free-model": {}}
+	if err := ApplyPricing(path, table); err != nil {
+		t.Fatal(err)
+	}
+	got := loadSettings(t, path)
+	if len(got.Pricing) != 2 || got.Pricing["new-model"] != table["new-model"] || got.Pricing["free-model"] != (budget.Price{}) {
+		t.Fatalf("after the push: %+v", got.Pricing)
+	}
+	if _, ok := got.Pricing["old-model"]; ok {
+		t.Error("the price the file held survived the push")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "# keep me") || !strings.Contains(string(data), "chrootBase:") {
+		t.Errorf("the file's own words did not survive the push:\n%s", data)
+	}
+	if err := ApplyPricing(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "pricing") {
+		t.Errorf("an empty table kept the prices:\n%s", data)
+	}
+	if err := ApplyPricing(path, map[string]budget.Price{"a model\n": {}}); err == nil {
+		t.Error("an invalid model name was accepted")
+	}
+	if err := ApplyPricing(path, map[string]budget.Price{"m": {InputPerMTok: -1}}); err == nil {
+		t.Error("a negative price was accepted")
+	}
+	many := map[string]budget.Price{}
+	for i := range MaxPricedModels + 1 {
+		many["m"+strconv.Itoa(i)] = budget.Price{}
+	}
+	if err := ApplyPricing(path, many); err == nil {
+		t.Error("a table over the bound was accepted")
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(data) {
+		t.Error("a refused table wrote the file")
+	}
+}
+
 // TestApplySettingsToolsDeny pins the deny list's own file: it is set, it
 // comes back as it was set, an empty list empties it, and a name that is
 // not a package name is refused with the file left alone.

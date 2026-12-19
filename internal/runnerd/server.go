@@ -14,8 +14,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/plugins"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
@@ -66,6 +68,13 @@ type Server struct {
 	mux      *http.ServeMux
 	plugins  *plugins.Store
 	manager  *plugins.Manager
+	// settingsConfig is the runner's configuration file, and livePricing
+	// the price table the runner wears now (ADR-0030): a pushed table is
+	// written into the file and swapped in whole, without a restart.
+	// pricingMu guards livePricing; the settings view reads it.
+	settingsConfig string
+	livePricing    map[string]budget.Price
+	pricingMu      sync.Mutex
 }
 
 // NewServer returns a server for r. Console logs are read from stateDir

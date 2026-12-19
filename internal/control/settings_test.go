@@ -132,9 +132,13 @@ func TestSettingsThroughTheUI(t *testing.T) {
 // TestPricesPushedToTheRunner is ADR-0030's push end to end: the table the
 // catalog and the last listings resolve is written into the runner's own
 // file, a price the runner held that the table does not carry is dropped,
-// and a free model wears a price of nothing. The runner is put into the
-// config directly rather than through POST /api/runners: adding a runner
-// pushes in the background, and this test wants the push it asks for.
+// a free model wears a price of nothing, and the runner's view wears the
+// table. A price push restarts nothing - the settings channel that seeds
+// the old price restarts, the push must not add one - and a second push
+// of a table the runner already wears is a no-op, down to the file's own
+// modification time. The runner is put into the config directly rather
+// than through POST /api/runners: adding a runner pushes in the
+// background, and this test wants the push it asks for.
 func TestPricesPushedToTheRunner(t *testing.T) {
 	ts := newTestServer(t)
 	sock, config := startSettingsRunner(t, uiProvider{})
@@ -169,6 +173,9 @@ func TestPricesPushedToTheRunner(t *testing.T) {
 	}
 	ts.s.rememberPrices("free", []ProviderModel{{ID: "local-model"}}, nil)
 
+	// The seed went through the settings channel, which restarts; the
+	// price push must not add a restart of its own.
+	seeded := restarts
 	ts.s.pushPrices(context.Background())
 
 	body, err := os.ReadFile(config)
@@ -179,8 +186,40 @@ func TestPricesPushedToTheRunner(t *testing.T) {
 	if !strings.Contains(text, "priced") || !strings.Contains(text, "local-model") || strings.Contains(text, "old-model") {
 		t.Errorf("runner.yaml after the push:\n%s", text)
 	}
-	if restarts != 2 {
-		t.Errorf("restarts = %d, want 2 (the seed and the push)", restarts)
+	if restarts != seeded {
+		t.Errorf("a price push restarted the runner: restarts %d -> %d", seeded, restarts)
+	}
+	// The runner's view wears the pushed table, free model and all.
+	var w runnerd.SettingsView
+	if code := ts.do(http.MethodGet, "/api/runners/mac/settings", nil, &w); code != http.StatusOK {
+		t.Fatalf("GET settings: %d", code)
+	}
+	want := map[string]budget.Price{"priced": {InputPerMTok: 3, OutputPerMTok: 15}, "local-model": {}}
+	if len(w.Settings.Pricing) != len(want) {
+		t.Fatalf("the view wears %+v, want %+v", w.Settings.Pricing, want)
+	}
+	for m, p := range want {
+		if w.Settings.Pricing[m] != p {
+			t.Errorf("the view's price of %s = %+v, want %+v", m, w.Settings.Pricing[m], p)
+		}
+	}
+
+	// The heartbeat's next beat finds the table already worn: a no-op,
+	// down to the file's own modification time.
+	fi, err := os.Stat(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.s.pushPrices(context.Background())
+	after, err := os.Stat(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(fi.ModTime()) {
+		t.Error("an unchanged table wrote the runner's file again")
+	}
+	if restarts != seeded {
+		t.Errorf("the no-op push restarted the runner: restarts %d -> %d", seeded, restarts)
 	}
 }
 

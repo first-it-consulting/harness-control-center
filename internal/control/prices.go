@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
+	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 )
 
@@ -254,8 +255,18 @@ func (s *Server) resolvedPrices() map[string]budget.Price {
 	if err != nil {
 		return nil
 	}
+	// The cache is copied whole under the lock, inner maps included: a
+	// listing that arrives while a resolve runs must not be able to change
+	// the table under it.
 	s.priceMu.Lock()
-	cache := s.priceCache
+	cache := make(map[string]priceCache, len(s.priceCache))
+	for name, pc := range s.priceCache {
+		ids := make(map[string]bool, len(pc.ids))
+		maps.Copy(ids, pc.ids)
+		prices := make(map[string]budget.Price, len(pc.prices))
+		maps.Copy(prices, pc.prices)
+		cache[name] = priceCache{ids: ids, prices: prices}
+	}
 	s.priceMu.Unlock()
 	if !priceKnowledge(c, cache) {
 		return nil
@@ -295,8 +306,11 @@ func (s *Server) pushPrices(ctx context.Context) {
 }
 
 // pushPricesOne sends the table to one runner: skipped when it already
-// wears it, when its jobs run, or when it cannot be reached or asked; the
-// reason is logged, never the price.
+// wears it (the heartbeat's beat is then a no-op - no write, no reload),
+// or when it cannot be reached or asked; the reason is logged, never the
+// price. A push never restarts the runner (ADR-0030), so a runner with
+// jobs running is pushed like any other: its running jobs keep the price
+// they started with.
 func (s *Server) pushPricesOne(ctx context.Context, ref RunnerRef, table map[string]budget.Price) {
 	c, err := s.client(ref.Name)
 	if err != nil {
@@ -311,23 +325,18 @@ func (s *Server) pushPricesOne(ctx context.Context, ref RunnerRef, table map[str
 	if samePricing(v.Settings.Pricing, table) {
 		return
 	}
-	n, err := s.activeJobs(ctx, ref.Name)
-	if err != nil {
-		s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(err.Error()))
-		return
-	}
-	if n > 0 {
-		s.log.Info("prices wait for the runner's jobs", "runner", ref.Name)
-		return
-	}
-	next := v.Settings
-	next.Pricing = table
 	if ref.SSH != "" {
-		err = s.settingsOverSSH(ctx, ref.SSH, settingsChange{Settings: next})
-	} else {
-		err = s.settingsHere(ctx, ref.Name, next)
-	}
-	if err != nil {
+		body, merr := json.Marshal(table)
+		if merr != nil {
+			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(merr.Error()))
+			return
+		}
+		if _, serr := runnerd.SudoSSH(ctx, ref.SSH, nil,
+			[]string{"runner", "pricing", "set", "--config", remoteConfig}, body); serr != nil {
+			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(serr.Error()))
+			return
+		}
+	} else if err := c.Pricing(ctx, table); err != nil {
 		s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(err.Error()))
 		return
 	}

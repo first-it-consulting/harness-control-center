@@ -44,6 +44,8 @@ func cmdRunner(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdStdio(args[1:], stdin, stdout, stderr)
 	case "settings":
 		return cmdRunnerSettings(args[1:], stdin, stdout, stderr)
+	case "pricing":
+		return cmdRunnerPricing(args[1:], stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "hcc runner: unknown command %q\n", args[0])
 		return exitUsage
