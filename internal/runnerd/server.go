@@ -68,13 +68,13 @@ type Server struct {
 	mux      *http.ServeMux
 	plugins  *plugins.Store
 	manager  *plugins.Manager
-	// settingsConfig is the runner's configuration file, and livePricing
-	// the price table the runner wears now (ADR-0030): a pushed table is
-	// written into the file and swapped in whole, without a restart.
-	// pricingMu guards livePricing; the settings view reads it.
-	settingsConfig string
-	livePricing    map[string]budget.Price
-	pricingMu      sync.Mutex
+	// livePricing is the price table the runner wears now (ADR-0030): a
+	// pushed table is swapped in whole, without a restart. The file is not
+	// the daemon's to write - the privileged side does that - so this is
+	// the only place a pushed table lives until the next start reads it
+	// back. pricingMu guards livePricing; the settings view reads it.
+	livePricing map[string]budget.Price
+	pricingMu   sync.Mutex
 }
 
 // NewServer returns a server for r. Console logs are read from stateDir

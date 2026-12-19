@@ -336,9 +336,24 @@ func (s *Server) pushPricesOne(ctx context.Context, ref RunnerRef, table map[str
 			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(serr.Error()))
 			return
 		}
-	} else if err := c.Pricing(ctx, table); err != nil {
-		s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(err.Error()))
-		return
+	} else {
+		// The file is written by the privileged side, as with settings:
+		// only the runner on this computer's own config is this Control
+		// Center's to rewrite (a socket's answer does not choose which
+		// file it rewrites), and the daemon never writes its own - a
+		// hardened runner keeps /etc read-only for it.
+		if v.Config == "" || v.Config != s.local.config {
+			s.log.Warn("prices not pushed", "runner", ref.Name, "err", "the runner's config file is not this Control Center's to write")
+			return
+		}
+		if werr := runnerd.ApplyPricing(v.Config, table); werr != nil {
+			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(werr.Error()))
+			return
+		}
+		if err := c.Pricing(ctx, table); err != nil {
+			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(err.Error()))
+			return
+		}
 	}
 	s.log.Info("prices pushed", "runner", ref.Name, "models", len(table))
 }

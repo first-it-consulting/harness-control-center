@@ -506,8 +506,11 @@ func replaceFile(path string, data []byte, old os.FileInfo) (err error) {
 
 // EnableSettings serves GET /v1/settings: cfg's settings (those the
 // runner runs with) and this host's bounds, and PUT /v1/pricing: a price
-// table the Control Center resolved (ADR-0030), written into cfg's file
-// and worn by the runner without a restart. config is cfg's file.
+// table the Control Center resolved (ADR-0030), worn by the runner without
+// a restart. This server never writes the config file - the privileged
+// side does that (a hardened runner keeps /etc read-only for the daemon) -
+// so config is only the path the view reports, for the Control Center to
+// write where it is its own to write.
 //
 // The view is built per request, because the tool deny list is read from
 // its file again every time: a runner that has not restarted still shows
@@ -515,7 +518,6 @@ func replaceFile(path string, data []byte, old os.FileInfo) (err error) {
 // started with: a pushed table is worn from the next job, and the view
 // says so.
 func (s *Server) EnableSettings(config string, cfg *Config) {
-	s.settingsConfig = config
 	s.pricingMu.Lock()
 	s.livePricing = maps.Clone(cfg.Pricing)
 	if s.livePricing == nil {
@@ -533,9 +535,12 @@ func (s *Server) EnableSettings(config string, cfg *Config) {
 }
 
 // setPricing wears a price table the Control Center pushed: it checks the
-// table, writes it into the runner's file, and hands it to the runner,
-// which wears it from its next jobs. Nothing restarts, and a job already
-// running keeps the price it started with.
+// table and hands it to the runner, which wears it from its next jobs.
+// Nothing restarts, and a job already running keeps the price it started
+// with. The file is not the daemon's to write: a hardened runner (systemd
+// ProtectSystem) keeps /etc read-only for it, and the config is root's -
+// so the privileged side writes the file (the CLI over ssh, or the Control
+// Center for a local runner) and this only swaps the live table.
 func (s *Server) setPricing(w http.ResponseWriter, r *http.Request) {
 	var table map[string]budget.Price
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -545,10 +550,6 @@ func (s *Server) setPricing(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := validatePricing(table); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	if err := ApplyPricing(s.settingsConfig, table); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
 	s.pricingMu.Lock()
@@ -577,9 +578,11 @@ func (c *Client) Settings(ctx context.Context) (SettingsView, error) {
 }
 
 // Pricing sends the runner the price table the Control Center resolved
-// (ADR-0030): the runner writes it into its file and wears it from its
-// next jobs, without a restart. ErrNoSettings from a runner older than
-// the pricing API.
+// (ADR-0030): the runner wears it from its next jobs, without a restart.
+// The file is not the daemon's to write - the privileged side (the CLI
+// over ssh, or the Control Center for a local runner) writes it, so a
+// hardened runner keeps its root-owned config. ErrNoSettings from a
+// runner older than the pricing API.
 func (c *Client) Pricing(ctx context.Context, table map[string]budget.Price) error {
 	body, err := json.Marshal(table)
 	if err != nil {

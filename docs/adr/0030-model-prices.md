@@ -49,9 +49,14 @@ price edit may never restart a runner mid-job.
   heartbeat - and only when the table differs from what the runner already
   wears, so an unchanged heartbeat beat is a true no-op: no write, no
   reload. A runner that does not answer keeps the table it has.
-- **A price change never restarts a runner.** The daemon writes the table
-  into its config and swaps the live table under a lock; the runner reads
-  the live table when it builds a job's meter. A job already running keeps
+- **A price change never restarts a runner.** The privileged side writes
+  the table into the config - the CLI over ssh, running as the file's
+  owner, or the Control Center for the runner on its own computer, the
+  same split as a settings change - and the daemon only swaps the live
+  table under a lock; the runner reads the live table when it builds a
+  job's meter. A hardened runner's daemon cannot write its own root-owned
+  config at all (systemd `ProtectSystem` keeps /etc read-only for it), so
+  the file write must not live in the daemon. A job already running keeps
   the price it started with, because the meter holds its own price. The
   table replaces the runner's whole pricing map: a price the Control Center
   did not push is dropped, so the two never disagree about a model.
