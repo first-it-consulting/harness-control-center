@@ -342,23 +342,56 @@ export function filterChip(h, opts) {
     type: "button", class: "chip-value",
     "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": opts.label,
   });
-  const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
+  // The list wears its own class over the shared one: the table's wrapper
+  // scrolls sideways for a wide table, and an overflow box clips an
+  // absolutely positioned child - the list wore a scrollbar of its own
+  // and the last choice was cut in half. Fixed to the viewport, placed
+  // from the chip's rectangle, no overflow box can reach it; the chip's
+  // width rides in as its minimum so the list is never narrower than
+  // the chip that opened it.
+  const pop = h("div", { class: "model-pop filter-pop", role: "listbox", hidden: true });
   const wrap = h("span", { class: "chip table-filter-wrap" },
     h("span", { class: "chip-label" }, opts.label), btn,
     h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
+  function place() {
+    if (typeof wrap.getBoundingClientRect !== "function") return; // no geometry to place by
+    const r = wrap.getBoundingClientRect();
+    pop.style.minWidth = Math.round(r.width) + "px";
+    const m = pop.getBoundingClientRect();
+    const vw = globalThis.innerWidth || 0;
+    const vh = globalThis.innerHeight || 0;
+    // Below the chip when it fits, above it when the list would fall off
+    // the bottom and there is room overhead; clamped into the window
+    // either way, so a long list stays reachable by its own scroll.
+    let top = r.bottom + 5;
+    if (top + m.height > vh - 8 && r.top - m.height - 5 > 8) top = r.top - m.height - 5;
+    top = Math.max(8, Math.min(top, vh - m.height - 8));
+    let left = r.left;
+    if (left + m.width > vw - 8) left = Math.max(8, vw - m.width - 8);
+    pop.style.top = Math.round(top) + "px";
+    pop.style.left = Math.round(left) + "px";
+  }
   function onDown(ev) { if (!wrap.contains(ev.target)) close(); }
   function onKey(ev) { if (ev.key === "Escape") close(); }
+  // The list is pinned to the window, so it follows the chip on any
+  // scroll - the page's own or a wrapper's - and on a resize.
+  function onMove() { place(); }
   function close() {
     pop.hidden = true;
     btn.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", onDown, true);
     document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("scroll", onMove, true);
+    if (globalThis.removeEventListener) globalThis.removeEventListener("resize", onMove);
   }
   function open() {
     pop.hidden = false;
     btn.setAttribute("aria-expanded", "true");
+    place();
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey, true);
+    document.addEventListener("scroll", onMove, true);
+    if (globalThis.addEventListener) globalThis.addEventListener("resize", onMove);
   }
   wrap.addEventListener("click", (ev) => {
     // The open list's own choices answer for themselves; everywhere else on

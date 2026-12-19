@@ -1700,6 +1700,13 @@ a.agents-open {
   cursor: pointer;
   padding: 0;
 }
+/* The filter list is pinned to the window and placed from its chip's
+   rectangle (filterChip in components.js): the table's wrapper scrolls
+   sideways for a wide table, and an overflow box clips an absolutely
+   positioned child - the list wore a scrollbar of its own and the last
+   choice was cut in half. The chip's width rides in as the minimum, so
+   the base rule's viewport-wide minimum does not apply to it. */
+.model-pop.filter-pop { position: fixed; min-width: 0; }
 .model-pop {
   position: absolute;
   top: calc(100% + 0.3rem);
