@@ -102,8 +102,8 @@ func init() {
 //	GET    /api/local                            the runner on this Mac: what is set up, and the setup's progress
 //	POST   /api/local/setup                      set it up (in the background) and add it here
 //	POST   /api/local/stop                       stop its background service
-//	GET    /api/preferences                      the owner's display preferences, every field filled
-//	PUT    /api/preferences                      store them (unknown fields and values outside their lists are refused)
+//	GET    /api/preferences                      the owner's display preferences, every field filled, with their rev
+//	PUT    /api/preferences                      store them (the rev must be the one the last read answered; 409 when it is not)
 
 // Timeouts for calls to runners.
 const (
@@ -170,6 +170,10 @@ type Server struct {
 	pushMu sync.Mutex
 	// credMu serializes the credential store and copying from it.
 	credMu sync.Mutex
+	// prefsMu serializes the read-modify-write of preferences.yaml: the
+	// revision check and the write happen under it, so two tabs holding
+	// different copies cannot store over each other's change.
+	prefsMu sync.Mutex
 	// mcpMu serializes the MCP catalogue's load-modify-saves. The import
 	// takes credMu under it, and nothing takes mcpMu under credMu.
 	mcpMu sync.Mutex

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -17,15 +19,28 @@ func putHeaders() map[string]string {
 	return map[string]string{"Content-Type": "application/json", "Origin": "http://" + host}
 }
 
+// prefsRev decodes one answer's revision.
+func prefsRev(t *testing.T, rec *httptest.ResponseRecorder) int {
+	t.Helper()
+	var out prefsOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("answer: %v (%q)", err, rec.Body.String())
+	}
+	return out.Rev
+}
+
 func TestPreferencesGetDefaults(t *testing.T) {
 	ts := newTestServer(t)
 	rec := ts.raw(http.MethodGet, "/api/preferences", "", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET: %d %q", rec.Code, rec.Body.String())
 	}
-	var got Preferences
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	var out prefsOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
+	}
+	if out.Rev != 0 {
+		t.Errorf("a fresh read carries rev %d, want 0", out.Rev)
 	}
 	want := Preferences{
 		TimeFormat: "auto", DateFormat: "auto", TimeZone: "browser",
@@ -33,8 +48,8 @@ func TestPreferencesGetDefaults(t *testing.T) {
 		RowsPerPage: defRowsPerPage, StartPage: defStartPage,
 		Notifications: Notifications{Events: []string{}},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("defaults: %+v, want %+v", got, want)
+	if !reflect.DeepEqual(out.Preferences, want) {
+		t.Errorf("defaults: %+v, want %+v", out.Preferences, want)
 	}
 }
 
@@ -45,7 +60,7 @@ func TestPreferencesNeedsASession(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("GET without a session: %d", rec.Code)
 	}
-	rec = anon.raw(http.MethodPut, "/api/preferences", `{"theme":"dark"}`,
+	rec = anon.raw(http.MethodPut, "/api/preferences", `{"rev":0,"theme":"dark"}`,
 		map[string]string{"Content-Type": "application/json"})
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("PUT without a session: %d", rec.Code)
@@ -56,7 +71,7 @@ func TestPreferencesNeedsSameOrigin(t *testing.T) {
 	ts := newTestServer(t)
 	// A signed-in write from another origin is refused: the session alone
 	// does not make a change.
-	rec := ts.raw(http.MethodPut, "/api/preferences", `{"theme":"dark"}`,
+	rec := ts.raw(http.MethodPut, "/api/preferences", `{"rev":0,"theme":"dark"}`,
 		map[string]string{"Content-Type": "application/json", "Origin": "http://evil.example"})
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("PUT from another origin: %d", rec.Code)
@@ -65,39 +80,93 @@ func TestPreferencesNeedsSameOrigin(t *testing.T) {
 
 func TestPreferencesSetAndRead(t *testing.T) {
 	ts := newTestServer(t)
-	body := `{"timeFormat":"24h","dateFormat":"iso","timeZone":"Europe/Berlin",` +
+	body := `{"rev":0,"timeFormat":"24h","dateFormat":"iso","timeZone":"Europe/Berlin",` +
 		`"numberFormat":"de","timesInLists":"exact","theme":"dark","rowsPerPage":50,` +
 		`"startPage":"runs","notifications":{"enabled":true,"events":["needs_you","run_finished"]}}`
 	rec := ts.raw(http.MethodPut, "/api/preferences", body, putHeaders())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %q", rec.Code, rec.Body.String())
 	}
-	var got Preferences
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if rev := prefsRev(t, rec); rev != 1 {
+		t.Errorf("the first write carries rev %d, want 1", rev)
+	}
+	var out prefsOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
 	var want Preferences
-	if err := json.Unmarshal([]byte(body), &want); err != nil {
+	if err := json.Unmarshal([]byte(`{"timeFormat":"24h","dateFormat":"iso","timeZone":"Europe/Berlin",`+
+		`"numberFormat":"de","timesInLists":"exact","theme":"dark","rowsPerPage":50,`+
+		`"startPage":"runs","notifications":{"enabled":true,"events":["needs_you","run_finished"]}}`), &want); err != nil {
 		t.Fatal(err)
 	}
-	want.Notifications.Events = []string{"needs_you", "run_finished"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("PUT answered %+v, want %+v", got, want)
+	if !reflect.DeepEqual(out.Preferences, want) {
+		t.Errorf("PUT answered %+v, want %+v", out.Preferences, want)
 	}
-	// A read answers the same document back, and the file holds it.
+	// A read answers the same document back, at the same revision, and the
+	// file holds it.
 	rec = ts.raw(http.MethodGet, "/api/preferences", "", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET: %d", rec.Code)
 	}
-	var again Preferences
+	var again prefsOut
 	if err := json.Unmarshal(rec.Body.Bytes(), &again); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(again, want) {
-		t.Errorf("GET answered %+v, want %+v", again, want)
+	if again.Rev != 1 || !reflect.DeepEqual(again.Preferences, want) {
+		t.Errorf("GET answered %+v at rev %d, want %+v at rev 1", again.Preferences, again.Rev, want)
 	}
 	if _, err := os.ReadFile(ts.s.preferencesPath()); err != nil {
 		t.Errorf("the preferences file was not written: %v", err)
+	}
+}
+
+// TestPreferencesRevConflict is the guard two tabs need: a write carries
+// the revision the last read answered, and a write at an old (or a future)
+// revision is refused with 409 and changes nothing.
+func TestPreferencesRevConflict(t *testing.T) {
+	ts := newTestServer(t)
+	rec := ts.raw(http.MethodPut, "/api/preferences", `{"rev":0,"theme":"dark"}`, putHeaders())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first PUT: %d %q", rec.Code, rec.Body.String())
+	}
+	// Tab B still holds rev 0: its write is refused.
+	rec = ts.raw(http.MethodPut, "/api/preferences", `{"rev":0,"theme":"light"}`, putHeaders())
+	if rec.Code != http.StatusConflict {
+		t.Errorf("stale rev: %d %q", rec.Code, rec.Body.String())
+	}
+	// A rev from the future is refused the same way.
+	rec = ts.raw(http.MethodPut, "/api/preferences", `{"rev":5,"theme":"light"}`, putHeaders())
+	if rec.Code != http.StatusConflict {
+		t.Errorf("future rev: %d %q", rec.Code, rec.Body.String())
+	}
+	// The refused writes changed nothing.
+	rec = ts.raw(http.MethodGet, "/api/preferences", "", nil)
+	var out prefsOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Rev != 1 || out.Theme != "dark" {
+		t.Errorf("after the refusals: rev %d theme %q", out.Rev, out.Theme)
+	}
+	// Tab B reads again, repeats its change at the fresh revision, and it
+	// lands: that is the retry the client makes once.
+	rec = ts.raw(http.MethodPut, "/api/preferences", `{"rev":1,"theme":"light"}`, putHeaders())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retry at the fresh rev: %d %q", rec.Code, rec.Body.String())
+	}
+	if rev := prefsRev(t, rec); rev != 2 {
+		t.Errorf("the retry carries rev %d, want 2", rev)
+	}
+	// A write without a rev, or with a null one, is refused: the revision
+	// is not optional.
+	rec = ts.raw(http.MethodPut, "/api/preferences", `{"theme":"dark"}`, putHeaders())
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("PUT without a rev: %d %q", rec.Code, rec.Body.String())
+	}
+	rec = ts.raw(http.MethodPut, "/api/preferences", `{"rev":null,"theme":"dark"}`, putHeaders())
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("PUT with a null rev: %d %q", rec.Code, rec.Body.String())
 	}
 }
 
@@ -106,52 +175,55 @@ func TestPreferencesSetAndRead(t *testing.T) {
 // back to its default - the UI always sends the full object.
 func TestPreferencesReplaceWhole(t *testing.T) {
 	ts := newTestServer(t)
-	rec := ts.raw(http.MethodPut, "/api/preferences", `{"timeFormat":"24h","rowsPerPage":100}`, putHeaders())
+	rec := ts.raw(http.MethodPut, "/api/preferences", `{"rev":0,"timeFormat":"24h","rowsPerPage":100}`, putHeaders())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %q", rec.Code, rec.Body.String())
 	}
-	rec = ts.raw(http.MethodPut, "/api/preferences", `{"theme":"dark"}`, putHeaders())
+	rec = ts.raw(http.MethodPut, "/api/preferences", `{"rev":1,"theme":"dark"}`, putHeaders())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %q", rec.Code, rec.Body.String())
 	}
 	rec = ts.raw(http.MethodGet, "/api/preferences", "", nil)
-	var got Preferences
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	var out prefsOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if got.Theme != "dark" || got.TimeFormat != "auto" || got.RowsPerPage != defRowsPerPage {
-		t.Errorf("after a partial PUT: %+v", got)
+	if out.Theme != "dark" || out.TimeFormat != "auto" || out.RowsPerPage != defRowsPerPage {
+		t.Errorf("after a partial PUT: %+v", out.Preferences)
 	}
 }
 
 func TestPreferencesAcceptsZones(t *testing.T) {
 	ts := newTestServer(t)
+	rev := 0
 	for _, zone := range []string{"UTC", "browser", "Europe/Berlin", "America/New_York", "Asia/Tokyo"} {
-		rec := ts.raw(http.MethodPut, "/api/preferences", `{"timeZone":"`+zone+`"}`, putHeaders())
+		rec := ts.raw(http.MethodPut, "/api/preferences", `{"rev":`+strconv.Itoa(rev)+`,"timeZone":"`+zone+`"}`, putHeaders())
 		if rec.Code != http.StatusOK {
 			t.Errorf("zone %q: %d %q", zone, rec.Code, rec.Body.String())
+			continue
 		}
+		rev = prefsRev(t, rec)
 	}
 }
 
 func TestPreferencesRefuse(t *testing.T) {
 	ts := newTestServer(t)
 	cases := []struct{ name, body string }{
-		{"unknown key", `{"bogus":true}`},
-		{"unknown nested key", `{"notifications":{"bogus":1}}`},
-		{"bad time format", `{"timeFormat":"24-hour"}`},
-		{"bad date format", `{"dateFormat":"ddmmyyyy"}`},
-		{"unknown zone", `{"timeZone":"Mars/Olympus_Mons"}`},
-		{"zone too long", `{"timeZone":"` + strings.Repeat("A", 100) + `"}`},
-		{"zone path shape", `{"timeZone":"../../etc/passwd"}`},
-		{"bad number format", `{"numberFormat":"fr"}`},
-		{"bad times in lists", `{"timesInLists":"absolute"}`},
-		{"old theme name", `{"theme":"graphite"}`},
-		{"bad rows per page", `{"rowsPerPage":30}`},
-		{"bad start page", `{"startPage":"billing"}`},
-		{"bad notice event", `{"notifications":{"events":["bogus"]}}`},
-		{"wrong type", `{"rowsPerPage":"25"}`},
-		{"trailing data", `{"theme":"dark"} {}`},
+		{"unknown key", `{"rev":0,"bogus":true}`},
+		{"unknown nested key", `{"rev":0,"notifications":{"bogus":1}}`},
+		{"bad time format", `{"rev":0,"timeFormat":"24-hour"}`},
+		{"bad date format", `{"rev":0,"dateFormat":"ddmmyyyy"}`},
+		{"unknown zone", `{"rev":0,"timeZone":"Mars/Olympus_Mons"}`},
+		{"zone too long", `{"rev":0,"timeZone":"` + strings.Repeat("A", 100) + `"}`},
+		{"zone path shape", `{"rev":0,"timeZone":"../../etc/passwd"}`},
+		{"bad number format", `{"rev":0,"numberFormat":"fr"}`},
+		{"bad times in lists", `{"rev":0,"timesInLists":"absolute"}`},
+		{"old theme name", `{"rev":0,"theme":"graphite"}`},
+		{"bad rows per page", `{"rev":0,"rowsPerPage":30}`},
+		{"bad start page", `{"rev":0,"startPage":"billing"}`},
+		{"bad notice event", `{"rev":0,"notifications":{"events":["bogus"]}}`},
+		{"wrong type", `{"rev":0,"rowsPerPage":"25"}`},
+		{"trailing data", `{"rev":0,"theme":"dark"} {}`},
 		{"not an object", `[1,2,3]`},
 	}
 	for _, tc := range cases {
@@ -161,14 +233,14 @@ func TestPreferencesRefuse(t *testing.T) {
 		}
 	}
 	// None of the refusals stored anything: a read still answers the
-	// defaults.
+	// defaults, at the revision it started at.
 	rec := ts.raw(http.MethodGet, "/api/preferences", "", nil)
-	var got Preferences
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	var out prefsOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if got.TimeFormat != "auto" || got.Theme != "system" || got.RowsPerPage != defRowsPerPage {
-		t.Errorf("a refused PUT changed the stored document: %+v", got)
+	if out.Rev != 0 || out.TimeFormat != "auto" || out.Theme != "system" || out.RowsPerPage != defRowsPerPage {
+		t.Errorf("a refused PUT changed the stored document: %+v", out)
 	}
 }
 
@@ -178,7 +250,7 @@ func TestPreferencesRefuse(t *testing.T) {
 func TestPreferencesSurviveARestart(t *testing.T) {
 	ts := newTestServer(t)
 	rec := ts.raw(http.MethodPut, "/api/preferences",
-		`{"timeFormat":"12h","timeZone":"America/New_York","rowsPerPage":10}`, putHeaders())
+		`{"rev":0,"timeFormat":"12h","timeZone":"America/New_York","rowsPerPage":10}`, putHeaders())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %q", rec.Code, rec.Body.String())
 	}
@@ -200,12 +272,12 @@ func TestPreferencesSurviveARestart(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET after restart: %d %q", rec.Code, rec.Body.String())
 	}
-	var got Preferences
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	var out prefsOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if got.TimeFormat != "12h" || got.TimeZone != "America/New_York" || got.RowsPerPage != 10 {
-		t.Errorf("after restart: %+v", got)
+	if out.Rev != 1 || out.TimeFormat != "12h" || out.TimeZone != "America/New_York" || out.RowsPerPage != 10 {
+		t.Errorf("after restart: rev %d %+v", out.Rev, out.Preferences)
 	}
 }
 
@@ -214,26 +286,30 @@ func TestPreferencesSurviveARestart(t *testing.T) {
 // every field inside its list, the zone known to the database, and the
 // effective document stable through a round trip over JSON.
 func FuzzPreferences(f *testing.F) {
-	f.Add([]byte(`{"timeFormat":"24h","rowsPerPage":50,"notifications":{"enabled":true,"events":["run_failed"]}}`))
-	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"rev":0,"timeFormat":"24h","rowsPerPage":50,"notifications":{"enabled":true,"events":["run_failed"]}}`))
+	f.Add([]byte(`{"rev":3}`))
 	f.Add([]byte(`{"bogus":1}`))
-	f.Add([]byte(`{"timeZone":"Europe/Berlin"}`))
-	f.Add([]byte(`{"timeZone":"../../etc/passwd"}`))
-	f.Add([]byte(`{"rowsPerPage":"25"}`))
-	f.Add([]byte(`{"theme":"dark"} {}`))
-	f.Add([]byte(`{"notifications":{"events":["needs_you","needs_you","run_finished","run_failed"]}}`))
+	f.Add([]byte(`{"rev":0,"timeZone":"Europe/Berlin"}`))
+	f.Add([]byte(`{"rev":0,"timeZone":"../../etc/passwd"}`))
+	f.Add([]byte(`{"rev":0,"rowsPerPage":"25"}`))
+	f.Add([]byte(`{"rev":0,"theme":"dark"} {}`))
+	f.Add([]byte(`{"rev":null,"theme":"dark"}`))
+	f.Add([]byte(`{"rev":0,"notifications":{"events":["needs_you","needs_you","run_finished","run_failed"]}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		p, err := decodePreferences(data)
+		put, err := decodePreferences(data)
 		if err != nil {
 			return
 		}
-		// A document that decoded is a document that validates.
-		if err := p.validate(); err != nil {
+		// A document that decoded carries a revision and validates.
+		if put.Rev == nil {
+			t.Fatal("decoded without a rev")
+		}
+		if err := put.validate(); err != nil {
 			t.Fatalf("decoded but invalid: %v", err)
 		}
 		// Every field is inside its list, or the default that stands in
 		// for an unset one.
-		eff := p.Effective()
+		eff := put.Effective()
 		if !slices.Contains(timeFormats, eff.TimeFormat) {
 			t.Fatalf("time format %q", eff.TimeFormat)
 		}
@@ -267,13 +343,16 @@ func FuzzPreferences(f *testing.F) {
 		}
 		// The effective document survives a round trip over JSON
 		// unchanged: what a page reads is what a later page reads.
-		b, err := json.Marshal(eff)
+		b, err := json.Marshal(prefsOut{Rev: *put.Rev, Preferences: eff})
 		if err != nil {
 			t.Fatal(err)
 		}
 		again, err := decodePreferences(b)
 		if err != nil {
 			t.Fatalf("round trip: %v", err)
+		}
+		if *again.Rev != *put.Rev {
+			t.Fatalf("round trip rev: %d, want %d", *again.Rev, *put.Rev)
 		}
 		if got := again.Effective(); !reflect.DeepEqual(got, eff) {
 			t.Fatalf("round trip: %+v, want %+v", got, eff)

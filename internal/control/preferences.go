@@ -168,48 +168,76 @@ func (p Preferences) validateZone() error {
 	return nil
 }
 
+// prefsPut is the PUT body: the revision the writer last read, and the
+// preferences to store. The revision is a pointer so a body without one is
+// refused instead of counted as the first write.
+type prefsPut struct {
+	Rev *int `json:"rev"`
+	Preferences
+}
+
+// prefsOut is the GET and the stored answer: the revision and the effective
+// document, flat in one object.
+type prefsOut struct {
+	Rev int `json:"rev"`
+	Preferences
+}
+
 // decodePreferences is the strict decoder the PUT endpoint and the fuzz
-// target share: one JSON document, no unknown fields at any depth, no
-// trailing data, every value inside its list. It answers with the document
-// as stored (empty fields stay empty; Effective fills them at read time).
-func decodePreferences(data []byte) (Preferences, error) {
-	var p Preferences
+// target share: one JSON document carrying the rev and the preferences, no
+// unknown fields at any depth, no trailing data, every value inside its
+// list. It answers with the document as it would be stored (empty fields
+// stay empty; Effective fills them at read time).
+func decodePreferences(data []byte) (prefsPut, error) {
+	var p prefsPut
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return Preferences{}, fmt.Errorf("invalid preferences: %w", err)
+		return prefsPut{}, fmt.Errorf("invalid preferences: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return Preferences{}, errors.New("invalid preferences: trailing data")
+		return prefsPut{}, errors.New("invalid preferences: trailing data")
+	}
+	if p.Rev == nil {
+		return prefsPut{}, errString("the preferences must carry the rev the last read answered")
 	}
 	if err := p.validate(); err != nil {
-		return Preferences{}, err
+		return prefsPut{}, err
 	}
 	return p, nil
+}
+
+// prefsFile is the file on disk: the revision counter and the document.
+// The revision lives beside the document, not inside it, so the document
+// stays exactly what the pages read.
+type prefsFile struct {
+	Rev   int         `yaml:"rev,omitempty"`
+	Prefs Preferences `yaml:"prefs,omitempty"`
 }
 
 func (s *Server) preferencesPath() string {
 	return filepath.Join(s.dir, "preferences.yaml")
 }
 
-// readPreferences answers with the stored document, or the empty one when
-// nobody has set it: the file being absent is the default, not an error,
-// and a file that cannot be read is the default too (the pages then wear
-// the defaults and the next save replaces the file).
-func (s *Server) readPreferences() Preferences {
-	var p Preferences
+// readPreferences answers with the stored document and its revision, or
+// the empty document and 0 when nobody has set it: the file being absent
+// is the default, not an error, and a file that cannot be read is the
+// default too (the pages then wear the defaults and the next save replaces
+// the file).
+func (s *Server) readPreferences() (Preferences, int) {
+	var f prefsFile
 	data, err := os.ReadFile(s.preferencesPath())
 	if err != nil {
-		return p
+		return Preferences{}, 0
 	}
-	if err := yaml.Unmarshal(data, &p); err != nil {
-		return Preferences{}
+	if err := yaml.Unmarshal(data, &f); err != nil {
+		return Preferences{}, 0
 	}
-	return p
+	return f.Prefs, f.Rev
 }
 
-func (s *Server) writePreferences(p Preferences) error {
-	data, err := yaml.Marshal(p)
+func (s *Server) writePreferences(p Preferences, rev int) error {
+	data, err := yaml.Marshal(prefsFile{Rev: rev, Prefs: p})
 	if err != nil {
 		return err
 	}
@@ -217,15 +245,20 @@ func (s *Server) writePreferences(p Preferences) error {
 }
 
 // preferencesGet answers GET /api/preferences with the effective document:
-// every field filled, so a page never has to know the defaults.
+// every field filled, so a page never has to know the defaults, and the
+// revision a later PUT must carry.
 func (s *Server) preferencesGet(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.readPreferences().Effective())
+	p, rev := s.readPreferences()
+	writeJSON(w, http.StatusOK, prefsOut{Rev: rev, Preferences: p.Effective()})
 }
 
 // preferencesSet stores the owner's preferences. The body is one JSON
-// document with the fields to store; unknown fields, values outside their
-// lists and unknown zones are refused with 400, and the stored document is
-// replaced whole - a field the body leaves out goes back to its default.
+// document with the rev the last read answered and the fields to store;
+// unknown fields, values outside their lists and unknown zones are refused
+// with 400, and a rev that is not the stored one is refused with 409 - the
+// document was replaced whole, so a field the body leaves out goes back to
+// its default, and a tab holding an old copy must not store over a change
+// another tab made.
 func (s *Server) preferencesSet(w http.ResponseWriter, r *http.Request) {
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, errString("expected application/json"))
@@ -236,14 +269,22 @@ func (s *Server) preferencesSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	p, err := decodePreferences(data)
+	put, err := decodePreferences(data)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.writePreferences(p); err != nil {
+	s.prefsMu.Lock()
+	defer s.prefsMu.Unlock()
+	_, rev := s.readPreferences()
+	if *put.Rev != rev {
+		writeError(w, http.StatusConflict, errString("the preferences changed since you read them; read them again and repeat your change"))
+		return
+	}
+	next := rev + 1
+	if err := s.writePreferences(put.Preferences, next); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p.Effective())
+	writeJSON(w, http.StatusOK, prefsOut{Rev: next, Preferences: put.Effective()})
 }
