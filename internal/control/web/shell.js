@@ -42,7 +42,7 @@ const GROUPS = [
 const TABS = { runner: "runners", runners: "runners", models: "models", network: "network",
   "mcp-servers": "mcp-servers", "mcp-server": "mcp-servers",
   credentials: "credentials", tools: "tools", harness: "agents", harnesses: "agents", new: "home", home: "home",
-  agent: "agents", agents: "agents", job: "agents", jobs: "agents", runs: "runs",
+  agent: "agents", agents: "agents", job: "runs", jobs: "agents", runs: "runs", sessions: "runs",
   usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners" };
 // Devices and Password & sessions have no sidebar row of their own - they
 // live under the account - so no route name maps them to a nav item; the

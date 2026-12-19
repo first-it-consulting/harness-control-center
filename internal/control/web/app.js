@@ -573,9 +573,9 @@ async function redirectToAgent(runner, id) {
     location.replace(agentHash(j));
   } catch (err) {
     // An empty main area is not an explanation: say which run nobody can
-    // answer about, and give a way back.
+    // answer about, and give a way back. The page is the one message - a
+    // toast on top of it would say the same thing twice.
     show(deadLink({ h }, { runner, id, root: h("div", {}) }));
-    fail(err);
   }
 }
 

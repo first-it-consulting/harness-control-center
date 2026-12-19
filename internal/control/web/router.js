@@ -25,8 +25,7 @@ const CRUMB = {
 // its single crumb too: the mockup draws the home page's crumb as the word
 // alone, and "#/" - the address the sidebar's Home wears - is home.
 const GROUP_OF = {
-  agent: "Agents", sessions: "Agents",
-  job: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
+  agent: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
   new: "Agents",
   runner: "Setup", "mcp-server": "Setup", settings: "Setup", usage: "Observability",
 };
@@ -39,6 +38,13 @@ export function crumbFor(parts) {
   // the way back and the way around, and the name is what a person reads.
   if (parts[0] === "agent" && parts[1]) {
     return [{ label: GROUP_OF.agent, href: "#/agents" }, { label: parts[1] }];
+  }
+  // A run's page - and the old session address that leads to one - names
+  // the run, and the crumb walks back through the list of runs it came
+  // from: Runs › <id>. The product's name is never a crumb.
+  if (parts[0] === "job" || parts[0] === "sessions") {
+    if (parts[2]) return [{ label: CRUMB.runs, href: "#/runs" }, { label: parts[2] }];
+    return [{ label: CRUMB.runs, href: "#/runs" }];
   }
   // A runner's page names the runner, and the crumb walks back through the
   // list it came from: Setup › Runners › <name>.

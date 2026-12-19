@@ -92,7 +92,7 @@ await new Promise((r) => fake.listen(fakeSock, r));
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/mcp-servers", "#/mcp-server/smoke-mcp", "#/network", "#/credentials",
   "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
-  "#/account-security"];
+  "#/account-security", "#/job/smoke-runner/gone-job"];
 
 let chrome = null;
 let ws = null;
@@ -153,6 +153,10 @@ try {
     // fixture's condition, not a bug; a 502 anywhere else, or any other
     // status on those names, still fails the run.
     if (/502/.test(text) && (/api\/runners\/smoke-(runner|ssh)/.test(text) || /api\/providers\/smoke-conn\/models/.test(text))) return;
+    // The gone-run route asks for a run that does not exist on purpose:
+    // the 404 is the fixture's condition, and the page's own words are
+    // the message - a second one from the browser would be noise.
+    if (/404/.test(text) && /api\/runners\/smoke-runner\/jobs\/gone-job/.test(text)) return;
     problems.push({ phase, text: text.slice(0, 300) });
   };
   ws.addEventListener("message", (ev) => {
@@ -270,6 +274,9 @@ try {
     // The deep link the account menu retired: it redirects to the page
     // above, so it has to land on it wearing the same face.
     "#/account-security":    { h1: "Password & sessions",      crumb: "Password & sessions", nav: null },
+    // A run nobody keeps: the page's own words are the one message, and
+    // the crumb walks back through the runs.
+    "#/job/smoke-runner/gone-job": { h1: "That run cannot be read", crumb: "gone-job", nav: "runs" },
   };
   // renderCheck is the expression that proves a route rendered: it waits
   // for the page to mount and its list to fill, then judges the h1, the
