@@ -26,6 +26,7 @@ import { TERMINAL, hashParts, why } from "./states.js";
 import { resolveRoute, crumbFor } from "./router.js";
 import { ask, approvalQuestion, resumeAllBody } from "./ask.js";
 import { createNotifier } from "./notice.js";
+import { approvalKey, claim, deliverNotice, jobNews, noticeWanted, seedSeen, unseenApprovals } from "./notify.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -697,13 +698,29 @@ async function runDialog(doc) {
 // --- approvals (shown on every page) ---
 
 async function loadApprovals() {
-  if (document.hidden) return;
   let data;
   try {
     data = await api("GET", "/api/approvals");
   } catch {
     return; // the views report connection problems
   }
+  // An approval that waits is news while the page is open, in front or
+  // behind: the diff runs before the hidden gate below, so a notice is
+  // not lost while the tab is in the background. What was already waiting
+  // when the page opened is history, not news.
+  if (!approvalsSeeded) {
+    approvalsSeeded = true;
+    seedSeen((data.approvals || []).map(approvalKey));
+  }
+  for (const a of unseenApprovals(data.approvals)) {
+    if (!noticeWanted("needs_you")) continue;
+    if (!claim(approvalKey(a))) continue;
+    deliverNotice("An agent needs you",
+      a.harness + " asks to: " + (a.actions || []).join(", "),
+      "#/job/" + encodeURIComponent(a.runner) + "/" + encodeURIComponent(a.jobId),
+      say);
+  }
+  if (document.hidden) return;
   const dec = await api("GET", "/api/approvals/decisions").catch(() => ({ decisions: [] }));
   // The three most recent decisions ride along, so "who answered that,
   // and why" reads here too and not only on the agent's own page.
@@ -734,6 +751,9 @@ function currentJob() {
 
 const seenDecisions = new Set();
 let decisionsSeeded = false;
+// The approvals that were already waiting when the page opened are
+// history; the first look seeds them and says nothing.
+let approvalsSeeded = false;
 
 function phoneApprovals(asks, done) {
   const out = [];
@@ -1012,10 +1032,46 @@ async function startApp() {
   window.addEventListener("hashchange", route);
   route();
   loadApprovals();
+  // The approvals beat runs whether the tab is in front or behind: the
+  // page renders only while it is visible, but a notice that waits for a
+  // visible tab is a notice the person never hears.
   setInterval(() => {
-    if (signedOut || document.hidden) return;
+    if (signedOut) return;
     loadApprovals();
   }, 3000);
+  // The runs the owner wants to hear about. /api/jobs fans out to every
+  // runner, so this look is slow, and only while the owner picked the
+  // events; a tab in the background is exactly when the OS notice speaks.
+  const seenJobs = new Map();
+  let jobsSeeded = false;
+  setInterval(async () => {
+    if (signedOut) return;
+    const n = getPrefs().notifications;
+    if (!n || n.enabled !== true) return;
+    if (!(n.events || []).some((e) => e === "run_failed" || e === "run_finished")) return;
+    let data;
+    try {
+      data = await api("GET", "/api/jobs");
+    } catch {
+      return;
+    }
+    if (!jobsSeeded) {
+      // The first look is the world as it stands: history, not news.
+      jobsSeeded = true;
+      for (const j of data.jobs || []) seenJobs.set(j.id, j.state);
+      return;
+    }
+    for (const news of jobNews(seenJobs, data.jobs)) {
+      if (!noticeWanted(news.kind)) continue;
+      if (!claim("run:" + news.job.id)) continue;
+      deliverNotice(news.kind === "run_failed" ? "A run failed" : "A run finished",
+        news.job.harness + (news.job.runner ? " on " + news.job.runner : "") + ".",
+        news.job.runner
+          ? "#/job/" + encodeURIComponent(news.job.runner) + "/" + encodeURIComponent(news.job.id)
+          : "",
+        say);
+    }
+  }, 20000);
   // The sidebar's agents area is the shell's own business: it fills now and
   // refreshes on its own beat, apart from whatever timer the page runs.
   // The kill switch's two faces ride the same beat: the banner and the top

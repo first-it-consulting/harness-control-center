@@ -8496,6 +8496,105 @@ console.log("OK");
 `, map[string]string{"NOTICE_JS": "notice.js"})
 }
 
+// TestDesktopNotices pins the desktop notices: the owner's switch, the
+// picked event and the browser's permission are all three needed before
+// anything is news; the seen set lives in localStorage, so an event is
+// not said twice after a reload or by a second tab (the storage event
+// brings a tab the news); the runs' news is the change into an end state,
+// never the first look; and the face decides the window - the OS window
+// when the tab is hidden or the window unfocused, the page's toast when
+// the page is in front, with the click bringing the tab back to the run.
+func TestDesktopNotices(t *testing.T) {
+	runViewTest(t, `
+const { noticeWanted, claim, seedSeen, unseenApprovals, jobNews, faceHidden, deliverNotice, showNotice } =
+  await import(new URL("__NOTIFY_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+
+const shown = [];
+class FakeNotification {
+  constructor(title, opts) { shown.push({ title, body: opts.body, self: this }); }
+}
+FakeNotification.permission = "granted";
+globalThis.Notification = FakeNotification;
+
+// The switch off: nothing is news, whatever the browser says.
+applyPrefs({ notifications: { enabled: false, events: ["needs_you"] } });
+if (noticeWanted("needs_you")) throw new Error("notices are wanted with the switch off");
+// On and picked: news, while the browser allows.
+applyPrefs({ notifications: { enabled: true, events: ["needs_you"] } });
+if (!noticeWanted("needs_you")) throw new Error("notices are not wanted with the switch on and the event picked");
+if (noticeWanted("run_failed")) throw new Error("an unpicked event is not news");
+FakeNotification.permission = "denied";
+if (noticeWanted("needs_you")) throw new Error("a refused browser wears nothing");
+FakeNotification.permission = "granted";
+
+// The seen set: what waited when the page opened is history, the rest is
+// news, and a claim is remembered - in localStorage, so a reload and a
+// second tab see it too.
+seedSeen(["approval:a1"]);
+if (unseenApprovals([{ id: "a1" }, { id: "a2" }]).map((a) => a.id).join(",") !== "a2") {
+  throw new Error("the seeded approval is not history");
+}
+if (!claim("approval:a2")) throw new Error("the first claim was refused");
+if (claim("approval:a2")) throw new Error("the same event was claimed twice");
+if (!claim("run:j1")) throw new Error("another kind of event claims its own");
+const stored = JSON.parse(globalThis.localStorage.getItem("hcc-noticed") || "[]");
+if (!stored.includes("approval:a2") || !stored.includes("run:j1")) {
+  throw new Error("the claims did not reach localStorage: " + JSON.stringify(stored));
+}
+// A second tab that wrote the set first: the storage event reloads it,
+// and its claims are refused here.
+globalThis.localStorage.setItem("hcc-noticed", JSON.stringify(["approval:a9"]));
+for (const fn of (globalThis.window._l.storage || [])) fn({ key: "hcc-noticed" });
+if (unseenApprovals([{ id: "a9" }]).length !== 0) throw new Error("the other tab's claim is not seen");
+if (claim("approval:a9")) throw new Error("the other tab's claim was claimed again");
+
+// The runs' news: the first look is history, a change into an end state
+// is news, and the same state is not news twice.
+const states = new Map();
+const jobs = [{ id: "j9", harness: "daily-report", runner: "r1", state: "running" }];
+if (jobNews(states, jobs).length !== 0) throw new Error("a first look is history");
+jobs[0].state = "failed";
+const failed = jobNews(states, jobs);
+if (failed.length !== 1 || failed[0].kind !== "run_failed") throw new Error("a failed run is not news: " + JSON.stringify(failed));
+if (jobNews(states, jobs).length !== 0) throw new Error("the same state is news twice");
+jobs[0].state = "running";
+jobs.push({ id: "j8", harness: "weekly", runner: "r1", state: "queued" });
+jobNews(states, jobs);
+jobs[1].state = "succeeded";
+const done = jobNews(states, jobs);
+if (done.length !== 1 || done[0].kind !== "run_finished") throw new Error("a finished run is not news: " + JSON.stringify(done));
+
+// The face decides the window: hidden or unfocused gets the OS window,
+// the page in front gets the toast.
+globalThis.document.visibilityState = "hidden";
+if (!faceHidden()) throw new Error("a hidden tab is not face-hidden");
+globalThis.document.visibilityState = "visible";
+globalThis.document.hasFocus = () => false;
+if (!faceHidden()) throw new Error("an unfocused window is face-hidden");
+globalThis.document.hasFocus = () => true;
+if (faceHidden()) throw new Error("a focused visible tab is in front");
+let toasted = "";
+const say = (m) => { toasted = m; };
+if (deliverNotice("A run failed", "daily-report.", "", say) !== "toast") throw new Error("the page in front did not toast");
+if (!toasted.includes("A run failed")) throw new Error("the toast does not carry the news: " + toasted);
+globalThis.document.visibilityState = "hidden";
+const before = shown.length;
+if (deliverNotice("A run failed", "daily-report.", "#/job/r1/j9", say) !== "notice") throw new Error("the hidden tab did not show the OS window");
+if (shown.length !== before + 1) throw new Error("the OS window did not go up");
+const n = shown[shown.length - 1];
+if (n.title !== "A run failed" || n.body !== "daily-report.") throw new Error("the window does not carry the news");
+// Clicking the window brings the tab back and opens the run.
+globalThis.location = { hash: "" };
+n.self.onclick();
+if (globalThis.location.hash !== "#/job/r1/j9") throw new Error("the click did not open the run: " + globalThis.location.hash);
+// Without the permission no window goes up, however asked.
+FakeNotification.permission = "denied";
+if (showNotice("t", "b") !== false) throw new Error("a refused browser showed a window");
+console.log("OK");
+`, map[string]string{"NOTIFY_JS": "notify.js", "PREFS_JS": "prefs.js"})
+}
+
 // TestSaveActionsSay walks every write the web UI makes to change something
 // and requires a say() near it, so no save/update/delete is silent (hcc-nb9k).
 // The endpoints that are reads or navigations rather than changes are listed
