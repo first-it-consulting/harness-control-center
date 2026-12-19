@@ -25,19 +25,36 @@ const CRUMB = {
 // its single crumb too: the mockup draws the home page's crumb as the word
 // alone, and "#/" - the address the sidebar's Home wears - is home.
 const GROUP_OF = {
-  agent: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
-  new: "Agents",
-  runner: "Setup", "mcp-server": "Setup", settings: "Setup", usage: "Observability",
+  agent: "Agents",
+  runner: "Setup", "mcp-server": "Setup",
 };
+
+// ALIAS names the old addresses that redirect: their crumb is the crumb of
+// where they land, not a flash of the product's name on the way through.
+const ALIAS = { jobs: "agents", harnesses: "agents", usage: "dashboard" };
 
 // crumbFor is the breadcrumb for a hash's parts: the page's own name, with
 // the sidebar's group in front of it when the route lives in one. The bare
 // address is Home alone; an unknown address keeps the product's name.
 export function crumbFor(parts) {
+  // The old addresses that redirect wear the crumb of where they land.
+  if (parts[0] === "settings") {
+    parts = hashParts(Object.hasOwn(SETTINGS_HOME, parts[1]) ? SETTINGS_HOME[parts[1]] : "#/runners");
+  } else if (parts[0] && Object.hasOwn(ALIAS, parts[0])) {
+    parts = [ALIAS[parts[0]]].concat(parts.slice(1));
+  }
   // One agent's page names the agent, not the word "Agent": the crumb is
   // the way back and the way around, and the name is what a person reads.
   if (parts[0] === "agent" && parts[1]) {
     return [{ label: GROUP_OF.agent, href: "#/agents" }, { label: parts[1] }];
+  }
+  // The editor names what it edits: Agents › New agent, or Agents ›
+  // <name> › Edit - the name in the middle is the agent's own page.
+  if (parts[0] === "new" || (parts[0] === "harness" && !parts[1])) {
+    return [{ label: "Agents" }, { label: "New agent" }];
+  }
+  if (parts[0] === "harness" && parts[1]) {
+    return [{ label: "Agents" }, { label: parts[1], href: "#/agent/" + encodeURIComponent(parts[1]) }, { label: "Edit" }];
   }
   // A run's page - and the old session address that leads to one - names
   // the run, and the crumb walks back through the list of runs it came
@@ -57,7 +74,9 @@ export function crumbFor(parts) {
     return [{ label: GROUP_OF["mcp-server"] }, { label: CRUMB["mcp-servers"], href: "#/mcp-servers" }, { label: parts[1] }];
   }
   const group = GROUP_OF[parts[0]];
-  const page = CRUMB[parts[0]] || (parts[0] ? "Harness Control Center" : "Home");
+  // An address nothing answers wears the page's own words: the product's
+  // name is never a crumb, on any route.
+  const page = CRUMB[parts[0]] || (parts[0] ? "Page not found" : "Home");
   return group ? [{ label: group }, { label: page }] : [{ label: page }];
 }
 

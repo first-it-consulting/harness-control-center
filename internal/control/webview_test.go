@@ -154,7 +154,16 @@ eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "t
 eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
 eq(cr(["devices"]), "Devices", "the account's pages wear their own names");
 eq(cr(["signin-settings"]), "Password & sessions", "the password page's crumb");
-eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
+eq(cr(["harness"]), "Agents › New agent", "the new editor's crumb");
+eq(cr(["new"]), "Agents › New agent", "the other new address wears the same crumb");
+eq(cr(["harness", "web-01"]), "Agents › web-01 › Edit", "the editor's crumb names the agent");
+eq(cr(["jobs"]), "Agents", "the old jobs address wears the list's crumb");
+eq(cr(["harnesses"]), "Agents", "the old harnesses address wears the list's crumb");
+eq(cr(["usage"]), "Dashboard", "the old usage address wears the dashboard's crumb");
+eq(cr(["settings"]), "Runners", "the bare settings hub wears the first setup page's crumb");
+eq(cr(["settings", "models"]), "Models", "an old settings bookmark wears its page's crumb");
+eq(cr(["account-security"]), "Password & sessions", "the alias wears the page's crumb");
+eq(cr(["nope"]), "Page not found", "an unknown address's crumb is the page's own words");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
 }

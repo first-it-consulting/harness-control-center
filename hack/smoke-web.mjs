@@ -70,15 +70,29 @@ const fake = http.createServer((req, res) => {
     res.writeHead(code, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   };
-  if (req.method === "GET" && req.url === "/v1/jobs") {
+  const jobList = () => {
     const at = new Date().toISOString();
-    return send(200, [
+    return [
       { id: "smoke-today-1", harness: "smoke-agent", state: "succeeded", created: at, started: at, finished: at },
       // An open session and the run queued behind it: the slot story the
       // runs and the agents pages wear, seeded for the smoke to read.
       { id: "smoke-session-1", harness: "smoke-agent", state: "waiting", session: true, created: at, started: at, lastEvent: at },
       { id: "smoke-queued-1", harness: "smoke-queued", state: "queued", created: at },
-    ]);
+    ];
+  };
+  if (req.method === "GET" && req.url === "/v1/jobs") return send(200, jobList());
+  // One job's detail: a run address redirects through it, and without the
+  // route the Control Center answers 404 and the browser logs it.
+  if (req.method === "GET" && /^\/v1\/jobs\/[^/]+$/.test(req.url)) {
+    const id = req.url.split("/")[3];
+    const j = jobList().find((x) => x.id === id);
+    return j ? send(200, j) : send(404, { error: "no such job: " + id });
+  }
+  // The job's console: the agent page reads it once the run address lands
+  // on it, and without the route the browser logs the 404.
+  if (req.method === "GET" && /^\/v1\/jobs\/[^/]+\/console$/.test(req.url)) {
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    return res.end("HCC-GUEST-UP runtime=claude-code\nsmoke-agent is running.\n");
   }
   if (req.method === "GET" && req.url === "/v1/schedules") return send(200, []);
   if (req.method === "GET" && req.url === "/v1/approvals") return send(200, []);
@@ -92,7 +106,9 @@ await new Promise((r) => fake.listen(fakeSock, r));
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/mcp-servers", "#/mcp-server/smoke-mcp", "#/network", "#/credentials",
   "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
-  "#/account-security", "#/job/smoke-runner/gone-job"];
+  "#/account-security", "#/job/smoke-runner/gone-job", "#/sessions/smoke-runner/gone-session",
+  "#/harness", "#/harness/smoke-agent", "#/agent/smoke-agent/runs", "#/agent/smoke-agent/maydo",
+  "#/usage", "#/jobs", "#/harnesses", "#/settings/models", "#/nowhere"];
 
 let chrome = null;
 let ws = null;
@@ -243,11 +259,12 @@ try {
   // carry. "No console error" alone proved nothing: a route that renders
   // nothing at all - the shell detached, the choose-a-password card, a page
   // that never mounted - is silent, and silence used to read as clean.
-  // The crumbs and the lit row are what the pages actually wear: Home has
-  // no sidebar group, so its crumb is the single product name; the agents
-  // page names its own narrowing ("All agents"); one agent's page lights
-  // the agent's own sub-row in the fold and leaves the parent plain, as
-  // the mockup has it.
+  // The crumbs and the lit row are what the pages actually wear: Home
+  // wears its own word alone, and a page that is itself a sidebar item
+  // wears its own name alone (the product's name is never a crumb); the
+  // agents page names its own narrowing ("All agents"); one agent's page
+  // lights the agent's own sub-row in the fold and leaves the parent
+  // plain, as the mockup has it.
   const EXPECT = {
     "#/":                    { h1: "What should an agent do?", crumb: "Home", nav: "home" },
     "#/agents":              { h1: "Agents",                   crumb: "All agents",         nav: "agents",      row: "smoke-agent" },
@@ -277,6 +294,21 @@ try {
     // A run nobody keeps: the page's own words are the one message, and
     // the crumb walks back through the runs.
     "#/job/smoke-runner/gone-job": { h1: "That run cannot be read", crumb: "gone-job", nav: "runs" },
+    "#/sessions/smoke-runner/gone-session": { h1: "That run cannot be read", crumb: "gone-session", nav: "runs" },
+    // The editor, new and existing: the crumb names what it edits.
+    "#/harness": { h1: "New agent", crumb: "New agent", nav: "agents" },
+    "#/harness/smoke-agent": { h1: "smoke-agent", crumb: "Edit", nav: "agents" },
+    // The agent's own tabs, deep linked.
+    "#/agent/smoke-agent/runs": { h1: "smoke-agent", crumb: "smoke-agent", agentRow: true },
+    "#/agent/smoke-agent/maydo": { h1: "smoke-agent", crumb: "smoke-agent", agentRow: true },
+    // The old addresses wear the crumb of where they land.
+    "#/usage": { h1: "Dashboard", crumb: "Dashboard", nav: "dashboard" },
+    "#/jobs": { h1: "Agents", crumb: "All agents", nav: "agents" },
+    "#/harnesses": { h1: "Agents", crumb: "All agents", nav: "agents" },
+    "#/settings/models": { h1: "Models", crumb: "Models", nav: "models" },
+    // An address nothing answers wears the page's own words, and lights
+    // nothing.
+    "#/nowhere": { h1: "Page not found", crumb: "Page not found", nav: "none" },
   };
   // renderCheck is the expression that proves a route rendered: it waits
   // for the page to mount and its list to fill, then judges the h1, the
@@ -305,6 +337,12 @@ try {
     if (!document.querySelector(".sidebar")) bad.push("the shell is not attached");
     else if (e.agentRow) {
       if (!document.querySelector(".sidebar a.nav-agent.active")) bad.push("no agent row lit in the sidebar fold");
+    } else if (e.nav === "none") {
+      // An address nothing answers lights nothing: not a sidebar row, not
+      // the account.
+      if (document.querySelector(".sidebar a.nav-item.active") || document.querySelector(".account.active")) {
+        bad.push("something is lit on an unknown address");
+      }
     } else if (e.nav !== null && e.nav !== undefined) {
       if (!document.querySelector('.sidebar a.nav-item.active[data-nav="' + e.nav + '"]')) bad.push("no sidebar row lit for " + e.nav);
     } else if (!document.querySelector(".account.active")) bad.push("the account button is not lit");
@@ -617,15 +655,28 @@ try {
       }
       return "no open sessions line on the agents page";
     })()`, true);
+    // A run address whose run the runner keeps: it lands on the agent's
+    // page, not on a dead link - the redirect the run-not-found page's
+    // other half never takes.
+    const res3 = await evalJS(`(async () => {
+      location.hash = "#/job/smoke-fake/smoke-today-1";
+      for (let i = 0; i < 60 && !location.hash.startsWith("#/agent/smoke-agent"); i++) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (!location.hash.startsWith("#/agent/smoke-agent")) return "the run address stayed at " + location.hash;
+      const h1 = document.querySelector("#view h1");
+      if (!h1 || h1.textContent !== "smoke-agent") return "the agent page did not mount: " + (h1 ? h1.textContent : "none");
+      return "clean";
+    })()`, true);
     await evalJS(`(async () => {
       const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
       const del = await fetch("/api/runners/smoke-fake", { method: "DELETE", headers: { "X-HCC-Session": s } });
       return del.status;
     })()`, true);
     const got = problems.slice(mark);
-    if (res !== "clean" || res2 !== "clean" || got.length) {
-      problems.push({ phase: "agents figures", text: String(res) + " / " + String(res2) });
-      console.log("agents figures".padEnd(21) + "PROBLEMS " + JSON.stringify([res, res2].concat(got.map((p) => p.text))));
+    if (res !== "clean" || res2 !== "clean" || res3 !== "clean" || got.length) {
+      problems.push({ phase: "agents figures", text: String(res) + " / " + String(res2) + " / " + String(res3) });
+      console.log("agents figures".padEnd(21) + "PROBLEMS " + JSON.stringify([res, res2, res3].concat(got.map((p) => p.text))));
     } else {
       console.log("agents figures".padEnd(21) + "clean");
     }
