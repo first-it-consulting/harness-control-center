@@ -314,12 +314,12 @@ func (s *Server) pushPrices(ctx context.Context) {
 func (s *Server) pushPricesOne(ctx context.Context, ref RunnerRef, table map[string]budget.Price) {
 	c, err := s.client(ref.Name)
 	if err != nil {
-		s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(err.Error()))
+		s.log.Warn("prices not pushed", "runner", safetext.LogField(ref.Name), "err", safetext.String(err.Error()))
 		return
 	}
 	v, err := c.Settings(ctx)
 	if err != nil {
-		s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(err.Error()))
+		s.log.Warn("prices not pushed", "runner", safetext.LogField(ref.Name), "err", safetext.String(err.Error()))
 		return
 	}
 	if samePricing(v.Settings.Pricing, table) {
@@ -328,12 +328,12 @@ func (s *Server) pushPricesOne(ctx context.Context, ref RunnerRef, table map[str
 	if ref.SSH != "" {
 		body, merr := json.Marshal(table)
 		if merr != nil {
-			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(merr.Error()))
+			s.log.Warn("prices not pushed", "runner", safetext.LogField(ref.Name), "err", safetext.String(merr.Error()))
 			return
 		}
 		if _, serr := runnerd.SudoSSH(ctx, ref.SSH, nil,
 			[]string{"runner", "pricing", "set", "--config", remoteConfig}, body); serr != nil {
-			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(serr.Error()))
+			s.log.Warn("prices not pushed", "runner", safetext.LogField(ref.Name), "err", safetext.String(serr.Error()))
 			return
 		}
 	} else {
@@ -343,19 +343,19 @@ func (s *Server) pushPricesOne(ctx context.Context, ref RunnerRef, table map[str
 		// file it rewrites), and the daemon never writes its own - a
 		// hardened runner keeps /etc read-only for it.
 		if v.Config == "" || v.Config != s.local.config {
-			s.log.Warn("prices not pushed", "runner", ref.Name, "err", "the runner's config file is not this Control Center's to write")
+			s.log.Warn("prices not pushed", "runner", safetext.LogField(ref.Name), "err", "the runner's config file is not this Control Center's to write")
 			return
 		}
 		if werr := runnerd.ApplyPricing(v.Config, table); werr != nil {
-			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(werr.Error()))
+			s.log.Warn("prices not pushed", "runner", safetext.LogField(ref.Name), "err", safetext.String(werr.Error()))
 			return
 		}
 		if err := c.Pricing(ctx, table); err != nil {
-			s.log.Warn("prices not pushed", "runner", ref.Name, "err", safetext.String(err.Error()))
+			s.log.Warn("prices not pushed", "runner", safetext.LogField(ref.Name), "err", safetext.String(err.Error()))
 			return
 		}
 	}
-	s.log.Info("prices pushed", "runner", ref.Name, "models", len(table))
+	s.log.Info("prices pushed", "runner", safetext.LogField(ref.Name), "models", len(table))
 }
 
 // samePricing reports whether two pricing tables hold the same prices.
