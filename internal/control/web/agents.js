@@ -8,7 +8,7 @@
 
 import { byProblem, dot, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
 import { agentState, why } from "./states.js";
-import { relTime } from "./format.js";
+import { fmtCompact, money, relTime } from "./format.js";
 import { makeAgentRunner } from "./agent.js";
 import { deleteAgent } from "./harness-form.js";
 import { runsURL } from "./runs.js";
@@ -57,7 +57,7 @@ export function lastRun(a) {
 
 function tokensWord(n) {
   if (!n) return "0";
-  return n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
+  return fmtCompact(n);
 }
 
 // needsYouSubline says what the "Needs you" figure counts, in words: the
@@ -257,7 +257,7 @@ export function agentsView(deps, opts) {
       {
         label: "Tokens today", value: tokensWord(today && today.tokens),
         sub: today && today.known
-          ? "$" + today.costUSD.toFixed(2) + " spent"
+          ? money(today.costUSD) + " spent"
           : "a model has no price",
       },
     ]));

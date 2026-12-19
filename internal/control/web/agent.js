@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, plainState } from "./states.js";
-import { fmtUsage, fmtWhenSecs as fmtWhenSecsDefault } from "./format.js";
+import { fmtCost, fmtNumber, fmtUsage, fmtWhenSecs as fmtWhenSecsDefault, money } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
 import { freeSlots, openSessions, queuedReasonPlain } from "./slots.js";
@@ -847,7 +847,7 @@ export function agentView(deps, opts) {
     const reach = (hasCheck && c.reach) || { hosts: [] };
     const hosts = reach.hosts || [];
     const budget = [];
-    if (hasCheck && c.maxCostUSD) budget.push("$" + c.maxCostUSD.toFixed(2));
+    if (hasCheck && c.maxCostUSD) budget.push(money(c.maxCostUSD));
     if (hasCheck && c.maxTokens) budget.push(plural(c.maxTokens, "token"));
     panels.maydo.replaceChildren(
       // Said once, at the top: the panel describes the harness as it is
@@ -866,8 +866,8 @@ export function agentView(deps, opts) {
         hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
       section("Limits",
         h("p", {}, j && j.usage
-          ? j.usage.inputTokens.toLocaleString() + " in / " + j.usage.outputTokens.toLocaleString() + " out" +
-            (j.usage.costKnown ? " ($" + j.usage.costUSD.toFixed(4) + ")" : "")
+          ? fmtNumber(j.usage.inputTokens) + " in / " + fmtNumber(j.usage.outputTokens) + " out" +
+            (j.usage.costKnown ? " (" + fmtCost(j.usage.costUSD) + ")" : "")
           : "nothing spent yet"),
         budget.length ? h("p", { class: "muted" }, "Limited to " + budget.join(" and ") +
           // The cost cap only bites where the runner knows what the model
@@ -926,12 +926,12 @@ export function agentView(deps, opts) {
           j && j.supervisor ? h("span", {}, j.supervisor) : null)),
       card(h, "Budget",
         h("div", { class: "agent-budget-top" },
-          h("b", {}, used.toLocaleString() + " tokens"),
-          h("span", { class: "muted" }, maxTokens ? "of " + maxTokens.toLocaleString() : "no limit written")),
+          h("b", {}, fmtNumber(used) + " tokens"),
+          h("span", { class: "muted" }, maxTokens ? "of " + fmtNumber(maxTokens) : "no limit written")),
         h("div", { class: "agent-bar" }, fill),
         h("small", { class: "muted" }, [
           maxCost
-            ? "$" + ((j && j.usage && j.usage.costKnown) ? j.usage.costUSD.toFixed(2) : "0.00") + " of $" + maxCost.toFixed(2)
+            ? money((j && j.usage && j.usage.costKnown) ? j.usage.costUSD : 0) + " of " + money(maxCost)
             : "no spend limit written in the agent",
           hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
         ].filter(Boolean).join(" · "))),

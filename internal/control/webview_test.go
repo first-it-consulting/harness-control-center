@@ -2702,7 +2702,7 @@ if (!hasText(root, "Each agent runs in its own sandbox")) throw new Error("the s
 for (const label of ["Running now", "Needs you", "Runs today", "Tokens today"]) {
   if (!hasText(root, label)) throw new Error("no figure for " + label);
 }
-if (!hasText(root, "182k")) throw new Error("the token figure is not there");
+if (!hasText(root, "182K")) throw new Error("the token figure is not there");
 
 // The tabs, in the mockup's order and words.
 const tabEls = all(root, "tab");
@@ -7041,6 +7041,159 @@ console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js"})
 }
 
+// TestFormattersFollowPreferences is the root fix checked: every clock,
+// date and number on every page wears the owner's preferences, because
+// they all come through format.js and through nothing else. The locale is
+// pinned where the answer must not move with the machine, and the zone is
+// chosen so an instant has one hour and one day on every machine.
+func TestFormattersFollowPreferences(t *testing.T) {
+	runViewTest(t, `
+globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+const { fmtTime, fmtTimeSecs, fmtHour, fmtDate, fmtShortDate, fmtWeekday, fmtDayLabel,
+  fmtNumber, fmtBytes, money, fmtWhen } = await import(new URL("__FORMAT_JS__"));
+const eq = (got, want, what) => {
+  if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + " != " + JSON.stringify(want));
+};
+const evening = "2026-12-19T19:23:00Z";
+
+// The browser's own shapes: de-DE reads the 24-hour clock and the dotted
+// date, en-US the other way round.
+applyPrefs({ rev: 0, timeZone: "UTC" });
+eq(fmtTime(evening, "de-DE"), "19:23", "de-DE clock");
+eq(fmtTime(evening, "en-US"), "7:23 PM", "en-US clock");
+eq(fmtDate("2026-12-19T12:00:00Z", "de-DE"), "19.12.2026", "de-DE date");
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "12/19/2026", "en-US date");
+eq(fmtShortDate("2026-12-11T12:00:00Z", "en-US"), "Dec 11", "en-US compact date");
+
+// The chosen hour, forced over the locale's own.
+applyPrefs({ rev: 0, timeZone: "UTC", timeFormat: "24h" });
+eq(fmtTime(evening, "en-US"), "19:23", "24h forced on en-US");
+eq(fmtTimeSecs("2026-12-19T19:23:05Z", "de-DE"), "19:23:05", "24h with seconds");
+eq(fmtHour(evening, "en-US"), "19", "the hour alone, 24h");
+applyPrefs({ rev: 0, timeZone: "UTC", timeFormat: "12h" });
+eq(fmtTime(evening, "de-DE"), "7:23 PM", "12h forced on de-DE");
+eq(fmtHour(evening, "en-US"), "7 PM", "the hour alone, 12h");
+
+// The chosen zone moves the hour and the day with it.
+applyPrefs({ rev: 0, timeZone: "America/New_York", timeFormat: "auto" });
+eq(fmtTime(evening, "en-US"), "2:23 PM", "New York in December");
+applyPrefs({ rev: 0, timeZone: "Asia/Tokyo" });
+eq(fmtTime(evening, "en-US"), "4:23 AM", "Tokyo in December");
+eq(fmtDate("2026-12-19T23:30:00Z", "en-US"), "12/20/2026", "the day the zone wears");
+
+// The chosen date formats are renderings of their own, whatever the locale.
+applyPrefs({ rev: 0, timeZone: "UTC", dateFormat: "dmy" });
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "19.12.2026", "dmy");
+applyPrefs({ rev: 0, timeZone: "UTC", dateFormat: "iso" });
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "2026-12-19", "iso");
+eq(fmtShortDate("2026-12-11T12:00:00Z", "en-US"), "2026-12-11", "iso in a compact slot");
+applyPrefs({ rev: 0, timeZone: "UTC", dateFormat: "mdy" });
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "Dec 19, 2026", "mdy");
+eq(fmtWhen("2026-12-27T09:00:00Z", "2026-12-17T12:00:00Z", "en-US"), "Dec 27, 2026, 9:00 AM", "mdy in fmtWhen");
+
+// The chosen number format groups the way it promises.
+applyPrefs({ rev: 0, numberFormat: "de" });
+eq(fmtNumber(1000), "1.000", "de grouping");
+eq(fmtNumber(1234567.891), "1.234.567,891", "de grouping and decimals");
+eq(fmtBytes(48 * 1024 * 1024), "48,0 MiB", "de bytes");
+eq(money(2.5), "$2,50", "de money");
+applyPrefs({ rev: 0, numberFormat: "en" });
+eq(fmtNumber(1000), "1,000", "en grouping");
+eq(fmtBytes(48 * 1024 * 1024), "48.0 MiB", "en bytes");
+eq(money(2.5), "$2.50", "en money");
+
+// The weekday words wear the locale too.
+applyPrefs({ rev: 0, timeZone: "UTC" });
+eq(fmtWeekday("2026-12-20T12:00:00Z", "short", "en-US"), "Sun", "weekday short");
+eq(fmtWeekday("2026-12-20T12:00:00Z", "long", "de-DE"), "Sonntag", "weekday long");
+eq(fmtDayLabel("2026-12-20T12:00:00Z", "en-US"), "Sun, Dec 20", "weekday with its date");
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestPrefsStore checks the client's half of the preferences: a corrupted
+// cache cannot put a value on the page that no formatter knows, a save
+// carries the rev it read, and a write the server refuses as stale is
+// repeated once against the fresh document.
+func TestPrefsStore(t *testing.T) {
+	runViewTest(t, `
+const store = {};
+globalThis.localStorage = {
+  getItem: (k) => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: (k) => { delete store[k]; },
+};
+const { applyPrefs, getPrefs, getRev, readCache, savePrefs, loadPrefs, DEFAULTS } =
+  await import(new URL("__PREFS_JS__"));
+
+// A corrupted cache falls back field by field, never as a crash.
+applyPrefs({ rev: 4, timeFormat: "24-hour", timeZone: "Mars/Olympus_Mons", rowsPerPage: 30, bogus: 1,
+  notifications: { enabled: "yes", events: ["bogus", "run_failed"] } });
+const p = getPrefs();
+if (p.timeFormat !== "auto") throw new Error("a bad time format stuck: " + p.timeFormat);
+if (p.timeZone !== "browser") throw new Error("a bad zone stuck: " + p.timeZone);
+if (p.rowsPerPage !== 25) throw new Error("bad rows stuck: " + p.rowsPerPage);
+if (p.notifications.enabled !== false) throw new Error("a bad switch stuck");
+if (p.notifications.events.join() !== "run_failed") throw new Error("a bad event stuck: " + p.notifications.events);
+if (getRev() !== 4) throw new Error("the rev did not ride along");
+
+// The cache is a cache: what was stored comes back, sanitized.
+readCache();
+if (getPrefs().timeFormat !== "auto") throw new Error("the cache wore something else");
+
+// A save carries the rev; a stale write is refused once and repeated
+// against the fresh document.
+let puts = 0;
+let stored = { rev: 4, ...p };
+const api = async (method, path, body) => {
+  if (method === "GET") return { ...stored };
+  if (method === "PUT") {
+    puts++;
+    if (puts === 1) {
+      if (body.rev !== 4) throw new Error("the first write did not carry the rev it read");
+      const e = new Error("the preferences changed since you read them");
+      e.status = 409;
+      throw e;
+    }
+    if (body.rev !== 5) throw new Error("the retry did not carry the fresh rev: " + body.rev);
+    stored = { ...body, rev: 6 };
+    return { ...stored };
+  }
+  throw new Error("unexpected " + method + " " + path);
+};
+// The server moved on: the fresh document is the one the retry reads.
+stored = { rev: 5, ...p, theme: "light" };
+const rec = await savePrefs((cur) => ({ ...cur, theme: "dark" }), api);
+if (puts !== 2) throw new Error("the save took " + puts + " writes, want 2");
+if (getPrefs().theme !== "dark") throw new Error("the change did not land: " + getPrefs().theme);
+if (getRev() !== 6) throw new Error("the rev after the retry: " + getRev());
+if (rec.rev !== 6) throw new Error("the answer's rev: " + rec.rev);
+
+// A second refusal is an error, not a loop.
+let again = 0;
+const stubborn = async (method) => {
+  again++;
+  if (method === "GET") return { rev: 9, ...DEFAULTS };
+  const e = new Error("conflict");
+  e.status = 409;
+  throw e;
+};
+let threw = false;
+try { await savePrefs((cur) => ({ ...cur }), stubborn); } catch { threw = true; }
+if (!threw) throw new Error("a second 409 was swallowed");
+if (again !== 3) throw new Error("the retry loop ran " + again + " calls, want 3");
+// The refused save did not land: the page wears the server's fresh
+// document, not the change that was refused.
+if (getPrefs().theme !== "system") throw new Error("a refused save stuck: " + getPrefs().theme);
+
+// A load that cannot reach the server keeps what the page wears.
+await loadPrefs(async () => { throw new Error("offline"); });
+if (getPrefs().theme !== "system") throw new Error("an offline load wore something else");
+console.log("OK");
+`, map[string]string{"PREFS_JS": "prefs.js"})
+}
+
 // TestFmtWhen checks that a moment carries as much date as it needs: today
 // is the clock alone, the days around it name the day, and anything further
 // out carries its short date. A fixed noon stands in for the machine's clock
@@ -8019,7 +8172,10 @@ console.log("OK");
 // as excluded; a new silent save trips this test.
 func TestSaveActionsSay(t *testing.T) {
 	excluded := []string{"/signout", "/signin", "/password", "/download", "/messages",
-		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/defaults", "/api/sessions"}
+		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/defaults", "/api/sessions",
+		// prefs.js is the store, not a page: the pages that save through it
+		// say what happened.
+		"/preferences"}
 	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
 	entries, err := os.ReadDir("web")
 	if err != nil {
@@ -9007,10 +9163,11 @@ if (relAgo("2026-11-28T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 wk ago") throw
 if (relAgo("2026-09-19T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 mo ago") throw new Error("relAgo months");
 if (relAgo("", "2026-12-19T12:00:00Z") !== "—") throw new Error("relAgo nothing");
 // Local noon, so the day the reader sees is the day written whatever
-// zone the test runs in.
+// zone the test runs in; the locale is pinned, because the compact day
+// wears the locale's order now ("Dec 18" in en-US, "18. Dez." in de-DE).
 const y = new Date().getFullYear();
-if (shortDay(y + "-12-18T12:00:00") !== "18 Dec") throw new Error("shortDay this year");
-if (shortDay((y - 1) + "-12-18T12:00:00") !== "18 Dec " + (y - 1)) throw new Error("shortDay last year");
+if (shortDay(y + "-12-18T12:00:00", "en-US") !== "Dec 18") throw new Error("shortDay this year");
+if (shortDay((y - 1) + "-12-18T12:00:00", "en-US") !== "Dec 18 " + (y - 1)) throw new Error("shortDay last year");
 if (cronWords("0 7 * * *", "en-US") !== "every day at 7:00 AM") throw new Error("cronWords daily");
 if (cronWords("*/30 * * * *", "en-US") !== "every 30 minutes") throw new Error("cronWords step");
 if (cronWords("30 8 * * 7", "en-US") !== "every Sunday at 8:30 AM") throw new Error("cronWords sunday as 7");
@@ -9940,7 +10097,7 @@ for (const s of ["1 request waits for your decision", "Runner oc is unreachable.
 const stats = byTag(root, "div").find((d) => cls(d).includes("stats"));
 if (!stats) throw new Error("the strip of numbers is missing");
 const vals = byTag(stats, "b").map((b) => b.textContent);
-if (vals.join(",") !== "2,4,50%,1.5K,$0.01") throw new Error("the strip reads " + vals.join(","));
+if (vals.join(",") !== "2,4,50%,1.5K,$0.0123") throw new Error("the strip reads " + vals.join(","));
 for (const s of ["0 queued · 4 slots", "1 started by schedules", "1 of 2 succeeded · 1 failed", "1.2K in · 340 out", "all models priced"]) {
   if (!has(stats, s)) throw new Error("the strip does not say: " + s);
 }
@@ -10004,7 +10161,7 @@ const stats2 = byTag(root, "div").find((d) => cls(d).includes("stats"));
 // The range is the week by now, so build-box's timed-out job from a day
 // and a half ago is inside it: two jobs, none succeeded.
 const vals2 = byTag(stats2, "b").map((b) => b.textContent);
-if (vals2.join(",") !== "0,2,0%,0,$0.00") throw new Error("the filtered strip reads " + vals2.join(","));
+if (vals2.join(",") !== "0,2,0%,0,$0") throw new Error("the filtered strip reads " + vals2.join(","));
 
 // With no jobs at all, every block says so in its own words, and the
 // success rate wears the dash rather than a blank or a zero. The page
@@ -11424,10 +11581,11 @@ console.log("OK");
 // TestMoney is the price column's formatter on its own: two decimals
 // under ten dollars, up to four for the very small, plain above, never
 // scientific notation - and a price a hair under a boundary because of
-// float dust (0.0000001 * 1e6) keeps its two decimals.
+// float dust (0.0000001 * 1e6) keeps its two decimals. It lives in
+// format.js now, with every other formatter.
 func TestMoney(t *testing.T) {
 	runViewTest(t, `
-const { money } = await import(new URL("__MODELS_JS__"));
+const { money } = await import(new URL("__FORMAT_JS__"));
 const eq = (got, want) => { if (got !== want) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(want)); };
 eq(money(0), "$0");
 eq(money(0.0000001 * 1e6), "$0.10");
@@ -11438,7 +11596,7 @@ eq(money(10), "$10");
 eq(money(45), "$45");
 eq(money(0.0375), "$0.0375");
 console.log("OK");
-`, map[string]string{"MODELS_JS": "models.js"})
+`, map[string]string{"FORMAT_JS": "format.js"})
 }
 
 // TestSigninPage checks the sign-in card in its three page states (no

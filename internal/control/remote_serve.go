@@ -68,6 +68,7 @@ var appFiles = []struct{ path, name, ctype string }{
 	{"/harness-form.js", "harness-form.js", "text/javascript; charset=utf-8"},
 	{"/toolcache.js", "toolcache.js", "text/javascript; charset=utf-8"},
 	{"/format.js", "format.js", "text/javascript; charset=utf-8"},
+	{"/prefs.js", "prefs.js", "text/javascript; charset=utf-8"},
 	{"/agent.js", "agent.js", "text/javascript; charset=utf-8"},
 	{"/icon.svg", "icon.svg", "image/svg+xml"},
 	{"/eye.svg", "eye.svg", "image/svg+xml"},

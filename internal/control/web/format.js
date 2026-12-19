@@ -1,8 +1,103 @@
 // format.js - numbers the pages say out loud, in the units a person reads.
 //
+// Every time, date and number the UI writes goes through this module, and
+// through the owner's preferences (prefs.js): the clock wears the chosen
+// hour and zone, the dates wear the chosen format, the numbers wear the
+// chosen grouping. With nothing chosen the browser's locale does the work:
+// a de-DE browser reads 19:23, 19.12.2026 and 1.000 without a setting.
+// No page writes a date or a number itself - that is how one line never
+// shows two formats side by side.
+//
 // A module of its own so a test can load it: app.js cannot be imported in
 // the view harness (it imports every page and touches the DOM at load), and
 // a formatting rule nobody can run is a formatting rule nobody can check.
+
+import { getPrefs } from "./prefs.js";
+
+// loc is the locale a date or a clock is written in: the one a test pins,
+// or the browser's own.
+function loc(locale) {
+  if (locale) return locale;
+  try {
+    const n = typeof navigator === "undefined" ? null : navigator;
+    return (n && ((n.languages && n.languages[0]) || n.language)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// numLocale is the locale numbers are grouped in: the owner's choice
+// ("en" reads 1,234.5, "de" reads 1.234,5), or the browser's.
+function numLocale() {
+  const p = getPrefs();
+  if (p.numberFormat === "en") return "en-US";
+  if (p.numberFormat === "de") return "de-DE";
+  return loc();
+}
+
+// zone is the time zone the clock and the calendar wear: undefined for the
+// browser's own, the chosen IANA name otherwise.
+function zone() {
+  const z = getPrefs().timeZone;
+  return z && z !== "browser" ? z : undefined;
+}
+
+// timeOpts is the clock's options: the chosen hour, in the chosen zone.
+function timeOpts(secs) {
+  const o = { hour: "numeric", minute: "2-digit" };
+  if (secs) o.second = "2-digit";
+  const p = getPrefs();
+  if (p.timeFormat === "24h") o.hour12 = false;
+  if (p.timeFormat === "12h") o.hour12 = true;
+  const z = zone();
+  if (z) o.timeZone = z;
+  return o;
+}
+
+const pad2 = (n) => String(n).padStart(2, "0");
+
+// The calendar day a moment falls on, in the chosen zone, as "YYYY-MM-DD":
+// the day boundaries the relative words walk on. en-CA writes that shape
+// and no other, so the key is stable whatever the locale.
+const dayFormatters = new Map();
+function dayKey(d) {
+  const z = zone() || "";
+  let f = dayFormatters.get(z);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", {
+      timeZone: z || undefined, year: "numeric", month: "2-digit", day: "2-digit",
+    });
+    dayFormatters.set(z, f);
+  }
+  return f.format(d);
+}
+
+// dateParts answers the year, month and day a moment falls on in the
+// chosen zone - the parts the chosen date formats are built from.
+function dateParts(d) {
+  const [y, m, day] = dayKey(d).split("-");
+  return { y: Number(y), m: Number(m), day: Number(day) };
+}
+
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+// chosenDate renders a date the way the owner's date format says, or null
+// when the format is automatic and the locale wears it. The three chosen
+// formats are renderings of their own, not locales: 19.12.2026,
+// 2026-12-19 and Dec 19, 2026 are what the choices promise.
+function chosenDate(d) {
+  const p = dateParts(d);
+  switch (getPrefs().dateFormat) {
+    case "dmy": return pad2(p.day) + "." + pad2(p.m) + "." + p.y;
+    case "iso": return p.y + "-" + pad2(p.m) + "-" + pad2(p.day);
+    case "mdy": return MONTHS_SHORT[p.m - 1] + " " + p.day + ", " + p.y;
+    default: return null;
+  }
+}
 
 // fmtBytes says a byte count in the largest unit that keeps it under four
 // digits: 940 B, 12.3 KiB, 48.0 MiB, 4.0 GiB. Past a gigabyte a number in
@@ -11,9 +106,10 @@
 // to avoid.
 export function fmtBytes(n) {
   if (n < 1024) return n + " B";
-  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
-  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MiB";
-  return (n / 1024 / 1024 / 1024).toFixed(1) + " GiB";
+  const f = (x) => x.toLocaleString(numLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  if (n < 1024 * 1024) return f(n / 1024) + " KiB";
+  if (n < 1024 * 1024 * 1024) return f(n / 1024 / 1024) + " MiB";
+  return f(n / 1024 / 1024 / 1024) + " GiB";
 }
 
 // NO_AGE is what fmtDuration answers when there is no age to give: no
@@ -41,16 +137,16 @@ export function fmtDuration(from, to) {
   return h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
 }
 
-// fmtTime says a moment of the day the way a person reads it in the browser's
-// locale: "9:05 PM", never "09:05" and never a date - a date belongs to the
-// callers that print one (relTime, the tables), not to the clock. Every page
-// takes this one function, so one line never shows two formats side by side.
-// The locale is a parameter only so a test can pin the answer; pages pass
-// none and get the browser's.
+// fmtTime says a moment of the day the way the owner reads it: the chosen
+// hour (or the locale's own), in the chosen zone, never a date - a date
+// belongs to the callers that print one (relTime, the tables), not to the
+// clock. Every page takes this one function, so one line never shows two
+// formats side by side. The locale is a parameter only so a test can pin
+// the answer; pages pass none and get the browser's.
 export function fmtTime(s, locale) {
   if (!s) return NO_AGE;
   const d = new Date(s);
-  return isNaN(d) ? NO_AGE : d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  return isNaN(d) ? NO_AGE : d.toLocaleTimeString(loc(locale), timeOpts(false));
 }
 
 // fmtTimeSecs is fmtTime with seconds: the moments a list has to tell
@@ -59,16 +155,69 @@ export function fmtTime(s, locale) {
 export function fmtTimeSecs(s, locale) {
   if (!s) return NO_AGE;
   const d = new Date(s);
-  return isNaN(d) ? NO_AGE : d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  return isNaN(d) ? NO_AGE : d.toLocaleTimeString(loc(locale), timeOpts(true));
+}
+
+// fmtHour is the clock's hour alone, for the dashboard's axis labels: the
+// chosen hour, no minutes, so the labels keep clear space between them.
+export function fmtHour(s, locale) {
+  const d = s ? new Date(s) : null;
+  if (!d || isNaN(d)) return NO_AGE;
+  const o = { hour: "numeric" };
+  const p = getPrefs();
+  if (p.timeFormat === "24h") o.hour12 = false;
+  if (p.timeFormat === "12h") o.hour12 = true;
+  const z = zone();
+  if (z) o.timeZone = z;
+  return d.toLocaleTimeString(loc(locale), o);
+}
+
+// fmtDate says a calendar day: the owner's chosen format, or the locale's
+// own ("19.12.2026" for de-DE, "12/19/2026" for en-US).
+export function fmtDate(s, locale) {
+  const d = s ? new Date(s) : null;
+  if (!d || isNaN(d)) return NO_AGE;
+  const chosen = chosenDate(d);
+  if (chosen) return chosen;
+  return d.toLocaleDateString(loc(locale), { timeZone: zone() });
+}
+
+// fmtShortDate is the compact date lists and relative wording wear: the
+// locale's short month and day ("Dec 11", "11. Dez."), or the owner's
+// chosen format in full - a chosen format is a promise about dates, and
+// it is kept where space is tight too.
+export function fmtShortDate(s, locale) {
+  const d = s ? new Date(s) : null;
+  if (!d || isNaN(d)) return NO_AGE;
+  const chosen = chosenDate(d);
+  if (chosen) return chosen;
+  return d.toLocaleDateString(loc(locale), { month: "short", day: "numeric", timeZone: zone() });
+}
+
+// fmtWeekday is a day of the week in words: "Mon" or "Monday".
+export function fmtWeekday(s, style, locale) {
+  const d = s ? new Date(s) : null;
+  if (!d || isNaN(d)) return NO_AGE;
+  return d.toLocaleDateString(loc(locale), { weekday: style, timeZone: zone() });
+}
+
+// fmtDayLabel is the weekday with its date, for the dashboard's tooltips:
+// "Mon, Dec 11".
+export function fmtDayLabel(s, locale) {
+  const d = s ? new Date(s) : null;
+  if (!d || isNaN(d)) return NO_AGE;
+  return d.toLocaleDateString(loc(locale),
+    { weekday: "short", month: "short", day: "numeric", timeZone: zone() });
 }
 
 // relTime says when something last happened in the words the mockup uses:
-// "now", "N min ago", a time of day, "yesterday", or the date. A dash for
-// nothing at all. The clock is a parameter so the page can hand over the
-// one it wears; the short dates are the mockup's ("Dec 11"), never a bare
-// ISO date. justNow is the one word a page may choose: the runners table
-// writes "just now" for the last contact, where the agents table writes
-// "now", and the two mockups disagree on purpose.
+// "now", "N min ago", a time of day, "yesterday", or the compact date. A
+// dash for nothing at all. The clock is a parameter so the page can hand
+// over the one it wears; justNow is the one word a page may choose: the
+// runners table writes "just now" for the last contact, where the agents
+// table writes "now", and the two mockups disagree on purpose. The days
+// are the days the owner's zone wears, and the compact date the locale (or
+// the chosen format) writes.
 export function relTime(s, fmt, justNow) {
   const t = s ? new Date(s) : null;
   if (!t || Number.isNaN(t.getTime())) return "—";
@@ -76,12 +225,11 @@ export function relTime(s, fmt, justNow) {
   const mins = (now - t) / 60000;
   if (mins < 2) return justNow ? "just now" : "now";
   if (mins < 60) return Math.round(mins) + " min ago";
-  if (t.toDateString() === now.toDateString()) return fmt(s);
+  if (dayKey(t) === dayKey(now)) return fmt(s);
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  if (t.toDateString() === yesterday.toDateString()) return "yesterday";
-  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getMonth()] + " " + t.getDate();
+  if (dayKey(t) === dayKey(yesterday)) return "yesterday";
+  return fmtShortDate(t);
 }
 
 // fmtWhen says a moment with as much date as it needs: today is the clock
@@ -107,16 +255,42 @@ function whenWith(s, now, locale, clock) {
   const d = new Date(s);
   if (isNaN(d)) return NO_AGE;
   const at = now ? new Date(now) : new Date();
-  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
-  const diff = Math.round((day(d) - day(at)) / 86400000);
+  const diff = Math.round((Date.parse(dayKey(d)) - Date.parse(dayKey(at))) / 86400000);
   const said = clock(d, locale);
   if (diff === 0) return said;
   if (diff === 1 || diff === -1) {
-    const rel = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(diff, "day");
+    const rel = new Intl.RelativeTimeFormat(loc(locale), { numeric: "auto" }).format(diff, "day");
     return rel + " " + said;
   }
-  if (diff > -7 && diff < 7) return d.toLocaleDateString(locale, { weekday: "short" }) + " " + said;
-  return d.toLocaleDateString(locale, { month: "short", day: "numeric" }) + ", " + said;
+  if (diff > -7 && diff < 7) return d.toLocaleDateString(loc(locale), { weekday: "short", timeZone: zone() }) + " " + said;
+  return fmtShortDate(d, locale) + ", " + said;
+}
+
+// fmtNumber says a number the way the owner's number format groups it:
+// 1,234 or 1.234. Anything that is not a finite number is written as it
+// came, never as a crash in the middle of a row.
+export function fmtNumber(n) {
+  if (typeof n !== "number" || !isFinite(n)) return String(n);
+  return n.toLocaleString(numLocale());
+}
+
+// fmtCompact is a token count abbreviated for the figures and the second
+// lines: 940, 1.2K, 34K, 1.5M, 1.1B. The decimal wears the owner's number
+// format; the letters are the abbreviations the mockups wear.
+export function fmtCompact(n) {
+  if (n < 1000) return String(Math.round(n));
+  const f = (x, digits) => x.toLocaleString(numLocale(),
+    { minimumFractionDigits: 0, maximumFractionDigits: digits });
+  if (n < 1e6) return f(n / 1e3, n < 1e4 ? 1 : 0) + "K";
+  if (n < 1e9) return f(n / 1e6, n < 1e7 ? 1 : 0) + "M";
+  return f(n / 1e9, 1) + "B";
+}
+
+// fmtCost is a price the way usage carries it: four decimals ("$0.0375"),
+// in the owner's number format.
+export function fmtCost(usd) {
+  return "$" + usd.toLocaleString(numLocale(),
+    { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 }
 
 // fmtUsage says a job's metered usage the way every page wears it: the
@@ -124,15 +298,32 @@ function whenWith(s, now, locale, clock) {
 // no usage recorded says so with the dash, never with a blank.
 export function fmtUsage(u) {
   if (!u) return "—";
-  let out = (u.inputTokens + u.outputTokens).toLocaleString() + " tokens";
-  if (u.costKnown) out += " ($" + u.costUSD.toFixed(4) + ")";
+  let out = fmtNumber(u.inputTokens + u.outputTokens) + " tokens";
+  if (u.costKnown) out += " (" + fmtCost(u.costUSD) + ")";
   return out;
+}
+
+// money is a price in dollars: two decimals under ten dollars ("$2.50"),
+// up to four for the very small ("$0.0375"), plain above ("$15"), and
+// never in scientific notation. The decimals wear the owner's number
+// format.
+export function money(n) {
+  if (n === 0) return "$0";
+  // Float dust: 0.0000001 * 1e6 is 0.09999999999999999, a hair under
+  // the 0.1 boundary it was meant to sit on, and the four-decimal branch
+  // would then strip "$0.10" down to "$0.1". Round the dust off first.
+  const r = Math.round(n * 1e6) / 1e6;
+  const f = (min, max) => r.toLocaleString(numLocale(),
+    { minimumFractionDigits: min, maximumFractionDigits: max });
+  if (r < 0.1) return "$" + f(0, 4);
+  if (r < 10) return "$" + f(2, 2);
+  return "$" + f(0, 2);
 }
 
 // plural counts in the words the tables wear: the number, the word, and
 // the s only when there is more than one.
 export function plural(n, word) {
-  return n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
+  return fmtNumber(n) + " " + word + (n === 1 ? "" : "s");
 }
 
 // relAgo says how long ago a moment was, in pure relative words: "just
@@ -154,22 +345,20 @@ export function relAgo(s, now) {
   return Math.floor(days / 30) + " mo ago";
 }
 
-// shortDay is a date in the words a muted second line wears: "18 Dec", the
-// day first as the Schedules page writes it, and the year beside it when
-// the date is not this year's - a schedule created last December says which
-// December.
-export function shortDay(s) {
+// shortDay is a date in the words a muted second line wears: the locale's
+// compact day ("Dec 18", "18. Dez."), or the owner's chosen format in
+// full, and the year beside it when the date is not this year's - a
+// schedule created last December says which December. The locale is a
+// parameter only so a test can pin the answer.
+export function shortDay(s, locale) {
   const t = s ? new Date(s) : null;
   if (!t || Number.isNaN(t.getTime())) return "";
-  const day = t.getDate() + " " + MONTHS_SHORT[t.getMonth()];
-  return t.getFullYear() === new Date().getFullYear() ? day : day + " " + t.getFullYear();
+  const chosen = chosenDate(t);
+  if (chosen) return chosen;
+  const day = t.toLocaleDateString(loc(locale), { day: "numeric", month: "short", timeZone: zone() });
+  const p = dateParts(t);
+  return p.y === dateParts(new Date()).y ? day : day + " " + p.y;
 }
-
-const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTHS = ["January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December"];
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 // cronWords says a cron line in the reader's words and the reader's time:
 // the line itself is UTC on the runner, the words are the reader's own
@@ -214,11 +403,11 @@ function cronField(x) {
 }
 
 // clockWords is a UTC hour and minute in the reader's own clock: the
-// browser's locale does the conversion, so a reader in UTC+3 reads the
-// line as their morning, not the runner's.
+// owner's hour format and zone wear here too, so a reader in UTC+3 reads
+// the line as their morning, not the runner's.
 function clockWords(h, m, locale) {
   const d = new Date(Date.UTC(2026, 0, 1, h, m));
-  return d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  return d.toLocaleTimeString(loc(locale), timeOpts(false));
 }
 
 // dayName is a day of week in words; 7 is Sunday too, as cron allows it.

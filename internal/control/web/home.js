@@ -9,7 +9,7 @@
 import { problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
-import { NO_AGE } from "./format.js";
+import { NO_AGE, fmtCompact, fmtNumber, money } from "./format.js";
 import { openSessions } from "./slots.js";
 
 const WHEN = [
@@ -180,7 +180,7 @@ export function confirmBody(deps, o) {
     h("li", {}, "Model ", h("strong", {}, f.model + " (" + f.connection + ")")),
     h("li", {}, "It may reach ", h("strong", {}, reachText)),
     h("li", {}, "Budget ", h("strong", {},
-      Number(c.maxTokens || 0).toLocaleString() + " tokens, up to $" + Number(c.maxCostUSD || 0).toFixed(2))),
+      fmtNumber(Number(c.maxTokens || 0)) + " tokens, up to " + money(Number(c.maxCostUSD || 0)))),
     h("li", {}, "When ", h("strong", {}, f.whenText)),
   ];
   if (f.sessionText) facts.push(h("li", {}, f.sessionText));
@@ -569,10 +569,8 @@ export function homeView(deps, opts) {
       });
     const owed = open.length || waiting.length;
     const silent = Object.keys(errors || {}).length > 0;
-    const spendNum = today && today.known ? "$" + today.costUSD.toFixed(2) : NO_AGE;
-    const tokens = today && today.tokens > 0
-      ? (today.tokens >= 1000 ? Math.round(today.tokens / 1000) + "k" : String(today.tokens)) + " tokens"
-      : "";
+    const spendNum = today && today.known ? money(today.costUSD) : NO_AGE;
+    const tokens = today && today.tokens > 0 ? fmtCompact(today.tokens) + " tokens" : "";
     const spendSub = !today || !today.known
       ? "a model has no price" + (tokens ? " · " + tokens : "")
       : (tokens || "no tokens counted");

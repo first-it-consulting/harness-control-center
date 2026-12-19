@@ -1,7 +1,7 @@
 import { ask } from "./ask.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
 import { icon } from "./icons.js";
-import { NO_AGE } from "./format.js";
+import { NO_AGE, money } from "./format.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
 // connection and then one of its models (harness form); here they are
@@ -167,7 +167,7 @@ export async function modelsView(ui) {
       { label: "Unencrypted", value: String(plain), cls: plain > 0 ? "warn" : undefined,
         sub: plain > 0 ? "http in your own network" : "every https" },
       { label: "Spent today",
-        value: page.today && page.today.known ? "$" + page.today.costUSD.toFixed(2) : NO_AGE,
+        value: page.today && page.today.known ? money(page.today.costUSD) : NO_AGE,
         sub: page.today && page.today.known ? "on models with a price" : "a model has no price" },
     ]));
   }
@@ -377,20 +377,6 @@ function priceOf(p, m) {
   if (p.free) return { kind: "free" };
   return { kind: "none" };
 }
-
-// money is a price in dollars: two decimals under ten dollars ("$2.50"),
-// up to four for the very small ("$0.0375"), plain above ("$15"), and
-// never in scientific notation.
-export const money = (n) => {
-  if (n === 0) return "$0";
-  // Float dust: 0.0000001 * 1e6 is 0.09999999999999999, a hair under the
-  // 0.1 boundary it was meant to sit on, and the four-decimal branch would
-  // then strip "$0.10" down to "$0.1". Round the dust off first.
-  const r = Math.round(n * 1e6) / 1e6;
-  if (r < 0.1) return "$" + r.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
-  if (r < 10) return "$" + r.toFixed(2);
-  return "$" + (Math.round(r * 100) / 100).toFixed(2).replace(/\.?0+$/, "");
-};
 
 // The open price editor, one at a time: the page closes it whenever the
 // table repaints, so a save or a reload never leaves it hanging over a

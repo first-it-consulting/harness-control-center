@@ -3,6 +3,7 @@ import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.
 import { filterChip, pill, saveBar } from "./components.js";
 import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
+import { fmtNumber } from "./format.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -948,7 +949,7 @@ function limits(ed) {
         help(h, "The sandbox is switched off after this.")),
       h("label", {}, "Most money (USD)", number(ed, "spec.budget.maxCostUSD", { min: "0.01", max: String(l.maxCostUSD), placeholder: String(l.defaults.maxCostUSD) }),
         help(h, "What the model's use may cost. Counted for models the runner has a price for (runner settings).")),
-      h("label", {}, "Most tokens", number(ed, "spec.budget.maxTokens", { min: "1", max: String(l.maxTokens), step: "1", placeholder: l.defaults.maxTokens.toLocaleString("en-US") }),
+      h("label", {}, "Most tokens", number(ed, "spec.budget.maxTokens", { min: "1", max: String(l.maxTokens), step: "1", placeholder: fmtNumber(l.defaults.maxTokens) }),
         help(h, "Text the model reads and writes, in tokens (about ¾ of a word each). Counted for every model."))),
     h("details", {}, h("summary", {}, "Size of the sandbox"),
       h("div", { class: "row" },

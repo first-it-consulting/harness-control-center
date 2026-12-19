@@ -9,6 +9,7 @@ const WHO = { agent: "agent", user: "You", system: "system", supervisor: "superv
 import { TERMINAL } from "./states.js";
 import { renderMarkdown } from "./markdown.js";
 import { ask } from "./ask.js";
+import { fmtCost, fmtNumber } from "./format.js";
 
 const POLL_MS = 1000; // new lines from the agent
 const JOB_MS = 5000; // the job's own state and usage
@@ -199,8 +200,8 @@ export function sessionView(deps, jobPath, job, opts) {
       h("dt", {}, "Model"), h("dd", {}, job.model || "-"),
       h("dt", {}, "State"), h("dd", {}, badge(state)),
       h("dt", {}, "Model usage"), h("dd", {}, usage
-        ? usage.inputTokens.toLocaleString() + " in / " + usage.outputTokens.toLocaleString() + " out" +
-          (usage.costKnown ? " ($" + usage.costUSD.toFixed(4) + ")" : "")
+        ? fmtNumber(usage.inputTokens) + " in / " + fmtNumber(usage.outputTokens) + " out" +
+          (usage.costKnown ? " (" + fmtCost(usage.costUSD) + ")" : "")
         : "-"));
   }
 
