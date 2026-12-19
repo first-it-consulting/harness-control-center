@@ -144,6 +144,14 @@ export async function harnessEditor(ui, name, template, opts) {
     h("button", { type: "button", onclick: () => ed.fileInput.click() }, "Import"),
     ed.fileInput);
   ed.importErr = h("p", { class: "error-text yaml-import-err", hidden: true });
+  // The legend above the defaults view answers the question the view
+  // raises: "do I see all settings?". Its "off" half takes its words from
+  // what the policy engine says of an empty harness - no network access at
+  // all, no credentials, nothing installed, no other agents started - so
+  // the line stays true as the engine's own wording moves.
+  ed.legend = h("p", { class: "muted yaml-legend", hidden: true },
+    "Grey lines are defaults. What is not listed is off: no network access at all, " +
+    "no credentials or secrets, no tools installed, no other agents started.");
   ed.pre = h("pre", { class: "yaml-defaults", hidden: true, "aria-label": "Agent (YAML with defaults)" });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
@@ -168,7 +176,7 @@ export async function harnessEditor(ui, name, template, opts) {
     opts.embed(h("div", { class: "settings-editor" },
       h("div", { class: "editor-switch" },
         h("div", { class: "segmented" }, tabForm, tabYAML)),
-      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.pre), ed.panel),
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.legend, ed.pre), ed.panel),
       ed.bar.el), ed);
   } else {
     show(
@@ -179,7 +187,7 @@ export async function harnessEditor(ui, name, template, opts) {
           name && h("button", { onclick: () => remove(ed) }, "Delete"),
           h("a", { class: "button", href: "#/agents" }, "Back"))),
       h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
-      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.pre), ed.panel));
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.legend, ed.pre), ed.panel));
   }
 
   if (localAdded) changed(ed);
@@ -268,6 +276,7 @@ function syncYamlViews(ed) {
   ed.tools.hidden = !yamlMode;
   ed.text.hidden = !yamlMode || ed.showDefaults;
   ed.pre.hidden = !yamlMode || !ed.showDefaults;
+  ed.legend.hidden = ed.pre.hidden;
   if (!yamlMode) ed.importErr.hidden = true;
 }
 

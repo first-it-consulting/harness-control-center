@@ -940,6 +940,9 @@ textarea.yaml {
    download and the import. The switch's label runs across, not under the
    global column-stacked label. */
 .yaml-tools { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.5rem; }
+/* The legend above the defaults view: one muted line, the question the
+   view raises answered before the lines are read. */
+.yaml-legend { margin: 0.25rem 0 0.5rem; }
 .yaml-def-toggle { display: inline-flex; flex-direction: row; align-items: center; gap: 0.5rem; color: var(--muted); }
 .yaml-import-err { margin: 0.25rem 0 0.5rem; }
 /* The defaults view: the text area's read-only stand-in. The lines a

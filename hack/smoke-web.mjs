@@ -530,9 +530,13 @@ try {
           if (!ta.hidden) bad.push("the text area stayed up beside the defaults view");
           if (!pre.querySelector(".yaml-def")) bad.push("no default-only line is muted");
           if ((pre.textContent || "").indexOf("target: local") < 0) bad.push("the defaults view lacks the effective spec");
+          const legend = document.querySelector("#view .yaml-legend");
+          if (!legend || legend.hidden) bad.push("the legend above the view is missing");
+          else if ((legend.textContent || "").indexOf("Grey lines are defaults.") < 0) bad.push("the legend does not say what grey means");
           sw.click();
           await new Promise((r) => setTimeout(r, 300));
           if (!pre.hidden) bad.push("the defaults view did not close");
+          if (legend && !legend.hidden) bad.push("the legend stayed up with the view closed");
           if (ta.hidden) bad.push("the text area did not come back");
         }
       }

@@ -14020,6 +14020,11 @@ await settle();
 const pre = page.querySelector(".yaml-defaults");
 if (!pre) throw new Error("there is no defaults view");
 if (pre.hidden) throw new Error("the defaults view is hidden");
+// The legend above it answers "do I see all settings?" while the view is on.
+const legend = page.querySelector(".yaml-legend");
+if (!legend) throw new Error("there is no legend above the defaults view");
+if (legend.hidden) throw new Error("the legend is hidden with the view on");
+if (!has(legend, "Grey lines are defaults.")) throw new Error("the legend does not say what grey means: " + legend.textContent);
 if (pre.tagName !== "pre") throw new Error("the defaults view is not read-only");
 if (!ta.hidden) throw new Error("the text area is still shown beside the defaults view");
 // The view is the server's lines, verbatim - the page does not re-implement
@@ -14039,6 +14044,7 @@ sw.checked = false;
 sw.fire("change");
 await settle();
 if (!pre.hidden) throw new Error("the defaults view stayed on");
+if (!legend.hidden) throw new Error("the legend stayed up with the view off");
 if (ta.hidden || ta.value !== EDITED) throw new Error("the text area did not come back");
 
 // --- the download ---
