@@ -147,16 +147,16 @@ export function resumeAllBody(deps, o) {
     names.slice(0, n).join(", ") + (names.length > n ? " +" + (names.length - n) + " more" : "");
   const schedNames = marked.map((s) => s.harness + " (" + s.runner + ")");
   const box = h("input", { type: "checkbox", checked: true, id: "resume-schedules" });
-  // The rare race: the fleet moved between the press and this read, and no
-  // runner is killed any more - only the down ones remain, and they come
-  // back when they answer. The heading says that, and no empty list wears
-  // the sentence about stopping to refuse.
-  const title = killed.length === 0
-    ? "Runners accept jobs again when they answer"
-    : (killed.length === 1 ? "1 runner accepts" : killed.length + " runners accept") + " jobs again";
+  // The heading is the question; the body carries what the answer brings
+  // back. The rare race: the fleet moved between the press and this read,
+  // and no runner is killed any more - only the down ones remain, and the
+  // note below says they come back when they answer, so no empty list
+  // wears a sentence about runners that are not there.
   return h("div", { class: "form-stack" },
-    h("h1", {}, title),
-    killed.length > 0 && h("p", {}, list(killed, 8) + (killed.length === 1 ? " stops refusing new jobs." : " stop refusing new jobs.")),
+    h("h1", {}, "Resume all?"),
+    killed.length > 0 && h("p", {},
+      (killed.length === 1 ? "1 runner accepts" : killed.length + " runners accept") +
+        " jobs again: " + list(killed, 8) + "."),
     down.length > 0 && h("p", { class: "muted" },
       list(down, 8) + " do" + (down.length === 1 ? "es" : "") + " not answer: " +
         (down.length === 1 ? "it accepts" : "they accept") + " jobs again when " +

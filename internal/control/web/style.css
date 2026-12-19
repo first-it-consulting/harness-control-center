@@ -983,6 +983,11 @@ dialog .actions.sticky-foot { position: sticky; bottom: 0; background: var(--sur
   border-top: 1px solid var(--border); padding: 0.75rem 0; margin-top: 0.75rem; }
 .empty { padding: 2rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
 .warn-box { border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
+/* The warn box's links are in-text links, like the cards': the accent
+   colour and no underline until the hover. Without this they wear the
+   browser's own underline and blue, which is no style of this app's. */
+.warn-box a { color: var(--accent); text-decoration: none; }
+.warn-box a:hover, .warn-box a:focus-visible { text-decoration: underline; }
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 /* A field the server would refuse says so under the field, at once. */
 .field-error { color: var(--danger); font-size: 0.85rem; margin: 0.1rem 0 0; }

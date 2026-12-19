@@ -285,8 +285,11 @@ export function mountShell(deps, mount) {
     killBanner.replaceChildren(
       h("p", { class: "kill-banner-line", title: names.join(", ") },
         "Stop all is active: ", n === 1 ? "1 runner refuses" : n + " runners refuse", " new jobs."),
+      // One name for the way back, the same on the banner and the bar: the
+      // dialog it opens is the same dialog. "Accept jobs again" is the
+      // per-runner act's name (the row, the agent's warn box), never this.
       h("div", { class: "actions" },
-        h("button", { class: "primary", type: "button", onclick: () => onResumeAll() }, "Accept jobs again"),
+        h("button", { class: "primary", type: "button", onclick: () => onResumeAll() }, "Resume all…"),
         h("a", { class: "button", href: "#/runners" }, "Runners")));
     killBanner.hidden = false;
   }
@@ -302,6 +305,7 @@ export function mountShell(deps, mount) {
     try { list = await api("GET", "/api/runners"); } catch { list = null; }
     runnersBusy = false;
     if (!Array.isArray(list)) return; // no answer: leave what is painted
+    for (const fn of runnerSubs.slice()) fn(list);
     const killed = list.filter((r) => r && r.status && r.status.killed).map((r) => r.name);
     stopped = killed.length > 0;
     paintStop();
@@ -460,6 +464,15 @@ export function mountShell(deps, mount) {
     return () => { const i = subs.indexOf(fn); if (i >= 0) subs.splice(i, 1); };
   }
   function agentsNow() { return last; }
+
+  // The fleet answer rides the same beat, for pages that show runners of
+  // their own (Home's RUNNERS card): the shell already asks, so a page
+  // never fans the same work out a second time.
+  const runnerSubs = [];
+  function subscribeRunners(fn) {
+    runnerSubs.push(fn);
+    return () => { const i = runnerSubs.indexOf(fn); if (i >= 0) runnerSubs.splice(i, 1); };
+  }
 
   async function refreshAgents() {
     if (busy) return;
@@ -630,8 +643,8 @@ export function mountShell(deps, mount) {
     paintAccount();
   };
 
-  return { view, setActiveNav, refreshAgents, refreshRunners, setOpen, sidebar, subscribeAgents, agentsNow,
-    setBare, setAccountLabel, setBreadcrumb, setDeviceMode, startFoot };
+  return { view, setActiveNav, refreshAgents, refreshRunners, setOpen, sidebar, subscribeAgents, subscribeRunners,
+    agentsNow, setBare, setAccountLabel, setBreadcrumb, setDeviceMode, startFoot };
 
   // setActiveNav lights the sidebar's row for a page. On one agent's page
   // the agent's own sub-row is lit and the "Agents" parent stays plain, as

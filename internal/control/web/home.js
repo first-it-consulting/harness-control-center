@@ -414,7 +414,7 @@ export function homeView(deps, opts) {
     const pay = agentsFailed ? null : a.value;
     const agents = ((pay && pay.agents) || []);
     names = new Set(agents.map((x) => x.name));
-    drawCards(agents, (pay && pay.today) || null, (pay && pay.errors) || {}, agentsFailed);
+    draw(agents, (pay && pay.today) || null, (pay && pay.errors) || {}, agentsFailed);
     drawRecent();
     await fillModels();
   }
@@ -496,6 +496,15 @@ export function homeView(deps, opts) {
     return h("div", { class: "card-head" },
       h("h2", {}, title),
       h("a", { class: "card-link", href: href }, link));
+  }
+
+  // The last draw's inputs, so a repaint that changes only one card's data
+  // (the fleet answer repainting the RUNNERS card) does not lose what the
+  // other cards were told.
+  let lastDraw = null;
+  function draw(agents, today, errors, unreadable) {
+    lastDraw = { agents: agents, today: today, errors: errors, unreadable: unreadable };
+    drawCards(agents, today, errors, unreadable);
   }
 
   function drawCards(agents, today, errors, unreadable) {
@@ -599,11 +608,15 @@ export function homeView(deps, opts) {
           ? h("p", { class: "muted" }, "The runners could not be read.")
           : h("div", { class: "home-runner-list" }, ...runners.map((x) => {
             const live = Boolean(x.status);
+            // A stopped runner is a decision still in force: the red dot
+            // and the word "stopped". A green "busy" here would read as
+            // health while the kill switch holds its jobs.
+            const stopped = live && Boolean(x.status.killed);
             return h("div", { class: "home-runner-row" },
-              dot(h, live ? "g" : "r"),
+              dot(h, !live || stopped ? "r" : "g"),
               h("span", { class: "home-runner-name" }, x.name),
               h("span", { class: "muted home-runner-state" },
-                !live ? "not answering" : busyRunners.has(x.name) ? "busy" : "idle"));
+                !live ? "not answering" : stopped ? "stopped" : busyRunners.has(x.name) ? "busy" : "idle"));
           }))));
   }
 
@@ -894,8 +907,17 @@ export function homeView(deps, opts) {
   function set(payload) {
     const agents = ((payload && payload.agents) || []);
     names = new Set(agents.map((x) => x.name));
-    drawCards(agents, (payload && payload.today) || null, (payload && payload.errors) || {}, false);
+    draw(agents, (payload && payload.today) || null, (payload && payload.errors) || {}, false);
   }
 
-  return { root, load, set };
+  // setRunners takes the fleet answer the shell polls too: the RUNNERS card
+  // follows the kill switch while the page stands open, instead of wearing
+  // the state the page was opened with until it is opened again.
+  function setRunners(list) {
+    if (!Array.isArray(list)) return;
+    runners = list.slice();
+    if (lastDraw) drawCards(lastDraw.agents, lastDraw.today, lastDraw.errors, lastDraw.unreadable);
+  }
+
+  return { root, load, set, setRunners };
 }

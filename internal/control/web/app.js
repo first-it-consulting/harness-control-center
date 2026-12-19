@@ -463,8 +463,11 @@ async function homePage() {
     agentsNow: shell.agentsNow,
   }, { root });
   // The two cards live on the same beat as the sidebar, so they do not go
-  // stale while someone is reading them or deciding what to type.
+  // stale while someone is reading them or deciding what to type. The
+  // RUNNERS card rides the fleet's own beat: a runner stopped after Home
+  // was opened wears "stopped" without a reload.
   onPageLeave(shell.subscribeAgents((d) => page.set(d)));
+  onPageLeave(shell.subscribeRunners((list) => page.setRunners(list)));
   try {
     await page.load();
   } catch (err) {

@@ -1541,6 +1541,115 @@ func TestHomeShowsTheNewLayout(t *testing.T) {
 	runViewTest(t, homeNewBody, map[string]string{"HOME_JS": "home.js"})
 }
 
+// TestHomeRunnerCardStopped pins the Home RUNNERS card's answer to the kill
+// switch: a stopped runner wears the red dot and the word "stopped" - a
+// green "busy" there would read as health while the kill switch holds its
+// jobs. A healthy runner keeps its word.
+func TestHomeRunnerCardStopped(t *testing.T) {
+	runViewTest(t, `
+const { homeView } = await import(new URL("__HOME_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [
+    { name: "held", status: { target: "server:h", killed: true } },
+    { name: "quiet", status: { target: "server:h" } },
+  ];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/agents") return { agents: [], errors: {}, today: { costUSD: 0, tokens: 0, known: true } };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/jobs") return { jobs: [
+    { id: "j1", harness: "ask", runner: "held", state: "running", started: new Date().toISOString() },
+  ] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const deps = {
+  h, api,
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+  plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
+  openConfirm: () => {}, go: () => {}, say: () => {}, fail: () => {},
+  fmtTime: (s) => String(s).slice(11, 16),
+};
+const root = document.createElement("div");
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const rows = () => walk(root).filter((c) => (c.className || "").split(" ").includes("home-runner-row"));
+const held = rows().find((r) => r.textContent.includes("held"));
+if (!held) throw new Error("the card does not list the runner: " + root.textContent.slice(0, 300));
+const dot = walk(held).find((c) => (c.className || "").split(" ").includes("dot"));
+if (!dot || !String(dot.className).split(" ").includes("r")) {
+  throw new Error("a stopped runner's dot is not red: " + (dot ? dot.className : "none"));
+}
+if (!held.textContent.includes("stopped")) throw new Error("the card does not say stopped: " + held.textContent);
+if (held.textContent.includes("busy")) throw new Error("a stopped runner still reads as busy");
+const quiet = rows().find((r) => r.textContent.includes("quiet"));
+if (!quiet || !quiet.textContent.includes("idle")) throw new Error("the healthy runner's word: " + (quiet ? quiet.textContent : "none"));
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+}
+
+// TestHomeRunnerCardFollowsTheKillSwitch pins the card's freshness: the
+// fleet answer the shell already polls repaints the RUNNERS card while the
+// page stands open - a runner stopped after Home was opened wears "stopped"
+// without a reload, and resumed again wears the job's own state back. The
+// page never asks the runners a second time.
+func TestHomeRunnerCardFollowsTheKillSwitch(t *testing.T) {
+	runViewTest(t, `
+const { homeView } = await import(new URL("__HOME_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "held", status: { target: "server:h" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/agents") return { agents: [], errors: {}, today: { costUSD: 0, tokens: 0, known: true } };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/jobs") return { jobs: [
+    { id: "j1", harness: "ask", runner: "held", state: "running", started: new Date().toISOString() },
+  ] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const deps = {
+  h, api,
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+  plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
+  openConfirm: () => {}, go: () => {}, say: () => {}, fail: () => {},
+  fmtTime: (s) => String(s).slice(11, 16),
+};
+const root = document.createElement("div");
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const row = () => walk(root).find((c) => (c.className || "").split(" ").includes("home-runner-row"));
+// The page opened while the fleet accepted jobs and a run is going: busy.
+if (!row() || !row().textContent.includes("busy")) {
+  throw new Error("the opened card does not show busy: " + (row() ? row().textContent : "none"));
+}
+// The fleet answer (the shell's beat, or the act itself) says stopped now.
+view.setRunners([{ name: "held", status: { target: "server:h", killed: true } }]);
+const stopped = row();
+if (!stopped.textContent.includes("stopped")) throw new Error("the card did not follow the stop: " + stopped.textContent);
+if (stopped.textContent.includes("busy")) throw new Error("a stopped runner still reads as busy");
+const dot = walk(stopped).find((c) => (c.className || "").split(" ").includes("dot"));
+if (!dot || !String(dot.className).split(" ").includes("r")) {
+  throw new Error("the dot after the beat is not red: " + (dot ? dot.className : "none"));
+}
+// Resumed: the card wears the job's own state back, not a stale word.
+view.setRunners([{ name: "held", status: { target: "server:h" } }]);
+if (row().textContent.includes("stopped")) throw new Error("the card did not follow the resume");
+if (!row().textContent.includes("busy")) throw new Error("the resumed card lost the job's state: " + row().textContent);
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The wiring is app.js's half: without it the card goes stale again.
+	for _, want := range []string{"subscribeRunners", "page.setRunners"} {
+		if !strings.Contains(string(app), want) {
+			t.Fatalf("app.js no longer wires %s, so Home's RUNNERS card would go stale", want)
+		}
+	}
+}
+
 // TestHomeStacksItsBlocksWithAir checks the stylesheet spaces the hero, the
 // cards row and the recent list 20px apart, as the mockup has them: the
 // blocks must never touch, and Home owns that stack inside its wrapper.
@@ -12777,8 +12886,8 @@ const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.str
 // One runner, nothing paused: the singular words, no checkbox, no note
 // about runners that are not answering.
 build({ killed: ["gpu"], down: [], marked: [] });
-eq(walk(root).find((c) => c.tagName === "h1").textContent, "1 runner accepts jobs again", "the heading");
-if (!hasText(root, "gpu stops refusing new jobs.")) throw new Error("the sentence is missing: " + root.textContent);
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "Resume all?", "the heading is the question");
+if (!hasText(root, "1 runner accepts jobs again: gpu.")) throw new Error("the sentence is missing: " + root.textContent);
 if (walk(root).some((c) => c.tagName === "input")) throw new Error("a checkbox shows with no schedules paused");
 button("Resume all").click();
 eq(answer, true, "Resume all with the box on (the default)");
@@ -12787,7 +12896,8 @@ eq(cancels, 1, "Cancel");
 
 // A long list collapses, and the count stays exact.
 build({ killed: Array.from({ length: 10 }, (_, i) => "r" + i), down: [], marked: [] });
-eq(walk(root).find((c) => c.tagName === "h1").textContent, "10 runners accept jobs again", "the plural heading");
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "Resume all?", "the heading is the question");
+if (!hasText(root, "10 runners accept jobs again:")) throw new Error("the plural sentence is missing: " + root.textContent);
 if (!hasText(root, "+2 more")) throw new Error("the collapsed list does not say how many are hidden");
 if (hasText(root, "r9")) throw new Error("a name past the eighth shows anyway");
 
@@ -12827,8 +12937,8 @@ if (!hasText(root, "poem (gpu), tree (gpu)")) throw new Error("the schedules are
 // runner is killed any more - only the down ones remain. The heading says
 // they come back when they answer, and no empty list wears a sentence.
 build({ killed: [], down: ["late"], marked: [] });
-eq(walk(root).find((c) => c.tagName === "h1").textContent, "Runners accept jobs again when they answer", "the race heading");
-if (hasText(root, "stop refusing new jobs.")) throw new Error("an empty list wears a sentence");
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "Resume all?", "the heading is the question");
+if (hasText(root, "jobs again:")) throw new Error("an empty list wears a sentence");
 console.log("OK");
 `, map[string]string{"ASK_JS": "ask.js"})
 	// The glue app.js cannot be loaded here for: it reads the fleet fresh,
@@ -12874,6 +12984,10 @@ const button = (text) => walk(mount).find((c) => c.tagName === "button" && c.tex
 const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
 const banner = () => byId("kill-banner");
 const stop = () => byId("stop-all");
+// Pages that show runners of their own (Home's RUNNERS card) subscribe to
+// the fleet answer instead of asking again.
+const seen = [];
+const unsubscribe = shell.subscribeRunners((list) => seen.push(list));
 
 // Before the fleet has spoken: red Stop all, no banner.
 if (!stop().textContent.includes("Stop all")) throw new Error("the bar does not start with Stop all: " + stop().textContent);
@@ -12884,6 +12998,9 @@ if (!banner().hidden) throw new Error("the banner shows before anything is stopp
 // way back.
 runners = [{ name: "gpu", status: { killed: true } }, { name: "local", status: {} }];
 await shell.refreshRunners();
+if (seen.length !== 1 || seen[0].length !== 2) {
+  throw new Error("the fleet answer did not reach the subscriber: " + JSON.stringify(seen));
+}
 if (banner().hidden) throw new Error("the banner does not show while a runner refuses jobs");
 if (!banner().textContent.includes("Stop all is active: 1 runner refuses new jobs.")) {
   throw new Error("the banner's words: " + banner().textContent);
@@ -12894,7 +13011,7 @@ if (!hasClass(stop(), "primary") || hasClass(stop(), "danger")) throw new Error(
 if (stop().getAttribute("aria-label") !== "Resume all") throw new Error("the accessible name did not follow");
 
 // Both ways back call onResumeAll, and the kill is never called again.
-button("Accept jobs again").click();
+button("Resume all…").click();
 eq(resumes, 1, "the banner's button");
 stop().click();
 eq(resumes, 2, "the flipped bar");
@@ -12914,13 +13031,19 @@ if (banner().childNodes.length !== 0) throw new Error("the banner keeps its old 
 if (!stop().textContent.includes("Stop all")) throw new Error("the bar did not flip back");
 if (!hasClass(stop(), "danger")) throw new Error("the flipped-back bar is not red");
 
-// A read that fails leaves what is painted.
+// A read that fails leaves what is painted, and tells nobody.
 runners = [{ name: "gpu", status: { killed: true } }];
 await shell.refreshRunners();
 down = true;
 await shell.refreshRunners();
 if (!stop().textContent.includes("Resume all")) throw new Error("a failed read flipped the bar");
 if (banner().hidden) throw new Error("a failed read hid the banner");
+if (seen.length !== 4) throw new Error("a failed read told the subscriber: " + seen.length);
+// Leaving the page stops the subscription.
+down = false;
+unsubscribe();
+await shell.refreshRunners();
+if (seen.length !== 4) throw new Error("the subscription outlived the page: " + seen.length);
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
