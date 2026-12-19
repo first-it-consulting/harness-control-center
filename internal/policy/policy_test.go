@@ -351,12 +351,14 @@ func TestRiskTiers(t *testing.T) {
 			"http://mac-studio.fritz.box:8000", "https://mac-studio.fritz.box:8000", 1), RiskSafe, []string{
 			"its model is on your own network",
 		}},
-		// Without the declaration the router name is just a public-looking
-		// name: both mediums stand, as they did before the declaration
-		// existed.
-		{"router name not declared", base + strings.Replace(modelOnHome, ", local: true", "", 1), RiskMedium, []string{
-			"talks to its model unencrypted (http)",
-			"can reach your private network",
+		// The name itself says home: .fritz.box is reserved for home
+		// routers, so the rating says own-network with no declaration at
+		// all. The declaration still carries names that say nothing
+		// reserved; this one needs it no more.
+		{"home-name model not declared", base + strings.Replace(modelOnHome, ", local: true", "", 1), RiskSafe, []string{
+			"its model is on your own network, unencrypted (http)",
+			"acts with its model's own credential",
+			"reaches its model at mac-studio.fritz.box:8000",
 		}},
 		{"write-me-poem", base + modelOnPublic, RiskSafe, []string{
 			"acts with its model's own credential",
@@ -450,6 +452,7 @@ func TestRiskTiers(t *testing.T) {
 		"hello-offline": {"its model is on your own network"},
 		"declared own-network model, unencrypted": {"its model is on your own network"},
 		"declared own-network model over https":   {"its model is on your own network, unencrypted (http)"},
+		"home-name model not declared":            {"its model is on your own network"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

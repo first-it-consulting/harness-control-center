@@ -1,5 +1,7 @@
 # MCP servers: only the tools a harness names
 
+Status: implemented in #68 (fc1f35b).
+
 - Date: 2026-12-03
 - Status: approved by the user ("passt, schreib es")
 - Extends ADR-0014 (MCP)
@@ -51,7 +53,7 @@ Spec:
 mcp:
   servers:
     - name: gmail
-      url: https://gmail-mcp.internal.alphasix.de/mcp
+      url: https://gmail-mcp.example/mcp
       tools: [search_threads, get_thread, list_labels, add_label, mark_read, create_draft]
 ```
 

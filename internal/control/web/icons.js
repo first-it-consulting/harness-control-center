@@ -43,6 +43,10 @@ const PATHS = {
   plus: "M12 5v14M5 12h14",
   chevron: "M6 9l6 6 6-6",
   chevronUp: "M6 15l6-6 6 6",
+  chevronRight: "M9 6l6 6-6 6",
+  // The reload glyph: a circle with its gap at the top right and the arrow
+  // head that closes it - one path of two subpaths, like the rest.
+  refresh: "M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4",
   dots: "M5 12h.01M12 12h.01M19 12h.01",
   external: "M14 4h6v6M20 4l-9 9M18 13v7H4V6h7",
   check: "M4 12l5 5L20 7",
@@ -56,6 +60,11 @@ const PATHS = {
   pause: "M9 5v14M15 5v14",
   up: "M12 19V5M5 12l7-7 7 7",
   power: "M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10",
+  // The account menu's own glyphs, in the same line style: a padlock for
+  // the password and sessions page, and a door with the arrow leaving it
+  // for logging out.
+  lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
 };
 
 export const ICON_NAMES = Object.keys(PATHS);
@@ -113,4 +122,15 @@ export function icon(name, cls, fill) {
   if (fill) p.setAttribute("fill", "currentColor");
   svg.append(p);
   return svg;
+}
+
+// setIcon redraws an icon() svg with another glyph's path, so a control
+// that wears two states - the theme's moon and sun, the account caret's
+// two directions - swaps in place instead of stacking two svgs and hiding
+// one. Only for the outlined glyphs: the new path carries no fill, and the
+// svg keeps its own stroke settings.
+export function setIcon(svg, name) {
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", PATHS[name] || PATHS.dots);
+  svg.replaceChildren(p);
 }

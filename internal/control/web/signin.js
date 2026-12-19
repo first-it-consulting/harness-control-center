@@ -144,10 +144,10 @@ export function choosePassword(deps) {
   return form;
 }
 
-// signinSettingsView is Settings > Sign-in, on the shell's column: the
-// owner's name, the password (the current one asked for, unless this
-// session came through the link), the signed-in browsers and the way to
-// end any of them, where the paired devices are managed, and the one act
+// signinSettingsView is Settings > Password & sessions, on the shell's
+// column: the owner's name, the password (the current one asked for, unless
+// this session came through the link), the signed-in browsers and the way
+// to end any of them, where the paired devices are managed, and the one act
 // that ends every browser session at once - the paired devices stay.
 // deps add say and onSignedOut to the usual ui: the last one lands the
 // app on the sign-in page when this browser was one of them.
@@ -155,7 +155,7 @@ export async function signinSettingsView(ui) {
   const { h, api, set, show, fail, say, onSignedOut } = ui;
   // The cards are the section's own children, so the column's gap is the
   // air between them; a wrapper slot would stack them touching.
-  const head = pageHeader(h, "Sign-in", "The password that signs you in, and a way to end every browser session at once.");
+  const head = pageHeader(h, "Password & sessions", "The password that signs you in, and a way to end every browser session at once.");
   const root = h("section", { class: "signin-root" });
   show(root);
   set(root, head, h("div", { class: "muted" }, "Asking the Control Center…"));

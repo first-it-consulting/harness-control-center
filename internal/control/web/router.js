@@ -10,7 +10,8 @@ const CRUMB = {
   home: "Home", agents: "Agents", agent: "Agent", runs: "Runs", runners: "Runners",
   runner: "Runner", models: "Models", network: "Network", credentials: "Secrets & variables",
   tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", devices: "Devices",
-  settings: "Settings", "signin-settings": "Sign-in",
+  settings: "Settings", "signin-settings": "Password & sessions",
+  "account-security": "Password & sessions",
   "mcp-servers": "MCP servers", "mcp-server": "MCP server",
 };
 
@@ -26,8 +27,9 @@ const GROUP_OF = {
   runners: "Setup", runner: "Setup", models: "Setup", network: "Setup",
   "mcp-servers": "Setup", "mcp-server": "Setup",
   credentials: "Setup", tools: "Setup", settings: "Setup",
-  // Devices and Sign-in belong to the account, not to a sidebar group.
-  devices: "Account", "signin-settings": "Account",
+  // Devices and Password & sessions belong to the account, not to a
+  // sidebar group.
+  devices: "Account", "signin-settings": "Account", "account-security": "Account",
   dashboard: "Observability", usage: "Observability",
 };
 
@@ -96,8 +98,11 @@ export function resolveRoute(hash, views) {
     // old "#/settings/<page>" bookmark lands on that page now; the bare hub
     // (and anything else under it) lands on the first setup page.
     settings: () => views.redirect(Object.hasOwn(SETTINGS_HOME, parts[1]) ? SETTINGS_HOME[parts[1]] : "#/runners"),
-    // Settings > Sign-in: the password and signing every browser out.
+    // Settings > Password & sessions: the password and signing every
+    // browser out. The alias the page is also known by lands on the same
+    // one.
     "signin-settings": () => views.signinSettings(),
+    "account-security": () => views.redirect("#/signin-settings"),
   };
   // Object.hasOwn, so a hash like "#/toString" cannot reach a member of
   // Object.prototype through the table.

@@ -1,5 +1,7 @@
 # Live agents and supervisors
 
+Status: supervisors implemented in #56, #57, #58 and #63 (head 1c050ff); live agents (sessions) in #95 (3fb9ac6).
+
 - Date: 2026-12-01
 - Status: step 1 (live sessions) implemented on branch `feat/live-sessions` (ADR-0022). Step 2 (supervisors) and step 3 (reaching a runner from elsewhere) are not started.
 - Bean: none yet (one bean per step once approved)

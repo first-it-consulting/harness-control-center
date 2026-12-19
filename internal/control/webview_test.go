@@ -116,6 +116,7 @@ eq(at("#/mcp-servers"), "mcpServers", "the MCP servers list");
 eq(at("#/mcp-server/github"), "mcpServer github undefined", "an MCP server");
 eq(at("#/mcp-server/github/tools"), "mcpServer github tools", "an MCP server's tab");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
+eq(at("#/account-security"), "redirect #/signin-settings", "the account-security alias");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "usage", "the dashboard route");
 eq(at("#/usage"), "redirect #/dashboard", "the old address redirects");
@@ -142,6 +143,7 @@ eq(cr(["mcp-server", "github"]), "Setup › MCP servers › github", "an MCP ser
 eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "the tab stays out of the crumb");
 eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
 eq(cr(["devices"]), "Account › Devices", "the account's crumb");
+eq(cr(["signin-settings"]), "Account › Password & sessions", "the password page's crumb");
 eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
@@ -229,6 +231,103 @@ if (!quiet || quiet.textContent.includes("(")) {
 }
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestShellSidebarStateDotsAndWords pins the fix for the green dot that
+// read as "running": the dot is the agent's state - green runs, yellow
+// waits for you, red ended badly, grey is idle - and the states whose grey
+// or green dot can be misread wear their word at the row's end, "idle",
+// "running" and "scheduled". The list's Last run pill asks the same
+// agentState, and this test holds both surfaces to the same dot for every
+// agent.
+func TestShellSidebarStateDotsAndWords(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const { lastRun } = await import(new URL("__AGENTS_JS__"));
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const AG = (name, extra) => Object.assign(
+  { name, description: "", risk: "low", target: "server:h", status: "idle" }, extra);
+// The fold shows what waits, what runs and five of the rest, so the states
+// come in two sets that each fit the fold whole.
+const set1 = [
+  AG("go", { status: "running", jobState: "running" }),
+  AG("wait", { status: "needs_you", waiting: 2, approvals: 1, jobState: "awaiting_approval" }),
+  AG("bad", { status: "failed", jobState: "failed" }),
+  AG("done", { jobState: "succeeded" }),
+  AG("fresh", {}),
+];
+const set2 = [
+  AG("slow", { jobState: "timed_out" }),
+  AG("stopped", { jobState: "cancelled" }),
+  AG("nightly", { status: "scheduled" }),
+  AG("lost", { status: "unknown" }),
+];
+let agents = set1;
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+await shell.refreshAgents();
+const rows = () => {
+  const out = [];
+  const walk = (el) => { for (const c of el.childNodes || []) { if (hasClass(c, "nav-agent")) out.push(c); walk(c); } };
+  walk(mount);
+  return out;
+};
+const rowOf = (name) => rows().find((r) => (r.childNodes[1] && r.childNodes[1].textContent || "").startsWith(name));
+const wordOf = (r) => {
+  for (const c of r.childNodes || []) if (hasClass(c, "nav-state")) return c.textContent;
+  return null;
+};
+// name: [sidebar dot, sidebar word, list pill's dot, list pill's word]
+const want = {
+  go: ["g", "running", "g", "running"],
+  wait: ["y", null, "y", "needs you"],
+  bad: ["r", null, "r", "failed"],
+  done: ["n", "idle", "n", "succeeded"],
+  fresh: ["n", "idle", "n", "never ran"],
+  slow: ["r", null, "r", "ran out of time"],
+  stopped: ["r", null, "r", "failed"],
+  nightly: ["n", "scheduled", "n", "scheduled"],
+  lost: ["n", null, "n", "cannot tell"],
+};
+const check = (list) => {
+  for (const a of list) {
+    const [dotWant, wordWant, pillDot, pillWord] = want[a.name];
+    const r = rowOf(a.name);
+    if (!r) throw new Error("no row for " + a.name + " in the sidebar");
+    if (!hasClass(r.childNodes[0], "dot") || !hasClass(r.childNodes[0], dotWant)) {
+      throw new Error(a.name + "'s dot is " + r.childNodes[0].className + ", want dot " + dotWant);
+    }
+    const w = wordOf(r);
+    if (wordWant === null ? w !== null : w !== wordWant) {
+      throw new Error(a.name + "'s word is " + w + ", want " + wordWant);
+    }
+    const pill = lastRun(a);
+    if (pill[1] !== pillWord || pill[2] !== pillDot) {
+      throw new Error(a.name + "'s pill is " + pill.join("/") + ", want " + pillWord + "/" + pillDot);
+    }
+    if (pill[2] !== dotWant) {
+      throw new Error(a.name + ": the sidebar says " + dotWant + " and the list says " + pill[2]);
+    }
+  }
+};
+check(set1);
+agents = set2;
+await shell.refreshAgents();
+check(set2);
+// The lit row keeps its light and its word.
+agents = set1;
+await shell.refreshAgents();
+shell.setActiveNav("agent", "done");
+const lit = rows().find((r) => hasClass(r, "active"));
+if (!lit || wordOf(lit) !== "idle") {
+  throw new Error("the lit row lost its word: " + (lit ? lit.textContent : "no lit row"));
+}
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js", "AGENTS_JS": "agents.js"})
 }
 
 // TestDrawerCloses checks that a drawer a person opened on a narrow screen
@@ -352,7 +451,12 @@ const rows = [];
     if (c.childNodes) w(c);
   }
 })(mount);
-const names = rows.map((r) => (r.textContent || "").trim());
+// The order test reads the row's name, not its whole text: the state word
+// at the row's end is part of the row, but not of the order.
+const names = rows.map((r) => {
+  const n = r.childNodes.find((c) => hasClass(c, "nav-name"));
+  return ((n ? n.textContent : r.textContent) || "").trim();
+});
 if (names.join(",") !== "newest,earlier,undated") {
   throw new Error("the Recent list is not ordered by the instant: " + names.join(",") +
     " (10:00+01:00 is 09:00, so it is older than 09:30Z)");
@@ -1924,8 +2028,9 @@ if (find(mount2, ".nav-name").childNodes.some((c) => c.tagName === "img")) {
   throw new Error("an agent name became an element");
 }
 
-// The dot colour follows the run's outcome: green for a good run, red for a
-// failed one, yellow for waiting, grey for never ran or unreadable.
+// The dot colour is the agent's state: green runs, yellow waits for you,
+// red ended badly, grey is idle. A good run is not a running one, so "done"
+// wears grey - the old green read as "running" to everyone it met.
 const mount9 = document.createElement("body");
 const shell9 = mountShell({ ...deps, api: async () => ({
   agents: [
@@ -1950,7 +2055,7 @@ const dotOf = {};
 for (const r of rowsOf(find(mount9, ".nav-fold-box"))) {
   dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
 }
-for (const [nm, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
+for (const [nm, want] of [["done", "n"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
   if (!(dotOf[nm] || "").split(" ").includes(want)) {
     throw new Error("the dot for " + nm + " is " + dotOf[nm] + ", want " + want);
   }
@@ -2047,14 +2152,14 @@ if (!logouted) throw new Error("the button did not reach onLogout");
 }
 
 // The foot wears the signed-in face: the owner's name from the Control
-// Center's own setting, the initials it reduces to, and the small second
-// line naming what the menu holds.
+// Center's own setting, the initials it reduces to, and the role under
+// the name - "Owner" on the browser, "Paired device" on a phone.
 {
   const foot = find(sidebar, ".account");
   if (!hasText(foot, "HW")) throw new Error("the foot does not wear the owner's name: " + foot.textContent);
   const av = find(foot, ".avatar");
   if (!av || av.textContent !== "HW") throw new Error("the avatar is not the name's initials: " + (av && av.textContent));
-  if (!hasText(foot, "Devices · Sign-in")) throw new Error("the foot does not name its menu: " + foot.textContent);
+  if (!hasText(foot, "Owner")) throw new Error("the foot does not wear the role: " + foot.textContent);
 
   const m4 = document.createElement("body");
   mountShell({ ...deps, deviceName: "My Phone" }, m4);
@@ -2062,6 +2167,7 @@ if (!logouted) throw new Error("the button did not reach onLogout");
   if (!hasText(foot4, "My Phone")) throw new Error("a paired device does not show its own name");
   const av4 = find(foot4, ".avatar");
   if (av4.textContent !== "MP") throw new Error("the device avatar is " + av4.textContent);
+  if (!hasText(foot4, "Paired device")) throw new Error("a paired device does not say so: " + foot4.textContent);
 }
 // With no name readable - an unreachable Control Center, or none set - the
 // browser face is "You".
@@ -2244,14 +2350,15 @@ if (!hasText(root, "Showing 26–30 of 30")) throw new Error("the next page does
 console.log("OK");
 `
 
-// TestConnectionsHideModels checks the Connections dialog's "Models"
-// section: it fetches only when asked; the offered models come first,
-// each with an "In pickers" toggle that is ON while the model is not
-// hidden; the dropped ones follow in a closed fold "Not chat models
-// (n)", greyed with the server's word and without a toggle; saving
-// writes exactly the hidden ids - and a save that never fetched keeps
-// the connection's list as it was.
-func TestConnectionsHideModels(t *testing.T) {
+// TestModelsListSwitches checks the Models tab's switches and the
+// slimmed dialog: every model the connection lists wears a "Show in
+// model picker" switch that saves at once (the hide list goes out with
+// the providers, no save bar) and says so in a short note; a refused
+// save puts the switch back and shows the error; a hidden model the
+// server no longer lists wears a quiet "no longer offered" row whose
+// switch can clean it up; the dialog itself has no Models section any
+// more, and saving a connection keeps its hide list as it is.
+func TestModelsListSwitches(t *testing.T) {
 	runViewTest(t, modelsBody, map[string]string{"MODELS_JS": "models.js"})
 }
 
@@ -2259,10 +2366,13 @@ func TestConnectionsHideModels(t *testing.T) {
 // it: the head with its add button, the bordered strip of four stats, the
 // three tabs, and the Models tab's table grouped under its connections -
 // a group row per connection saying what it is, with the lock when it
-// speaks plain http, the models under it with their price, their users
-// and their status, a connection that does not answer wearing a quiet row
-// of its own, and the foot counting the models. The Connections tab wears
-// the connection rows, the Prices tab what the runners charge.
+// speaks plain http, the models under it with their price - the person's
+// override, a provider's report, a free connection, or no price - their
+// users and their status, a connection that does not answer wearing a
+// quiet row of its own, and the foot counting the models. The price cell
+// opens the editor the person's own price is set and cleared with, and the
+// dialog wears the free switch. The Connections tab wears the connection
+// rows; there is no Prices tab any more (ADR-0030).
 func TestModelsPageGroupsAndTabs(t *testing.T) {
 	runViewTest(t, modelsPageBody, map[string]string{"MODELS_JS": "models.js"})
 }
@@ -2287,14 +2397,33 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 let putBody = null;
 
 const PROVIDERS = [
-  { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [], usedModels: [] },
-  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [], usedModels: [] },
-  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [], usedModels: [] },
+  // mlx-server hides one model it still lists and one the server no
+  // longer lists at all; the table wears a switch for both.
+  { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [],
+    hiddenModels: ["mlx-community/gemma-4-12b-it-4bit", "gone-model"] },
+  // litellm-claude carries the person's own price on one model; omlx is
+  // marked free, so its models cost nothing.
+  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [],
+    prices: { "claude-sonnet-5-5": { input: 3, output: 15 } } },
+  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [], free: true },
+  { name: "dead-end", type: "other", url: "https://dead.invalid", local: false, private: false, usedBy: [] },
 ];
+// The manage view: everything each connection lists, in the server's
+// order (sorted by id), with the capabilities hint where the server
+// gives one and the price it reports where it reports one.
 const MODELS = {
-  "mlx-server": [{ id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" }, { id: "mlx-community/gemma-4-12b-it-4bit" }],
-  "litellm-claude": [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }],
+  "mlx-server": [
+    { id: "Runpod/FLUX.2-klein-4B-mflux-4bit", kind: "image" },
+    { id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" },
+    { id: "mlx-community/gemma-4-12b-it-4bit" },
+  ],
+  "litellm-claude": [
+    { id: "claude-opus-5-5", price: { input: 5, output: 25 }, priceSource: "litellm" },
+    { id: "claude-sonnet-5-5" },
+  ],
+  "omlx": [{ id: "qwen3:8b" }],
 };
+let failed = [];
 const api = async (method, path, body) => {
   if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
   if (path === "/api/credentials") return { credentials: [] };
@@ -2304,24 +2433,22 @@ const api = async (method, path, body) => {
     { name: "tree-version", model: "claude-opus-5-5" },
   ];
   if (path === "/api/agents") return { today: { costUSD: 0.41, tokens: 1200, known: true } };
-  if (path === "/api/runners") return [{ name: "mac" }, { name: "server" }];
-  // The settings answer is the runner's envelope: settings and bounds.
-  if (path === "/api/runners/mac/settings") return { settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 } } }, bounds: {} };
-  if (path === "/api/runners/server/settings") return {
-    settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 }, "claude-sonnet-5-5": { input: 3, output: 15 } } },
-    bounds: {},
-  };
   if (path === "/api/providers" && method === "PUT") {
     putBody = body;
     for (const p of body.providers) {
       const held = PROVIDERS.find((x) => x.name === p.name);
-      if (held) held.disabled = Boolean(p.disabled);
+      if (held) {
+        held.disabled = Boolean(p.disabled);
+        held.hiddenModels = p.hiddenModels;
+        held.prices = p.prices;
+        held.free = p.free;
+      }
     }
     return { providers: PROVIDERS.map((p) => ({ ...p })) };
   }
-  if (method === "POST" && path === "/api/providers/omlx/models") throw new Error("connection refused");
-  const m = /^\/api\/providers\/([^/]+)\/models$/.exec(path);
-  if (method === "POST" && m) return { models: MODELS[m[1]] || [] };
+  if (method === "POST" && path === "/api/providers/dead-end/models?view=manage") throw new Error("connection refused");
+  const m = /^\/api\/providers\/([^/]+)\/models\?view=manage$/.exec(path);
+  if (method === "POST" && m) return { models: (MODELS[m[1]] || []).map((x) => ({ ...x })) };
   throw new Error("unexpected call " + method + " " + path);
 };
 const append = (el, kids) => {
@@ -2339,7 +2466,7 @@ const ui = {
     globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
   },
   say: () => {},
-  fail: (err) => { throw err; },
+  fail: (err) => { failed.push(err); },
   badge: (t) => h("span", { class: "badge" }, String(t)),
 };
 const dialog = document.createElement("dialog");
@@ -2360,24 +2487,27 @@ if (!h1 || h1.textContent !== "Models") throw new Error("the head is not titled 
 if (!hasText(head, "The language models your agents may think with")) throw new Error("the head has no lead");
 if (!byTag(head, "button").some((b) => b.textContent === "+ Add connection")) throw new Error("the head has no add button");
 
-// The stats: connections on and off, models offered and used, the
-// unencrypted ones in the warn colour, and today's spend.
+// The stats: connections on and off, models offered (the listed ones
+// minus the hidden ones) and used, the unencrypted ones in the warn
+// colour, and today's spend.
 const stats = root.childNodes[1];
 const vals = byTag(stats, "b").map((b) => b.textContent);
-if (vals.join("/") !== "3/4/2/$0.41") throw new Error("the stats read " + vals.join("/"));
+// The Models figure counts what the connections list, hidden ones
+// included; the sub says how many of them the pickers carry.
+if (vals.join("/") !== "4/6/2/$0.41") throw new Error("the stats read " + vals.join("/"));
 if (cls(byTag(stats, "b")[2]) !== "warn") throw new Error("the unencrypted stat does not warn");
-for (const sub of ["2 on, 1 switched off", "used by 3 agents", "http in your own network", "on models with a price"]) {
+for (const sub of ["3 on, 1 switched off", "5 in the picker · used by 3 agents", "http in your own network", "on models with a price"]) {
   if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
 }
 
-// The tabs, with Models the one picked.
+// The tabs, with Models the one picked. There is no Prices tab: the
+// prices are a column of the model rows (ADR-0030).
 const tabBar = root.childNodes[2];
 const tabBtns = byTag(tabBar, "button").map((b) => b.textContent);
-if (tabBtns.join("/") !== "Models/Connections/Prices") throw new Error("the tabs read " + tabBtns.join("/"));
+if (tabBtns.join("/") !== "Models/Connections") throw new Error("the tabs read " + tabBtns.join("/"));
 if (!cls(byTag(tabBar, "button")[0]).includes("active")) throw new Error("Models is not the picked tab");
 const modelsPanel = root.childNodes[3];
 const connPanel = root.childNodes[4];
-const pricesPanel = root.childNodes[5];
 
 // The Models tab: a group row per connection, the models under it, the
 // unanswered connection wearing a quiet row of its own, and the foot
@@ -2387,34 +2517,168 @@ if (!byTag(modelsPanel, "input").some((i) => i.getAttribute("placeholder") === "
 }
 const trs = byTag(modelsPanel, "tr");
 const grp = trs.filter((t) => cls(t).includes("grp-row"));
-if (grp.length !== 3) throw new Error("there are " + grp.length + " group rows, not 3");
+if (grp.length !== 4) throw new Error("there are " + grp.length + " group rows, not 4");
 if (!hasText(grp[0], "mlx-server") || !hasText(grp[0], "LiteLLM · http://mac.home:11234 · your network")) {
   throw new Error("the first group row does not say what it is");
 }
 if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the http connection has no lock");
 if (byTag(grp[1], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the https connection wears a lock");
+// The green mirror: an https group wears an "encrypted" chip in the ok
+// tone, the http one the amber "unencrypted".
+if (!byTag(grp[1], "span").some((s) => s.textContent === "encrypted" && cls(s).includes("ok"))) throw new Error("the https connection wears no encrypted chip");
+if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted" && cls(s).includes("warn"))) throw new Error("the http connection's lock is not in the warn tone");
+// The folded row counts the offered models only: mlx-server lists three
+// and hides a leftover it no longer offers, so the row says three.
+byTag(grp[0], "button").filter((b) => cls(b).includes("grp-toggle"))[0].click();
+await settle();
+const grp0f = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+if (!hasText(grp0f, "· 3 models")) throw new Error("the folded row counts wrong: " + grp0f.textContent);
+byTag(grp0f, "button").filter((b) => cls(b).includes("grp-toggle"))[0].click();
+await settle();
 if (!hasText(grp[2], "switched off")) throw new Error("the switched-off group does not say so");
 const rows = trs.filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
-if (rows.length !== 5) throw new Error("there are " + rows.length + " model rows, not 5");
-if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the unanswered row is not dimmed");
-if (!hasText(rows[4], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
-if (!hasText(modelsPanel, "$5.00 / $25.00")) throw new Error("the priced model has no price");
+if (rows.length !== 8) throw new Error("there are " + rows.length + " model rows, not 8");
+if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the switched-off connection's row is not dimmed");
+if (!hasText(rows[7], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
+// The price column, first hit wins: the provider's report, the person's
+// override, a free connection, and no price at all.
+if (!hasText(modelsPanel, "$5.00 / $25 · from LiteLLM")) throw new Error("the reported price is not worn");
+if (!hasText(modelsPanel, "$3.00 / $15 · set by you")) throw new Error("the person's price is not worn");
+if (!hasText(modelsPanel, "free")) throw new Error("the free connection's model does not say free");
 if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
 if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
 if (!hasText(modelsPanel, "answering") || !hasText(modelsPanel, "not answering")) throw new Error("the status column does not say");
-if (!hasText(modelsPanel, "Showing 1–5 of 5")) throw new Error("the foot does not count the models");
+if (!hasText(modelsPanel, "Showing 1–8 of 8")) throw new Error("the foot does not count the models");
+
+// The blank-row regression: every model row names its model - the cell
+// is never empty, whatever the server answered.
+for (const t of rows) {
+  if (hasText(t, "The connection did not answer")) continue;
+  const cell = byTag(t, "td")[0];
+  if (!(cell.textContent || "").trim()) throw new Error("a model row wears no name: " + t.textContent);
+}
+
+// The "Show in model picker" column: a switch on every model row, none
+// on the unanswered one; the hidden model's switch is off; the gone
+// model wears a quiet "no longer offered" row with its switch (off, so
+// it can be cleaned up); the server's word rides beside the name as a
+// quiet chip; a switched-off connection's switch is disabled.
+const ths = byTag(modelsPanel, "th").map((t) => (t.textContent || ""));
+if (!ths.includes("Show in model picker")) throw new Error("the table has no show-in-picker column");
+const switches = byTag(modelsPanel, "input").filter((i) => cls(i) === "switch");
+if (switches.length !== 7) throw new Error("there are " + switches.length + " switches, not 7");
+if (byTag(rows[7], "input").length !== 0) throw new Error("the unanswered row wears a switch");
+const rowSwitch = (t) => byTag(t, "input").filter((i) => cls(i) === "switch")[0];
+const gemmaRow = rows.find((t) => hasText(t, "gemma-4-12b"));
+if (!gemmaRow) throw new Error("the hidden model has no row");
+if (rowSwitch(gemmaRow).checked !== false) throw new Error("the hidden model's switch is on");
+const goneRow = rows.find((t) => hasText(t, "gone-model"));
+if (!goneRow) throw new Error("the gone model has no row");
+if (!hasText(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
+if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+  throw new Error("the gone row's name is not quiet");
+}
+if (rowSwitch(goneRow).checked !== false) throw new Error("the gone model's switch is on");
+// A model that is no longer offered has no price and no users to speak
+// of: both cells are dashes.
+const goneCells = byTag(goneRow, "td");
+if (goneCells[2].textContent.trim() !== "—" || goneCells[3].textContent.trim() !== "—") {
+  throw new Error("the gone row's price and users are not dashes: " + goneCells[2].textContent + " / " + goneCells[3].textContent);
+}
+if (!byTag(rows[0], "span").some((s) => cls(s).includes("kind-chip") && s.textContent === "image")) {
+  throw new Error("the image model wears no chip");
+}
+if (rowSwitch(rows[6]).getAttribute("disabled") === null) throw new Error("the switched-off connection's switch is not disabled");
 
 // The Connections tab wears the connection rows with their switches.
 byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
 if (modelsPanel.hidden !== true || connPanel.hidden !== false) throw new Error("the Connections tab did not open");
 if (!hasText(connPanel, "Edit")) throw new Error("the Connections tab has no Edit buttons");
 if (!byTag(connPanel, "input").some((i) => cls(i) === "switch")) throw new Error("the connection rows have no switch");
+// The encryption badges, by their exact words: "encrypted" sits inside
+// "unencrypted", so a substring check would prove nothing.
+const badges = byTag(connPanel, "span").filter((s) => cls(s).split(" ").includes("badge")).map((s) => s.textContent);
+if (!badges.includes("encrypted") || !badges.includes("unencrypted")) throw new Error("the connection rows miss the encryption badges: " + badges.join(","));
 
-// The Prices tab wears what the runners charge.
-byTag(tabBar, "button").find((b) => b.textContent === "Prices").click();
-if (pricesPanel.hidden !== false) throw new Error("the Prices tab did not open");
-if (!hasText(pricesPanel, "claude-opus-5-5") || !hasText(pricesPanel, "mac, server")) throw new Error("the prices miss a model or its runners");
-if (!hasText(pricesPanel, "$3.00") || !hasText(pricesPanel, "$15.00")) throw new Error("the prices miss a price");
+// The price cell opens the editor: the person's own price, with Save and
+// Clear. A number outside the bound is refused and the cell is left alone;
+// a saved price is worn by the cell and stored on the connection; Clear
+// gives it back to the other sources.
+const cellOf = (row) => byTag(row, "span").find((s) => cls(s).split(" ").includes("price-cell"));
+// The rows are re-found each time: a save repaints the table, and the old
+// rows are detached husks.
+const rowsNow = () => byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+const rowOf = (id) => rowsNow().find((t) => hasText(t, id));
+const sonnetRow = rowOf("claude-sonnet-5-5");
+const sonnetCell = cellOf(sonnetRow);
+sonnetCell.click();
+const popOf = (cell) => byTag(cell, "span").find((s) => cls(s).split(" ").includes("price-pop"));
+const pricePop = popOf(sonnetCell);
+if (!pricePop) throw new Error("the price cell does not open its editor");
+const labs = byTag(pricePop, "label").map((l) => l.textContent);
+if (!labs.includes("In") || !labs.includes("Out")) throw new Error("the editor's boxes are not labelled: " + labs.join(","));
+const inBox = byTag(sonnetCell, "input").filter((i) => cls(i).split(" ").includes("price-in"))[0];
+const outBox = byTag(pricePop, "input").filter((i) => cls(i).split(" ").includes("price-out"))[0];
+if (inBox.value !== "3" || outBox.value !== "15") throw new Error("the editor does not wear the price: " + inBox.value + " / " + outBox.value);
+inBox.value = "-1";
+byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
+if (failed.length !== 1) throw new Error("a negative price was not refused");
+if (popOf(sonnetCell) !== pricePop) throw new Error("a refused save closed the editor");
+inBox.value = "4";
+outBox.value = "20";
+byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
+await settle();
+await settle();
+const saved = putBody && putBody.providers.find((p) => p.name === "litellm-claude");
+if (!saved || !saved.prices || !saved.prices["claude-sonnet-5-5"] ||
+    saved.prices["claude-sonnet-5-5"].input !== 4 || saved.prices["claude-sonnet-5-5"].output !== 20) {
+  throw new Error("the saved price is not in the PUT: " + JSON.stringify(putBody));
+}
+const cell2 = cellOf(rowOf("claude-sonnet-5-5"));
+if (!hasText(cell2, "$4.00 / $20 · set by you")) throw new Error("the saved price is not worn: " + cell2.textContent);
+cell2.click();
+const pop2 = popOf(cell2);
+if (!pop2) throw new Error("the saved price's cell does not open its editor");
+if (!byTag(pop2, "button").some((b) => b.textContent === "Clear")) throw new Error("the editor has no Clear for a price of yours");
+byTag(pop2, "button").find((b) => b.textContent === "Clear").click();
+await settle();
+await settle();
+const cell3 = cellOf(rowOf("claude-sonnet-5-5"));
+if (!hasText(cell3, "no price · token budget only")) throw new Error("Clear did not give the price back: " + cell3.textContent);
+// The reported price's editor wears no Clear: there is no override to clear.
+const opusCell = cellOf(rowOf("claude-opus-5-5"));
+opusCell.click();
+if (byTag(popOf(opusCell), "button").some((b) => b.textContent === "Clear")) throw new Error("a reported price wears a Clear");
+// Cancel, Escape and a click outside all close the editor, and the cell
+// wears its words again: the card is placed over the rows, never in them.
+const opusPop = popOf(opusCell);
+if (!byTag(opusPop, "button").some((b) => b.textContent === "Cancel")) throw new Error("the editor has no Cancel");
+byTag(opusPop, "button").find((b) => b.textContent === "Cancel").click();
+if (popOf(opusCell)) throw new Error("Cancel did not close the editor");
+opusCell.click();
+fireKey("Escape");
+if (popOf(opusCell)) throw new Error("Escape did not close the editor");
+opusCell.click();
+for (const fn of document.listeners.click || []) fn({ target: document.body });
+if (popOf(opusCell)) throw new Error("a click outside did not close the editor");
+
+// The dialog wears the free switch, and the connection's free mark
+// round-trips through it: switched off, the connection's models wear no
+// price any more.
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+const editBtns = byTag(connPanel, "button").filter((b) => b.textContent === "Edit");
+editBtns[2].click();
+const freeLabel = byTag(dialog, "label").find((l) => hasText(l, "Free - runs on my own hardware"));
+if (!freeLabel) throw new Error("the dialog has no free switch");
+const freeBox = byTag(freeLabel, "input")[0];
+if (freeBox.checked !== true) throw new Error("the free connection's switch is off");
+freeBox.checked = false;
+byTag(dialog, "form")[0].fire("submit", { preventDefault() {} });
+await settle();
+await settle();
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+const qwenCell = cellOf(rowOf("qwen3:8b"));
+if (!hasText(qwenCell, "no price · token budget only")) throw new Error("the freed connection's model still says free: " + qwenCell.textContent);
 
 // A switch on the Connections tab saves and repaints: the connection
 // comes on, its models answer again, and the stats follow.
@@ -2424,7 +2688,7 @@ sw.checked = true;
 sw.fire("change");
 await settle();
 if (!putBody) throw new Error("the switch did not save");
-if (!hasText(stats, "3 on")) throw new Error("the stats did not follow the switch");
+if (!hasText(stats, "4 on")) throw new Error("the stats did not follow the switch");
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
 if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
 const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
@@ -2436,7 +2700,7 @@ if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the
 // connection and the models under it.
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
 const groups = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
-if (groups.length !== 3) throw new Error("there are " + groups.length + " group rows, not 3");
+if (groups.length !== 4) throw new Error("there are " + groups.length + " group rows, not 4");
 const dots = groups.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
 if (dots.some((d) => !d)) throw new Error("a group row wears no menu");
 // The model rows wear none.
@@ -2448,24 +2712,28 @@ dots[0].click();
 let pop = document.body.querySelectorAll(".row-pop-layer")[0];
 if (!pop) throw new Error("the row menu did not open");
 let labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
-if (labels.join("|") !== "Edit connection|Switch off connection|Remove connection") {
+if (labels.join("|") !== "Edit connection|Reload models|Switch off connection|Remove connection") {
   throw new Error("the menu is wrong: " + labels.join("|"));
 }
 if (!pop.querySelectorAll(".row-pop-div").length) throw new Error("Remove connection sits above the divider");
-if (!pop.querySelectorAll(".row-menu-item")[2].classList.contains("danger")) throw new Error("Remove connection is not destructive");
+if (!pop.querySelectorAll(".row-menu-item")[3].classList.contains("danger")) throw new Error("Remove connection is not destructive");
 // The switch acts: it saves, the page repaints and the word flips to the
 // other one.
-pop.querySelectorAll(".row-menu-item")[1].click();
+pop.querySelectorAll(".row-menu-item")[2].click();
 await settle();
 const groups2 = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
 const dots2 = groups2.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
 dots2[0].click();
 pop = document.body.querySelectorAll(".row-pop-layer")[0];
 labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
-if (labels[1] !== "Switch on connection") throw new Error("the switch did not flip: " + labels[1]);
+if (labels[2] !== "Switch on connection") throw new Error("the switch did not flip: " + labels[2]);
 // Edit opens the connection's dialog.
 pop.querySelectorAll(".row-menu-item")[0].click();
 if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
+// The dialog is slim: the Models section is gone - the list and its
+// switches live in the tab, and nothing in the dialog fetches models.
+if (hasText(dialog, "Show models")) throw new Error("the dialog still has the Show models button");
+if (byTag(dialog, "h3").some((x) => (x.textContent || "") === "Models")) throw new Error("the dialog still has a Models heading");
 // The declaration wears its label and its plain help, and sits by the URL
 // it describes, not under "Advanced": a newcomer typing an http address
 // meets it where the clear text is (ADR-0028).
@@ -3964,6 +4232,173 @@ func TestToolsPageLists(t *testing.T) {
 	runViewTest(t, toolsBody, map[string]string{"TOOLS_JS": "tools.js"})
 }
 
+// TestToolsAgentsTab checks the Agents tab the way a deep link meets it:
+// the library's five agents with no tools show at once (the table, not a
+// blank), each row's Tools cell a muted "none" and its status a muted
+// "nothing to install" with no pill, the Tool problems stat at 0 / "none",
+// and the stat saying none ask for tools. An agent that does ask for tools
+// on a runner that is not answering keeps the amber unknown, the reason and
+// the count. With no agents at all the empty state shows instead of hiding
+// with the table. A failed answer is shown - notice, table line and stat -
+// and the next cycle asks again.
+func TestToolsAgentsTab(t *testing.T) {
+	runViewTest(t, toolsAgentsBody, map[string]string{"TOOLS_JS": "tools.js"})
+}
+
+const toolsAgentsBody = `
+const { toolsView } = await import(new URL("__TOOLS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const settle = () => new Promise((r) => setTimeout(r, 0));
+globalThis.location = { hash: "" };
+
+const ISO = new Date(Date.now() - 60e3).toISOString();
+const RUNNER = [{ name: "hcc-dev", ssh: "hcc-dev", status: {
+  target: "hcc-dev", images: ["claude-code"], maxConcurrent: 2, running: 0, queued: 0,
+  killed: false, lastContact: ISO, toolCache: { packages: 1, bytes: 8, cap: 8, mirror: "ok" } } }];
+// Five agents, none of them asking for a tool: the shape the report described.
+const FIVE = ["scout-0", "summarizer", "py-work", "plain-work", "lost-work"]
+  .map((name) => ({ name, runner: "hcc-dev", tools: [] }));
+let AGENT_ANSWER = { agents: FIVE.map((a) => ({ ...a, tools: [...a.tools] })) };
+let AGENT_FAILS = false;
+const failed = [];
+const api = async (method, path) => {
+  if (method !== "GET") throw new Error("unexpected call " + method + " " + path);
+  if (path === "/api/runners") return RUNNER.map((v) => ({ ...v }));
+  if (path === "/api/agents") {
+    if (AGENT_FAILS) throw new Error("the library is not answering");
+    return AGENT_ANSWER;
+  }
+  const m = path.match(/^\/api\/runners\/([^/]+)\/settings$/);
+  if (m) return { settings: { toolsDeny: [] } };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { failed.push(err); },
+  every: (ms, fn) => { cycles.push(fn); },
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+// The wrap of a table, found by its search box: the agents table is the one
+// whose box says "Search agents…".
+const wrapOf = (root, placeholder) => {
+  const box = byTag(root, "input").find((i) => i.getAttribute("placeholder") === placeholder);
+  if (!box) throw new Error("no table with the box " + placeholder);
+  return box.closest(".table-wrap");
+};
+const bodyRows = (wrap) => byTag(wrap, "tbody")[0].childNodes.filter((c) => c.tagName === "tr");
+// The stat block whose label says the given words, and its sub line.
+const statOf = (root, label) => [...root.querySelectorAll(".stat")].find((s) => (s.textContent || "").includes(label));
+const statSub = (stat) => {
+  const s = byTag(stat, "small").find((x) => (x.className || "").includes("stat-sub"));
+  return s ? s.textContent : null;
+};
+const statusCellOf = (row) => row.childNodes.filter((c) => c.tagName === "td")[3];
+
+// The deep link lands on the Agents tab with the library's five agents: the
+// table shows them at once - not blank, not hidden - each with its tools or
+// a muted "none", and the stat says none ask for tools.
+await toolsView(ui, "agents");
+await settle();
+let root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+let wrap = wrapOf(root, "Search agents…");
+if (wrap.hidden) throw new Error("the agents tab is blank: the table hides itself");
+if (bodyRows(wrap).length !== 5) throw new Error("the tab lists " + bodyRows(wrap).length + " of 5 agents");
+const toolsCell = (row) => row.childNodes.filter((c) => c.tagName === "td")[2];
+for (const row of bodyRows(wrap)) {
+  if (toolsCell(row).textContent !== "none") throw new Error("a row without tools does not say none: " + toolsCell(row).textContent);
+  if (!toolsCell(row).querySelector(".muted")) throw new Error("the none is not muted");
+}
+if (!root.textContent.includes("none ask for tools")) throw new Error("the stat does not say none ask for tools");
+// The tool-less five are nobody's problem: each status a muted "nothing to
+// install" with no pill colour, and the Tool problems stat at 0 / "none".
+for (const row of bodyRows(wrap)) {
+  const cell = statusCellOf(row);
+  if (cell.textContent !== "nothing to install") throw new Error("a tool-less row does not say nothing to install: " + cell.textContent);
+  if (!cell.querySelector(".muted")) throw new Error("the nothing to install is not muted");
+  if (row.querySelectorAll(".pill").length) throw new Error("a tool-less row wears a pill");
+}
+const prob5 = statOf(root, "Tool problems");
+if (!prob5) throw new Error("there is no Tool problems stat");
+if (byTag(prob5, "b")[0].textContent !== "0") throw new Error("tool-less agents count as problems");
+if (statSub(prob5) !== "none") throw new Error("the zero problems do not say none: " + statSub(prob5));
+
+// The unknown is for agents that DO ask for tools and whose runner cannot
+// be read: one on a runner the fleet does not list keeps the amber pill,
+// the reason and the count - while the tool-less five stay problem-free.
+AGENT_ANSWER = { agents: [
+  { name: "ask-work", runner: "ghost", tools: ["git"] },
+  ...FIVE.map((a) => ({ ...a, tools: [...a.tools] })),
+] };
+await toolsView(ui, "agents");
+await settle();
+root = globalThis.__page;
+wrap = wrapOf(root, "Search agents…");
+const six = bodyRows(wrap);
+if (six.length !== 6) throw new Error("the tab lists " + six.length + " of 6 agents");
+if (!six[0].textContent.includes("ask-work")) throw new Error("the problem is not first: " + six[0].textContent);
+if (!six[0].querySelector(".pill")) throw new Error("the tool-asking agent wears no pill");
+if (!six[0].textContent.includes("unknown")) throw new Error("the unreadable runner is not unknown");
+if (!six[0].textContent.includes("its runner ghost is not answering")) throw new Error("the reason is missing: " + six[0].textContent);
+const prob6 = statOf(root, "Tool problems");
+if (byTag(prob6, "b")[0].textContent !== "1") throw new Error("the tool-asking agent does not count as a problem");
+if (statSub(prob6) !== "0 blocked · 1 unknown") throw new Error("the count does not say its kinds: " + statSub(prob6));
+for (const row of six.slice(1)) {
+  if (statusCellOf(row).textContent !== "nothing to install") throw new Error("a tool-less row changed with a problem beside it: " + statusCellOf(row).textContent);
+}
+
+// No agents at all: the empty state shows, instead of hiding with the table.
+AGENT_ANSWER = { agents: [] };
+await toolsView(ui, "agents");
+await settle();
+root = globalThis.__page;
+wrap = wrapOf(root, "Search agents…");
+if (wrap.hidden) throw new Error("the empty state is hidden with the table");
+if (!wrap.textContent.includes("No agents yet. Add one on the Agents page.")) throw new Error("the empty state does not say so: " + wrap.textContent);
+if (!root.textContent.includes("no agents yet")) throw new Error("the stat does not say no agents yet");
+
+// A failed answer is shown, not swallowed: the notice, the table's own line
+// and the stat all say so - and the next cycle asks again.
+AGENT_FAILS = true;
+await toolsView(ui, "agents");
+await settle();
+root = globalThis.__page;
+wrap = wrapOf(root, "Search agents…");
+if (!failed.length) throw new Error("the failed agent list was swallowed");
+if (wrap.hidden) throw new Error("the error hides the table");
+if (!wrap.textContent.includes("The agent list did not arrive")) throw new Error("the table does not say the list did not arrive: " + wrap.textContent);
+if (!root.textContent.includes("the list did not arrive")) throw new Error("the stat does not say the list did not arrive");
+AGENT_ANSWER = { agents: FIVE.map((a) => ({ ...a, tools: [...a.tools] })) };
+AGENT_FAILS = false;
+await cycles[cycles.length - 1]();
+await settle();
+if (bodyRows(wrap).length !== 5) throw new Error("the retry did not bring the agents back");
+if (wrap.textContent.includes("did not arrive")) throw new Error("the error line stayed after a good answer");
+if (failed.length !== 1) throw new Error("the retry failed again or the notice doubled");
+console.log("OK");
+`
+
 // toolsBody drives the Tools page: the runners table with its mirror cell,
 // held count, blocked tags and dots, the problems-first order, the Mirror
 // filter and the search, the row menu's two deep links, the fact that the
@@ -4113,7 +4548,8 @@ const node = srows().find((t) => hasText(t, "Node"));
 if (!byTag(node, "span").some((s) => cls(s) === "muted" && s.textContent === "—")) throw new Error("an unused set does not say the dash");
 
 // The Agents tab: problems first, the blocked tool in red with its reason,
-// the down runner in yellow, the quiet agent in green.
+// the down runner in yellow, the tool-less agent muted with no pill, and
+// the agent whose tools are all allowed in green.
 byTag(tabBar, "button").find((b) => b.textContent === "Agents").click();
 if (agentsPanel.hidden || !setsPanel.hidden || !runnersPanel.hidden) throw new Error("the agents tab did not switch");
 if (history.url !== "#/tools/agents") throw new Error("the agents tab did not deep-link: " + history.url);
@@ -4135,9 +4571,12 @@ if (hasText(arows()[1], "unknown: its runner")) throw new Error("the unknown rea
 if (!byTag(arows()[0], "a").some((a) => a.getAttribute("href") === "#/runner/hcc-dev" && cls(a).includes("tools-name"))) {
   throw new Error("the runner link is not quiet");
 }
-if (!byTag(arows()[2], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the quiet agent is not green");
+if (!byTag(arows()[2], "span").some((s) => cls(s) === "muted" && s.textContent === "nothing to install")) throw new Error("the tool-less agent does not say nothing to install");
+if (byTag(arows()[2], "span").some((s) => (cls(s) || "").split(" ").includes("pill"))) throw new Error("the tool-less agent wears a pill");
 // The whole set folded to its name: py-work installed Python whole.
 if (!hasText(arows()[3], "Python") || !hasText(arows()[3], "py-work")) throw new Error("the set is not folded: " + arows()[3].textContent);
+// The agent that asks for tools its runner answers about wears the green ok.
+if (!byTag(arows()[3], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the allowed-tools agent is not green");
 // The folded set wears its own chip, not the mono package one.
 if (!byTag(arows()[3], "span").some((x) => cls(x).includes("chip-set") && x.textContent === "Python")) {
   throw new Error("the set name does not wear its own chip");
@@ -4212,6 +4651,42 @@ func TestHarnessFormHiddenModel(t *testing.T) {
 	runViewTest(t, harnessFormBody, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// TestHarnessFormCarriesTheLocalDeclaration pins the fix for the agents
+// that kept rating medium after their connection declared it runs in the
+// person's own network: the form never carried the declaration, so the
+// file never said it. Picking a local provider puts it on the model,
+// picking a public one takes it back, and an agent saved before the form
+// carried it gets it on load - once - so one Save puts the file in line.
+func TestHarnessFormCarriesTheLocalDeclaration(t *testing.T) {
+	runViewTest(t, `
+const { applyProvider, declareLocalOnLoad } = await import(new URL("__HARNESS_FORM_JS__"));
+const home = { name: "home-llm", url: "http://mac-studio.fritz.box:11234", local: true, private: true };
+const pub = { name: "cloud", url: "https://api.example.com", private: false };
+const ed = { doc: {}, ctx: { providers: [home, pub] } };
+applyProvider(ed, home);
+if (!ed.doc.spec.model || ed.doc.spec.model.local !== true) {
+  throw new Error("the local provider's declaration did not ride into the model: " + JSON.stringify(ed.doc.spec.model));
+}
+if (ed.doc.spec.permissions.network.allowPrivateNetworks !== true) {
+  throw new Error("the local provider's private flag did not ride either");
+}
+applyProvider(ed, pub);
+if (ed.doc.spec.model.local !== undefined) {
+  throw new Error("switching to a public provider left the declaration on: " + JSON.stringify(ed.doc.spec.model));
+}
+// An agent saved before the form carried it: one load adds it, once.
+const old = { spec: { model: { name: "m", endpoint: "http://mac-studio.fritz.box:11234" } } };
+if (declareLocalOnLoad(old, [home]) !== true) throw new Error("the load did not add the declaration");
+if (old.spec.model.local !== true) throw new Error("the load did not set local: " + JSON.stringify(old.spec.model));
+if (declareLocalOnLoad(old, [home]) !== false) throw new Error("the load added the declaration twice");
+const publicAgent = { spec: { model: { name: "m", endpoint: "https://api.example.com" } } };
+if (declareLocalOnLoad(publicAgent, [home]) !== false) throw new Error("a public connection added the declaration");
+const declared = { spec: { model: { name: "m", endpoint: "http://mac-studio.fritz.box:11234", local: true } } };
+if (declareLocalOnLoad(declared, [home]) !== false) throw new Error("an already declared agent was touched");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 const modelsBody = `
 const { modelsView } = await import(new URL("__MODELS_JS__"));
 
@@ -4226,48 +4701,40 @@ const byTag = (el, tag) => {
   return out;
 };
 const has = (el, text) => (el.textContent || "").includes(text);
-// A model's row: the innermost element that names it - offered ones a
-// label (a toggle to click), dropped ones a greyed div (nothing to
-// click). Walking from the inside out keeps a big container (the whole
-// dialog) from standing in for the row.
-const rowFor = (root, id) => {
-  let best = null;
-  (function w(n) {
-    for (const c of n.childNodes || []) {
-      if (!c.childNodes) continue;
-      if ((c.tagName === "label" || c.tagName === "div") && has(c, id)) best = c;
-      w(c);
-    }
-  })(root);
-  return best;
-};
-
-// A macrotask: a rejected promise's catch handler runs after the
-// microtasks around it, so only this lets a settled reload be seen.
+const cls = (el) => el.className || "";
+// A macrotask: a switch's change handler is async - the PUT it makes
+// and the repaint that follows land after the microtasks around it.
 const settle = () => new Promise((r) => setTimeout(r, 0));
+const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
 
-// The saved connection, as the API returns it: one model hidden, one of
-// them the server no longer lists at all.
+// One connection, "lab": the server lists two models; the person hides
+// one of them (gone-model) that the server no longer lists at all.
 let saved = [{ name: "lab", type: "litellm", url: "http://litellm.home:4000", local: true, hiddenModels: ["gone-model"] }];
-const calls = [];
+const LISTED = [{ id: "chat-a" }, { id: "chat-b", kind: "image" }];
+// The models a reload finds that the first answer did not list.
+let extraModels = [];
+let failPut = false;
 let putBody = null;
+const calls = [];
+const said = [];
+const failed = [];
+// The server's answer always carries the derived fields - whether the
+// address is private, which harnesses use the connection - whatever a
+// PUT sent back; the view reads them, so the stub must too.
+const view = (list) => list.map((p) => ({ ...p, private: true, usedBy: [] }));
 const api = async (method, path, body) => {
   calls.push(method + " " + path);
-  if (path === "/api/providers" && method === "GET") return { providers: saved.map((p) => ({ ...p, private: true, usedBy: [], usedModels: [] })) };
+  if (path === "/api/providers" && method === "GET") return { providers: view(saved) };
   if (path === "/api/credentials") return { credentials: [] };
-  if (path === "/api/providers/lab/models?view=manage") {
-    // The server's answer comes sorted by id; an offered model sorts
-    // after a dropped one, so the order the view shows is its own work.
-    return { models: [
-      { id: "chat-a" },
-      { id: "gone-model", hidden: true },
-      { id: "image-x", reason: "image", dropped: true },
-    ] };
-  }
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/agents") return null;
+  if (path === "/api/runners") return [];
+  if (path === "/api/providers/lab/models?view=manage") return { models: LISTED.concat(extraModels).map((x) => ({ ...x })) };
   if (path === "/api/providers" && method === "PUT") {
+    if (failPut) throw new Error("the server refused");
     putBody = body;
     saved = body.providers;
-    return { providers: saved.map((p) => ({ ...p, private: true, usedBy: [], usedModels: [] })) };
+    return { providers: view(saved) };
   }
   throw new Error("unexpected call " + method + " " + path);
 };
@@ -4279,29 +4746,12 @@ const append = (el, kids) => {
     el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
   }
 };
-// Every element a view renders goes into a document-order list, so a
-// test can ask which of two came first (the offered models before the
-// dropped fold).
-const rendered = [];
 const ui = {
   h, api,
-  // set mirrors app.js: replaceChildren(), then append - which skips
-  // null and false and turns a string into a text node.
-  set: (el, ...kids) => {
-    el.replaceChildren();
-    append(el, kids);
-    (function w(n) {
-      for (const c of n.childNodes || []) {
-        if (c.nodeType === 1 && !rendered.includes(c)) rendered.push(c);
-        w(c);
-      }
-    })(el);
-  },
-  // show() takes (primary, ...rest) like app.js; the view's live page
-  // is the section it renders into (the head is a static sibling).
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
   show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
-  say: () => {},
-  fail: (err) => { throw err; },
+  say: (msg) => said.push(msg),
+  fail: (err) => failed.push(err),
   badge: (t) => h("span", { class: "badge" }, String(t)),
 };
 const dialog = document.createElement("dialog");
@@ -4309,83 +4759,195 @@ dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 document.getElementById = (id) => (id === "dialog" ? dialog : null);
 
-// modelsView hands its page element to show(); that is the root to walk.
 await modelsView(ui);
 await settle(); // the page renders after its reload settles
 const pageRoot = globalThis.__page;
 if (!pageRoot) throw new Error("the view never showed its page");
-if (!byTag(pageRoot, "button").length) throw new Error("the page is still empty: " + pageRoot.textContent);
-const gear = byTag(pageRoot, "button").find((b) => (b.textContent || "").trim() === "Edit");
-if (!gear) throw new Error("the connection row has no Edit button");
-gear.click();
+
+const modelRows = () => byTag(pageRoot, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+const switchOf = (row) => byTag(row, "input").filter((i) => cls(i) === "switch")[0];
+const rowNamed = (id) => modelRows().find((t) => has(t, id));
+
+// The table: the two listed models and the hidden leftover, every one
+// wearing its "Show in model picker" switch.
+let rows = modelRows();
+if (rows.length !== 3) throw new Error("there are " + rows.length + " model rows, not 3");
+// The blank-row regression: every model row names its model.
+for (const t of rows) {
+  const cell = byTag(t, "td")[0];
+  if (!(cell.textContent || "").trim()) throw new Error("a model row wears no name: " + t.textContent);
+}
+// A listed model's switch is on; the capabilities hint rides beside the
+// name as a quiet chip and switches nothing.
+if (switchOf(rowNamed("chat-a")).checked !== true) throw new Error("chat-a's switch is not on");
+if (byTag(rowNamed("chat-a"), "span").some((s) => cls(s).includes("kind-chip"))) throw new Error("chat-a wears a chip the server never gave");
+if (!byTag(rowNamed("chat-b"), "span").some((s) => cls(s).includes("kind-chip") && s.textContent === "image")) {
+  throw new Error("chat-b wears no capabilities chip");
+}
+// The hidden leftover the server no longer lists: a quiet row saying
+// "no longer offered", its name muted, its switch off but not disabled -
+// turning it on cleans the list up.
+const goneRow = rowNamed("gone-model");
+if (!has(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
+if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+  throw new Error("the gone row's name is not quiet");
+}
+if (switchOf(goneRow).checked !== false) throw new Error("the gone model's switch is on");
+if (switchOf(goneRow).getAttribute("disabled") !== null) throw new Error("the gone model's switch is disabled");
+// A model that is no longer offered has no price and no users to speak
+// of: both cells are dashes.
+const goneCells = byTag(goneRow, "td");
+if (goneCells[2].textContent.trim() !== "—" || goneCells[3].textContent.trim() !== "—") {
+  throw new Error("the gone row's price and users are not dashes: " + goneCells[2].textContent + " / " + goneCells[3].textContent);
+}
+
+// Turning a model off saves at once: the PUT carries the connection
+// with the id added to its hide list, and a short note says so.
+putBody = null;
+let box = switchOf(rowNamed("chat-a"));
+box.checked = false;
+fire(box, "change");
 await settle();
+if (!putBody) throw new Error("the switch did not PUT the providers");
+let hidden = putBody.providers[0].hiddenModels;
+if (!hidden || hidden.length !== 2 || !hidden.includes("gone-model") || !hidden.includes("chat-a")) {
+  throw new Error("the switch lost the hide list: " + JSON.stringify(hidden));
+}
+if (!said.some((m) => m.includes("chat-a is hidden from the model pickers"))) {
+  throw new Error("the switch said nothing: " + JSON.stringify(said));
+}
+// The repaint reads the saved list: chat-a's new switch is off.
+box = switchOf(rowNamed("chat-a"));
+if (box.checked !== false) throw new Error("the repaint did not read the saved list");
 
-// The Models section is there, and nothing was fetched yet: a dialog
-// must not wait on a connection that does not answer.
-if (!has(dialog, "Models")) throw new Error("the dialog has no Models section");
-if (calls.some((c) => c.includes("view=manage"))) throw new Error("the dialog fetched models before being asked");
-
-const showBtn = byTag(dialog, "button").find((b) => has(b, "Show models"));
-if (!showBtn) throw new Error("there is no Show models button");
-showBtn.click();
+// Turning the gone model back on cleans the list up: its row goes with it.
+putBody = null;
+box = switchOf(rowNamed("gone-model"));
+box.checked = true;
+fire(box, "change");
 await settle();
+hidden = putBody.providers[0].hiddenModels;
+if (!hidden || hidden.length !== 1 || hidden[0] !== "chat-a") {
+  throw new Error("the cleanup lost the list: " + JSON.stringify(hidden));
+}
+rows = modelRows();
+if (rows.length !== 2) throw new Error("the gone row survived the cleanup: " + rows.length + " rows");
 
-// An offered model: a toggle, ON while it is not hidden - the column
-// says what it means ("In pickers").
-if (!has(dialog, "In pickers")) throw new Error("the toggle column does not say what it means");
-const aRow = rowFor(dialog, "chat-a");
-if (!aRow) throw new Error("chat-a has no row");
-const aCheck = byTag(aRow, "input")[0];
-if (!aCheck || aCheck.getAttribute("type") !== "checkbox") throw new Error("chat-a has no toggle");
-if (aCheck.checked !== true) throw new Error("an offered model's In-pickers toggle is not on");
+// A refused save puts the switch back and shows the error, and says
+// nothing about having saved.
+failPut = true;
+putBody = null;
+const saidBefore = said.length;
+box = switchOf(rowNamed("chat-b"));
+box.checked = false;
+fire(box, "change");
+await settle();
+if (box.checked !== true) throw new Error("the refused save did not put the switch back");
+if (failed.length !== 1 || !(failed[0].message || "").includes("the server refused")) throw new Error("the refused save showed nothing");
+if (said.length !== saidBefore) throw new Error("the refused save still said it was done");
+failPut = false;
 
-// The dropped models: in a closed fold that counts them, each greyed
-// with the server's word and without a toggle - and behind the offered
-// ones, never mixed in (image-x sorts before gone-model by id; the
-// offered list must still come first).
-const fold = byTag(dialog, "details")[0];
-if (!fold) throw new Error("the dropped models have no fold");
-if (!has(fold, "Not chat models (1)")) throw new Error("the fold does not count them: " + (byTag(fold, "summary")[0] || {}).textContent);
-if (fold.getAttribute("open") !== null) throw new Error("the dropped fold starts open");
-const xRow = rowFor(dialog, "image-x");
-if (!xRow) throw new Error("the dropped model has no row");
-if (!has(xRow, "the server says: image")) throw new Error("the dropped row does not give the reason: " + xRow.textContent);
-if (byTag(xRow, "input").length > 0) throw new Error("a dropped model can be toggled");
-if (!(xRow.className || "").split(" ").includes("muted")) throw new Error("the dropped row is not greyed: " + xRow.className);
-if (rendered.indexOf(aRow) > rendered.indexOf(fold)) throw new Error("the offered models do not come before the dropped fold");
+// The dialog is slim: opening it fetches nothing, and it has no Models
+// section any more - the list and its switches live in the table.
+const seen = calls.length;
+const grp = byTag(pageRoot, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+byTag(grp, "button").filter((b) => cls(b).split(" ").includes("row-menu"))[0].click();
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the group menu did not open");
+[...pop.querySelectorAll(".row-menu-item")].find((b) => b.textContent === "Edit connection").click();
+await settle();
+if (!dialog.open || !has(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
+if (calls.length !== seen) throw new Error("the dialog fetched: " + calls.slice(seen).join(", "));
+if (byTag(dialog, "button").some((b) => has(b, "Show models"))) throw new Error("the dialog still has the Show models button");
+if (byTag(dialog, "h3").some((x) => (x.textContent || "") === "Models")) throw new Error("the dialog still has a Models heading");
+if (has(dialog, "Not chat models")) throw new Error("the dialog still has the dropped fold");
+// The note about the key goes with the key field: Auth is None here, so
+// the note is hidden as the key box is.
+const keyNote = byTag(dialog, "span").find((s) => has(s, "The key is kept as a secret"));
+if (!keyNote) throw new Error("the dialog has no key note");
+if (keyNote.hidden !== true) throw new Error("the key note shows while Auth is None");
 
-// The hidden leftover the server no longer lists: offered (it could
-// come back), its toggle OFF - still toggleable, so un-hiding works.
-const gRow = rowFor(dialog, "gone-model");
-const gCheck = byTag(gRow, "input")[0];
-if (!gCheck || gCheck.checked === true) throw new Error("the hidden leftover is not shown as hidden");
-
-// Toggle chat-a off, bring gone-model back, save: the PUT carries
-// exactly the hidden ids. A checkbox is checked through its property,
-// the way a click leaves it (the attribute is the starting state).
-aCheck.checked = false;
-for (const fn of aCheck.listeners.change || []) fn();
-gCheck.checked = true;
-for (const fn of gCheck.listeners.change || []) fn();
+// Saving the connection keeps its hide list as it stands: the switches
+// own it now, and the dialog round-trips it untouched.
+putBody = null;
 for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
 await settle();
 if (!putBody) throw new Error("saving did not PUT the providers");
-const hidden = putBody.providers[0].hiddenModels;
+hidden = putBody.providers[0].hiddenModels;
 if (!hidden || hidden.length !== 1 || hidden[0] !== "chat-a") {
-  throw new Error("the round-trip lost the toggles: " + JSON.stringify(hidden));
+  throw new Error("the dialog lost the hide list: " + JSON.stringify(hidden));
 }
 
-// Re-opening and saving without fetching keeps the list as it stands.
-putBody = null;
-gear.click();
+// The fold: a click anywhere on the group row folds its models; the row
+// wears the count and a right-pointing chevron, the button says which way
+// the group is, and the state is remembered per connection name.
+const grpRow1 = byTag(pageRoot, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const tog1 = byTag(grpRow1, "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+if (!tog1) throw new Error("the group row has no fold button");
+if (tog1.getAttribute("aria-expanded") !== "true") throw new Error("the group starts folded");
+fire(grpRow1, "click");
 await settle();
-for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
+if (modelRows().length !== 0) throw new Error("the folded group still shows " + modelRows().length + " rows");
+const grpRow1b = byTag(pageRoot, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const tog1b = byTag(grpRow1b, "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+if (tog1b.getAttribute("aria-expanded") !== "false") throw new Error("aria-expanded did not follow the fold");
+if (!has(grpRow1b, "· 2 models")) throw new Error("the folded row does not count: " + grpRow1b.textContent);
+if (!byTag(grpRow1b, "svg").some((s) => cls(s).includes("grp-chev"))) throw new Error("the folded group wears no chevron");
+const storedFold = localStorage.getItem("hcc-models-fold") || "";
+if (!storedFold.includes("lab")) throw new Error("the fold is not remembered: " + storedFold);
+
+// A second view of the page reads the fold back, and the button - the
+// keyboard's stop - unfolds it again.
+await modelsView(ui);
 await settle();
-if (!putBody) throw new Error("the second save did not PUT");
-const again = putBody.providers[0].hiddenModels;
-if (!again || again.length !== 1 || again[0] !== "chat-a") {
-  throw new Error("a save without a fetch lost the hidden models: " + JSON.stringify(again));
-}
+const page2 = globalThis.__page;
+const rowsOf = (root) => byTag(root, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (rowsOf(page2).length !== 0) throw new Error("the remembered fold did not hold: " + rowsOf(page2).length + " rows");
+const grp2 = byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const tog2 = byTag(grp2, "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+
+// While a search is on, the folded group opens itself for the search's
+// duration; when the search ends it folds again.
+const search2 = byTag(page2, "input").find((i) => i.getAttribute("placeholder") === "Search models…");
+search2.value = "chat-a";
+fire(search2, "input");
+await settle();
+const searched = rowsOf(page2);
+if (searched.length !== 1 || !has(searched[0], "chat-a")) throw new Error("the search did not open the folded group: " + searched.length);
+search2.value = "";
+fire(search2, "input");
+await settle();
+if (rowsOf(page2).length !== 0) throw new Error("the group stayed open after the search ended");
+
+// The button is re-queried: every draw builds new elements.
+const tog3 = byTag(byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0], "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+tog3.click();
+await settle();
+if (rowsOf(page2).length !== 2) throw new Error("unfolding did not bring the rows back: " + rowsOf(page2).length);
+const tog4 = byTag(byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0], "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+if (tog4.getAttribute("aria-expanded") !== "true") throw new Error("aria-expanded did not follow the unfold");
+
+// The reload: the group's own button fetches that connection's list
+// again - and only that one - and a model it gained appears shown, with
+// the same entry in the group's menu.
+const grp3 = byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const reloadBtn = byTag(grp3, "button").filter((b) => (b.getAttribute("aria-label") || "") === "Reload models")[0];
+if (!reloadBtn) throw new Error("the group row has no reload button");
+if (reloadBtn.getAttribute("title") !== "Reload models") throw new Error("the reload button has no title");
+byTag(grp3, "button").filter((b) => cls(b).split(" ").includes("row-menu"))[0].click();
+const pop3 = document.body.querySelectorAll(".row-pop-layer")[0];
+if (![...pop3.querySelectorAll(".row-menu-item")].some((b) => b.textContent === "Reload models")) throw new Error("the menu has no reload");
+const manageBefore = calls.filter((c) => c.includes("view=manage")).length;
+extraModels = [{ id: "fresh-model" }];
+reloadBtn.click();
+await settle();
+if (calls.filter((c) => c.includes("view=manage")).length !== manageBefore + 1) throw new Error("the reload fetched more than one list");
+const afterReload = rowsOf(page2);
+if (afterReload.length !== 3) throw new Error("the reload left " + afterReload.length + " rows, not 3");
+const freshRow = afterReload.find((t) => has(t, "fresh-model"));
+if (!freshRow) throw new Error("the new model did not appear");
+if (switchOf(freshRow).checked !== true) throw new Error("the new model is not shown");
+if (!said.some((m) => m.includes("lab: 3 models (1 new)"))) throw new Error("the reload said nothing: " + JSON.stringify(said));
 console.log("OK");
 `
 
@@ -4421,7 +4983,7 @@ const doc = {
 };
 const api = async (method, path, body) => {
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
-  if (path === "/api/providers") return { providers: [{ name: "lab", type: "litellm", url: "http://lab.home:4000", local: true, private: true, usedBy: ["h"], usedModels: ["hidden-model"], hiddenModels: ["hidden-model"] }] };
+  if (path === "/api/providers") return { providers: [{ name: "lab", type: "litellm", url: "http://lab.home:4000", local: true, private: true, usedBy: ["h"], hiddenModels: ["hidden-model"] }] };
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
   if (path === "/api/harness/decode") return { doc };
@@ -4463,7 +5025,7 @@ const opt = byTag(modelSel, "option").find((o) => (o.textContent || "").includes
 if (!has(opt, "(hidden)")) throw new Error("the hidden model is not marked: " + opt.textContent);
 if (has(opt, "not offered")) throw new Error("a hidden model reads like an unknown one: " + opt.textContent);
 // The note under it explains, without the warning colour of an unknown model.
-const note = byTag(globalThis.__page, "span").find((s) => has(s, "hidden on the Connections page"));
+const note = byTag(globalThis.__page, "span").find((s) => has(s, "hidden in the Models list"));
 if (!note) throw new Error("there is no note about the hidden model");
 if ((note.className || "").includes("warn")) throw new Error("the hidden model warns like an unknown one: " + note.className);
 console.log("OK");
@@ -6676,15 +7238,26 @@ if (!page.includes("Jobs at once") || !page.includes("each job is one VM")) {
   throw new Error("a field lost its explanation: " + page.slice(0, 400));
 }
 // The disk field wears its unit beside the value and keeps its bound in
-// the field, not in the hint; the prices are rows that fit the card.
+// the field, not in the hint.
 if (!page.includes("reserved for each job") || !page.includes("MiB")) {
   throw new Error("the disk field lost its unit or its short hint: " + page.slice(0, 400));
 }
 const disk = byTag(panel("settings"), "input").find((i) => i.getAttribute("value") === "4096");
 if (!disk || disk.getAttribute("max") !== "8192") throw new Error("the disk field lost its bound");
+// The prices are not edited here any more (ADR-0030): the card wears no
+// rows and no table, and points at the Models page instead.
 if (byTag(panel("settings"), "table").length !== 0) throw new Error("the prices are still a table");
-if (byTag(panel("settings"), "div").filter((d) => (d.className || "").split(" ").includes("price-row")).length < 1) {
-  throw new Error("the prices have no rows");
+if (byTag(panel("settings"), "div").filter((d) => (d.className || "").split(" ").includes("price-row")).length !== 0) {
+  throw new Error("the settings still wear price rows");
+}
+if (!page.includes("Prices are set on the Models page.")) {
+  throw new Error("the price card lost its note: " + page.slice(0, 400));
+}
+// The note is plain words: no field names, and it says what a running
+// job keeps.
+if (page.includes("maxCostUSD")) throw new Error("the price note still wears the field name");
+if (!page.includes("A running job keeps the price it started with.")) {
+  throw new Error("the price note lost its running-job sentence: " + page.slice(0, 400));
 }
 const bar = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("save-bar"));
 if (!bar) throw new Error("the settings have no save bar");
@@ -7290,10 +7863,10 @@ console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
 }
 
-// TestSigninSettingsOnTheNewShell checks Settings > Sign-in on the column:
-// the head, the name card, the password card, the sessions list with its
-// marked browser, the pointer to the Devices page, and the one act that
-// ends every browser at once.
+// TestSigninSettingsOnTheNewShell checks Settings > Password & sessions on
+// the column: the head, the name card, the password card, the sessions list
+// with its marked browser, the pointer to the Devices page, and the one act
+// that ends every browser at once.
 func TestSigninSettingsOnTheNewShell(t *testing.T) {
 	runViewTest(t, `
 const { signinSettingsView } = await import(new URL("__SIGNIN_JS__"));
@@ -7325,7 +7898,7 @@ const text = (el) => el.textContent || "";
 const section = walk(root).find((e) => e.tagName === "section");
 if (!section || !(section.className || "").includes("signin-root")) throw new Error("the page does not wear the column: " + (section && section.className));
 const h1 = walk(root).find((e) => e.tagName === "h1");
-if (!h1 || h1.textContent !== "Sign-in") throw new Error("the head is not titled");
+if (!h1 || h1.textContent !== "Password & sessions") throw new Error("the head is not titled");
 for (const t of ["Your name", "Change password", "Signed in now", "Paired devices", "Sign out everywhere"]) {
   if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
 }
@@ -9471,15 +10044,18 @@ const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), 
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const btn = walk(mount).find((c) => c.id === "logout");
 if (!btn) throw new Error("no account button in the shell");
+// The words live in the row's own span, beside the glyph: the label is
+// found by class, not by position.
+const label = () => btn.querySelector(".account-menu-label");
 const bubbles = () => walk(btn).filter((c) => c.className === "tip");
-if (btn.childNodes[0].textContent !== "Log out") throw new Error("the shell starts with the wrong word: " + btn.childNodes[0].textContent);
+if (!label() || label().textContent !== "Log out") throw new Error("the shell starts with the wrong word: " + (label() && label().textContent));
 if (bubbles().length !== 1) throw new Error("the tip bubble is missing");
 shell.setAccountLabel(true);
-if (btn.childNodes[0].textContent !== "Remove this device") throw new Error("the phone word did not arrive: " + btn.childNodes[0].textContent);
+if (label().textContent !== "Remove this device") throw new Error("the phone word did not arrive: " + label().textContent);
 if (btn.getAttribute("title") !== "Unpair this device: it will have to pair again.") throw new Error("the phone sentence did not arrive: " + btn.getAttribute("title"));
 if (bubbles().length !== 1 || bubbles()[0].textContent !== "Unpair this device: it will have to pair again.") throw new Error("the tip bubble did not follow");
 shell.setAccountLabel(false);
-if (btn.childNodes[0].textContent !== "Log out") throw new Error("the browser word did not come back");
+if (label().textContent !== "Log out") throw new Error("the browser word did not come back");
 if (bubbles().length !== 1) throw new Error("a second bubble stacked up");
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
@@ -9566,9 +10142,12 @@ const wantOrder = ["waiting-one", "scout-0", "summarizer",
   ...Array.from({ length: 14 }, (_, i) => "scout-" + (i + 1)), "later-one"];
 const gotOrder = agentRows().map((r) => r.textContent.trim());
 if (gotOrder.join(",") !== wantOrder.join(",")) throw new Error("the palette's agents are in the wrong order: " + gotOrder.join(","));
-// The account pages are jumps like the others.
+// The account pages are jumps like the others, and the password page wears
+// its new name here too.
 const hrefs = rows().map((r) => String(r.getAttribute("href") || ""));
-if (!hrefs.includes("#/devices") || !hrefs.includes("#/signin-settings")) throw new Error("the palette has no Devices or Sign-in");
+if (!hrefs.includes("#/devices") || !hrefs.includes("#/signin-settings")) throw new Error("the palette has no Devices or the password page");
+const secRow = rows().find((r) => String(r.getAttribute("href") || "") === "#/signin-settings");
+if (!secRow || !secRow.textContent.includes("Password & sessions")) throw new Error("the palette does not name the password page");
 // An agent's row wears its status dot, as the sidebar's does.
 const dotOf = (r) => walk(r).find((c) => (c.className || "").split(" ").includes("dot"));
 const scout0 = rows().find((r) => String(r.getAttribute("href") || "") === "#/agent/scout-0");
@@ -9616,9 +10195,12 @@ console.log("OK");
 
 // TestShellGroupsAndAccountMenu checks the grouped sidebar and the account
 // menu: the group names are caps in order, the account button opens a menu
-// holding Devices / Sign-in / Log out, and device mode trims the sidebar to
-// the reduced set (the setup and observability groups go, the agents fold
-// stays).
+// holding the face and the rows (Devices / Password & sessions / Dark mode /
+// Log out, each a glyph and its words), the menu closes on Escape and on a
+// press outside it, the Dark mode row switches the theme like the top bar's
+// button, the word "Sign-in" is gone from the shell, and device mode trims
+// the sidebar to the reduced set (the setup and observability groups go,
+// the agents fold stays).
 func TestShellGroupsAndAccountMenu(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
@@ -9630,16 +10212,47 @@ const sidebar = find(mount, ".sidebar");
 // The group names are small grey caps, in order.
 const groups = walk(sidebar).filter((c) => hasClass(c, "nav-group")).map((c) => c.textContent);
 if (groups.join(",") !== "AGENTS,SETUP,OBSERVABILITY") throw new Error("the groups are " + groups.join(","));
-// The account button opens a menu with Devices, Sign-in and Log out.
+// The account button opens the menu: the face at the top, then the rows.
 const account = find(sidebar, ".account");
 if (!account) throw new Error("there is no account button");
 const menu = find(sidebar, ".account-menu");
 if (!menu || menu.hidden !== true) throw new Error("the account menu starts open");
 account.click();
 if (menu.hidden !== false) throw new Error("the account button does not open the menu");
-for (const word of ["Devices", "Sign-in", "Log out"]) {
-  if (!hasText(menu, word)) throw new Error("the account menu has no " + word);
+// The header block wears the foot's face: the name and the role.
+if (!hasText(menu, "Owner")) throw new Error("the menu header does not wear the role");
+// Every row is a glyph and its words: Devices, Password & sessions,
+// Theme, Log out. Nobody signs in to a control center they are already
+// signed in to, so the word "Sign-in" is gone from the shell.
+const fire = (el, kind, ev) => { for (const fn of el.listeners[kind] || []) fn(Object.assign({ preventDefault() {} }, ev)); };
+for (const word of ["Devices", "Password & sessions", "Dark mode", "Log out"]) {
+  const row = walk(menu).find((c) => hasClass(c, "account-menu-item") && hasText(c, word));
+  if (!row) throw new Error("the menu has no " + word + " row");
+  if (!walk(row).some((c) => hasClass(c, "account-menu-ico"))) throw new Error("the " + word + " row has no icon");
 }
+if (mount.textContent.includes("Sign-in")) throw new Error("the shell still says Sign-in");
+// Escape closes the menu, one level at a time, and the focus comes back
+// to the button that opened it.
+fire(document, "keydown", { key: "Escape" });
+if (menu.hidden !== true) throw new Error("Escape did not close the account menu");
+if (document.activeElement !== account) throw new Error("Escape did not return the focus");
+// A press outside the account's box closes the menu; a press on the box
+// itself does not fight the button's own toggle.
+account.click();
+fire(document, "click", { target: find(mount, ".bar") });
+if (menu.hidden !== true) throw new Error("an outside click did not close the menu");
+account.click();
+fire(document, "click", { target: account });
+if (menu.hidden !== false) throw new Error("a click inside the account box closed the menu");
+// The Dark mode row is the top bar's button in another door: one act, and
+// the switch is on when the dark theme is on.
+const themeRow = menu.querySelector(".account-theme");
+if (!themeRow || themeRow.getAttribute("aria-checked") !== "true") throw new Error("the dark theme does not start checked");
+themeRow.click();
+if (document.documentElement.dataset.theme !== "light") throw new Error("the theme row did not switch the theme");
+if (themeRow.getAttribute("aria-checked") !== "false") throw new Error("the switch did not follow the theme");
+themeRow.click();
+if (document.documentElement.dataset.theme !== "graphite") throw new Error("the theme row did not switch back");
 // Device mode trims the sidebar: SETUP and OBSERVABILITY go, the fold stays.
 shell.setDeviceMode(true);
 const hidden = walk(sidebar).filter((c) => (hasClass(c, "nav-group") || hasClass(c, "nav-item")) && c.hidden === true).map((c) => c.textContent);
@@ -9865,6 +10478,26 @@ eq(scheduleNote({ paused: 1, resumed: 0 }), "Paused 1 schedule that uses a switc
 eq(scheduleNote({ paused: 2 }), "Paused 2 schedules that use a switched-off connection.");
 eq(scheduleNote({ resumed: 3 }), "Resumed 3 schedules paused when it was switched off.");
 eq(scheduleNote({ paused: 0, errors: { nas: "runner unreachable" } }), "Runner nas was not changed: runner unreachable");
+console.log("OK");
+`, map[string]string{"MODELS_JS": "models.js"})
+}
+
+// TestMoney is the price column's formatter on its own: two decimals
+// under ten dollars, up to four for the very small, plain above, never
+// scientific notation - and a price a hair under a boundary because of
+// float dust (0.0000001 * 1e6) keeps its two decimals.
+func TestMoney(t *testing.T) {
+	runViewTest(t, `
+const { money } = await import(new URL("__MODELS_JS__"));
+const eq = (got, want) => { if (got !== want) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(want)); };
+eq(money(0), "$0");
+eq(money(0.0000001 * 1e6), "$0.10");
+eq(money(0.0000004 * 1e6), "$0.40");
+eq(money(2.5), "$2.50");
+eq(money(9), "$9.00");
+eq(money(10), "$10");
+eq(money(45), "$45");
+eq(money(0.0375), "$0.0375");
 console.log("OK");
 `, map[string]string{"MODELS_JS": "models.js"})
 }
@@ -10132,7 +10765,7 @@ console.log("OK");
 	}
 	for _, want := range []string{
 		"export async function signinSettingsView",
-		`pageHeader(h, "Sign-in"`,
+		`pageHeader(h, "Password & sessions"`,
 		"Sign out everywhere",
 	} {
 		if !strings.Contains(string(page), want) {
@@ -11172,7 +11805,7 @@ console.log("OK");
 func TestKeepsPrivatePermission(t *testing.T) {
 	runViewTest(t, `
 const { keepsPrivatePermission, isPrivateHost } = await import(new URL("__HARNESS_FORM_JS__"));
-const model = "helges-macbook-pro.fritz.box";
+const model = "my-macbook-pro.fritz.box";
 if (!isPrivateHost(model) || !isPrivateHost("nas.lan") || !isPrivateHost("router") || isPrivateHost("github.com")) {
   throw new Error("private classification is wrong");
 }
@@ -11318,11 +11951,10 @@ console.log("OK");
 }
 
 // TestPhoneSweepRules pins the phone sweep: the shared rules inside the
-// 700px media block, the three dedicated blocks that must sit after the
-// base rules they override (a plain rule later in the file beats an
-// earlier media rule of equal specificity, which is how the price grid,
-// the runner picker and the act row each regressed once), and the page
-// markup the CSS depends on.
+// 700px media block, the dedicated blocks that must sit after the base
+// rules they override (a plain rule later in the file beats an earlier
+// media rule of equal specificity, which is how the runner picker and the
+// act row each regressed once), and the page markup the CSS depends on.
 func TestPhoneSweepRules(t *testing.T) {
 	src := readStyleCSS(t)
 
@@ -11421,6 +12053,13 @@ func TestPhoneSweepRules(t *testing.T) {
 		".agent-meta .meta-item { white-space: nowrap; }",
 		`.agent-meta .meta-item::before { content: "·"; margin-right: 14px;`,
 		".agent-meta .meta-item::before { content: none; }",
+		// The price editor is a card placed over the rows, never in
+		// them: absolutely against the page section, and its number
+		// boxes carry no spinners.
+		".models-root { position: relative; }",
+		".price-pop { position: absolute;",
+		".price-pop input[type=\"number\"] { width: 76px; -moz-appearance: textfield; appearance: textfield; }",
+		".price-pop input[type=\"number\"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("style.css lost the phone rule %q", want)
@@ -11432,9 +12071,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	// later in the file beats an earlier media rule of equal
 	// specificity.
 	for _, pair := range []struct{ name, base, override string }{
-		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
 		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act:not(.grp-cell),"},
-		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
 		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},
 		{"palette phone icon", ".palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px;", ".palette { width: 40px; height: 40px;"},
 		// The phone palette rules override the base ones, so the base
@@ -11457,7 +12094,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	// The pages the CSS depends on: the name cell that carries its dot
 	// inline, the meta items that own their separator, the composer's own
 	// line, the detail cells that stack label over value, the labelled
-	// price inputs.
+	// price inputs on the models page.
 	for _, pin := range []struct{ file, want string }{
 		{"web/runners.js", `class: "cell-dot-name"`},
 		{"web/tools.js", `class: "cell-dot-name"`},
@@ -11465,8 +12102,8 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/session.js", "end-session"},
 		{"web/network.js", `cls: "detail col-about"`},
 		{"web/credentials.js", `cls: "detail"`},
-		{"web/settings.js", "Input price per million tokens"},
-		{"web/settings.js", "Input $/1M"},
+		{"web/models.js", "Input price per million tokens for "},
+		{"web/models.js", "Output price per million tokens for "},
 		{"web/agent.js", `empty: "No runs yet."`},
 		{"web/agent.js", `cls: "runs-compact"`},
 		{"web/shell.js", "mount.append(paletteDialog)"},

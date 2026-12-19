@@ -320,19 +320,16 @@ func sortedEnvKeys(env map[string]spec.EnvValue) []string {
 
 // isPrivateHost says whether a host can only mean a machine on the
 // person's own network: a private or loopback address literal, or a name
-// in a suffix reserved for home and local networks. The proxy decides for
-// real at connection time; this is for the rating's words.
+// in a suffix reserved for home and local networks. The suffixes are the
+// parser's own list, asked through spec.IsPrivateName, so the rating and
+// everything else that classifies a name never disagree about what
+// "internal" means. The proxy decides for real at connection time; this
+// is for the rating's words.
 func isPrivateHost(host string) bool {
 	if ip := net.ParseIP(host); ip != nil {
 		return ip.IsPrivate() || ip.IsLoopback()
 	}
-	host = strings.ToLower(host)
-	for _, suffix := range []string{".lan", ".local", ".home.arpa", ".internal"} {
-		if strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	return false
+	return spec.IsPrivateName(strings.ToLower(host))
 }
 
 // Explain describes in plain language what the harness can do. It is

@@ -1,5 +1,6 @@
 import { ask } from "./ask.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
+import { icon } from "./icons.js";
 import { NO_AGE } from "./format.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
@@ -9,11 +10,11 @@ import { NO_AGE } from "./format.js";
 // agent never sees it. Claude Code speaks Anthropic's Messages API, so a
 // connection must offer it.
 //
-// The page wears three tabs. Models lists every model every connection
+// The page wears two tabs. Models lists every model every connection
 // offers, grouped under its connection, with what it costs and who uses
 // it; Connections is the list of the connections themselves (add, edit,
-// switch off); Prices collects what each runner charges per 1M tokens,
-// because a price lives on the runner, not on the connection.
+// switch off). A price is set on the model's own row (ADR-0030), and the
+// runner wears the table the Control Center pushes.
 
 const TYPES = [
   { id: "anthropic", label: "Anthropic", url: "https://api.anthropic.com", placeholder: "https://api.anthropic.com", auth: "apikey", local: false },
@@ -42,21 +43,57 @@ const authOf = (c) => {
 
 const LEAD = "The language models your agents may think with. A connection is where they live (a service or a machine on your network); each connection offers one or more models.";
 
+// The fold state of the Models tab's groups: which connections wear their
+// models folded, remembered per connection name in this browser. A name
+// that is absent is open, as a new connection is; the map wears the folded
+// names as true.
+const FOLD_KEY = "hcc-models-fold";
+function foldMap() {
+  try {
+    const m = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}");
+    return m && typeof m === "object" ? m : {};
+  } catch { return {}; }
+}
+function writeFold(m) {
+  try { localStorage.setItem(FOLD_KEY, JSON.stringify(m)); } catch { /* private mode */ }
+}
+
 export async function modelsView(ui) {
   const { h, api, set, show, fail } = ui;
-  const page = { ui, providers: [], credentials: [], models: [], priceBy: new Map(), today: null, harnesses: [] };
+  const page = { ui, providers: [], credentials: [], models: [], today: null, harnesses: [] };
   const stats = h("div", {});
   const tabBar = h("div", {});
+  // The groups fold per connection name, remembered in this browser; the
+  // table owns the drawing, this owns the state.
+  let fold = foldMap();
   const table = listTable(h, {
     searchPlaceholder: "Search models…",
+    fold: {
+      open: (name) => !fold[name],
+      toggle: (name) => { fold[name] = !fold[name]; writeFold(fold); },
+      // The folded row counts the offered models, as the stat card does:
+      // the "no longer offered" leftovers are kept for cleanup, not
+      // offered, and are not counted.
+      count: (rows) => rows.filter((r) => r.state !== "gone").length,
+    },
     columns: [
       { key: "id", label: "Model", render: (r) => (r.state === "err"
         ? h("span", { class: "muted" }, "The connection did not answer" + (r.err ? ": " + r.err : ""))
-        : h("b", {}, r.id)) },
+        : h("span", { class: "model-cell" },
+          r.gone ? h("span", { class: "muted" }, r.id) : h("b", {}, r.id),
+          r.kind ? h("span", { class: "kind-chip" }, r.kind) : null)) },
       { key: "pname", label: "Connection", render: (r) => h("span", { class: "prov" }, r.pname) },
-      { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, r) },
-      { key: "used", label: "Used by", render: (r) => (r.state === "err" ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
+      { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, page, r) },
+      // A model that is no longer offered has no users to speak of: the
+      // cell is a dash unless an agent still uses it, and then the count
+      // is what matters.
+      { key: "used", label: "Used by", render: (r) => ((r.state === "err" || (r.state === "gone" && r.used === 0))
+        ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
       { key: "state", label: "Status", render: (r) => modelPill(h, r) },
+      // The switch column keeps a fixed width (style.css .col-show) so its
+      // header wraps to at most two lines and the table stays as wide as
+      // it was at 1280.
+      { key: "show", label: "Show in model picker", cls: "col-show", render: (r) => showSwitch(page, r) },
       // No dots here: the rows are the connection's models, and a menu on
       // one of them would read as acting on that model alone. The menu
       // lives on the connection's group row, where its whole reach is
@@ -72,41 +109,32 @@ export async function modelsView(ui) {
     ],
     empty: "No model matches.",
   });
-  const pricesTable = listTable(h, {
-    searchPlaceholder: "Search prices…",
-    columns: [
-      { key: "id", label: "Model", render: (r) => h("b", {}, r.id) },
-      { key: "input", label: "In per 1M tokens", render: (r) => "$" + r.input.toFixed(2) },
-      { key: "output", label: "Out per 1M tokens", render: (r) => "$" + r.output.toFixed(2) },
-      { key: "runners", label: "Runners", render: (r) => r.runners },
-    ],
-    rows: [],
-    empty: "No runner has a price yet.",
-  });
+  // Two tabs: the models and the connections. The prices are not a tab of
+  // their own any more (ADR-0030): they are a column of the model rows,
+  // edited where the models are, and pushed to the runners from here.
   const panels = {
     models: h("div", {}, table.el),
     connections: h("div", {}),
-    prices: h("div", {},
-      h("p", { class: "muted" }, "A price lives on each runner, in its Settings tab. This lists what every runner charges per 1M tokens, so a model priced on one runner and not on another is still visible here."),
-      pricesTable.el),
   };
-  const TABS = [{ id: "models", label: "Models" }, { id: "connections", label: "Connections" }, { id: "prices", label: "Prices" }];
+  const TABS = [{ id: "models", label: "Models" }, { id: "connections", label: "Connections" }];
   let tab = "models";
   const pick = (id) => {
     tab = id;
     set(tabBar, tabs(h, TABS, tab, pick));
     panels.models.hidden = tab !== "models";
     panels.connections.hidden = tab !== "connections";
-    panels.prices.hidden = tab !== "prices";
   };
   // The blocks stack with the Agents page's air between them (20px, and
   // the head's and the tabs' own bottom margins out of the way), as its
-  // mockup's rhythm has them.
-  show(h("section", { class: "models-root" },
+  // mockup's rhythm has them. The section is the price editor's placing
+  // ground: the card is anchored to it, not to the table inside it.
+  const root = h("section", { class: "models-root" },
     h("div", { class: "head head-side" },
       h("div", {}, h("h1", {}, "Models"), h("p", { class: "muted" }, LEAD)),
       h("button", { class: "primary", onclick: () => editConnection(page, -1) }, "+ Add connection")),
-    stats, tabBar, panels.models, panels.connections, panels.prices));
+    stats, tabBar, panels.models, panels.connections);
+  page.root = root;
+  show(root);
   pick("models");
 
   // paintStats is the bordered strip of numbers above the tabs: how many
@@ -116,15 +144,26 @@ export async function modelsView(ui) {
   function paintStats() {
     const on = page.providers.filter((p) => !p.disabled).length;
     const off = page.providers.length - on;
-    const offered = page.models.reduce((n, m) => n + (m.ok ? m.models.length : 0), 0);
+    // The stats count what the pickers offer: the listed models minus
+    // the hidden ones (the manage view lists everything).
+    const hiddenBy = new Map(page.providers.map((p) => [p.name, new Set(p.hiddenModels || [])]));
+    const shown = (m) => (m.ok ? m.models.filter((x) => !hiddenBy.get(m.name).has(x.id)) : []);
+    // The figure counts what the connections list, hidden ones included -
+    // a hidden model is still offered by its connection, just not picked
+    // by default; the sub says how many of them the pickers carry. The
+    // "no longer offered" leftovers are not listed anywhere and so are
+    // not counted.
+    const listed = page.models.reduce((n, m) => n + (m.ok ? m.models.length : 0), 0);
+    const offered = page.models.reduce((n, m) => n + shown(m).length, 0);
     const offeredIds = new Set();
-    for (const m of page.models) if (m.ok) for (const x of m.models) offeredIds.add(x.id);
+    for (const m of page.models) for (const x of shown(m)) offeredIds.add(x.id);
     const usedBy = page.harnesses.filter((x) => x.model && offeredIds.has(x.model)).length;
     const plain = page.providers.filter((p) => (p.url || "").startsWith("http://")).length;
     set(stats, statRow(h, [
       { label: "Connections", value: String(page.providers.length),
         sub: page.providers.length === 0 ? "none yet" : on + " on" + (off > 0 ? ", " + off + " switched off" : "") },
-      { label: "Models", value: String(offered), sub: "used by " + usedBy + (usedBy === 1 ? " agent" : " agents") },
+      { label: "Models", value: String(listed),
+        sub: offered + " in the picker · used by " + usedBy + (usedBy === 1 ? " agent" : " agents") },
       { label: "Unencrypted", value: String(plain), cls: plain > 0 ? "warn" : undefined,
         sub: plain > 0 ? "http in your own network" : "every https" },
       { label: "Spent today",
@@ -142,9 +181,11 @@ export async function modelsView(ui) {
   }
 
   // modelRows is the Models tab's rows: one group row per connection,
-  // then its models. A connection that does not answer still wears its
-  // group, with one quiet row saying so, so a dead connection is visible
-  // instead of missing.
+  // then every model it lists, then the hide list's leftovers - models
+  // the connection hides that the server no longer lists, as quiet
+  // "no longer offered" rows whose switch can clean them up. A connection
+  // that does not answer still wears its group, with one quiet row saying
+  // so, so a dead connection is visible instead of missing.
   function modelRows() {
     const rows = [];
     for (const p of page.providers) {
@@ -153,41 +194,60 @@ export async function modelsView(ui) {
       // The connection's own dots live on its group row: every action the
       // menu offers reaches the whole connection and the models under it,
       // and the group row is where that reach is visible.
+      const reload = h("button", {
+        class: "icon-button grp-reload", type: "button", title: "Reload models", "aria-label": "Reload models",
+        onclick: () => reloadOne(page, p.name, reload),
+      }, icon("refresh", "grp-reload-ico"));
       rows.push({
-        group: p.name, groupSmall: small, groupLock: (p.url || "").startsWith("http://"),
-        groupAct: rowMenu(h, p.name, connectionMenuItems(page, page.providers.indexOf(p))),
+        group: p.name, groupSmall: small,
+        // The chip by the group's name: plain http wears the amber
+        // "unencrypted", https the green "encrypted" mirror of it; an
+        // address with no scheme wears neither.
+        groupChip: (p.url || "").startsWith("http://") ? { text: "unencrypted", cls: "warn" }
+          : (p.url || "").startsWith("https://") ? { text: "encrypted", cls: "ok" } : null,
+        // The group's own reload sits left of its dots: the connection's
+        // list again, without a page reload, spinning while it answers.
+        groupAct: h("span", { class: "grp-acts" }, reload,
+          rowMenu(h, p.name, connectionMenuItems(page, page.providers.indexOf(p)))),
       });
       const got = page.models.find((m) => m.name === p.name);
       if (!got || !got.ok) {
-        rows.push({ dim: Boolean(p.disabled), id: "", pname: p.name, prices: [], used: 0, state: "err", err: got && got.err });
+        rows.push({ dim: Boolean(p.disabled), id: "", pname: p.name, price: null, used: 0, state: "err", err: got && got.err });
         continue;
       }
+      const hidden = new Set(p.hiddenModels || []);
+      const listed = new Set();
+      const usedBy = (id) => page.harnesses.filter((x) => x.model === id).length;
       for (const m of got.models) {
+        listed.add(m.id);
         rows.push({
-          dim: Boolean(p.disabled), id: m.id, pname: p.name,
-          prices: page.priceBy.get(m.id) || [],
-          used: page.harnesses.filter((x) => x.model === m.id).length,
+          dim: Boolean(p.disabled), id: m.id, kind: m.kind || "", pname: p.name,
+          hidden: hidden.has(m.id),
+          price: priceOf(p, m),
+          used: usedBy(m.id),
           state: p.disabled ? "off" : "on",
+        });
+      }
+      for (const id of [...hidden].sort()) {
+        if (listed.has(id)) continue;
+        rows.push({
+          dim: Boolean(p.disabled), id, kind: "", pname: p.name, hidden: true, gone: true,
+          price: null,
+          used: usedBy(id),
+          state: "gone",
         });
       }
     }
     return rows;
   }
 
-  // priceRows is the Prices tab: one row per model any runner prices.
-  function priceRows() {
-    const out = [];
-    for (const [id, entries] of [...page.priceBy.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-      out.push({ id, input: entries[0].input, output: entries[0].output, runners: entries.map((e) => e.runner).join(", ") });
-    }
-    return out;
-  }
-
   function paint() {
+    // A repaint replaces the rows, so the open price editor goes with
+    // them: its cell is a detached husk after this.
+    closePriceEditor();
     paintStats();
     table.setRows(modelRows());
     table.setOptions("conn", [{ id: "all", label: "all" }, ...page.providers.map((p) => ({ id: p.name, label: p.name }))]);
-    pricesTable.setRows(priceRows());
     paintConnections();
   }
   // save() repaints through the page, so the repaint is part of it.
@@ -210,57 +270,269 @@ export async function modelsView(ui) {
     page.credentials = creds.credentials;
     page.harnesses = Array.isArray(lib) ? lib : [];
     page.today = (ag && ag.today) || null;
-    // Every connection is asked for its models at once; one that does not
-    // answer wears its error in its own group and leaves the rest alone.
+    // Every connection is asked for its whole model list (the manage
+    // view: everything the server answers, so the table can wear a switch
+    // for all of them); one that does not answer wears its error in its
+    // own group and leaves the rest alone.
     page.models = await Promise.all(page.providers.map((p) =>
-      api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models")
+      api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models?view=manage")
         .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
           (err) => ({ name: p.name, ok: false, err: err.message }))));
-    const runners = await api("GET", "/api/runners").catch(() => []);
-    const settings = await Promise.all((Array.isArray(runners) ? runners : []).map((r) =>
-      api("GET", "/api/runners/" + encodeURIComponent(r.name) + "/settings").then((v) => v, () => null)));
-    page.priceBy = priceMap(runners, settings);
     paint();
   };
   await page.reload();
 }
 
 // modelPill is the status of one model row: what its connection does
-// right now - answering, switched off, or not answering at all.
+// right now - answering, switched off, no longer offered, or not
+// answering at all.
 function modelPill(h, r) {
+  if (r.state === "gone") return h("span", { class: "pill mute" }, dot(h, "n"), "no longer offered");
   const kind = r.state === "err" ? "bad" : r.state === "off" ? "mute" : "ok";
   const text = r.state === "err" ? "not answering" : r.state === "off" ? "switched off" : "answering";
   return h("span", { class: "pill " + kind }, dot(h, r.state === "err" ? "r" : r.state === "off" ? "n" : "g"), text);
 }
 
-// priceCell is the price column: what the runners that price this model
-// charge per 1M tokens, or the quiet word when none does or they disagree.
-function priceCell(h, r) {
-  if (r.state === "err") return h("span", { class: "muted" }, "—");
-  const entries = r.prices;
-  if (!entries || entries.length === 0) return h("span", { class: "muted" }, "no price · token budget only");
-  const first = entries[0];
-  const same = entries.every((e) => e.input === first.input && e.output === first.output);
-  if (!same) return h("span", { class: "muted" }, "varies by runner");
-  return "$" + first.input.toFixed(2) + " / $" + first.output.toFixed(2);
+// showSwitch is the "Show in model picker" switch of one model row: on
+// while the model is not hidden. It saves at once - the connection's hide
+// list goes out with the rest of the providers, no save bar - and says so
+// in a short note; a refused save puts the switch back and shows the
+// error. A row of a switched-off connection wears a disabled switch:
+// nothing is offered from a connection that is off anyway.
+function showSwitch(page, r) {
+  if (r.state === "err") return null;
+  const { h } = page.ui;
+  const box = h("input", { type: "checkbox", class: "switch", checked: !r.hidden,
+    disabled: r.state === "off" || undefined, "aria-label": "Show in model picker: " + r.id });
+  box.addEventListener("change", async () => {
+    const wantShown = box.checked;
+    const err = await saveShown(page, r, wantShown);
+    if (err) {
+      box.checked = !wantShown; // the save was refused: the switch goes back
+      page.ui.fail(err);
+      return;
+    }
+    page.ui.say(wantShown ? r.id + " is in the model pickers." : r.id + " is hidden from the model pickers.");
+  });
+  return box;
 }
 
-// priceMap collects what every runner charges per model: the model name
-// to the list of {runner, input, output} that price it, in runner order.
-// The settings answer is the runner's envelope - {settings, bounds} - so
-// the pricing table sits one level down.
-function priceMap(runners, settings) {
-  const out = new Map();
-  (Array.isArray(runners) ? runners : []).forEach((r, i) => {
-    const v = settings[i];
-    const s = v && v.settings;
-    if (!s || !s.pricing) return;
-    for (const [m, p] of Object.entries(s.pricing)) {
-      if (!out.has(m)) out.set(m, []);
-      out.get(m).push({ runner: r.name, input: Number(p.input) || 0, output: Number(p.output) || 0 });
-    }
+// saveShown PUTs the providers with one model of r.pname shown or hidden.
+// It returns the error, if any; on success save() repaints the page from
+// the answer, so the switch needs no other follow-up.
+async function saveShown(page, r, shown) {
+  const next = page.providers.map(plain);
+  const target = next.find((x) => x.name === r.pname);
+  if (!target) return new Error("the connection " + r.pname + " is gone");
+  const set = new Set(target.hiddenModels || []);
+  if (shown) set.delete(r.id);
+  else set.add(r.id);
+  if (set.size > 0) target.hiddenModels = [...set];
+  else delete target.hiddenModels;
+  return save(page, next);
+}
+
+// reloadOne asks one connection for its list again - the Models tab's own
+// reload: no page reload, the button spins and stands disabled while the
+// connection answers, and a note says what came back. A model the
+// connection gained is shown, like any new one; one it lost wears its
+// "no longer offered" row by the hide list. A connection that does not
+// answer wears its error in its own group, as the page's first load does.
+async function reloadOne(page, name, btn) {
+  if (btn) { btn.disabled = true; btn.classList.add("spin"); }
+  try {
+    const v = await page.ui.api("POST", "/api/providers/" + encodeURIComponent(name) + "/models?view=manage");
+    const prev = page.models.find((m) => m.name === name);
+    const had = new Set(prev && prev.ok ? prev.models.map((m) => m.id) : []);
+    const models = v.models || [];
+    const fresh = models.filter((m) => !had.has(m.id)).length;
+    page.models = page.models.map((m) => (m.name === name ? { name, ok: true, models } : m));
+    page.paint();
+    page.ui.say(name + ": " + models.length + " model" + (models.length === 1 ? "" : "s") + (fresh > 0 ? " (" + fresh + " new)" : ""));
+  } catch (err) {
+    page.models = page.models.map((m) => (m.name === name ? { name, ok: false, err: err.message } : m));
+    page.paint();
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove("spin"); }
+  }
+}
+
+// sanePrice is the price bound the page shares with the Control Center:
+// a finite number of dollars per million tokens, at or above zero and
+// below a thousand. A provider answer or a typed number outside it is not
+// a price and is never shown as one.
+const sanePrice = (n) => typeof n === "number" && isFinite(n) && n >= 0 && n < 1000;
+
+// priceOf is one model's price as the page shows it, first hit wins: the
+// person's override on the connection, then the price the provider
+// reports, then a connection marked free, then nothing.
+function priceOf(p, m) {
+  const ov = p.prices && p.prices[m.id];
+  if (ov && sanePrice(ov.input) && sanePrice(ov.output)) {
+    return { kind: "you", input: ov.input, output: ov.output };
+  }
+  if (m.price && sanePrice(m.price.input) && sanePrice(m.price.output)) {
+    return { kind: "reported", input: m.price.input, output: m.price.output, source: m.priceSource };
+  }
+  if (p.free) return { kind: "free" };
+  return { kind: "none" };
+}
+
+// money is a price in dollars: two decimals under ten dollars ("$2.50"),
+// up to four for the very small ("$0.0375"), plain above ("$15"), and
+// never in scientific notation.
+export const money = (n) => {
+  if (n === 0) return "$0";
+  // Float dust: 0.0000001 * 1e6 is 0.09999999999999999, a hair under the
+  // 0.1 boundary it was meant to sit on, and the four-decimal branch would
+  // then strip "$0.10" down to "$0.1". Round the dust off first.
+  const r = Math.round(n * 1e6) / 1e6;
+  if (r < 0.1) return "$" + r.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  if (r < 10) return "$" + r.toFixed(2);
+  return "$" + (Math.round(r * 100) / 100).toFixed(2).replace(/\.?0+$/, "");
+};
+
+// The open price editor, one at a time: the page closes it whenever the
+// table repaints, so a save or a reload never leaves it hanging over a
+// row that is no longer there.
+let openPrice = null;
+const closePriceEditor = () => { if (openPrice) openPrice.close(); };
+
+// priceCell is the price column (ADR-0030): what the model costs per
+// million tokens and where the price comes from - the person's override,
+// a provider's report, a free connection, or no price at all. Clicking it
+// opens the editor as a card anchored under the cell: absolutely placed,
+// so the row keeps its height, with the two numbers, Save, Cancel, and
+// Clear while the price is the person's own. Escape or a click outside
+// closes it.
+function priceCell(h, page, r) {
+  if (r.state === "err" || r.state === "gone") return h("span", { class: "muted" }, "—");
+  const { set } = page.ui;
+  const cell = r.price;
+  const wrap = h("span", { class: "price-cell", title: "Click to set a price" });
+  const words = () => {
+    if (!cell || cell.kind === "none") return h("span", { class: "muted" }, "no price · token budget only");
+    if (cell.kind === "free") return h("span", { class: "muted" }, "free");
+    const head = money(cell.input) + " / " + money(cell.output);
+    if (cell.kind === "you") return h("span", {}, head, h("span", { class: "muted" }, " · set by you"));
+    return h("span", {}, head, h("span", { class: "muted" },
+      " · from " + (cell.source === "openrouter" ? "OpenRouter" : "LiteLLM")));
+  };
+  const paint = () => set(wrap, words());
+  let pop = null;
+  let off = () => {};
+  // place keeps the card under its cell in the page's own coordinates:
+  // the table's overflow would clip one anchored inside it, and a card
+  // that would not fit below the cell sits above it instead.
+  const place = () => {
+    if (!pop) return;
+    const cr = wrap.getBoundingClientRect();
+    const rr = page.root.getBoundingClientRect();
+    const ph = pop.getBoundingClientRect().height || 96;
+    const below = cr.bottom - rr.top + 4;
+    pop.style.left = (cr.left - rr.left) + "px";
+    pop.style.top = (below > window.innerHeight - ph ? cr.top - rr.top - ph - 4 : below) + "px";
+  };
+  const close = () => {
+    if (openPrice && openPrice.close === close) openPrice = null;
+    off();
+    pop = null;
+    paint();
+  };
+  const open = () => {
+    closePriceEditor();
+    const inBox = h("input", { type: "number", class: "price-in", min: "0", max: "1000", step: "any",
+      value: cell && cell.kind !== "none" && cell.kind !== "free" ? String(cell.input) : "",
+      "aria-label": "Input price per million tokens for " + r.id });
+    const outBox = h("input", { type: "number", class: "price-out", min: "0", max: "1000", step: "any",
+      value: cell && cell.kind !== "none" && cell.kind !== "free" ? String(cell.output) : "",
+      "aria-label": "Output price per million tokens for " + r.id });
+    pop = h("span", { class: "price-pop" },
+      h("span", { class: "muted small" }, "USD per 1M tokens"),
+      h("span", { class: "price-fields" },
+        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "In"), inBox),
+        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "Out"), outBox)),
+      h("span", { class: "row tight" },
+        h("button", { type: "button", class: "button", onclick: () => savePrice(page, r, inBox, outBox) }, "Save"),
+        h("button", { type: "button", class: "button", onclick: () => close() }, "Cancel"),
+        cell && cell.kind === "you"
+          ? h("button", { type: "button", class: "button", onclick: () => clearPrice(page, r) }, "Clear")
+          : null));
+    set(wrap, pop);
+    place();
+    const onDocClick = (ev) => {
+      const t = ev && ev.target;
+      if (t && t.closest && t.closest(".price-cell")) return;
+      close();
+    };
+    const onKey = (ev) => { if (ev.key === "Escape") close(); };
+    const onMove = () => place();
+    off = () => {
+      document.removeEventListener("click", onDocClick);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onMove);
+      window.removeEventListener("resize", onMove);
+    };
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onMove);
+    window.addEventListener("resize", onMove);
+    openPrice = { close };
+    inBox.focus();
+  };
+  wrap.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (pop) return; // already open
+    open();
   });
-  return out;
+  paint();
+  return wrap;
+}
+
+// savePrice wears the typed price as the person's override on the model's
+// connection, and says so; a number outside the bound is refused here, as
+// the Control Center refuses it too.
+async function savePrice(page, r, inBox, outBox) {
+  const input = Number(inBox.value);
+  const output = Number(outBox.value);
+  if (inBox.value.trim() === "" || outBox.value.trim() === "" || !sanePrice(input) || !sanePrice(output)) {
+    page.ui.fail(new Error("the price of " + r.id + " must be two numbers between 0 and 1000 dollars per million tokens"));
+    return;
+  }
+  const next = page.providers.map(plain);
+  const target = next.find((x) => x.name === r.pname);
+  if (!target) {
+    page.ui.fail(new Error("the connection " + r.pname + " is gone"));
+    return;
+  }
+  target.prices = { ...(target.prices || {}), [r.id]: { input, output } };
+  const err = await save(page, next);
+  if (err) {
+    page.ui.fail(err);
+    return;
+  }
+  page.ui.say(r.id + " is priced by you at " + money(input) + " / " + money(output) + " per million tokens.");
+}
+
+// clearPrice gives the model's price back to the provider or to free: the
+// override goes, and the cell wears whatever the other sources say.
+async function clearPrice(page, r) {
+  const next = page.providers.map(plain);
+  const target = next.find((x) => x.name === r.pname);
+  if (!target) {
+    page.ui.fail(new Error("the connection " + r.pname + " is gone"));
+    return;
+  }
+  const prices = { ...(target.prices || {}) };
+  delete prices[r.id];
+  if (Object.keys(prices).length > 0) target.prices = prices;
+  else delete target.prices;
+  const err = await save(page, next);
+  if (err) {
+    page.ui.fail(err);
+    return;
+  }
+  page.ui.say(r.id + " is no longer priced by you.");
 }
 
 function toggle(ui, on, onChange, label) {
@@ -286,6 +558,7 @@ function connectionMenuItems(page, index) {
   };
   return [
     { label: "Edit connection", icon: "pencil", fn: () => editConnection(page, index) },
+    { label: "Reload models", icon: "refresh", fn: () => reloadOne(page, p.name) },
     { label: p.disabled ? "Switch on connection" : "Switch off connection", icon: "power", fn: flip },
     { label: "Remove connection", icon: "trash", danger: true, fn: () => removeConnection(page, index) },
   ];
@@ -299,7 +572,8 @@ function connectionRow(page, p, index) {
       h("div", { class: "mono" }, p.url),
       h("div", { class: "muted small" }, [p.name, t.label, p.private ? "in your network" : null, p.credential ? "key: " + p.credential : "no key",
         p.usedBy.length > 0 ? "used by " + p.usedBy.length + " agent" + (p.usedBy.length > 1 ? "s" : "") : null].filter(Boolean).join(" · "),
-      p.url.startsWith("http://") && [" ", badge("unencrypted", "failed", "unencrypted")]),
+      p.url.startsWith("http://") && [" ", badge("unencrypted", "failed", "unencrypted")],
+      p.url.startsWith("https://") && [" ", badge("encrypted", "succeeded", "encrypted")]),
       p.disabled && p.usedBy.length > 0 && h("div", { class: "note warn small" },
         "Switched off, but " + p.usedBy.join(", ") + (p.usedBy.length > 1 ? " use" : " uses") + " it: they cannot reach their model until it is on again, or they pick another connection.")),
     h("button", { class: "button", onclick: () => editConnection(page, index) }, "Edit"),
@@ -316,6 +590,10 @@ const plain = (p) => {
   if (p.local) out.local = true;
   if (p.disabled) out.disabled = true;
   if (p.hiddenModels && p.hiddenModels.length > 0) out.hiddenModels = p.hiddenModels;
+  // The prices and the free mark round-trip with the connection: a save
+  // that only flips a switch must not drop them (ADR-0030).
+  if (p.prices && Object.keys(p.prices).length > 0) out.prices = p.prices;
+  if (p.free) out.free = true;
   return out;
 };
 
@@ -402,6 +680,7 @@ function editConnection(page, index) {
   const customHeader = h("input", { autocomplete: "off", placeholder: "X-My-Key", pattern: "[A-Za-z0-9\\-]{1,64}" });
   const name = h("input", { required: true, pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?", autocomplete: "off" });
   const local = h("input", { type: "checkbox" });
+  const free = h("input", { type: "checkbox" });
   // The declaration sits by the URL it describes, not under "Advanced": a
   // newcomer typing http://mac-studio.fritz.box meets it where the clear
   // text is typed. The hint asks the question only while the answer is
@@ -415,14 +694,17 @@ function editConnection(page, index) {
   local.addEventListener("change", syncLocalHint);
   const problem = h("div", {});
   const keyRow = h("div", { class: "row tight auth" }, auth, key, eye);
-  // The Models section (editing an existing connection): what its rows
-  // know, once fetched. A connection's hidden models stay in the list
-  // when nothing was fetched (the connection round-trips them), so
-  // re-opening and saving again keeps them.
+  // The note about the key goes with the key field: with Auth on None
+  // there is no key to keep, and a note about a secret that does not
+  // exist is noise.
+  const keyNote = h("span", { class: "muted note" }, "The key is kept as a secret and sent only to this address; agents never see it.");
+  // The hide list round-trips through the dialog as it is: the Models
+  // list's switches own it now, and saving a connection keeps the
+  // person's choices.
   const hidden = new Set(existing && existing.hiddenModels || []);
-  const models = existing ? modelsSection(page, existing) : null;
   const sync = () => {
     key.hidden = auth.value === "none";
+    keyNote.hidden = auth.value === "none";
     // The eye only appears once there is something to show: a stored
     // key never travels back to the browser, so while the box is empty
     // the button would do nothing.
@@ -446,7 +728,10 @@ function editConnection(page, index) {
   const current = () => {
     const a = AUTH[auth.value];
     return {
-      provider: { name: name.value.trim() || "test", type: type.value, url: url.value.trim().replace(/\/+$/, ""), local: local.checked },
+      provider: {
+        name: name.value.trim() || "test", type: type.value, url: url.value.trim().replace(/\/+$/, ""),
+        local: local.checked, free: free.checked || undefined,
+      },
       header: auth.value === "custom" ? customHeader.value.trim() : a.header,
       prefix: a.prefix,
     };
@@ -472,6 +757,7 @@ function editConnection(page, index) {
     name.value = existing.name;
     name.disabled = true;
     local.checked = !!existing.local;
+    free.checked = !!existing.free;
     auth.value = existing.credential ? authOf(cred) : "none";
     if (cred && auth.value === "custom") customHeader.value = cred.header;
     url.placeholder = typeOf(existing.type).placeholder;
@@ -485,10 +771,11 @@ function editConnection(page, index) {
     const c = current();
     const next = page.providers.map(plain);
     const p = { ...c.provider, credential: undefined, disabled: !enabled.checked || undefined };
-    // The hide list: what the fetched rows say once a list was fetched;
-    // otherwise the connection's list as it is (a model the server no
-    // longer lists stays hidden until the list is fetched again).
-    p.hiddenModels = models && models.state.fetched ? [...models.state.ids] : (hidden.size > 0 ? [...hidden] : undefined);
+    // The hide list round-trips as it is: the Models list's switches own
+    // it, so saving a connection keeps the person's choices. The prices
+    // do the same (ADR-0030): the price column owns them, not this dialog.
+    p.hiddenModels = hidden.size > 0 ? [...hidden] : undefined;
+    p.prices = existing && existing.prices ? existing.prices : undefined;
     // The key: kept as a secret that goes only to this address.
     if (auth.value !== "none") {
       const hp = hostPort(p.url);
@@ -538,10 +825,13 @@ function editConnection(page, index) {
       h("span", {}, "Runs in my own network",
         h("span", { class: "muted note" },
           "Only changes how the risk is rated. The agent can still reach only the hosts you allowed."))),
+    h("label", { class: "check" }, free,
+      h("span", {}, "Free - runs on my own hardware",
+        h("span", { class: "muted note" },
+          "Its models cost nothing: the price column says free, and a budget counts them as zero."))),
     verifyOut,
     h("label", {}, "Auth", keyRow),
-    h("span", { class: "muted note" }, "The key is kept as a secret and sent only to this address; agents never see it."),
-    models ? models.section : null,
+    keyNote,
     h("details", { open: !existing }, h("summary", {}, "Advanced"),
       h("div", { class: "form-stack" },
         h("label", {}, "Name", name, h("span", { class: "muted note" }, "How agents refer to this connection.")),
@@ -553,80 +843,6 @@ function editConnection(page, index) {
   set(dialog, form);
   sync();
   dialog.showModal();
-}
-
-// modelsSection is an existing connection's "Models" list: the models
-// its server offers for chat, each with an "In pickers" toggle - on
-// keeps the model in every picker (Home, harness form), off hides it.
-// Under them, in a closed fold, the models the server itself dropped
-// (it says they are images, embeddings, audio), each with the server's
-// word beside it and no toggle - they are not offerable at all, so
-// there is nothing to hide or show. The list is fetched when asked
-// for, not when the dialog opens: a connection that does not answer
-// should not make the dialog wait. Returns what the rows know:
-// {fetched: whether a list arrived, ids: the hidden ones}.
-function modelsSection(page, existing) {
-  const { h, api, set } = page.ui;
-  const state = { fetched: false, ids: new Set() };
-  const rows = h("div", { class: "models-rows" });
-  const status = h("span", { class: "muted note" });
-  const load = h("button", { type: "button", onclick: () => ask() }, "Show models");
-  const ask = async () => {
-    load.disabled = true;
-    status.textContent = "Asking " + existing.name + " for its models…";
-    try {
-      const r = await api("POST", "/api/providers/" + encodeURIComponent(existing.name) + "/models?view=manage");
-      const list = r.models || [];
-      state.fetched = true;
-      state.ids = new Set(list.filter((m) => m.hidden).map((m) => m.id));
-      const offered = list.filter((m) => !m.dropped);
-      const notChat = list.filter((m) => m.dropped);
-      set(rows,
-        offered.length > 0
-          ? h("div", { class: "models-head muted small" }, "In pickers")
-          : null,
-        ...offered.map((m) => modelRow(page, state, m)),
-        notChat.length > 0
-          ? h("details", {}, h("summary", {}, "Not chat models (" + notChat.length + ")"),
-            h("div", { class: "form-stack" }, ...notChat.map((m) => droppedRow(page, m))))
-          : null);
-      status.textContent = offered.length + " model" + (offered.length === 1 ? "" : "s") + " it offers" +
-        (notChat.length > 0 ? ", " + notChat.length + " it says are not chat models" : "") + ".";
-    } catch (err) {
-      status.textContent = "Could not list its models (" + err.message + ").";
-    } finally {
-      load.disabled = false;
-    }
-  };
-  const section = h("div", { class: "models-section form-stack" },
-    h("h3", {}, "Models"),
-    h("span", { class: "muted note" }, "Off means the model is hidden from the pickers. Saving the connection stores your choice."),
-    h("div", { class: "row tight" }, load, status),
-    rows);
-  return { section, state };
-}
-
-// modelRow is one offered model: its name and the "In pickers" toggle,
-// on while it is not hidden.
-function modelRow(page, state, m) {
-  const { h } = page.ui;
-  const name = h("span", { class: "mono" }, m.id);
-  const check = h("input", { type: "checkbox", class: "switch", checked: !state.ids.has(m.id), "aria-label": "In pickers: " + m.id });
-  check.addEventListener("change", () => {
-    if (check.checked) state.ids.delete(m.id);
-    else state.ids.add(m.id);
-  });
-  return h("label", { class: "check" }, check, name);
-}
-
-// droppedRow is one model the server says is not a chat model: greyed,
-// with its word beside it (under the name when the width asks), and no
-// toggle - hiding it changes nothing, and it cannot be brought back.
-function droppedRow(page, m) {
-  const { h } = page.ui;
-  const name = h("span", { class: "mono" }, m.id);
-  return h("div", { class: "model-dropped muted" }, name,
-    m.reason ? h("span", { class: "muted small" }, "the server says: " + m.reason) : null);
 }
 
 async function removeConnection(page, index) {

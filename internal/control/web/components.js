@@ -507,17 +507,39 @@ export function listTable(h, opts) {
   });
 
   // A group row is the header of the rows below it: the group's name, a
-  // small line of what it is, an optional lock, and - when the page has
-  // actions for the whole group - the group's own dots at its right end.
+  // small line of what it is, an optional chip (the page says what and in
+  // which tone), and - when the page has actions for the whole group - the
+  // group's own dots at its right end.
   // The rows below are members of the group; a menu on one of them would
   // read as acting on that member alone. It wears the width of the table
   // and is never filtered, searched or sorted like a row of its own; the
   // page opens one with a row that carries .group.
+  // A page may hand listTable a fold: the group then wears a chevron and
+  // its name is a button - Enter and Space fold it, and aria-expanded says
+  // which way it is - and clicking anywhere else on the row folds it too,
+  // while a folded group wears the count of the rows it holds. The page
+  // owns the state (opts.fold.open and .toggle); a search on the table
+  // opens the groups the search left something in, for the search's
+  // duration, whatever the fold says.
   function groupRowEl(g) {
-    return h("tr", { class: "grp-row" }, h("td", { colspan: String(cols.length), class: "grp-cell" },
+    const foldable = Boolean(opts.fold && g.group);
+    const open = foldable ? Boolean(g.open) : true;
+    const head = h("span", { class: "grp-head" },
+      foldable ? icon(open ? "chevron" : "chevronRight", "grp-chev") : null,
       h("b", {}, g.group),
       g.groupSmall ? h("small", {}, g.groupSmall) : null,
-      g.groupLock ? h("span", { class: "grp-lock" }, "unencrypted") : null,
+      g.groupChip ? h("span", { class: "grp-lock " + g.groupChip.cls }, g.groupChip.text) : null,
+      foldable && !open
+        ? h("small", { class: "grp-count" }, "· " + (g.count || 0) + (g.count === 1 ? " model" : " models"))
+        : null);
+    const toggle = () => { opts.fold.toggle(g.group); draw(); };
+    return h("tr", {
+      class: "grp-row" + (foldable && !open ? " folded" : ""),
+      onclick: foldable ? (ev) => { if (!fromControl(ev)) toggle(); } : undefined,
+    }, h("td", { colspan: String(cols.length), class: "grp-cell" },
+      foldable
+        ? h("button", { class: "grp-toggle", type: "button", "aria-expanded": open ? "true" : "false", onclick: toggle }, head)
+        : head,
       g.groupAct ? h("span", { class: "grp-act" }, g.groupAct) : null));
   }
 
@@ -537,8 +559,9 @@ export function listTable(h, opts) {
     const grouped = list.some((r) => r && r.group);
     let members = list;
     let heads = [];
+    let groups = null;
     if (grouped) {
-      const groups = [];
+      groups = [];
       let cur = null;
       for (const r of list) {
         if (r && r.group) { cur = { head: r, rows: [] }; groups.push(cur); }
@@ -551,6 +574,20 @@ export function listTable(h, opts) {
       for (const g of groups) {
         let rows = g.rows;
         for (const f of state.filters) if (f.match) rows = rows.filter((r) => f.match(r, f.value));
+        // A folded group keeps its head and holds its rows back: they are
+        // not searched, sorted or paged while it is folded. A search on
+        // the table opens the groups the search left something in.
+        const open = opts.fold && g.head
+          ? (state.q ? rows.length > 0 : Boolean(opts.fold.open(g.head.group)))
+          : true;
+        g.open = open;
+        // The folded row counts what the page says it should: the Models
+        // tab counts its offered models, not the leftovers it keeps for
+        // cleanup, so the page may hand listTable a counting rule.
+        g.count = opts.fold && opts.fold.count ? opts.fold.count(rows) : rows.length;
+        // The head row wears the fold state: groupRowEl reads it from there.
+        if (g.head) { g.head.open = open; g.head.count = g.count; }
+        if (!open) continue;
         for (const r of rows) { members.push(r); heads.push(g.head); }
       }
     } else {
@@ -587,11 +624,23 @@ export function listTable(h, opts) {
     const start = (state.page - 1) * state.size;
     const shown = order.slice(start, start + state.size);
     const kids = [];
-    let lastHead;
-    for (const i of shown) {
-      if (grouped && heads[i] && heads[i] !== lastHead) { kids.push(groupRowEl(heads[i])); lastHead = heads[i]; }
-      kids.push(built[i].tr);
-      if (built[i].subTr) kids.push(built[i].subTr);
+    if (grouped) {
+      // The heads wear their fold state, so a folded group still wears its
+      // row - with the count of what it holds - at its place in the order.
+      for (const g of groups) {
+        if (g.head) kids.push(groupRowEl(g.head));
+        if (!g.open) continue;
+        for (const i of shown) {
+          if (heads[i] !== g.head) continue;
+          kids.push(built[i].tr);
+          if (built[i].subTr) kids.push(built[i].subTr);
+        }
+      }
+    } else {
+      for (const i of shown) {
+        kids.push(built[i].tr);
+        if (built[i].subTr) kids.push(built[i].subTr);
+      }
     }
     tbody.replaceChildren(...(kids.length
       ? kids

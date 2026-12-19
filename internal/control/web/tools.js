@@ -59,6 +59,10 @@ const UNKNOWN = "—";
 const EMPTY = "none";
 const quiet = (h, text) => h("span", { class: "muted" }, text);
 
+// errWords is a failure in the plain words a table cell can hold: the
+// message the server gave, or the error's own words when there is none.
+const errWords = (err) => String((err && err.message) || err || "unknown error");
+
 // mirrorCell is the Mirror column: the mirror's state, with the Alpine
 // release in front when the runner names one. A mirror that is not
 // answering wears red; one that is not configured or not asked yet wears
@@ -128,11 +132,15 @@ function chipOf(ui, c) {
 
 // agentProblem says what is wrong with an agent's tools, or nothing when
 // there is nothing to say: a tool its runner blocks, or a runner that did
-// not answer so nothing about its blocks can be claimed. The runner's
+// not answer so nothing about its blocks can be claimed. An agent that asks
+// for no tools has no tool problem whatever its runner says - there is
+// nothing to install, so nothing to block and nothing to fail to read; the
+// unknown and the blocked are about what an agent asks for. The runner's
 // package index is not checked here: a runner reports what it holds and
 // whether its mirror answers, not the catalogue it could fetch from, so
 // "the mirror does not have this package" is not knowable from here.
 function agentProblem(a, byName, denies) {
+  if ((a.tools || []).length === 0) return { kind: "", text: "" };
   if (!a.runner) return { kind: "y", text: "the agent names no runner yet" };
   const v = byName.get(a.runner);
   if (!v || !v.status) {
@@ -158,6 +166,8 @@ export async function toolsView(ui, tab) {
 
   let views = [];           // the runners as the list endpoint last said
   let agents = [];          // the agents as the library last said
+  let agentsAsked = false;  // the first agent answer has arrived, good or bad
+  let agentsErr = null;     // the last agent answer's failure, if it failed
   let loading = false;      // a list call is in flight; a cycle skips itself
   const denies = new Map(); // runner name -> its blocked tool names, once asked
 
@@ -335,12 +345,15 @@ export async function toolsView(ui, tab) {
     }, a.name), { title: "Agents using " + s.name, name: (a) => a.name });
   }
 
-  // statusCell is the Agents tab's Status: the word "ok" in green when
-  // nothing is known to be wrong, and otherwise the kind of problem in its
-  // colour with the reason beside it - a blocked tool in red, a runner that
-  // is not answering in yellow, because a brake that was not read is not a
-  // brake that is absent.
+  // statusCell is the Agents tab's Status: a muted "nothing to install" for
+  // an agent that asks for no tools - not a green pill, because "ok" would
+  // say its tools were checked and there were none to check - the word "ok"
+  // in green when nothing is known to be wrong, and otherwise the kind of
+  // problem in its colour with the reason beside it: a blocked tool in red,
+  // a runner that is not answering in yellow, because a brake that was not
+  // read is not a brake that is absent.
   function statusCell(a) {
+    if (!a.tools.length) return quiet(h, "nothing to install");
     if (!a.problem.kind) return pill(h, "ok", "ok");
     return h("span", { class: "agent-status" },
       pill(h, a.problem.kind === "r" ? "blocked" : "unknown", a.problem.kind === "r" ? "bad" : "warn"),
@@ -371,7 +384,14 @@ export async function toolsView(ui, tab) {
     const unknown = rows.filter((a) => a.problem.kind === "y").length;
     set(stats, statRow(h, [
       { label: "Tool sets", value: String(TOOL_SETS.length), sub: "named bundles the picker offers" },
-      { label: "Agents using tools", value: String(using), sub: agents.length === 0 ? "no agents yet" : "ask their runner to install" },
+      // The sub says what the zero means: a library with no agents, agents
+      // that ask for nothing, or a list that never arrived - three different
+      // things, and a bare "no agents yet" would lie about two of them.
+      { label: "Agents using tools", value: String(using),
+        sub: agentsErr ? "the list did not arrive"
+          : agents.length === 0 ? "no agents yet"
+            : using === 0 ? "none ask for tools"
+              : "ask their runner to install" },
       {
         label: "Tool problems", value: String(problems), cls: problems > 0 ? "bad" : undefined,
         sub: problems === 0 ? "none" : blocked + " blocked · " + unknown + " unknown",
@@ -408,9 +428,18 @@ export async function toolsView(ui, tab) {
     }));
     agentRows.sort((a, b) => (a.problem.kind === "" ? 1 : 0) - (b.problem.kind === "" ? 1 : 0)
       || a.name.localeCompare(b.name));
-    const noAgents = agents.length === 0;
-    agentsTable.el.hidden = noAgents;
-    if (noAgents) agentsTable.setEmpty("No agents yet. Add one on the Agents page.");
+    // The table says nothing until the first answer arrives; after that it
+    // always shows - the rows, the empty state, or the error the fetch left.
+    // Hiding the table with the empty state inside it (the old shape) turned
+    // a failed or empty answer into a blank tab with no words at all.
+    agentsTable.el.hidden = !agentsAsked;
+    if (agentsErr && agentRows.length === 0) {
+      agentsTable.setEmpty("The agent list did not arrive: " + errWords(agentsErr));
+    } else if (agentRows.length === 0) {
+      agentsTable.setEmpty("No agents yet. Add one on the Agents page.");
+    } else {
+      agentsTable.setEmpty("No agent matches this list.");
+    }
     agentsTable.setRows(agentRows);
     agentsTable.setOptions("runner", [
       { id: "", label: "all" },
@@ -437,6 +466,27 @@ export async function toolsView(ui, tab) {
     loading = false;
     views = Array.isArray(list) ? list : [];
     paint();
+    // A failed agent list asks again on the next cycle: an error that only
+    // a reopening of the page clears would keep the tab blank for nothing.
+    if (agentsErr) {
+      await loadAgents();
+      paint();
+    }
+  };
+
+  // loadAgents asks the library for the agents. A failure is not swallowed:
+  // it is shown (the notice and the table's own line) and remembered, so the
+  // cycle above asks again and the page never sits on a silent blank tab.
+  const loadAgents = async () => {
+    agentsAsked = true;
+    try {
+      const d = await api("GET", "/api/agents");
+      agents = (d && d.agents) || [];
+      agentsErr = null;
+    } catch (err) {
+      agentsErr = err;
+      fail(err);
+    }
   };
 
   // loadOnce asks the two lists that change with a save, not with a run:
@@ -444,10 +494,7 @@ export async function toolsView(ui, tab) {
   // deny list. A runner that was down when the page opened says nothing is
   // known about its blocks until the next visit.
   const loadOnce = async () => {
-    try {
-      const d = await api("GET", "/api/agents");
-      agents = (d && d.agents) || [];
-    } catch { /* the agents tab stays as the last answer said */ }
+    await loadAgents();
     await Promise.all(views.map(async (v) => {
       try {
         const s = await api("GET", "/api/runners/" + encodeURIComponent(v.name) + "/settings");

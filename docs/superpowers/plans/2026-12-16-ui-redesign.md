@@ -1,5 +1,7 @@
 # Web UI Redesign Implementation Plan
 
+Status: done in #90 (daf5aa9).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the Settings-hub UI with a grouped-sidebar shell, a Graphite/Light visual system on CSS variables, a shared list/detail component layer, and one migrated page per task — without a build step, a framework, a dependency, or any weakening of the CSP / no-innerHTML rules.

@@ -147,6 +147,14 @@ type Server struct {
 
 	// modelsMu serializes the model catalog's reads and writes.
 	modelsMu sync.Mutex
+	// priceMu guards priceCache: what each provider last listed and the
+	// prices it reported with them (ADR-0030). In memory only, like the
+	// seen map: a restart forgets and the next listing fills it again.
+	priceMu    sync.Mutex
+	priceCache map[string]priceCache
+	// pushMu keeps one price push running at a time: a save and the
+	// heartbeat can ask together, and the second skips itself.
+	pushMu sync.Mutex
 	// credMu serializes the credential store and copying from it.
 	credMu sync.Mutex
 	// mcpMu serializes the MCP catalogue's load-modify-saves. The import
@@ -154,10 +162,6 @@ type Server struct {
 	mcpMu sync.Mutex
 	// providerClient asks model providers for their models.
 	providerClient *http.Client
-	// metaMu guards metaCache: the model metadata answers and the
-	// filtered listings, cached per connection for a few minutes.
-	metaMu    sync.Mutex
-	metaCache modelMetaCache
 
 	// hub is the remote listener's pairing and device bookkeeping
 	// (ADR-0024); remoteMu guards the running listener's state.
@@ -386,6 +390,10 @@ func (s *Server) heartbeat(ctx context.Context) {
 				s.log.Warn("runner not reached", "runner", v.Name, "err", v.Error)
 			}
 		}
+		// The beat is also where a runner meets the price table again:
+		// one that was busy or off when it last changed wears it now
+		// (ADR-0030). Runners that already wear it are skipped.
+		s.pushPrices(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -657,6 +665,9 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg = next
 	s.log.Info("runner added", "runner", ref.Name, "ssh", ref.SSH, "socket", ref.Socket)
+	// A runner that joins wears the price table from its first contact
+	// (ADR-0030), in the background: adding answers before it does.
+	s.pushPricesLater()
 	writeJSON(w, http.StatusCreated, ref)
 }
 

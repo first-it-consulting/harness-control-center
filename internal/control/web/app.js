@@ -824,7 +824,7 @@ function settingsView() {
     h("p", { class: "muted" }, "Everything advanced lives here. The pages above the sidebar are the everyday ones."),
     h("div", { class: "cards" },
       h("a", { class: "card setting", href: "#/signin-settings" },
-        h("b", {}, "Sign-in"),
+        h("b", {}, "Password & sessions"),
         h("span", { class: "muted" }, "Your password, and signing out every browser.")),
       ...SETTINGS_PAGE.map(([route, title, why]) =>
         h("a", { class: "card setting", href: "#/" + route }, h("b", {}, title), h("span", { class: "muted" }, why))))));

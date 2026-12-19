@@ -159,6 +159,11 @@ code { overflow-wrap: anywhere; }
   background: var(--warning); color: #000; border-radius: 999px;
   font-size: 11px; font-weight: 600;
 }
+/* The state word at the row's right end - the dot's colour in words, at
+   the row's own size in muted ink, where the badge sits on the rows that
+   wear one. "idle" says what the grey dot means to the eyes that read
+   words; the name keeps the room beside it. */
+.nav-state { margin-left: auto; flex: none; }
 .nav-fold-box { display: grid; gap: 2px; min-width: 0; }
 /* The agents fold reads as a sub-list of "Agents": indented with a thin
    guide line and no group labels (the mockup's .sub), order kept. */
@@ -185,15 +190,16 @@ code { overflow-wrap: anywhere; }
 .dot.y { background: var(--warning); }
 .dot.r { background: var(--critical); }
 
-/* The account sits at the foot of the sidebar and opens a small menu. */
+/* The account sits at the foot of the sidebar and opens its menu above
+   the foot: who you are at the top, then the pages and the acts. */
 .account-wrap { position: relative; border-top: 1px solid var(--border); padding: 10px 8px 2px; }
 .account { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0;
   background: none; border: 0; border-radius: 8px; color: var(--text); cursor: pointer; }
 .account:hover { background: var(--hover); }
-/* The pages that live under the account (Devices, Sign-in) light the
-   account itself, since the sidebar holds no row for them. Same grammar
-   as a lit nav row - tint plus the accent bar - so it reads as "you are
-   here" in both themes; the plain hover tint is too faint to see. */
+/* The pages that live under the account (Devices, Password & sessions)
+   light the account itself, since the sidebar holds no row for them. Same
+   grammar as a lit nav row - tint plus the accent bar - so it reads as
+   "you are here" in both themes; the plain hover tint is too faint to see. */
 .account.active { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
 /* The mockup's avatar: the warm brown circle, not the accent blue. */
 .avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; background: #7c3a2d;
@@ -201,13 +207,34 @@ code { overflow-wrap: anywhere; }
 .account-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
 .account-sub { font-size: 0.72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); }
+.account-caret { width: 14px; height: 14px; margin-left: auto; color: var(--muted); flex: none; }
+/* The menu is the account's popover. The hidden attribute must win over
+   the display below, the same way #notice's does. */
 .account-menu { position: absolute; left: 0.6rem; right: 0.6rem; bottom: calc(100% - 0.2rem); z-index: 6;
   display: grid; gap: 2px; padding: 0.4rem; background: var(--panel-2); border: 1px solid var(--border);
   border-radius: var(--radius); box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
-.account-menu a, .account-logout { display: block; width: 100%; text-align: left; padding: 0.4rem 0.5rem;
-  border: 0; background: none; border-radius: 6px; color: var(--text); text-decoration: none; cursor: pointer; }
-.account-menu a:hover, .account-logout:hover { background: var(--badge-bg); }
+.account-menu[hidden] { display: none; }
+/* The header block: the face the foot wears, a size up. */
+.account-menu-head { display: flex; align-items: center; gap: 10px; padding: 0.35rem 0.5rem 0.55rem; }
+.account-menu-head .avatar { width: 36px; height: 36px; font-size: 13px; }
+.account-menu-div { height: 1px; background: var(--border); margin: 0.2rem 0.5rem; flex: none; }
+/* Every row: a 16px glyph, the words, and a comfortable 36px to press.
+   Links and buttons wear the same row, so the hover is one rule. */
+.account-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px;
+  padding: 0.3rem 0.5rem; border: 0; background: none; border-radius: 6px; color: var(--text);
+  text-decoration: none; cursor: pointer; text-align: left; }
+.account-menu-item:hover { background: var(--badge-bg); }
+.account-menu-ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
+/* The Dark mode row's switch: a small pill, the knob to the right when the
+   dark theme is on. The row itself is the switch (role="switch"), so the
+   whole row is the target, not just the pill. */
+.account-theme .switch { margin-left: auto; width: 30px; height: 18px; border-radius: 9px;
+  background: var(--badge-bg); border: 1px solid var(--border); position: relative; flex: none; }
+.account-theme .switch::after { content: ""; position: absolute; top: 2px; left: 2px;
+  width: 12px; height: 12px; border-radius: 50%; background: var(--muted);
+  transition: transform 0.15s ease, background 0.15s ease; }
+.account-theme[aria-checked="true"] .switch { background: var(--accent); border-color: var(--accent); }
+.account-theme[aria-checked="true"] .switch::after { transform: translateX(12px); background: #fff; }
 
 .body { display: flex; flex-direction: column; min-width: 0; }
 /* The top bar is on every page: breadcrumb, search, theme, and the kill
@@ -641,6 +668,22 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
 .table-wrap table.list-table tr.grp-row td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .table-wrap table.list-table .grp-lock { font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
   background: rgba(234, 179, 8, 0.13); color: var(--warning); }
+/* The green mirror of the lock: an https connection says so, in the tone
+   the "answering" pill wears, at the lock's own size and shape. */
+.table-wrap table.list-table .grp-lock.ok { background: rgba(34, 197, 94, 0.13); color: var(--good); }
+/* The group's fold: chevron and name are one button, so the keyboard gets
+   Enter and Space and aria-expanded says which way the group is. The rest
+   of the row folds it too, for the mouse. */
+.table-wrap table.list-table tr.grp-row .grp-toggle { display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; text-align: left; }
+.table-wrap table.list-table tr.grp-row .grp-chev { width: 12px; height: 12px; flex: none; color: var(--muted); }
+.table-wrap table.list-table tr.grp-row .grp-count { color: var(--muted); }
+/* The group's own actions sit side by side at its right end. */
+.table-wrap table.list-table tr.grp-row .grp-acts { display: inline-flex; align-items: center; gap: 2px; }
+.table-wrap table.list-table tr.grp-row .grp-reload-ico { width: 15px; height: 15px; }
+/* The reload button spins while its connection answers. */
+.spin svg { animation: hcc-spin 0.9s linear infinite; }
+@keyframes hcc-spin { to { transform: rotate(360deg); } }
 /* The lock's shape and tint as a tag of its own: a policy that reaches the
    person's own network adds risk, and risk looks the same wherever it sits. */
 .risk-tag { display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
@@ -650,6 +693,38 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    the chip's whole content, and a long name wraps inside it. */
 .prov { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; color: var(--muted); overflow-wrap: anywhere; }
+/* The price column (ADR-0030): the cell wears a hover hint that it can be
+   clicked, and clicking it opens the editor as a card anchored under the
+   cell. The card is absolutely placed against the page section (the
+   table's overflow would clip one anchored inside it), so the row keeps
+   its height; the hover hint stops while the editor is open, or the cell
+   would sit in a hover band. The number spinners go: the two boxes are
+   typed into, not spun. */
+.price-cell { display: inline-block; cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; }
+.price-cell:hover:not(:has(.price-pop)) { background: var(--hover); }
+.models-root { position: relative; }
+.price-pop { position: absolute; z-index: 30; display: inline-flex; flex-direction: column; gap: 6px;
+  align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+  background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+.price-fields { display: flex; gap: 8px; }
+.price-field { display: flex; flex-direction: column; gap: 2px; }
+.price-pop input[type="number"] { width: 76px; -moz-appearance: textfield; appearance: textfield; }
+.price-pop input[type="number"]::-webkit-outer-spin-button,
+.price-pop input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+/* The model cell: the name and, beside it, the server's quiet word for
+   what the model is (the "capabilities" hint chip). The chip is a label,
+   never a control: it hides and switches nothing. */
+.model-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+/* The capabilities hint as a quiet tag: the lock's own size, shape and
+   muted grey, on a subtle ground - never a bordered box that reads as a
+   button to press. */
+.kind-chip { color: var(--muted); font-size: 11px; padding: 1px 7px; border-radius: 6px;
+  background: var(--badge-bg); border: 0; flex: none; white-space: nowrap; }
+/* The switch column keeps a fixed width so its header wraps to at most
+   two lines and the table stays as wide as it was at 1280; the switch
+   sits centred under it. */
+.list-table th.col-show, .list-table td.col-show { width: 120px; }
+.list-table td.col-show { text-align: center; }
 /* A stat value that warns (an unencrypted connection) wears the warn colour. */
 .stat b.warn { color: var(--warning); }
 .th-sort { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; background: none; border: 0;
@@ -1130,20 +1205,7 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .row.tight.auth > select { flex: 1 1 9.5rem; min-width: 0; }
 .row.tight.auth > input { flex: 10 1 6rem; min-width: 0; }
 .row.tight.auth > .icon-button { flex: 0 0 auto; }
-/* The Models list in the connection dialog: a long model id is content,
-   so it wraps; the server's word sits beside the name and under it on
-   a narrow width. */
-.models-head { text-align: right; margin-bottom: -0.4rem; }
-.model-dropped { display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; align-items: baseline; }
-.model-dropped .mono, label.check .mono { min-width: 0; overflow-wrap: anywhere; }
 dialog .form-stack > *, dialog .form-stack { min-width: 0; }
-/* The fetched model rows join the section's own grid (display: contents),
-   so the section before its first fetch wears no gap or margin of its
-   own: an empty section must not open a hole in the dialog. */
-.models-rows { display: contents; }
-/* The section's air above and below: 8px beside the form-stack's 12px
-   grid gap makes the 20px the app gives its sections. */
-.models-section { margin: 8px 0; }
 /* In the dialog a fold is a grid item of its own: the form-stack's gap is
    its air, so the summary's own top margin would only double it. */
 dialog details summary { margin-top: 0; }
@@ -2254,35 +2316,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-panel form { gap: 20px; }
 .runner-wrap > * + * { margin-top: 20px; }
 .runner-wrap form > div:empty { display: none; }
-/* The price rows: three columns that fit the card with the Remove beside
-   them; the head row wears the column names. */
-/* One grid for the head row and the price rows together, so the column
-   names sit over the fields they name. */
-.prices { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 8px 10px; align-items: center; }
-/* The head row labels the columns on a desktop; a phone hides the head,
-   and there each field wears its name above it instead. */
-.price-label { display: none; }
-.price-row, .price-rows { display: contents; }
-.price-head span { font-size: 12px; font-weight: 600; color: var(--muted); }
-/* The four columns do not fit a phone: the model column collapsed to
-   nothing and its input overlapped the price inputs. Three columns here,
-   the head's empty fourth cell gone so the head stays over the first
-   line, and Remove on a line of its own under Output. This block sits
-   after the rule above on purpose: a plain rule later in the file would
-   otherwise outrank it. */
-@media (max-width: 700px) {
-  /* Each price is a small stacked block: the model across the top, the
-     two prices side by side under it, Remove right-aligned under those.
-     Four columns side by side left the model input cut off at the edge. */
-  .prices { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .price-head { display: none; }
-  .price-label { display: block; font-size: 12px; color: var(--muted); }
-  .price-row > .price-label { grid-column: 1 / -1; }
-  .price-row > .price-label-in { grid-column: 1; }
-  .price-row > .price-label-out { grid-column: 2; }
-  .price-row > .model { grid-column: 1 / -1; }
-  .price-row > :last-child { grid-column: 1 / -1; justify-self: end; }
-}
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */
 .deny-add { display: flex; gap: 8px; }

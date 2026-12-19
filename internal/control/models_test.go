@@ -139,7 +139,7 @@ func TestUnreachableSaysWhy(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}}
 	ts.s.providerClient = c
-	_, err = ts.s.fetchModelsWith(context.Background(), Provider{Name: "x", Type: "omlx", URL: "http://mac.lan:4000"}, "", "")
+	_, _, err = ts.s.fetchModelsWith(context.Background(), Provider{Name: "x", Type: "omlx", URL: "http://mac.lan:4000"}, "", "")
 	want := "nothing is listening at mac.lan:4000"
 	if runtime.GOOS == "windows" {
 		want = "mac.lan:4000" // Windows reports a refusal with its own error number
@@ -148,7 +148,7 @@ func TestUnreachableSaysWhy(t *testing.T) {
 		t.Errorf("refused: %v", err)
 	}
 	ts.s.providerClient = newProviderClient()
-	_, err = ts.s.fetchModelsWith(context.Background(), Provider{Name: "x", Type: "other", URL: "https://no-such-host.invalid"}, "", "")
+	_, _, err = ts.s.fetchModelsWith(context.Background(), Provider{Name: "x", Type: "other", URL: "https://no-such-host.invalid"}, "", "")
 	if err == nil || !strings.Contains(err.Error(), "is not known") {
 		t.Errorf("unknown name: %v", err)
 	}

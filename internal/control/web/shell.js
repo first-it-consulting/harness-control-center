@@ -9,9 +9,9 @@
 // because a control you have to open a menu to reach is not an emergency
 // control.
 
-import { plainState } from "./states.js";
+import { agentState, plainState } from "./states.js";
 import { dot } from "./components.js";
-import { icon, logoMark } from "./icons.js";
+import { icon, logoMark, setIcon } from "./icons.js";
 import { initTheme } from "./theme.js";
 
 // The sidebar groups, in order. Each item has an icon name (icons.js) and
@@ -43,9 +43,9 @@ const TABS = { runner: "runners", runners: "runners", models: "models", network:
   credentials: "credentials", tools: "tools", harness: "agents", harnesses: "agents", new: "home", home: "home",
   agent: "agents", agents: "agents", job: "agents", jobs: "agents", runs: "runs",
   usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners" };
-// Devices and Sign-in have no sidebar row of their own - they live under
-// the account - so no route name maps them to a nav item; the account
-// itself wears the light for them (setActiveNav below).
+// Devices and Password & sessions have no sidebar row of their own - they
+// live under the account - so no route name maps them to a nav item; the
+// account itself wears the light for them (setActiveNav below).
 
 // MAX_RECENT is how many of the recently used agents the fold shows after
 // the ones that wait or run, which always show.
@@ -107,28 +107,54 @@ export function mountShell(deps, mount) {
     h("span", {}, "All agents "), allCount, h("span", {}, " →"));
 
   // --- the account, at the foot of the sidebar ---
+  // The menu is the account's popover, in the LiteLLM shape: who you are at
+  // the top, then the pages and the acts under it. Every row is a 16px
+  // glyph and its words at a comfortable press height; the header repeats
+  // the foot's face - the same avatar, name and role - so the menu opens as
+  // the account's own card.
+  const menuAvatar = h("span", { class: "avatar", "aria-hidden": "true" }, "Y");
+  const menuName = h("span", { class: "account-name" }, "You");
+  const menuSub = h("span", { class: "account-sub" }, "Owner");
+  const accountHead = h("div", { class: "account-menu-head" },
+    menuAvatar, h("span", { class: "account-text" }, menuName, menuSub));
+  // The Dark mode row is the top bar's button in another door: one act, and
+  // the switch says which is on - on is dark. The moon wears in both
+  // themes; paintTheme below keeps the switch in step.
+  const themeRow = h("button", {
+    class: "account-menu-item account-theme", type: "button", role: "switch",
+    "aria-checked": "true", "aria-label": "Dark mode",
+    onclick: () => { theme.toggle(); paintTheme(); },
+  }, icon("moon", "account-menu-ico"), h("span", {}, "Dark mode"), h("span", { class: "switch", "aria-hidden": "true" }));
   const accountMenu = h("div", { class: "account-menu", hidden: true },
-    h("a", { href: "#/devices", onclick: () => setAccountOpen(false) }, "Devices"),
-    h("a", { href: "#/signin-settings", onclick: () => setAccountOpen(false) }, "Sign-in"));
+    accountHead, h("div", { class: "account-menu-div" }),
+    h("a", { class: "account-menu-item", href: "#/devices",
+      onclick: () => setAccountOpen(false) },
+      icon("devices", "account-menu-ico"), h("span", {}, "Devices")),
+    h("a", { class: "account-menu-item", href: "#/signin-settings",
+      onclick: () => setAccountOpen(false) },
+      icon("lock", "account-menu-ico"), h("span", {}, "Password & sessions")),
+    themeRow);
   // Logout ends this browser's session. A paired phone has no password
   // session to end: there the same button removes the device itself
   // (setAccountLabel gives it its own word and sentence).
+  const logoutLabel = h("span", { class: "account-menu-label" }, "Log out");
   const logout = deps.onLogout
-    ? tip(h("button", { class: "account-logout", type: "button", id: "logout",
-        onclick: () => { setAccountOpen(false); deps.onLogout(); } }, "Log out"),
+    ? tip(h("button", { class: "account-menu-item account-logout", type: "button", id: "logout",
+        onclick: () => { setAccountOpen(false); deps.onLogout(); } },
+        icon("logout", "account-menu-ico"), logoutLabel),
         "End this browser's session. The paired devices stay.")
     : null;
-  if (logout) accountMenu.append(logout);
+  if (logout) accountMenu.append(h("div", { class: "account-menu-div" }), logout);
   // The foot wears the signed-in face (the mockup's .user): initials, the
-  // name, and a small second line naming what the menu holds.
+  // name, the role under it, and the caret that says the menu opens up.
   const accountAvatar = h("span", { class: "avatar", "aria-hidden": "true" }, "Y");
   const accountName = h("span", { class: "account-name" }, "You");
-  const accountSub = h("span", { class: "account-sub" }, "Devices · Sign-in");
+  const accountSub = h("span", { class: "account-sub" }, "Owner");
+  const accountCaret = icon("chevronUp", "account-caret");
   const account = h("button", {
     class: "account", type: "button", "aria-haspopup": "true", "aria-expanded": "false",
     onclick: () => setAccountOpen(accountMenu.hidden),
-  }, accountAvatar, h("span", { class: "account-text" }, accountName, accountSub),
-    icon("chevronUp", "account-caret"));
+  }, accountAvatar, h("span", { class: "account-text" }, accountName, accountSub), accountCaret);
   const accountWrap = h("div", { class: "account-wrap" }, account, accountMenu);
 
   // initials reduces a name to the letters the avatar wears: the first letter
@@ -144,12 +170,18 @@ export function mountShell(deps, mount) {
   }
   // paintAccount wears the name this face is signed in as: a paired device's
   // own name, the owner's name from the Control Center's own setting, or
-  // "You" until one is set.
+  // "You" until one is set. The role under it follows the face: a paired
+  // device is not the owner, it is a device the owner paired.
   let ownerName = "";
   function paintAccount() {
     const name = deps.deviceName || ownerName || "You";
+    const role = deps.deviceName ? "Paired device" : "Owner";
     accountName.textContent = name;
     accountAvatar.textContent = initials(name);
+    accountSub.textContent = role;
+    menuName.textContent = name;
+    menuAvatar.textContent = initials(name);
+    menuSub.textContent = role;
   }
   paintAccount();
 
@@ -164,8 +196,9 @@ export function mountShell(deps, mount) {
   // anonymous answers 401: the name and the badge would then never arrive
   // on a hard reload, and the login page would log two 401s it cannot use.
   function startFoot() {
-    // The owner's name is one setting the Sign-in page holds; reading it
-    // here keeps the foot in step with it without every page asking again.
+    // The owner's name is one setting the Password & sessions page holds;
+    // reading it here keeps the foot in step with it without every page
+    // asking again.
     api("GET", "/api/account").then((d) => {
       if (d && d.name) {
         ownerName = d.name;
@@ -223,6 +256,9 @@ export function mountShell(deps, mount) {
     themeBtn.append(icon(dark ? "moon" : "sun"));
     themeBtn.setAttribute("aria-label", dark ? "Switch to the light theme" : "Switch to the dark theme");
     themeBtn.setAttribute("title", dark ? "Switch to the light theme" : "Switch to the dark theme");
+    // The menu's Dark mode row wears the same state: the switch is on in
+    // the dark theme.
+    themeRow.setAttribute("aria-checked", dark ? "true" : "false");
   }
   paintTheme();
 
@@ -238,6 +274,9 @@ export function mountShell(deps, mount) {
     h("div", { class: "body" }, bar, notices, view));
   mount.append(parts);
   document.addEventListener("keydown", (e) => {
+    // Escape closes the account menu first, one level at a time, and puts
+    // the focus back on the button that opened it.
+    if (e.key === "Escape" && !accountMenu.hidden) { setAccountOpen(false); account.focus(); return; }
     if (e.key === "Escape" && menuOpen) setOpen(false, true);
     // The palette closes on Escape here as well: a browser build that has
     // been typed in does not always run the dialog's own cancel, and a
@@ -245,6 +284,12 @@ export function mountShell(deps, mount) {
     // focus back where it was, as a person left it.
     if (e.key === "Escape" && paletteDialog.open) { e.preventDefault(); paletteDialog.close(); }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+  });
+  // A press anywhere outside the account's own box closes its menu, the
+  // way every popover does. The button and the menu are inside the box, so
+  // the button's own toggle is never fought by this.
+  document.addEventListener("click", (e) => {
+    if (!accountMenu.hidden && !accountWrap.contains(e.target)) setAccountOpen(false);
   });
 
   let menuOpen = false;
@@ -262,6 +307,8 @@ export function mountShell(deps, mount) {
   function setAccountOpen(open) {
     accountMenu.hidden = !open;
     account.setAttribute("aria-expanded", open ? "true" : "false");
+    // The caret follows the menu: up while it waits, down while it is open.
+    setIcon(accountCaret, open ? "chevron" : "chevronUp");
   }
 
   // --- the ⌘K palette: a small jump-to over the destinations and agents ---
@@ -277,8 +324,8 @@ export function mountShell(deps, mount) {
     // The palette wears the sidebar's own shape: a head per group, the
     // page's icon beside its words, the agent's dot beside its name. Every
     // agent is findable - the list scrolls inside its frame instead of
-    // capping itself - and Devices and Sign-in are pages like the others,
-    // under the account head where the sidebar keeps them too.
+    // capping itself - and Devices and Password & sessions are pages like
+    // the others, under the account head where the sidebar keeps them too.
     const groups = () => [
       { head: "Pages", items: GROUPS.flatMap((g) => g.items).map((i) => ({ label: i.label, href: i.href, ico: i.ico })) },
       // The agents in the order the sidebar's fold shows them, so the two
@@ -286,7 +333,7 @@ export function mountShell(deps, mount) {
       { head: "Agents", items: agentsInSidebarOrder((last && last.agents) || []).map((a) => ({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name), dot: agentDot(a) })) },
       { head: "Account", items: [
         { label: "Devices", href: "#/devices", ico: "devices" },
-        { label: "Sign-in", href: "#/signin-settings", ico: "signin" },
+        { label: "Password & sessions", href: "#/signin-settings", ico: "lock" },
       ] },
     ];
     // The list answers to the keyboard too: the arrows walk the hits and
@@ -422,9 +469,16 @@ export function mountShell(deps, mount) {
 
   function row(a) {
     // The mockup's count: a small round yellow badge with the number, at the
-    // row's right. The words behind it say what the number means. The state
-    // itself rides in the dot alone: words beside the name squeeze the name
-    // into an ellipsis, and the mockup's sub-rows carry no words.
+    // row's right. The words behind it say what the number means. Beside it
+    // at the row's end, the state word for the states whose grey or green
+    // dot can be misread: "idle", "running" and "scheduled". A green dot
+    // that only means "finished" once read as "running", and a grey dot
+    // wears the word that says which grey it is; the words never sit beside
+    // the name, which would squeeze it.
+    const st = agentState(a);
+    const stateWord = st === "idle" || st === "running" || st === "scheduled"
+      ? h("span", { class: "muted nav-state" }, st)
+      : null;
     const count = a.approvals > 0 ? String(a.approvals) : null;
     const words = a.approvals > 0
       ? a.approvals + (a.approvals === 1 ? " approval" : " approvals") + " waiting"
@@ -441,7 +495,8 @@ export function mountShell(deps, mount) {
       title: a.name + " — " + agentWords(a), onclick: () => setOpen(false),
     }, h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
       h("span", { class: "nav-name" }, a.name, many),
-      count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count) : null);
+      count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count) : null,
+      stateWord);
   }
 
   function setBare(bare) {
@@ -476,15 +531,16 @@ export function mountShell(deps, mount) {
 
   // setAccountLabel gives the button the phone face's word: a paired device
   // removes itself, it does not log out of a session the shell never had.
-  // The tip bubble holds the words again, so its text is swapped rather than
-  // a second bubble stacked on it.
+  // The words live in the row's own span, beside the glyph, so the label is
+  // found by reference and not by position. The tip bubble holds the words
+  // again, so its text is swapped rather than a second bubble stacked on it.
   const setAccountLabel = (phone) => {
     if (!logout) return;
     const label = phone ? "Remove this device" : "Log out";
     const why = phone
       ? "Unpair this device: it will have to pair again."
       : "End this browser's session. The paired devices stay.";
-    if (logout.childNodes[0]) logout.childNodes[0].textContent = label;
+    if (logoutLabel) logoutLabel.textContent = label;
     else logout.textContent = label;
     logout.setAttribute("title", why);
     const bubble = Array.from(logout.childNodes).find((c) => c.className === "tip");
@@ -530,19 +586,26 @@ function agentsInSidebarOrder(list) {
 }
 
 function agentWords(a) {
-  if (a.status === "needs_you") return "needs you";
-  if (a.status === "unknown") return "cannot tell — a runner did not answer";
-  return plainState(a.status === "scheduled" ? "scheduled" : a.status);
+  const st = agentState(a);
+  if (st === "needs_you") return "needs you";
+  if (st === "unknown") return "cannot tell — a runner did not answer";
+  if (st === "failed") return plainState(a.jobState || "failed");
+  if (st === "scheduled") return "scheduled";
+  if (st === "running") return "running";
+  return "idle";
 }
 
 function agentDot(a) {
-  // The same state the page's pill wears: waiting for a person is the
-  // yellow dot, on the sidebar's row as in its header.
-  if (a.status === "needs_you" || a.status === "waiting" || a.status === "awaiting_approval") return "y";
-  if (a.status === "running") return "g";
-  if (a.status === "failed") return "r";
-  if (a.status === "idle" && a.jobState === "succeeded") return "g";
-  return "n";
+  // The dot is the agent's state, from the one function the list's pill
+  // asks too: green runs, yellow waits for a person, red ended badly with
+  // nothing running, grey is idle. A run that finished is grey - the old
+  // green for a good run read as "running" to everyone it met.
+  switch (agentState(a)) {
+    case "needs_you": return "y";
+    case "running": return "g";
+    case "failed": return "r";
+    default: return "n";
+  }
 }
 
 function byNewest(a, b) {
