@@ -4,10 +4,11 @@
 // The sidebar groups the places a person goes (AGENTS / SETUP /
 // OBSERVABILITY), folds the agents that matter under "Agents", and ends in
 // the account menu. The top bar carries the breadcrumb, the ⌘K search, the
-// theme switch and Stop all. On a narrow screen the sidebar folds behind a
-// menu button - and the kill switch stays on the bar, outside that menu,
-// because a control you have to open a menu to reach is not an emergency
-// control.
+// theme switch and the kill switch - one button that is "Stop all" while
+// the fleet accepts jobs and "Resume all" while any runner refuses them.
+// On a narrow screen the sidebar folds behind a menu button - and the kill
+// switch stays on the bar, outside that menu, because a control you have
+// to open a menu to reach is not an emergency control.
 
 import { agentState, plainState } from "./states.js";
 import { dot } from "./components.js";
@@ -72,7 +73,7 @@ export function tip(el, text) {
 }
 
 export function mountShell(deps, mount) {
-  const { h, api, onKill } = deps;
+  const { h, api, onKill, onResumeAll } = deps;
   const theme = initTheme();
 
   const links = [];
@@ -243,12 +244,69 @@ export function mountShell(deps, mount) {
   // The kill switch reads as a button, not a mystery: icon and words. Only
   // the very narrowest screens drop the words (the CSS hides .stop-label
   // below ~480px); the aria-label and title stay either way.
+  // It is ONE control with two faces: red "Stop all" while the fleet
+  // accepts jobs, and the primary "Resume all" while any runner refuses
+  // them - the way back is where the way out was, never a second button
+  // to go looking for.
+  const stopIco = icon("stop");
+  const stopLabel = h("span", { class: "stop-label" }, "Stop all");
   const stopBar = h("button", {
     class: "danger stop", type: "button", id: "stop-all",
     title: "Kill switch: stop every job on every runner and refuse new ones",
     "aria-label": "Stop all",
-    onclick: () => onKill(),
-  }, icon("stop"), h("span", { class: "stop-label" }, "Stop all"));
+    onclick: () => (stopped ? onResumeAll() : onKill()),
+  }, stopIco, stopLabel);
+
+  // stopped is the shell's one fact about the fleet: whether any runner
+  // refuses new jobs. refreshRunners keeps it in step with the Control
+  // Center; paintStop and paintKillBanner wear it.
+  let stopped = false;
+  function paintStop() {
+    stopBar.className = stopped ? "primary stop" : "danger stop";
+    setIcon(stopIco, stopped ? "play" : "stop");
+    stopLabel.textContent = stopped ? "Resume all" : "Stop all";
+    stopBar.setAttribute("aria-label", stopped ? "Resume all" : "Stop all");
+    stopBar.setAttribute("title", stopped
+      ? "Resume all: every runner accepts jobs again, and the schedules Stop all paused come back"
+      : "Kill switch: stop every job on every runner and refuse new ones");
+  }
+
+  // The banner is the kill switch's other face: while any runner refuses
+  // new jobs, every page says so in words, and the way back is one press
+  // away beside the Runners page that explains it.
+  const killBanner = h("section", { id: "kill-banner", class: "kill-banner", hidden: true });
+  function paintKillBanner(names) {
+    if (!names.length) {
+      killBanner.hidden = true;
+      killBanner.replaceChildren();
+      return;
+    }
+    const n = names.length;
+    killBanner.replaceChildren(
+      h("p", { class: "kill-banner-line", title: names.join(", ") },
+        "Stop all is active: ", n === 1 ? "1 runner refuses" : n + " runners refuse", " new jobs."),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", type: "button", onclick: () => onResumeAll() }, "Accept jobs again"),
+        h("a", { class: "button", href: "#/runners" }, "Runners")));
+    killBanner.hidden = false;
+  }
+
+  // refreshRunners keeps the shell's two faces in step with the fleet:
+  // which runners refuse new jobs. The app runs it on its own beat, and
+  // after every act that changes the answer.
+  let runnersBusy = false;
+  async function refreshRunners() {
+    if (runnersBusy) return;
+    runnersBusy = true;
+    let list = null;
+    try { list = await api("GET", "/api/runners"); } catch { list = null; }
+    runnersBusy = false;
+    if (!Array.isArray(list)) return; // no answer: leave what is painted
+    const killed = list.filter((r) => r && r.status && r.status.killed).map((r) => r.name);
+    stopped = killed.length > 0;
+    paintStop();
+    paintKillBanner(killed);
+  }
 
   function paintTheme() {
     const dark = theme.get() === "graphite";
@@ -265,6 +323,7 @@ export function mountShell(deps, mount) {
   const bar = h("header", { class: "bar" }, menu, crumb, paletteBtn, themeBtn, stopBar);
 
   const notices = h("div", { class: "stack" },
+    killBanner,
     h("section", { id: "approvals", "aria-live": "assertive", hidden: true }),
     h("div", { id: "notice", role: "status", "aria-live": "polite", hidden: true }));
   const view = h("main", { class: "page", id: "view", tabindex: "-1" });
@@ -571,7 +630,7 @@ export function mountShell(deps, mount) {
     paintAccount();
   };
 
-  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow,
+  return { view, setActiveNav, refreshAgents, refreshRunners, setOpen, sidebar, subscribeAgents, agentsNow,
     setBare, setAccountLabel, setBreadcrumb, setDeviceMode, startFoot };
 
   // setActiveNav lights the sidebar's row for a page. On one agent's page

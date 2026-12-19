@@ -163,6 +163,15 @@ export function makeAgentRunner(deps) {
     const all = (await get(() => api("GET", "/api/runners"), [])) || [];
     const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
     if (fit.length === 1) return fit[0].name;
+    // Every runner that fits is stopped by the kill switch: that is not
+    // "no runner fits", and the sentence says the way back instead of
+    // leaving the person to guess why nothing started.
+    const stopped = all.filter((x) => x.status && x.status.killed && (!target || x.status.target === target));
+    if (!fit.length && stopped.length) {
+      say((stopped.length === 1 ? "Its runner " + stopped[0].name + " refuses" : "Runners " + stopped.map((x) => x.name).join(", ") + " refuse") +
+        " new jobs after Stop all: accept jobs again on the Runners page.", true);
+      return null;
+    }
     say(fit.length === 0
       ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
         "), so nothing was started."
@@ -639,6 +648,11 @@ export function agentView(deps, opts) {
     const state = j ? j.state : "unknown";
     const done = j ? TERMINAL.has(state) : false;
     const hasCheck = Boolean(c) && c.valid;
+    // The runner this agent would run on: the current job's, or the one
+    // the page has picked. A stopped one refuses the run, and the page
+    // says so beside the button instead of letting the press fail.
+    const targetRunner = (j && j.runner) || runner;
+    const stoppedRun = Boolean(targetRunner && runnerStatuses[targetRunner] && runnerStatuses[targetRunner].killed);
     let runAct;
     if (c && c.valid && c.trigger) {
       // Starting a harness with a trigger adds a schedule or a loop: the
@@ -655,6 +669,12 @@ export function agentView(deps, opts) {
       // Its model's connection is switched off: the run would be
       // refused, so the button is off and the sentence is said out
       // loud below, not hidden in a hover.
+      runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
+    } else if (stoppedRun) {
+      // Its runner refuses new jobs after Stop all: the same shape as
+      // the switched-off connection - the button is off and the way back
+      // is said out loud below, because a disabled button's tooltip is
+      // shown by no browser and read by no phone.
       runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
     } else {
       runAct = h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now");
@@ -680,10 +700,30 @@ export function agentView(deps, opts) {
     // Said out loud under the actions, where a phone reads it too.
     // A disabled button's tooltip is shown by no browser and read by no
     // phone - the sentence lives in this box, next to the button.
-    offWarn.replaceChildren(...(c && c.valid && c.offConnection
-      ? [h("div", { class: "warn-box" }, c.offWhy, " ",
-        h("a", { href: "#/models" }, "Switch it on in Settings > Connections"))]
-      : []));
+    const warns = [];
+    if (c && c.valid && c.offConnection) {
+      warns.push(h("div", { class: "warn-box" }, c.offWhy, " ",
+        h("a", { href: "#/models" }, "Switch it on in Settings > Connections")));
+    }
+    if (stoppedRun) {
+      warns.push(h("div", { class: "warn-box" },
+        "Its runner " + targetRunner + " refuses new jobs after Stop all. ",
+        h("button", {
+          class: "button", type: "button",
+          onclick: async () => {
+            try {
+              await api("POST", "/api/runners/" + encodeURIComponent(targetRunner) + "/resume");
+              say(targetRunner + " accepts jobs again.");
+              await loadOnce();
+            } catch (err) {
+              fail(err);
+            }
+          },
+        }, "Accept jobs again on " + targetRunner),
+        " ",
+        h("a", { href: "#/runners" }, "Runners")));
+    }
+    offWarn.replaceChildren(...warns);
     // A queued run wears the reason it is queued under the header: which
     // runner is full and who holds its slots, so the wait is a story and
     // not a word. The short form, as the runs table wears it under its row.

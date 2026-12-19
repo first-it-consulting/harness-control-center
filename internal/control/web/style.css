@@ -2265,6 +2265,27 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-problem.bad { color: var(--critical); }
 .runner-problem.warn { color: var(--warning); }
 .runner-problem.mute { color: var(--muted); }
+/* The kill switch's banner: while any runner refuses new jobs, every page
+   says so above its content, and the way back sits beside the words. It
+   wears the danger edge the error boxes wear: a stopped fleet is the one
+   state no page may hide. */
+.kill-banner { display: flex; align-items: center; gap: 0.5rem 0.75rem; flex-wrap: wrap;
+  border: 1px solid var(--danger); border-left-width: 3px; border-radius: var(--radius);
+  background: var(--badge-bg); padding: 0.5rem 0.75rem; }
+.kill-banner-line { margin: 0; font-weight: 600; }
+.kill-banner .actions { display: flex; gap: 0.5rem; margin-left: auto; }
+.kill-banner .actions .button { padding: 4px 12px; }
+/* The stopped runner's way back, worn beside its red words in the row:
+   smaller than a row's own press targets, because the row is a link and
+   the button must not swallow the row's click on the way past. */
+.row-resume { margin-left: 8px; padding: 2px 10px; font-size: 12px; white-space: nowrap; }
+/* The Resume all dialog's checkbox row: the box and its words on one line,
+   the schedule list under the words in the muted face. */
+.check-row { display: flex; flex-direction: row; align-items: baseline; gap: 0.5rem; }
+.check-row input { flex: none; }
+/* The schedule names flow on inside the checkbox's own sentence, so the
+   colon never dangles at the start of a line however long the list is. */
+.check-list { font-size: 0.85rem; }
 /* The Tools list: a mirror that is not answering, or only partly, wears the
    same red a problem wears everywhere else. */
 .mirror-bad { color: var(--critical); }

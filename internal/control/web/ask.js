@@ -127,3 +127,47 @@ export function askChoice(question, buttons, note) {
     if (first) first.focus();
   });
 }
+
+// resumeAllBody is Resume all's one question: which runners come back, the
+// schedules Stop all paused behind a single checkbox that is on by default,
+// and the runners not answering named as "they accept jobs again when they
+// answer" (the Control Center retries them on their next contact). Built
+// from text only - names are chosen by agents and people.
+// deps: { h }; o: { killed: [names], down: [names],
+// marked: [{ harness, runner }], onYes, onNo }. onYes receives the
+// checkbox's state (true: resume the schedules too); onNo is Cancel.
+// The caller mounts the body in its dialog and closes it from the
+// callbacks.
+export function resumeAllBody(deps, o) {
+  const { h } = deps;
+  const killed = o.killed || [];
+  const down = o.down || [];
+  const marked = o.marked || [];
+  const list = (names, n) =>
+    names.slice(0, n).join(", ") + (names.length > n ? " +" + (names.length - n) + " more" : "");
+  const schedNames = marked.map((s) => s.harness + " (" + s.runner + ")");
+  const box = h("input", { type: "checkbox", checked: true, id: "resume-schedules" });
+  // The rare race: the fleet moved between the press and this read, and no
+  // runner is killed any more - only the down ones remain, and they come
+  // back when they answer. The heading says that, and no empty list wears
+  // the sentence about stopping to refuse.
+  const title = killed.length === 0
+    ? "Runners accept jobs again when they answer"
+    : (killed.length === 1 ? "1 runner accepts" : killed.length + " runners accept") + " jobs again";
+  return h("div", { class: "form-stack" },
+    h("h1", {}, title),
+    killed.length > 0 && h("p", {}, list(killed, 8) + (killed.length === 1 ? " stops refusing new jobs." : " stop refusing new jobs.")),
+    down.length > 0 && h("p", { class: "muted" },
+      list(down, 8) + " do" + (down.length === 1 ? "es" : "") + " not answer: " +
+        (down.length === 1 ? "it accepts" : "they accept") + " jobs again when " +
+        (down.length === 1 ? "it answers." : "they answer.")),
+    marked.length > 0 && h("label", { class: "check-row", for: "resume-schedules" },
+      box,
+      h("span", {}, "Also resume the " + marked.length + (marked.length === 1 ? " schedule" : " schedules") +
+        " that Stop all paused",
+        h("span", { class: "muted check-list", title: schedNames.join(", ") },
+          ": " + list(schedNames, 6)))),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", type: "button", onclick: () => o.onYes(box.checked) }, "Resume all"),
+      h("button", { type: "button", onclick: () => o.onNo() }, "Cancel")));
+}

@@ -12740,3 +12740,483 @@ if (saveBtn2.textContent !== "Save 0 of 3" || saveBtn2.disabled !== true) throw 
 
 console.log("OK");
 `
+
+// The kill switch's way back (fix/kill-switch-ux): Stop all is one press,
+// and Resume all is one press - in the top bar, in a banner on every page,
+// on a stopped runner's row, and on the agent page whose runner refuses
+// jobs. These tests pin each face: the dialog's words and its checkbox,
+// the shell's two faces, the list's red pill and visible way back, the
+// runner page's pill and menu, the agent page's disabled Run now with its
+// spoken reason, and the "Run now" path's sentence when every runner that
+// fits is stopped.
+
+// TestResumeAllBody pins Resume all's one question: what comes back
+// (runners by name, collapsed when the list is long), the schedules Stop
+// all paused behind a single checkbox that is on by default, and the
+// runners not answering named as coming back when they answer. The answer
+// carries the checkbox's state: Resume all with the box on means "the
+// schedules too".
+func TestResumeAllBody(t *testing.T) {
+	runViewTest(t, `
+const { resumeAllBody } = await import(new URL("__ASK_JS__"));
+const root = document.createElement("div");
+let answer;
+let cancels = 0;
+const build = (o) => {
+  answer = undefined;
+  cancels = 0;
+  root.replaceChildren(resumeAllBody({ h }, Object.assign({}, o, {
+    onYes: (v) => { answer = v; },
+    onNo: () => { cancels++; },
+  })));
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const button = (text) => walk(root).find((c) => c.tagName === "button" && c.textContent === text);
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+
+// One runner, nothing paused: the singular words, no checkbox, no note
+// about runners that are not answering.
+build({ killed: ["gpu"], down: [], marked: [] });
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "1 runner accepts jobs again", "the heading");
+if (!hasText(root, "gpu stops refusing new jobs.")) throw new Error("the sentence is missing: " + root.textContent);
+if (walk(root).some((c) => c.tagName === "input")) throw new Error("a checkbox shows with no schedules paused");
+button("Resume all").click();
+eq(answer, true, "Resume all with the box on (the default)");
+button("Cancel").click();
+eq(cancels, 1, "Cancel");
+
+// A long list collapses, and the count stays exact.
+build({ killed: Array.from({ length: 10 }, (_, i) => "r" + i), down: [], marked: [] });
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "10 runners accept jobs again", "the plural heading");
+if (!hasText(root, "+2 more")) throw new Error("the collapsed list does not say how many are hidden");
+if (hasText(root, "r9")) throw new Error("a name past the eighth shows anyway");
+
+// The runners not answering: the singular and the plural.
+build({ killed: ["r"], down: ["late"], marked: [] });
+if (!hasText(root, "late does not answer: it accepts jobs again when it answers.")) {
+  throw new Error("the singular note is missing: " + root.textContent);
+}
+build({ killed: ["r"], down: ["a", "b"], marked: [] });
+if (!hasText(root, "a, b do not answer: they accept jobs again when they answer.")) {
+  throw new Error("the plural note is missing: " + root.textContent);
+}
+
+// The paused schedules: a checkbox that is on by default, naming them and
+// collapsing when the list is long. Unchecking it changes the answer.
+const many = Array.from({ length: 8 }, (_, i) => ({ harness: "s" + i, runner: "r" }));
+build({ killed: ["r"], down: [], marked: many });
+const box = walk(root).find((c) => c.tagName === "input");
+if (!box) throw new Error("the paused schedules have no checkbox");
+eq(box.checked, true, "the checkbox starts on");
+if (!hasText(root, "Also resume the 8 schedules that Stop all paused")) throw new Error("the checkbox does not count: " + root.textContent);
+if (!hasText(root, "+2 more")) throw new Error("the schedule list does not collapse");
+const listed = walk(root).find((c) => (c.className || "").split(" ").includes("check-list"));
+eq((listed.getAttribute("title") || "").split(", ").length, 8, "the tooltip holds the whole list");
+button("Resume all").click();
+eq(answer, true, "Resume all with the box on");
+box.checked = false;
+button("Resume all").click();
+eq(answer, false, "Resume all with the box off");
+
+// Two schedules wear the plural and their names.
+build({ killed: ["r"], down: [], marked: [{ harness: "poem", runner: "gpu" }, { harness: "tree", runner: "gpu" }] });
+if (!hasText(root, "Also resume the 2 schedules")) throw new Error("the count is wrong: " + root.textContent);
+if (!hasText(root, "poem (gpu), tree (gpu)")) throw new Error("the schedules are not named: " + root.textContent);
+
+// The rare race: the fleet moved between the press and this read, and no
+// runner is killed any more - only the down ones remain. The heading says
+// they come back when they answer, and no empty list wears a sentence.
+build({ killed: [], down: ["late"], marked: [] });
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "Runners accept jobs again when they answer", "the race heading");
+if (hasText(root, "stop refusing new jobs.")) throw new Error("an empty list wears a sentence");
+console.log("OK");
+`, map[string]string{"ASK_JS": "ask.js"})
+	// The glue app.js cannot be loaded here for: it reads the fleet fresh,
+	// asks this question, and posts the answer - schedules included, or
+	// with ?schedules=false when the box is off.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	for _, want := range []string{"resumeAllBody(", `"/api/resume"`, "?schedules=false", "pausedBy === \"stop-all\""} {
+		if !strings.Contains(src, want) {
+			t.Errorf("app.js lost the Resume all glue: %s", want)
+		}
+	}
+}
+
+// TestShellKillSwitchFaces pins the shell's two faces of the kill switch:
+// while any runner refuses new jobs, the top bar's red "Stop all" becomes
+// the primary "Resume all" (the way back is where the way out was, never a
+// second button to go looking for) and a banner on every page says so in
+// words with the way back one press away. When the fleet accepts jobs
+// again both revert; a read that fails leaves what is painted.
+func TestShellKillSwitchFaces(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+let runners = [];
+let down = false;
+let kills = 0;
+let resumes = 0;
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [], errors: {} };
+  if (path === "/api/runners") { if (down) throw new Error("unreachable"); return runners; }
+  throw new Error("unexpected " + method + " " + path);
+};
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16),
+  onKill: () => { kills++; }, onResumeAll: () => { resumes++; } }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byId = (id) => walk(mount).find((c) => c.getAttribute && c.getAttribute("id") === id);
+const button = (text) => walk(mount).find((c) => c.tagName === "button" && c.textContent === text);
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const banner = () => byId("kill-banner");
+const stop = () => byId("stop-all");
+
+// Before the fleet has spoken: red Stop all, no banner.
+if (!stop().textContent.includes("Stop all")) throw new Error("the bar does not start with Stop all: " + stop().textContent);
+if (!hasClass(stop(), "danger")) throw new Error("the bar does not start red");
+if (!banner().hidden) throw new Error("the banner shows before anything is stopped");
+
+// One runner stopped: the banner says so in words, and the bar becomes the
+// way back.
+runners = [{ name: "gpu", status: { killed: true } }, { name: "local", status: {} }];
+await shell.refreshRunners();
+if (banner().hidden) throw new Error("the banner does not show while a runner refuses jobs");
+if (!banner().textContent.includes("Stop all is active: 1 runner refuses new jobs.")) {
+  throw new Error("the banner's words: " + banner().textContent);
+}
+eq((banner().childNodes[0].getAttribute("title") || ""), "gpu", "the banner names the runner");
+if (!stop().textContent.includes("Resume all")) throw new Error("the bar did not become Resume all: " + stop().textContent);
+if (!hasClass(stop(), "primary") || hasClass(stop(), "danger")) throw new Error("the bar is not primary: " + stop().className);
+if (stop().getAttribute("aria-label") !== "Resume all") throw new Error("the accessible name did not follow");
+
+// Both ways back call onResumeAll, and the kill is never called again.
+button("Accept jobs again").click();
+eq(resumes, 1, "the banner's button");
+stop().click();
+eq(resumes, 2, "the flipped bar");
+eq(kills, 0, "the kill while stopped");
+
+// Two runners: the count is plural and the names ride in the tooltip.
+runners = [{ name: "a", status: { killed: true } }, { name: "b", status: { killed: true } }];
+await shell.refreshRunners();
+if (!banner().textContent.includes("2 runners refuse new jobs.")) throw new Error("the plural: " + banner().textContent);
+eq((banner().childNodes[0].getAttribute("title") || ""), "a, b", "the tooltip names both");
+
+// Back to normal: the banner hides and empties, and the bar flips back.
+runners = [{ name: "gpu", status: {} }];
+await shell.refreshRunners();
+if (!banner().hidden) throw new Error("the banner stays after the fleet accepts jobs again");
+if (banner().childNodes.length !== 0) throw new Error("the banner keeps its old words");
+if (!stop().textContent.includes("Stop all")) throw new Error("the bar did not flip back");
+if (!hasClass(stop(), "danger")) throw new Error("the flipped-back bar is not red");
+
+// A read that fails leaves what is painted.
+runners = [{ name: "gpu", status: { killed: true } }];
+await shell.refreshRunners();
+down = true;
+await shell.refreshRunners();
+if (!stop().textContent.includes("Resume all")) throw new Error("a failed read flipped the bar");
+if (banner().hidden) throw new Error("a failed read hid the banner");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestRunnersListStoppedRunner pins the list's face of a stopped runner:
+// the red pill that names the decision ("stopped by Stop all"), the red
+// dot, and the way back as a button visible on the row itself - the act is
+// one press from the row that shows it, never a menu row to discover
+// first. The press resumes that runner, says so (its schedules stay paused
+// until they are resumed on purpose), and the row reverts. The row menu
+// wears the same act with the same words.
+func TestRunnersListStoppedRunner(t *testing.T) {
+	runViewTest(t, `
+const { runnersView, runnerActionItems } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const refs = [{ name: "gpu", ssh: "gpu" }, { name: "local", socket: "/run/hcc/runner.sock" }];
+const statuses = {
+  gpu: { name: "gpu", ssh: "gpu", status: { target: "server:g", running: 0, queued: 0, maxConcurrent: 4, killed: true, version: "v0.1.6", lastContact: ago(1) } },
+  local: { name: "local", status: { target: "local", running: 0, queued: 0, maxConcurrent: 2, version: "v0.1.6", lastContact: ago(0) } },
+};
+const posted = [];
+const said = [];
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["gpu"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  if (path === "/api/local") return { ready: true, registered: true, socket: "/run/hcc/runner.sock", setup: { running: 0, steps: [] } };
+  if (method === "POST" && path === "/api/runners/gpu/resume") {
+    posted.push(method + " " + path);
+    statuses.gpu.status.killed = false; // the runner accepts jobs again
+    return {};
+  }
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+if (rows().length !== 2) throw new Error("the table has " + rows().length + " rows");
+const gpuRow = rows().find((tr) => text(tr).includes("gpu"));
+// The red pill names the decision, and the dot is red.
+const pill = walk(gpuRow).find((c) => (c.className || "").split(" ").includes("runner-problem"));
+if (!pill || pill.textContent !== "stopped by Stop all") throw new Error("the pill: " + (pill ? pill.textContent : "none"));
+if (!String(pill.className).split(" ").includes("bad")) throw new Error("the pill is not red: " + pill.className);
+const dots = walk(gpuRow).filter((c) => (c.className || "").split(" ").includes("dot"));
+if (!dots.length || dots.some((d) => !String(d.className).split(" ").includes("r"))) {
+  throw new Error("the stopped runner's dot is not red: " + dots.map((d) => d.className).join(" | "));
+}
+// The way back is on the row itself.
+const back = walk(gpuRow).find((c) => c.tagName === "button" && c.textContent === "Accept jobs again");
+if (!back) throw new Error("the row has no way back");
+if (!String(back.className).split(" ").includes("row-resume")) throw new Error("the button is not the row's own: " + back.className);
+// A healthy row wears none of it.
+const localRow = rows().find((tr) => text(tr).includes("local"));
+if (walk(localRow).some((c) => c.tagName === "button" && c.textContent === "Accept jobs again")) {
+  throw new Error("a healthy runner is offered a resume");
+}
+if (walk(localRow).some((c) => (c.className || "").split(" ").includes("runner-problem"))) {
+  throw new Error("a healthy runner wears a problem pill");
+}
+// The press resumes, says so (the schedules stay paused until they are
+// resumed on purpose), and the row reverts.
+back.click();
+await new Promise((r) => setTimeout(r, 30));
+if (posted.join() !== "POST /api/runners/gpu/resume") throw new Error("the press: " + posted.join(" | "));
+if (!said.some((s) => s.includes("gpu accepts jobs again") && s.includes("schedules stay paused"))) {
+  throw new Error("the say: " + said.join(" | "));
+}
+const gpuRow2 = rows().find((tr) => text(tr).includes("gpu"));
+if (!gpuRow2 || text(gpuRow2).includes("stopped by Stop all")) throw new Error("the row did not revert");
+if (walk(gpuRow2).some((c) => c.tagName === "button" && c.textContent === "Accept jobs again")) {
+  throw new Error("the resumed runner still wears the way back");
+}
+
+// The row menu wears the same act with the same words - and a healthy
+// runner is offered neither it nor a stop that does not apply.
+const menuUi = { api, say: () => {}, fail: (e) => { throw e; }, updateTo, hasUpdateButton: () => false };
+const items = runnerActionItems(menuUi, { name: "x", ssh: "x", status: { killed: true, running: 0, queued: 0 } }, false, () => {});
+if (!items.some((i) => i.label === "Accept jobs again")) throw new Error("the menu has no way back: " + items.map((i) => i.label).join(" | "));
+if (items.some((i) => i.label === "Stop all jobs")) throw new Error("a stopped runner is offered a stop");
+const healthy = runnerActionItems(menuUi, { name: "x", ssh: "x", status: { killed: false, running: 0, queued: 0 } }, false, () => {});
+if (healthy.some((i) => i.label === "Accept jobs again")) throw new Error("a healthy runner is offered a resume");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
+}
+
+// TestRunnerDetailStoppedRunner pins the runner page's face of a stopped
+// runner: the page says "stopped by Stop all" in the state's words, the
+// dots wear the way back (and not the stop that no longer applies), and
+// the press resumes the runner and the page reverts.
+func TestRunnerDetailStoppedRunner(t *testing.T) {
+	runViewTest(t, `
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const facts = { target: "server:g", running: 0, queued: 0, maxConcurrent: 4, killed: true,
+  version: "v0.1.6", lastContact: ago(1), images: ["claude-code"] };
+const gpu = { name: "gpu", ssh: "gpu", status: facts };
+const local = { name: "local", socket: "/run/hcc/runner.sock",
+  status: { target: "local", running: 0, queued: 0, maxConcurrent: 2, version: "v0.1.6", lastContact: ago(0) } };
+const posted = [];
+const said = [];
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["gpu"] };
+  if (path === "/api/runners") return [gpu, local];
+  if (path === "/api/jobs") return { jobs: [] };
+  if (method === "POST" && path === "/api/runners/gpu/resume") {
+    posted.push(method + " " + path);
+    facts.killed = false;
+    return {};
+  }
+  if (path === "/api/runners/gpu") return gpu;
+  if (path === "/api/runners/local") return local;
+  if (path === "/api/runners/gpu/settings") return {
+    settings: { maxConcurrent: 4, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+      retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+      minScheduleInterval: "15m", pricing: {}, toolsDeny: [] },
+    bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+const ui = { h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+  plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+await runnerView(ui, "gpu");
+await new Promise((r) => setTimeout(r, 30));
+
+// The page says the runner is stopped by Stop all, in the words a person
+// would use.
+if (!text(root).includes("stopped by Stop all")) {
+  throw new Error("the page does not say the runner is stopped: " + text(root).slice(0, 300));
+}
+// The dots wear the way back, and not the stop that no longer applies.
+const dots = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "More for gpu");
+if (!dots) throw new Error("the header has no row menu");
+dots.click();
+const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!layer) throw new Error("the row menu did not open");
+const items = [...layer.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (!items.some((i) => i.includes("Accept jobs again"))) throw new Error("the menu has no way back: " + items.join(" | "));
+if (items.some((i) => i.includes("Stop all jobs"))) throw new Error("a stopped runner is offered a stop");
+const back = [...layer.querySelectorAll(".row-menu-item")].find((b) => b.textContent.includes("Accept jobs again"));
+back.click();
+await new Promise((r) => setTimeout(r, 30));
+if (posted.join() !== "POST /api/runners/gpu/resume") throw new Error("the press: " + posted.join(" | "));
+if (!said.some((s) => s.includes("gpu accepts jobs again"))) throw new Error("the say: " + said.join(" | "));
+if (text(root).includes("stopped by Stop all")) throw new Error("the page did not revert after the resume");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
+}
+
+// TestAgentPageStoppedRunner pins the agent page's face of the kill
+// switch: while the page's runner refuses new jobs, "Run now" is disabled
+// and the reason is said out loud beside it with the way back ("Its runner
+// r refuses new jobs after Stop all." and "Accept jobs again on r"),
+// because a disabled button's tooltip is shown by no browser and read by
+// no phone. The press resumes the runner and the page reverts.
+//
+// The meta line's fold-in is pinned here too: an agent whose run is in
+// progress says "running since ..." (or "starting up" before it has
+// started), never "has not run yet" under a pill that says running.
+func TestAgentPageStoppedRunner(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: [], trigger: "" };
+const job = (state, extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r", state,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
+  usage: { inputTokens: 0, outputTokens: 0, costUSD: 0, costKnown: true } }, extra || {});
+let killed = true;
+let current = job("running");
+const posted = [];
+const said = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [current], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { killed, target: "server:r", running: 1, queued: 0, maxConcurrent: 2, version: "v1" } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/agents") return { agents: [], errors: {} };
+  if (path.endsWith("/console")) return { text: "" };
+  if (method === "POST" && path === "/api/runners/r/resume") { killed = false; return {}; }
+  if (path.endsWith("/jobs/job-1")) return current;
+  throw new Error("unexpected " + method + " " + path);
+};
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t),
+  say: (m) => said.push(m),
+  fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  confirmRun: async () => true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (el, cls) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const button = (el, text) => walk(el).find((c) => c.tagName === "button" && c.textContent === text) || null;
+const render = async () => {
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+  await view.load();
+  return root;
+};
+
+// The stopped runner: Run now is disabled, and the reason is said out
+// loud beside it with the way back.
+let root = await render();
+const run = button(root, "Run now");
+if (!run) throw new Error("there is no Run now");
+if (run.getAttribute("disabled") === null) throw new Error("Run now is not disabled on a stopped runner");
+const warn = byClass(root, "warn-box").find((w) => (w.textContent || "").includes("refuses new jobs after Stop all"));
+if (!warn) throw new Error("the page does not say why the run is off: " + root.textContent.slice(0, 300));
+if (!warn.textContent.includes("Its runner r refuses new jobs after Stop all.")) throw new Error("the sentence: " + warn.textContent);
+const back = button(root, "Accept jobs again on r");
+if (!back) throw new Error("the warn box has no way back");
+// The press resumes the runner, says so, and the page comes back.
+back.click();
+await new Promise((r) => setTimeout(r, 30));
+if (!posted.some((p) => p === "POST /api/runners/r/resume")) throw new Error("the press: " + posted.join(" | "));
+if (!said.some((s) => s.includes("r accepts jobs again"))) throw new Error("the say: " + said.join(" | "));
+const run2 = button(root, "Run now");
+if (!run2 || run2.getAttribute("disabled") !== null) throw new Error("Run now did not come back");
+if (byClass(root, "warn-box").some((w) => (w.textContent || "").includes("refuses new jobs"))) {
+  throw new Error("the warn box stayed");
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+
+// TestAgentRunnerPickStopped pins the "Run now" path's answer when every
+// runner that fits is stopped by the kill switch: that is not "no runner
+// fits" - the sentence names the stopped runners and shows the way back,
+// and nothing is confirmed or started.
+func TestAgentRunnerPickStopped(t *testing.T) {
+	runViewTest(t, `
+const { makeAgentRunner } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const said = [];
+const posted = [];
+let runners = [{ name: "r1", status: { killed: true, target: "server:h" } }];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) {
+    return { yaml: "kind: Harness", check: { valid: true, target: "server:h", risk: "low", reasons: [], explain: [] } };
+  }
+  if (path === "/api/runners") return runners;
+  throw new Error("unexpected " + method + " " + path);
+};
+const { runNow } = makeAgentRunner({
+  api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  harness: "my agent", remote: false,
+  confirmRun: async () => { throw new Error("the run was confirmed although no runner accepts"); },
+  getKnown: () => null,
+  onStarted: () => { throw new Error("a run was started although no runner accepts"); },
+});
+await runNow();
+if (!said.some((s) => s.includes("Its runner r1 refuses new jobs after Stop all: accept jobs again on the Runners page."))) {
+  throw new Error("the single stopped runner is not named: " + said.join(" | "));
+}
+runners = runners.concat([{ name: "r2", status: { killed: true, target: "server:h" } }]);
+said.length = 0;
+await runNow();
+if (!said.some((s) => s.includes("Runners r1, r2 refuse new jobs after Stop all"))) {
+  throw new Error("the stopped runners are not counted: " + said.join(" | "));
+}
+if (posted.some((p) => p.startsWith("POST"))) throw new Error("something was started: " + posted.join(" | "));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}

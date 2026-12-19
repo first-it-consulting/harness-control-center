@@ -22,7 +22,7 @@ import { signinPage, choosePassword, signinState, signinSettingsView } from "./s
 import { agentView, agentHash, deadLink, TAB_IDS } from "./agent.js";
 import { TERMINAL, hashParts, why } from "./states.js";
 import { resolveRoute, crumbFor } from "./router.js";
-import { ask, approvalQuestion } from "./ask.js";
+import { ask, approvalQuestion, resumeAllBody } from "./ask.js";
 import { createNotifier } from "./notice.js";
 //
 // Everything shown here may come from an agent (job errors, console
@@ -47,7 +47,7 @@ let deviceName = null;
 let fieldSeq = 0;
 
 const appRoot = document.getElementById("shell");
-const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
+const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(), onResumeAll: () => resumeAll(),
   onLogout: () => (deviceName !== null ? removeDevice() : logout()),
   homeTitle: () => (deviceName !== null ? "Agents" : "New agent"),
   get deviceName() { return deviceName; } },
@@ -791,21 +791,96 @@ function approvalCard(a) {
 
 // --- kill switch ---
 
-// killEverything is the kill switch: the sidebar's button and the narrow
+// killEverything is the kill switch: the top bar's button and the narrow
 // screen's button both come here.
 async function killEverything() {
-  if (!(await ask("Stop every job on every runner, pause every schedule, and refuse new jobs until you resume each runner?"))) return;
+  if (!(await ask("Stop every job on every runner, pause every schedule, and refuse new jobs? Resume all brings everything back in one step."))) return;
   try {
     const res = await api("POST", "/api/kill");
     const failed = res.filter((r) => r.error);
     if (failed.length) {
       say("Could NOT reach: " + failed.map((r) => r.name + " (" + r.error + ")").join(", ") + ". Jobs there may still run.", true);
     } else {
-      say("Every runner is stopping its jobs and refusing new ones. Schedules are paused; resume them one by one when you are ready.");
+      say("Every runner is stopping its jobs and refusing new ones. Resume all brings everything back in one step.");
     }
   } catch (err) {
     fail(err);
   }
+  shell.refreshRunners();
+}
+
+// resumeAll is the way back: the top bar's Resume all and the banner's
+// Accept jobs again both come here. It reads the fleet fresh, names in one
+// dialog what comes back (runners, and the schedules Stop all paused,
+// behind one checkbox that is on by default), and then resumes everything
+// in parallel. A runner the Control Center could not reach is remembered
+// there and accepts jobs the next time it answers - the dialog says so
+// before the press, not after.
+async function resumeAll() {
+  let runners = [];
+  try {
+    runners = (await api("GET", "/api/runners")) || [];
+  } catch (err) {
+    fail(err);
+    return;
+  }
+  let scheds = [];
+  try {
+    const d = await api("GET", "/api/schedules");
+    scheds = (d && d.schedules) || [];
+  } catch {
+    // The schedules read failed: the checkbox then offers nothing, and
+    // the runners still resume. The next read fills the list in again.
+  }
+  const killed = runners.filter((r) => r && r.status && r.status.killed);
+  const down = runners.filter((r) => r && r.error && !r.status);
+  const marked = scheds.filter((s) => s && s.pausedBy === "stop-all" && s.state === "paused");
+  if (!killed.length && !down.length) {
+    say("No runner is stopped.");
+    shell.refreshRunners();
+    return;
+  }
+  const withSchedules = await resumeDialog(killed, down, marked);
+  if (withSchedules === null) return; // Cancel
+  try {
+    const res = await api("POST", "/api/resume" + (withSchedules ? "" : "?schedules=false"));
+    const list = Array.isArray(res) ? res : [];
+    const okN = list.filter((r) => !r.error).length;
+    const schedN = list.reduce((a, r) => a + (r.schedules || 0), 0);
+    const failed = list.filter((r) => r.error);
+    const parts = [];
+    if (okN) {
+      parts.push(okN + (okN === 1 ? " runner accepts" : " runners accept") + " jobs again" +
+        (schedN ? " · " + schedN + (schedN === 1 ? " schedule resumed" : " schedules resumed") : ""));
+    }
+    if (failed.length) {
+      parts.push("Could NOT reach: " + failed.map((r) => r.runner + " (" + r.error + ")").join(", ") +
+        " — they accept jobs again when they answer");
+    }
+    say(parts.join(". ") + ".", failed.length > 0);
+  } catch (err) {
+    fail(err);
+  }
+  shell.refreshRunners();
+}
+
+// resumeDialog is Resume all's one question: what comes back, the
+// schedules behind a checkbox that is on by default, and the way through
+// a keyboard takes being the way back. The body is ask.js's resumeAllBody
+// (shared look, testable); this only mounts it and resolves. It resolves
+// to true (resume the schedules too), false (runners only) or null for
+// Cancel.
+function resumeDialog(killed, down, marked) {
+  return new Promise((resolve) => {
+    set(dialog, resumeAllBody({ h }, {
+      killed: killed.map((r) => r.name),
+      down: down.map((r) => r.name),
+      marked,
+      onYes: (withSchedules) => { dialog.close(); resolve(withSchedules); },
+      onNo: () => { dialog.close(); resolve(null); },
+    }));
+    dialog.showModal();
+  });
 }
 
 // --- settings ---
@@ -929,10 +1004,14 @@ async function startApp() {
   }, 3000);
   // The sidebar's agents area is the shell's own business: it fills now and
   // refreshes on its own beat, apart from whatever timer the page runs.
+  // The kill switch's two faces ride the same beat: the banner and the top
+  // bar's button follow the fleet without any page having to ask.
   shell.refreshAgents();
+  shell.refreshRunners();
   setInterval(() => {
     if (signedOut || document.hidden) return;
     shell.refreshAgents();
+    shell.refreshRunners();
   }, 5000);
 }
 

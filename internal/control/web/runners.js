@@ -80,7 +80,11 @@ function problemOf(s) {
   if (!s.v) return ["checking…", "mute"];
   if (s.ref.installing) return ["installing…", "mute"];
   if (!s.st) return ["not answering", "bad"];
-  if (s.st.killed) return ["stopped", "mute"];
+  // A stopped runner wears the red, not the mute grey: it was stopped by
+  // a decision, and the decision is still in force until someone undoes
+  // it. The words name the decision ("stopped by Stop all"), so the pill
+  // says what happened and not just that something did.
+  if (s.st.killed) return ["stopped by Stop all", "bad"];
   // Queued says its own word now: "waiting" belongs to the sessions that
   // wait for a person, and a pill must not wear two meanings. Full says
   // only what is true: every slot taken. A queue behind free slots is a
@@ -96,7 +100,7 @@ const dotOf = (s) => {
   const p = problemOf(s);
   if (!s.v || s.ref.installing) return "n";
   if (!s.st) return "r";
-  if (s.st.killed) return "n";
+  if (s.st.killed) return "r";
   if (p) return "y";
   return "g";
 };
@@ -334,6 +338,25 @@ export async function runnersView(ui) {
   const setupSlot = h("div", { hidden: true });
   const stats = h("div", {});
   const openAdd = () => openAddDialog(ui, () => runnersView(ui));
+
+  // resumeButton is the visible way back for one stopped runner: the row
+  // wears it beside the red pill, and the row menu wears the same act with
+  // the same words. Its schedules stay paused until they are resumed on
+  // purpose - Resume all is the one click that brings them back.
+  const resumeButton = (name) => h("button", {
+    class: "button row-resume", type: "button",
+    title: "Accept jobs again on " + name + ". Its schedules stay paused until you resume them.",
+    onclick: async (ev) => {
+      ev.stopPropagation();
+      try {
+        await api("POST", "/api/runners/" + encodeURIComponent(name) + "/resume");
+        say(name + " accepts jobs again. Its schedules stay paused until you resume them.");
+        load();
+      } catch (err) {
+        fail(err);
+      }
+    },
+  }, "Accept jobs again");
 
   // The menu at the end of a row, like the agents' one: Edit first, then
   // whatever the runner itself offers (stopping it, accepting jobs again,
@@ -581,9 +604,13 @@ export async function runnersView(ui) {
           // row is one card and a dot column of its own would be a row of
           // its own above the name. The column stays for the wide screen,
           // where the dot keeps its own 45px and the names line up.
+          // A stopped runner wears the way back beside the red pill: the
+          // act is one press from the row that shows it, never a menu
+          // row to discover first.
           return h("span", { class: "cell-dot-name" }, dot(h, dotOf(s)),
             h("span", { class: "nowrap" }, h("b", { class: "row-name" }, s.ref.name),
-              p && h("span", { class: "runner-problem " + p[1] }, p[0])));
+              p && h("span", { class: "runner-problem " + p[1] }, p[0])),
+            s.st && s.st.killed && resumeButton(s.ref.name));
         },
       },
       { key: "kind", label: "Kind", sortable: true, render: (s) => s.ref.ssh ? "Server (ssh)" : "This Mac" },
@@ -773,7 +800,7 @@ function statePill(h, r) {
   let d = "g", text = "answering", kind = "ok";
   if (r.installing) { d = "y"; text = st ? "updating…" : "installing…"; kind = "warn"; }
   else if (!st) { d = "r"; text = "not answering"; kind = "bad"; }
-  else if (st.killed) { d = "n"; text = "stopped"; kind = "mute"; }
+  else if (st.killed) { d = "r"; text = "stopped by Stop all"; kind = "bad"; }
   return h("span", { class: "pill " + kind }, dot(h, d), text);
 }
 
@@ -1052,8 +1079,9 @@ export async function runnerView(ui, name, tab0) {
     pageMeta(h, meta, parts);
   };
 
-  // The row's dots: the calm action while jobs run and the destructive one
-  // under the divider, as the lists wear them.
+  // The row's dots: the calm action while jobs run, the way back for a
+  // stopped runner, and the destructive one under the divider, as the
+  // lists wear them.
   const menuItems = (st) => {
     const items = [];
     if (st && !st.killed && st.running + st.queued > 0) {
@@ -1063,6 +1091,20 @@ export async function runnerView(ui, name, tab0) {
           try {
             await api("POST", path + "/kill");
             say("Stopping every job on " + r.name + ".");
+            reload();
+          } catch (err) {
+            fail(err);
+          }
+        },
+      });
+    }
+    if (st && st.killed) {
+      items.push({
+        label: "Accept jobs again", icon: "play",
+        fn: async () => {
+          try {
+            await api("POST", path + "/resume");
+            say(r.name + " accepts jobs again. Its schedules stay paused until you resume them.");
             reload();
           } catch (err) {
             fail(err);
