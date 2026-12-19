@@ -117,8 +117,8 @@ export function settingsCards(ui, r, v, done) {
     }, () => {}); // the next save asks again
   }
 
-  // build makes the cards of one reading of the settings: the fields, the
-  // prices table and the deny list, with the reader that reads them back.
+  // build makes the cards of one reading of the settings: the fields and
+  // the deny list, with the reader that reads them back.
   function build(v) {
     const s = v.settings;
     const b = v.bounds;
@@ -135,22 +135,10 @@ export function settingsCards(ui, r, v, done) {
       minScheduleInterval: dur(s.minScheduleInterval, "15m"),
       contactTimeout: dur(s.contactTimeout, "72h"),
     };
-    const prices = h("div", { class: "price-rows" });
-    const priceRow = (model, p) => {
-      const row = h("div", { class: "price-row" },
-        // The head row is hidden on a phone, where each price is its own
-        // stacked block; there each field wears its name above it, so a
-        // price never reads as two bare numbers.
-        h("span", { class: "price-label price-label-model" }, "Model"),
-        h("input", { class: "model", required: true, value: model, placeholder: "claude-opus-5-5", autocomplete: "off", "aria-label": "Model", pattern: "[A-Za-z0-9][A-Za-z0-9._:\\/@+\\-]{0,127}" }),
-        h("span", { class: "price-label price-label-in" }, "Input $/1M"),
-        h("span", { class: "price-label price-label-out" }, "Output $/1M"),
-        h("input", { class: "in", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.input), "aria-label": "Input price per million tokens" }),
-        h("input", { class: "out", type: "number", required: true, min: "0", max: "10000", step: "any", value: String(p.output), "aria-label": "Output price per million tokens" }),
-        h("button", { type: "button", onclick: () => { row.remove(); bar.setDirty(true); } }, "Remove"));
-      prices.append(row);
-    };
-    Object.entries(s.pricing || {}).sort(([a], [b]) => a.localeCompare(b)).forEach(([m, p]) => priceRow(m, p));
+    // The prices are not edited here any more (ADR-0030): the Models page
+    // owns them and pushes the resolved table to the runner. The settings
+    // save still carries the table the runner wears, so saving another
+    // setting does not drop it.
 
     // The admin's brake (ADR-0026): the names listed here are refused for
     // every agent on this runner. The runner reads them again for every job,
@@ -213,11 +201,7 @@ export function settingsCards(ui, r, v, done) {
       for (const [k, input] of Object.entries(f)) {
         out[k] = input.type === "number" ? Number(input.value) : input.value.trim();
       }
-      out.pricing = {};
-      for (const row of prices.children) {
-        const model = row.querySelector(".model").value.trim();
-        out.pricing[model] = { input: Number(row.querySelector(".in").value), output: Number(row.querySelector(".out").value) };
-      }
+      out.pricing = s.pricing || {};
       out.toolsDeny = [...deny.names];
       return out;
     };
@@ -248,13 +232,9 @@ export function settingsCards(ui, r, v, done) {
           field(h, "An approval waits for", "then the request is denied (1m to 24h)", f.approvalTimeout),
           field(h, "Schedules pause after", "no contact from this Control Center (1h to 8760h)", f.contactTimeout),
           field(h, "Schedules run at most every", "1m to 24h", f.minScheduleInterval)),
-        card(h, title("Model prices", "in USD per million tokens"),
-          h("p", { class: "muted" }, "An agent's cost budget (maxCostUSD) is enforced only for models with a price here; for the others only its token budget applies."),
-          h("div", { class: "prices" },
-            h("div", { class: "price-row price-head" },
-              h("span", {}, "Model"), h("span", {}, "Input"), h("span", {}, "Output"), h("span", {})),
-            prices),
-          h("div", { class: "actions" }, h("button", { type: "button", onclick: () => priceRow("", { input: 0, output: 0 }) }, "Add a price"))),
+        card(h, title("Model prices", "set on the Models page"),
+          h("p", { class: "muted" }, "Prices are set on the Models page. An agent's cost budget (maxCostUSD) is enforced only for models with a price there; for the others only its token budget applies."),
+          h("p", { class: "muted" }, "The runner wears the table the Control Center pushes; a job already running keeps the price it started with.")),
       ],
     };
   }

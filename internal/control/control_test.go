@@ -309,8 +309,8 @@ func TestWebCheckboxesUseTheCheckLabel(t *testing.T) {
 	// Every h("label", …, X pattern, with the class captured so the
 	// plain ones can be named. X is the identifier a view names its
 	// box with (box, ok, confirmBox, reads, requests, local, priv,
-	// trust).
-	label := regexp.MustCompile(`h\("label",\s*\{([^}]*)\},\s*(ok|confirmBox|box|reads|requests|local|priv|trust)`)
+	// trust, free).
+	label := regexp.MustCompile(`h\("label",\s*\{([^}]*)\},\s*(ok|confirmBox|box|reads|requests|local|priv|trust|free)`)
 	// A switch is a checkbox that is its own control: no label wraps it,
 	// so it is not a box that could float above words.
 	switchBox := regexp.MustCompile(`class:\s*"switch"`)

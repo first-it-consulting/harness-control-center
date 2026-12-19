@@ -693,6 +693,17 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    the chip's whole content, and a long name wraps inside it. */
 .prov { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; color: var(--muted); overflow-wrap: anywhere; }
+/* The price column (ADR-0030): the cell wears a hover hint that it can be
+   clicked, and clicking it opens the editor in place. The table's wrap
+   clips anything absolute, so the editor grows the cell instead of
+   floating over the rows below it. The cell is inline-block so its box
+   wraps the editor whole; the hover hint stops while the editor is open,
+   or the whole editor would sit in a hover band. */
+.price-cell { display: inline-block; cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; }
+.price-cell:hover:not(:has(.price-pop)) { background: var(--hover); }
+.price-pop { display: inline-flex; flex-direction: column; gap: 6px; align-items: flex-start;
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+.price-pop input { width: 76px; }
 /* The model cell: the name and, beside it, the server's quiet word for
    what the model is (the "capabilities" hint chip). The chip is a label,
    never a control: it hides and switches nothing. */
@@ -2298,35 +2309,6 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-panel form { gap: 20px; }
 .runner-wrap > * + * { margin-top: 20px; }
 .runner-wrap form > div:empty { display: none; }
-/* The price rows: three columns that fit the card with the Remove beside
-   them; the head row wears the column names. */
-/* One grid for the head row and the price rows together, so the column
-   names sit over the fields they name. */
-.prices { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 8px 10px; align-items: center; }
-/* The head row labels the columns on a desktop; a phone hides the head,
-   and there each field wears its name above it instead. */
-.price-label { display: none; }
-.price-row, .price-rows { display: contents; }
-.price-head span { font-size: 12px; font-weight: 600; color: var(--muted); }
-/* The four columns do not fit a phone: the model column collapsed to
-   nothing and its input overlapped the price inputs. Three columns here,
-   the head's empty fourth cell gone so the head stays over the first
-   line, and Remove on a line of its own under Output. This block sits
-   after the rule above on purpose: a plain rule later in the file would
-   otherwise outrank it. */
-@media (max-width: 700px) {
-  /* Each price is a small stacked block: the model across the top, the
-     two prices side by side under it, Remove right-aligned under those.
-     Four columns side by side left the model input cut off at the edge. */
-  .prices { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .price-head { display: none; }
-  .price-label { display: block; font-size: 12px; color: var(--muted); }
-  .price-row > .price-label { grid-column: 1 / -1; }
-  .price-row > .price-label-in { grid-column: 1; }
-  .price-row > .price-label-out { grid-column: 2; }
-  .price-row > .model { grid-column: 1 / -1; }
-  .price-row > :last-child { grid-column: 1 / -1; justify-self: end; }
-}
 /* The blocked tools: one wide box and the button that blocks, with the
    blocked names as bordered chips. */
 .deny-add { display: flex; gap: 8px; }

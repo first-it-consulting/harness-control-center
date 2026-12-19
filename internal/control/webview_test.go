@@ -2366,10 +2366,13 @@ func TestModelsListSwitches(t *testing.T) {
 // it: the head with its add button, the bordered strip of four stats, the
 // three tabs, and the Models tab's table grouped under its connections -
 // a group row per connection saying what it is, with the lock when it
-// speaks plain http, the models under it with their price, their users
-// and their status, a connection that does not answer wearing a quiet row
-// of its own, and the foot counting the models. The Connections tab wears
-// the connection rows, the Prices tab what the runners charge.
+// speaks plain http, the models under it with their price - the person's
+// override, a provider's report, a free connection, or no price - their
+// users and their status, a connection that does not answer wearing a
+// quiet row of its own, and the foot counting the models. The price cell
+// opens the editor the person's own price is set and cleared with, and the
+// dialog wears the free switch. The Connections tab wears the connection
+// rows; there is no Prices tab any more (ADR-0030).
 func TestModelsPageGroupsAndTabs(t *testing.T) {
 	runViewTest(t, modelsPageBody, map[string]string{"MODELS_JS": "models.js"})
 }
@@ -2398,22 +2401,29 @@ const PROVIDERS = [
   // longer lists at all; the table wears a switch for both.
   { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [],
     hiddenModels: ["mlx-community/gemma-4-12b-it-4bit", "gone-model"] },
-  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [] },
-  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [] },
+  // litellm-claude carries the person's own price on one model; omlx is
+  // marked free, so its models cost nothing.
+  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [],
+    prices: { "claude-sonnet-5-5": { input: 3, output: 15 } } },
+  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [], free: true },
   { name: "dead-end", type: "other", url: "https://dead.invalid", local: false, private: false, usedBy: [] },
 ];
 // The manage view: everything each connection lists, in the server's
 // order (sorted by id), with the capabilities hint where the server
-// gives one.
+// gives one and the price it reports where it reports one.
 const MODELS = {
   "mlx-server": [
     { id: "Runpod/FLUX.2-klein-4B-mflux-4bit", kind: "image" },
     { id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" },
     { id: "mlx-community/gemma-4-12b-it-4bit" },
   ],
-  "litellm-claude": [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }],
+  "litellm-claude": [
+    { id: "claude-opus-5-5", price: { input: 5, output: 25 }, priceSource: "litellm" },
+    { id: "claude-sonnet-5-5" },
+  ],
   "omlx": [{ id: "qwen3:8b" }],
 };
+let failed = [];
 const api = async (method, path, body) => {
   if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
   if (path === "/api/credentials") return { credentials: [] };
@@ -2423,18 +2433,16 @@ const api = async (method, path, body) => {
     { name: "tree-version", model: "claude-opus-5-5" },
   ];
   if (path === "/api/agents") return { today: { costUSD: 0.41, tokens: 1200, known: true } };
-  if (path === "/api/runners") return [{ name: "mac" }, { name: "server" }];
-  // The settings answer is the runner's envelope: settings and bounds.
-  if (path === "/api/runners/mac/settings") return { settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 } } }, bounds: {} };
-  if (path === "/api/runners/server/settings") return {
-    settings: { pricing: { "claude-opus-5-5": { input: 5, output: 25 }, "claude-sonnet-5-5": { input: 3, output: 15 } } },
-    bounds: {},
-  };
   if (path === "/api/providers" && method === "PUT") {
     putBody = body;
     for (const p of body.providers) {
       const held = PROVIDERS.find((x) => x.name === p.name);
-      if (held) { held.disabled = Boolean(p.disabled); held.hiddenModels = p.hiddenModels; }
+      if (held) {
+        held.disabled = Boolean(p.disabled);
+        held.hiddenModels = p.hiddenModels;
+        held.prices = p.prices;
+        held.free = p.free;
+      }
     }
     return { providers: PROVIDERS.map((p) => ({ ...p })) };
   }
@@ -2458,7 +2466,7 @@ const ui = {
     globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
   },
   say: () => {},
-  fail: (err) => { throw err; },
+  fail: (err) => { failed.push(err); },
   badge: (t) => h("span", { class: "badge" }, String(t)),
 };
 const dialog = document.createElement("dialog");
@@ -2492,14 +2500,14 @@ for (const sub of ["3 on, 1 switched off", "5 in the picker · used by 3 agents"
   if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
 }
 
-// The tabs, with Models the one picked.
+// The tabs, with Models the one picked. There is no Prices tab: the
+// prices are a column of the model rows (ADR-0030).
 const tabBar = root.childNodes[2];
 const tabBtns = byTag(tabBar, "button").map((b) => b.textContent);
-if (tabBtns.join("/") !== "Models/Connections/Prices") throw new Error("the tabs read " + tabBtns.join("/"));
+if (tabBtns.join("/") !== "Models/Connections") throw new Error("the tabs read " + tabBtns.join("/"));
 if (!cls(byTag(tabBar, "button")[0]).includes("active")) throw new Error("Models is not the picked tab");
 const modelsPanel = root.childNodes[3];
 const connPanel = root.childNodes[4];
-const pricesPanel = root.childNodes[5];
 
 // The Models tab: a group row per connection, the models under it, the
 // unanswered connection wearing a quiet row of its own, and the foot
@@ -2532,7 +2540,11 @@ const rows = trs.filter((t) => cls(t).includes("row") && !cls(t).includes("grp-r
 if (rows.length !== 8) throw new Error("there are " + rows.length + " model rows, not 8");
 if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the switched-off connection's row is not dimmed");
 if (!hasText(rows[7], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
-if (!hasText(modelsPanel, "$5.00 / $25.00")) throw new Error("the priced model has no price");
+// The price column, first hit wins: the provider's report, the person's
+// override, a free connection, and no price at all.
+if (!hasText(modelsPanel, "$5 / $25 · from LiteLLM")) throw new Error("the reported price is not worn");
+if (!hasText(modelsPanel, "$3 / $15 · set by you")) throw new Error("the person's price is not worn");
+if (!hasText(modelsPanel, "free")) throw new Error("the free connection's model does not say free");
 if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
 if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
 if (!hasText(modelsPanel, "answering") || !hasText(modelsPanel, "not answering")) throw new Error("the status column does not say");
@@ -2588,11 +2600,71 @@ if (!byTag(connPanel, "input").some((i) => cls(i) === "switch")) throw new Error
 const badges = byTag(connPanel, "span").filter((s) => cls(s).split(" ").includes("badge")).map((s) => s.textContent);
 if (!badges.includes("encrypted") || !badges.includes("unencrypted")) throw new Error("the connection rows miss the encryption badges: " + badges.join(","));
 
-// The Prices tab wears what the runners charge.
-byTag(tabBar, "button").find((b) => b.textContent === "Prices").click();
-if (pricesPanel.hidden !== false) throw new Error("the Prices tab did not open");
-if (!hasText(pricesPanel, "claude-opus-5-5") || !hasText(pricesPanel, "mac, server")) throw new Error("the prices miss a model or its runners");
-if (!hasText(pricesPanel, "$3.00") || !hasText(pricesPanel, "$15.00")) throw new Error("the prices miss a price");
+// The price cell opens the editor: the person's own price, with Save and
+// Clear. A number outside the bound is refused and the cell is left alone;
+// a saved price is worn by the cell and stored on the connection; Clear
+// gives it back to the other sources.
+const cellOf = (row) => byTag(row, "span").find((s) => cls(s).split(" ").includes("price-cell"));
+// The rows are re-found each time: a save repaints the table, and the old
+// rows are detached husks.
+const rowsNow = () => byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+const rowOf = (id) => rowsNow().find((t) => hasText(t, id));
+const sonnetRow = rowOf("claude-sonnet-5-5");
+const sonnetCell = cellOf(sonnetRow);
+sonnetCell.click();
+const popOf = (cell) => byTag(cell, "span").find((s) => cls(s).split(" ").includes("price-pop"));
+const pricePop = popOf(sonnetCell);
+if (!pricePop) throw new Error("the price cell does not open its editor");
+const inBox = byTag(sonnetCell, "input").filter((i) => cls(i).split(" ").includes("price-in"))[0];
+const outBox = byTag(pricePop, "input").filter((i) => cls(i).split(" ").includes("price-out"))[0];
+if (inBox.value !== "3" || outBox.value !== "15") throw new Error("the editor does not wear the price: " + inBox.value + " / " + outBox.value);
+inBox.value = "-1";
+byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
+if (failed.length !== 1) throw new Error("a negative price was not refused");
+if (popOf(sonnetCell) !== pricePop) throw new Error("a refused save closed the editor");
+inBox.value = "4";
+outBox.value = "20";
+byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
+await settle();
+await settle();
+const saved = putBody && putBody.providers.find((p) => p.name === "litellm-claude");
+if (!saved || !saved.prices || !saved.prices["claude-sonnet-5-5"] ||
+    saved.prices["claude-sonnet-5-5"].input !== 4 || saved.prices["claude-sonnet-5-5"].output !== 20) {
+  throw new Error("the saved price is not in the PUT: " + JSON.stringify(putBody));
+}
+const cell2 = cellOf(rowOf("claude-sonnet-5-5"));
+if (!hasText(cell2, "$4 / $20 · set by you")) throw new Error("the saved price is not worn: " + cell2.textContent);
+cell2.click();
+const pop2 = popOf(cell2);
+if (!pop2) throw new Error("the saved price's cell does not open its editor");
+if (!byTag(pop2, "button").some((b) => b.textContent === "Clear")) throw new Error("the editor has no Clear for a price of yours");
+byTag(pop2, "button").find((b) => b.textContent === "Clear").click();
+await settle();
+await settle();
+const cell3 = cellOf(rowOf("claude-sonnet-5-5"));
+if (!hasText(cell3, "no price · token budget only")) throw new Error("Clear did not give the price back: " + cell3.textContent);
+// The reported price's editor wears no Clear: there is no override to clear.
+const opusCell = cellOf(rowOf("claude-opus-5-5"));
+opusCell.click();
+if (byTag(popOf(opusCell), "button").some((b) => b.textContent === "Clear")) throw new Error("a reported price wears a Clear");
+
+// The dialog wears the free switch, and the connection's free mark
+// round-trips through it: switched off, the connection's models wear no
+// price any more.
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+const editBtns = byTag(connPanel, "button").filter((b) => b.textContent === "Edit");
+editBtns[2].click();
+const freeLabel = byTag(dialog, "label").find((l) => hasText(l, "Free - runs on my own hardware"));
+if (!freeLabel) throw new Error("the dialog has no free switch");
+const freeBox = byTag(freeLabel, "input")[0];
+if (freeBox.checked !== true) throw new Error("the free connection's switch is off");
+freeBox.checked = false;
+byTag(dialog, "form")[0].fire("submit", { preventDefault() {} });
+await settle();
+await settle();
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+const qwenCell = cellOf(rowOf("qwen3:8b"));
+if (!hasText(qwenCell, "no price · token budget only")) throw new Error("the freed connection's model still says free: " + qwenCell.textContent);
 
 // A switch on the Connections tab saves and repaints: the connection
 // comes on, its models answer again, and the stats follow.
@@ -7152,15 +7224,20 @@ if (!page.includes("Jobs at once") || !page.includes("each job is one VM")) {
   throw new Error("a field lost its explanation: " + page.slice(0, 400));
 }
 // The disk field wears its unit beside the value and keeps its bound in
-// the field, not in the hint; the prices are rows that fit the card.
+// the field, not in the hint.
 if (!page.includes("reserved for each job") || !page.includes("MiB")) {
   throw new Error("the disk field lost its unit or its short hint: " + page.slice(0, 400));
 }
 const disk = byTag(panel("settings"), "input").find((i) => i.getAttribute("value") === "4096");
 if (!disk || disk.getAttribute("max") !== "8192") throw new Error("the disk field lost its bound");
+// The prices are not edited here any more (ADR-0030): the card wears no
+// rows and no table, and points at the Models page instead.
 if (byTag(panel("settings"), "table").length !== 0) throw new Error("the prices are still a table");
-if (byTag(panel("settings"), "div").filter((d) => (d.className || "").split(" ").includes("price-row")).length < 1) {
-  throw new Error("the prices have no rows");
+if (byTag(panel("settings"), "div").filter((d) => (d.className || "").split(" ").includes("price-row")).length !== 0) {
+  throw new Error("the settings still wear price rows");
+}
+if (!page.includes("Prices are set on the Models page.")) {
+  throw new Error("the price card lost its note: " + page.slice(0, 400));
 }
 const bar = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("save-bar"));
 if (!bar) throw new Error("the settings have no save bar");
@@ -11834,11 +11911,10 @@ console.log("OK");
 }
 
 // TestPhoneSweepRules pins the phone sweep: the shared rules inside the
-// 700px media block, the three dedicated blocks that must sit after the
-// base rules they override (a plain rule later in the file beats an
-// earlier media rule of equal specificity, which is how the price grid,
-// the runner picker and the act row each regressed once), and the page
-// markup the CSS depends on.
+// 700px media block, the dedicated blocks that must sit after the base
+// rules they override (a plain rule later in the file beats an earlier
+// media rule of equal specificity, which is how the runner picker and the
+// act row each regressed once), and the page markup the CSS depends on.
 func TestPhoneSweepRules(t *testing.T) {
 	src := readStyleCSS(t)
 
@@ -11948,9 +12024,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	// later in the file beats an earlier media rule of equal
 	// specificity.
 	for _, pair := range []struct{ name, base, override string }{
-		{"prices", ".prices { display: grid;", ".price-head { display: none; }"},
 		{"act row", ".table-wrap table.list-table td.col-act { width: 1%; }", ".table-wrap table.list-table.stack-table td.col-act:not(.grp-cell),"},
-		{"price labels", ".price-label { display: none; }", ".price-label { display: block; font-size: 12px; color: var(--muted); }"},
 		{"field rows", ".field { display: grid; grid-template-columns: 220px 1fr;", ".field { grid-template-columns: 1fr; gap: 6px; }"},
 		{"palette phone icon", ".palette { display: flex; align-items: center; gap: 0.5rem; margin: 0 auto; width: 380px;", ".palette { width: 40px; height: 40px;"},
 		// The phone palette rules override the base ones, so the base
@@ -11973,7 +12047,7 @@ func TestPhoneSweepRules(t *testing.T) {
 	// The pages the CSS depends on: the name cell that carries its dot
 	// inline, the meta items that own their separator, the composer's own
 	// line, the detail cells that stack label over value, the labelled
-	// price inputs.
+	// price inputs on the models page.
 	for _, pin := range []struct{ file, want string }{
 		{"web/runners.js", `class: "cell-dot-name"`},
 		{"web/tools.js", `class: "cell-dot-name"`},
@@ -11981,8 +12055,8 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/session.js", "end-session"},
 		{"web/network.js", `cls: "detail col-about"`},
 		{"web/credentials.js", `cls: "detail"`},
-		{"web/settings.js", "Input price per million tokens"},
-		{"web/settings.js", "Input $/1M"},
+		{"web/models.js", "Input price per million tokens for "},
+		{"web/models.js", "Output price per million tokens for "},
 		{"web/agent.js", `empty: "No runs yet."`},
 		{"web/agent.js", `cls: "runs-compact"`},
 		{"web/shell.js", "mount.append(paletteDialog)"},
