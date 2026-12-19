@@ -109,6 +109,10 @@ export async function harnessEditor(ui, name, template, opts) {
 
   const ed = { ui, name, ctx, doc, yaml: yamlText, mode: "form", check: null, seq: 0, timer: null,
     pickerOpen: false, pickerHost: null, template, embed,
+    // The YAML view's defaults switch: on, the read-only view shows the
+    // server's effective spec; defSeq keeps late answers from an earlier
+    // YAML from painting over a newer one.
+    showDefaults: false, defSeq: 0,
     // The page that embeds the editor hears about every change of its own,
     // and the save bar wears the same word.
     onDirty: (opts && opts.onDirty) || null, bar: null,
@@ -126,6 +130,21 @@ export async function harnessEditor(ui, name, template, opts) {
   ed.panel = h("div", { class: "card" });
   ed.formBox = h("div", { class: "agent-form" });
   ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Agent (YAML)", hidden: true });
+  // The YAML view's own tools, above the text area: the defaults switch,
+  // the download and the import. The switch shows the effective spec -
+  // the server's, defaults and all - and marks the lines a default
+  // filled in; the text area underneath keeps exactly what was written.
+  ed.fileInput = h("input", { type: "file", accept: ".yaml,.yml", hidden: true, "aria-label": "Import agent YAML" });
+  ed.fileInput.addEventListener("change", () => importFile(ed));
+  ed.defBox = h("input", { type: "checkbox", class: "switch", "aria-label": "Show defaults" });
+  ed.defBox.addEventListener("change", () => setDefaults(ed, ed.defBox.checked));
+  ed.tools = h("div", { class: "yaml-tools", hidden: true },
+    h("label", { class: "yaml-def-toggle" }, ed.defBox, h("span", {}, "Show defaults")),
+    h("button", { type: "button", onclick: () => downloadYAML(ed) }, "Download"),
+    h("button", { type: "button", onclick: () => ed.fileInput.click() }, "Import"),
+    ed.fileInput);
+  ed.importErr = h("p", { class: "error-text yaml-import-err", hidden: true });
+  ed.pre = h("pre", { class: "yaml-defaults", hidden: true, "aria-label": "Agent (YAML with defaults)" });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
   const tabForm = h("button", { type: "button", class: embed ? undefined : "tab active", "aria-pressed": "true", onclick: () => switchMode(ed, "form") }, "Form");
@@ -149,7 +168,7 @@ export async function harnessEditor(ui, name, template, opts) {
     opts.embed(h("div", { class: "settings-editor" },
       h("div", { class: "editor-switch" },
         h("div", { class: "segmented" }, tabForm, tabYAML)),
-      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel),
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.pre), ed.panel),
       ed.bar.el), ed);
   } else {
     show(
@@ -160,7 +179,7 @@ export async function harnessEditor(ui, name, template, opts) {
           name && h("button", { onclick: () => remove(ed) }, "Delete"),
           h("a", { class: "button", href: "#/agents" }, "Back"))),
       h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
-      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.pre), ed.panel));
   }
 
   if (localAdded) changed(ed);
@@ -209,6 +228,9 @@ async function encode(ed) {
     if (mine !== ed.seq) return;
     ed.yaml = r.yaml;
     showCheck(ed, r.check);
+    // The defaults view shows the YAML as it is: when the form changed
+    // it under the switch, the view follows.
+    if (ed.showDefaults) refreshDefaults(ed);
   } catch (err) {
     ed.ui.fail(err);
   }
@@ -230,6 +252,143 @@ function showCheck(ed, c) {
   ed.ui.set(ed.panel, ...(ed.ui.checkBlock ? ed.ui.checkBlock(c) : defaultCheckBlock(ed.ui, c)));
   ed.runBtn.disabled = !c.valid;
   ed.saveBtn.disabled = !c.valid;
+}
+
+// --- the YAML view's tools ---
+
+// MAX_IMPORT_BYTES is the import's ceiling: a harness's prompt alone may
+// be 256 KiB, and a file over that is not one.
+const MAX_IMPORT_BYTES = 256 * 1024;
+
+// syncYamlViews shows what the YAML mode wears: the tools, the text area
+// or - with the switch on - the read-only defaults view, and never a
+// stale import error.
+function syncYamlViews(ed) {
+  const yamlMode = ed.mode === "yaml";
+  ed.tools.hidden = !yamlMode;
+  ed.text.hidden = !yamlMode || ed.showDefaults;
+  ed.pre.hidden = !yamlMode || !ed.showDefaults;
+  if (!yamlMode) ed.importErr.hidden = true;
+}
+
+// setDefaults turns the switch: on, the page shows the server's effective
+// spec; off, the text area comes back exactly as it was.
+async function setDefaults(ed, on) {
+  ed.showDefaults = Boolean(on);
+  syncYamlViews(ed);
+  if (ed.showDefaults) await refreshDefaults(ed);
+}
+
+// refreshDefaults asks the server for the effective spec and paints it:
+// one line per row, the default-only ones muted. The server applies the
+// defaults; the page never guesses what a default is.
+async function refreshDefaults(ed) {
+  const { h } = ed.ui;
+  const mine = ++ed.defSeq;
+  ed.importErr.hidden = true;
+  try {
+    const r = await ed.ui.api("POST", "/api/harness/defaults", { yaml: ed.yaml });
+    if (mine !== ed.defSeq) return;
+    // The lines are the server's verbatim: every line but the last wears
+    // the newline that ends it, so the view spells the document out.
+    const lines = r.lines || [];
+    ed.ui.set(ed.pre, ...lines.map((l, i) =>
+      h("span", l.def ? { class: "yaml-def" } : undefined,
+        l.text + (i < lines.length - 1 ? "\n" : ""))));
+  } catch (err) {
+    if (mine !== ed.defSeq) return;
+    ed.ui.set(ed.pre, h("span", { class: "error-text" },
+      "The defaults view needs YAML the parser accepts: " + err.message));
+  }
+}
+
+// downloadYAML saves the agent as YAML: the stored document for a saved
+// agent - not the defaults view, and not unsaved edits - and the editor's
+// text for a new one. The spec holds secret names, never values, so the
+// file carries no secret.
+async function downloadYAML(ed) {
+  const { api, fail, h } = ed.ui;
+  let yaml = ed.yaml;
+  if (ed.name) {
+    try {
+      yaml = (await api("GET", "/api/harnesses/" + encodeURIComponent(ed.name))).yaml;
+    } catch (err) {
+      fail(err);
+      return;
+    }
+  }
+  const name = String(ed.name || get(ed.doc, "metadata.name") || "agent").replace(/[^\w.-]+/g, "-");
+  const url = URL.createObjectURL(new Blob([yaml], { type: "text/yaml" }));
+  const a = h("a", { href: url, download: name + ".yaml" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// importFile reads a picked file and hands it to importYAML: a file over
+// the ceiling is refused before it is read.
+async function importFile(ed) {
+  const f = ed.fileInput.files && ed.fileInput.files[0];
+  ed.fileInput.value = "";
+  if (!f) return;
+  if (f.size > MAX_IMPORT_BYTES) {
+    importFail(ed, "That file is too big: an agent is at most 256 KiB.");
+    return;
+  }
+  let text;
+  try {
+    text = await f.text();
+  } catch {
+    importFail(ed, "The file cannot be read.");
+    return;
+  }
+  await importYAML(ed, text);
+}
+
+// importYAML checks a file with the strict decoder and, when it is this
+// agent, puts it in the editor: nothing is stored until Save. A file for
+// another agent, or one that is not a valid agent, says why and changes
+// nothing.
+async function importYAML(ed, text) {
+  const { api, say } = ed.ui;
+  let c;
+  try {
+    c = await api("POST", "/api/check", { yaml: text });
+  } catch (err) {
+    importFail(ed, "The file cannot be checked: " + err.message);
+    return;
+  }
+  if (!c.valid) {
+    importFail(ed, "That is not a valid agent: " + (c.errors || []).join("; "));
+    return;
+  }
+  if (ed.name && c.name !== ed.name) {
+    importFail(ed, "That file is the agent \"" + c.name + "\", not \"" + ed.name +
+      "\". Open the agent it names, or save it under its own name.");
+    return;
+  }
+  ed.importErr.hidden = true;
+  ed.yaml = text;
+  ed.text.value = text;
+  try {
+    // The form's data follows the text, so the Form tab shows the file
+    // too; the check passed on the same text, so this cannot fail.
+    ed.doc = (await api("POST", "/api/harness/decode", { yaml: text })).doc;
+  } catch {
+    // Unreachable in practice: the check parsed this very text.
+  }
+  if (ed.bar) ed.bar.setDirty(true);
+  if (ed.onDirty) ed.onDirty(true);
+  showCheck(ed, c);
+  validateName(ed);
+  if (ed.showDefaults) refreshDefaults(ed);
+  say("Imported. Nothing is stored until you Save.");
+}
+
+function importFail(ed, msg) {
+  ed.importErr.textContent = msg;
+  ed.importErr.hidden = false;
 }
 
 // defaultCheckBlock is the plain-words summary under the form for pages
@@ -277,7 +436,7 @@ async function switchMode(ed, mode) {
   }
   ed.mode = mode;
   ed.formBox.hidden = mode !== "form";
-  ed.text.hidden = mode !== "yaml";
+  syncYamlViews(ed);
   ed.tabs.form.classList.toggle("active", mode === "form");
   ed.tabs.yaml.classList.toggle("active", mode === "yaml");
   // The segmented switch wears its choice in the attribute, the way every
@@ -330,7 +489,7 @@ async function discard(ed) {
     ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml })).doc;
     ed.mode = "form";
     ed.formBox.hidden = false;
-    ed.text.hidden = true;
+    syncYamlViews(ed);
     ed.tabs.form.classList.add("active");
     ed.tabs.yaml.classList.remove("active");
     ed.tabs.form.setAttribute("aria-pressed", "true");

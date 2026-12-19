@@ -936,6 +936,20 @@ textarea.yaml {
   width: 100%; min-height: 32rem; resize: vertical; padding: 0.75rem; border-radius: var(--radius);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); tab-size: 2;
 }
+/* The YAML view's tools above the text area: the defaults switch, the
+   download and the import. The switch's label runs across, not under the
+   global column-stacked label. */
+.yaml-tools { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.5rem; }
+.yaml-def-toggle { display: inline-flex; flex-direction: row; align-items: center; gap: 0.5rem; color: var(--muted); }
+.yaml-import-err { margin: 0.25rem 0 0.5rem; }
+/* The defaults view: the text area's read-only stand-in. The lines a
+   default filled in wear the muted colour; the rest wear the text's. */
+pre.yaml-defaults {
+  width: 100%; min-height: 32rem; margin: 0; padding: 0.75rem; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  white-space: pre; overflow-x: auto; tab-size: 2;
+}
+pre.yaml-defaults .yaml-def { color: var(--muted); }
 /* The paste box: as tall as its rows, no more, so the preview under it
    stays in the window at a laptop's height. */
 textarea.paste {

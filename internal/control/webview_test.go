@@ -8019,7 +8019,7 @@ console.log("OK");
 // as excluded; a new silent save trips this test.
 func TestSaveActionsSay(t *testing.T) {
 	excluded := []string{"/signout", "/signin", "/password", "/download", "/messages",
-		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/api/sessions"}
+		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/defaults", "/api/sessions"}
 	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
 	entries, err := os.ReadDir("web")
 	if err != nil {
@@ -13911,3 +13911,184 @@ if (posted.some((p) => p.startsWith("POST"))) throw new Error("something was sta
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
+
+// TestHarnessYamlTools is the YAML view's three tools: the defaults switch
+// shows the server's effective spec verbatim with the default-only lines
+// muted, Download saves the stored YAML (not the editor's, not the
+// defaults view), and Import refuses what it must - oversized, invalid,
+// another agent's - and for a valid file replaces the editor and marks
+// the save bar.
+func TestHarnessYamlTools(t *testing.T) {
+	runViewTest(t, yamlToolsBody, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+const yamlToolsBody = `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => ((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""));
+const has = (el, text) => (el.textContent || "").includes(text);
+const settle = async (n) => { for (let i = 0; i < (n || 3); i++) await new Promise((r) => setTimeout(r, 0)); };
+
+// The stored YAML and the editor's YAML differ by one line: Download must
+// save the stored one, and the defaults view must be asked about the
+// editor's.
+const STORED = ["apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: mine",
+  "spec:", "  runtime: claude-code", "  prompt: hi", ""].join("\n");
+const EDITED = STORED + "# an unsaved edit\n";
+const IMPORTED = ["apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: mine",
+  "spec:", "  runtime: claude-code", "  prompt: imported", ""].join("\n");
+// What the server answers for the effective spec: the view must show
+// these lines verbatim, muting only the ones it marks.
+const EFFECTIVE = [
+  { text: "apiVersion: hcc/v1alpha1", def: false },
+  { text: "  target: local", def: true },
+  { text: "  prompt: hi", def: false },
+  { text: "", def: false },
+];
+let checkResult = { valid: true, name: "mine", risk: "low", reasons: [], explain: [], reach: { hosts: [] } };
+const defaultsBodies = [];
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harnesses/mine") return { yaml: STORED };
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "mine" }, spec: { runtime: "claude-code", prompt: "hi" } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/runners/local/credentials") return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") return { yaml: EDITED, check: checkResult };
+  if (path === "/api/harness/defaults") { defaultsBodies.push(body); return { lines: EFFECTIVE }; }
+  if (path === "/api/check") return checkResult;
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const said = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: (m) => { said.push(m); },
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+const dirty = [];
+await harnessEditor(ui, "mine", "", {
+  embed: (el) => { globalThis.__embedded = el; },
+  onDirty: (d) => { dirty.push(d); },
+});
+await settle();
+const page = globalThis.__embedded;
+if (!page) throw new Error("the editor did not mount");
+
+// The YAML tab brings up the view's tools.
+const yamlTab = byTag(page, "button").find((b) => b.textContent === "YAML");
+if (!yamlTab) throw new Error("there is no YAML tab");
+yamlTab.click();
+await settle();
+const tools = page.querySelector(".yaml-tools");
+if (!tools || tools.hidden) throw new Error("the YAML tools are not shown");
+const ta = byTag(page, "textarea").find((t) => cls(t).split(" ").includes("yaml"));
+if (!ta || ta.hidden) throw new Error("the YAML view did not open");
+if (ta.value !== EDITED) throw new Error("the text area does not hold the editor's YAML");
+
+// --- the defaults switch ---
+const sw = byTag(page, "input").find((i) => cls(i).split(" ").includes("switch"));
+if (!sw) throw new Error("there is no defaults switch");
+sw.checked = true;
+sw.fire("change");
+await settle();
+const pre = page.querySelector(".yaml-defaults");
+if (!pre) throw new Error("there is no defaults view");
+if (pre.hidden) throw new Error("the defaults view is hidden");
+if (pre.tagName !== "pre") throw new Error("the defaults view is not read-only");
+if (!ta.hidden) throw new Error("the text area is still shown beside the defaults view");
+// The view is the server's lines, verbatim - the page does not re-implement
+// the defaults - and the default-only ones wear the muted class.
+const spans = pre.childNodes;
+if (spans.length !== EFFECTIVE.length) throw new Error("the view shows " + spans.length + " lines, not " + EFFECTIVE.length);
+for (let i = 0; i < EFFECTIVE.length; i++) {
+  const want = EFFECTIVE[i].text + (i < EFFECTIVE.length - 1 ? "\n" : "");
+  if (spans[i].textContent !== want) throw new Error("line " + i + " is not the server's: " + JSON.stringify(spans[i].textContent));
+  const muted = cls(spans[i]).split(" ").includes("yaml-def");
+  if (muted !== EFFECTIVE[i].def) throw new Error("line " + i + " is muted=" + muted + ", want " + EFFECTIVE[i].def);
+}
+// The view was asked about the editor's YAML, not the stored one.
+if (!defaultsBodies.length || defaultsBodies[0].yaml !== EDITED) throw new Error("the defaults call did not carry the editor's YAML");
+// Off again: the text area comes back exactly as it was.
+sw.checked = false;
+sw.fire("change");
+await settle();
+if (!pre.hidden) throw new Error("the defaults view stayed on");
+if (ta.hidden || ta.value !== EDITED) throw new Error("the text area did not come back");
+
+// --- the download ---
+let blob = null; let link = null;
+globalThis.Blob = class { constructor(parts, opts) { blob = { text: parts.join(""), type: opts && opts.type }; } };
+globalThis.URL = { createObjectURL: () => "blob:fake", revokeObjectURL: () => {} };
+const origCreate = document.createElement;
+document.createElement = (tag) => { const el = origCreate(tag); if (tag === "a") link = el; return el; };
+const dl = byTag(page, "button").find((b) => b.textContent === "Download");
+if (!dl) throw new Error("there is no Download button");
+dl.click();
+await settle();
+if (!blob) throw new Error("the download made no blob");
+if (blob.text !== STORED) throw new Error("the download is not the stored YAML: " + JSON.stringify(blob.text));
+if (blob.type !== "text/yaml") throw new Error("the download is not typed as YAML");
+if (!link || link.getAttribute("download") !== "mine.yaml") throw new Error("the download is not named after the agent: " + (link && link.getAttribute("download")));
+
+// --- the import ---
+const fileInput = byTag(page, "input").find((i) => i.getAttribute("type") === "file");
+if (!fileInput) throw new Error("there is no file input");
+const err = page.querySelector(".yaml-import-err");
+const pick = async (f) => { fileInput.files = [f]; fileInput.fire("change"); await settle(); };
+const note = () => byTag(page, "span").find((s) => cls(s).split(" ").includes("save-note"));
+
+// Too big: refused before it is read, and the editor is untouched.
+await pick({ size: 300 * 1024, text: async () => { throw new Error("the big file was read"); } });
+if (err.hidden) throw new Error("the oversized file was not refused");
+if (!has(err, "too big")) throw new Error("the refusal does not say why: " + err.textContent);
+if (ta.value !== EDITED) throw new Error("the oversized file replaced the editor");
+
+// Not a valid agent: the check's words reach the page.
+checkResult = { valid: false, errors: ["spec.prompt: must not be empty"], reach: { hosts: [] } };
+await pick({ size: 10, text: async () => "junk: [" });
+if (err.hidden || !has(err, "not a valid agent")) throw new Error("the invalid file was not refused: " + err.textContent);
+if (ta.value !== EDITED) throw new Error("the invalid file replaced the editor");
+
+// Another agent's file: refused by name, both named.
+checkResult = { valid: true, name: "other", risk: "low", reasons: [], explain: [], reach: { hosts: [] } };
+await pick({ size: 10, text: async () => IMPORTED });
+if (err.hidden || !has(err, "other") || !has(err, "mine")) throw new Error("the foreign file was not refused by name: " + err.textContent);
+if (ta.value !== EDITED) throw new Error("the foreign file replaced the editor");
+
+// This agent's file: the editor takes it, the save bar says so, and
+// nothing is stored until Save.
+checkResult = { valid: true, name: "mine", risk: "low", reasons: [], explain: [], reach: { hosts: [] } };
+await pick({ size: 10, text: async () => IMPORTED });
+if (!err.hidden) throw new Error("the valid import left an error up: " + err.textContent);
+if (ta.value !== IMPORTED) throw new Error("the valid import did not replace the editor");
+if (!note() || !has(note(), "Unsaved changes")) throw new Error("the save bar does not wear the change");
+if (!dirty.includes(true)) throw new Error("the page was not told it changed");
+if (!said.some((m) => m.includes("Imported"))) throw new Error("the import said nothing");
+console.log("OK");
+`

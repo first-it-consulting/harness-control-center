@@ -489,7 +489,9 @@ try {
   }
   // The Settings tab's YAML view in the real app: the textarea holds the
   // stored harness as the server encodes it - apiVersion, metadata, spec -
-  // not the stub's one-line fixture.
+  // not the stub's one-line fixture. The view's tools ride above it: the
+  // defaults switch opens the server's effective spec with the
+  // default-only lines muted, and closes again.
   phase = "settings yaml";
   for (const theme of ["graphite", "light"]) {
     await evalJS(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
@@ -507,6 +509,32 @@ try {
       const bad = [];
       for (const word of ["apiVersion:", "metadata:", "spec:"]) {
         if (v.indexOf(word) < 0) bad.push("the yaml lacks " + word);
+      }
+      // The view's tools: the defaults switch, the download and the
+      // import above the text area. The switch opens the server's
+      // effective spec - the stored agent wrote no target or budget, so
+      // default-only lines are there to be muted - and closes again.
+      const tools = document.querySelector("#view .yaml-tools");
+      if (!tools || tools.hidden) bad.push("no yaml tools");
+      else {
+        const btns = [...tools.querySelectorAll("button")].map((b) => b.textContent);
+        if (!btns.includes("Download") || !btns.includes("Import")) bad.push("no download or import button");
+        const sw = tools.querySelector("input.switch");
+        const pre = document.querySelector("#view pre.yaml-defaults");
+        if (!sw) bad.push("no defaults switch");
+        if (!pre) bad.push("no defaults view");
+        if (sw && pre) {
+          sw.click();
+          await new Promise((r) => setTimeout(r, 600));
+          if (pre.hidden) bad.push("the defaults view did not open");
+          if (!ta.hidden) bad.push("the text area stayed up beside the defaults view");
+          if (!pre.querySelector(".yaml-def")) bad.push("no default-only line is muted");
+          if ((pre.textContent || "").indexOf("target: local") < 0) bad.push("the defaults view lacks the effective spec");
+          sw.click();
+          await new Promise((r) => setTimeout(r, 300));
+          if (!pre.hidden) bad.push("the defaults view did not close");
+          if (ta.hidden) bad.push("the text area did not come back");
+        }
       }
       return bad.length ? bad.join("; ") : "clean";
     })()`, true);

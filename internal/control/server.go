@@ -83,6 +83,7 @@ func init() {
 //	POST   /api/credentials/{name}/copy          copy it to a runner now
 //	POST   /api/harness/decode                   a harness's YAML as the form's data
 //	POST   /api/harness/encode                   the form's data as YAML, checked
+//	POST   /api/harness/defaults                 the YAML with every default filled in, line by line
 //	GET    /api/harness/limits                   the bounds and defaults the form shows
 //	GET    /api/variables                        the variables (not secret) harnesses can be given
 //	PUT    /api/variables/{name}                 add or change one
@@ -288,6 +289,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("POST /api/mcp-servers/{name}/test", s.mcpServerTest)
 	mux.HandleFunc("POST /api/harness/decode", s.harnessDecode)
 	mux.HandleFunc("POST /api/harness/encode", s.harnessEncode)
+	mux.HandleFunc("POST /api/harness/defaults", s.harnessDefaults)
 	mux.HandleFunc("GET /api/harness/limits", s.harnessLimits)
 	mux.HandleFunc("GET /api/variables", s.variablesGet)
 	mux.HandleFunc("PUT /api/variables/{name}", s.variablePut)
