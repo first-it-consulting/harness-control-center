@@ -116,6 +116,7 @@ eq(at("#/mcp-servers"), "mcpServers", "the MCP servers list");
 eq(at("#/mcp-server/github"), "mcpServer github undefined", "an MCP server");
 eq(at("#/mcp-server/github/tools"), "mcpServer github tools", "an MCP server's tab");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
+eq(at("#/account-security"), "redirect #/signin-settings", "the account-security alias");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "usage", "the dashboard route");
 eq(at("#/usage"), "redirect #/dashboard", "the old address redirects");
@@ -142,6 +143,7 @@ eq(cr(["mcp-server", "github"]), "Setup › MCP servers › github", "an MCP ser
 eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "the tab stays out of the crumb");
 eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
 eq(cr(["devices"]), "Account › Devices", "the account's crumb");
+eq(cr(["signin-settings"]), "Account › Password & sessions", "the password page's crumb");
 eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
@@ -2150,14 +2152,14 @@ if (!logouted) throw new Error("the button did not reach onLogout");
 }
 
 // The foot wears the signed-in face: the owner's name from the Control
-// Center's own setting, the initials it reduces to, and the small second
-// line naming what the menu holds.
+// Center's own setting, the initials it reduces to, and the role under
+// the name - "Owner" on the browser, "Paired device" on a phone.
 {
   const foot = find(sidebar, ".account");
   if (!hasText(foot, "HW")) throw new Error("the foot does not wear the owner's name: " + foot.textContent);
   const av = find(foot, ".avatar");
   if (!av || av.textContent !== "HW") throw new Error("the avatar is not the name's initials: " + (av && av.textContent));
-  if (!hasText(foot, "Devices · Sign-in")) throw new Error("the foot does not name its menu: " + foot.textContent);
+  if (!hasText(foot, "Owner")) throw new Error("the foot does not wear the role: " + foot.textContent);
 
   const m4 = document.createElement("body");
   mountShell({ ...deps, deviceName: "My Phone" }, m4);
@@ -2165,6 +2167,7 @@ if (!logouted) throw new Error("the button did not reach onLogout");
   if (!hasText(foot4, "My Phone")) throw new Error("a paired device does not show its own name");
   const av4 = find(foot4, ".avatar");
   if (av4.textContent !== "MP") throw new Error("the device avatar is " + av4.textContent);
+  if (!hasText(foot4, "Paired device")) throw new Error("a paired device does not say so: " + foot4.textContent);
 }
 // With no name readable - an unreachable Control Center, or none set - the
 // browser face is "You".
@@ -7429,10 +7432,10 @@ console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
 }
 
-// TestSigninSettingsOnTheNewShell checks Settings > Sign-in on the column:
-// the head, the name card, the password card, the sessions list with its
-// marked browser, the pointer to the Devices page, and the one act that
-// ends every browser at once.
+// TestSigninSettingsOnTheNewShell checks Settings > Password & sessions on
+// the column: the head, the name card, the password card, the sessions list
+// with its marked browser, the pointer to the Devices page, and the one act
+// that ends every browser at once.
 func TestSigninSettingsOnTheNewShell(t *testing.T) {
 	runViewTest(t, `
 const { signinSettingsView } = await import(new URL("__SIGNIN_JS__"));
@@ -7464,7 +7467,7 @@ const text = (el) => el.textContent || "";
 const section = walk(root).find((e) => e.tagName === "section");
 if (!section || !(section.className || "").includes("signin-root")) throw new Error("the page does not wear the column: " + (section && section.className));
 const h1 = walk(root).find((e) => e.tagName === "h1");
-if (!h1 || h1.textContent !== "Sign-in") throw new Error("the head is not titled");
+if (!h1 || h1.textContent !== "Password & sessions") throw new Error("the head is not titled");
 for (const t of ["Your name", "Change password", "Signed in now", "Paired devices", "Sign out everywhere"]) {
   if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
 }
@@ -9610,15 +9613,18 @@ const shell = mountShell({ h, api: async () => ({}), fmtTime: (s) => String(s), 
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
 const btn = walk(mount).find((c) => c.id === "logout");
 if (!btn) throw new Error("no account button in the shell");
+// The words live in the row's own span, beside the glyph: the label is
+// found by class, not by position.
+const label = () => btn.querySelector(".account-menu-label");
 const bubbles = () => walk(btn).filter((c) => c.className === "tip");
-if (btn.childNodes[0].textContent !== "Log out") throw new Error("the shell starts with the wrong word: " + btn.childNodes[0].textContent);
+if (!label() || label().textContent !== "Log out") throw new Error("the shell starts with the wrong word: " + (label() && label().textContent));
 if (bubbles().length !== 1) throw new Error("the tip bubble is missing");
 shell.setAccountLabel(true);
-if (btn.childNodes[0].textContent !== "Remove this device") throw new Error("the phone word did not arrive: " + btn.childNodes[0].textContent);
+if (label().textContent !== "Remove this device") throw new Error("the phone word did not arrive: " + label().textContent);
 if (btn.getAttribute("title") !== "Unpair this device: it will have to pair again.") throw new Error("the phone sentence did not arrive: " + btn.getAttribute("title"));
 if (bubbles().length !== 1 || bubbles()[0].textContent !== "Unpair this device: it will have to pair again.") throw new Error("the tip bubble did not follow");
 shell.setAccountLabel(false);
-if (btn.childNodes[0].textContent !== "Log out") throw new Error("the browser word did not come back");
+if (label().textContent !== "Log out") throw new Error("the browser word did not come back");
 if (bubbles().length !== 1) throw new Error("a second bubble stacked up");
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
@@ -9705,9 +9711,12 @@ const wantOrder = ["waiting-one", "scout-0", "summarizer",
   ...Array.from({ length: 14 }, (_, i) => "scout-" + (i + 1)), "later-one"];
 const gotOrder = agentRows().map((r) => r.textContent.trim());
 if (gotOrder.join(",") !== wantOrder.join(",")) throw new Error("the palette's agents are in the wrong order: " + gotOrder.join(","));
-// The account pages are jumps like the others.
+// The account pages are jumps like the others, and the password page wears
+// its new name here too.
 const hrefs = rows().map((r) => String(r.getAttribute("href") || ""));
-if (!hrefs.includes("#/devices") || !hrefs.includes("#/signin-settings")) throw new Error("the palette has no Devices or Sign-in");
+if (!hrefs.includes("#/devices") || !hrefs.includes("#/signin-settings")) throw new Error("the palette has no Devices or the password page");
+const secRow = rows().find((r) => String(r.getAttribute("href") || "") === "#/signin-settings");
+if (!secRow || !secRow.textContent.includes("Password & sessions")) throw new Error("the palette does not name the password page");
 // An agent's row wears its status dot, as the sidebar's does.
 const dotOf = (r) => walk(r).find((c) => (c.className || "").split(" ").includes("dot"));
 const scout0 = rows().find((r) => String(r.getAttribute("href") || "") === "#/agent/scout-0");
@@ -9755,9 +9764,12 @@ console.log("OK");
 
 // TestShellGroupsAndAccountMenu checks the grouped sidebar and the account
 // menu: the group names are caps in order, the account button opens a menu
-// holding Devices / Sign-in / Log out, and device mode trims the sidebar to
-// the reduced set (the setup and observability groups go, the agents fold
-// stays).
+// holding the face and the rows (Devices / Password & sessions / Dark mode /
+// Log out, each a glyph and its words), the menu closes on Escape and on a
+// press outside it, the Dark mode row switches the theme like the top bar's
+// button, the word "Sign-in" is gone from the shell, and device mode trims
+// the sidebar to the reduced set (the setup and observability groups go,
+// the agents fold stays).
 func TestShellGroupsAndAccountMenu(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
@@ -9769,16 +9781,47 @@ const sidebar = find(mount, ".sidebar");
 // The group names are small grey caps, in order.
 const groups = walk(sidebar).filter((c) => hasClass(c, "nav-group")).map((c) => c.textContent);
 if (groups.join(",") !== "AGENTS,SETUP,OBSERVABILITY") throw new Error("the groups are " + groups.join(","));
-// The account button opens a menu with Devices, Sign-in and Log out.
+// The account button opens the menu: the face at the top, then the rows.
 const account = find(sidebar, ".account");
 if (!account) throw new Error("there is no account button");
 const menu = find(sidebar, ".account-menu");
 if (!menu || menu.hidden !== true) throw new Error("the account menu starts open");
 account.click();
 if (menu.hidden !== false) throw new Error("the account button does not open the menu");
-for (const word of ["Devices", "Sign-in", "Log out"]) {
-  if (!hasText(menu, word)) throw new Error("the account menu has no " + word);
+// The header block wears the foot's face: the name and the role.
+if (!hasText(menu, "Owner")) throw new Error("the menu header does not wear the role");
+// Every row is a glyph and its words: Devices, Password & sessions,
+// Theme, Log out. Nobody signs in to a control center they are already
+// signed in to, so the word "Sign-in" is gone from the shell.
+const fire = (el, kind, ev) => { for (const fn of el.listeners[kind] || []) fn(Object.assign({ preventDefault() {} }, ev)); };
+for (const word of ["Devices", "Password & sessions", "Dark mode", "Log out"]) {
+  const row = walk(menu).find((c) => hasClass(c, "account-menu-item") && hasText(c, word));
+  if (!row) throw new Error("the menu has no " + word + " row");
+  if (!walk(row).some((c) => hasClass(c, "account-menu-ico"))) throw new Error("the " + word + " row has no icon");
 }
+if (mount.textContent.includes("Sign-in")) throw new Error("the shell still says Sign-in");
+// Escape closes the menu, one level at a time, and the focus comes back
+// to the button that opened it.
+fire(document, "keydown", { key: "Escape" });
+if (menu.hidden !== true) throw new Error("Escape did not close the account menu");
+if (document.activeElement !== account) throw new Error("Escape did not return the focus");
+// A press outside the account's box closes the menu; a press on the box
+// itself does not fight the button's own toggle.
+account.click();
+fire(document, "click", { target: find(mount, ".bar") });
+if (menu.hidden !== true) throw new Error("an outside click did not close the menu");
+account.click();
+fire(document, "click", { target: account });
+if (menu.hidden !== false) throw new Error("a click inside the account box closed the menu");
+// The Dark mode row is the top bar's button in another door: one act, and
+// the switch is on when the dark theme is on.
+const themeRow = menu.querySelector(".account-theme");
+if (!themeRow || themeRow.getAttribute("aria-checked") !== "true") throw new Error("the dark theme does not start checked");
+themeRow.click();
+if (document.documentElement.dataset.theme !== "light") throw new Error("the theme row did not switch the theme");
+if (themeRow.getAttribute("aria-checked") !== "false") throw new Error("the switch did not follow the theme");
+themeRow.click();
+if (document.documentElement.dataset.theme !== "graphite") throw new Error("the theme row did not switch back");
 // Device mode trims the sidebar: SETUP and OBSERVABILITY go, the fold stays.
 shell.setDeviceMode(true);
 const hidden = walk(sidebar).filter((c) => (hasClass(c, "nav-group") || hasClass(c, "nav-item")) && c.hidden === true).map((c) => c.textContent);
@@ -10271,7 +10314,7 @@ console.log("OK");
 	}
 	for _, want := range []string{
 		"export async function signinSettingsView",
-		`pageHeader(h, "Sign-in"`,
+		`pageHeader(h, "Password & sessions"`,
 		"Sign out everywhere",
 	} {
 		if !strings.Contains(string(page), want) {

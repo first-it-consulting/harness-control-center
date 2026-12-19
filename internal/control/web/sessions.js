@@ -1,4 +1,5 @@
-// sessions.js: the signed-in-now list on Settings > Sign-in (hcc item 3):
+// sessions.js: the signed-in-now list on Settings > Password & sessions
+// (hcc item 3):
 // which browsers hold a session, and the way to end any of them but this
 // one. Rows are built from text only, like every node of this app; the
 // ids here are the opaque ones the list carries, never a token.
