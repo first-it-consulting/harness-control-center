@@ -91,7 +91,8 @@ await new Promise((r) => fake.listen(fakeSock, r));
 
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/mcp-servers", "#/mcp-server/smoke-mcp", "#/network", "#/credentials",
-  "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings"];
+  "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
+  "#/account-security"];
 
 let chrome = null;
 let ws = null;
@@ -265,7 +266,10 @@ try {
     "#/tools/runners":       { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 4, row: "smoke-runner" },
     "#/dashboard":           { h1: "Dashboard",                crumb: "Dashboard",          nav: "dashboard" },
     "#/devices":             { h1: "Devices",                  crumb: "Devices",            nav: null },
-    "#/signin-settings":     { h1: "Sign-in",                  crumb: "Sign-in",            nav: null },
+    "#/signin-settings":     { h1: "Password & sessions",      crumb: "Password & sessions", nav: null },
+    // The deep link the account menu retired: it redirects to the page
+    // above, so it has to land on it wearing the same face.
+    "#/account-security":    { h1: "Password & sessions",      crumb: "Password & sessions", nav: null },
   };
   // renderCheck is the expression that proves a route rendered: it waits
   // for the page to mount and its list to fill, then judges the h1, the
