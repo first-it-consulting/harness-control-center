@@ -2350,14 +2350,15 @@ if (!hasText(root, "Showing 26–30 of 30")) throw new Error("the next page does
 console.log("OK");
 `
 
-// TestConnectionsHideModels checks the Connections dialog's "Models"
-// section: it fetches only when asked; the offered models come first,
-// each with an "In pickers" toggle that is ON while the model is not
-// hidden; the dropped ones follow in a closed fold "Not chat models
-// (n)", greyed with the server's word and without a toggle; saving
-// writes exactly the hidden ids - and a save that never fetched keeps
-// the connection's list as it was.
-func TestConnectionsHideModels(t *testing.T) {
+// TestModelsListSwitches checks the Models tab's switches and the
+// slimmed dialog: every model the connection lists wears a "Show in
+// model picker" switch that saves at once (the hide list goes out with
+// the providers, no save bar) and says so in a short note; a refused
+// save puts the switch back and shows the error; a hidden model the
+// server no longer lists wears a quiet "no longer offered" row whose
+// switch can clean it up; the dialog itself has no Models section any
+// more, and saving a connection keeps its hide list as it is.
+func TestModelsListSwitches(t *testing.T) {
 	runViewTest(t, modelsBody, map[string]string{"MODELS_JS": "models.js"})
 }
 
@@ -2393,13 +2394,25 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 let putBody = null;
 
 const PROVIDERS = [
-  { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [], usedModels: [] },
-  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [], usedModels: [] },
-  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [], usedModels: [] },
+  // mlx-server hides one model it still lists and one the server no
+  // longer lists at all; the table wears a switch for both.
+  { name: "mlx-server", type: "litellm", url: "http://mac.home:11234", local: true, private: true, usedBy: [],
+    hiddenModels: ["mlx-community/gemma-4-12b-it-4bit", "gone-model"] },
+  { name: "litellm-claude", type: "litellm", url: "https://litellm.internal", local: false, private: true, usedBy: [] },
+  { name: "omlx", type: "omlx", url: "http://mac.home:4000", local: true, private: false, disabled: true, usedBy: [] },
+  { name: "dead-end", type: "other", url: "https://dead.invalid", local: false, private: false, usedBy: [] },
 ];
+// The manage view: everything each connection lists, in the server's
+// order (sorted by id), with the capabilities hint where the server
+// gives one.
 const MODELS = {
-  "mlx-server": [{ id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" }, { id: "mlx-community/gemma-4-12b-it-4bit" }],
+  "mlx-server": [
+    { id: "Runpod/FLUX.2-klein-4B-mflux-4bit", kind: "image" },
+    { id: "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" },
+    { id: "mlx-community/gemma-4-12b-it-4bit" },
+  ],
   "litellm-claude": [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }],
+  "omlx": [{ id: "qwen3:8b" }],
 };
 const api = async (method, path, body) => {
   if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
@@ -2421,13 +2434,13 @@ const api = async (method, path, body) => {
     putBody = body;
     for (const p of body.providers) {
       const held = PROVIDERS.find((x) => x.name === p.name);
-      if (held) held.disabled = Boolean(p.disabled);
+      if (held) { held.disabled = Boolean(p.disabled); held.hiddenModels = p.hiddenModels; }
     }
     return { providers: PROVIDERS.map((p) => ({ ...p })) };
   }
-  if (method === "POST" && path === "/api/providers/omlx/models") throw new Error("connection refused");
-  const m = /^\/api\/providers\/([^/]+)\/models$/.exec(path);
-  if (method === "POST" && m) return { models: MODELS[m[1]] || [] };
+  if (method === "POST" && path === "/api/providers/dead-end/models?view=manage") throw new Error("connection refused");
+  const m = /^\/api\/providers\/([^/]+)\/models\?view=manage$/.exec(path);
+  if (method === "POST" && m) return { models: (MODELS[m[1]] || []).map((x) => ({ ...x })) };
   throw new Error("unexpected call " + method + " " + path);
 };
 const append = (el, kids) => {
@@ -2466,13 +2479,16 @@ if (!h1 || h1.textContent !== "Models") throw new Error("the head is not titled 
 if (!hasText(head, "The language models your agents may think with")) throw new Error("the head has no lead");
 if (!byTag(head, "button").some((b) => b.textContent === "+ Add connection")) throw new Error("the head has no add button");
 
-// The stats: connections on and off, models offered and used, the
-// unencrypted ones in the warn colour, and today's spend.
+// The stats: connections on and off, models offered (the listed ones
+// minus the hidden ones) and used, the unencrypted ones in the warn
+// colour, and today's spend.
 const stats = root.childNodes[1];
 const vals = byTag(stats, "b").map((b) => b.textContent);
-if (vals.join("/") !== "3/4/2/$0.41") throw new Error("the stats read " + vals.join("/"));
+// The Models figure counts what the connections list, hidden ones
+// included; the sub says how many of them the pickers carry.
+if (vals.join("/") !== "4/6/2/$0.41") throw new Error("the stats read " + vals.join("/"));
 if (cls(byTag(stats, "b")[2]) !== "warn") throw new Error("the unencrypted stat does not warn");
-for (const sub of ["2 on, 1 switched off", "used by 3 agents", "http in your own network", "on models with a price"]) {
+for (const sub of ["3 on, 1 switched off", "5 in the picker · used by 3 agents", "http in your own network", "on models with a price"]) {
   if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
 }
 
@@ -2493,28 +2509,84 @@ if (!byTag(modelsPanel, "input").some((i) => i.getAttribute("placeholder") === "
 }
 const trs = byTag(modelsPanel, "tr");
 const grp = trs.filter((t) => cls(t).includes("grp-row"));
-if (grp.length !== 3) throw new Error("there are " + grp.length + " group rows, not 3");
+if (grp.length !== 4) throw new Error("there are " + grp.length + " group rows, not 4");
 if (!hasText(grp[0], "mlx-server") || !hasText(grp[0], "LiteLLM · http://mac.home:11234 · your network")) {
   throw new Error("the first group row does not say what it is");
 }
 if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the http connection has no lock");
 if (byTag(grp[1], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the https connection wears a lock");
+// The green mirror: an https group wears an "encrypted" chip in the ok
+// tone, the http one the amber "unencrypted".
+if (!byTag(grp[1], "span").some((s) => s.textContent === "encrypted" && cls(s).includes("ok"))) throw new Error("the https connection wears no encrypted chip");
+if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted" && cls(s).includes("warn"))) throw new Error("the http connection's lock is not in the warn tone");
+// The folded row counts the offered models only: mlx-server lists three
+// and hides a leftover it no longer offers, so the row says three.
+byTag(grp[0], "button").filter((b) => cls(b).includes("grp-toggle"))[0].click();
+await settle();
+const grp0f = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+if (!hasText(grp0f, "· 3 models")) throw new Error("the folded row counts wrong: " + grp0f.textContent);
+byTag(grp0f, "button").filter((b) => cls(b).includes("grp-toggle"))[0].click();
+await settle();
 if (!hasText(grp[2], "switched off")) throw new Error("the switched-off group does not say so");
 const rows = trs.filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
-if (rows.length !== 5) throw new Error("there are " + rows.length + " model rows, not 5");
-if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the unanswered row is not dimmed");
-if (!hasText(rows[4], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
+if (rows.length !== 8) throw new Error("there are " + rows.length + " model rows, not 8");
+if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the switched-off connection's row is not dimmed");
+if (!hasText(rows[7], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
 if (!hasText(modelsPanel, "$5.00 / $25.00")) throw new Error("the priced model has no price");
 if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
 if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
 if (!hasText(modelsPanel, "answering") || !hasText(modelsPanel, "not answering")) throw new Error("the status column does not say");
-if (!hasText(modelsPanel, "Showing 1–5 of 5")) throw new Error("the foot does not count the models");
+if (!hasText(modelsPanel, "Showing 1–8 of 8")) throw new Error("the foot does not count the models");
+
+// The blank-row regression: every model row names its model - the cell
+// is never empty, whatever the server answered.
+for (const t of rows) {
+  if (hasText(t, "The connection did not answer")) continue;
+  const cell = byTag(t, "td")[0];
+  if (!(cell.textContent || "").trim()) throw new Error("a model row wears no name: " + t.textContent);
+}
+
+// The "Show in model picker" column: a switch on every model row, none
+// on the unanswered one; the hidden model's switch is off; the gone
+// model wears a quiet "no longer offered" row with its switch (off, so
+// it can be cleaned up); the server's word rides beside the name as a
+// quiet chip; a switched-off connection's switch is disabled.
+const ths = byTag(modelsPanel, "th").map((t) => (t.textContent || ""));
+if (!ths.includes("Show in model picker")) throw new Error("the table has no show-in-picker column");
+const switches = byTag(modelsPanel, "input").filter((i) => cls(i) === "switch");
+if (switches.length !== 7) throw new Error("there are " + switches.length + " switches, not 7");
+if (byTag(rows[7], "input").length !== 0) throw new Error("the unanswered row wears a switch");
+const rowSwitch = (t) => byTag(t, "input").filter((i) => cls(i) === "switch")[0];
+const gemmaRow = rows.find((t) => hasText(t, "gemma-4-12b"));
+if (!gemmaRow) throw new Error("the hidden model has no row");
+if (rowSwitch(gemmaRow).checked !== false) throw new Error("the hidden model's switch is on");
+const goneRow = rows.find((t) => hasText(t, "gone-model"));
+if (!goneRow) throw new Error("the gone model has no row");
+if (!hasText(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
+if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+  throw new Error("the gone row's name is not quiet");
+}
+if (rowSwitch(goneRow).checked !== false) throw new Error("the gone model's switch is on");
+// A model that is no longer offered has no price and no users to speak
+// of: both cells are dashes.
+const goneCells = byTag(goneRow, "td");
+if (goneCells[2].textContent.trim() !== "—" || goneCells[3].textContent.trim() !== "—") {
+  throw new Error("the gone row's price and users are not dashes: " + goneCells[2].textContent + " / " + goneCells[3].textContent);
+}
+if (!byTag(rows[0], "span").some((s) => cls(s).includes("kind-chip") && s.textContent === "image")) {
+  throw new Error("the image model wears no chip");
+}
+if (rowSwitch(rows[6]).getAttribute("disabled") === null) throw new Error("the switched-off connection's switch is not disabled");
 
 // The Connections tab wears the connection rows with their switches.
 byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
 if (modelsPanel.hidden !== true || connPanel.hidden !== false) throw new Error("the Connections tab did not open");
 if (!hasText(connPanel, "Edit")) throw new Error("the Connections tab has no Edit buttons");
 if (!byTag(connPanel, "input").some((i) => cls(i) === "switch")) throw new Error("the connection rows have no switch");
+// The encryption badges, by their exact words: "encrypted" sits inside
+// "unencrypted", so a substring check would prove nothing.
+const badges = byTag(connPanel, "span").filter((s) => cls(s).split(" ").includes("badge")).map((s) => s.textContent);
+if (!badges.includes("encrypted") || !badges.includes("unencrypted")) throw new Error("the connection rows miss the encryption badges: " + badges.join(","));
 
 // The Prices tab wears what the runners charge.
 byTag(tabBar, "button").find((b) => b.textContent === "Prices").click();
@@ -2530,7 +2602,7 @@ sw.checked = true;
 sw.fire("change");
 await settle();
 if (!putBody) throw new Error("the switch did not save");
-if (!hasText(stats, "3 on")) throw new Error("the stats did not follow the switch");
+if (!hasText(stats, "4 on")) throw new Error("the stats did not follow the switch");
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
 if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
 const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
@@ -2542,7 +2614,7 @@ if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the
 // connection and the models under it.
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
 const groups = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
-if (groups.length !== 3) throw new Error("there are " + groups.length + " group rows, not 3");
+if (groups.length !== 4) throw new Error("there are " + groups.length + " group rows, not 4");
 const dots = groups.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
 if (dots.some((d) => !d)) throw new Error("a group row wears no menu");
 // The model rows wear none.
@@ -2554,24 +2626,28 @@ dots[0].click();
 let pop = document.body.querySelectorAll(".row-pop-layer")[0];
 if (!pop) throw new Error("the row menu did not open");
 let labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
-if (labels.join("|") !== "Edit connection|Switch off connection|Remove connection") {
+if (labels.join("|") !== "Edit connection|Reload models|Switch off connection|Remove connection") {
   throw new Error("the menu is wrong: " + labels.join("|"));
 }
 if (!pop.querySelectorAll(".row-pop-div").length) throw new Error("Remove connection sits above the divider");
-if (!pop.querySelectorAll(".row-menu-item")[2].classList.contains("danger")) throw new Error("Remove connection is not destructive");
+if (!pop.querySelectorAll(".row-menu-item")[3].classList.contains("danger")) throw new Error("Remove connection is not destructive");
 // The switch acts: it saves, the page repaints and the word flips to the
 // other one.
-pop.querySelectorAll(".row-menu-item")[1].click();
+pop.querySelectorAll(".row-menu-item")[2].click();
 await settle();
 const groups2 = byTag(modelsPanel, "tr").filter((t) => (t.className || "").split(" ").includes("grp-row"));
 const dots2 = groups2.map((g) => byTag(g, "button").filter((b) => (b.className || "").split(" ").includes("row-menu"))[0]);
 dots2[0].click();
 pop = document.body.querySelectorAll(".row-pop-layer")[0];
 labels = [...pop.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
-if (labels[1] !== "Switch on connection") throw new Error("the switch did not flip: " + labels[1]);
+if (labels[2] !== "Switch on connection") throw new Error("the switch did not flip: " + labels[2]);
 // Edit opens the connection's dialog.
 pop.querySelectorAll(".row-menu-item")[0].click();
 if (!dialog.open || !hasText(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
+// The dialog is slim: the Models section is gone - the list and its
+// switches live in the tab, and nothing in the dialog fetches models.
+if (hasText(dialog, "Show models")) throw new Error("the dialog still has the Show models button");
+if (byTag(dialog, "h3").some((x) => (x.textContent || "") === "Models")) throw new Error("the dialog still has a Models heading");
 // The declaration wears its label and its plain help, and sits by the URL
 // it describes, not under "Advanced": a newcomer typing an http address
 // meets it where the clear text is (ADR-0028).
@@ -4539,48 +4615,40 @@ const byTag = (el, tag) => {
   return out;
 };
 const has = (el, text) => (el.textContent || "").includes(text);
-// A model's row: the innermost element that names it - offered ones a
-// label (a toggle to click), dropped ones a greyed div (nothing to
-// click). Walking from the inside out keeps a big container (the whole
-// dialog) from standing in for the row.
-const rowFor = (root, id) => {
-  let best = null;
-  (function w(n) {
-    for (const c of n.childNodes || []) {
-      if (!c.childNodes) continue;
-      if ((c.tagName === "label" || c.tagName === "div") && has(c, id)) best = c;
-      w(c);
-    }
-  })(root);
-  return best;
-};
-
-// A macrotask: a rejected promise's catch handler runs after the
-// microtasks around it, so only this lets a settled reload be seen.
+const cls = (el) => el.className || "";
+// A macrotask: a switch's change handler is async - the PUT it makes
+// and the repaint that follows land after the microtasks around it.
 const settle = () => new Promise((r) => setTimeout(r, 0));
+const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
 
-// The saved connection, as the API returns it: one model hidden, one of
-// them the server no longer lists at all.
+// One connection, "lab": the server lists two models; the person hides
+// one of them (gone-model) that the server no longer lists at all.
 let saved = [{ name: "lab", type: "litellm", url: "http://litellm.home:4000", local: true, hiddenModels: ["gone-model"] }];
-const calls = [];
+const LISTED = [{ id: "chat-a" }, { id: "chat-b", kind: "image" }];
+// The models a reload finds that the first answer did not list.
+let extraModels = [];
+let failPut = false;
 let putBody = null;
+const calls = [];
+const said = [];
+const failed = [];
+// The server's answer always carries the derived fields - whether the
+// address is private, which harnesses use the connection - whatever a
+// PUT sent back; the view reads them, so the stub must too.
+const view = (list) => list.map((p) => ({ ...p, private: true, usedBy: [] }));
 const api = async (method, path, body) => {
   calls.push(method + " " + path);
-  if (path === "/api/providers" && method === "GET") return { providers: saved.map((p) => ({ ...p, private: true, usedBy: [], usedModels: [] })) };
+  if (path === "/api/providers" && method === "GET") return { providers: view(saved) };
   if (path === "/api/credentials") return { credentials: [] };
-  if (path === "/api/providers/lab/models?view=manage") {
-    // The server's answer comes sorted by id; an offered model sorts
-    // after a dropped one, so the order the view shows is its own work.
-    return { models: [
-      { id: "chat-a" },
-      { id: "gone-model", hidden: true },
-      { id: "image-x", reason: "image", dropped: true },
-    ] };
-  }
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/agents") return null;
+  if (path === "/api/runners") return [];
+  if (path === "/api/providers/lab/models?view=manage") return { models: LISTED.concat(extraModels).map((x) => ({ ...x })) };
   if (path === "/api/providers" && method === "PUT") {
+    if (failPut) throw new Error("the server refused");
     putBody = body;
     saved = body.providers;
-    return { providers: saved.map((p) => ({ ...p, private: true, usedBy: [], usedModels: [] })) };
+    return { providers: view(saved) };
   }
   throw new Error("unexpected call " + method + " " + path);
 };
@@ -4592,29 +4660,12 @@ const append = (el, kids) => {
     el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
   }
 };
-// Every element a view renders goes into a document-order list, so a
-// test can ask which of two came first (the offered models before the
-// dropped fold).
-const rendered = [];
 const ui = {
   h, api,
-  // set mirrors app.js: replaceChildren(), then append - which skips
-  // null and false and turns a string into a text node.
-  set: (el, ...kids) => {
-    el.replaceChildren();
-    append(el, kids);
-    (function w(n) {
-      for (const c of n.childNodes || []) {
-        if (c.nodeType === 1 && !rendered.includes(c)) rendered.push(c);
-        w(c);
-      }
-    })(el);
-  },
-  // show() takes (primary, ...rest) like app.js; the view's live page
-  // is the section it renders into (the head is a static sibling).
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
   show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
-  say: () => {},
-  fail: (err) => { throw err; },
+  say: (msg) => said.push(msg),
+  fail: (err) => failed.push(err),
   badge: (t) => h("span", { class: "badge" }, String(t)),
 };
 const dialog = document.createElement("dialog");
@@ -4622,83 +4673,195 @@ dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 document.getElementById = (id) => (id === "dialog" ? dialog : null);
 
-// modelsView hands its page element to show(); that is the root to walk.
 await modelsView(ui);
 await settle(); // the page renders after its reload settles
 const pageRoot = globalThis.__page;
 if (!pageRoot) throw new Error("the view never showed its page");
-if (!byTag(pageRoot, "button").length) throw new Error("the page is still empty: " + pageRoot.textContent);
-const gear = byTag(pageRoot, "button").find((b) => (b.textContent || "").trim() === "Edit");
-if (!gear) throw new Error("the connection row has no Edit button");
-gear.click();
+
+const modelRows = () => byTag(pageRoot, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+const switchOf = (row) => byTag(row, "input").filter((i) => cls(i) === "switch")[0];
+const rowNamed = (id) => modelRows().find((t) => has(t, id));
+
+// The table: the two listed models and the hidden leftover, every one
+// wearing its "Show in model picker" switch.
+let rows = modelRows();
+if (rows.length !== 3) throw new Error("there are " + rows.length + " model rows, not 3");
+// The blank-row regression: every model row names its model.
+for (const t of rows) {
+  const cell = byTag(t, "td")[0];
+  if (!(cell.textContent || "").trim()) throw new Error("a model row wears no name: " + t.textContent);
+}
+// A listed model's switch is on; the capabilities hint rides beside the
+// name as a quiet chip and switches nothing.
+if (switchOf(rowNamed("chat-a")).checked !== true) throw new Error("chat-a's switch is not on");
+if (byTag(rowNamed("chat-a"), "span").some((s) => cls(s).includes("kind-chip"))) throw new Error("chat-a wears a chip the server never gave");
+if (!byTag(rowNamed("chat-b"), "span").some((s) => cls(s).includes("kind-chip") && s.textContent === "image")) {
+  throw new Error("chat-b wears no capabilities chip");
+}
+// The hidden leftover the server no longer lists: a quiet row saying
+// "no longer offered", its name muted, its switch off but not disabled -
+// turning it on cleans the list up.
+const goneRow = rowNamed("gone-model");
+if (!has(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
+if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+  throw new Error("the gone row's name is not quiet");
+}
+if (switchOf(goneRow).checked !== false) throw new Error("the gone model's switch is on");
+if (switchOf(goneRow).getAttribute("disabled") !== null) throw new Error("the gone model's switch is disabled");
+// A model that is no longer offered has no price and no users to speak
+// of: both cells are dashes.
+const goneCells = byTag(goneRow, "td");
+if (goneCells[2].textContent.trim() !== "—" || goneCells[3].textContent.trim() !== "—") {
+  throw new Error("the gone row's price and users are not dashes: " + goneCells[2].textContent + " / " + goneCells[3].textContent);
+}
+
+// Turning a model off saves at once: the PUT carries the connection
+// with the id added to its hide list, and a short note says so.
+putBody = null;
+let box = switchOf(rowNamed("chat-a"));
+box.checked = false;
+fire(box, "change");
 await settle();
+if (!putBody) throw new Error("the switch did not PUT the providers");
+let hidden = putBody.providers[0].hiddenModels;
+if (!hidden || hidden.length !== 2 || !hidden.includes("gone-model") || !hidden.includes("chat-a")) {
+  throw new Error("the switch lost the hide list: " + JSON.stringify(hidden));
+}
+if (!said.some((m) => m.includes("chat-a is hidden from the model pickers"))) {
+  throw new Error("the switch said nothing: " + JSON.stringify(said));
+}
+// The repaint reads the saved list: chat-a's new switch is off.
+box = switchOf(rowNamed("chat-a"));
+if (box.checked !== false) throw new Error("the repaint did not read the saved list");
 
-// The Models section is there, and nothing was fetched yet: a dialog
-// must not wait on a connection that does not answer.
-if (!has(dialog, "Models")) throw new Error("the dialog has no Models section");
-if (calls.some((c) => c.includes("view=manage"))) throw new Error("the dialog fetched models before being asked");
-
-const showBtn = byTag(dialog, "button").find((b) => has(b, "Show models"));
-if (!showBtn) throw new Error("there is no Show models button");
-showBtn.click();
+// Turning the gone model back on cleans the list up: its row goes with it.
+putBody = null;
+box = switchOf(rowNamed("gone-model"));
+box.checked = true;
+fire(box, "change");
 await settle();
+hidden = putBody.providers[0].hiddenModels;
+if (!hidden || hidden.length !== 1 || hidden[0] !== "chat-a") {
+  throw new Error("the cleanup lost the list: " + JSON.stringify(hidden));
+}
+rows = modelRows();
+if (rows.length !== 2) throw new Error("the gone row survived the cleanup: " + rows.length + " rows");
 
-// An offered model: a toggle, ON while it is not hidden - the column
-// says what it means ("In pickers").
-if (!has(dialog, "In pickers")) throw new Error("the toggle column does not say what it means");
-const aRow = rowFor(dialog, "chat-a");
-if (!aRow) throw new Error("chat-a has no row");
-const aCheck = byTag(aRow, "input")[0];
-if (!aCheck || aCheck.getAttribute("type") !== "checkbox") throw new Error("chat-a has no toggle");
-if (aCheck.checked !== true) throw new Error("an offered model's In-pickers toggle is not on");
+// A refused save puts the switch back and shows the error, and says
+// nothing about having saved.
+failPut = true;
+putBody = null;
+const saidBefore = said.length;
+box = switchOf(rowNamed("chat-b"));
+box.checked = false;
+fire(box, "change");
+await settle();
+if (box.checked !== true) throw new Error("the refused save did not put the switch back");
+if (failed.length !== 1 || !(failed[0].message || "").includes("the server refused")) throw new Error("the refused save showed nothing");
+if (said.length !== saidBefore) throw new Error("the refused save still said it was done");
+failPut = false;
 
-// The dropped models: in a closed fold that counts them, each greyed
-// with the server's word and without a toggle - and behind the offered
-// ones, never mixed in (image-x sorts before gone-model by id; the
-// offered list must still come first).
-const fold = byTag(dialog, "details")[0];
-if (!fold) throw new Error("the dropped models have no fold");
-if (!has(fold, "Not chat models (1)")) throw new Error("the fold does not count them: " + (byTag(fold, "summary")[0] || {}).textContent);
-if (fold.getAttribute("open") !== null) throw new Error("the dropped fold starts open");
-const xRow = rowFor(dialog, "image-x");
-if (!xRow) throw new Error("the dropped model has no row");
-if (!has(xRow, "the server says: image")) throw new Error("the dropped row does not give the reason: " + xRow.textContent);
-if (byTag(xRow, "input").length > 0) throw new Error("a dropped model can be toggled");
-if (!(xRow.className || "").split(" ").includes("muted")) throw new Error("the dropped row is not greyed: " + xRow.className);
-if (rendered.indexOf(aRow) > rendered.indexOf(fold)) throw new Error("the offered models do not come before the dropped fold");
+// The dialog is slim: opening it fetches nothing, and it has no Models
+// section any more - the list and its switches live in the table.
+const seen = calls.length;
+const grp = byTag(pageRoot, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+byTag(grp, "button").filter((b) => cls(b).split(" ").includes("row-menu"))[0].click();
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the group menu did not open");
+[...pop.querySelectorAll(".row-menu-item")].find((b) => b.textContent === "Edit connection").click();
+await settle();
+if (!dialog.open || !has(dialog, "Edit connection")) throw new Error("Edit connection did not open the dialog");
+if (calls.length !== seen) throw new Error("the dialog fetched: " + calls.slice(seen).join(", "));
+if (byTag(dialog, "button").some((b) => has(b, "Show models"))) throw new Error("the dialog still has the Show models button");
+if (byTag(dialog, "h3").some((x) => (x.textContent || "") === "Models")) throw new Error("the dialog still has a Models heading");
+if (has(dialog, "Not chat models")) throw new Error("the dialog still has the dropped fold");
+// The note about the key goes with the key field: Auth is None here, so
+// the note is hidden as the key box is.
+const keyNote = byTag(dialog, "span").find((s) => has(s, "The key is kept as a secret"));
+if (!keyNote) throw new Error("the dialog has no key note");
+if (keyNote.hidden !== true) throw new Error("the key note shows while Auth is None");
 
-// The hidden leftover the server no longer lists: offered (it could
-// come back), its toggle OFF - still toggleable, so un-hiding works.
-const gRow = rowFor(dialog, "gone-model");
-const gCheck = byTag(gRow, "input")[0];
-if (!gCheck || gCheck.checked === true) throw new Error("the hidden leftover is not shown as hidden");
-
-// Toggle chat-a off, bring gone-model back, save: the PUT carries
-// exactly the hidden ids. A checkbox is checked through its property,
-// the way a click leaves it (the attribute is the starting state).
-aCheck.checked = false;
-for (const fn of aCheck.listeners.change || []) fn();
-gCheck.checked = true;
-for (const fn of gCheck.listeners.change || []) fn();
+// Saving the connection keeps its hide list as it stands: the switches
+// own it now, and the dialog round-trips it untouched.
+putBody = null;
 for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
 await settle();
 if (!putBody) throw new Error("saving did not PUT the providers");
-const hidden = putBody.providers[0].hiddenModels;
+hidden = putBody.providers[0].hiddenModels;
 if (!hidden || hidden.length !== 1 || hidden[0] !== "chat-a") {
-  throw new Error("the round-trip lost the toggles: " + JSON.stringify(hidden));
+  throw new Error("the dialog lost the hide list: " + JSON.stringify(hidden));
 }
 
-// Re-opening and saving without fetching keeps the list as it stands.
-putBody = null;
-gear.click();
+// The fold: a click anywhere on the group row folds its models; the row
+// wears the count and a right-pointing chevron, the button says which way
+// the group is, and the state is remembered per connection name.
+const grpRow1 = byTag(pageRoot, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const tog1 = byTag(grpRow1, "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+if (!tog1) throw new Error("the group row has no fold button");
+if (tog1.getAttribute("aria-expanded") !== "true") throw new Error("the group starts folded");
+fire(grpRow1, "click");
 await settle();
-for (const fn of byTag(dialog, "form")[0].listeners.submit || []) fn({ preventDefault() {} });
+if (modelRows().length !== 0) throw new Error("the folded group still shows " + modelRows().length + " rows");
+const grpRow1b = byTag(pageRoot, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const tog1b = byTag(grpRow1b, "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+if (tog1b.getAttribute("aria-expanded") !== "false") throw new Error("aria-expanded did not follow the fold");
+if (!has(grpRow1b, "· 2 models")) throw new Error("the folded row does not count: " + grpRow1b.textContent);
+if (!byTag(grpRow1b, "svg").some((s) => cls(s).includes("grp-chev"))) throw new Error("the folded group wears no chevron");
+const storedFold = localStorage.getItem("hcc-models-fold") || "";
+if (!storedFold.includes("lab")) throw new Error("the fold is not remembered: " + storedFold);
+
+// A second view of the page reads the fold back, and the button - the
+// keyboard's stop - unfolds it again.
+await modelsView(ui);
 await settle();
-if (!putBody) throw new Error("the second save did not PUT");
-const again = putBody.providers[0].hiddenModels;
-if (!again || again.length !== 1 || again[0] !== "chat-a") {
-  throw new Error("a save without a fetch lost the hidden models: " + JSON.stringify(again));
-}
+const page2 = globalThis.__page;
+const rowsOf = (root) => byTag(root, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (rowsOf(page2).length !== 0) throw new Error("the remembered fold did not hold: " + rowsOf(page2).length + " rows");
+const grp2 = byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const tog2 = byTag(grp2, "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+
+// While a search is on, the folded group opens itself for the search's
+// duration; when the search ends it folds again.
+const search2 = byTag(page2, "input").find((i) => i.getAttribute("placeholder") === "Search models…");
+search2.value = "chat-a";
+fire(search2, "input");
+await settle();
+const searched = rowsOf(page2);
+if (searched.length !== 1 || !has(searched[0], "chat-a")) throw new Error("the search did not open the folded group: " + searched.length);
+search2.value = "";
+fire(search2, "input");
+await settle();
+if (rowsOf(page2).length !== 0) throw new Error("the group stayed open after the search ended");
+
+// The button is re-queried: every draw builds new elements.
+const tog3 = byTag(byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0], "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+tog3.click();
+await settle();
+if (rowsOf(page2).length !== 2) throw new Error("unfolding did not bring the rows back: " + rowsOf(page2).length);
+const tog4 = byTag(byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0], "button").filter((b) => cls(b).includes("grp-toggle"))[0];
+if (tog4.getAttribute("aria-expanded") !== "true") throw new Error("aria-expanded did not follow the unfold");
+
+// The reload: the group's own button fetches that connection's list
+// again - and only that one - and a model it gained appears shown, with
+// the same entry in the group's menu.
+const grp3 = byTag(page2, "tr").filter((t) => cls(t).includes("grp-row"))[0];
+const reloadBtn = byTag(grp3, "button").filter((b) => (b.getAttribute("aria-label") || "") === "Reload models")[0];
+if (!reloadBtn) throw new Error("the group row has no reload button");
+if (reloadBtn.getAttribute("title") !== "Reload models") throw new Error("the reload button has no title");
+byTag(grp3, "button").filter((b) => cls(b).split(" ").includes("row-menu"))[0].click();
+const pop3 = document.body.querySelectorAll(".row-pop-layer")[0];
+if (![...pop3.querySelectorAll(".row-menu-item")].some((b) => b.textContent === "Reload models")) throw new Error("the menu has no reload");
+const manageBefore = calls.filter((c) => c.includes("view=manage")).length;
+extraModels = [{ id: "fresh-model" }];
+reloadBtn.click();
+await settle();
+if (calls.filter((c) => c.includes("view=manage")).length !== manageBefore + 1) throw new Error("the reload fetched more than one list");
+const afterReload = rowsOf(page2);
+if (afterReload.length !== 3) throw new Error("the reload left " + afterReload.length + " rows, not 3");
+const freshRow = afterReload.find((t) => has(t, "fresh-model"));
+if (!freshRow) throw new Error("the new model did not appear");
+if (switchOf(freshRow).checked !== true) throw new Error("the new model is not shown");
+if (!said.some((m) => m.includes("lab: 3 models (1 new)"))) throw new Error("the reload said nothing: " + JSON.stringify(said));
 console.log("OK");
 `
 
@@ -4734,7 +4897,7 @@ const doc = {
 };
 const api = async (method, path, body) => {
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
-  if (path === "/api/providers") return { providers: [{ name: "lab", type: "litellm", url: "http://lab.home:4000", local: true, private: true, usedBy: ["h"], usedModels: ["hidden-model"], hiddenModels: ["hidden-model"] }] };
+  if (path === "/api/providers") return { providers: [{ name: "lab", type: "litellm", url: "http://lab.home:4000", local: true, private: true, usedBy: ["h"], hiddenModels: ["hidden-model"] }] };
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
   if (path === "/api/harness/decode") return { doc };
@@ -4776,7 +4939,7 @@ const opt = byTag(modelSel, "option").find((o) => (o.textContent || "").includes
 if (!has(opt, "(hidden)")) throw new Error("the hidden model is not marked: " + opt.textContent);
 if (has(opt, "not offered")) throw new Error("a hidden model reads like an unknown one: " + opt.textContent);
 // The note under it explains, without the warning colour of an unknown model.
-const note = byTag(globalThis.__page, "span").find((s) => has(s, "hidden on the Connections page"));
+const note = byTag(globalThis.__page, "span").find((s) => has(s, "hidden in the Models list"));
 if (!note) throw new Error("there is no note about the hidden model");
 if ((note.className || "").includes("warn")) throw new Error("the hidden model warns like an unknown one: " + note.className);
 console.log("OK");

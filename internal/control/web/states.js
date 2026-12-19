@@ -92,6 +92,7 @@ const PAIRS = [
   ["invalid", "This file cannot be read as an agent; opening it says what is wrong."],
   ["private-network", "Its hosts include a private network, where an agent can reach machines inside your own."],
   ["unencrypted", "The address is plain http, so what your agent sends can be read on the way."],
+  ["encrypted", "The address is https, so what your agent sends is encrypted on the way."],
 ];
 
 const WHY = new Map(PAIRS);

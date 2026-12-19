@@ -43,6 +43,10 @@ const PATHS = {
   plus: "M12 5v14M5 12h14",
   chevron: "M6 9l6 6 6-6",
   chevronUp: "M6 15l6-6 6 6",
+  chevronRight: "M9 6l6 6-6 6",
+  // The reload glyph: a circle with its gap at the top right and the arrow
+  // head that closes it - one path of two subpaths, like the rest.
+  refresh: "M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4",
   dots: "M5 12h.01M12 12h.01M19 12h.01",
   external: "M14 4h6v6M20 4l-9 9M18 13v7H4V6h7",
   check: "M4 12l5 5L20 7",

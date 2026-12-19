@@ -645,8 +645,8 @@ function modelPicker(ed, path, conn, { label, required = false, empty = "", hint
       status.textContent = "Could not list " + conn.name + "'s models (" + r.error + "). Type the model's name.";
       return;
     }
-    // A model the connection hides on the Connections page is not in the
-    // list; a harness that uses one still works, so it stays, marked.
+    // A model the connection hides (its switch in the Models list) is not
+    // in the list; a harness that uses one still works, so it stays, marked.
     const hidden = (conn.hiddenModels || []).includes(cur);
     const ids = r.models.map((x) => x.id);
     const opts = [];
@@ -658,7 +658,7 @@ function modelPicker(ed, path, conn, { label, required = false, empty = "", hint
     sel.value = cur;
     sel.disabled = false;
     if (hidden) {
-      status.textContent = cur + " is hidden on the Connections page. This agent keeps using it; show it there to pick it for others, or choose another model here.";
+      status.textContent = cur + " is hidden in the Models list. This agent keeps using it; turn its switch on there to pick it for others, or choose another model here.";
     } else if (cur !== "" && !ids.includes(cur)) {
       status.textContent = conn.name + " does not offer " + cur + ". Pick one of its " + ids.length + " models.";
       status.classList.add("warn");

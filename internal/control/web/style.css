@@ -668,6 +668,22 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
 .table-wrap table.list-table tr.grp-row td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .table-wrap table.list-table .grp-lock { font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
   background: rgba(234, 179, 8, 0.13); color: var(--warning); }
+/* The green mirror of the lock: an https connection says so, in the tone
+   the "answering" pill wears, at the lock's own size and shape. */
+.table-wrap table.list-table .grp-lock.ok { background: rgba(34, 197, 94, 0.13); color: var(--good); }
+/* The group's fold: chevron and name are one button, so the keyboard gets
+   Enter and Space and aria-expanded says which way the group is. The rest
+   of the row folds it too, for the mouse. */
+.table-wrap table.list-table tr.grp-row .grp-toggle { display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; text-align: left; }
+.table-wrap table.list-table tr.grp-row .grp-chev { width: 12px; height: 12px; flex: none; color: var(--muted); }
+.table-wrap table.list-table tr.grp-row .grp-count { color: var(--muted); }
+/* The group's own actions sit side by side at its right end. */
+.table-wrap table.list-table tr.grp-row .grp-acts { display: inline-flex; align-items: center; gap: 2px; }
+.table-wrap table.list-table tr.grp-row .grp-reload-ico { width: 15px; height: 15px; }
+/* The reload button spins while its connection answers. */
+.spin svg { animation: hcc-spin 0.9s linear infinite; }
+@keyframes hcc-spin { to { transform: rotate(360deg); } }
 /* The lock's shape and tint as a tag of its own: a policy that reaches the
    person's own network adds risk, and risk looks the same wherever it sits. */
 .risk-tag { display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 7px; margin-left: 8px;
@@ -677,6 +693,20 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    the chip's whole content, and a long name wraps inside it. */
 .prov { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; color: var(--muted); overflow-wrap: anywhere; }
+/* The model cell: the name and, beside it, the server's quiet word for
+   what the model is (the "capabilities" hint chip). The chip is a label,
+   never a control: it hides and switches nothing. */
+.model-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+/* The capabilities hint as a quiet tag: the lock's own size, shape and
+   muted grey, on a subtle ground - never a bordered box that reads as a
+   button to press. */
+.kind-chip { color: var(--muted); font-size: 11px; padding: 1px 7px; border-radius: 6px;
+  background: var(--badge-bg); border: 0; flex: none; white-space: nowrap; }
+/* The switch column keeps a fixed width so its header wraps to at most
+   two lines and the table stays as wide as it was at 1280; the switch
+   sits centred under it. */
+.list-table th.col-show, .list-table td.col-show { width: 120px; }
+.list-table td.col-show { text-align: center; }
 /* A stat value that warns (an unencrypted connection) wears the warn colour. */
 .stat b.warn { color: var(--warning); }
 .th-sort { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; background: none; border: 0;
@@ -1157,20 +1187,7 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .row.tight.auth > select { flex: 1 1 9.5rem; min-width: 0; }
 .row.tight.auth > input { flex: 10 1 6rem; min-width: 0; }
 .row.tight.auth > .icon-button { flex: 0 0 auto; }
-/* The Models list in the connection dialog: a long model id is content,
-   so it wraps; the server's word sits beside the name and under it on
-   a narrow width. */
-.models-head { text-align: right; margin-bottom: -0.4rem; }
-.model-dropped { display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; align-items: baseline; }
-.model-dropped .mono, label.check .mono { min-width: 0; overflow-wrap: anywhere; }
 dialog .form-stack > *, dialog .form-stack { min-width: 0; }
-/* The fetched model rows join the section's own grid (display: contents),
-   so the section before its first fetch wears no gap or margin of its
-   own: an empty section must not open a hole in the dialog. */
-.models-rows { display: contents; }
-/* The section's air above and below: 8px beside the form-stack's 12px
-   grid gap makes the 20px the app gives its sections. */
-.models-section { margin: 8px 0; }
 /* In the dialog a fold is a grid item of its own: the form-stack's gap is
    its air, so the summary's own top margin would only double it. */
 dialog details summary { margin-top: 0; }
