@@ -102,6 +102,8 @@ func init() {
 //	GET    /api/local                            the runner on this Mac: what is set up, and the setup's progress
 //	POST   /api/local/setup                      set it up (in the background) and add it here
 //	POST   /api/local/stop                       stop its background service
+//	GET    /api/preferences                      the owner's display preferences, every field filled
+//	PUT    /api/preferences                      store them (unknown fields and values outside their lists are refused)
 
 // Timeouts for calls to runners.
 const (
@@ -248,6 +250,8 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/version", s.version)
 	mux.HandleFunc("GET /api/account", s.accountGet)
 	mux.HandleFunc("PUT /api/account", s.accountSet)
+	mux.HandleFunc("GET /api/preferences", s.preferencesGet)
+	mux.HandleFunc("PUT /api/preferences", s.preferencesSet)
 	mux.HandleFunc("POST /api/kill", s.killAll)
 	mux.HandleFunc("POST /api/resume", s.resumeAll)
 	mux.HandleFunc("GET /api/jobs", s.jobs)

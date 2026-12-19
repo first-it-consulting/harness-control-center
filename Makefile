@@ -47,6 +47,7 @@ fuzz:
 	$(GO) test ./internal/runner -run='^$$' -fuzz='^FuzzParseClaudeLine$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzWithSettings$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEncodeForm$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzPreferences$$' -fuzztime=$(FUZZTIME)
 
 lint:
 	golangci-lint run
