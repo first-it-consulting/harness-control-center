@@ -129,21 +129,28 @@ eq(at("#/toString"), "notFound", "a prototype name");
 eq(at("#/hasOwnProperty"), "notFound", "another prototype name");
 eq(at("#/nope/deep/thing"), "notFound", "an unknown page");
 eq(at("#/%%/"), "notFound", "an undecodable part");
-// The breadcrumb names the page, with the sidebar's group in front when the
-// route lives in one. The bare address - and home - is the word Home alone,
-// as the mockup draws it; an unknown address keeps the product's name.
+// The breadcrumb names the page. A page that is itself a sidebar item
+// wears its own name alone - a group in front of it would name the
+// sidebar's header, not a way back. A detail page walks back through its
+// group and its list: Setup › Runners › r1. The bare address - and home -
+// is the word Home alone, as the mockup draws it; an unknown address keeps
+// the product's name.
 const cr = (parts) => crumbFor(parts).map((c) => c.label).join(" › ");
 eq(cr([""]), "Home", "the bare address's crumb");
 eq(cr(["home"]), "Home", "the home address's crumb");
-eq(cr(["runners"]), "Setup › Runners", "a setup page's crumb");
+eq(cr(["agents"]), "Agents", "the agents list wears its own name");
+eq(cr(["schedules"]), "Schedules", "the schedules page wears its own name");
+eq(cr(["runs"]), "Runs", "the runs page wears its own name");
+eq(cr(["dashboard"]), "Dashboard", "the dashboard wears its own name");
+eq(cr(["runners"]), "Runners", "a setup page's crumb");
 eq(cr(["agent", "r1"]), "Agents › r1", "an agent page's crumb names the agent");
 eq(cr(["runner", "r1"]), "Setup › Runners › r1", "a runner page's crumb names the runner");
-eq(cr(["mcp-servers"]), "Setup › MCP servers", "the MCP list's crumb");
+eq(cr(["mcp-servers"]), "MCP servers", "the MCP list wears its own name");
 eq(cr(["mcp-server", "github"]), "Setup › MCP servers › github", "an MCP server's crumb names it");
 eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "the tab stays out of the crumb");
 eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
-eq(cr(["devices"]), "Account › Devices", "the account's crumb");
-eq(cr(["signin-settings"]), "Account › Password & sessions", "the password page's crumb");
+eq(cr(["devices"]), "Devices", "the account's pages wear their own names");
+eq(cr(["signin-settings"]), "Password & sessions", "the password page's crumb");
 eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
@@ -8515,12 +8522,12 @@ const notices = [];
 let SCHEDULES = [
   { id: "sch-1", runner: "hcc-dev", harness: "nightly report", state: "active",
     cron: "0 7 * * *", runs: 12, nextRun: "2026-12-03T07:00:00Z",
-    lastJob: "job-12", lastRunAt: "2026-12-02T07:00:00Z",
+    lastJob: "job-12", lastRunAt: "2026-12-02T07:00:00Z", lastJobState: "succeeded",
     offConnection: "ollama", offWhy: "nightly report uses the connection ollama, which is switched off." },
   { id: "sch-2", runner: "mac-mini", harness: "issue triage", state: "paused",
     cron: "*/30 * * * *", runs: 3, message: "paused" },
   { id: "sch-3", runner: "build-01", harness: "flake hunter", state: "active",
-    maxRuns: 5, interval: 1800000000000, runs: 0 },
+    maxRuns: 5, interval: 1800000000000, runs: 0, created: "2026-12-01T09:00:00Z" },
   { id: "sch-4", runner: "hcc-dev", harness: "old cleanup", state: "finished",
     cron: "0 1 * * *", runs: 9, lastJob: "job-9", lastRunAt: "2026-11-30T01:00:00Z",
     offConnection: "gone", offWhy: "old cleanup uses the connection gone, which is switched off.",
@@ -8555,6 +8562,8 @@ const ui = {
   say: (msg) => { notices.push(msg); },
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
+  fmtWhenSecs: (s) => (s ? "S[" + s + "]" : "–"),
+  relAgo: (s) => (s ? "REL[" + s + "]" : "–"),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
 };
 
@@ -8567,7 +8576,8 @@ if (!cls(root).includes("schedules-root")) throw new Error("the page does not we
 // The head says what schedules are.
 const head = root.childNodes[0];
 if (byTag(head, "h1")[0].textContent !== "Schedules") throw new Error("the head is not titled");
-if (!hasText(head, "run on their own")) throw new Error("the lead does not say what a schedule does");
+if (!hasText(head, "start on their own")) throw new Error("the lead does not say what a schedule does");
+if (!hasText(head, "Times are shown in your time")) throw new Error("the lead does not say whose time the page wears");
 
 // The strip of numbers: five schedules, one that will fail, and the next
 // run named.
@@ -8580,7 +8590,8 @@ if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "1")) 
   throw new Error("the will-fail count does not wear its warning");
 }
 if (!hasText(stats, "2 active")) throw new Error("the stats do not say how many are active");
-if (!hasText(stats, "at a switched-off connection")) throw new Error("the stats do not explain the warning");
+if (!hasText(stats, "Cannot run")) throw new Error("the stats do not name what cannot run");
+if (!hasText(stats, "model connection switched off")) throw new Error("the stats do not explain the warning");
 if (!hasText(stats, "on nightly report")) throw new Error("the next run is not named");
 
 // The notice, the (hidden) empty slot and the table are blocks of the
@@ -8611,20 +8622,29 @@ if (!String(statePill.getAttribute("title") || "").includes("on its own")) {
   throw new Error("the state pill does not explain itself: " + statePill.getAttribute("title"));
 }
 const warn = byTag(r1, "span").find((s) => cls(s) === "pill bad");
-if (!warn || warn.textContent !== "will fail") throw new Error("the will-fail warning is missing");
+if (!warn || warn.textContent !== "cannot run: connection off") throw new Error("the cannot-run warning is missing or misworded");
 if (warn.getAttribute("title") !== "nightly report uses the connection ollama, which is switched off.") {
   throw new Error("the warning does not carry the reason");
 }
 if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
-if (!hasText(r1, "0 7 * * *")) throw new Error("the cron is missing");
-if (!byTag(r1, "span").some((s) => cls(s).includes("mono") && s.textContent === "0 7 * * *")) {
-  throw new Error("the cron is not the table's shared muted mono");
-}
-if (!hasText(table, "When (UTC)")) throw new Error("the When column does not say its times are UTC");
+// The cron is said in the reader's words, with the machine's own line in
+// the tooltip; the column header no longer claims UTC.
+const cronCell = byTag(r1, "span").find((s) => (s.getAttribute("title") || "").includes("0 7 * * *"));
+if (!cronCell) throw new Error("the cron line is not in the cell's tooltip");
+if (!hasText(cronCell, "every day at")) throw new Error("the cron is not said in words: " + cronCell.textContent);
+if (hasText(table, "When (UTC)")) throw new Error("the column still claims UTC");
+if (!hasText(table, "Repeats")) throw new Error("the Repeats column is missing");
 if (!hasText(r1, "12 runs")) throw new Error("the runs count is missing");
-if (!hasText(r1, "T[2026-12-02T07:00:00Z] · open")) throw new Error("the last run is missing");
-const jobLink = byTag(r1, "a").find((a) => a.textContent === "open");
-if (!jobLink || jobLink.getAttribute("href") !== "#/job/hcc-dev/job-12") throw new Error("the job link is wrong");
+// The last run is the run itself: the state's dot and word, its age, the
+// exact moment in the tooltip, and the whole thing linked while the
+// runner keeps the job.
+const jobLink = byTag(r1, "a").find((a) => (a.getAttribute("href") || "") === "#/job/hcc-dev/job-12");
+if (!jobLink) throw new Error("the last run is not linked to its job");
+if (!hasText(jobLink, "finished")) throw new Error("the last run does not wear its state: " + jobLink.textContent);
+if (!hasText(jobLink, "REL[2026-12-02T07:00:00Z]")) throw new Error("the last run does not wear its age: " + jobLink.textContent);
+if (!String(jobLink.getAttribute("title") || "").includes("S[2026-12-02T07:00:00Z]")) {
+  throw new Error("the last run does not carry the exact moment: " + jobLink.getAttribute("title"));
+}
 if (!cls(jobLink).includes("link-button")) throw new Error("the job link is not a quiet link");
 if (byTag(r1, "div").some((d) => cls(d) === "sched-msg")) {
   throw new Error("a schedule with no message wears one");
@@ -8652,18 +8672,21 @@ if (byTag(kept[2], "div").some((d) => cls(d) === "sched-msg")) {
   throw new Error("a message that repeats the pill's word is said twice");
 }
 
-// The loop row: the loop in words, and no run yet.
+// The loop row: the loop in words with its pace, its share of its runs,
+// and no run yet.
 const r3 = kept[1];
-if (!hasText(r3, "loop · 5 runs") || !hasText(r3, "every 30 min")) {
+if (!hasText(r3, "up to 5 runs, every 30 min")) {
   throw new Error("the loop is wrong: " + r3.textContent);
 }
-if (!hasText(r3, "0 runs")) throw new Error("the loop that never ran does not say so");
+if (!hasText(r3, "0 of 5")) throw new Error("the loop that never ran does not say so");
+if (!hasText(r3, "since ")) throw new Error("the loop does not say since when it runs");
 
-// The old schedule (a job, no time): the link alone, one run, a dash next.
+// The old schedule (a job, no time): the link alone, its share of its
+// runs, a dash next.
 const r5 = kept[4];
-if (!hasText(r5, "loop · 1 run")) throw new Error("a single-run loop is not singular: " + r5.textContent);
+if (!hasText(r5, "up to 1 run, one after another")) throw new Error("a single-run loop is not singular: " + r5.textContent);
 const tds = byTag(r5, "td");
-if (tds[4].textContent !== "1 run") throw new Error("the old schedule's runs read: " + tds[4].textContent);
+if (tds[4].textContent !== "1 of 1") throw new Error("the old schedule's runs read: " + tds[4].textContent);
 if (tds[5].textContent.trim() !== "—") throw new Error("the old schedule's next run is not a dash");
 if (tds[6].textContent.trim() !== "open") throw new Error("the old schedule's last run is not the link alone");
 if (byTag(tds[6], "a")[0].getAttribute("href") !== "#/job/shelf-03/job-5") throw new Error("the old schedule's job link is wrong");
@@ -8677,7 +8700,7 @@ const openPop = (i) => {
   return document.body.querySelectorAll(".row-pop-layer")[0];
 };
 let pop = openPop(0);
-if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Pause|Delete") {
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Pause|Open last run|Delete") {
   throw new Error("the active row's menu is wrong");
 }
 byTag(pop, "button").find((b) => b.textContent === "Pause").click();
@@ -8697,6 +8720,33 @@ await settle();
 if (!calls.includes("POST /api/runners/mac-mini/schedules/sch-2/resume")) {
   throw new Error("Resume did not act: " + calls.join(";"));
 }
+
+// The menu's way to the last run, only while the runner keeps it: the
+// paused loop whose run is kept offers it, and pressing it goes to the
+// run. The paused schedule whose run never happened (issue triage) does
+// not offer it.
+pop = openPop(4);
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Resume|Open last run|Delete") {
+  throw new Error("the paused row's menu is wrong: " + byTag(pop, "button").map((b) => b.textContent).join("|"));
+}
+byTag(pop, "button").find((b) => b.textContent === "Open last run").click();
+await settle();
+if (globalThis.location.hash !== "#/job/shelf-03/job-5") {
+  throw new Error("Open last run went to " + globalThis.location.hash);
+}
+pop = openPop(2);
+if (byTag(pop, "button").some((b) => b.textContent === "Open last run")) {
+  throw new Error("a schedule that never ran offers a last run");
+}
+globalThis.location.hash = "";
+
+// A click on the row itself opens the agent's Runs tab; a click on the
+// row's own link is the link's, not the row's.
+rows()[1].click();
+if (globalThis.location.hash !== "#/agent/flake%20hunter/runs") throw new Error("the row click went to " + globalThis.location.hash);
+byTag(rows()[1], "a")[0].click();
+if (globalThis.location.hash !== "#/agent/flake%20hunter/runs") throw new Error("the row's own link navigated the row too");
+globalThis.location.hash = "";
 
 // Delete asks first: Cancel sends nothing, Yes deletes.
 dialogs.length = 0;
@@ -8778,6 +8828,162 @@ if (!root2 || !hasText(root2, "No schedules yet")) throw new Error("the empty pa
 if (!hasText(root2, "when you start it")) throw new Error("the empty page does not say how a schedule comes to be");
 if (!root2.childNodes[4].hidden) throw new Error("the empty page still shows its table");
 if (!root2.childNodes[2].hidden) throw new Error("the empty page still shows a notice");
+console.log("OK");
+`
+
+// TestSchedulesLastRunFateAndCronWords drives the Schedules page's Last run
+// column across the three fates the runner's list can report (the run is
+// kept, the run is gone, there was no run), the Repeats column's fallback
+// for a cron line too fine for plain words, the menus' way to a kept run,
+// and the formatting helpers the page borrows (relAgo, shortDay, cronWords)
+// against pinned moments.
+func TestSchedulesLastRunFateAndCronWords(t *testing.T) {
+	runViewTest(t, schedulesFateBody, map[string]string{
+		"SCHEDULES_JS": "schedules.js", "FORMAT_JS": "format.js",
+	})
+}
+
+// schedulesFateBody drives the page above end to end against a mocked API.
+const schedulesFateBody = `
+// UTC for the whole body: the cron words are the reader's clock, and the
+// reader's clock here is whatever zone the test machine wears - pinned,
+// so the assertions below are the same on every machine.
+process.env.TZ = "UTC";
+const { schedulesView } = await import(new URL("__SCHEDULES_JS__"));
+const { relAgo, shortDay, cronWords } = await import(new URL("__FORMAT_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+const notices = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+// Four schedules, one per face the Last run column can wear, plus a cron
+// line too fine for plain words.
+let SCHEDULES = [
+  { id: "s-kept", runner: "r1", harness: "kept one", state: "active",
+    cron: "0 6 * * *", runs: 2, lastJob: "j-kept",
+    lastRunAt: "2026-12-19T08:00:00Z", lastJobState: "failed" },
+  { id: "s-gone", runner: "r1", harness: "gone one", state: "finished",
+    cron: "0 6 * * *", runs: 9, lastJob: "j-gone",
+    lastRunAt: "2026-12-18T06:00:00Z", lastJobGone: true },
+  { id: "s-none", runner: "r2", harness: "never ran", state: "paused",
+    maxRuns: 3, runs: 0 },
+  { id: "s-fine", runner: "r2", harness: "fine grain", state: "active",
+    cron: "0-5 7 * * *", runs: 0 },
+];
+const api = async (method, path) => {
+  if (method === "GET" && path === "/api/schedules") {
+    return { schedules: SCHEDULES.map((s) => ({ ...s })), errors: {} };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  say: (msg) => { notices.push(msg); },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
+  fmtWhenSecs: (s) => (s ? "S[" + s + "]" : "–"),
+  relAgo: (s) => (s ? "REL[" + s + "]" : "–"),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await schedulesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+const rows = () => byTag(root, "tr").filter((t) => cls(t).includes("row"));
+const kept = rows();
+if (kept.length !== 4) throw new Error("there are " + kept.length + " rows, not 4");
+// No row will fail, so the order is the name's: fine grain, gone one,
+// kept one, never ran.
+const cellOf = (name) => {
+  const row = kept.find((r) => r.textContent.includes(name));
+  if (!row) throw new Error("no row for " + name);
+  return byTag(row, "td")[6];
+};
+
+// The kept run: the run itself, linked while the runner keeps it.
+const link = byTag(cellOf("kept one"), "a")[0];
+if (!link || (link.getAttribute("href") || "") !== "#/job/r1/j-kept") throw new Error("the kept run is not linked");
+if (!hasText(link, "failed")) throw new Error("the kept run does not wear its state: " + link.textContent);
+if (!hasText(link, "REL[2026-12-19T08:00:00Z]")) throw new Error("the kept run does not wear its age: " + link.textContent);
+if (!String(link.getAttribute("title") || "").includes("S[2026-12-19T08:00:00Z]")) {
+  throw new Error("the kept run does not carry the exact moment: " + link.getAttribute("title"));
+}
+
+// The gone run: muted words, and nothing to press.
+const c2 = cellOf("gone one");
+if (byTag(c2, "a").length) throw new Error("the gone run still links");
+if (!hasText(c2, "no longer kept")) throw new Error("the gone run does not say so: " + c2.textContent);
+if (!byTag(c2, "span").some((s) => cls(s).includes("muted"))) throw new Error("the gone words are not muted");
+
+// The run that never happened: a dash, and no way to it in the menu.
+if (cellOf("never ran").textContent.trim() !== "—") {
+  throw new Error("the run that never happened is not a dash: " + cellOf("never ran").textContent);
+}
+
+// A cron line too fine for plain words stays the machine's own, in the
+// table's shared muted mono, with the line in the tooltip.
+const fineRow = kept.find((r) => r.textContent.includes("fine grain"));
+const fineCell = byTag(fineRow, "td")[3];
+const mono = byTag(fineCell, "span").find((s) => cls(s).includes("mono"));
+if (!mono || mono.textContent !== "0-5 7 * * *") throw new Error("the fine line is not the raw mono: " + fineCell.textContent);
+if (!String(mono.getAttribute("title") || "").includes("0-5 7 * * * (UTC)")) {
+  throw new Error("the fine line's tooltip is missing");
+}
+
+// The menus: the kept run has a way of its own, the gone one does not.
+const menus = () => byTag(root, "button").filter((b) => cls(b) === "row-menu");
+const menuWords = (i) => {
+  menus()[i].click();
+  const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+  return byTag(pop, "button").map((b) => b.textContent).join("|");
+};
+if (menuWords(2) !== "Pause|Open last run|Delete") throw new Error("the kept row's menu is wrong");
+if (menuWords(1) !== "Delete") throw new Error("the gone row's menu is wrong: " + menuWords(1));
+
+// The helpers the page borrows, against pinned moments.
+if (relAgo("2026-12-19T11:59:00Z", "2026-12-19T12:00:00Z") !== "just now") throw new Error("relAgo seconds");
+if (relAgo("2026-12-19T11:30:00Z", "2026-12-19T12:00:00Z") !== "30 min ago") throw new Error("relAgo minutes");
+if (relAgo("2026-12-19T10:00:00Z", "2026-12-19T12:00:00Z") !== "2 h ago") throw new Error("relAgo hours");
+if (relAgo("2026-12-16T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 d ago") throw new Error("relAgo days");
+if (relAgo("2026-11-28T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 wk ago") throw new Error("relAgo weeks");
+if (relAgo("2026-09-19T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 mo ago") throw new Error("relAgo months");
+if (relAgo("", "2026-12-19T12:00:00Z") !== "—") throw new Error("relAgo nothing");
+// Local noon, so the day the reader sees is the day written whatever
+// zone the test runs in.
+const y = new Date().getFullYear();
+if (shortDay(y + "-12-18T12:00:00") !== "18 Dec") throw new Error("shortDay this year");
+if (shortDay((y - 1) + "-12-18T12:00:00") !== "18 Dec " + (y - 1)) throw new Error("shortDay last year");
+if (cronWords("0 7 * * *", "en-US") !== "every day at 7:00 AM") throw new Error("cronWords daily");
+if (cronWords("*/30 * * * *", "en-US") !== "every 30 minutes") throw new Error("cronWords step");
+if (cronWords("30 8 * * 7", "en-US") !== "every Sunday at 8:30 AM") throw new Error("cronWords sunday as 7");
+if (cronWords("0 9 * * 1,3", "en-US") !== "every Monday and Wednesday at 9:00 AM") throw new Error("cronWords two days");
+if (cronWords("0 0 1 * *", "en-US") !== "on the 1st of the month at 12:00 AM") throw new Error("cronWords dom");
+if (cronWords("0 9 1 1 *", "en-US") !== "on the 1st of January at 9:00 AM") throw new Error("cronWords dom and month");
+if (cronWords("0-5 7 * * *", "en-US") !== null) throw new Error("cronWords a range is not plain");
+if (cronWords("0 9 1 1 1", "en-US") !== null) throw new Error("cronWords dom with a day is not plain");
 console.log("OK");
 `
 

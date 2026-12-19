@@ -250,6 +250,56 @@ func TestScheduleRecordsLastRunAt(t *testing.T) {
 	}
 }
 
+// TestSchedulesReportTheLastRunsFate checks what the list says about the
+// last run, which the page's Last run cell wears: the job's state while
+// the runner keeps it, and the gone flag once the runner has pruned it.
+// The two are filled from the runner's own job list on every read, never
+// from what the store saved: a stale copy in the store must not reach a
+// page.
+func TestSchedulesReportTheLastRunsFate(t *testing.T) {
+	e := defaultSchedEnv(t)
+	e.p.block = true
+	s, err := e.r.AddSchedule(scheduleDoc("{schedule: '0 * * * *'}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sched(s.ID); got.LastJob != "" || got.LastJobState != "" || got.LastJobGone {
+		t.Errorf("a schedule that never ran wears a fate: %+v", got)
+	}
+	e.at("2026-10-25 11:00") // the run starts and waits for the provider
+	got := e.sched(s.ID)
+	if got.LastJob == "" || got.LastJobState == "" || got.LastJobGone {
+		t.Fatalf("the kept run's fate is wrong: %+v", got)
+	}
+	if j, _ := e.r.Get(got.LastJob); string(j.State) != got.LastJobState {
+		t.Errorf("LastJobState = %q, want the job's %q", got.LastJobState, j.State)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"lastJobState":"`) {
+		t.Errorf("the wire lacks lastJobState: %s", data)
+	}
+
+	// The runner prunes the job: the fate becomes "gone", and the state
+	// goes with it - there is no job left to ask.
+	e.r.mu.Lock()
+	delete(e.r.jobs, got.LastJob)
+	e.r.mu.Unlock()
+	got = e.sched(s.ID)
+	if !got.LastJobGone || got.LastJobState != "" || got.LastJob == "" {
+		t.Errorf("the pruned run's fate is wrong: %+v", got)
+	}
+	data, err = json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"lastJobGone":true`) {
+		t.Errorf("the wire lacks lastJobGone: %s", data)
+	}
+}
+
 func TestLoopRunsUntilMaxIterations(t *testing.T) {
 	e := defaultSchedEnv(t)
 	s, err := e.r.AddSchedule(scheduleDoc("{loop: {maxIterations: 3, interval: 10m}}"))

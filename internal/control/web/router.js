@@ -15,22 +15,20 @@ const CRUMB = {
   "mcp-servers": "MCP servers", "mcp-server": "MCP server",
 };
 
-// GROUP_OF names the sidebar group each route lives in, so the breadcrumb
-// reads the way the sidebar does: group › page. A route outside the three
-// groups (the device page, an unknown address) keeps a single crumb. Home
-// keeps its single crumb too: the mockup draws the home page's crumb as the
-// word alone, and "#/" - the address the sidebar's Home wears - is home.
+// GROUP_OF names the sidebar group a DETAIL route lives in, so the
+// breadcrumb of a page that is not itself a sidebar item reads the way the
+// sidebar does: group › list › page. A page that is itself a sidebar item
+// (Agents, Schedules, Runs, the Setup pages, Dashboard, the account pages)
+// wears its own name alone: a group in front of it would name the
+// sidebar's header, not a way back - "Agents › Schedules" reads as if the
+// schedules hung under the Agents page, and they sit beside it. Home keeps
+// its single crumb too: the mockup draws the home page's crumb as the word
+// alone, and "#/" - the address the sidebar's Home wears - is home.
 const GROUP_OF = {
-  agents: "Agents", agent: "Agents", sessions: "Agents",
+  agent: "Agents", sessions: "Agents",
   job: "Agents", jobs: "Agents", harness: "Agents", harnesses: "Agents",
-  new: "Agents", schedules: "Agents", runs: "Agents",
-  runners: "Setup", runner: "Setup", models: "Setup", network: "Setup",
-  "mcp-servers": "Setup", "mcp-server": "Setup",
-  credentials: "Setup", tools: "Setup", settings: "Setup",
-  // Devices and Password & sessions belong to the account, not to a
-  // sidebar group.
-  devices: "Account", "signin-settings": "Account", "account-security": "Account",
-  dashboard: "Observability", usage: "Observability",
+  new: "Agents",
+  runner: "Setup", "mcp-server": "Setup", settings: "Setup", usage: "Observability",
 };
 
 // crumbFor is the breadcrumb for a hash's parts: the page's own name, with

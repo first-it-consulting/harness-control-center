@@ -75,6 +75,18 @@ type Schedule struct {
 	// has not run yet, and for one saved before this field existed (the
 	// page then shows the job link without a time).
 	LastRunAt time.Time `json:"lastRunAt,omitzero"`
+	// LastJobState is the state of the job LastJob names, as the runner
+	// keeps it: the page's Last run cell wears the state's dot and word
+	// beside the time. Empty when the runner no longer keeps the job (see
+	// LastJobGone), and when the schedule has not run. Schedules and
+	// GetSchedule fill it in from the runner's own job list; it is never
+	// what the store said.
+	LastJobState string `json:"lastJobState,omitempty"`
+	// LastJobGone says the runner no longer keeps the job LastJob names:
+	// it was pruned from the runner's list. The page then shows the last
+	// run without a link to it. A runner that does not know the field
+	// leaves it false, and the page links as it always did.
+	LastJobGone bool `json:"lastJobGone,omitempty"`
 	// Message says why the schedule is paused or finished, or what
 	// happened at the last due time.
 	Message string `json:"message,omitempty"`
@@ -227,11 +239,28 @@ func (r *Runner) Schedules() []Schedule {
 	r.mu.Lock()
 	out := make([]Schedule, 0, len(r.schedules))
 	for _, s := range r.schedules {
-		out = append(out, s.Schedule)
+		out = append(out, r.withLastJobFate(s.Schedule))
 	}
 	r.mu.Unlock()
 	slices.SortStableFunc(out, func(a, b Schedule) int { return a.Created.Compare(b.Created) })
 	return out
+}
+
+// withLastJobFate fills in what the runner's own job list knows about the
+// schedule's last job: its state while the runner keeps it, and the fact
+// that it is gone once the runner has pruned it. The store's copy of the
+// two fields is never what goes out: the job list is the only truth.
+func (r *Runner) withLastJobFate(sc Schedule) Schedule {
+	sc.LastJobState, sc.LastJobGone = "", false
+	if sc.LastJob == "" {
+		return sc
+	}
+	if j := r.jobs[sc.LastJob]; j != nil {
+		sc.LastJobState = string(j.State)
+	} else {
+		sc.LastJobGone = true
+	}
+	return sc
 }
 
 // GetSchedule returns one schedule.
@@ -242,7 +271,7 @@ func (r *Runner) GetSchedule(id string) (Schedule, bool) {
 	if !ok {
 		return Schedule{}, false
 	}
-	return s.Schedule, true
+	return r.withLastJobFate(s.Schedule), true
 }
 
 // PauseSchedule stops a schedule from starting runs (a running one goes

@@ -25,6 +25,17 @@ export function plainState(state) {
   return PLAIN[state] || state;
 }
 
+// jobDot is the dot a run's state wears: the colour the runs list's pill
+// and the agent page's pill wear for the same state, so a state looks the
+// same wherever it is read. Green is running and finished, yellow waits
+// for a person, red ended badly, grey is everything else.
+export function jobDot(state) {
+  if (state === "waiting" || state === "needs_you" || state === "awaiting_approval") return "y";
+  if (state === "succeeded" || state === "running" || state === "provisioning" || state === "starting") return "g";
+  if (state === "failed" || state === "timed_out" || state === "over_budget") return "r";
+  return "n";
+}
+
 // AGENT_STATE says what an agent is right now, in the six states an agent
 // can be in: it waits for a person, it runs, its last run ended badly, it
 // is scheduled, nobody can tell, or it is idle. One function for every

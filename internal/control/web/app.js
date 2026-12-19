@@ -7,7 +7,7 @@ import { runConfirmBody } from "./runconfirm.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { runnersView, runnerView, runnerFields, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
-import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, plural } from "./format.js";
+import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, fmtWhenSecs, plural, relAgo } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
@@ -390,7 +390,7 @@ function route() {
     mcpServer: (n, t) => mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t),
     network: () => networkView({ h, api, set, show, fail, say, badge }),
     tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
-    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, plural }),
+    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, relAgo, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
