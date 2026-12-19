@@ -10482,6 +10482,26 @@ console.log("OK");
 `, map[string]string{"MODELS_JS": "models.js"})
 }
 
+// TestMoney is the price column's formatter on its own: two decimals
+// under ten dollars, up to four for the very small, plain above, never
+// scientific notation - and a price a hair under a boundary because of
+// float dust (0.0000001 * 1e6) keeps its two decimals.
+func TestMoney(t *testing.T) {
+	runViewTest(t, `
+const { money } = await import(new URL("__MODELS_JS__"));
+const eq = (got, want) => { if (got !== want) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(want)); };
+eq(money(0), "$0");
+eq(money(0.0000001 * 1e6), "$0.10");
+eq(money(0.0000004 * 1e6), "$0.40");
+eq(money(2.5), "$2.50");
+eq(money(9), "$9.00");
+eq(money(10), "$10");
+eq(money(45), "$45");
+eq(money(0.0375), "$0.0375");
+console.log("OK");
+`, map[string]string{"MODELS_JS": "models.js"})
+}
+
 // TestSigninPage checks the sign-in card in its three page states (no
 // password yet, the card, a wrong password and a blocked machine) and
 // the storage choice the answer drives: stay -> the staying book,

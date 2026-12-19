@@ -381,11 +381,15 @@ function priceOf(p, m) {
 // money is a price in dollars: two decimals under ten dollars ("$2.50"),
 // up to four for the very small ("$0.0375"), plain above ("$15"), and
 // never in scientific notation.
-const money = (n) => {
+export const money = (n) => {
   if (n === 0) return "$0";
-  if (n < 0.1) return "$" + n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
-  if (n < 10) return "$" + n.toFixed(2);
-  return "$" + (Math.round(n * 100) / 100).toFixed(2).replace(/\.?0+$/, "");
+  // Float dust: 0.0000001 * 1e6 is 0.09999999999999999, a hair under the
+  // 0.1 boundary it was meant to sit on, and the four-decimal branch would
+  // then strip "$0.10" down to "$0.1". Round the dust off first.
+  const r = Math.round(n * 1e6) / 1e6;
+  if (r < 0.1) return "$" + r.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  if (r < 10) return "$" + r.toFixed(2);
+  return "$" + (Math.round(r * 100) / 100).toFixed(2).replace(/\.?0+$/, "");
 };
 
 // The open price editor, one at a time: the page closes it whenever the
