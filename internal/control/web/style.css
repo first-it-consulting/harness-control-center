@@ -159,6 +159,11 @@ code { overflow-wrap: anywhere; }
   background: var(--warning); color: #000; border-radius: 999px;
   font-size: 11px; font-weight: 600;
 }
+/* The state word at the row's right end - the dot's colour in words, at
+   the row's own size in muted ink, where the badge sits on the rows that
+   wear one. "idle" says what the grey dot means to the eyes that read
+   words; the name keeps the room beside it. */
+.nav-state { margin-left: auto; flex: none; }
 .nav-fold-box { display: grid; gap: 2px; min-width: 0; }
 /* The agents fold reads as a sub-list of "Agents": indented with a thin
    guide line and no group labels (the mockup's .sub), order kept. */

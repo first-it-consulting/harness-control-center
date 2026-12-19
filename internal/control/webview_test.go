@@ -231,6 +231,103 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
+// TestShellSidebarStateDotsAndWords pins the fix for the green dot that
+// read as "running": the dot is the agent's state - green runs, yellow
+// waits for you, red ended badly, grey is idle - and the states whose grey
+// or green dot can be misread wear their word at the row's end, "idle",
+// "running" and "scheduled". The list's Last run pill asks the same
+// agentState, and this test holds both surfaces to the same dot for every
+// agent.
+func TestShellSidebarStateDotsAndWords(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const { lastRun } = await import(new URL("__AGENTS_JS__"));
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const AG = (name, extra) => Object.assign(
+  { name, description: "", risk: "low", target: "server:h", status: "idle" }, extra);
+// The fold shows what waits, what runs and five of the rest, so the states
+// come in two sets that each fit the fold whole.
+const set1 = [
+  AG("go", { status: "running", jobState: "running" }),
+  AG("wait", { status: "needs_you", waiting: 2, approvals: 1, jobState: "awaiting_approval" }),
+  AG("bad", { status: "failed", jobState: "failed" }),
+  AG("done", { jobState: "succeeded" }),
+  AG("fresh", {}),
+];
+const set2 = [
+  AG("slow", { jobState: "timed_out" }),
+  AG("stopped", { jobState: "cancelled" }),
+  AG("nightly", { status: "scheduled" }),
+  AG("lost", { status: "unknown" }),
+];
+let agents = set1;
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+await shell.refreshAgents();
+const rows = () => {
+  const out = [];
+  const walk = (el) => { for (const c of el.childNodes || []) { if (hasClass(c, "nav-agent")) out.push(c); walk(c); } };
+  walk(mount);
+  return out;
+};
+const rowOf = (name) => rows().find((r) => (r.childNodes[1] && r.childNodes[1].textContent || "").startsWith(name));
+const wordOf = (r) => {
+  for (const c of r.childNodes || []) if (hasClass(c, "nav-state")) return c.textContent;
+  return null;
+};
+// name: [sidebar dot, sidebar word, list pill's dot, list pill's word]
+const want = {
+  go: ["g", "running", "g", "running"],
+  wait: ["y", null, "y", "needs you"],
+  bad: ["r", null, "r", "failed"],
+  done: ["n", "idle", "n", "succeeded"],
+  fresh: ["n", "idle", "n", "never ran"],
+  slow: ["r", null, "r", "ran out of time"],
+  stopped: ["r", null, "r", "failed"],
+  nightly: ["n", "scheduled", "n", "scheduled"],
+  lost: ["n", null, "n", "cannot tell"],
+};
+const check = (list) => {
+  for (const a of list) {
+    const [dotWant, wordWant, pillDot, pillWord] = want[a.name];
+    const r = rowOf(a.name);
+    if (!r) throw new Error("no row for " + a.name + " in the sidebar");
+    if (!hasClass(r.childNodes[0], "dot") || !hasClass(r.childNodes[0], dotWant)) {
+      throw new Error(a.name + "'s dot is " + r.childNodes[0].className + ", want dot " + dotWant);
+    }
+    const w = wordOf(r);
+    if (wordWant === null ? w !== null : w !== wordWant) {
+      throw new Error(a.name + "'s word is " + w + ", want " + wordWant);
+    }
+    const pill = lastRun(a);
+    if (pill[1] !== pillWord || pill[2] !== pillDot) {
+      throw new Error(a.name + "'s pill is " + pill.join("/") + ", want " + pillWord + "/" + pillDot);
+    }
+    if (pill[2] !== dotWant) {
+      throw new Error(a.name + ": the sidebar says " + dotWant + " and the list says " + pill[2]);
+    }
+  }
+};
+check(set1);
+agents = set2;
+await shell.refreshAgents();
+check(set2);
+// The lit row keeps its light and its word.
+agents = set1;
+await shell.refreshAgents();
+shell.setActiveNav("agent", "done");
+const lit = rows().find((r) => hasClass(r, "active"));
+if (!lit || wordOf(lit) !== "idle") {
+  throw new Error("the lit row lost its word: " + (lit ? lit.textContent : "no lit row"));
+}
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js", "AGENTS_JS": "agents.js"})
+}
+
 // TestDrawerCloses checks that a drawer a person opened on a narrow screen
 // can be put down again without hunting for the button that opened it.
 func TestDrawerCloses(t *testing.T) {
@@ -352,7 +449,12 @@ const rows = [];
     if (c.childNodes) w(c);
   }
 })(mount);
-const names = rows.map((r) => (r.textContent || "").trim());
+// The order test reads the row's name, not its whole text: the state word
+// at the row's end is part of the row, but not of the order.
+const names = rows.map((r) => {
+  const n = r.childNodes.find((c) => hasClass(c, "nav-name"));
+  return ((n ? n.textContent : r.textContent) || "").trim();
+});
 if (names.join(",") !== "newest,earlier,undated") {
   throw new Error("the Recent list is not ordered by the instant: " + names.join(",") +
     " (10:00+01:00 is 09:00, so it is older than 09:30Z)");
@@ -1924,8 +2026,9 @@ if (find(mount2, ".nav-name").childNodes.some((c) => c.tagName === "img")) {
   throw new Error("an agent name became an element");
 }
 
-// The dot colour follows the run's outcome: green for a good run, red for a
-// failed one, yellow for waiting, grey for never ran or unreadable.
+// The dot colour is the agent's state: green runs, yellow waits for you,
+// red ended badly, grey is idle. A good run is not a running one, so "done"
+// wears grey - the old green read as "running" to everyone it met.
 const mount9 = document.createElement("body");
 const shell9 = mountShell({ ...deps, api: async () => ({
   agents: [
@@ -1950,7 +2053,7 @@ const dotOf = {};
 for (const r of rowsOf(find(mount9, ".nav-fold-box"))) {
   dotOf[(r.childNodes[1] && r.childNodes[1].textContent) || r.textContent] = r.childNodes[0].className || "";
 }
-for (const [nm, want] of [["done", "g"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
+for (const [nm, want] of [["done", "n"], ["never", "n"], ["lost", "n"], ["bad", "r"], ["go", "g"], ["wait", "y"]]) {
   if (!(dotOf[nm] || "").split(" ").includes(want)) {
     throw new Error("the dot for " + nm + " is " + dotOf[nm] + ", want " + want);
   }

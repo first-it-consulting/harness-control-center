@@ -25,6 +25,29 @@ export function plainState(state) {
   return PLAIN[state] || state;
 }
 
+// AGENT_STATE says what an agent is right now, in the six states an agent
+// can be in: it waits for a person, it runs, its last run ended badly, it
+// is scheduled, nobody can tell, or it is idle. One function for every
+// surface that paints an agent - the sidebar's dot and word, the list's
+// Last run pill - so the two can never disagree: green is running and
+// nothing else, and a run that finished is not a run that is running.
+//
+// The status is the backend's own verdict (it already weighs waiting
+// sessions, approvals and live runs); the jobState fills in what the
+// status does not say - a cancelled last run reads as failed, exactly as
+// the list's pill has always read it.
+export function agentState(a) {
+  if (a.status === "needs_you" || a.status === "waiting" || a.status === "awaiting_approval") return "needs_you";
+  if (a.status === "running") return "running";
+  const s = a.jobState || "";
+  if (s === "waiting" || s === "awaiting_approval") return "needs_you";
+  if (s === "running" || s === "queued" || s === "provisioning" || s === "starting") return "running";
+  if (a.status === "failed" || s === "failed" || s === "timed_out" || s === "over_budget" || s === "cancelled") return "failed";
+  if (a.status === "scheduled") return "scheduled";
+  if (a.status === "unknown") return "unknown";
+  return "idle";
+}
+
 // WHY says what a word on screen means, in one sentence. It is for the
 // tooltip a person reaches for when a coloured dot or a short word is not
 // enough - and for the description a screen reader reads out. Keyed by what

@@ -9,7 +9,7 @@
 // because a control you have to open a menu to reach is not an emergency
 // control.
 
-import { plainState } from "./states.js";
+import { agentState, plainState } from "./states.js";
 import { dot } from "./components.js";
 import { icon, logoMark } from "./icons.js";
 import { initTheme } from "./theme.js";
@@ -422,9 +422,16 @@ export function mountShell(deps, mount) {
 
   function row(a) {
     // The mockup's count: a small round yellow badge with the number, at the
-    // row's right. The words behind it say what the number means. The state
-    // itself rides in the dot alone: words beside the name squeeze the name
-    // into an ellipsis, and the mockup's sub-rows carry no words.
+    // row's right. The words behind it say what the number means. Beside it
+    // at the row's end, the state word for the states whose grey or green
+    // dot can be misread: "idle", "running" and "scheduled". A green dot
+    // that only means "finished" once read as "running", and a grey dot
+    // wears the word that says which grey it is; the words never sit beside
+    // the name, which would squeeze it.
+    const st = agentState(a);
+    const stateWord = st === "idle" || st === "running" || st === "scheduled"
+      ? h("span", { class: "muted nav-state" }, st)
+      : null;
     const count = a.approvals > 0 ? String(a.approvals) : null;
     const words = a.approvals > 0
       ? a.approvals + (a.approvals === 1 ? " approval" : " approvals") + " waiting"
@@ -441,7 +448,8 @@ export function mountShell(deps, mount) {
       title: a.name + " — " + agentWords(a), onclick: () => setOpen(false),
     }, h("span", { class: "dot " + agentDot(a), "aria-hidden": "true" }),
       h("span", { class: "nav-name" }, a.name, many),
-      count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count) : null);
+      count ? h("span", { class: "nav-badge", title: words, "aria-label": words }, count) : null,
+      stateWord);
   }
 
   function setBare(bare) {
@@ -530,19 +538,26 @@ function agentsInSidebarOrder(list) {
 }
 
 function agentWords(a) {
-  if (a.status === "needs_you") return "needs you";
-  if (a.status === "unknown") return "cannot tell — a runner did not answer";
-  return plainState(a.status === "scheduled" ? "scheduled" : a.status);
+  const st = agentState(a);
+  if (st === "needs_you") return "needs you";
+  if (st === "unknown") return "cannot tell — a runner did not answer";
+  if (st === "failed") return plainState(a.jobState || "failed");
+  if (st === "scheduled") return "scheduled";
+  if (st === "running") return "running";
+  return "idle";
 }
 
 function agentDot(a) {
-  // The same state the page's pill wears: waiting for a person is the
-  // yellow dot, on the sidebar's row as in its header.
-  if (a.status === "needs_you" || a.status === "waiting" || a.status === "awaiting_approval") return "y";
-  if (a.status === "running") return "g";
-  if (a.status === "failed") return "r";
-  if (a.status === "idle" && a.jobState === "succeeded") return "g";
-  return "n";
+  // The dot is the agent's state, from the one function the list's pill
+  // asks too: green runs, yellow waits for a person, red ended badly with
+  // nothing running, grey is idle. A run that finished is grey - the old
+  // green for a good run read as "running" to everyone it met.
+  switch (agentState(a)) {
+    case "needs_you": return "y";
+    case "running": return "g";
+    case "failed": return "r";
+    default: return "n";
+  }
 }
 
 function byNewest(a, b) {

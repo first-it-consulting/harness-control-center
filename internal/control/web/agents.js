@@ -7,7 +7,7 @@
 // The jobs call reads "what ran today", which the agents call does not say.
 
 import { byProblem, dot, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
-import { why } from "./states.js";
+import { agentState, why } from "./states.js";
 import { relTime } from "./format.js";
 import { makeAgentRunner } from "./agent.js";
 import { deleteAgent } from "./harness-form.js";
@@ -32,19 +32,27 @@ const STATUS_WORDS = [
 ];
 
 // lastRun is the pill in the "Last run" column: the state of the newest
-// run in the words a person uses, with its dot. An agent that never ran
-// says so; a runner that did not answer says it cannot tell.
-function lastRun(a) {
+// run in the words a person uses, with its dot. The dot is the agent's
+// state from agentState - the one function the sidebar's dot asks too -
+// so the two surfaces cannot disagree about an agent: green is running
+// and nothing else, and a run that finished is grey, as the sidebar's
+// "idle" word says. An agent that never ran says so; a runner that did
+// not answer says it cannot tell.
+export function lastRun(a) {
   const s = a.jobState || a.status;
-  if (a.status === "needs_you" || s === "awaiting_approval") return ["warn", "needs you", "y"];
-  if (s === "succeeded") return ["ok", "succeeded", "g"];
-  if (s === "running" || s === "queued" || s === "provisioning" || s === "starting") return ["ok", "running", "g"];
-  if (s === "timed_out") return ["bad", "ran out of time", "r"];
-  if (s === "over_budget") return ["bad", "out of budget", "r"];
-  if (s === "failed" || s === "cancelled") return ["bad", "failed", "r"];
-  if (a.status === "scheduled") return ["info", "scheduled", "n"];
-  if (a.status === "unknown") return ["mute", "cannot tell", "n"];
-  return ["mute", "never ran", "n"];
+  const st = agentState(a);
+  const dotKind = st === "needs_you" ? "y" : st === "running" ? "g" : st === "failed" ? "r" : "n";
+  let kind, word;
+  if (st === "needs_you") { kind = "warn"; word = "needs you"; }
+  else if (st === "running") { kind = "ok"; word = "running"; }
+  else if (st === "failed") {
+    kind = "bad";
+    word = s === "timed_out" ? "ran out of time" : s === "over_budget" ? "out of budget" : "failed";
+  } else if (s === "succeeded") { kind = "mute"; word = "succeeded"; }
+  else if (st === "idle") { kind = "mute"; word = "never ran"; }
+  else if (st === "scheduled") { kind = "info"; word = "scheduled"; }
+  else { kind = "mute"; word = "cannot tell"; }
+  return [kind, word, dotKind];
 }
 
 function tokensWord(n) {
