@@ -126,12 +126,15 @@ export async function modelsView(ui) {
   };
   // The blocks stack with the Agents page's air between them (20px, and
   // the head's and the tabs' own bottom margins out of the way), as its
-  // mockup's rhythm has them.
-  show(h("section", { class: "models-root" },
+  // mockup's rhythm has them. The section is the price editor's placing
+  // ground: the card is anchored to it, not to the table inside it.
+  const root = h("section", { class: "models-root" },
     h("div", { class: "head head-side" },
       h("div", {}, h("h1", {}, "Models"), h("p", { class: "muted" }, LEAD)),
       h("button", { class: "primary", onclick: () => editConnection(page, -1) }, "+ Add connection")),
-    stats, tabBar, panels.models, panels.connections));
+    stats, tabBar, panels.models, panels.connections);
+  page.root = root;
+  show(root);
   pick("models");
 
   // paintStats is the bordered strip of numbers above the tabs: how many
@@ -239,6 +242,9 @@ export async function modelsView(ui) {
   }
 
   function paint() {
+    // A repaint replaces the rows, so the open price editor goes with
+    // them: its cell is a detached husk after this.
+    closePriceEditor();
     paintStats();
     table.setRows(modelRows());
     table.setOptions("conn", [{ id: "all", label: "all" }, ...page.providers.map((p) => ({ id: p.name, label: p.name }))]);
@@ -372,15 +378,29 @@ function priceOf(p, m) {
   return { kind: "none" };
 }
 
-// money is a price as dollars and cents, without the zeros: "$3", "$3.5",
-// "$15.25".
-const money = (n) => "$" + (Math.round(n * 100) / 100).toFixed(2).replace(/\.?0+$/, "");
+// money is a price in dollars: two decimals under ten dollars ("$2.50"),
+// up to four for the very small ("$0.0375"), plain above ("$15"), and
+// never in scientific notation.
+const money = (n) => {
+  if (n === 0) return "$0";
+  if (n < 0.1) return "$" + n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  if (n < 10) return "$" + n.toFixed(2);
+  return "$" + (Math.round(n * 100) / 100).toFixed(2).replace(/\.?0+$/, "");
+};
+
+// The open price editor, one at a time: the page closes it whenever the
+// table repaints, so a save or a reload never leaves it hanging over a
+// row that is no longer there.
+let openPrice = null;
+const closePriceEditor = () => { if (openPrice) openPrice.close(); };
 
 // priceCell is the price column (ADR-0030): what the model costs per
 // million tokens and where the price comes from - the person's override,
 // a provider's report, a free connection, or no price at all. Clicking it
-// opens the editor: the person's own price, with Clear to give it back to
-// the provider or to free.
+// opens the editor as a card anchored under the cell: absolutely placed,
+// so the row keeps its height, with the two numbers, Save, Cancel, and
+// Clear while the price is the person's own. Escape or a click outside
+// closes it.
 function priceCell(h, page, r) {
   if (r.state === "err" || r.state === "gone") return h("span", { class: "muted" }, "—");
   const { set } = page.ui;
@@ -395,26 +415,70 @@ function priceCell(h, page, r) {
       " · from " + (cell.source === "openrouter" ? "OpenRouter" : "LiteLLM")));
   };
   const paint = () => set(wrap, words());
+  let pop = null;
+  let off = () => {};
+  // place keeps the card under its cell in the page's own coordinates:
+  // the table's overflow would clip one anchored inside it, and a card
+  // that would not fit below the cell sits above it instead.
+  const place = () => {
+    if (!pop) return;
+    const cr = wrap.getBoundingClientRect();
+    const rr = page.root.getBoundingClientRect();
+    const ph = pop.getBoundingClientRect().height || 96;
+    const below = cr.bottom - rr.top + 4;
+    pop.style.left = (cr.left - rr.left) + "px";
+    pop.style.top = (below > window.innerHeight - ph ? cr.top - rr.top - ph - 4 : below) + "px";
+  };
+  const close = () => {
+    if (openPrice && openPrice.close === close) openPrice = null;
+    off();
+    pop = null;
+    paint();
+  };
   const open = () => {
+    closePriceEditor();
     const inBox = h("input", { type: "number", class: "price-in", min: "0", max: "1000", step: "any",
       value: cell && cell.kind !== "none" && cell.kind !== "free" ? String(cell.input) : "",
       "aria-label": "Input price per million tokens for " + r.id });
     const outBox = h("input", { type: "number", class: "price-out", min: "0", max: "1000", step: "any",
       value: cell && cell.kind !== "none" && cell.kind !== "free" ? String(cell.output) : "",
       "aria-label": "Output price per million tokens for " + r.id });
-    set(wrap, h("span", { class: "price-pop" },
+    pop = h("span", { class: "price-pop" },
       h("span", { class: "muted small" }, "USD per 1M tokens"),
-      h("span", { class: "row tight" }, inBox, outBox),
+      h("span", { class: "price-fields" },
+        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "In"), inBox),
+        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "Out"), outBox)),
       h("span", { class: "row tight" },
         h("button", { type: "button", class: "button", onclick: () => savePrice(page, r, inBox, outBox) }, "Save"),
+        h("button", { type: "button", class: "button", onclick: () => close() }, "Cancel"),
         cell && cell.kind === "you"
           ? h("button", { type: "button", class: "button", onclick: () => clearPrice(page, r) }, "Clear")
-          : null)));
+          : null));
+    set(wrap, pop);
+    place();
+    const onDocClick = (ev) => {
+      const t = ev && ev.target;
+      if (t && t.closest && t.closest(".price-cell")) return;
+      close();
+    };
+    const onKey = (ev) => { if (ev.key === "Escape") close(); };
+    const onMove = () => place();
+    off = () => {
+      document.removeEventListener("click", onDocClick);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onMove);
+      window.removeEventListener("resize", onMove);
+    };
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onMove);
+    window.addEventListener("resize", onMove);
+    openPrice = { close };
     inBox.focus();
   };
   wrap.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    if ((wrap.textContent || "").includes("USD per 1M tokens")) return; // already open
+    if (pop) return; // already open
     open();
   });
   paint();

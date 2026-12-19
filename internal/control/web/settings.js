@@ -232,9 +232,8 @@ export function settingsCards(ui, r, v, done) {
           field(h, "An approval waits for", "then the request is denied (1m to 24h)", f.approvalTimeout),
           field(h, "Schedules pause after", "no contact from this Control Center (1h to 8760h)", f.contactTimeout),
           field(h, "Schedules run at most every", "1m to 24h", f.minScheduleInterval)),
-        card(h, title("Model prices", "set on the Models page"),
-          h("p", { class: "muted" }, "Prices are set on the Models page. An agent's cost budget (maxCostUSD) is enforced only for models with a price there; for the others only its token budget applies."),
-          h("p", { class: "muted" }, "The runner wears the table the Control Center pushes; a job already running keeps the price it started with.")),
+        card(h, title("Model prices"),
+          h("p", { class: "muted" }, "Prices are set on the Models page. An agent's cost limit counts only models with a price there; for the others only its token limit applies. A running job keeps the price it started with.")),
       ],
     };
   }

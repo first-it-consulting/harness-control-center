@@ -2542,8 +2542,8 @@ if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("th
 if (!hasText(rows[7], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
 // The price column, first hit wins: the provider's report, the person's
 // override, a free connection, and no price at all.
-if (!hasText(modelsPanel, "$5 / $25 · from LiteLLM")) throw new Error("the reported price is not worn");
-if (!hasText(modelsPanel, "$3 / $15 · set by you")) throw new Error("the person's price is not worn");
+if (!hasText(modelsPanel, "$5.00 / $25 · from LiteLLM")) throw new Error("the reported price is not worn");
+if (!hasText(modelsPanel, "$3.00 / $15 · set by you")) throw new Error("the person's price is not worn");
 if (!hasText(modelsPanel, "free")) throw new Error("the free connection's model does not say free");
 if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
 if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
@@ -2615,6 +2615,8 @@ sonnetCell.click();
 const popOf = (cell) => byTag(cell, "span").find((s) => cls(s).split(" ").includes("price-pop"));
 const pricePop = popOf(sonnetCell);
 if (!pricePop) throw new Error("the price cell does not open its editor");
+const labs = byTag(pricePop, "label").map((l) => l.textContent);
+if (!labs.includes("In") || !labs.includes("Out")) throw new Error("the editor's boxes are not labelled: " + labs.join(","));
 const inBox = byTag(sonnetCell, "input").filter((i) => cls(i).split(" ").includes("price-in"))[0];
 const outBox = byTag(pricePop, "input").filter((i) => cls(i).split(" ").includes("price-out"))[0];
 if (inBox.value !== "3" || outBox.value !== "15") throw new Error("the editor does not wear the price: " + inBox.value + " / " + outBox.value);
@@ -2633,7 +2635,7 @@ if (!saved || !saved.prices || !saved.prices["claude-sonnet-5-5"] ||
   throw new Error("the saved price is not in the PUT: " + JSON.stringify(putBody));
 }
 const cell2 = cellOf(rowOf("claude-sonnet-5-5"));
-if (!hasText(cell2, "$4 / $20 · set by you")) throw new Error("the saved price is not worn: " + cell2.textContent);
+if (!hasText(cell2, "$4.00 / $20 · set by you")) throw new Error("the saved price is not worn: " + cell2.textContent);
 cell2.click();
 const pop2 = popOf(cell2);
 if (!pop2) throw new Error("the saved price's cell does not open its editor");
@@ -2647,6 +2649,18 @@ if (!hasText(cell3, "no price · token budget only")) throw new Error("Clear did
 const opusCell = cellOf(rowOf("claude-opus-5-5"));
 opusCell.click();
 if (byTag(popOf(opusCell), "button").some((b) => b.textContent === "Clear")) throw new Error("a reported price wears a Clear");
+// Cancel, Escape and a click outside all close the editor, and the cell
+// wears its words again: the card is placed over the rows, never in them.
+const opusPop = popOf(opusCell);
+if (!byTag(opusPop, "button").some((b) => b.textContent === "Cancel")) throw new Error("the editor has no Cancel");
+byTag(opusPop, "button").find((b) => b.textContent === "Cancel").click();
+if (popOf(opusCell)) throw new Error("Cancel did not close the editor");
+opusCell.click();
+fireKey("Escape");
+if (popOf(opusCell)) throw new Error("Escape did not close the editor");
+opusCell.click();
+for (const fn of document.listeners.click || []) fn({ target: document.body });
+if (popOf(opusCell)) throw new Error("a click outside did not close the editor");
 
 // The dialog wears the free switch, and the connection's free mark
 // round-trips through it: switched off, the connection's models wear no
@@ -7238,6 +7252,12 @@ if (byTag(panel("settings"), "div").filter((d) => (d.className || "").split(" ")
 }
 if (!page.includes("Prices are set on the Models page.")) {
   throw new Error("the price card lost its note: " + page.slice(0, 400));
+}
+// The note is plain words: no field names, and it says what a running
+// job keeps.
+if (page.includes("maxCostUSD")) throw new Error("the price note still wears the field name");
+if (!page.includes("A running job keeps the price it started with.")) {
+  throw new Error("the price note lost its running-job sentence: " + page.slice(0, 400));
 }
 const bar = byTag(root, "div").find((d) => (d.className || "").split(" ").includes("save-bar"));
 if (!bar) throw new Error("the settings have no save bar");
@@ -12013,6 +12033,13 @@ func TestPhoneSweepRules(t *testing.T) {
 		".agent-meta .meta-item { white-space: nowrap; }",
 		`.agent-meta .meta-item::before { content: "·"; margin-right: 14px;`,
 		".agent-meta .meta-item::before { content: none; }",
+		// The price editor is a card placed over the rows, never in
+		// them: absolutely against the page section, and its number
+		// boxes carry no spinners.
+		".models-root { position: relative; }",
+		".price-pop { position: absolute;",
+		".price-pop input[type=\"number\"] { width: 76px; -moz-appearance: textfield; appearance: textfield; }",
+		".price-pop input[type=\"number\"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("style.css lost the phone rule %q", want)

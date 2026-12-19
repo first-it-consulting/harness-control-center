@@ -694,16 +694,23 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
 .prov { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; color: var(--muted); overflow-wrap: anywhere; }
 /* The price column (ADR-0030): the cell wears a hover hint that it can be
-   clicked, and clicking it opens the editor in place. The table's wrap
-   clips anything absolute, so the editor grows the cell instead of
-   floating over the rows below it. The cell is inline-block so its box
-   wraps the editor whole; the hover hint stops while the editor is open,
-   or the whole editor would sit in a hover band. */
+   clicked, and clicking it opens the editor as a card anchored under the
+   cell. The card is absolutely placed against the page section (the
+   table's overflow would clip one anchored inside it), so the row keeps
+   its height; the hover hint stops while the editor is open, or the cell
+   would sit in a hover band. The number spinners go: the two boxes are
+   typed into, not spun. */
 .price-cell { display: inline-block; cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; }
 .price-cell:hover:not(:has(.price-pop)) { background: var(--hover); }
-.price-pop { display: inline-flex; flex-direction: column; gap: 6px; align-items: flex-start;
-  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
-.price-pop input { width: 76px; }
+.models-root { position: relative; }
+.price-pop { position: absolute; z-index: 30; display: inline-flex; flex-direction: column; gap: 6px;
+  align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+  background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+.price-fields { display: flex; gap: 8px; }
+.price-field { display: flex; flex-direction: column; gap: 2px; }
+.price-pop input[type="number"] { width: 76px; -moz-appearance: textfield; appearance: textfield; }
+.price-pop input[type="number"]::-webkit-outer-spin-button,
+.price-pop input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 /* The model cell: the name and, beside it, the server's quiet word for
    what the model is (the "capabilities" hint chip). The chip is a label,
    never a control: it hides and switches nothing. */
