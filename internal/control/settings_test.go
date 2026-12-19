@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v4"
+
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
@@ -124,6 +126,61 @@ func TestSettingsThroughTheUI(t *testing.T) {
 	rec = ts.rawJSON(http.MethodPut, "/api/runners/mac/settings", map[string]any{"settings": s})
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "saved") {
 		t.Errorf("failed restart: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPricesPushedToTheRunner is ADR-0030's push end to end: the table the
+// catalog and the last listings resolve is written into the runner's own
+// file, a price the runner held that the table does not carry is dropped,
+// and a free model wears a price of nothing. The runner is put into the
+// config directly rather than through POST /api/runners: adding a runner
+// pushes in the background, and this test wants the push it asks for.
+func TestPricesPushedToTheRunner(t *testing.T) {
+	ts := newTestServer(t)
+	sock, config := startSettingsRunner(t, uiProvider{})
+	restarts := 0
+	ts.s.local = &localRunner{restart: func(context.Context) error { restarts++; return nil }, config: config}
+	ts.s.mu.Lock()
+	ts.s.cfg = &Config{Runners: append(ts.s.cfg.Runners, RunnerRef{Name: "mac", Socket: sock})}
+	ts.s.mu.Unlock()
+
+	// The runner holds a price the Control Center does not know yet.
+	var v runnerd.SettingsView
+	if code := ts.do(http.MethodGet, "/api/runners/mac/settings", nil, &v); code != http.StatusOK {
+		t.Fatalf("GET: %d", code)
+	}
+	v.Settings.Pricing = map[string]budget.Price{"old-model": {InputPerMTok: 1, OutputPerMTok: 2}}
+	if code := ts.do(http.MethodPut, "/api/runners/mac/settings", map[string]any{"settings": v.Settings}, nil); code != http.StatusOK {
+		t.Fatalf("PUT: %d", code)
+	}
+
+	// The catalog gains an override and a free connection, whose last
+	// listing says which models are its own.
+	cat := Catalog{Providers: []Provider{
+		{Name: "one", Type: "other", URL: "https://one.example", Prices: map[string]budget.Price{"priced": {InputPerMTok: 3, OutputPerMTok: 15}}},
+		{Name: "free", Type: "ollama", URL: "http://free.lan:11434", Free: true},
+	}}
+	data, err := yaml.Marshal(&cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ts.s.modelsPath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts.s.rememberPrices("free", []ProviderModel{{ID: "local-model"}}, nil)
+
+	ts.s.pushPrices(context.Background())
+
+	body, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "priced") || !strings.Contains(text, "local-model") || strings.Contains(text, "old-model") {
+		t.Errorf("runner.yaml after the push:\n%s", text)
+	}
+	if restarts != 2 {
+		t.Errorf("restarts = %d, want 2 (the seed and the push)", restarts)
 	}
 }
 

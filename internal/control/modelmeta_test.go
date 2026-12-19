@@ -117,9 +117,11 @@ func askModels(t *testing.T, ts *testServer, name string) (int, map[string]any) 
 	return code, out
 }
 
-// A listing asks the provider for its list and nothing else: no
-// /model/info, no /api/show, no OpenRouter /models - whatever the
-// connection's type is.
+// A listing asks the provider for its list. A litellm connection also asks
+// /model/info once per listing for the prices it reports (ADR-0030) - best
+// effort, and the only metadata call a listing makes: no /api/show, no
+// OpenRouter /models (its prices ride the list itself), and no other type
+// asks for anything beside its list.
 func TestListingAsksNoMetadata(t *testing.T) {
 	ts, f := metaTestSetup(t,
 		Provider{Name: "lit", Type: "litellm", URL: "http://llm.lan:8080"},
@@ -141,7 +143,12 @@ func TestListingAsksNoMetadata(t *testing.T) {
 	if code, out := askModels(t, ts, "oll"); code != http.StatusOK || len(idsOf(t, out)) != 2 {
 		t.Fatalf("ollama tags: %d %v", code, out)
 	}
-	for _, p := range []string{"/model/info", "/api/show", "/models"} {
+	// The two litellm listings each asked /model/info once for prices;
+	// nothing else asks for metadata, and no type asks twice for its list.
+	if n := f.count("/model/info"); n != 2 {
+		t.Errorf("/model/info was asked %d times, want the two litellm listings: %v", n, f.paths())
+	}
+	for _, p := range []string{"/api/show", "/models"} {
 		if n := f.count(p); n != 0 {
 			t.Errorf("%s was asked %d times: %v", p, n, f.paths())
 		}

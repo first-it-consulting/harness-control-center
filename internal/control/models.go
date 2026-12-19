@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
@@ -63,6 +65,14 @@ type Provider struct {
 	// model list the API returns; a harness that already uses one keeps
 	// working and is still shown by name.
 	HiddenModels []string `yaml:"hiddenModels,omitempty" json:"hiddenModels,omitempty"`
+	// Prices are the person's own prices per model, in USD per million
+	// tokens (ADR-0030): what the Models page's price cell wears until a
+	// provider reports one or the connection is marked free.
+	Prices map[string]budget.Price `yaml:"prices,omitempty" json:"prices,omitempty"`
+	// Free marks a connection that runs on the person's own hardware:
+	// its models cost nothing, and the runner meters them as a known
+	// price of zero rather than as no price at all.
+	Free bool `yaml:"free,omitempty" json:"free,omitempty"`
 }
 
 // Private reports whether the provider is in the person's own network.
@@ -115,6 +125,14 @@ func (c *Catalog) Validate() error {
 		for _, m := range p.HiddenModels {
 			if !modelIDSane(m) {
 				add("%s: hidden model %q is not a model name", what, safetext.Line(m))
+			}
+		}
+		for _, m := range slices.Sorted(maps.Keys(p.Prices)) {
+			if !modelIDSane(m) {
+				add("%s: priced model %q is not a model name", what, safetext.Line(m))
+			}
+			if pr := p.Prices[m]; !sanePrice(pr.InputPerMTok) || !sanePrice(pr.OutputPerMTok) {
+				add("%s: the price of %q must be between 0 and %g USD per million tokens", what, safetext.Line(m), maxModelPrice)
 			}
 		}
 	}
@@ -218,6 +236,10 @@ func (s *Server) providersPut(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("model providers saved", "providers", len(c.Providers))
 	off, on := switchedConnections(before, &c)
 	sched := s.syncSchedules(r.Context(), off, on)
+	// A saved price or a switched-free connection is a price change: the
+	// runners get the resolved table in the background (ADR-0030). The
+	// save answers before they do.
+	s.pushPricesLater()
 	writeJSON(w, http.StatusOK, map[string]any{"providers": s.providerViews(&c), "schedules": sched})
 }
 
@@ -320,6 +342,12 @@ type ProviderModel struct {
 	// does not say, or says the model is a chat model. It is a hint the
 	// UI shows beside the name; it never hides or switches anything.
 	Kind string `json:"kind,omitempty"`
+	// Price is what the provider itself reports the model costs per
+	// million tokens (ADR-0030), nil when it reports none. PriceSource
+	// names the report (litellm, openrouter). A reported price is a hint
+	// beside the name like Kind: it never hides or switches anything.
+	Price       *budget.Price `json:"price,omitempty"`
+	PriceSource string        `json:"priceSource,omitempty"`
 }
 
 // providerModels asks a provider which models it has. Every model it
@@ -350,11 +378,14 @@ func (s *Server) providerModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("asking %s for its models: %s", p.Name, safetext.Line(err.Error())))
 		return
 	}
-	models, err := s.fetchModelsWith(ctx, p, header, value)
+	models, reported, err := s.fetchModelsWith(ctx, p, header, value)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("asking %s for its models: %s", p.Name, safetext.Line(err.Error())))
 		return
 	}
+	// The listing is also where the reported prices are learned: the
+	// next push of the resolved table wears them (ADR-0030).
+	s.rememberPrices(p.Name, models, reported)
 	if r.URL.Query().Get("view") == "manage" {
 		writeJSON(w, http.StatusOK, map[string]any{"models": models})
 		return
@@ -373,8 +404,13 @@ func modelIDSane(id string) bool {
 
 // fetchModelsWith lists a provider's models, sending header: value (if
 // any): GET <url>/v1/models (Anthropic's and OpenAI-style APIs), or
-// Ollama's /api/tags.
-func (s *Server) fetchModelsWith(ctx context.Context, p Provider, header, value string) ([]ProviderModel, error) {
+// Ollama's /api/tags. With the list it asks the prices a provider reports
+// (ADR-0030): OpenRouter's list wears them already, LiteLLM's answers a
+// /model/info beside it - one call per listing, best effort: an answer
+// that is missing, refused or malformed leaves the listing alone with no
+// price, never a failed listing. The second answer is the reported prices
+// by model name, nil when the provider reports none.
+func (s *Server) fetchModelsWith(ctx context.Context, p Provider, header, value string) ([]ProviderModel, map[string]budget.Price, error) {
 	base := strings.TrimSuffix(p.URL, "/")
 	get := func(path string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
@@ -396,36 +432,40 @@ func (s *Server) fetchModelsWith(ctx context.Context, p Provider, header, value 
 		resp, err = get("/api/tags")
 	}
 	if err != nil {
-		return nil, whyUnreachable(p.URL, err)
+		return nil, nil, whyUnreachable(p.URL, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelsBody+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(body) > maxModelsBody {
-		return nil, errors.New("its answer is too large")
+		return nil, nil, errors.New("its answer is too large")
 	}
 	switch {
 	case (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && header == "":
-		return nil, fmt.Errorf("it wants a credential (%s): add its key on the Credentials page and choose it for this provider", resp.Status)
+		return nil, nil, fmt.Errorf("it wants a credential (%s): add its key on the Credentials page and choose it for this provider", resp.Status)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, fmt.Errorf("it refused the credential (%s)", resp.Status)
+		return nil, nil, fmt.Errorf("it refused the credential (%s)", resp.Status)
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("it answered %s", resp.Status)
+		return nil, nil, fmt.Errorf("it answered %s", resp.Status)
 	}
 	var list struct {
 		Data []struct {
 			ID           string   `json:"id"`
 			DisplayName  string   `json:"display_name"`
 			Capabilities []string `json:"capabilities"`
+			Pricing      struct {
+				Prompt     *string `json:"prompt"`
+				Completion *string `json:"completion"`
+			} `json:"pricing"`
 		} `json:"data"`
 		Models []struct {
 			Name string `json:"name"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
-		return nil, errors.New("its answer is not a model list")
+		return nil, nil, errors.New("its answer is not a model list")
 	}
 	var out []ProviderModel
 	for _, d := range list.Data {
@@ -447,7 +487,36 @@ func (s *Server) fetchModelsWith(ctx context.Context, p Provider, header, value 
 	if out == nil {
 		out = []ProviderModel{}
 	}
-	return out, nil
+	// The prices the provider reports, beside the models they price.
+	reported := map[string]budget.Price{}
+	switch p.Type {
+	case sourceOpenRouter:
+		reported = openRouterPrices(body)
+		attachPrices(out, reported, sourceOpenRouter)
+	case sourceLiteLLM:
+		if info, err := get("/model/info"); err == nil {
+			if infoBody, readErr := io.ReadAll(io.LimitReader(info.Body, maxModelsBody+1)); readErr == nil &&
+				len(infoBody) <= maxModelsBody && info.StatusCode == http.StatusOK {
+				reported = litellmPrices(infoBody)
+			}
+			_ = info.Body.Close()
+		}
+		attachPrices(out, reported, sourceLiteLLM)
+	}
+	return out, reported, nil
+}
+
+// attachPrices wears each reported price on the model it prices, and the
+// report's word beside it. A model the report does not name wears none.
+func attachPrices(models []ProviderModel, reported map[string]budget.Price, src string) {
+	for i := range models {
+		p, ok := reported[models[i].ID]
+		if !ok || !sanePrice(p.InputPerMTok) || !sanePrice(p.OutputPerMTok) {
+			continue
+		}
+		models[i].Price = &p
+		models[i].PriceSource = src
+	}
 }
 
 // whyUnreachable says why a provider could not be reached, in words that
@@ -547,7 +616,9 @@ func (s *Server) providerTest(w http.ResponseWriter, r *http.Request) {
 	// A test shows the connection as typed: every model it lists, with
 	// the server's quiet word for what each one is. Nothing is filtered
 	// and nothing is remembered - a test is not a catalog entry.
-	models, err := s.fetchModelsWith(ctx, p, header, value)
+	// A test is not a catalog entry: it shows the prices but remembers
+	// nothing, so the push keeps wearing the last listing's.
+	models, _, err := s.fetchModelsWith(ctx, p, header, value)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, errors.New(safetext.Line(err.Error())))
 		return
