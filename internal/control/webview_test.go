@@ -4070,6 +4070,173 @@ func TestToolsPageLists(t *testing.T) {
 	runViewTest(t, toolsBody, map[string]string{"TOOLS_JS": "tools.js"})
 }
 
+// TestToolsAgentsTab checks the Agents tab the way a deep link meets it:
+// the library's five agents with no tools show at once (the table, not a
+// blank), each row's Tools cell a muted "none" and its status a muted
+// "nothing to install" with no pill, the Tool problems stat at 0 / "none",
+// and the stat saying none ask for tools. An agent that does ask for tools
+// on a runner that is not answering keeps the amber unknown, the reason and
+// the count. With no agents at all the empty state shows instead of hiding
+// with the table. A failed answer is shown - notice, table line and stat -
+// and the next cycle asks again.
+func TestToolsAgentsTab(t *testing.T) {
+	runViewTest(t, toolsAgentsBody, map[string]string{"TOOLS_JS": "tools.js"})
+}
+
+const toolsAgentsBody = `
+const { toolsView } = await import(new URL("__TOOLS_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const settle = () => new Promise((r) => setTimeout(r, 0));
+globalThis.location = { hash: "" };
+
+const ISO = new Date(Date.now() - 60e3).toISOString();
+const RUNNER = [{ name: "hcc-dev", ssh: "hcc-dev", status: {
+  target: "hcc-dev", images: ["claude-code"], maxConcurrent: 2, running: 0, queued: 0,
+  killed: false, lastContact: ISO, toolCache: { packages: 1, bytes: 8, cap: 8, mirror: "ok" } } }];
+// Five agents, none of them asking for a tool: the shape the report described.
+const FIVE = ["scout-0", "summarizer", "py-work", "plain-work", "lost-work"]
+  .map((name) => ({ name, runner: "hcc-dev", tools: [] }));
+let AGENT_ANSWER = { agents: FIVE.map((a) => ({ ...a, tools: [...a.tools] })) };
+let AGENT_FAILS = false;
+const failed = [];
+const api = async (method, path) => {
+  if (method !== "GET") throw new Error("unexpected call " + method + " " + path);
+  if (path === "/api/runners") return RUNNER.map((v) => ({ ...v }));
+  if (path === "/api/agents") {
+    if (AGENT_FAILS) throw new Error("the library is not answering");
+    return AGENT_ANSWER;
+  }
+  const m = path.match(/^\/api\/runners\/([^/]+)\/settings$/);
+  if (m) return { settings: { toolsDeny: [] } };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (err) => { failed.push(err); },
+  every: (ms, fn) => { cycles.push(fn); },
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+// The wrap of a table, found by its search box: the agents table is the one
+// whose box says "Search agents…".
+const wrapOf = (root, placeholder) => {
+  const box = byTag(root, "input").find((i) => i.getAttribute("placeholder") === placeholder);
+  if (!box) throw new Error("no table with the box " + placeholder);
+  return box.closest(".table-wrap");
+};
+const bodyRows = (wrap) => byTag(wrap, "tbody")[0].childNodes.filter((c) => c.tagName === "tr");
+// The stat block whose label says the given words, and its sub line.
+const statOf = (root, label) => [...root.querySelectorAll(".stat")].find((s) => (s.textContent || "").includes(label));
+const statSub = (stat) => {
+  const s = byTag(stat, "small").find((x) => (x.className || "").includes("stat-sub"));
+  return s ? s.textContent : null;
+};
+const statusCellOf = (row) => row.childNodes.filter((c) => c.tagName === "td")[3];
+
+// The deep link lands on the Agents tab with the library's five agents: the
+// table shows them at once - not blank, not hidden - each with its tools or
+// a muted "none", and the stat says none ask for tools.
+await toolsView(ui, "agents");
+await settle();
+let root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+let wrap = wrapOf(root, "Search agents…");
+if (wrap.hidden) throw new Error("the agents tab is blank: the table hides itself");
+if (bodyRows(wrap).length !== 5) throw new Error("the tab lists " + bodyRows(wrap).length + " of 5 agents");
+const toolsCell = (row) => row.childNodes.filter((c) => c.tagName === "td")[2];
+for (const row of bodyRows(wrap)) {
+  if (toolsCell(row).textContent !== "none") throw new Error("a row without tools does not say none: " + toolsCell(row).textContent);
+  if (!toolsCell(row).querySelector(".muted")) throw new Error("the none is not muted");
+}
+if (!root.textContent.includes("none ask for tools")) throw new Error("the stat does not say none ask for tools");
+// The tool-less five are nobody's problem: each status a muted "nothing to
+// install" with no pill colour, and the Tool problems stat at 0 / "none".
+for (const row of bodyRows(wrap)) {
+  const cell = statusCellOf(row);
+  if (cell.textContent !== "nothing to install") throw new Error("a tool-less row does not say nothing to install: " + cell.textContent);
+  if (!cell.querySelector(".muted")) throw new Error("the nothing to install is not muted");
+  if (row.querySelectorAll(".pill").length) throw new Error("a tool-less row wears a pill");
+}
+const prob5 = statOf(root, "Tool problems");
+if (!prob5) throw new Error("there is no Tool problems stat");
+if (byTag(prob5, "b")[0].textContent !== "0") throw new Error("tool-less agents count as problems");
+if (statSub(prob5) !== "none") throw new Error("the zero problems do not say none: " + statSub(prob5));
+
+// The unknown is for agents that DO ask for tools and whose runner cannot
+// be read: one on a runner the fleet does not list keeps the amber pill,
+// the reason and the count - while the tool-less five stay problem-free.
+AGENT_ANSWER = { agents: [
+  { name: "ask-work", runner: "ghost", tools: ["git"] },
+  ...FIVE.map((a) => ({ ...a, tools: [...a.tools] })),
+] };
+await toolsView(ui, "agents");
+await settle();
+root = globalThis.__page;
+wrap = wrapOf(root, "Search agents…");
+const six = bodyRows(wrap);
+if (six.length !== 6) throw new Error("the tab lists " + six.length + " of 6 agents");
+if (!six[0].textContent.includes("ask-work")) throw new Error("the problem is not first: " + six[0].textContent);
+if (!six[0].querySelector(".pill")) throw new Error("the tool-asking agent wears no pill");
+if (!six[0].textContent.includes("unknown")) throw new Error("the unreadable runner is not unknown");
+if (!six[0].textContent.includes("its runner ghost is not answering")) throw new Error("the reason is missing: " + six[0].textContent);
+const prob6 = statOf(root, "Tool problems");
+if (byTag(prob6, "b")[0].textContent !== "1") throw new Error("the tool-asking agent does not count as a problem");
+if (statSub(prob6) !== "0 blocked · 1 unknown") throw new Error("the count does not say its kinds: " + statSub(prob6));
+for (const row of six.slice(1)) {
+  if (statusCellOf(row).textContent !== "nothing to install") throw new Error("a tool-less row changed with a problem beside it: " + statusCellOf(row).textContent);
+}
+
+// No agents at all: the empty state shows, instead of hiding with the table.
+AGENT_ANSWER = { agents: [] };
+await toolsView(ui, "agents");
+await settle();
+root = globalThis.__page;
+wrap = wrapOf(root, "Search agents…");
+if (wrap.hidden) throw new Error("the empty state is hidden with the table");
+if (!wrap.textContent.includes("No agents yet. Add one on the Agents page.")) throw new Error("the empty state does not say so: " + wrap.textContent);
+if (!root.textContent.includes("no agents yet")) throw new Error("the stat does not say no agents yet");
+
+// A failed answer is shown, not swallowed: the notice, the table's own line
+// and the stat all say so - and the next cycle asks again.
+AGENT_FAILS = true;
+await toolsView(ui, "agents");
+await settle();
+root = globalThis.__page;
+wrap = wrapOf(root, "Search agents…");
+if (!failed.length) throw new Error("the failed agent list was swallowed");
+if (wrap.hidden) throw new Error("the error hides the table");
+if (!wrap.textContent.includes("The agent list did not arrive")) throw new Error("the table does not say the list did not arrive: " + wrap.textContent);
+if (!root.textContent.includes("the list did not arrive")) throw new Error("the stat does not say the list did not arrive");
+AGENT_ANSWER = { agents: FIVE.map((a) => ({ ...a, tools: [...a.tools] })) };
+AGENT_FAILS = false;
+await cycles[cycles.length - 1]();
+await settle();
+if (bodyRows(wrap).length !== 5) throw new Error("the retry did not bring the agents back");
+if (wrap.textContent.includes("did not arrive")) throw new Error("the error line stayed after a good answer");
+if (failed.length !== 1) throw new Error("the retry failed again or the notice doubled");
+console.log("OK");
+`
+
 // toolsBody drives the Tools page: the runners table with its mirror cell,
 // held count, blocked tags and dots, the problems-first order, the Mirror
 // filter and the search, the row menu's two deep links, the fact that the
@@ -4219,7 +4386,8 @@ const node = srows().find((t) => hasText(t, "Node"));
 if (!byTag(node, "span").some((s) => cls(s) === "muted" && s.textContent === "—")) throw new Error("an unused set does not say the dash");
 
 // The Agents tab: problems first, the blocked tool in red with its reason,
-// the down runner in yellow, the quiet agent in green.
+// the down runner in yellow, the tool-less agent muted with no pill, and
+// the agent whose tools are all allowed in green.
 byTag(tabBar, "button").find((b) => b.textContent === "Agents").click();
 if (agentsPanel.hidden || !setsPanel.hidden || !runnersPanel.hidden) throw new Error("the agents tab did not switch");
 if (history.url !== "#/tools/agents") throw new Error("the agents tab did not deep-link: " + history.url);
@@ -4241,9 +4409,12 @@ if (hasText(arows()[1], "unknown: its runner")) throw new Error("the unknown rea
 if (!byTag(arows()[0], "a").some((a) => a.getAttribute("href") === "#/runner/hcc-dev" && cls(a).includes("tools-name"))) {
   throw new Error("the runner link is not quiet");
 }
-if (!byTag(arows()[2], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the quiet agent is not green");
+if (!byTag(arows()[2], "span").some((s) => cls(s) === "muted" && s.textContent === "nothing to install")) throw new Error("the tool-less agent does not say nothing to install");
+if (byTag(arows()[2], "span").some((s) => (cls(s) || "").split(" ").includes("pill"))) throw new Error("the tool-less agent wears a pill");
 // The whole set folded to its name: py-work installed Python whole.
 if (!hasText(arows()[3], "Python") || !hasText(arows()[3], "py-work")) throw new Error("the set is not folded: " + arows()[3].textContent);
+// The agent that asks for tools its runner answers about wears the green ok.
+if (!byTag(arows()[3], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the allowed-tools agent is not green");
 // The folded set wears its own chip, not the mono package one.
 if (!byTag(arows()[3], "span").some((x) => cls(x).includes("chip-set") && x.textContent === "Python")) {
   throw new Error("the set name does not wear its own chip");
