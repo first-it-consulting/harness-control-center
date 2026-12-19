@@ -151,7 +151,7 @@ eq(cr(["runner", "r1"]), "Setup › Runners › r1", "a runner page's crumb name
 eq(cr(["mcp-servers"]), "MCP servers", "the MCP list wears its own name");
 eq(cr(["mcp-server", "github"]), "Setup › MCP servers › github", "an MCP server's crumb names it");
 eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "the tab stays out of the crumb");
-eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
+eq(cr(["agent"]), "Agents", "an agent address without a name wears the list's crumb");
 eq(cr(["devices"]), "Devices", "the account's pages wear their own names");
 eq(cr(["signin-settings"]), "Password & sessions", "the password page's crumb");
 eq(cr(["harness"]), "Agents › New agent", "the new editor's crumb");

@@ -43,6 +43,9 @@ export function crumbFor(parts) {
   } else if (parts[0] && Object.hasOwn(ALIAS, parts[0])) {
     parts = [ALIAS[parts[0]]].concat(parts.slice(1));
   }
+  // An agent address without a name is the list it redirects to: it wears
+  // the list's crumb, not a flash of the word "Agent" on the way through.
+  if (parts[0] === "agent" && !parts[1]) parts = ["agents"];
   // One agent's page names the agent, not the word "Agent": the crumb is
   // the way back and the way around, and the name is what a person reads.
   if (parts[0] === "agent" && parts[1]) {
