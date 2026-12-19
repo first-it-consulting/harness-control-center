@@ -284,9 +284,11 @@ export function makeAgentRunner(deps) {
 // so everything outside them is the virtual machine starting and stopping.
 // Our own marker lines are dropped from what is shown - including the
 // agent's stderr lines, which init streams between the markers prefixed
-// HCC-STDERR - ; the technical log keeps every line, so nothing is lost -
-// and an agent that prints a marker of ours can only shorten what this
-// block shows, never what the log holds. Exported for the test.
+// HCC-STDERR - and so are the agent's own machine diagnostics (the
+// "[claude-code:" notices), which are noise beside the answer; the
+// technical log keeps every line, so nothing is lost - and an agent that
+// prints a marker of ours can only shorten what this block shows, never
+// what the log holds. Exported for the test.
 export function agentAnswer(text) {
   const lines = String(text || "").split("\n");
   const begin = lines.findIndex((l) => l.includes("HCC-RESULT-BEGIN"));
@@ -294,7 +296,7 @@ export function agentAnswer(text) {
   const rest = lines.slice(begin + 1);
   const end = rest.findIndex((l) => l.includes("HCC-RESULT-END") || l.includes("HCC-RESULT-ERROR"));
   return (end < 0 ? rest : rest.slice(0, end))
-    .filter((l) => !isMarkerLine(l))
+    .filter((l) => !isMarkerLine(l) && !isAgentDiagnostic(l))
     .join("\n").trim();
 }
 
@@ -319,6 +321,36 @@ export function deadLink(deps, opts) {
 function isMarkerLine(line) {
   const bare = line.replace(/\^\[+\[?[^a-zA-Z]*[a-zA-Z]?/g, "").trimStart();
   return /^HCC-[A-Z][A-Z-]*(\s|$)/.test(bare);
+}
+
+// isAgentDiagnostic says whether a console line is one of the agent's own
+// machine diagnostics: Claude Code's notices carry a "[claude-code:" tag
+// with a JSON payload beside them. They are noise next to the answer - the
+// technical log keeps every line, the answer keeps the agent's words.
+function isAgentDiagnostic(line) {
+  return line.includes("[claude-code:");
+}
+
+// triggerWords is the button a harness with a trigger wears on its page:
+// starting one adds a schedule or a loop, and the harness page asks the
+// explicit "I want it unattended" confirmation - so the button points
+// there, in words that say what will happen. A loop that has finished its
+// runs offers to run it again; the tooltip carries the loop's own limit.
+// Exported for the test.
+export function triggerWords(trigger, scheds) {
+  if (trigger !== "loop") {
+    return {
+      label: "Start schedule…",
+      title: "This agent runs again and again on its own. Its page asks you to confirm that.",
+    };
+  }
+  const loop = (scheds || []).find((sc) => sc && sc.maxRuns && !sc.cron);
+  const n = loop && loop.maxRuns;
+  return {
+    label: loop && loop.state === "finished" ? "Run the loop again…" : "Start loop…",
+    title: n ? "Runs up to " + n + " times on its own. You confirm that first."
+      : "Runs several times on its own. You confirm that first.",
+  };
 }
 
 // agentView builds the page in opts.root and hands back load(), which app.js
@@ -659,12 +691,11 @@ export function agentView(deps, opts) {
       // runner runs it again on its own, without asking. That needs the
       // explicit "I want it unattended" confirmation, which the harness page
       // asks for - so this page points there instead of asking a yes/no.
+      const words = triggerWords(c.trigger, scheds);
       runAct = h("a", {
         class: "button primary", href: "#/harness/" + encodeURIComponent(harness),
-        title: c.trigger === "loop"
-          ? "This agent runs several times in a row on its own. Its page asks you to confirm that."
-          : "This agent runs again and again on its own. Its page asks you to confirm that.",
-      }, c.trigger === "loop" ? "Add the loop" : "Add the schedule");
+        title: words.title,
+      }, words.label);
     } else if (c && c.valid && c.offConnection) {
       // Its model's connection is switched off: the run would be
       // refused, so the button is off and the sentence is said out
@@ -863,10 +894,10 @@ export function agentView(deps, opts) {
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
           " " + sc.state + (sc.nextRun ? ", next " + fmtWhen(sc.nextRun) : ""),
-          // Same warning as the Schedules page: this one will fail. A
+          // Same warning as the Schedules page: this one cannot run. A
           // finished schedule can not fire again, so it stays quiet.
           sc.offConnection && sc.state !== "finished"
-            ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off"))
+            ? h("div", { class: "small" }, badge("cannot run: connection off", "failed", "off"))
             : null)))));
   }
 

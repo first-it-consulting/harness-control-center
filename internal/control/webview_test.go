@@ -6447,12 +6447,12 @@ if (!byClass(view.root, "warn-box").some((b) => say(b).includes("uses the connec
 offBtn.click();
 await new Promise((r) => setTimeout(r, 0));
 if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("a switched-off connection was started anyway");
-// And a schedule that will fail says so on this page too.
+// And a schedule that cannot run says so on this page too.
 scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
   nextRun: "2026-12-03T07:00:00Z", runs: 3, offConnection: "lab", offWhy: OFF_WHY }];
 view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
 await view.load();
-if (!byClass(view.root, "badge").some((b) => say(b).includes("will fail: connection switched off"))) {
+if (!byClass(view.root, "badge").some((b) => say(b).includes("cannot run: connection off"))) {
   throw new Error("the schedule row does not warn about the off connection");
 }
 scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
@@ -8464,6 +8464,7 @@ const text = [
   "the answer line",
   "HCC-STDERR warning: unrecognized model",
   "another answer line",
+  "Claude Code doesn't recognize the model \"probe\" - assuming a context window of 200k tokens [claude-code:unrecognized_model] {\"model\":\"probe\"}",
   "HCC-STDERR Error: boom",
   "HCC-RESULT-END exit=0",
   "HCC-SHUTDOWN",
@@ -8476,6 +8477,28 @@ if (got !== "the answer line\nanother answer line") {
 // stderr: the page says "The agent printed nothing." instead.
 const only = agentAnswer("HCC-RESULT-BEGIN\nHCC-STDERR Error: boom\nHCC-RESULT-END exit=1\n");
 if (only !== "") throw new Error("agentAnswer = " + JSON.stringify(only) + ", want empty");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestTriggerWords checks the button a harness with a trigger wears on its
+// page: the words say what starting it does, the tooltip carries the loop's
+// own limit, and a loop that has finished its runs offers to run again.
+func TestTriggerWords(t *testing.T) {
+	runViewTest(t, `
+const { triggerWords } = await import(new URL("__AGENT_JS__"));
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const loop = triggerWords("loop", [{ maxRuns: 5, state: "active" }]);
+eq(loop.label, "Start loop…", "a loop that has not finished");
+eq(loop.title, "Runs up to 5 times on its own. You confirm that first.", "the loop's limit");
+eq(triggerWords("loop", [{ maxRuns: 5, state: "finished" }]).label, "Run the loop again…", "a finished loop");
+eq(triggerWords("loop", []).title, "Runs several times on its own. You confirm that first.", "a loop with no known limit");
+eq(triggerWords("loop", []).label, "Start loop…", "a loop with no known limit still starts");
+const sched = triggerWords("schedule", []);
+eq(sched.label, "Start schedule…", "a schedule");
+eq(sched.title, "This agent runs again and again on its own. Its page asks you to confirm that.", "the schedule's tooltip");
+// A cron schedule is not a loop, even when a finished one sits beside it.
+eq(triggerWords("loop", [{ cron: "0 7 * * *", state: "finished" }]).label, "Start loop…", "a cron schedule is not the loop");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
