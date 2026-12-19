@@ -51,7 +51,7 @@ func (r *Runner) checkContactLocked(now time.Time) {
 		r.cfg.Log.Warn("contact lapsed: schedules paused", "lastContact", r.lastContact, "timeout", t.String())
 	}
 	r.contactLapsed = true
-	r.pauseAllLocked(fmt.Sprintf("paused: nobody contacted this runner for %s (no Control Center or hcc)", t))
+	r.pauseAllLocked(fmt.Sprintf("paused: nobody contacted this runner for %s (no Control Center or hcc)", t), PausedByContact)
 }
 
 // contactDeadlineLocked is when contact lapses (zero: never, or it has).

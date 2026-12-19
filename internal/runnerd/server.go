@@ -225,7 +225,9 @@ func (s *Server) submit(w http.ResponseWriter, req *http.Request) {
 		id, err = s.r.Submit(h)
 	}
 	switch {
-	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
+	case errors.Is(err, runner.ErrKilled):
+		writeKilled(w, err)
+	case errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
@@ -249,7 +251,9 @@ func (s *Server) addSchedule(w http.ResponseWriter, req *http.Request) {
 	}
 	sc, err := s.r.AddSchedule(data)
 	switch {
-	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
+	case errors.Is(err, runner.ErrKilled):
+		writeKilled(w, err)
+	case errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
@@ -297,7 +301,7 @@ func (s *Server) scheduleAction(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, runner.ErrNoSchedule):
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, runner.ErrKilled):
-		writeError(w, http.StatusServiceUnavailable, err)
+		writeKilled(w, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
 	default:
@@ -681,4 +685,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+// writeKilled answers a request the kill switch refuses, with a code the
+// Control Center recognises: the message alone says "resume the runner",
+// which means nothing to a person at the Control Center, and the code is
+// what turns it into "accept jobs again on the Runners page".
+func writeKilled(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": CodeKilled})
 }

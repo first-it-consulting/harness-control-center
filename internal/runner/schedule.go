@@ -33,6 +33,15 @@ const (
 	ScheduleFinished = "finished"
 )
 
+// Who paused a schedule (Schedule.PausedBy). The kill switch marks the
+// schedules it paused PausedByStopAll, so a Resume-all brings back
+// exactly those; a lapsed contact lease marks them PausedByContact. A
+// hand pause marks nothing: it waits for a person, as it always did.
+const (
+	PausedByStopAll = "stop-all"
+	PausedByContact = "contact"
+)
+
 // Errors for schedules.
 var (
 	ErrNoSchedule   = errors.New("runner: no such schedule")
@@ -69,6 +78,14 @@ type Schedule struct {
 	// Message says why the schedule is paused or finished, or what
 	// happened at the last due time.
 	Message string `json:"message,omitempty"`
+	// PausedBy says who paused the schedule (PausedByStopAll,
+	// PausedByContact, or empty for a hand pause). Resume-all brings back
+	// only the ones the kill switch paused; hand pauses and contact pauses
+	// wait for a person, as they always have. It is saved with the
+	// schedule, so it survives both a runner and a Control Center restart.
+	PausedBy string `json:"pausedBy,omitempty"`
+	// PausedAt is when the schedule was paused, whoever paused it.
+	PausedAt time.Time `json:"pausedAt,omitzero"`
 	// Document is the harness as submitted.
 	Document []byte `json:"document"`
 }
@@ -239,6 +256,8 @@ func (r *Runner) PauseSchedule(id string) error {
 	}
 	if s.State == ScheduleActive {
 		s.State, s.Message = SchedulePaused, "paused"
+		// A hand pause marks nobody: Resume-all must leave it alone.
+		s.PausedBy, s.PausedAt = "", r.cfg.Now()
 		r.planLocked(s, r.cfg.Now())
 		r.saveScheduleLocked(s)
 	}
@@ -259,6 +278,7 @@ func (r *Runner) ResumeSchedule(id string) error {
 		return ErrKilled
 	case s.State == SchedulePaused:
 		s.State, s.Message = ScheduleActive, ""
+		s.PausedBy, s.PausedAt = "", time.Time{}
 		r.planLocked(s, r.cfg.Now())
 		r.saveScheduleLocked(s)
 		r.wakeScheduler()
@@ -283,12 +303,17 @@ func (r *Runner) DeleteSchedule(id string) error {
 	return nil
 }
 
-// pauseAllLocked pauses every active schedule (kill switch).
-func (r *Runner) pauseAllLocked(why string) {
+// pauseAllLocked pauses every active schedule and says who paused it: the
+// kill switch marks them "stop-all" so Resume-all can bring exactly those
+// back, and a lapsed contact lease marks them "contact". A hand pause marks
+// nothing, and stays a hand pause.
+func (r *Runner) pauseAllLocked(why, by string) {
+	now := r.cfg.Now()
 	for _, s := range r.schedules {
 		if s.State == ScheduleActive {
 			s.State, s.Message = SchedulePaused, why
-			r.planLocked(s, r.cfg.Now())
+			s.PausedBy, s.PausedAt = by, now
+			r.planLocked(s, now)
 			r.saveScheduleLocked(s)
 		}
 	}

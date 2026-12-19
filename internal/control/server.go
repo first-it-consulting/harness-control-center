@@ -56,6 +56,7 @@ func init() {
 //	POST   /api/runners/{runner}/install         install or update the runner over ssh
 //	GET    /api/runner-version                   the version an install or update would put on a server
 //	POST   /api/kill                             kill switch on every runner
+//	POST   /api/resume                           resume on every runner (?schedules=false: runners only)
 //	GET    /api/jobs                             jobs of every runner
 //	GET    /api/runners/{runner}/jobs/{id}
 //	POST   /api/runners/{runner}/jobs/{id}/cancel
@@ -144,6 +145,15 @@ type Server struct {
 	// last heard from. A restart forgets; nothing on disk carries it.
 	seenMu sync.Mutex
 	seen   map[string]time.Time
+
+	// pendingMu guards pendingResume: runners a Resume-all could not
+	// reach, mapped to whether its Stop-all-paused schedules come back
+	// with it. The next time the Control Center talks to one, it accepts
+	// jobs again on its own ("they resume when they answer"). In memory
+	// only, like the seen map: a restart forgets, and the Runners page
+	// still shows what is stopped.
+	pendingMu     sync.Mutex
+	pendingResume map[string]bool
 
 	// modelsMu serializes the model catalog's reads and writes.
 	modelsMu sync.Mutex
@@ -238,6 +248,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/account", s.accountGet)
 	mux.HandleFunc("PUT /api/account", s.accountSet)
 	mux.HandleFunc("POST /api/kill", s.killAll)
+	mux.HandleFunc("POST /api/resume", s.resumeAll)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/agents", s.agents)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}", s.job)
@@ -562,6 +573,15 @@ func (s *Server) eachRunner(ctx context.Context, fn func(ctx context.Context, c 
 				err = fn(rctx, c, ref)
 				cancel()
 			}
+			if err == nil {
+				// A runner a Resume-all could not reach accepts jobs
+				// again now that it answers. Its own deadline: the
+				// request's may already be spent, and the retry is
+				// worth finishing.
+				pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), runnerTimeout)
+				s.retryPendingResume(pctx, c, ref)
+				pcancel()
+			}
 			if err != nil {
 				out[i].Error = safetext.String(err.Error())
 			}
@@ -757,6 +777,103 @@ func (s *Server) killAll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, views)
 }
 
+// resumeAllView is one runner's answer to a Resume-all.
+type resumeAllView struct {
+	Runner string `json:"runner"`
+	// Schedules is how many schedules Stop all had paused on this runner
+	// were brought back (0 when the runner was not asked to, or had none).
+	Schedules int `json:"schedules"`
+	// Error is why this runner could not be reached or resumed; the
+	// Control Center remembers it and resumes it the next time it answers.
+	Error string `json:"error,omitempty"`
+}
+
+// resumeAll releases the kill switch on every runner and, unless asked
+// not to (?schedules=false), brings back the schedules Stop all paused:
+// exactly the ones the runner marked, never a hand pause. A runner that
+// could not be reached is remembered and accepts jobs the next time the
+// Control Center talks to it. One click, every runner in parallel.
+func (s *Server) resumeAll(w http.ResponseWriter, r *http.Request) {
+	withSchedules := r.URL.Query().Get("schedules") != "false"
+	s.log.Info("resume on every runner", "schedules", withSchedules)
+	var mu sync.Mutex
+	counts := map[string]int{}
+	views := s.eachRunner(r.Context(), func(ctx context.Context, c *runnerd.Client, ref RunnerRef) error {
+		n, err := resumeOne(ctx, c, withSchedules)
+		mu.Lock()
+		counts[ref.Name] = n
+		mu.Unlock()
+		return err
+	})
+	out := make([]resumeAllView, len(views))
+	for i, v := range views {
+		out[i] = resumeAllView{Runner: v.Name, Schedules: counts[v.Name], Error: v.Error}
+		if v.Error != "" {
+			s.rememberPendingResume(v.Name, withSchedules)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// resumeOne releases one runner's kill switch and, when withSchedules,
+// resumes the schedules Stop all paused on it. The runner comes first:
+// the runner refuses a schedule resume while its kill switch is engaged.
+// It returns how many schedules it brought back.
+func resumeOne(ctx context.Context, c *runnerd.Client, withSchedules bool) (int, error) {
+	if err := c.Resume(ctx); err != nil {
+		return 0, err
+	}
+	if !withSchedules {
+		return 0, nil
+	}
+	scheds, err := c.Schedules(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, sc := range scheds {
+		if sc.PausedBy == runner.PausedByStopAll && sc.State == runner.SchedulePaused {
+			if err := c.ScheduleAction(ctx, sc.ID, "resume"); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
+}
+
+// rememberPendingResume marks a runner a Resume-all could not reach: it
+// accepts jobs again the next time the Control Center talks to it.
+func (s *Server) rememberPendingResume(name string, withSchedules bool) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if s.pendingResume == nil {
+		s.pendingResume = map[string]bool{}
+	}
+	s.pendingResume[name] = withSchedules
+}
+
+// retryPendingResume brings back a runner a Resume-all could not reach,
+// the next time it answers ("they resume when they answer"). It runs
+// inside eachRunner after a call to the runner succeeded. A failure here
+// keeps it pending: the next answer tries again.
+func (s *Server) retryPendingResume(ctx context.Context, c *runnerd.Client, ref RunnerRef) {
+	s.pendingMu.Lock()
+	withSchedules, ok := s.pendingResume[ref.Name]
+	s.pendingMu.Unlock()
+	if !ok {
+		return
+	}
+	if _, err := resumeOne(ctx, c, withSchedules); err != nil {
+		s.log.Warn("a pending resume did not take", "runner", ref.Name, "err", err)
+		return
+	}
+	s.pendingMu.Lock()
+	delete(s.pendingResume, ref.Name)
+	s.pendingMu.Unlock()
+	s.log.Info("a runner Resume-all could not reach accepted jobs again", "runner", ref.Name)
+}
+
 // withRunner runs fn against the request's runner and writes its result.
 func (s *Server) withRunner(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, c *runnerd.Client) (any, error)) {
 	c, err := s.client(r.PathValue("runner"))
@@ -768,7 +885,7 @@ func (s *Server) withRunner(w http.ResponseWriter, r *http.Request, fn func(ctx 
 	defer cancel()
 	v, err := fn(ctx, c)
 	if err != nil {
-		writeError(w, statusFor(err), err)
+		writeError(w, statusFor(err), userErr(err, r.PathValue("runner")))
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
@@ -1506,7 +1623,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	if chk.Trigger != "" {
 		sc, err := c.AddSchedule(ctx, []byte(doc))
 		if err != nil {
-			writeError(w, statusFor(err), err)
+			writeError(w, statusFor(err), userErr(err, req.Runner))
 			return
 		}
 		s.log.Info("schedule added", "runner", req.Runner, "schedule", sc.ID, "harness", h.Metadata.Name, "risk", chk.Risk)
@@ -1515,7 +1632,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := c.Submit(ctx, []byte(doc))
 	if err != nil {
-		writeError(w, statusFor(err), err)
+		writeError(w, statusFor(err), userErr(err, req.Runner))
 		return
 	}
 	s.log.Info("job started", "runner", req.Runner, "job", id, "harness", h.Metadata.Name, "risk", chk.Risk)
@@ -1588,6 +1705,17 @@ func (s *Server) deleteHarness(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- helpers ---
+
+// userErr turns a runner's refusal into the sentence a person needs: the
+// runner says "resume the runner", which means nothing outside the
+// runner, and accepting jobs again happens on the Runners page.
+func userErr(err error, name string) error {
+	var api *runnerd.APIError
+	if errors.As(err, &api) && api.Code == runnerd.CodeKilled {
+		return fmt.Errorf("runner %s refuses new jobs after Stop all: accept jobs again on the Runners page", name)
+	}
+	return err
+}
 
 func statusFor(err error) int {
 	var nf notFound

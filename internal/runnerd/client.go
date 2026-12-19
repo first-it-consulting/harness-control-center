@@ -83,9 +83,16 @@ func newClient(dial func(context.Context) (net.Conn, error)) *Client {
 	}}}
 }
 
-// APIError is an error reported by the daemon.
+// CodeKilled marks the error body of a refusal the kill switch gives:
+// the message is for a person, the code is for the Control Center's
+// mapping to "accept jobs again on the Runners page".
+const CodeKilled = "killed"
+
+// APIError is an error reported by the daemon. Code is the machine-
+// readable marker the daemon sent with it ("" when it sent none).
 type APIError struct {
 	Status  int
+	Code    string
 	Message string
 }
 
@@ -102,12 +109,12 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ou
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		var e struct{ Error string }
+		var e struct{ Error, Code string }
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&e)
 		if e.Error == "" {
 			e.Error = resp.Status
 		}
-		return &APIError{Status: resp.StatusCode, Message: e.Error}
+		return &APIError{Status: resp.StatusCode, Code: e.Code, Message: e.Error}
 	}
 	if out == nil {
 		return nil

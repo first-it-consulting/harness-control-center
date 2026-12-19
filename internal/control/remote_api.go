@@ -179,7 +179,10 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("GET /api/harnesses", s.harnesses)
 	mux.HandleFunc("GET /api/harnesses/{name}", s.remoteHarnessGet)
 	mux.HandleFunc("GET /api/local", s.localState)
-	// Steering: messages, endings, cancels, approvals, schedules, kill.
+	// Steering: messages, endings, cancels, approvals, schedules, kill,
+	// resume. A device may stop and start what is stopped: Resume-all is
+	// the exact inverse of kill-all, and resumes nothing a hand pause left
+	// alone.
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/messages", s.sendMessage)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/end", s.endSession)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/cancel", s.cancel)
@@ -188,6 +191,7 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("POST /api/runners/{runner}/approvals/{id}", s.decide)
 	mux.HandleFunc("POST /api/runners/{runner}/schedules/{id}/{action}", s.scheduleAction)
 	mux.HandleFunc("POST /api/kill", s.killAll)
+	mux.HandleFunc("POST /api/resume", s.resumeAll)
 	mux.HandleFunc("POST /api/runners/{runner}/kill", s.killRunner)
 	mux.HandleFunc("POST /api/runners/{runner}/resume", s.resumeRunner)
 	// Explaining is read-only; starting takes a name, never a document.

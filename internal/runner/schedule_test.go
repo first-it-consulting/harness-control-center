@@ -357,6 +357,55 @@ func TestKillSwitchPausesSchedules(t *testing.T) {
 	}
 }
 
+// The kill switch marks the schedules it paused, so a Resume-all brings
+// back exactly those: a hand pause stays a hand pause, and the marker is
+// saved with the schedule so it survives a runner restart.
+func TestKillSwitchMarksTheSchedulesItPaused(t *testing.T) {
+	e := defaultSchedEnv(t)
+	cronS, _ := e.r.AddSchedule(scheduleDoc("{schedule: '0 * * * *'}"))
+	manualS, _ := e.r.AddSchedule(scheduleDoc("{schedule: '0 2 * * *'}"))
+	if err := e.r.PauseSchedule(manualS.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.r.KillAll()
+	if s := e.sched(cronS.ID); s.State != SchedulePaused || s.PausedBy != "stop-all" || s.PausedAt.IsZero() {
+		t.Fatalf("after kill: %+v", s)
+	}
+	if s := e.sched(manualS.ID); s.PausedBy != "" {
+		t.Errorf("a hand pause was marked: %+v", s)
+	}
+	// The marker travels with the schedule into the store.
+	stored := newMemStore()
+	snap := &memSchedules{m: map[string]Schedule{}}
+	for k, v := range e.scheds.m {
+		snap.m[k] = v
+	}
+	clock := &fakeClock{}
+	clock.set("2026-10-25 15:20")
+	e2 := newSchedEnv(t, newFakeProvider(), stored, snap, clock)
+	if s := e2.sched(cronS.ID); s.State != SchedulePaused || s.PausedBy != "stop-all" {
+		t.Errorf("marker after restart: %+v", s)
+	}
+	// Resume lifts the kill switch but leaves schedules alone; resuming a
+	// marked schedule clears the marker, and a hand pause still resumes.
+	e.r.Resume()
+	if s := e.sched(cronS.ID); s.State != SchedulePaused || s.PausedBy != "stop-all" {
+		t.Errorf("Resume touched the schedule: %+v", s)
+	}
+	if err := e.r.ResumeSchedule(cronS.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.sched(cronS.ID); s.State != ScheduleActive || s.PausedBy != "" || !s.PausedAt.IsZero() {
+		t.Errorf("after resume: %+v", s)
+	}
+	if err := e.r.ResumeSchedule(manualS.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.sched(manualS.ID); s.State != ScheduleActive || s.PausedBy != "" {
+		t.Errorf("hand resume: %+v", s)
+	}
+}
+
 func TestSchedulesSurviveRestartWithoutCatchUp(t *testing.T) {
 	e := defaultSchedEnv(t)
 	cronS, _ := e.r.AddSchedule(scheduleDoc("{schedule: '0 * * * *'}"))

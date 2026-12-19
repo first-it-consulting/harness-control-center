@@ -243,6 +243,7 @@ func TestRemoteAllowedRoutes(t *testing.T) {
 	// A bad runner is a bad-runner answer, never a 403: the route is open.
 	steer := []struct{ method, path, body string }{
 		{"POST", "/api/kill", `{}`},
+		{"POST", "/api/resume", `{}`},
 		{"POST", "/api/runs", `{"name":"haiku","runner":"gone","confirmed":true}`},
 		{"POST", "/api/runners/gone/jobs/j1/cancel", `{}`},
 		{"POST", "/api/runners/gone/jobs/j1/end", `{}`},

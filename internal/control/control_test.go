@@ -655,6 +655,31 @@ func startRunnerTuned(t *testing.T, tune func(runner.Config) runner.Config) stri
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "r.sock")
+	startRunnerDaemon(t, dir, sock, tune)
+	return sock
+}
+
+// startRunnerOn starts a runner daemon on a socket path the test chose,
+// so a test can register the runner before its daemon exists: an
+// unreachable runner that comes back later.
+func startRunnerOn(t *testing.T, sock string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	dir, err := os.MkdirTemp("/tmp", "hcc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	startRunnerDaemon(t, dir, sock, func(c runner.Config) runner.Config { return c })
+}
+
+// startRunnerDaemon runs the daemon itself: state, the empty credential
+// store of the user's, as on the Mac, and the server on the socket.
+func startRunnerDaemon(t *testing.T, dir, sock string, tune func(runner.Config) runner.Config) {
+	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
 	cfg := tune(runner.Config{Provider: uiProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 2,
@@ -663,14 +688,12 @@ func startRunnerTuned(t *testing.T, tune func(runner.Config) runner.Config) stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	sock := filepath.Join(dir, "r.sock")
 	l, err := runnerd.Listen(sock, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	// An empty credential store of the user's, as on the Mac.
 	store := filepath.Join(dir, "credentials.yaml")
 	if err := os.WriteFile(store, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -679,7 +702,6 @@ func startRunnerTuned(t *testing.T, tune func(runner.Config) runner.Config) stri
 	srv.EnableCredentials(store)
 	go func() { _ = srv.Serve(ctx, l); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return sock
 }
 
 func TestRunThroughTheUI(t *testing.T) {
@@ -1014,6 +1036,195 @@ func TestSchedulesThroughTheUI(t *testing.T) {
 	ts.do(http.MethodGet, "/api/schedules", nil, &list)
 	if len(list.Schedules) != 0 {
 		t.Errorf("after delete: %+v", list.Schedules)
+	}
+}
+
+// Stop all, then Resume all: every runner accepts jobs again, the
+// schedules Stop all paused come back, and a hand pause stays paused.
+func TestResumeAllThroughTheUI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	var out map[string]any
+	for _, name := range []string{"one", "two", "three"} {
+		sock := startRunner(t)
+		if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: name, Socket: sock}, &out); code != http.StatusCreated && code != http.StatusOK {
+			t.Fatalf("add runner %s: %d", name, code)
+		}
+	}
+	add := func(runner, cron string) string {
+		t.Helper()
+		var added map[string]string
+		doc := okHarness + "  trigger: {schedule: '" + cron + "'}\n"
+		if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: runner, YAML: doc, Confirmed: true}, &added); code != http.StatusCreated || added["schedule"] == "" {
+			t.Fatalf("schedule on %s: %d %v", runner, code, added)
+		}
+		return added["schedule"]
+	}
+	s1 := add("one", "0 4 * * *")
+	s2 := add("one", "0 5 * * *")
+	s3 := add("two", "0 6 * * *")
+	if code := ts.do(http.MethodPost, "/api/runners/one/schedules/"+s2+"/pause", map[string]string{}, &out); code != http.StatusOK {
+		t.Fatalf("hand pause: %d", code)
+	}
+	// byID decodes into a fresh struct every call: the response order
+	// varies (runners answer in parallel) and omitempty fields absent
+	// from one answer would otherwise carry the previous one's values.
+	byID := func(id string) ScheduleView {
+		t.Helper()
+		var list struct {
+			Schedules []ScheduleView    `json:"schedules"`
+			Errors    map[string]string `json:"errors"`
+		}
+		ts.do(http.MethodGet, "/api/schedules", nil, &list)
+		for _, sc := range list.Schedules {
+			if sc.ID == id {
+				return sc
+			}
+		}
+		t.Fatalf("schedule %s missing: %+v", id, list)
+		return ScheduleView{}
+	}
+	// Stop all: every runner refuses, and the schedules it paused say so.
+	var killed []RunnerView
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	if len(killed) != 3 {
+		t.Fatalf("kill all = %+v", killed)
+	}
+	for _, v := range killed {
+		if v.Error != "" {
+			t.Errorf("kill %s: %s", v.Name, v.Error)
+		}
+	}
+	if sc := byID(s1); sc.State != runner.SchedulePaused || sc.PausedBy != runner.PausedByStopAll {
+		t.Errorf("after kill: %+v", sc)
+	}
+	if sc := byID(s2); sc.State != runner.SchedulePaused || sc.PausedBy != "" {
+		t.Errorf("after kill, the hand pause: %+v", sc)
+	}
+	// Resume all: the runners and the marked schedules come back in one
+	// click; the hand pause waits for a person.
+	var resumed []resumeAllView
+	if code := ts.do(http.MethodPost, "/api/resume", nil, &resumed); code != http.StatusOK {
+		t.Fatalf("resume all: %d %v", code, resumed)
+	}
+	counts := map[string]int{}
+	for _, v := range resumed {
+		if v.Error != "" {
+			t.Errorf("resume %s: %s", v.Runner, v.Error)
+		}
+		counts[v.Runner] = v.Schedules
+	}
+	if counts["one"] != 1 || counts["two"] != 1 || counts["three"] != 0 {
+		t.Errorf("resumed schedule counts = %+v", counts)
+	}
+	var runners []RunnerView
+	ts.do(http.MethodGet, "/api/runners", nil, &runners)
+	for _, v := range runners {
+		if v.Status == nil || v.Status.Killed {
+			t.Errorf("runner %s still stopped: %+v", v.Name, v.Status)
+		}
+	}
+	for _, id := range []string{s1, s3} {
+		if sc := byID(id); sc.State != runner.ScheduleActive || sc.PausedBy != "" {
+			t.Errorf("after resume: %+v", sc)
+		}
+	}
+	if sc := byID(s2); sc.State != runner.SchedulePaused || sc.PausedBy != "" {
+		t.Errorf("Resume all touched a hand pause: %+v", sc)
+	}
+	// With the schedules checkbox off, the runners come back and the
+	// marked schedules stay paused, ready for the next Resume all.
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	if code := ts.do(http.MethodPost, "/api/resume?schedules=false", nil, &resumed); code != http.StatusOK {
+		t.Fatalf("resume runners only: %d", code)
+	}
+	for _, v := range resumed {
+		if v.Error != "" || v.Schedules != 0 {
+			t.Errorf("resume %s: %+v", v.Runner, v)
+		}
+	}
+	if sc := byID(s1); sc.State != runner.SchedulePaused || sc.PausedBy != runner.PausedByStopAll {
+		t.Errorf("schedules=false resumed a schedule: %+v", sc)
+	}
+}
+
+// A runner Resume-all could not reach accepts jobs the next time the
+// Control Center talks to it: "they resume when they answer".
+func TestResumeAllUnreachableResumesOnContact(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	// A short path: unix socket paths are limited, and t.TempDir's is not.
+	dir, err := os.MkdirTemp("/tmp", "hcc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "late.sock")
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "late", Socket: sock}, &out); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("add runner: %d", code)
+	}
+	var killed []RunnerView
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	if len(killed) != 1 || killed[0].Error == "" {
+		t.Fatalf("kill all = %+v", killed)
+	}
+	var resumed []resumeAllView
+	ts.do(http.MethodPost, "/api/resume", nil, &resumed)
+	if len(resumed) != 1 || resumed[0].Error == "" {
+		t.Fatalf("resume all = %+v", resumed)
+	}
+	ts.s.pendingMu.Lock()
+	withSchedules, listed := ts.s.pendingResume["late"]
+	ts.s.pendingMu.Unlock()
+	if !listed || !withSchedules {
+		t.Fatalf("late not remembered as pending: %v", ts.s.pendingResume)
+	}
+	// The daemon comes up on the socket the Control Center already knows.
+	startRunnerOn(t, sock)
+	var runners []RunnerView
+	ts.do(http.MethodGet, "/api/runners", nil, &runners)
+	if len(runners) != 1 || runners[0].Error != "" || runners[0].Status == nil {
+		t.Fatalf("late after it answered: %+v", runners)
+	}
+	ts.s.pendingMu.Lock()
+	_, still := ts.s.pendingResume["late"]
+	ts.s.pendingMu.Unlock()
+	if still {
+		t.Error("a pending resume stayed pending after the runner answered")
+	}
+}
+
+// A killed runner's refusal reaches the person as the sentence that says
+// where accepting jobs again happens, never as runner jargon.
+func TestKilledRunnerRefusalsSayWhereToResume(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	sock := startRunner(t)
+	var out map[string]any
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "local", Socket: sock}, &out)
+	var added map[string]string
+	doc := okHarness + "  trigger: {schedule: '0 4 * * *'}\n"
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "local", YAML: doc, Confirmed: true}, &added); code != http.StatusCreated {
+		t.Fatalf("schedule: %d %v", code, added)
+	}
+	var killed []RunnerView
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	var body map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "local", YAML: okHarness, Confirmed: true}, &body); code != http.StatusBadGateway ||
+		!strings.Contains(body["error"], "accept jobs again on the Runners page") {
+		t.Errorf("run while killed: %d %v", code, body)
+	}
+	path := "/api/runners/local/schedules/" + added["schedule"] + "/resume"
+	if code := ts.do(http.MethodPost, path, map[string]string{}, &body); code != http.StatusBadGateway ||
+		!strings.Contains(body["error"], "accept jobs again on the Runners page") {
+		t.Errorf("schedule resume while killed: %d %v", code, body)
 	}
 }
 

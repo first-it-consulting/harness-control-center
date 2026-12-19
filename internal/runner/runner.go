@@ -39,7 +39,7 @@ import (
 
 // Errors returned by the runner.
 var (
-	ErrKilled   = errors.New("runner: kill switch is engaged; call Resume to accept jobs again")
+	ErrKilled   = errors.New("runner: kill switch is engaged; resume the runner to accept jobs again")
 	ErrClosed   = errors.New("runner: shut down")
 	ErrNotFound = errors.New("runner: no such job")
 	// ErrTriggered: a harness with a schedule or loop is added as a
@@ -992,7 +992,7 @@ func (r *Runner) Cancel(id string) error {
 func (r *Runner) KillAll() {
 	r.mu.Lock()
 	r.killed = true
-	r.pauseAllLocked("paused by the kill switch")
+	r.pauseAllLocked("paused by the kill switch", PausedByStopAll)
 	r.cancelQueuedLocked(func(*job) bool { return true }, "cancelled by kill switch")
 	cancel := r.cancelRoot
 	r.root, r.cancelRoot = context.WithCancel(context.Background())
