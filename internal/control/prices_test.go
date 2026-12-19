@@ -163,7 +163,7 @@ func TestFetchPricesRidesTheListing(t *testing.T) {
 	}
 
 	mode = "openrouter"
-	fakeProvider(t, ts, func(w http.ResponseWriter, r *http.Request) {
+	fakeProvider(t, ts, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"m1","pricing":{"prompt":"3e-6","completion":"1.5e-5"}},{"id":"m2"}]}`))
 	})
 	models, reported = ask(Provider{Name: "x", Type: "openrouter", URL: "http://llm.lan:8080"})
