@@ -778,7 +778,7 @@ function model(ed) {
         hint: "A faster model at the same connection for summaries and titles." }),
       h("div", { class: "row" },
         h("label", {}, "Longest answer (tokens)", number(ed, "spec.model.maxOutputTokens", { min: "1024", max: "262144", step: "1", placeholder: "runtime default" })),
-        h("label", {}, "Thinking per answer (tokens)", number(ed, "spec.model.thinkingTokens", { min: "1024", max: "262144", step: "1", placeholder: "Claude Code's default — it still thinks" }))))));
+        h("label", {}, "Thinking per answer (tokens)", number(ed, "spec.model.thinkingTokens", { min: "1024", max: "262144", step: "1", placeholder: "Claude Code's default (it thinks)" }))))));
   return out;
 }
 
