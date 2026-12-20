@@ -91,6 +91,14 @@ else
 
 	mkdir -p /out/claude-code
 	rm -f /out/claude-code/tools.ext4 /out/claude-code/tools.txt
+	# The harness manifest (catalogue phase 1): which harness and version
+	# this image carries, read by the runner at start. finish chowns it.
+	if [ -n "$CC_VERSION" ]; then
+		printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" >/out/claude-code/harnesses.json
+		chmod 0644 /out/claude-code/harnesses.json
+	else
+		rm -f /out/claude-code/harnesses.json
+	fi
 	if [ -n "$TOOLS" ]; then
 		# The tool catalog (ADR-0010), as install-runner.sh builds it: each
 		# package's signed file and those of the dependencies the image

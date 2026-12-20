@@ -290,6 +290,11 @@ else
 	sudo rm -f "$tree/etc/resolv.conf"
 	sudo mkfs.ext4 -q -F -d "$tree" -L hcc-claude "$build/cc.ext4" 1G
 	install_image claude-code "$tree" "$build/cc.ext4"
+	# The harness manifest (catalogue phase 1): which harness and version
+	# this image carries, read by the runner at start. The base image has
+	# none, and a runner reports no version for it.
+	printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" >"$build/harnesses.json"
+	sudo install -o root -g root -m 0644 "$build/harnesses.json" "$IMAGES/claude-code/harnesses.json"
 	sudo rm -f "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt"
 	if [[ -n $TOOLS ]]; then
 		sudo install -o root -g root -m 0644 "$build/catalog/tools.ext4" "$build/catalog/tools.txt" "$IMAGES/claude-code/"
