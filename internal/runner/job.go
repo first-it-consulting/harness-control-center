@@ -157,6 +157,10 @@ type Status struct {
 	// Tools are the tools each image offers ("name@version"), for images
 	// with a tool catalog.
 	Tools map[string][]string `json:"tools,omitempty"`
+	// Harnesses are the harnesses (name + version) each image carries, as
+	// its harnesses.json manifest reports them (catalogue phase 1). An
+	// image without a manifest has no entry: no version is ever guessed.
+	Harnesses map[string][]HarnessVersion `json:"harnesses,omitempty"`
 	// ToolCache is what the runner has fetched from its mirror and keeps
 	// between jobs (ADR-0026). Nil when the runner has no cache.
 	ToolCache *ToolCache `json:"toolCache,omitempty"`
@@ -164,6 +168,14 @@ type Status struct {
 	// ContactTimeout ("" if never) without, its schedules are paused.
 	LastContact    time.Time `json:"lastContact"`
 	ContactTimeout string    `json:"contactTimeout,omitempty"`
+}
+
+// HarnessVersion is one harness an image carries: the agent program inside
+// the image (today always Claude Code) and its version, exactly as the
+// image's harnesses.json manifest reports them. No version is ever guessed.
+type HarnessVersion struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 // Store persists jobs. Save is called with the runner's lock held, so it

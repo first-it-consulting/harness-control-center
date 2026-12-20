@@ -286,6 +286,30 @@ func TestToolsComeFromTheImageCatalog(t *testing.T) {
 	}
 }
 
+// TestStatusReportsHarnesses is the catalogue phase 1: a runner configured
+// with the harnesses its images carry reports them in its status, and an
+// image without an entry simply has none (no version is ever guessed).
+func TestStatusReportsHarnesses(t *testing.T) {
+	r, err := New(Config{
+		Provider: newFakeProvider(),
+		Images:   []string{"base", "claude-code"},
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code", Version: "2.1.353"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	got := r.Status().Harnesses
+	if len(got) != 1 {
+		t.Fatalf("status harnesses = %v, want exactly the claude-code entry", got)
+	}
+	if len(got["claude-code"]) != 1 || got["claude-code"][0].Name != "claude-code" || got["claude-code"][0].Version != "2.1.353" {
+		t.Errorf("status harnesses[claude-code] = %+v, want claude-code 2.1.353", got["claude-code"])
+	}
+}
+
 func TestToolsNotOfferedAreRejected(t *testing.T) {
 	p := newFakeProvider()
 	r := toolsRunner(t, p)

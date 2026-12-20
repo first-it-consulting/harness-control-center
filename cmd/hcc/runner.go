@@ -149,6 +149,7 @@ func serve(configPath string, log *slog.Logger) error {
 		Target:              cfg.Target,
 		Images:              images,
 		Tools:               catalogs,
+		Harnesses:           cfg.Harnesses(log),
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,
 		ToolsDenyFile:       cfg.ToolsDenyFile,

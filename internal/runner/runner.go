@@ -60,6 +60,10 @@ type Config struct {
 	// Tools are the tool catalogs by image name (ADR-0010). A harness may
 	// only install tools its image's catalog offers.
 	Tools map[string]*tools.Catalog
+	// Harnesses are the harnesses (name + version) each image carries,
+	// read from the image's harnesses.json manifest at start (catalogue
+	// phase 1). An image without a manifest has no entry.
+	Harnesses map[string][]HarnessVersion
 	// ToolSources are the on-demand sources by image name (ADR-0026):
 	// the https mirror and the pinned keys a package not in the catalog
 	// is fetched and verified from. ToolCache is where fetched packages
@@ -1067,6 +1071,20 @@ func (r *Runner) Status() Status {
 			offered[name] = cat.Packages()
 		}
 	}
+	// The harness manifests are copied, never aliased: Status is a snapshot
+	// the caller may keep while the runner goes on.
+	var harnesses map[string][]HarnessVersion
+	for name, entries := range r.cfg.Harnesses {
+		if len(entries) == 0 {
+			continue
+		}
+		if harnesses == nil {
+			harnesses = map[string][]HarnessVersion{}
+		}
+		cp := make([]HarnessVersion, len(entries))
+		copy(cp, entries)
+		harnesses[name] = cp
+	}
 	// A waiting session is inside Running already; counting it apart is
 	// what lets the UI say "2 of 2 · 2 sessions waiting for you" instead
 	// of a full runner with no explanation.
@@ -1079,7 +1097,7 @@ func (r *Runner) Status() Status {
 	st := Status{
 		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
 		Running: r.running, Queued: len(r.queue), Waiting: waiting,
-		Killed: r.killed, Schedules: len(r.schedules), Tools: offered,
+		Killed: r.killed, Schedules: len(r.schedules), Tools: offered, Harnesses: harnesses,
 		LastContact: r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {
