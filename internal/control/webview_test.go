@@ -858,6 +858,77 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// TestAgentGoneJobSaysNoLongerOnRunner pins G: a job the runner has cleared
+// must not be shown as the last job read. Falling back to it would mount a
+// stale session and fetch its conversation, which 404s - the lead saw the
+// session endpoint answer 404 twice for a cleared job. The page must say the
+// run is no longer on the runner and never fetch the session. A plain
+// (non-session) run keeps opening as the run/console view.
+func TestAgentGoneJobSaysNoLongerOnRunner(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const SESSION = { runner: "local", id: "job-a", harness: "my agent", state: "running", session: true, model: "m" };
+const PLAIN = { runner: "local", id: "job-b", harness: "my agent", state: "running", session: false, model: "m" };
+let JOB = SESSION;                 // the job the runner still has; null means cleared
+let sessionFetches = 0;
+const sessionMounts = [];
+const sessionView = (_d, path, job) => { sessionMounts.push(path); return h("div", { class: "stub-session" }, "session-view " + job.id); };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: JOB ? [JOB] : [], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: "what the sandbox printed" };
+  if (path.includes("/session")) { sessionFetches++; return { events: [] }; }
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) {
+    if (!JOB) { const e = new Error("job not found"); e.status = 404; throw e; }
+    return JOB;
+  }
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+
+// A live session opens as the session view.
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+if (sessionMounts.length !== 1) throw new Error("a live session did not open the session view: " + sessionMounts.length);
+if (!say(root).includes("session-view job-a")) throw new Error("the session view is not shown: " + say(root).slice(0, 200));
+
+// The job is cleared from the runner. The page must say so and stop asking
+// for the session - not keep the stale session view, not fetch its 404ing
+// conversation.
+JOB = null;
+await view.load();
+const gone = say(root);
+if (!gone.includes("no longer on the runner")) throw new Error("a cleared job does not say it is no longer on the runner: " + gone.slice(0, 200));
+if (sessionMounts.length !== 1) throw new Error("a cleared job mounted the session view again: " + sessionMounts.length);
+if (gone.includes("session-view")) throw new Error("the stale session view is still shown for a cleared job");
+if (sessionFetches !== 0) throw new Error("a cleared job fetched the session: " + sessionFetches);
+
+// A plain (non-session) run opens as the run/console view, never the session.
+JOB = PLAIN;
+sessionMounts.length = 0;
+sessionFetches = 0;
+const root2 = document.createElement("div");
+const view2 = agentView(deps, { harness: "my agent", root: root2 });
+await view2.load();
+if (sessionMounts.length !== 0) throw new Error("a plain run opened the session view");
+if (sessionFetches !== 0) throw new Error("a plain run fetched the session");
+if (!say(root2).includes("Console")) throw new Error("a plain run does not show the run/console view: " + say(root2).slice(0, 200));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestAgentsListUsesTheTable checks the list of every agent as the mockup
 // draws it: the figures, the tabs, the search and the filters, the table
 // with its pills, risk badges and mono model names, problems first, a row

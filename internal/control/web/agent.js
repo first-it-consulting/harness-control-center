@@ -479,6 +479,7 @@ export function agentView(deps, opts) {
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
   let known = null;            // the last job we managed to read
+  let jobGone = false;         // the job at this address is not on the runner (it answered 404)
   let scheds = [];             // this harness's schedules, fetched with the rest
   let doc = null;              // the stored harness: its YAML and its check
 
@@ -531,7 +532,9 @@ export function agentView(deps, opts) {
   // to watch. app.js stops the poll then - a page left open on last month's
   // run should not keep asking every runner twice a second.
   function settled() {
-    return Boolean(known) && TERMINAL.has(known.state) && !known.session;
+    // A job the runner has cleared has nothing left to watch, so the page
+    // stops asking about it the way it stops for a finished run.
+    return jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
   }
 
   async function loadOnce() {
@@ -547,9 +550,19 @@ export function agentView(deps, opts) {
     }
     scheds = ((await get(() => api("GET", "/api/schedules"), { schedules: [] })).schedules || [])
       .filter((sc) => sc.harness === harness);
-    const job = (runner && id)
-      ? await get(() => api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id)), null)
-      : null;
+    // The job at this address is read on its own so a job the runner has
+    // cleared (a 404) is told apart from a runner merely out of reach: the
+    // first is "no longer on the runner", the second keeps the last job read
+    // instead of blanking the page.
+    let job = null;
+    jobGone = false;
+    if (runner && id) {
+      try {
+        job = await api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id));
+      } catch (err) {
+        if (err && err.status === 404) jobGone = true;
+      }
+    }
     if (job) known = job;
     if (description === null) {
       // The description lives in the library, not in the check: read it
@@ -558,7 +571,10 @@ export function agentView(deps, opts) {
       const hit = ((d && d.agents) || []).find((a) => a && a.name === harness);
       description = (hit && hit.description) || "";
     }
-    const shown = job || known;
+    // A job the runner has cleared is never shown as the last job read: that
+    // would keep a stale session on the page and fetch its conversation,
+    // which 404s. The conversation says so instead.
+    const shown = jobGone ? null : (job || known);
     // The console is read for every job, sessions included: the tools card
     // reads the HCC-TOOLS line out of it, and a live session installs tools
     // while it runs.
@@ -1081,6 +1097,15 @@ export function agentView(deps, opts) {
   }
 
   function drawConversation(j) {
+    // The job at this address is not on the runner any more. Say so, and do
+    // not mount a session for it: a cleared job's conversation 404s, and the
+    // last job read must not keep a stale session on the page.
+    if (jobGone) {
+      sessionMounted = null;
+      panels.conversation.replaceChildren(h("p", { class: "muted" },
+        "This run is no longer on the runner - its job was cleared from the list."));
+      return;
+    }
     if (j && j.session) {
       const path = jobPath(j);
       if (sessionMounted !== path) {
