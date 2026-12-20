@@ -906,18 +906,16 @@ export function agentView(deps, opts) {
             ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
             : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
         },
-        {
-          key: "open", label: "", cls: "col-act",
-          render: (j) => h("a", { class: "link-button", href: runHash(j) }, "open"),
-        },
       ],
       rows: mine.slice(0, MAX_RUNS),
       empty: "No runs yet.",
       chrome: false,
       // The agent column is narrower than the runs page: the compact
-      // cells let all six columns fit without a sideways scroll. The
+      // cells let all five columns fit without a sideways scroll. The
       // table wears the runs page's card frame, and its stacked rows and
-      // act row on a phone come with the standard table.
+      // act row on a phone come with the standard table. No "open" column:
+      // the row click opens the run, the way the schedules table does - a
+      // bare "open" beside a row that already opens is a word with no work.
       cls: "runs-compact",
       onRow: (j) => { location.hash = runHash(j); },
     });

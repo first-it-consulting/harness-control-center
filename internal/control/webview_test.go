@@ -1091,6 +1091,50 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestRunsTabOpensRunsByRowClick pins the Runs tab's one way in: no bare
+// "open" column beside rows that already open - the row click opens the
+// run, the way the schedules table does.
+func TestRunsTabOpensRunsByRowClick(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "safe", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const JOB = { runner: "local", id: "job-1", harness: "my agent", state: "succeeded", model: "m",
+  created: "2026-12-20T00:00:00Z", started: "2026-12-20T00:00:01Z", finished: "2026-12-20T00:00:20Z",
+  usage: { inputTokens: 10, outputTokens: 5, costUSD: 0, costKnown: false } };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 30));
+const table = root.querySelector(".runs-compact");
+if (!table) throw new Error("the runs tab wears no table");
+if (table.querySelector(".link-button")) {
+  throw new Error("the runs tab still wears an open column");
+}
+const row = table.querySelector(".row");
+if (!row) throw new Error("the runs table wears no row");
+row.click();
+if (location.hash !== "#/job/local/job-1") {
+  throw new Error("the row click did not open the run: " + location.hash);
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestSchedulesLastRunFallsBackToWords pins the Last run column's fallback:
 // a run the runner keeps but cannot describe (no state, no time) links to
 // the run in plain words, never a bare "open" - a word with no referent
@@ -7262,10 +7306,16 @@ if (!say(view.root).includes("your own network")) throw new Error("private-netwo
 if (!say(view.root).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(view.root).slice(0, 90));
 if (!say(view.root).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(view.root).slice(0, 120));
 // The runs tab is the Runs page's table: its rows are the table's rows,
-// and the "open" link wears the Runs page's own hash.
+// and a row click opens the run the way the schedules table does - no
+// bare "open" column beside a row that already opens.
 const runRows = walk(view.root).filter((c) => c.tagName === "tr" && walk(c).some((x) => x.tagName === "td"));
 if (runRows.length !== 10) throw new Error("Runs shows " + runRows.length + " rows, want the last 10");
-if (!linkTo(runRows[0], "#/job/r/")) throw new Error("a run in the panel is not a link to that run");
+if (linkTo(runRows[0], "#/job/")) throw new Error("the runs panel still wears an open link");
+globalThis.location.hash = "";
+runRows[0].click();
+if (!location.hash.startsWith("#/job/r/")) {
+  throw new Error("a run in the panel does not open on row click: " + location.hash);
+}
 
 // An approval of THIS run is decided here, not in a banner elsewhere.
 const cards = byClass(view.root, "approval");
@@ -7856,7 +7906,14 @@ if (panels[1].hidden !== false) throw new Error("Runs did not switch");
 if (sideEl.hidden !== false) throw new Error("the session column does not come back");
 if (detailsEl.hidden !== false) throw new Error("the details button does not come back");
 if (split.classList.contains("solo")) throw new Error("the split keeps its solo column off the Settings tab");
-if (!linkTo(panels[1], "#/job/r/job-13")) throw new Error("Runs does not link the runs");
+if (linkTo(panels[1], "#/job/")) throw new Error("the Runs tab still wears an open link");
+globalThis.location.hash = "";
+const runRow = byClass(panels[1], "row")[0];
+if (!runRow) throw new Error("the Runs tab wears no row");
+runRow.click();
+if (location.hash !== "#/job/r/job-13") {
+  throw new Error("a run in the Runs tab does not open on row click: " + location.hash);
+}
 
 // What it may do holds the reach and the limits.
 tabEls[2].click();
