@@ -250,24 +250,28 @@ function render(ui, root, head, saved) {
 // keepUpCard is the "start with this Mac" switch: the Control Center as a
 // login service, so a phone finds it after a reboot. It POSTs on change and
 // is not part of the saved document, so it sits outside the save bar's flow.
-// On a system without a service manager the switch says how that system does
-// it instead of pretending.
+// It wears the page's own row: the label and its description on the left,
+// the same toggle switch the Desktop notices use on the right. On a system
+// without a service manager the card says how that system does it instead of
+// pretending, and a read that fails says so in the card, not only in a toast
+// that leaves.
 function keepUpCard(ui) {
-  const { h, api, set, fail, say } = ui;
-  const body = h("p", { class: "muted" }, "Loading…");
+  const { h, api, set, say } = ui;
+  const body = h("div", {});
   const load = async () => {
     let st;
     try {
       st = await api("GET", "/api/service");
     } catch (err) {
-      fail(err);
+      set(body, h("p", { class: "bad" },
+        "The service could not be read: " + ((err && err.message) || err)));
       return;
     }
     if (!st.supported) {
       set(body, h("p", { class: "muted" }, "This system keeps services differently. Run \"hcc control install\" to see how."));
       return;
     }
-    const box = h("input", { type: "checkbox" });
+    const box = h("input", { type: "checkbox", class: "switch", "aria-label": "Start with this Mac" });
     box.checked = st.installed;
     box.addEventListener("change", async () => {
       try {
@@ -277,13 +281,14 @@ function keepUpCard(ui) {
           : "It will no longer start by itself.");
       } catch (err) {
         box.checked = !box.checked;
-        fail(err);
+        say((err && err.message) || String(err), true);
       }
     });
-    set(body,
-      h("label", { class: "check" }, box, "Start the Control Center with this Mac"),
-      h("p", { class: "muted" }, "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too."));
+    set(body, row(h, "Start with this Mac",
+      "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too.",
+      box, true));
   };
+  set(body, h("p", { class: "muted" }, "Loading…"));
   load();
-  return card(h, "Always within reach", body);
+  return card(h, "This Mac", body);
 }

@@ -8835,6 +8835,53 @@ console.log("OK");
 // notices, Discard puts the saved document back, a refusing browser turns
 // the switch off again with a word, and from a phone the save is blocked
 // with the reason on the bar.
+// TestPreferencesKeepUpError checks the stay-up card says a failed service
+// read inside the card: a toast leaves, and a card stuck on "Loading…" over
+// a dead switch would hide the failure.
+func TestPreferencesKeepUpError(t *testing.T) {
+	runViewTest(t, `
+const { preferencesView } = await import(new URL("__PREFERENCES_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) { for (const c of n.childNodes || []) { if (c.tagName === tag) out.push(c); if (c.childNodes) w(c); } })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const api = async (method, path) => {
+  if (method === "GET" && path === "/api/preferences") {
+    return { rev: 1, timeFormat: "auto", dateFormat: "auto", timeZone: "browser", numberFormat: "auto",
+      timesInLists: "relative", theme: "system", rowsPerPage: 25, startPage: "home",
+      notifications: { enabled: false, events: [] } };
+  }
+  if (path === "/api/service") throw new Error("service is down");
+  throw new Error("unexpected " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (e) => { throw e; },
+  deviceName: "",
+};
+await preferencesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+const cards = byTag(root, "div").filter((d) => cls(d).includes("card"));
+const thisMac = cards.find((c) => byTag(c, "h3").some((x) => x.textContent === "This Mac"));
+if (!thisMac) throw new Error("the This Mac card is missing");
+if (!thisMac.textContent.includes("service is down")) throw new Error("the failed read is not in the card: " + thisMac.textContent);
+console.log("OK");
+`, map[string]string{"PREFERENCES_JS": "preferences.js"})
+}
+
 func TestPreferencesPage(t *testing.T) {
 	runViewTest(t, `
 const { preferencesView } = await import(new URL("__PREFERENCES_JS__"));
@@ -8918,16 +8965,16 @@ const h1 = byTag(head, "h1")[0];
 if (!h1 || h1.textContent !== "Preferences") throw new Error("the head is not titled Preferences");
 const cards = byTag(root, "div").filter((d) => cls(d).includes("card"));
 const cardOf = (title) => cards.find((c) => hasText(c, title));
-for (const t of ["Times and dates", "The page", "Desktop notices", "Always within reach"]) {
+for (const t of ["Times and dates", "The page", "Desktop notices", "This Mac"]) {
   if (!cardOf(t)) throw new Error("the card " + t + " is missing");
 }
-// The stay-up switch moved here from the Devices page: it POSTs on change,
-// outside the save bar's flow.
+// The stay-up switch moved here from the Devices page: a row like the
+// Desktop notices - label and description left, toggle right - POSTing on
+// change, outside the save bar's flow.
 await settle();
-const checkLabel = byTag(root, "label").find((l) => cls(l) === "check");
-if (!checkLabel) throw new Error("the stay-up switch has no checkbox");
-const keepBox = byTag(checkLabel, "input")[0];
-if (!keepBox) throw new Error("the stay-up switch has no checkbox");
+const keepBox = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Start with this Mac");
+if (!keepBox) throw new Error("the stay-up switch has no toggle");
+if (!(cls(keepBox) || "").includes("switch")) throw new Error("the stay-up switch is not the page's toggle");
 if (keepBox.checked) throw new Error("the switch shows installed while it is not");
 (keepBox.listeners.change || []).forEach((f) => f());
 await settle();
