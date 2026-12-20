@@ -1137,11 +1137,14 @@ export function agentView(deps, opts) {
     // instead of showing a wall of JSON; the raw lines stay in the technical
     // log below.
     const stream = streamEvents(consoleText.textContent);
-    // The console never carries the prompt: the run's own prompt is the
-    // first message the record view shows, the way the live conversation
-    // opens with the person's words. An agent that never ran has no run to
-    // open with: the record view stays shut for it.
-    const prompt = j ? ((doc && doc.prompt) || "") : "";
+    // The console never carries the prompt, and the harness may have been
+    // edited since the run: the run's own prompt, stored on the job at
+    // submit, is the first message the record view shows, the way the live
+    // conversation opens with the person's words. A job stored before the
+    // runner kept the prompt has none, and shows none - the record never
+    // invents words that were not sent. An agent that never ran has no run
+    // to open with: the record view stays shut for it.
+    const prompt = j ? (j.prompt || "") : "";
     if (prompt) stream.unshift({ kind: "text", author: "user", text: prompt });
     if (stream.length || answer !== null) {
       // What the agent said, then what it made, then the machine noise - in

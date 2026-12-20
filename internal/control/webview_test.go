@@ -942,8 +942,10 @@ globalThis.location = { hash: "", assign: () => {} };
 const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
   trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
 // A restored session job: the runner kept the job, the conversation died with
-// the previous process, so session is false and the record view opens.
-const JOB = { runner: "local", id: "job-a", harness: "my agent", state: "timed_out", session: false, model: "m" };
+// the previous process, so session is false and the record view opens. The
+// job carries the prompt it was submitted with.
+const JOB = { runner: "local", id: "job-a", harness: "my agent", state: "timed_out", session: false, model: "m",
+  prompt: "Write me poem in german" };
 const ev = (o) => JSON.stringify(o);
 // The console of such a run: Claude Code's stream-json, with the VM's noise
 // around it. The init banner and the result line carry no conversation.
@@ -959,8 +961,8 @@ const CONSOLE = [
 let sessionMounts = 0;
 const sessionView = (_d, path, job) => { sessionMounts++; return h("div", { class: "stub-session" }, "session-view " + job.id); };
 const api = async (method, path) => {
-  // The harness carries the run's prompt: the console never does.
-  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK, prompt: "Write me poem in german" };
+  // The harness carries no prompt any more: the job does, as submitted.
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
   if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
   if (path === "/api/schedules") return { schedules: [], errors: {} };
@@ -1011,9 +1013,9 @@ console.log("OK");
 }
 
 // TestNeverRunAgentKeepsTheRecordShut pins the denied path of the prompt's
-// first message: an agent that never ran has no run to open with, so the
-// prompt does not open the record view for it and nothing crashes on the
-// absent job.
+// first message: an agent that never ran has no job, and with no job there
+// is no prompt and no record - nothing opens for it and nothing crashes on
+// the absent job.
 func TestNeverRunAgentKeepsTheRecordShut(t *testing.T) {
 	runViewTest(t, `
 const { agentView } = await import(new URL("__AGENT_JS__"));
@@ -1021,8 +1023,7 @@ globalThis.location = { hash: "", assign: () => {} };
 const CHECK = { valid: true, name: "my agent", target: "local", risk: "safe", reasons: [], explain: [],
   trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
 const api = async (method, path) => {
-  // The harness carries the prompt even though no run ever read it.
-  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK, prompt: "Write me poem in german" };
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
   if (path === "/api/jobs") return { jobs: [], errors: {} };
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
   if (path === "/api/schedules") return { schedules: [], errors: {} };
@@ -1042,6 +1043,50 @@ if (root.querySelector(".agent-answer")) throw new Error("a never-run agent wear
 if ((root.textContent || "").includes("Write me poem in german")) {
   throw new Error("a never-run agent wears the prompt");
 }
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestOldJobWithoutPromptOpensTheRecordWithoutWords pins the honest path of
+// the prompt's first message: a job stored before the runner kept the
+// prompt has none, so the record view opens with the agent's words and no
+// "You" line - the page never invents words that were not sent.
+func TestOldJobWithoutPromptOpensTheRecordWithoutWords(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+// A job stored before the runner kept the prompt: no prompt field at all.
+const JOB = { runner: "local", id: "job-old", harness: "my agent", state: "succeeded", session: false, model: "m" };
+const ev = (o) => JSON.stringify(o);
+const CONSOLE = [
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "The poem is done." }] } }),
+  ev({ type: "result", subtype: "success", result: "The poem is done.", session_id: "s1" }),
+].join("\n");
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: CONSOLE };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+const box = root.querySelector(".agent-answer");
+if (!box) throw new Error("an old run shows no conversation box");
+const conv = (box.textContent || "").replace(/\s+/g, " ").trim();
+if (!conv.includes("The poem is done.")) throw new Error("the agent's words are missing: " + conv.slice(0, 300));
+if (root.querySelector(".session-who")) throw new Error("an old run wears a You line no run was sent with");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }

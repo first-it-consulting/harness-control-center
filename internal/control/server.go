@@ -1675,14 +1675,10 @@ func (s *Server) harness(w http.ResponseWriter, r *http.Request) {
 		writeError(w, statusFor(err), err)
 		return
 	}
-	// A run is read back from its console alone, and the console never
-	// carries the prompt: the record view opens with the run's prompt as its
-	// first message, so the prompt travels with the check.
-	resp := map[string]any{"yaml": string(data), "check": s.checkDoc(string(data))}
-	if h, err := spec.Parse(data); err == nil && h.Spec.Prompt != "" {
-		resp["prompt"] = h.Spec.Prompt
-	}
-	writeJSON(w, http.StatusOK, resp)
+	// The prompt travels with the job, not with the harness: the record
+	// view opens a run with the prompt that run was submitted with, so a
+	// harness edited since does not put words in its runs' mouths.
+	writeJSON(w, http.StatusOK, map[string]any{"yaml": string(data), "check": s.checkDoc(string(data))})
 }
 
 // saveBody is a harness to save. Replaces, when sent, names the harness

@@ -81,6 +81,12 @@ type Job struct {
 	// started: the UI says "Supervised by" from the job, not from a harness
 	// that may have been edited since.
 	Supervisor string `json:"supervisor,omitempty"`
+	// Prompt is the prompt this job ran with, as the harness held it at
+	// submit: the record view of a finished run shows the words that were
+	// actually sent, not whatever the harness says after an edit. The same
+	// reason Supervisor is here: the record must not lie about history. A
+	// job stored before this field exists has no prompt and shows none.
+	Prompt string `json:"prompt,omitempty"`
 	// Tools are the packages this job's agent installs, as
 	// name@version, resolved when the job was built.
 	Tools []string `json:"tools,omitempty"`

@@ -502,7 +502,8 @@ func TestFileStore(t *testing.T) {
 	dir := t.TempDir()
 	log := slog.New(slog.DiscardHandler)
 	s := NewFileStore(dir, log)
-	j := runner.Job{ID: "job-1", Harness: "h", State: runner.StateSucceeded, Created: time.Unix(1700000000, 0).UTC()}
+	j := runner.Job{ID: "job-1", Harness: "h", State: runner.StateSucceeded, Created: time.Unix(1700000000, 0).UTC(),
+		Prompt: "write me a poem"}
 	if err := s.Save(j); err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +523,8 @@ func TestFileStore(t *testing.T) {
 	}
 	_ = os.MkdirAll(filepath.Join(dir, "jobs", "Not_An_ID"), 0o700)
 	jobs, err := s.Load()
-	if err != nil || len(jobs) != 1 || jobs[0].Error != "updated" || !jobs[0].Created.Equal(j.Created) {
+	if err != nil || len(jobs) != 1 || jobs[0].Error != "updated" || !jobs[0].Created.Equal(j.Created) ||
+		jobs[0].Prompt != "write me a poem" {
 		t.Fatalf("Load = %+v, %v", jobs, err)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "jobs", "job-1")); len(entries) != 1 {

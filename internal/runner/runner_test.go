@@ -174,6 +174,22 @@ func TestSubmitRunsToSuccessWithFullEventTrail(t *testing.T) {
 	}
 }
 
+// TestSubmitRecordsThePromptItRanWith pins the job's record of the words it
+// was submitted with: the record view of a finished run shows them, so a
+// harness edited since cannot put words in its runs' mouths.
+func TestSubmitRecordsThePromptItRanWith(t *testing.T) {
+	p := newFakeProvider()
+	r := newRunner(t, p, 1)
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := waitState(t, r, id, StateSucceeded)
+	if j.Prompt != "hi" {
+		t.Errorf("job prompt = %q, want %q", j.Prompt, "hi")
+	}
+}
+
 func TestOutcomesMapToStates(t *testing.T) {
 	tests := []struct {
 		name    string

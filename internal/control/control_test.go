@@ -503,18 +503,12 @@ func TestLibrary(t *testing.T) {
 		t.Errorf("list = %+v", list)
 	}
 	var got struct {
-		YAML   string `json:"yaml"`
-		Check  Check  `json:"check"`
-		Prompt string `json:"prompt"`
+		YAML  string `json:"yaml"`
+		Check Check  `json:"check"`
 	}
 	ts.do(http.MethodGet, "/api/harnesses/hello", nil, &got)
 	if got.YAML != okHarness || !got.Check.Valid || len(got.Check.Explain) == 0 {
 		t.Errorf("get = %+v", got)
-	}
-	// The record view opens a run with its prompt: the page reads it here,
-	// because the console never carries it.
-	if got.Prompt != "hi" {
-		t.Errorf("get prompt = %q, want %q", got.Prompt, "hi")
 	}
 	for _, name := range []string{"..%2Fcontrol", "Hello", "a_b"} {
 		if code := ts.do(http.MethodGet, "/api/harnesses/"+name, nil, &map[string]any{}); code == http.StatusOK {
