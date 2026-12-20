@@ -8872,12 +8872,17 @@ const DOC = {
 };
 let doc = JSON.parse(JSON.stringify(DOC));
 const puts = [];
+const svc = [];
 const api = async (method, path, body) => {
   if (method === "GET" && path === "/api/preferences") return JSON.parse(JSON.stringify(doc));
   if (method === "PUT" && path === "/api/preferences") {
     puts.push(JSON.parse(JSON.stringify(body)));
     doc = { ...JSON.parse(JSON.stringify(body)), rev: doc.rev + 1 };
     return JSON.parse(JSON.stringify(doc));
+  }
+  if (path === "/api/service") {
+    svc.push(method + " " + path);
+    return method === "GET" ? { supported: true, installed: false } : { supported: true, installed: true };
   }
   throw new Error("unexpected call " + method + " " + path);
 };
@@ -8913,9 +8918,21 @@ const h1 = byTag(head, "h1")[0];
 if (!h1 || h1.textContent !== "Preferences") throw new Error("the head is not titled Preferences");
 const cards = byTag(root, "div").filter((d) => cls(d).includes("card"));
 const cardOf = (title) => cards.find((c) => hasText(c, title));
-for (const t of ["Times and dates", "The page", "Desktop notices"]) {
+for (const t of ["Times and dates", "The page", "Desktop notices", "Always within reach"]) {
   if (!cardOf(t)) throw new Error("the card " + t + " is missing");
 }
+// The stay-up switch moved here from the Devices page: it POSTs on change,
+// outside the save bar's flow.
+await settle();
+const checkLabel = byTag(root, "label").find((l) => cls(l) === "check");
+if (!checkLabel) throw new Error("the stay-up switch has no checkbox");
+const keepBox = byTag(checkLabel, "input")[0];
+if (!keepBox) throw new Error("the stay-up switch has no checkbox");
+if (keepBox.checked) throw new Error("the switch shows installed while it is not");
+(keepBox.listeners.change || []).forEach((f) => f());
+await settle();
+if (!svc.includes("GET /api/service")) throw new Error("the switch never read the service");
+if (!svc.includes("POST /api/service")) throw new Error("the switch did not POST");
 
 // Every control wears the document the server answered.
 const selOf = (label) => byTag(root, "select").find((s) => s.getAttribute("aria-label") === label);
@@ -9389,13 +9406,9 @@ const walk = (el, out = []) => {
   return out;
 };
 if (!root.textContent.includes("AA:BB")) throw new Error("the CA fingerprint is missing");
-if (!root.textContent.includes("Start the Control Center with this Mac")) throw new Error("no stay-up switch");
-const cb = walk(root).find((e) => e.tagName === "input" && e.attrs.type === "checkbox");
-if (!cb) throw new Error("the switch has no checkbox");
-if (cb.checked) throw new Error("the switch shows installed while it is not");
-(cb.listeners.change || []).forEach((f) => f());
-await new Promise((r) => setTimeout(r, 0));
-if (!calls.includes("POST /api/service")) throw new Error("the switch did not POST");
+// The stay-up switch moved to the Preferences page; the Devices page no
+// longer offers it.
+if (root.textContent.includes("Start the Control Center with this Mac")) throw new Error("the stay-up switch is still on the Devices page");
 // The paired devices wear their own tab: switch to it, then the list.
 const devTab = walk(root).find((e) => e.tagName === "button" && e.textContent === "Paired devices");
 if (!devTab) throw new Error("the paired devices have no tab of their own");
@@ -9503,10 +9516,11 @@ if (!section || !(section.className || "").includes("devices-root")) throw new E
 const h1 = walk(root).find((e) => e.tagName === "h1");
 if (!h1 || h1.textContent !== "Devices") throw new Error("the head is not titled");
 if (!text(root).includes("never port-forward")) throw new Error("the lead does not warn about the internet");
-for (const t of ["Remote access", "Always within reach", "The certificate a phone must trust",
+for (const t of ["Remote access", "The certificate a phone must trust",
   "Add a device", "This address answers to"]) {
   if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
 }
+if (text(root).includes("Start the Control Center with this Mac")) throw new Error("the stay-up switch moved to Preferences and should not be on the Devices page");
 if (!text(root).includes("AA:BB")) throw new Error("the CA fingerprint is missing");
 if (!text(root).includes("mac.local")) throw new Error("the answers-to list is missing");
 // The paired devices wear their own tab: switch to it, then the list.
@@ -9566,6 +9580,9 @@ await devicesView(ui, "nonsense");
 await new Promise((r) => setTimeout(r, 0));
 if (hasTable()) throw new Error("an unknown tab did not fall back to Remote access");
 if (!root.textContent.includes("Address to serve https on")) throw new Error("the fallback is not Remote access");
+// The bogus address is rewritten to the tab that actually opened, so the
+// address never lies about the tab it shows.
+if (globalThis.history.url !== "#/devices/remote") throw new Error("the bogus address was not rewritten: " + globalThis.history.url);
 console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
 }

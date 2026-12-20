@@ -238,7 +238,52 @@ function render(ui, root, head, saved) {
   });
   if (ui.deviceName) bar.setBlocked(true);
 
-  const form = h("form", { class: "stack" }, times, page, notices, bar.el);
+  // The "start with this Mac" switch lives here now, as its own card: it is
+  // a live control (it POSTs on change), not a saved preference, and a
+  // computer act, so a phone is not offered it.
+  const form = h("form", { class: "stack" }, times, page, notices,
+    ...(ui.deviceName ? [] : [keepUpCard(ui)]), bar.el);
   set(root, head, example, form);
   paintExample();
+}
+
+// keepUpCard is the "start with this Mac" switch: the Control Center as a
+// login service, so a phone finds it after a reboot. It POSTs on change and
+// is not part of the saved document, so it sits outside the save bar's flow.
+// On a system without a service manager the switch says how that system does
+// it instead of pretending.
+function keepUpCard(ui) {
+  const { h, api, set, fail, say } = ui;
+  const body = h("p", { class: "muted" }, "Loading…");
+  const load = async () => {
+    let st;
+    try {
+      st = await api("GET", "/api/service");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    if (!st.supported) {
+      set(body, h("p", { class: "muted" }, "This system keeps services differently. Run \"hcc control install\" to see how."));
+      return;
+    }
+    const box = h("input", { type: "checkbox" });
+    box.checked = st.installed;
+    box.addEventListener("change", async () => {
+      try {
+        const next = await api("POST", "/api/service", { on: box.checked });
+        say(next.installed
+          ? "The Control Center now starts with this Mac."
+          : "It will no longer start by itself.");
+      } catch (err) {
+        box.checked = !box.checked;
+        fail(err);
+      }
+    });
+    set(body,
+      h("label", { class: "check" }, box, "Start the Control Center with this Mac"),
+      h("p", { class: "muted" }, "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too."));
+  };
+  load();
+  return card(h, "Always within reach", body);
 }

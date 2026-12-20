@@ -39,8 +39,11 @@ export async function devicesView(ui, tab) {
   }
   // The tab rides in the address (#/devices/<id>), so a reload or the back
   // button lands on the tab the person left on. A bare #/devices - or a tab
-  // the page does not know - opens Remote access.
+  // the page does not know - opens Remote access, and the address is
+  // rewritten to the tab that actually opened, so it never lies about the
+  // tab it is showing.
   const active = TABS.some((t) => t.id === tab) ? tab : "remote";
+  if (tab !== active) history.replaceState(null, "", "#/devices/" + active);
   render(ui, root, head, st, active);
 }
 
@@ -162,7 +165,6 @@ function render(ui, root, head, st, active) {
       h("div", { class: "actions" },
         h("button", { class: "primary", onclick: save }, "Save"),
         st.listen ? h("button", { onclick: async () => { listen.value = ""; await save(); } }, "Turn off") : null)),
-    keepUpCard(ui),
     st.running && st.ownCA ? card(h, "The certificate a phone must trust",
       h("p", {}, "Fingerprint: ", h("code", {}, st.fingerprint)),
       h("p", { class: "muted" }, "The pairing page offers the certificate for download. Check the fingerprint against this screen on the phone before trusting it."),
@@ -188,45 +190,6 @@ function render(ui, root, head, st, active) {
   set(root, head, tabbar, ...(active === "paired" ? [devicesCard(ui)] : cards));
 }
 
-// The phone only finds the Control Center if it is running. On a Mac hcc
-// can install a login agent for that; elsewhere the switch says how that
-// system does it instead of pretending.
-function keepUpCard(ui) {
-  const { h, api, set, fail, say } = ui;
-  const body = h("p", { class: "muted" }, "Loading…");
-  const load = async () => {
-    let st;
-    try {
-      st = await api("GET", "/api/service");
-    } catch (err) {
-      fail(err);
-      return;
-    }
-    if (!st.supported) {
-      set(body, h("p", { class: "muted" }, "This system keeps services differently. Run \"hcc control install\" to see how."));
-      return;
-    }
-    const box = h("input", { type: "checkbox" });
-    box.checked = st.installed;
-    box.addEventListener("change", async () => {
-      try {
-        const next = await api("POST", "/api/service", { on: box.checked });
-        say(next.installed
-          ? "The Control Center now starts with this Mac."
-          : "It will no longer start by itself.");
-      } catch (err) {
-        box.checked = !box.checked;
-        fail(err);
-      }
-    });
-    set(body,
-      h("label", { class: "check" }, box, "Start the Control Center with this Mac"),
-      h("p", { class: "muted" }, "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too."));
-  };
-  load();
-  return card(h, "Always within reach", body);
-}
-
 // isAddr says whether a host is an address rather than a name (the
 // page's own quick check: a colon means IPv6, all digits and dots
 // means IPv4). Names get the "if your phone knows this machine by
@@ -236,12 +199,13 @@ function isAddr(host) {
 }
 
 function pairCard(ui, st) {
-  const { h, api, fail } = ui;
+  const { h, api, fail, say } = ui;
   const out = h("div", {});
   let timer = null;
   const make = async () => {
     try {
       const pc = await api("POST", "/api/remote/paircode");
+      say("A pairing code is on the screen; it works once, for five minutes.");
       if (timer) clearInterval(timer);
       btn.textContent = "New code";
       // The code the way a person reads it off the screen: large and in
