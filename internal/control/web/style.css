@@ -1408,6 +1408,10 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
 /* The model is a value, not a label: it keeps the text colour even in the
    mono face. */
 .agent-kv .mono { color: var(--text); }
+/* The model name can run long: it wears an ellipsis in the card's column and
+   the whole name in its title. min-width: 0 lets a grid item shrink below
+   its content, which is what lets the ellipsis bite. */
+.agent-kv .agent-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-budget-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .agent-bar { height: 6px; border-radius: 4px; background: var(--border); overflow: hidden;
   margin: 6px 0 4px; }

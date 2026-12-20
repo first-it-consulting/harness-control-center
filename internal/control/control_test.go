@@ -560,6 +560,29 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// The agent page names the model before there is a run to report one, so the
+// check carries the model the harness itself names - and carries none when it
+// names none.
+func TestCheckCarriesTheModelName(t *testing.T) {
+	ts := newTestServer(t)
+	var c Check
+	withModel := strings.Replace(okHarness, "prompt: hi",
+		"prompt: hi\n  model:\n    name: ddalcu/Qwen4-35B-A3B\n    endpoint: http://mac.home:11234\n"+
+			"  permissions:\n    network:\n      egress:\n        - host: mac.home\n          ports: [11234]", 1)
+	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": withModel}, &c)
+	if !c.Valid {
+		t.Fatalf("check = %+v", c)
+	}
+	if c.Model != "ddalcu/Qwen4-35B-A3B" {
+		t.Errorf("the check does not carry the model name: %q", c.Model)
+	}
+	var none Check
+	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": okHarness}, &none)
+	if none.Model != "" {
+		t.Errorf("an agent that names no model carries one: %q", none.Model)
+	}
+}
+
 func TestConfig(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "control.yaml")

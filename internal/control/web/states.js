@@ -19,6 +19,10 @@ const PLAIN = {
   timed_out: "ran out of time",
   over_budget: "ran out of budget",
   cancelled: "stopped",
+  // not_run is not a run's state: it is what an agent that has never run is
+  // called on screen, so the agent's side card says "not run yet" in a
+  // neutral pill instead of "unknown" when there is no run to describe.
+  not_run: "not run yet",
 };
 
 export function plainState(state) {

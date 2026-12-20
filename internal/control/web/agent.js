@@ -978,12 +978,21 @@ export function agentView(deps, opts) {
     // page's CSP takes styles only from its own sheets.
     const fill = h("i");
     fill.style.width = width + "%";
+    // A never-run agent is not "unknown": its own spec already says where it
+    // would run and with which model, so the card names them instead of
+    // claiming nobody can tell. The model wears an ellipsis with the whole
+    // name in the title when it is too long for the card.
+    const specTarget = hasCheck && c ? c.target : "";
+    const specModel = hasCheck && c ? c.model : "";
+    const modelName = (j && j.model) || specModel;
     side.replaceChildren(
       card(h, "This session",
         h("div", { class: "agent-kv" },
-          h("span", {}, "State"), h("span", {}, statePill(h, j ? j.state : "unknown")),
-          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || "unknown"),
-          h("span", {}, "Model"), h("span", { class: "mono" }, (j && j.model) || "not known until a run reports it"),
+          h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state) : statePill(h, "not_run")),
+          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || specTarget || "unknown"),
+          h("span", {}, "Model"), modelName
+            ? h("span", { class: "mono agent-model", title: modelName }, modelName)
+            : h("span", { class: "mono" }, "not known until a run reports it"),
           h("span", {}, "Started"), h("span", {}, j && j.started ? fmtWhen(j.started) : "-"),
           // The mockup's card has no supervised case; when there is one, the
           // page still says who decides for this agent.
@@ -1102,12 +1111,15 @@ export function agentView(deps, opts) {
           h("summary", {}, "Technical log (sandbox console)"),
           h("p", { class: "muted" }, "Everything the sandbox printed while it ran, including the virtual machine starting. Control characters are shown visibly."),
           consoleText));
-    } else {
-      kids.push(...(j ? results(j) : []));
+    } else if (j) {
+      kids.push(...results(j));
       kids.push(h("h2", {}, "Console"),
         h("p", { class: "muted" }, "What the sandbox printed while it ran. Control characters are shown visibly."),
         consoleText);
     }
+    // A never-run agent has no console to read: the dark "No run to read."
+    // box and the sentence below it said the same thing twice, so the box is
+    // left out and only the sentence stands.
     if (!j) {
       // Never run is not the same as nowhere to run: with a reachable runner
       // the page says the run has not happened yet and where it would go,

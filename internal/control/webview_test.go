@@ -804,6 +804,60 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// A never-run agent's side card is not "unknown": the spec already says where
+// it would run and with which model, so the card names them, the model wears
+// the whole name in its title, and the conversation shows its one sentence
+// instead of an empty console box that said the same thing.
+func TestAgentNeverRunSideCard(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const MODEL = "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit";
+const CHECK = { valid: true, name: "my agent", target: "local", model: MODEL,
+  risk: "medium", reasons: [], explain: [], trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+
+// The side card's "This session" rows, read as label/value pairs.
+const kv = walk(root).find((c) => c.className && String(c.className).split(" ").includes("agent-kv"));
+if (!kv) throw new Error("the side card has no key-value rows");
+const cells = kv.childNodes;
+const cellAfter = (label) => {
+  for (let i = 0; i < cells.length - 1; i++) if (say(cells[i]) === label) return cells[i + 1];
+  return null;
+};
+const stateCell = cellAfter("State");
+if (!stateCell || say(stateCell) !== "not run yet") throw new Error("the State row is not 'not run yet': " + (stateCell ? say(stateCell) : "missing"));
+if (say(cellAfter("Runner")) !== "local") throw new Error("the Runner row is not the spec target: " + say(cellAfter("Runner")));
+const modelCell = cellAfter("Model");
+if (!modelCell || say(modelCell) !== MODEL) throw new Error("the Model row is not the spec model: " + (modelCell ? say(modelCell) : "missing"));
+if (modelCell.getAttribute("title") !== MODEL) throw new Error("the Model row does not carry the whole name in its title");
+// The never-run conversation shows the one sentence, not the empty console box.
+const text = say(root);
+if (text.includes("No run to read.")) throw new Error("the never-run page still shows the empty console box");
+if (!text.includes("Not run yet. Run now starts it on local.")) throw new Error("the one sentence is missing: " + text);
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
 // TestAgentsListUsesTheTable checks the list of every agent as the mockup
 // draws it: the figures, the tabs, the search and the filters, the table
 // with its pills, risk badges and mono model names, problems first, a row

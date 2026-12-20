@@ -1290,10 +1290,14 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 
 // Check is what the UI shows before a harness may start.
 type Check struct {
-	Valid   bool     `json:"valid"`
-	Errors  []string `json:"errors,omitempty"`
-	Name    string   `json:"name,omitempty"`
-	Target  string   `json:"target,omitempty"`
+	Valid  bool     `json:"valid"`
+	Errors []string `json:"errors,omitempty"`
+	Name   string   `json:"name,omitempty"`
+	Target string   `json:"target,omitempty"`
+	// Model is the identifier of the model the harness runs, from its own
+	// spec: the agent page names it before there is a run to report one, the
+	// way the agents list already does. Empty when the harness names none.
+	Model   string   `json:"model,omitempty"`
 	Risk    string   `json:"risk,omitempty"`
 	Reasons []string `json:"reasons,omitempty"`
 	Explain []string `json:"explain,omitempty"`
@@ -1338,7 +1342,11 @@ func checkHarness(yamlDoc string) (Check, *spec.Harness) {
 		return Check{Errors: splitErrors(err)}, nil
 	}
 	risk, why := e.Risk()
-	c := Check{Valid: true, Name: h.Metadata.Name, Target: h.Spec.Target, Risk: risk.String(), Reasons: why,
+	var model string
+	if h.Spec.Model != nil {
+		model = h.Spec.Model.Name
+	}
+	c := Check{Valid: true, Name: h.Metadata.Name, Target: h.Spec.Target, Model: model, Risk: risk.String(), Reasons: why,
 		Explain: e.Explain(), Reach: e.Reach(), MaxCostUSD: h.Spec.Budget.MaxCostUSD, MaxTokens: h.Spec.Budget.MaxTokens}
 	switch {
 	case h.Spec.Trigger.Schedule != "":
