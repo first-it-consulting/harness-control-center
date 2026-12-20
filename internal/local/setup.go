@@ -74,6 +74,10 @@ var releaseFiles = map[string]target{
 	"vz-claude-code-arm64.ext4.gz":       {"claude-code/rootfs.ext4", true},
 	"vz-claude-code-tools-arm64.ext4.gz": {"claude-code/tools.ext4", true},
 	"vz-claude-code-tools-arm64.txt":     {"claude-code/tools.txt", false},
+	// The harness manifest (catalogue phase 1): which harness and version
+	// the image carries. Not compressed, and optional: releases from before
+	// the manifest do not have it, and the runner reports no version then.
+	"vz-claude-code-harnesses-arm64.json": {"claude-code/harnesses.json", false},
 }
 
 const claudeImageFile = "vz-claude-code-arm64.ext4.gz"
@@ -216,7 +220,11 @@ func (o *Options) installImages(ctx context.Context, update func(Step)) (string,
 		fetched++
 	}
 	for name := range releaseFiles {
-		if name != "vz-claude-code-tools-arm64.ext4.gz" && name != "vz-claude-code-tools-arm64.txt" && next.Files[name] == "" {
+		switch name {
+		case "vz-claude-code-tools-arm64.ext4.gz", "vz-claude-code-tools-arm64.txt", "vz-claude-code-harnesses-arm64.json":
+			continue // optional: tool-less builds and older releases lack them
+		}
+		if next.Files[name] == "" {
 			return "", fmt.Errorf("this release has no %s", name)
 		}
 	}

@@ -53,6 +53,10 @@ if [[ -f $BUILD/claude-code/tools.ext4 ]]; then
 	pack claude-code/tools.ext4 vz-claude-code-tools-arm64.ext4.gz
 	cp "$BUILD/claude-code/tools.txt" "$OUT/vz-claude-code-tools-arm64.txt"
 fi
+# The harness manifest: the release image itself carries no Claude Code (the
+# user's machine adds it at the pinned version), but the manifest names the
+# harness and the version this release pins, so the runner can report it.
+printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" >"$OUT/vz-claude-code-harnesses-arm64.json"
 cp "$BUILD/kernel/config" "$OUT/vz-kernel-arm64.config"
 cp "$CACHE/linux-$KERNEL_VERSION.tar.xz" "$OUT/linux-$KERNEL_VERSION.tar.xz"
 (cd "$OUT" && for f in vz-*; do

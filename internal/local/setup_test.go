@@ -79,6 +79,7 @@ type setupFixture struct {
 	say      string
 	steps    []Step
 	pkg      []byte
+	files    []File
 }
 
 func newSetup(t *testing.T) *setupFixture {
@@ -94,9 +95,10 @@ func newSetup(t *testing.T) *setupFixture {
 	}
 	var files []File
 	for name, content := range map[string][]byte{
-		"vz-kernel-arm64.gz":           gz(t, []byte("kernel")),
-		"vz-base-arm64.ext4.gz":        gz(t, []byte("base")),
-		"vz-claude-code-arm64.ext4.gz": gz(t, []byte("claude-code image")),
+		"vz-kernel-arm64.gz":                  gz(t, []byte("kernel")),
+		"vz-base-arm64.ext4.gz":               gz(t, []byte("base")),
+		"vz-claude-code-arm64.ext4.gz":        gz(t, []byte("claude-code image")),
+		"vz-claude-code-harnesses-arm64.json": []byte(`[{"name":"claude-code","version":"9.9.9"}]`),
 	} {
 		if err := os.WriteFile(filepath.Join(f.release, name), content, 0o600); err != nil {
 			t.Fatal(err)
@@ -104,6 +106,7 @@ func newSetup(t *testing.T) *setupFixture {
 		s := sha256.Sum256(content)
 		files = append(files, File{Name: name, SHA256: hex.EncodeToString(s[:])})
 	}
+	f.files = files
 	npm := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(f.pkg) }))
 	t.Cleanup(npm.Close)
 	s := sha512.Sum512(f.pkg)
@@ -119,7 +122,7 @@ func newSetup(t *testing.T) *setupFixture {
 			return &vm{mc: mc, say: f.say, done: make(chan struct{})}, nil
 		},
 		supported:  func() error { return nil },
-		images:     func() ([]File, error) { return files, nil },
+		images:     func() ([]File, error) { return f.files, nil },
 		claude:     &claudePin{Version: "9.9.9", URL: npm.URL + "/claude.tgz", Integrity: Check("sha512-" + base64.StdEncoding.EncodeToString(s[:]))},
 		waitRunner: func(context.Context, string) error { return nil },
 	}
@@ -182,6 +185,35 @@ func TestUpSetsEverythingUp(t *testing.T) {
 		if s := f.final(id); s.State != "done" {
 			t.Errorf("step %s: %+v", id, s)
 		}
+	}
+}
+
+func TestUpInstallsTheHarnessManifest(t *testing.T) {
+	f := newSetup(t)
+	if err := Up(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(f.opts.Layout.images(), "claude-code", "harnesses.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `[{"name":"claude-code","version":"9.9.9"}]`; string(got) != want {
+		t.Errorf("harnesses.json = %s, want %s", got, want)
+	}
+}
+
+func TestUpWithoutTheHarnessManifest(t *testing.T) {
+	f := newSetup(t)
+	// A release from before the manifest: its file list has no such asset,
+	// and setup must still work, reporting no harness version.
+	f.files = slices.DeleteFunc(f.files, func(x File) bool {
+		return x.Name == "vz-claude-code-harnesses-arm64.json"
+	})
+	if err := Up(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(f.opts.Layout.images(), "claude-code", "harnesses.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("harnesses.json for a release without the asset: %v", err)
 	}
 }
 
