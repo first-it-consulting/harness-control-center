@@ -9383,7 +9383,6 @@ const walk = (el, out = []) => {
   }
   return out;
 };
-if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
 if (!root.textContent.includes("AA:BB")) throw new Error("the CA fingerprint is missing");
 if (!root.textContent.includes("Start the Control Center with this Mac")) throw new Error("no stay-up switch");
 const cb = walk(root).find((e) => e.tagName === "input" && e.attrs.type === "checkbox");
@@ -9392,6 +9391,13 @@ if (cb.checked) throw new Error("the switch shows installed while it is not");
 (cb.listeners.change || []).forEach((f) => f());
 await new Promise((r) => setTimeout(r, 0));
 if (!calls.includes("POST /api/service")) throw new Error("the switch did not POST");
+// The paired devices wear their own tab: switch to it, then the list.
+const devTab = walk(root).find((e) => e.tagName === "button" && e.textContent === "Paired devices");
+if (!devTab) throw new Error("the paired devices have no tab of their own");
+devTab.click();
+await new Promise((r) => setTimeout(r, 0));
+await new Promise((r) => setTimeout(r, 0));
+if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
 const remove = walk(root).find((e) => e.tagName === "button" && e.textContent === "Remove");
 if (!remove) throw new Error("no Remove button");
 remove.click();
@@ -9492,15 +9498,21 @@ const h1 = walk(root).find((e) => e.tagName === "h1");
 if (!h1 || h1.textContent !== "Devices") throw new Error("the head is not titled");
 if (!text(root).includes("never port-forward")) throw new Error("the lead does not warn about the internet");
 for (const t of ["Remote access", "Always within reach", "The certificate a phone must trust",
-  "Add a device", "This address answers to", "Paired devices"]) {
+  "Add a device", "This address answers to"]) {
   if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
 }
+if (!text(root).includes("AA:BB")) throw new Error("the CA fingerprint is missing");
+if (!text(root).includes("mac.local")) throw new Error("the answers-to list is missing");
+// The paired devices wear their own tab: switch to it, then the list.
+const devTab = walk(root).find((e) => e.tagName === "button" && e.textContent === "Paired devices");
+if (!devTab) throw new Error("the paired devices have no tab of their own");
+devTab.click();
+await new Promise((r) => setTimeout(r, 0));
+await new Promise((r) => setTimeout(r, 0));
 const table = walk(root).find((e) => e.tagName === "table" && (e.className || "").includes("list-table"));
 if (!table) throw new Error("the paired devices are not a list table");
 if (!(table.className || "").includes("bare")) throw new Error("the paired table wears a second frame inside its card");
 if (!text(table).includes("Pixel")) throw new Error("the paired device is not listed");
-if (!text(root).includes("AA:BB")) throw new Error("the CA fingerprint is missing");
-if (!text(root).includes("mac.local")) throw new Error("the answers-to list is missing");
 if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Remove")) throw new Error("no Remove button");
 console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})

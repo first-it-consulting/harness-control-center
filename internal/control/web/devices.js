@@ -1,5 +1,5 @@
 import { ask } from "./ask.js";
-import { card, listTable, pageHeader } from "./components.js";
+import { card, listTable, pageHeader, tabs } from "./components.js";
 import { fmtWhen } from "./format.js";
 // "Reach from other devices" (ADR-0024): the remote listener switch,
 // the pairing code with its QR, and the list of paired devices. Only
@@ -8,6 +8,13 @@ import { fmtWhen } from "./format.js";
 
 const LEAD = "Reach this Control Center from your own phone or laptop, on your own network or VPN — never port-forward it to the internet. Nothing is reachable from outside this Mac until you turn this on.";
 const UNKNOWN = "—";
+
+// The Devices page's two tabs: reaching the Control Center from other
+// devices, and the devices that have paired.
+const TABS = [
+  { id: "remote", label: "Remote access" },
+  { id: "devices", label: "Paired devices" },
+];
 
 export async function devicesView(ui) {
   if (ui.deviceName) {
@@ -28,7 +35,7 @@ export async function devicesView(ui) {
     fail(err);
     return;
   }
-  render(ui, root, head, st);
+  render(ui, root, head, st, "remote");
 }
 
 // From a phone this page is the list itself: names and times, this
@@ -112,7 +119,7 @@ function deviceTable(ui, devs, phone, reload) {
   }).el;
 }
 
-function render(ui, root, head, st) {
+function render(ui, root, head, st, active) {
   const { h, api, set, fail, say } = ui;
   const listen = h("input", { value: st.listen || "", placeholder: "192.168.1.10:7443", size: 24 });
   const hosts = h("input", { value: (st.hosts || []).join(", "), placeholder: "hcc.fritz.box (optional)", size: 32 });
@@ -128,7 +135,7 @@ function render(ui, root, head, st) {
         keyFile: key.value.trim(),
       });
       say(next.running ? "The remote listener is up." : "Remote access is off.");
-      render(ui, root, head, next);
+      render(ui, root, head, next, active);
     } catch (err) {
       fail(err);
     }
@@ -162,9 +169,12 @@ function render(ui, root, head, st) {
     st.running && (st.effectiveHosts || []).length > 0 ? card(h, "This address answers to",
       h("p", {}, (st.effectiveHosts || []).flatMap((x, i) => (i ? [", ", h("code", {}, x)] : [h("code", {}, x)]))),
       h("p", { class: "muted" }, "Your names, the address itself, and this Mac's own name — the same list the certificate names.")) : null,
-    devicesCard(ui),
   ].filter((x) => x);
-  set(root, head, ...cards);
+  // The paired devices wear their own tab: how the Control Center is
+  // reached and the devices that paired are two jobs, and stacking them
+  // made one long page.
+  const tabbar = tabs(h, TABS, active, (id) => render(ui, root, head, st, id));
+  set(root, head, tabbar, ...(active === "devices" ? [devicesCard(ui)] : cards));
 }
 
 // The phone only finds the Control Center if it is running. On a Mac hcc
