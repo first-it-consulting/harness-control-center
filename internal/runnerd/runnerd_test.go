@@ -619,6 +619,29 @@ func TestFileStoreKeepsSuperviseState(t *testing.T) {
 	}
 }
 
+// TestFileStoreKeepsRuntimeVersion: the harness version a job ran with is
+// part of the job's record, written when the job was submitted: a restored
+// job keeps the version it ran with, not whatever the runner's images carry
+// after a restart or an update.
+func TestFileStoreKeepsRuntimeVersion(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStore(dir, slog.New(slog.DiscardHandler))
+	j := runner.Job{ID: "job-11", Harness: "h", State: runner.StateRunning,
+		Created:        time.Unix(1700000000, 0).UTC(),
+		RuntimeVersion: &runner.HarnessVersion{Name: "claude-code", Version: "2.1.310"}}
+	if err := s.Save(j); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Load()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("Load = %d jobs, %v", len(jobs), err)
+	}
+	got := jobs[0].RuntimeVersion
+	if got == nil || *got != (runner.HarnessVersion{Name: "claude-code", Version: "2.1.310"}) {
+		t.Errorf("RuntimeVersion = %+v, want claude-code 2.1.310", got)
+	}
+}
+
 func TestPruneOrphans(t *testing.T) {
 	dir := t.TempDir()
 	s := NewFileStore(dir, slog.New(slog.DiscardHandler))

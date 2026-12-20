@@ -310,6 +310,81 @@ func TestStatusReportsHarnesses(t *testing.T) {
 	}
 }
 
+func TestSubmitRecordsRuntimeVersion(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code", Version: "2.1.353"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job was not queued")
+	}
+	if j.RuntimeVersion == nil || *j.RuntimeVersion != (HarnessVersion{Name: "claude-code", Version: "2.1.353"}) {
+		t.Errorf("RuntimeVersion = %+v, want claude-code 2.1.353", j.RuntimeVersion)
+	}
+}
+
+func TestSubmitWithoutManifestRecordsNothing(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job was not queued")
+	}
+	if j.RuntimeVersion != nil {
+		t.Errorf("RuntimeVersion = %+v, want nil for an image without a manifest", *j.RuntimeVersion)
+	}
+}
+
+func TestSubmitRuntimeNotInManifest(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "other", Version: "1.0.0"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job was not queued")
+	}
+	if j.RuntimeVersion != nil {
+		t.Errorf("RuntimeVersion = %+v, want nil for a runtime the manifest does not list", *j.RuntimeVersion)
+	}
+}
+
 func TestToolsNotOfferedAreRejected(t *testing.T) {
 	p := newFakeProvider()
 	r := toolsRunner(t, p)

@@ -581,6 +581,21 @@ type enqueueOpts struct {
 	catalog map[string]*spec.Harness
 }
 
+// runtimeVersion returns the version the image carries for h's runtime, as
+// the image's harnesses.json manifest reported it at start (catalogue phase
+// 1), or nil: an image without a manifest, or one that does not list h's
+// runtime, records no version. Nothing is ever guessed, and the returned
+// entry is a copy: the job keeps the version it was submitted with even
+// after an update replaces what the images carry.
+func (r *Runner) runtimeVersion(h *spec.Harness) *HarnessVersion {
+	for _, e := range r.cfg.Harnesses[h.Spec.Sandbox.Image] {
+		if e.Name == h.Spec.Runtime {
+			return &e
+		}
+	}
+	return nil
+}
+
 // enqueue queues a checked harness as a job.
 func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	needsNet := needsNetwork(h)
@@ -719,7 +734,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
 			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil,
 			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog),
-			Tools: resolved, Prompt: h.Spec.Prompt},
+			Tools: resolved, Prompt: h.Spec.Prompt, RuntimeVersion: r.runtimeVersion(h)},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,

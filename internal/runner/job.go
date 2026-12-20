@@ -90,6 +90,13 @@ type Job struct {
 	// Tools are the packages this job's agent installs, as
 	// name@version, resolved when the job was built.
 	Tools []string `json:"tools,omitempty"`
+	// RuntimeVersion is the harness version this job ran with, as its
+	// image's harnesses.json manifest reported it when the job was
+	// submitted (catalogue phase 1). A job whose image has no manifest, or
+	// whose runtime the manifest does not list, has none: no version is
+	// ever guessed. A restored job keeps the version it ran with, not
+	// whatever the images carry after an update.
+	RuntimeVersion *HarnessVersion `json:"runtime,omitempty"`
 	// LastEvent is when a live session last said anything, so a list of
 	// sessions can be ordered and dated without reading every conversation.
 	LastEvent time.Time `json:"lastEvent,omitzero"`
