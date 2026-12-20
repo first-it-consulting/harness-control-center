@@ -959,7 +959,8 @@ const CONSOLE = [
 let sessionMounts = 0;
 const sessionView = (_d, path, job) => { sessionMounts++; return h("div", { class: "stub-session" }, "session-view " + job.id); };
 const api = async (method, path) => {
-  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  // The harness carries the run's prompt: the console never does.
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK, prompt: "Write me poem in german" };
   if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
   if (path === "/api/schedules") return { schedules: [], errors: {} };
@@ -993,8 +994,54 @@ if (!conv.includes("The poem is done.")) throw new Error("the agent's last words
 if (!conv.includes("used")) throw new Error("the tool call is not a row: " + conv.slice(0, 300));
 if (!conv.includes("Write")) throw new Error("the tool's name is missing: " + conv.slice(0, 300));
 if (!conv.includes("File created.")) throw new Error("the tool's result is missing: " + conv.slice(0, 300));
+// The run's own prompt is the first message, ahead of the agent's words,
+// wearing the live view's face for the person's words.
+const pi = conv.indexOf("Write me poem in german");
+const ai = conv.indexOf("I will write the poem.");
+if (pi < 0) throw new Error("the record view misses the run's prompt: " + conv.slice(0, 300));
+if (pi > ai) throw new Error("the prompt is not the first message: " + conv.slice(0, 300));
+const who = root.querySelector(".session-who");
+if (!who || (who.textContent || "").trim() !== "You") {
+  throw new Error("the prompt row wears no You label");
+}
 // No raw stream-json line is shown as the conversation.
 if (conv.includes('{"type"')) throw new Error("a raw stream-json line is shown as the conversation: " + conv.slice(0, 300));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestNeverRunAgentKeepsTheRecordShut pins the denied path of the prompt's
+// first message: an agent that never ran has no run to open with, so the
+// prompt does not open the record view for it and nothing crashes on the
+// absent job.
+func TestNeverRunAgentKeepsTheRecordShut(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "safe", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const api = async (method, path) => {
+  // The harness carries the prompt even though no run ever read it.
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK, prompt: "Write me poem in german" };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 30));
+if (root.querySelector(".agent-answer")) throw new Error("a never-run agent wears an answer section");
+if ((root.textContent || "").includes("Write me poem in german")) {
+  throw new Error("a never-run agent wears the prompt");
+}
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }

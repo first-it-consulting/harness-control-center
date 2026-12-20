@@ -1137,6 +1137,12 @@ export function agentView(deps, opts) {
     // instead of showing a wall of JSON; the raw lines stay in the technical
     // log below.
     const stream = streamEvents(consoleText.textContent);
+    // The console never carries the prompt: the run's own prompt is the
+    // first message the record view shows, the way the live conversation
+    // opens with the person's words. An agent that never ran has no run to
+    // open with: the record view stays shut for it.
+    const prompt = j ? ((doc && doc.prompt) || "") : "";
+    if (prompt) stream.unshift({ kind: "text", author: "user", text: prompt });
     if (stream.length || answer !== null) {
       // What the agent said, then what it made, then the machine noise - in
       // that order, because that is the order a person wants it in.
