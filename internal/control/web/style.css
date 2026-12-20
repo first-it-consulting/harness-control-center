@@ -1280,6 +1280,9 @@ dialog .form-stack > p.note { margin: 0; }
    dots pulse so the row never looks stalled, beside a timer that ticks. */
 .session-working { margin: 0; }
 .working-dots { display: inline-block; animation: hcc-pulse 1.4s ease-in-out infinite; }
+/* A turn stuck in its reasoning: the warning line and its way out, in the
+   waiting colour so it reads as "this needs you", not as a crash. */
+.session-stuck { margin: 0; color: var(--warn); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 @keyframes hcc-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }

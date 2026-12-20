@@ -1747,6 +1747,50 @@ console.log("OK");
 `, map[string]string{"SESSION_JS": "session.js"})
 }
 
+// TestSessionViewThinkingRowAndStuckHint pins the sign of life for a turn the
+// runtime reports as thinking: the working row wears the reasoning estimate
+// instead of the metered tokens, and two minutes of thinking without a word
+// adds the stuck line and its way out, which asks the same three-way question
+// as End session on a running turn.
+func TestSessionViewThinkingRowAndStuckHint(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+let state = "running";
+let thinking = { tokens: 2300, at: new Date().toISOString(), since: new Date().toISOString() };
+let asked = null;
+globalThis.onShowModal = (d) => { asked = d; };
+const api = async (method, path) => {
+  if (path.includes("/session")) return { events: [] };
+  return { state: state, usage: { inputTokens: 10970, outputTokens: 1, costKnown: false }, thinking: thinking };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: {}, thinking: thinking });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+// A turn the runtime reports as thinking wears the estimate, not the meter.
+if (!hasText(log, "thinking (≈2,300 tokens)")) throw new Error("a thinking turn should wear the estimate: " + log.textContent);
+if (hasText(log, "10,971 tokens")) throw new Error("the metered count must give way to the estimate: " + log.textContent);
+if (hasText(log, "No answer for 2 minutes")) throw new Error("a fresh turn is not stuck: " + log.textContent);
+// Two minutes of thinking with no word: the stuck line and its way out.
+thinking = { tokens: 4571, at: new Date().toISOString(), since: new Date(Date.now() - 3 * 60 * 1000).toISOString() };
+await timers[1]();
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "No answer for 2 minutes")) throw new Error("two minutes of thinking should say so: " + log.textContent);
+const btn = [...log.querySelectorAll(".pill-hit")].find((b) => b.textContent.trim() === "End now");
+if (!btn) throw new Error("the stuck row has no End now button: " + log.textContent);
+btn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!asked || !asked.textContent.includes("The agent is in the middle of a turn.")) {
+  throw new Error("End now on a stuck turn must ask the three-way: " + (asked ? asked.textContent : "no dialog"));
+}
+const cancel = [...asked.childNodes[1].childNodes].find((b) => b.textContent.trim() === "Cancel");
+if (!cancel) throw new Error("the three-way has no Cancel");
+cancel.click();
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
 // TestSessionViewStalledFetchDoesNotFreezeThePoll pins the client-side poll
 // timeout: a fetch that stops answering is aborted after pollTimeoutMs, the
 // poll guard is released, and the next tick asks again - the words still
@@ -7407,6 +7451,29 @@ console.log("OK");
 // mirror states it is in, lists the packages built into an image, and - the
 // part that keeps it a report and not a control - offers no way to delete
 // or prune anything.
+// fmtUsage must not claim a cut-short charge was used: the measured count
+// goes first and the bound a stream cut short is charged rides behind as
+// "up to ... not measured", with a title that says why.
+func TestFmtUsageKeepsTheCutShortChargeApart(t *testing.T) {
+	runViewTest(t, `
+const { fmtUsage, usageTitle, fmtNumber } = await import(new URL("__FORMAT_JS__"));
+const cut = { inputTokens: 10970, outputTokens: 32001, costUSD: 0, costKnown: false, unmeasured: 32000 };
+const got = fmtUsage(cut);
+if (!got.includes(fmtNumber(10971) + " tokens")) throw new Error("the measured count is not shown: " + got);
+if (!got.includes("+ up to " + fmtNumber(32000) + " not measured")) throw new Error("the charge is not kept apart: " + got);
+if (got.includes(fmtNumber(42971))) throw new Error("the charge must not be shown as used: " + got);
+const title = usageTitle(cut);
+if (!title.includes("stopped mid-answer")) throw new Error("the title must explain the charge: " + title);
+if (usageTitle(null) !== "" || usageTitle({ inputTokens: 1, outputTokens: 2 }) !== "") {
+  throw new Error("a usage with nothing cut short has no title");
+}
+if (fmtUsage({ inputTokens: 5, outputTokens: 7, costKnown: false }) !== "12 tokens") {
+  throw new Error("a clean usage reads plainly: " + fmtUsage({ inputTokens: 5, outputTokens: 7, costKnown: false }));
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
 func TestToolCacheCard(t *testing.T) {
 	runViewTest(t, `
 const { toolCacheCard } = await import(new URL("__TOOLCACHE_JS__"));

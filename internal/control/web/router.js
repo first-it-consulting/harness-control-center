@@ -104,7 +104,10 @@ export function resolveRoute(hash, views) {
     runs: () => views.runs(parts[1] || "", parts[2] || ""),
     dashboard: () => views.usage(),
     usage: () => views.redirect("#/dashboard"),
-    agent: () => views.agent(parts[1], parts[2], parts[3]),
+    // A fourth segment names the tab while a conversation is mounted
+    // (#/agent/<name>/<runner>/<id>/<tab>), so a deep link to one run
+    // survives a tab switch instead of losing the run to the tab.
+    agent: () => views.agent(parts[1], parts[2], parts[3], parts[4]),
     job: () => views.job(parts[1], parts[2]),
     harnesses: () => views.redirect("#/agents"),
     harness: () => views.harness(parts[1]),

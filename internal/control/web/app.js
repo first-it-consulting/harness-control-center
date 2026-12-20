@@ -385,7 +385,7 @@ function route() {
     agents: () => agentsPage(),
     runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, listTime, listTimeTip, plural, say }, f, r),
     usage: () => dashboardView({ h, api, set, show, every, fail, fmtTime, fmtWhen, fmtDuration, localPanel }),
-    agent: (r, j, s) => agentPage(r, j, s),
+    agent: (r, j, s, t) => agentPage(r, j, s, t),
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
     runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName }),
@@ -512,7 +512,7 @@ async function agentsPage() {
 // tab instead of mounting a second page over the first.
 let liveAgent = null;
 
-async function agentPage(harness, runner, id) {
+async function agentPage(harness, runner, id, tabHint) {
   if (!harness) {
     location.replace("#/agents");
     return;
@@ -522,7 +522,10 @@ async function agentPage(harness, runner, id) {
   const tabId = TAB_IDS.includes(runner) ? runner : "";
   const r = tabId ? "" : (runner || "");
   const j = tabId ? "" : (id || "");
-  const tab = tabId || "conversation";
+  // With a conversation mounted the tab rides in the fourth segment, so the
+  // run keeps its address across a tab switch instead of the tab taking the
+  // run's place (the deep link to one old run must survive).
+  const tab = tabId || (TAB_IDS.includes(tabHint) ? tabHint : "conversation");
   if (liveAgent && liveAgent.harness === harness && liveAgent.root.isConnected) {
     // The dispatch above lit the parent row and dropped the agent's own: a
     // tab deep link on the page already mounted puts the light back.

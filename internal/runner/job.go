@@ -60,6 +60,11 @@ type Job struct {
 	Finished time.Time `json:"finished,omitzero"` // zero until terminal
 	// Usage is the job's metered model usage (jobs with network access).
 	Usage *budget.Usage `json:"usage,omitempty"`
+	// Thinking is what a running turn's model is doing between words: the
+	// latest reasoning-token estimate the runtime reported and when it last
+	// moved. A turn that only thinks wears it, so a person sees a busy model
+	// and not a dead conversation. Absent until the runtime reports reasoning.
+	Thinking *Thinking `json:"thinking,omitempty"`
 	// Results is what the job handed back, once collected.
 	Results *Results `json:"results,omitempty"`
 	// Schedule is the schedule that started this job, if any.
@@ -87,6 +92,21 @@ type Job struct {
 	// restart must not hand a supervisor back approvals it already spent, or
 	// approving a person took away.
 	Supervise *SuperviseState `json:"supervise,omitempty"`
+}
+
+// Thinking is the live reasoning estimate of a running turn, carried on the
+// job from the runtime's system/thinking_tokens lines so the page can show a
+// model that is thinking instead of a conversation that says nothing. It is
+// a figure on the job, never a session event: a turn thinks in thousands of
+// lines and the conversation is not the place they go.
+type Thinking struct {
+	// Tokens is the latest estimated reasoning tokens.
+	Tokens int `json:"tokens"`
+	// At is when that estimate last arrived.
+	At time.Time `json:"at"`
+	// Since is when this turn's reasoning began: a turn that thinks for two
+	// minutes without a word may be stuck in it, and the page says so.
+	Since time.Time `json:"since"`
 }
 
 // SuperviseState is what a supervisor job has to remember about itself.

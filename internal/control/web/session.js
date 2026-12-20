@@ -25,6 +25,9 @@ export function sessionView(deps, jobPath, job, opts) {
   // The page's cue to read again: the runner moves the job the moment the
   // turn ends, so the words arriving carry that fact with them.
   const onTurnEnd = opts && opts.onTurnEnd;
+  // The page's cue that the person ended the session: the sidebar's agent
+  // row must drop its running word at once, as it does on a turn end.
+  const onEnded = opts && opts.onEnded;
   // A fetch that stops answering must not hold the poll guard for good: after
   // this long the request is aborted and the next tick asks again. The tests
   // lower it; production keeps the ten seconds.
@@ -40,6 +43,10 @@ export function sessionView(deps, jobPath, job, opts) {
   let ended = false;
   let state = job.state;
   let usage = job.usage;
+  // The model's live reasoning estimate, if the runtime reports one: a turn
+  // that only thinks wears it on the working row so a person sees a busy
+  // model, not a dead conversation.
+  let thinking = job.thinking;
   // When the turn started, for the working row's ticking timer.
   const startedAt = job.started ? new Date(job.started).getTime()
     : job.created ? new Date(job.created).getTime() : 0;
@@ -153,6 +160,7 @@ export function sessionView(deps, jobPath, job, opts) {
       // the working row must not keep ticking under a header that already
       // says stopped for the five seconds the next job poll would take.
       refreshJob().catch(lost);
+      if (onEnded) onEnded();
     } catch (err) {
       fail(err);
     }
@@ -225,11 +233,33 @@ export function sessionView(deps, jobPath, job, opts) {
   }
 
   function workingRow() {
-    const tokens = usage ? (usage.inputTokens || 0) + (usage.outputTokens || 0) : 0;
+    // A turn the runtime reports as thinking wears the reasoning estimate
+    // instead of the metered tokens: the estimate is what is happening now,
+    // the meter only knows what the request already charged for.
+    const tail = thinking && thinking.tokens
+      ? " · thinking (≈" + fmtNumber(thinking.tokens) + " tokens)"
+      : " · " + fmtNumber(usage ? (usage.inputTokens || 0) + (usage.outputTokens || 0) : 0) + " tokens";
     return h("p", { class: "session-working muted", "aria-live": "polite" },
       "The agent is working",
       h("span", { class: "working-dots", "aria-hidden": "true" }, "…"),
-      " ", elapsedText(), " · ", fmtNumber(tokens), " tokens");
+      " ", elapsedText(), tail);
+  }
+
+  // A turn that thinks for two minutes without a word may be stuck in its
+  // reasoning - the model server's endless-thinking case, where the stream
+  // keeps carrying estimates and never a sentence. The row then says so and
+  // offers the way out: the same End now that cancels a running turn.
+  const STUCK_MS = 2 * 60 * 1000;
+  function isStuck() {
+    if (!thinking || !thinking.tokens || !thinking.since) return false;
+    const since = new Date(thinking.since).getTime();
+    return !isNaN(since) && Date.now() - since >= STUCK_MS;
+  }
+
+  function stuckRow() {
+    return h("p", { class: "session-stuck" },
+      "No answer for 2 minutes — the model may be stuck in its reasoning.",
+      h("button", { class: "pill-hit", type: "button", onclick: endSession }, "End now"));
   }
 
   // What the log is showing, so a state flip can retire the working row at
@@ -242,9 +272,11 @@ export function sessionView(deps, jobPath, job, opts) {
     showingWorking = working;
     // replaceChildren takes nodes, one per argument: an array thrown at it
     // whole is a TypeError, and the conversation never appears.
-    log.replaceChildren(...(events.length === 0
-      ? [working ? workingRow() : h("p", { class: "muted" }, "Nothing said yet.")]
-      : events.map(row)));
+    const kids = events.length === 0
+      ? (working ? [workingRow(), ...(isStuck() ? [stuckRow()] : [])]
+        : [h("p", { class: "muted" }, "Nothing said yet.")])
+      : events.map(row);
+    log.replaceChildren(...kids);
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
 
@@ -305,6 +337,7 @@ export function sessionView(deps, jobPath, job, opts) {
       const j = await api("GET", jobPath, undefined, { signal: ctrl.signal });
       state = j.state;
       usage = j.usage;
+      thinking = j.thinking;
       done = TERMINAL.has(j.state);
       setControls();
       renderSide();

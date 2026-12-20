@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, jobDot, plainState } from "./states.js";
-import { fmtCost, fmtNumber, fmtUsage, fmtWhenSecs as fmtWhenSecsDefault, money } from "./format.js";
+import { fmtCost, fmtNumber, fmtUsage, fmtWhenSecs as fmtWhenSecsDefault, money, usageTitle } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
@@ -629,7 +629,12 @@ export function agentView(deps, opts) {
     paintChrome();
     if (tab === "settings") drawSettings();
     paintTabs(lastMine);
-    const want = "#/agent/" + encodeURIComponent(harness) + "/" + tab;
+    // With a conversation mounted the run keeps its address and the tab
+    // rides behind it, so a deep link to one old run survives the switch
+    // instead of the tab taking the run's place in the address.
+    const want = runner && id
+      ? "#/agent/" + encodeURIComponent(harness) + "/" + encodeURIComponent(runner) + "/" + encodeURIComponent(id) + "/" + tab
+      : "#/agent/" + encodeURIComponent(harness) + "/" + tab;
     if (location.hash !== want) {
       // The route answers the hash with a setTab for the tab the page is
       // already on, so nothing remounts; the flag keeps guardLeave quiet
@@ -845,7 +850,7 @@ export function agentView(deps, opts) {
         {
           key: "usage", label: "Usage",
           render: (j) => (j.usage
-            ? h("span", { class: "nowrap" }, fmtUsage(j.usage))
+            ? h("span", { class: "nowrap", title: usageTitle(j.usage) }, fmtUsage(j.usage))
             : h("span", {
                 class: "muted nowrap",
                 title: "No usage recorded: the job used no model, or the runner no longer has its details",
@@ -938,7 +943,13 @@ export function agentView(deps, opts) {
   function drawSide(c, j, hasCheck) {
     const reach = (hasCheck && c.reach) || { hosts: [] };
     const hosts = reach.hosts || [];
+    // The bar wears the conservative charge (measured plus the bound a cut
+    // stream is charged); the words wear the measured count and say how much
+    // of the charge was never measured, so a stopped run is not shown as
+    // having used tokens it may never have generated.
     const used = j && j.usage ? (j.usage.inputTokens || 0) + (j.usage.outputTokens || 0) : 0;
+    const unmeasured = j && j.usage ? (j.usage.unmeasured || 0) : 0;
+    const measured = used - unmeasured;
     const maxTokens = hasCheck ? c.maxTokens : 0;
     const maxCost = hasCheck ? c.maxCostUSD : 0;
     const width = maxTokens ? Math.min(100, Math.round((used / maxTokens) * 1000) / 10) : 0;
@@ -959,7 +970,8 @@ export function agentView(deps, opts) {
           j && j.supervisor ? h("span", {}, j.supervisor) : null)),
       card(h, "Budget",
         h("div", { class: "agent-budget-top" },
-          h("b", {}, fmtNumber(used) + " tokens"),
+          h("b", { title: usageTitle(j && j.usage) },
+            fmtNumber(measured) + " tokens" + (unmeasured > 0 ? " + up to " + fmtNumber(unmeasured) + " not measured" : "")),
           h("span", { class: "muted" }, maxTokens ? "of " + fmtNumber(maxTokens) : "no limit written")),
         h("div", { class: "agent-bar" }, fill),
         h("small", { class: "muted" }, [
@@ -1046,7 +1058,11 @@ export function agentView(deps, opts) {
             // runner moves the job the moment the turn ends, so the header
             // pill, the State card and the sidebar's row follow the words
             // in the same tick instead of a poll later.
-            { bare: true, onTurnEnd: () => { wakePage(); if (refreshSidebar) refreshSidebar(); } })));
+            { bare: true,
+              onTurnEnd: () => { wakePage(); if (refreshSidebar) refreshSidebar(); },
+              // Ending the session is the sidebar's cue too: its row drops
+              // the running word at once instead of on the next poll.
+              onEnded: () => { wakePage(); if (refreshSidebar) refreshSidebar(); } })));
       }
       return;
     }
@@ -1126,6 +1142,9 @@ export function agentView(deps, opts) {
         await api("POST", jobPath(j) + "/end");
         say("The session is ending.");
       }
+      // The sidebar's row drops the running word at once, as it does on a
+      // turn end and on End session.
+      if (refreshSidebar) refreshSidebar();
       await load();
     } catch (err) {
       fail(err);

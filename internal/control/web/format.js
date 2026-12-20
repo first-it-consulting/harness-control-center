@@ -298,9 +298,23 @@ export function fmtCost(usd) {
 // no usage recorded says so with the dash, never with a blank.
 export function fmtUsage(u) {
   if (!u) return "—";
-  let out = fmtNumber(u.inputTokens + u.outputTokens) + " tokens";
+  // The measured count is what the stream actually reported. A stream cut
+  // short is charged its request's maximum, a bound, not tokens anyone saw,
+  // so it rides behind as "up to ... not measured" and never as used.
+  const un = u.unmeasured || 0;
+  let out = fmtNumber(u.inputTokens + u.outputTokens - un) + " tokens";
+  if (un > 0) out += " + up to " + fmtNumber(un) + " not measured";
   if (u.costKnown) out += " (" + fmtCost(u.costUSD) + ")";
   return out;
+}
+
+// usageTitle explains the "not measured" part of fmtUsage: the answer was
+// stopped mid-stream and the charge is its request's maximum, a bound. Empty
+// when nothing was cut short, so a caller can pass it straight as a title.
+export function usageTitle(u) {
+  if (!u || !(u.unmeasured > 0)) return "";
+  return "The last answer was stopped mid-stream: up to " + fmtNumber(u.unmeasured) +
+    " tokens are charged as its request's maximum (stopped mid-answer); they are not counted as measured.";
 }
 
 // money is a price in dollars: two decimals under ten dollars ("$2.50"),

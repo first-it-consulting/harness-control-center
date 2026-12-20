@@ -42,6 +42,12 @@ type Usage struct {
 	// CostKnown is false when the model has no price: cost is then
 	// neither counted nor limited.
 	CostKnown bool `json:"costKnown"`
+	// Unmeasured is the part of OutputTokens the model never reported: a
+	// stream cut short is charged its request's max_tokens, the conservative
+	// bound, not a count. The budget counts it with the rest; a page keeps
+	// it apart so a stopped run is not shown as having used tokens it may
+	// never have generated.
+	Unmeasured int64 `json:"unmeasured,omitempty"`
 }
 
 // Meter tracks one job. It is safe for concurrent use.
@@ -112,13 +118,23 @@ func (m *Meter) Fail(reason string) {
 }
 
 // Record adds token counts (a whole response's, or a streamed increment).
-func (m *Meter) Record(input, output int64) {
-	if input < 0 || output < 0 {
+func (m *Meter) Record(input, output int64) { m.record(input, output, 0) }
+
+// RecordUnmeasured adds output tokens the model may have generated but did
+// not report: a stream cut short is charged its request's max_tokens, the
+// conservative bound. The budget counts them with the measured ones; Usage
+// keeps them apart so a page can say what was measured and what was only
+// charged for.
+func (m *Meter) RecordUnmeasured(output int64) { m.record(0, output, output) }
+
+func (m *Meter) record(input, output, unmeasured int64) {
+	if input < 0 || output < 0 || unmeasured < 0 {
 		return
 	}
 	m.mu.Lock()
 	m.usage.InputTokens = addSat(m.usage.InputTokens, input)
 	m.usage.OutputTokens = addSat(m.usage.OutputTokens, output)
+	m.usage.Unmeasured = addSat(m.usage.Unmeasured, unmeasured)
 	if m.price != nil {
 		m.usage.CostUSD += float64(input)/1e6*m.price.InputPerMTok + float64(output)/1e6*m.price.OutputPerMTok
 	}

@@ -93,6 +93,27 @@ func ParseClaudeLine(line []byte) ([]SessionEvent, error) {
 	}
 }
 
+// ParseThinking reads one stream line's reasoning estimate. The runtime
+// reports its thinking as system/thinking_tokens lines carrying
+// estimated_tokens; this returns that estimate and true for such a line and
+// false for anything else, including lines that are not stream events at all.
+// The estimate is a figure for the page's working row, never a session event:
+// a turn thinks in thousands of lines.
+func ParseThinking(line []byte) (int, bool) {
+	var msg struct {
+		Type    string `json:"type"`
+		Subtype string `json:"subtype"`
+		Tokens  int    `json:"estimated_tokens"`
+	}
+	if err := json.Unmarshal(line, &msg); err != nil {
+		return 0, false
+	}
+	if msg.Type != "system" || msg.Subtype != "thinking_tokens" || msg.Tokens <= 0 {
+		return 0, false
+	}
+	return msg.Tokens, true
+}
+
 // compactJSON prints a tool's input on one line, keys in the order Go
 // marshals them, so the same call always shows the same way.
 func compactJSON(raw json.RawMessage) string {

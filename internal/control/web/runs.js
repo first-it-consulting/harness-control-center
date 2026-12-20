@@ -13,6 +13,7 @@ import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./comp
 import { TERMINAL, plainState, why } from "./states.js";
 import { OPEN, isOpenSession, queuedReason, queuedWhy, startedAt } from "./slots.js";
 import { ask } from "./ask.js";
+import { usageTitle } from "./format.js";
 
 const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
 
@@ -221,7 +222,7 @@ export async function jobsView(ui, filter, runnerParam) {
         // words wrap at their spaces for the same reason the date does.
         sortValue: (j) => (j.usage ? j.usage.inputTokens + j.usage.outputTokens : -1),
         render: (j) => (j.usage
-          ? h("span", {}, fmtUsage(j.usage))
+          ? h("span", { title: usageTitle(j.usage) }, fmtUsage(j.usage))
           : h("span", {
               title: "No usage recorded: the job used no model, or the runner no longer has its details",
             }, fmtUsage(j.usage))),
