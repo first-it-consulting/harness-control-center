@@ -478,8 +478,7 @@ export function listTable(h, opts) {
     sels[f.id] = chip;
     return chip.el;
   });
-  // The trail is whatever the page puts at the right end of the tools row:
-  // the runners list says "Problems first" there, as its mockup does.
+  // The trail is whatever the page puts at the right end of the tools row.
   const tools = h("div", { class: "table-tools" }, opts.lead || null, search, ...filters, opts.trail || null);
 
   // The sign each sortable header wears, updated by draw(): a faint

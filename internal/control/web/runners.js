@@ -560,7 +560,6 @@ export async function runnersView(ui) {
     search: "",
     searchPlaceholder: "Search runners…",
     sortSigns: true,
-    trail: h("span", { class: "table-trail" }, "Problems first"),
     filters: [
       {
         id: "status", label: "Status:", value: "all",

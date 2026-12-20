@@ -172,7 +172,6 @@ export async function schedulesView(ui) {
     }, "Choose an agent to schedule"),
     searchPlaceholder: "Search schedules…",
     sortSigns: true,
-    trail: h("span", { class: "table-trail" }, "Problems first"),
     filters: [
       {
         id: "state", label: "State:", value: "all",

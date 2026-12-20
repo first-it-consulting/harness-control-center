@@ -189,7 +189,6 @@ export async function toolsView(ui, tab) {
   const agentsTable = listTable(h, {
     searchPlaceholder: "Search agents…",
     sortSigns: true,
-    trail: h("span", { class: "table-trail" }, "Problems first"),
     filters: [
       {
         id: "runner", label: "Runner:", value: "",
@@ -242,7 +241,6 @@ export async function toolsView(ui, tab) {
   const runnersTable = listTable(h, {
     searchPlaceholder: "Search runners…",
     sortSigns: true,
-    trail: h("span", { class: "table-trail" }, "Problems first"),
     filters: [
       {
         id: "mirror", label: "Mirror:", value: "all",
@@ -409,8 +407,8 @@ export async function toolsView(ui, tab) {
   const paint = () => {
     const byName = new Map(views.map((v) => [v.name, v]));
     const runnerRows = views.map((v) => ({ v, deny: denies.get(v.name) }));
-    // Problems first, then the name: the trail says so, and the order keeps
-    // it so without the reader having to sort.
+    // A runner whose mirror is a problem comes first, then the name, so the
+    // worst is on top without the reader having to sort.
     runnerRows.sort((a, b) => (mirrorProblem(a.v) ? 0 : 1) - (mirrorProblem(b.v) ? 0 : 1)
       || a.v.name.localeCompare(b.v.name));
     const none = views.length === 0;

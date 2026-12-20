@@ -9830,7 +9830,7 @@ if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")
   throw new Error("the notice does not name the runner: " + notice.textContent);
 }
 const table = root.childNodes[4];
-if (!table || !hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
+if (!table) throw new Error("the table is missing");
 const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
 let kept = rows();
 if (kept.length !== 5) throw new Error("there are " + kept.length + " rows, not 5");

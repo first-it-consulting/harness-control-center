@@ -775,7 +775,6 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    mockup does; the agents list keeps the signs for a hovered header. */
 .sorted-heads .th-sign { visibility: visible; opacity: 0.5; }
 .sorted-heads .th-sort:hover .th-sign, .sorted-heads .th-sign.on { opacity: 1; }
-.table-tools .table-trail { margin-left: auto; color: var(--muted); }
 
 /* --- the save bar (components.js): the foot of a long form, pinned to the
    bottom of the window while the form is taller than the screen. It reads
