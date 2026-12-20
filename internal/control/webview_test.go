@@ -746,6 +746,64 @@ func TestAgentPage(t *testing.T) {
 	runViewTest(t, agentBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// TestAgentNeverRunSaysWhereItWouldRun pins the never-run page: an agent
+// that has never run on a reachable runner says the run has not happened and
+// where it would go, and the meta names that runner - it does not claim no
+// runner is reachable. Only a world with no reachable runner says "no runner
+// reachable", and then the meta names none and the pill says unknown.
+func TestAgentNeverRunSaysWhereItWouldRun(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+let RUNNERS = [];
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners") return RUNNERS;
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const topOf = (v) => walk(v.root).find((c) => c.className && String(c.className).split(" ").includes("agent-top"));
+const headerPill = (v, word) => walk(topOf(v)).some((c) => c.className && String(c.className).split(" ").includes("pill") && say(c) === word);
+const mount = async () => {
+  const view = agentView(deps, { harness: "my agent", root: document.createElement("div") });
+  await view.load();
+  return view;
+};
+
+// Never run, one reachable runner: not "no runner", and the runner named.
+RUNNERS = [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+let v = await mount();
+let text = say(v.root);
+if (text.includes("No runner reachable")) throw new Error("a reachable runner was called unreachable: " + text);
+if (!text.includes("Not run yet. Run now starts it on local.")) throw new Error("the never-run page does not say where it would run: " + text);
+if (!text.includes("runs on local")) throw new Error("the meta does not name the runner: " + text);
+if (headerPill(v, "unknown")) throw new Error("a reachable never-run agent wears an unknown pill in the header");
+
+// No runner at all: only now may the page say no runner is reachable.
+RUNNERS = [];
+v = await mount();
+text = say(v.root);
+if (!text.includes("No runner reachable")) throw new Error("with no runner the page does not say so: " + text);
+if (text.includes("Not run yet")) throw new Error("with no runner it should not promise a run: " + text);
+if (text.includes("runs on")) throw new Error("with no runner the meta names none: " + text);
+if (!headerPill(v, "unknown")) throw new Error("with no runner the header pill should say unknown");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
 // TestAgentsListUsesTheTable checks the list of every agent as the mockup
 // draws it: the figures, the tabs, the search and the filters, the table
 // with its pills, risk badges and mono model names, problems first, a row

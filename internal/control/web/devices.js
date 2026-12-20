@@ -212,7 +212,7 @@ function render(ui, root, head, st, active) {
   // this is only for the extra names a person reaches the Mac by.
   let names = parseNames(st.hosts);
   const namesInput = h("input", {
-    value: "", placeholder: "type a name, then , or Enter", "aria-label": "Other names",
+    value: "", placeholder: "Type a name and press Enter or a comma", "aria-label": "Other names",
   });
   const chips = h("div", { class: "name-chips" });
   const paintChips = () => chips.replaceChildren(...names.map((n) => nameChip(h, n, () => {

@@ -709,10 +709,24 @@ export function agentView(deps, opts) {
     })).then(showActiveTab, () => {});
   }
 
+  // reachableRunners names the runners that are up, not killed by the kill
+  // switch, and fit this agent's target - the ones Run now could start it
+  // on. Empty is the only case where the page may say no runner is
+  // reachable: an agent that has never run on a reachable runner is "not
+  // run yet", not "no runner".
+  function reachableRunners() {
+    const target = doc && doc.check ? doc.check.target : "";
+    return Object.keys(runnerStatuses).filter((n) => {
+      const st = runnerStatuses[n];
+      return Boolean(st) && !st.killed && (!target || st.target === target);
+    });
+  }
+
   // draw is the header, the meta and everything but the conversation.
   function draw(c, j, mine) {
     const state = j ? j.state : "unknown";
     const done = j ? TERMINAL.has(state) : false;
+    const up = reachableRunners();
     const hasCheck = Boolean(c) && c.valid;
     // The runner this agent would run on: the current job's, or the one
     // the page has picked. A stopped one refuses the run, and the page
@@ -761,7 +775,10 @@ export function agentView(deps, opts) {
     items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail }, harness) });
     acts.push(rowMenu(h, harness, items, { bordered: true }));
     acts.push(runAct);
-    pageHead(h, head, harness, [statePill(h, state)], acts);
+    // A never-run agent on a reachable runner wears no state pill: there is
+    // no run to describe, and "unknown" would claim no runner answered when
+    // one did. With no runner reachable the pill keeps saying unknown.
+    pageHead(h, head, harness, j || up.length === 0 ? [statePill(h, state)] : [], acts);
     // Said out loud under the actions, where a phone reads it too.
     // A disabled button's tooltip is shown by no browser and read by no
     // phone - the sentence lives in this box, next to the button.
@@ -804,7 +821,11 @@ export function agentView(deps, opts) {
     // "last run …, took …" only once the run has ended: the present must
     // not read as history, and history must not hide the present.
     const parts = [description || null];
-    parts.push(j || runner ? h("span", {}, "runs on ", h("b", {}, (j && j.runner) || runner)) : null);
+    // Where it runs: the current job's runner, the one the page picked, or -
+    // for an agent that has never run - the single reachable runner, so the
+    // line names a place even before there is a run.
+    const where = (j && j.runner) || runner || (up.length === 1 ? up[0] : null);
+    parts.push(where ? h("span", {}, "runs on ", h("b", {}, where)) : null);
     const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
     const live = j && !TERMINAL.has(j.state);
     const openNow = live && (j.state === "waiting" || j.state === "awaiting_approval");
@@ -1088,8 +1109,19 @@ export function agentView(deps, opts) {
         consoleText);
     }
     if (!j) {
-      kids.push(h("p", { class: "muted" },
-        "No runner reachable, so there is nothing to show about this agent yet."));
+      // Never run is not the same as nowhere to run: with a reachable runner
+      // the page says the run has not happened yet and where it would go,
+      // and only a genuinely unreachable world says no runner.
+      const up = reachableRunners();
+      if (up.length === 0) {
+        kids.push(h("p", { class: "muted" },
+          "No runner reachable, so there is nothing to show about this agent yet."));
+      } else if (up.length === 1) {
+        kids.push(h("p", { class: "muted" }, "Not run yet. Run now starts it on " + up[0] + "."));
+      } else {
+        kids.push(h("p", { class: "muted" },
+          "Not run yet. Run now starts it on one of " + up.join(", ") + "."));
+      }
     }
     panels.conversation.replaceChildren(...kids);
   }
