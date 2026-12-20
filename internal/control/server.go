@@ -932,6 +932,13 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 	if jobs == nil {
 		jobs = []JobView{}
 	}
+	// The lists wear every job but its prompt: a prompt can be 256 KB
+	// (spec.MaxPromptBytes) and every open page polls the job lists every
+	// second. The record view reads the prompt from the single-job GET,
+	// where it belongs; the runner's stored job.json keeps it either way.
+	for i := range jobs {
+		jobs[i].Prompt = ""
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "errors": errs})
 }
 

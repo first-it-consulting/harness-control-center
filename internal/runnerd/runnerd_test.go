@@ -219,6 +219,41 @@ func TestSubmitFollowConsole(t *testing.T) {
 	}
 }
 
+// TestJobListsLeaveThePromptOut pins where the prompt travels: every open
+// page polls the job lists every second and a prompt can be 256 KB, so a
+// list carrying one makes every poll megabytes. The record view reads the
+// prompt from the single-job GET, and that response is the only one that
+// wears it; the stored job.json keeps it either way.
+func TestJobListsLeaveThePromptOut(t *testing.T) {
+	d := startDaemon(t)
+	ctx := context.Background()
+	id, err := d.client.Submit(ctx, []byte(harnessDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := newClient(func(ctx context.Context) (net.Conn, error) {
+		var dd net.Dialer
+		return dd.DialContext(ctx, "unix", d.socket)
+	})
+	var list []map[string]any
+	if err := raw.do(ctx, "GET", "/v1/jobs", nil, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("list = %d jobs", len(list))
+	}
+	if _, ok := list[0]["prompt"]; ok {
+		t.Errorf("the job list wears a prompt: %v", list[0])
+	}
+	var one map[string]any
+	if err := raw.do(ctx, "GET", "/v1/jobs/"+id, nil, &one); err != nil {
+		t.Fatal(err)
+	}
+	if one["prompt"] != "hi" {
+		t.Errorf("the single job wears prompt = %v, want %q", one["prompt"], "hi")
+	}
+}
+
 // supervisorBundleDoc is what the Control Center sends for a supervisor:
 // the supervisor first, then the agents that name it. Both need a model, so
 // this goes to the networked daemon. The point is that a multi-document file

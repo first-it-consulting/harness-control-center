@@ -380,7 +380,17 @@ func (s *Server) decide(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *Server) list(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.r.List())
+	jobs := s.r.List()
+	// The list wears every job but its prompt: a prompt can be 256 KB
+	// (spec.MaxPromptBytes) and every open page polls the job lists every
+	// second, so a list carrying one makes every poll megabytes. The
+	// record view reads the prompt from the single-job GET, where it
+	// belongs; the stored job.json keeps it either way. List answers
+	// snapshots, so clearing the copy touches no live job.
+	for i := range jobs {
+		jobs[i].Prompt = ""
+	}
+	writeJSON(w, http.StatusOK, jobs)
 }
 
 func (s *Server) job(w http.ResponseWriter, req *http.Request) (runner.Job, bool) {

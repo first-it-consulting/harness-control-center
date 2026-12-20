@@ -778,6 +778,23 @@ func TestRunThroughTheUI(t *testing.T) {
 	if len(list.Jobs) != 1 || list.Jobs[0].Runner != "local" || len(list.Errors) != 0 {
 		t.Errorf("jobs = %+v", list)
 	}
+	// The prompt travels with the single job, not with the lists: a prompt
+	// can be 256 KB and every open page polls the lists every second.
+	var rawList struct {
+		Jobs []map[string]any `json:"jobs"`
+	}
+	ts.do(http.MethodGet, "/api/jobs", nil, &rawList)
+	if len(rawList.Jobs) != 1 {
+		t.Fatalf("jobs = %+v", rawList)
+	}
+	if _, ok := rawList.Jobs[0]["prompt"]; ok {
+		t.Errorf("the job list wears a prompt: %v", rawList.Jobs[0])
+	}
+	var rawOne map[string]any
+	ts.do(http.MethodGet, jobPath, nil, &rawOne)
+	if rawOne["prompt"] != "hi" {
+		t.Errorf("the single job wears prompt = %v, want %q", rawOne["prompt"], "hi")
+	}
 	var console map[string]string
 	ts.do(http.MethodGet, jobPath+"/console", nil, &console)
 	if strings.ContainsAny(console["text"], "\x1b\x07\u202e") || !strings.Contains(console["text"], `^[]0;pwned^G\u202e`) {
