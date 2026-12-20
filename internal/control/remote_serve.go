@@ -72,6 +72,7 @@ var appFiles = []struct{ path, name, ctype string }{
 	{"/prefs.js", "prefs.js", "text/javascript; charset=utf-8"},
 	{"/preferences.js", "preferences.js", "text/javascript; charset=utf-8"},
 	{"/agent.js", "agent.js", "text/javascript; charset=utf-8"},
+	{"/streamrows.js", "streamrows.js", "text/javascript; charset=utf-8"},
 	{"/icon.svg", "icon.svg", "image/svg+xml"},
 	{"/eye.svg", "eye.svg", "image/svg+xml"},
 	{"/eye-off.svg", "eye-off.svg", "image/svg+xml"},

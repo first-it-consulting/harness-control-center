@@ -929,6 +929,76 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestRestoredSessionConsoleReadsAsConversation pins the fix for a restored
+// session run. After a runner restart the job comes back but its in-memory
+// conversation is gone, so the job no longer advertises a session and the
+// page opens the record view - yet the console still holds Claude Code's
+// stream-json. That console must be read the way the live conversation reads
+// it (the agent's words and its tool rows), not shown as a wall of JSON.
+func TestRestoredSessionConsoleReadsAsConversation(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+// A restored session job: the runner kept the job, the conversation died with
+// the previous process, so session is false and the record view opens.
+const JOB = { runner: "local", id: "job-a", harness: "my agent", state: "timed_out", session: false, model: "m" };
+const ev = (o) => JSON.stringify(o);
+// The console of such a run: Claude Code's stream-json, with the VM's noise
+// around it. The init banner and the result line carry no conversation.
+const CONSOLE = [
+  "the vm is booting",
+  ev({ type: "system", subtype: "init", session_id: "s1" }),
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "I will write the poem." }] } }),
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Write", input: { file_path: "/tmp/poem.txt" } }] } }),
+  ev({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "File created." }] } }),
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "The poem is done." }] } }),
+  ev({ type: "result", subtype: "success", result: "The poem is done.", session_id: "s1" }),
+].join("\n");
+let sessionMounts = 0;
+const sessionView = (_d, path, job) => { sessionMounts++; return h("div", { class: "stub-session" }, "session-view " + job.id); };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: CONSOLE };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+
+// A restored session job is not a live session: no session view, the record.
+if (sessionMounts !== 0) throw new Error("a restored session job mounted the session view");
+const whole = say(root);
+if (!whole.includes("Answer")) throw new Error("the restored run shows no Answer section: " + whole.slice(0, 200));
+// The conversation box holds the agent's words and its tool rows, read as a
+// person reads them - not the JSON they arrived in.
+const box = root.querySelector(".agent-answer");
+if (!box) throw new Error("the restored run shows no conversation box");
+const conv = say(box);
+if (!conv.includes("I will write the poem.")) throw new Error("the agent's first words are missing: " + conv.slice(0, 300));
+if (!conv.includes("The poem is done.")) throw new Error("the agent's last words are missing: " + conv.slice(0, 300));
+if (!conv.includes("used")) throw new Error("the tool call is not a row: " + conv.slice(0, 300));
+if (!conv.includes("Write")) throw new Error("the tool's name is missing: " + conv.slice(0, 300));
+if (!conv.includes("File created.")) throw new Error("the tool's result is missing: " + conv.slice(0, 300));
+// No raw stream-json line is shown as the conversation.
+if (conv.includes('{"type"')) throw new Error("a raw stream-json line is shown as the conversation: " + conv.slice(0, 300));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestAgentsListUsesTheTable checks the list of every agent as the mockup
 // draws it: the figures, the tabs, the search and the filters, the table
 // with its pills, risk badges and mono model names, problems first, a row

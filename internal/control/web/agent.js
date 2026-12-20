@@ -18,6 +18,7 @@ import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
 import { deleteAgent, harnessEditor } from "./harness-form.js";
+import { streamEvents, streamRows } from "./streamrows.js";
 
 const MAX_RUNS = 10;
 
@@ -1131,12 +1132,19 @@ export function agentView(deps, opts) {
     const kids = [];
     if (j && j.error) kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
     const answer = j && TERMINAL.has(j.state) ? agentAnswer(consoleText.textContent) : null;
-    if (answer !== null) {
+    // A session run's console is Claude Code's stream-json. Read it the way
+    // the live conversation reads it - the agent's words and its tool rows -
+    // instead of showing a wall of JSON; the raw lines stay in the technical
+    // log below.
+    const stream = streamEvents(consoleText.textContent);
+    if (stream.length || answer !== null) {
       // What the agent said, then what it made, then the machine noise - in
       // that order, because that is the order a person wants it in.
       kids.push(h("h2", {}, "Answer"),
-        answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
-          : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
+        stream.length
+          ? h("div", { class: "agent-answer" }, ...streamRows(h, stream))
+          : answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
+            : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
         ...results(j),
         h("details", { class: "agent-log" },
           h("summary", {}, "Technical log (sandbox console)"),
