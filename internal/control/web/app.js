@@ -398,7 +398,7 @@ function route() {
     tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
     schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
-    devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
+    devices: (t) => devicesView({ h, api, set, show, fail, say, deviceName }, t),
     preferences: () => preferencesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
     signinSettings: () => signinSettingsView({

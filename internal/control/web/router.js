@@ -122,7 +122,7 @@ export function resolveRoute(hash, views) {
     tools: () => views.tools(parts[1]),
     schedules: () => views.schedules(),
     sessions: () => (parts[1] && parts[2] ? views.sessions(parts[1], parts[2]) : views.redirect("#/agents")),
-    devices: () => views.devices(),
+    devices: () => views.devices(parts[1]),
     // The Preferences page: the account pages keep the "account-" prefix
     // the old "#/settings/<page>" bookmarks wore, and the crumb wears the
     // page's own name alone, as the other account pages do.

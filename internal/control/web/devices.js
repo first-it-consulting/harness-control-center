@@ -10,13 +10,15 @@ const LEAD = "Reach this Control Center from your own phone or laptop, on your o
 const UNKNOWN = "—";
 
 // The Devices page's two tabs: reaching the Control Center from other
-// devices, and the devices that have paired.
+// devices, and the devices that have paired. The tab rides in the address
+// as #/devices/<id>, as the Tools page's does; the second tab's id is
+// "paired", so the address reads #/devices/paired.
 const TABS = [
   { id: "remote", label: "Remote access" },
-  { id: "devices", label: "Paired devices" },
+  { id: "paired", label: "Paired devices" },
 ];
 
-export async function devicesView(ui) {
+export async function devicesView(ui, tab) {
   if (ui.deviceName) {
     await phoneDevices(ui);
     return;
@@ -35,7 +37,11 @@ export async function devicesView(ui) {
     fail(err);
     return;
   }
-  render(ui, root, head, st, "remote");
+  // The tab rides in the address (#/devices/<id>), so a reload or the back
+  // button lands on the tab the person left on. A bare #/devices - or a tab
+  // the page does not know - opens Remote access.
+  const active = TABS.some((t) => t.id === tab) ? tab : "remote";
+  render(ui, root, head, st, active);
 }
 
 // From a phone this page is the list itself: names and times, this
@@ -172,9 +178,14 @@ function render(ui, root, head, st, active) {
   ].filter((x) => x);
   // The paired devices wear their own tab: how the Control Center is
   // reached and the devices that paired are two jobs, and stacking them
-  // made one long page.
-  const tabbar = tabs(h, TABS, active, (id) => render(ui, root, head, st, id));
-  set(root, head, tabbar, ...(active === "devices" ? [devicesCard(ui)] : cards));
+  // made one long page. The tab is in the address, so a reload keeps it;
+  // replaceState, not a new history entry, so the back button does not walk
+  // tab by tab.
+  const tabbar = tabs(h, TABS, active, (id) => {
+    history.replaceState(null, "", "#/devices/" + id);
+    render(ui, root, head, st, id);
+  });
+  set(root, head, tabbar, ...(active === "paired" ? [devicesCard(ui)] : cards));
 }
 
 // The phone only finds the Control Center if it is running. On a Mac hcc
@@ -313,5 +324,7 @@ function devicesCard(ui) {
     set(list, deviceTable(ui, devs, false, load));
   };
   load();
-  return card(h, "Paired devices", list);
+  // No card heading: the tab above already says "Paired devices", and a
+  // second of them over the table only repeats it.
+  return card(h, null, list);
 }

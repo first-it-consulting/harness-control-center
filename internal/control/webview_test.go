@@ -84,6 +84,7 @@ const views = {
   harness: (n) => calls.push("harness " + n),
   runner: (n, t) => calls.push("runner " + n + " " + t),
   tools: (t) => calls.push("tools " + t),
+  devices: (t) => calls.push("devices " + t),
   mcpServers: () => calls.push("mcpServers"),
   mcpServer: (n, t) => calls.push("mcpServer " + n + " " + t),
   usage: () => calls.push("usage"),
@@ -113,6 +114,10 @@ eq(at("#/runner/local"), "runner local undefined", "a runner");
 eq(at("#/runner/local/images"), "runner local images", "a runner's tab");
 eq(at("#/tools"), "tools undefined", "the tools page");
 eq(at("#/tools/sets"), "tools sets", "the tools sets tab");
+// The Devices page's tab rides in the address too: a bare #/devices carries
+// no tab (the page opens Remote access), and #/devices/paired names it.
+eq(at("#/devices"), "devices undefined", "the devices page");
+eq(at("#/devices/paired"), "devices paired", "the devices paired tab");
 eq(at("#/mcp-servers"), "mcpServers", "the MCP servers list");
 eq(at("#/mcp-server/github"), "mcpServer github undefined", "an MCP server");
 eq(at("#/mcp-server/github/tools"), "mcpServer github tools", "an MCP server's tab");
@@ -9397,6 +9402,7 @@ if (!devTab) throw new Error("the paired devices have no tab of their own");
 devTab.click();
 await new Promise((r) => setTimeout(r, 0));
 await new Promise((r) => setTimeout(r, 0));
+if (globalThis.history.url !== "#/devices/paired") throw new Error("the tab is not in the address: " + globalThis.history.url);
 if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
 const remove = walk(root).find((e) => e.tagName === "button" && e.textContent === "Remove");
 if (!remove) throw new Error("no Remove button");
@@ -9509,11 +9515,57 @@ if (!devTab) throw new Error("the paired devices have no tab of their own");
 devTab.click();
 await new Promise((r) => setTimeout(r, 0));
 await new Promise((r) => setTimeout(r, 0));
+if (globalThis.history.url !== "#/devices/paired") throw new Error("the tab is not in the address: " + globalThis.history.url);
 const table = walk(root).find((e) => e.tagName === "table" && (e.className || "").includes("list-table"));
 if (!table) throw new Error("the paired devices are not a list table");
 if (!(table.className || "").includes("bare")) throw new Error("the paired table wears a second frame inside its card");
 if (!text(table).includes("Pixel")) throw new Error("the paired device is not listed");
 if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Remove")) throw new Error("no Remove button");
+// The tab already names the list: no card heading repeats it.
+if (walk(root).some((e) => e.tagName === "h3" && (e.className || "").includes("card-title") && text(e) === "Paired devices")) {
+  throw new Error("the card heading repeats the tab name");
+}
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestDevicesPageDeepLink checks the tab rides in the address: a deep link
+// to #/devices/paired opens the paired tab without a click, and a tab the
+// page does not know falls back to Remote access.
+func TestDevicesPageDeepLink(t *testing.T) {
+	runViewTest(t, `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/remote") {
+    return { listen: "192.168.1.10:7443", hosts: [], running: true, ownCA: false };
+  }
+  if (path === "/api/devices") {
+    return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z" }] };
+  }
+  if (path === "/api/service") return { supported: true, installed: false };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: () => {},
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const hasTable = () => walk(root).some((e) => e.tagName === "table" && (e.className || "").includes("list-table"));
+// A deep link to the paired tab opens it without a click.
+await devicesView(ui, "paired");
+await new Promise((r) => setTimeout(r, 0));
+await new Promise((r) => setTimeout(r, 0));
+if (!hasTable()) throw new Error("the deep link did not open the paired tab");
+if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
+// A tab the page does not know falls back to Remote access: the form, no list.
+await devicesView(ui, "nonsense");
+await new Promise((r) => setTimeout(r, 0));
+if (hasTable()) throw new Error("an unknown tab did not fall back to Remote access");
+if (!root.textContent.includes("Address to serve https on")) throw new Error("the fallback is not Remote access");
 console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
 }
