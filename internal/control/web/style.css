@@ -398,7 +398,15 @@ main:has(.agent-split) { max-width: 1500px; container-type: inline-size; contain
 .agent-log summary { cursor: pointer; color: var(--muted); }
 .agent-log .console { margin-top: 0.5rem; }
 .agent-asks:empty { display: none; }
-@container page (max-width: 60rem) {
+/* The side column stacks under the conversation only where the page is too
+   narrow to hold both: the 1280px window - the width the pages are drawn
+   and measured at - gives the page 953px of content, so a 960px breakpoint
+   would stack the column at exactly that width and the page would read as
+   full width with its facts gone. 56rem is the breakpoint the sessions
+   split wears for the same trade (a list or a column beside the
+   conversation); below it the column stacks, and on a phone the Details
+   button opens it as a sheet. */
+@container page (max-width: 56rem) {
   .agent-split { grid-template-columns: minmax(0, 1fr); }
 }
 /* The settings cards: one sentence each, so an advanced page says what it
@@ -1390,7 +1398,7 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
    plain rule this outranked the container collapse above at every width,
    so on a phone the editable column shrank to a sliver beside the 320px
    status column. */
-@container page (min-width: 60rem) {
+@container page (min-width: 56rem) {
   .agent-split { grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
 }
 /* A tab panel is a grid item: without min-width 0 the nowrap tool lines
