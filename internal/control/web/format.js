@@ -496,3 +496,17 @@ function joinWords(list) {
   if (list.length === 1) return list[0];
   return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
 }
+
+// HARNESS_NAMES are the runtimes the pages know by a written-out name: the
+// image's harness is "claude-code" to the runner, and "Claude Code" to a
+// person. A name not listed here travels as given.
+const HARNESS_NAMES = { "claude-code": "Claude Code" };
+
+// harnessLabel names a harness the way the pages say it: the display name
+// for the runtimes we know, the name as given for any other, and the
+// version beside it only when there is one. No name, no label: a page with
+// nothing to say shows nothing, never "undefined".
+export function harnessLabel(name, version) {
+  if (!name) return "";
+  return (HARNESS_NAMES[name] || name) + (version ? " " + version : "");
+}

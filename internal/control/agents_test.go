@@ -312,6 +312,48 @@ func TestAgentsCarryTheirModel(t *testing.T) {
 	}
 }
 
+// TestAgentsCarryTheirImage: the agent page says which harness version an
+// image carries, so the list and the page need the image the agent runs.
+// It travels with the agent, the way its model does.
+func TestAgentsCarryTheirImage(t *testing.T) {
+	ts := newTestServer(t)
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]string{"yaml": okHarness}, nil); code != http.StatusOK {
+		t.Fatalf("save: %d", code)
+	}
+	// A file edited outside the Control Center into something that is not
+	// a harness: no spec, no image.
+	bad := "kind: Harness\nmetadata: {name: half}\n"
+	if err := os.MkdirAll(filepath.Join(ts.dir, "harnesses"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ts.dir, "harnesses", "half.yaml"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Agents []AgentView `json:"agents"`
+	}
+	if code := ts.do(http.MethodGet, "/api/agents", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/agents: %d", code)
+	}
+	if len(out.Agents) != 2 {
+		t.Fatalf("agents: %+v", out.Agents)
+	}
+	for _, a := range out.Agents {
+		switch a.Name {
+		case "hello":
+			// okHarness runs runtime claude-code with no image named: the
+			// default gives it the claude-code image.
+			if a.Image != "claude-code" {
+				t.Errorf("the agent does not carry its image: %+v", a)
+			}
+		case "half":
+			if a.Image != "" {
+				t.Errorf("a broken harness wears an image: %+v", a)
+			}
+		}
+	}
+}
+
 func TestAgentsCarryTheirSupervision(t *testing.T) {
 	ts := newTestServer(t)
 	for _, name := range []struct{ name, desc string }{{"boss", "watches"}, {"worker", "works"}} {

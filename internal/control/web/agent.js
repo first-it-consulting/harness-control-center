@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, jobDot, plainState } from "./states.js";
-import { fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, moneyEngine, moneyFixed, numEngine, usageTitle } from "./format.js";
+import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, usageTitle } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
@@ -135,6 +135,14 @@ function toolsFromConsole(text) {
     }
   }
   return out;
+}
+
+// manifestHarness is the harness an image's manifest reports: a phase 1
+// manifest carries exactly one, and that one is the answer. Several, or
+// none: nothing - no version is ever guessed.
+function manifestHarness(st, image) {
+  const entries = st && st.harnesses && image ? st.harnesses[image] : null;
+  return entries && entries.length === 1 ? entries[0] : null;
 }
 
 // agentHash is the link to one run of one agent. Names are encoded because a
@@ -395,6 +403,7 @@ export function agentView(deps, opts) {
   const { harness, root } = opts;
   let { runner, id } = opts;
   let description = null; // read once: the harness description rarely moves
+  let image = "";         // the sandbox image the agent runs, from the library
 
   const head = h("div", { class: "agent-top" });
   const meta = h("div", { class: "agent-meta" });
@@ -566,11 +575,13 @@ export function agentView(deps, opts) {
     }
     if (job) known = job;
     if (description === null) {
-      // The description lives in the library, not in the check: read it
-      // once, and let a failure leave the meta without it.
+      // The description and the image live in the library, not in the
+      // check: read them once, and let a failure leave the meta without
+      // them.
       const d = await get(() => api("GET", "/api/agents"), null);
       const hit = ((d && d.agents) || []).find((a) => a && a.name === harness);
       description = (hit && hit.description) || "";
+      image = (hit && hit.image) || "";
     }
     // A job the runner has cleared is never shown as the last job read: that
     // would keep a stale session on the page and fetch its conversation,
@@ -849,6 +860,13 @@ export function agentView(deps, opts) {
     // line names a place even before there is a run.
     const where = (j && j.runner) || runner || (up.length === 1 ? up[0] : null);
     parts.push(where ? h("span", {}, "runs on ", h("b", {}, where)) : null);
+    // The harness this agent runs and its version: the run's own record
+    // when there is one - what it ran with, kept even after an update -
+    // else the runner's manifest for the agent's image, what it would run
+    // with. No manifest says nothing: no version is ever guessed.
+    const rt = (j && j.runtime) || manifestHarness(runnerStatuses[(j && j.runner) || runner], image);
+    const rtLabel = rt ? harnessLabel(rt.name, rt.version) : "";
+    parts.push(rtLabel ? h("span", {}, rtLabel) : null);
     // The header speaks about the run the page shows. A deep link to one
     // old run must not wear the newest run's time as its own: when the
     // shown run is not the newest, the line says "the run shown finished"
@@ -1018,6 +1036,10 @@ export function agentView(deps, opts) {
         h("div", { class: "agent-kv" },
           h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state) : statePill(h, "not_run")),
           h("span", {}, "Runner"), h("span", {}, (j && j.runner) || specTarget || "unknown"),
+          // The harness this run recorded, beside the runner: the run keeps
+          // what it ran with, even after an update.
+          j && j.runtime ? h("span", {}, "Harness") : null,
+          j && j.runtime ? h("span", {}, harnessLabel(j.runtime.name, j.runtime.version)) : null,
           h("span", {}, "Model"), modelName
             ? h("span", { class: "mono agent-model", title: modelName }, modelName)
             : h("span", { class: "mono" }, "not known until a run reports it"),

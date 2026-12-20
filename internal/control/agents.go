@@ -42,6 +42,9 @@ type AgentView struct {
 	// because "which model is this?" is one of the first questions asked.
 	Model  string `json:"model,omitempty"`
 	Target string `json:"target,omitempty"`
+	// Image is the sandbox image the agent runs, from its harness: the page
+	// says which harness version the image carries beside the agent.
+	Image string `json:"image,omitempty"`
 	// Tools are the packages the agent asks the runner to install
 	// (spec.permissions.tools.install), from its harness: the Tools page
 	// says per agent what it asks for and whether its runner blocks any.
@@ -156,6 +159,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			RiskWhy:     e.RiskWhy,
 			Model:       e.Model,
 			Target:      e.Target,
+			Image:       e.Image,
 			Tools:       e.Tools,
 			Error:       e.Error,
 			Status:      "idle",

@@ -16959,3 +16959,211 @@ if (!dirty.includes(true)) throw new Error("the page was not told it changed");
 if (!said.some((m) => m.includes("Imported"))) throw new Error("the import said nothing");
 console.log("OK");
 `
+
+// TestAgentHeaderHarnessVersion checks the one line under the agent header:
+// the harness the agent runs and its version. The run's own record wins -
+// what it ran with, kept even after an update - and an agent without a run
+// wears what its runner's image manifest reports. A runner without a
+// manifest says nothing, and never "undefined".
+func TestAgentHeaderHarnessVersion(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+
+const CHECK = {
+  valid: true, name: "my agent", target: "server:hcc-dev", risk: "medium",
+  reasons: ["it can connect to 1 named host"], explain: ["It may reach 2 addresses."],
+  trigger: "", reach: { hosts: [{ host: "api.example.com", ports: [443] }], private: true },
+  maxCostUSD: 2.5, maxTokens: 40000,
+};
+const mkJob = (extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r",
+  state: "succeeded", model: "opus", created: "2026-12-02T00:00:00Z",
+  started: "2026-12-02T00:00:01Z", finished: "2026-12-02T00:00:20Z",
+  usage: { inputTokens: 1000, outputTokens: 200, costUSD: 0.5, costKnown: true } }, extra || {});
+const status = (harnesses) => ({ target: "server:hcc-dev", running: 0, queued: 0, version: "v0.1.6",
+  images: ["base", "claude-code"], lastContact: "2026-12-02T00:00:30Z", harnesses: harnesses });
+
+// render mounts the agent page against a fake API that answers the
+// endpoints the page reads with the data the scenario needs.
+async function render(opts, data) {
+  const api = async (method, path) => {
+    if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+    if (path === "/api/jobs") return { jobs: data.jobs || [] };
+    if (path === "/api/runners") return data.runners || [];
+    if (path === "/api/schedules") return { schedules: [], errors: {} };
+    if (path === "/api/agents") return { agents: data.agents || [] };
+    if (path === "/api/approvals") return { approvals: [], errors: {} };
+    if (path === "/api/approvals/decisions") return { decisions: [], errors: {} };
+    if (path.endsWith("/console")) return { text: "" };
+    if (path.endsWith("/session")) return { events: [] };
+    if (path.endsWith("/jobs/job-1")) return data.job || null;
+    throw new Error("unexpected " + path);
+  };
+  const deps = {
+    h, api, fail: (e) => { globalThis.__fail = String((e && e.message) || e); },
+    badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+    fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
+    plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
+    confirmRun: async () => true,
+  };
+  const root = document.createElement("div");
+  const view = agentView(deps, Object.assign({ harness: "my agent", root }, opts));
+  await view.load();
+  await new Promise((r) => setTimeout(r, 30));
+  return root;
+}
+
+// The run's own record wins: the job says 2.1.353 even though the runner's
+// manifest now says 2.1.310.
+const rootA = await render({ runner: "r", id: "job-1" }, {
+  job: mkJob({ runtime: { name: "claude-code", version: "2.1.353" } }),
+  runners: [{ name: "r", status: status({ "claude-code": [{ name: "claude-code", version: "2.1.310" }] }) }],
+  agents: [{ name: "my agent", image: "claude-code", description: "says hello" }],
+});
+if (!hasText(rootA, "runs on r")) throw new Error("the meta does not say where it runs");
+if (!hasText(rootA, "Claude Code 2.1.353")) {
+  throw new Error("the header misses the run's harness version: " + rootA.textContent.slice(0, 400));
+}
+if (hasText(rootA, "2.1.310")) throw new Error("the header wears the runner's current version over the run's own");
+// The session card beside it names the harness the run recorded, the way
+// the runner's own facts column does.
+if (!hasText(rootA, "Harness")) {
+  throw new Error("the session card misses the harness row: " + rootA.textContent.slice(0, 400));
+}
+
+// An agent without a run wears what its runner's image manifest reports.
+const rootB = await render({ runner: "r" }, {
+  runners: [{ name: "r", status: status({ "claude-code": [{ name: "claude-code", version: "2.1.353" }] }) }],
+  agents: [{ name: "my agent", image: "claude-code", description: "says hello" }],
+});
+if (!hasText(rootB, "runs on r")) throw new Error("the meta does not say where it runs");
+if (!hasText(rootB, "Claude Code 2.1.353")) {
+  throw new Error("an agent without a run misses the runner's harness: " + rootB.textContent.slice(0, 400));
+}
+
+// A runner without a manifest says nothing, and never "undefined".
+const rootC = await render({ runner: "r" }, {
+  runners: [{ name: "r", status: status(undefined) }],
+  agents: [{ name: "my agent", image: "claude-code", description: "says hello" }],
+});
+if (hasText(rootC, "Claude Code")) {
+  throw new Error("a runner without a manifest wears a harness: " + rootC.textContent.slice(0, 400));
+}
+if (hasText(rootC, "undefined")) throw new Error("the header says undefined: " + rootC.textContent.slice(0, 400));
+if (hasText(rootC, "Harness")) throw new Error("a page without a run wears a harness row: " + rootC.textContent.slice(0, 400));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestSessionSideHarness checks the live session's facts column: a run that
+// recorded the harness version it ran with says it beside the runner, and a
+// run without one says nothing extra.
+func TestSessionSideHarness(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const api = async () => { throw new Error("no polling in this test"); };
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), remote: false };
+const mk = (extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r",
+  state: "running", model: "opus", created: "2026-12-20T00:00:00Z", started: "2026-12-20T00:00:01Z" }, extra || {});
+
+const withRt = sessionView(deps, "/api/runners/r/jobs/job-1",
+  mk({ runtime: { name: "claude-code", version: "2.1.353" } }), {});
+if (!hasText(withRt, "Harness") || !hasText(withRt, "Claude Code 2.1.353")) {
+  throw new Error("the session side misses the harness: " + withRt.textContent.slice(0, 300));
+}
+const plain = sessionView(deps, "/api/runners/r/jobs/job-1", mk(), {});
+if (hasText(plain, "Harness") || hasText(plain, "undefined")) {
+  throw new Error("a run without a runtime wears one: " + plain.textContent.slice(0, 300));
+}
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "FORMAT_JS": "format.js"})
+}
+
+// TestHarnessLabel checks the display name of a harness: the known runtime
+// wears its written-out name, any other name travels as given, the version
+// rides beside it only when there is one, and no name is no label - never
+// "undefined" on a page.
+func TestHarnessLabel(t *testing.T) {
+	runViewTest(t, `
+const { harnessLabel } = await import(new URL("__FORMAT_JS__"));
+if (harnessLabel("claude-code", "2.1.353") !== "Claude Code 2.1.353") {
+  throw new Error("claude-code is not Claude Code 2.1.353: " + harnessLabel("claude-code", "2.1.353"));
+}
+if (harnessLabel("x-y", "1") !== "x-y 1") {
+  throw new Error("an unknown name does not travel as given: " + harnessLabel("x-y", "1"));
+}
+if (harnessLabel("claude-code") !== "Claude Code") {
+  throw new Error("a harness without a version is not the bare name: " + harnessLabel("claude-code"));
+}
+if (harnessLabel() !== "" || harnessLabel("", "2.1.353") !== "") {
+  throw new Error("no name is not an empty label: " + JSON.stringify([harnessLabel(), harnessLabel("", "2.1.353")]));
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
+// TestRunnerPageImagesCarryHarness checks the runner page's status card:
+// each image with the harness its manifest reports, and an image without a
+// manifest listed as it is - never "undefined", never a guessed version.
+func TestRunnerPageImagesCarryHarness(t *testing.T) {
+	runViewTest(t, `
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+
+// mount renders the runner page against a fake API whose status wears the
+// given harnesses map (or none).
+async function mount(harnesses) {
+  const facts = { target: "server:local", running: 0, queued: 0, maxConcurrent: 2, schedules: 0,
+    version: "v0.1.6", lastContact: ago(0), images: ["base", "claude-code"] };
+  if (harnesses) facts.harnesses = harnesses;
+  const me = { name: "local", socket: "/run/hcc/runner.sock", status: facts };
+  const api = async (method, path) => {
+    if (path === "/api/ssh-hosts") return { hosts: [] };
+    if (path === "/api/runners/local") return me;
+    if (path === "/api/runners") return [me];
+    if (path === "/api/jobs") return { jobs: [] };
+    if (path === "/api/runners/local/settings") return {
+      settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+        retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+        minScheduleInterval: "15m", pricing: {}, toolsDeny: [] },
+      bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+    throw new Error("unexpected " + path);
+  };
+  const root = document.createElement("div");
+  const set = (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(typeof k === "string" ? document.createTextNode(k) : k);
+    }
+  };
+  const ui = { h, api, say: () => {}, fail: (e) => { throw e; },
+    show: (...kids) => set(root, ...kids), set, every: () => {},
+    fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+    plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+  await runnerView(ui, "local");
+  await new Promise((r) => setTimeout(r, 30));
+  return root;
+}
+
+const withM = await mount({ "claude-code": [{ name: "claude-code", version: "2.1.353" }] });
+const t1 = text(withM);
+if (!t1.includes("base, claude-code (Claude Code 2.1.353)")) {
+  throw new Error("the images card does not name the harness: " + t1.slice(0, 400));
+}
+const without = await mount(null);
+const t2 = text(without);
+if (!t2.includes("base, claude-code")) {
+  throw new Error("a runner without a manifest does not list its images: " + t2.slice(0, 400));
+}
+if (t2.includes("undefined") || t2.includes("Claude Code")) {
+  throw new Error("a runner without a manifest wears a harness: " + t2.slice(0, 400));
+}
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}

@@ -11,13 +11,25 @@
 
 import { ask, askChoice } from "./ask.js";
 import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
-import { fmtTime, listTime, listTimeTip, relTime } from "./format.js";
+import { fmtTime, harnessLabel, listTime, listTimeTip, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 import { settingsCards } from "./settings.js";
 import { plainState } from "./states.js";
 import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
+
+// imageList names each image the runner carries, with the harness its
+// manifest reports beside it ("claude-code (Claude Code 2.1.353)"). An
+// image without a manifest - or one whose manifest reports more than one
+// harness - is listed as it is: no version is ever guessed.
+function imageList(st) {
+  return (st.images || []).map((img) => {
+    const entries = st.harnesses && st.harnesses[img];
+    const label = entries && entries.length === 1 ? harnessLabel(entries[0].name, entries[0].version) : "";
+    return label ? img + " (" + label + ")" : img;
+  }).join(", ");
+}
 
 
 // runnerFields returns the inputs for a runner entry, filled from ref, and
@@ -1033,7 +1045,7 @@ export async function runnerView(ui, name, tab0) {
         // that waits for a person wears its own word here as it wears it on
         // the pill, so the card and the pill never disagree.
         h("dt", {}, "Jobs"), h("dd", {}, jobsLine(st)),
-        h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
+        h("dt", {}, "Images"), h("dd", {}, imageList(st)),
         h("dt", {}, "Tool mirror"), h("dd", {}, mirrorText(st)),
         h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),
         h("dt", {}, "Last contact"), h("dd", {}, st.lastContact ? relTime(st.lastContact, fmtTime, true) : "—")));

@@ -9,7 +9,7 @@ const WHO = { agent: "agent", user: "You", system: "system", supervisor: "superv
 import { TERMINAL } from "./states.js";
 import { renderMarkdown } from "./markdown.js";
 import { ask, endNowLabel, endTurnChoice } from "./ask.js";
-import { moneyFixed, numEngine } from "./format.js";
+import { harnessLabel, moneyFixed, numEngine } from "./format.js";
 
 // The row a person's words wear: the body face and the "You" label, no
 // clock - a console line carries none, and the run's prompt has no moment
@@ -333,6 +333,9 @@ export function sessionView(deps, jobPath, job, opts) {
   function renderSide() {
     side.replaceChildren(
       h("dt", {}, "Runner"), h("dd", {}, job.runner),
+      // The harness version this run recorded, beside the runner: a run
+      // keeps what it ran with, even after an update.
+      ...(job.runtime ? [h("dt", {}, "Harness"), h("dd", {}, harnessLabel(job.runtime.name, job.runtime.version))] : []),
       h("dt", {}, "Model"), h("dd", {}, job.model || "-"),
       h("dt", {}, "State"), h("dd", {}, badge(state)),
       h("dt", {}, "Model usage"), h("dd", {}, usage
