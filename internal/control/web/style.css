@@ -174,9 +174,10 @@ code { overflow-wrap: anywhere; }
    10, the .nav-sub's 26 and its 8, and the row's own 8 - 43 in all, so the
    words start under the agent names instead of beside the group labels. */
 .nav-note { margin: 0.4rem 0 0.4rem 43px; font-size: 13px; color: var(--muted); }
-/* A name wraps, never an ellipsis: the sidebar's words are the agent's own
-   words, and they are allowed to take a second line. */
-.nav-name { min-width: 0; overflow-wrap: anywhere; }
+/* A long name wears an ellipsis, as the nav labels do: the row keeps one
+   line, and the row's own title carries the full name for the pointer that
+   asks. */
+.nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The count wears the link's own colour: a grey number inside a coloured
    sentence reads as two different things. */
 .nav-count { color: inherit; font-size: 13px; }

@@ -298,8 +298,7 @@ export async function schedulesView(ui) {
 
   const paint = () => {
     // The rows that will fail come first, then the soonest due, then the
-    // name: the trail says so, and the order keeps it so without the
-    // reader having to sort.
+    // name, so the worst is on top without the reader having to sort.
     const rows = list.slice();
     rows.sort((a, b) => {
       const p = (willFail(a) ? 0 : 1) - (willFail(b) ? 0 : 1);
