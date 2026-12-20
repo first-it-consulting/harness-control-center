@@ -5790,6 +5790,95 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// The declaration the form adds on load is the form's own, not the
+// person's: the save bar wears it, but the page's leave guard stays quiet.
+func TestHarnessFormLoadDeclarationDoesNotTripTheLeaveGuard(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const has = (el, text) => (el.textContent || "").includes(text);
+const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const CHECK = {
+  valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [],
+  reach: { hosts: [] }, maxTokens: 100000, maxCostUSD: 1,
+};
+// An agent saved before the form carried the connection's declaration: the
+// model endpoint names a local connection, and the spec does not say local.
+const doc = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
+  spec: {
+    prompt: "hi",
+    model: { name: "m", endpoint: "http://mac-studio.fritz.box:11234" },
+    permissions: { network: { egress: [{ host: "mac-studio.fritz.box", ports: [11234] }] } },
+  },
+};
+let dirtyCalls = 0;
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
+  if (path === "/api/providers") return { providers: [{ name: "mac-studio", type: "litellm", url: "http://mac-studio.fritz.box:11234", local: true, private: true, usedBy: ["h"] }] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harness/decode") return { doc };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/runners/local/credentials") return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: () => {},
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+
+let embedded = null;
+await harnessEditor(ui, null, "", {
+  embed: (el) => { embedded = el; },
+  onDirty: (d) => { if (d) dirtyCalls += 1; },
+});
+await settle();
+await settle();
+
+if (!embedded) throw new Error("the editor did not embed");
+// The save bar wears the declaration the form added on load.
+if (!has(embedded, "Unsaved changes")) throw new Error("the save bar does not wear the declaration: " + embedded.textContent);
+// But the page's leave guard stays quiet: no change of the person's own.
+if (dirtyCalls !== 0) throw new Error("the leave guard fired for the form's own declaration: " + dirtyCalls + " times");
+
+// A change of the person's own still trips the guard.
+const ta = byTag(embedded, "textarea")[0];
+ta.value = "prompt: changed";
+fire(ta, "input");
+if (dirtyCalls !== 1) throw new Error("a real change did not trip the guard: " + dirtyCalls + " times");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 const modelsBody = `
 const { modelsView } = await import(new URL("__MODELS_JS__"));
 

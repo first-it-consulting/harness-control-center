@@ -191,7 +191,14 @@ export async function harnessEditor(ui, name, template, opts) {
       h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.legend, ed.pre), ed.panel));
   }
 
-  if (localAdded) changed(ed);
+  // The declaration the form added on load is the form's own, not the
+  // person's: the save bar wears it so one Save puts the file in line, but
+  // the page's leave guard stays quiet - leaving with no change of the
+  // person's own is not losing work, and must not ask.
+  if (localAdded) {
+    if (ed.bar) ed.bar.setDirty(true);
+    schedule(ed, () => encode(ed));
+  }
   await loadCredentials(ed);
   render(ed);
   validateName(ed);
