@@ -22,6 +22,9 @@ const JOB_MS = 5000; // the job's own state and usage
 export function sessionView(deps, jobPath, job, opts) {
   const { h, api, fail, badge, fmtTime, remote } = deps;
   const bare = Boolean(opts && opts.bare);
+  // The page's cue to read again: the runner moves the job the moment the
+  // turn ends, so the words arriving carry that fact with them.
+  const onTurnEnd = opts && opts.onTurnEnd;
   // A fetch that stops answering must not hold the poll guard for good: after
   // this long the request is aborted and the next tick asks again. The tests
   // lower it; production keeps the ten seconds.
@@ -263,6 +266,17 @@ export function sessionView(deps, jobPath, job, opts) {
       last = fresh[fresh.length - 1].seq;
       events = events.concat(fresh);
       render();
+      if (fresh.some((e) => e.kind === "turn_end")) {
+        // The runner moves the job to waiting the instant the turn ends, so
+        // the State card and the controls follow the words in this same tick
+        // instead of the job poll five seconds later; the page re-reads its
+        // own header and the sidebar's agent list with it.
+        state = "waiting";
+        setControls();
+        renderSide();
+        refreshJob().catch(lost);
+        if (onTurnEnd) onTurnEnd();
+      }
     } finally {
       clearTimeout(timer);
       polling = false;

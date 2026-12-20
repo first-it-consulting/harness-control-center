@@ -81,7 +81,7 @@ function needsYouSubline(needs, approvals) {
 }
 
 export function agentsView(deps, opts) {
-  const { h, api, fmtTime, say, fail, crumb, remote, confirmRun } = deps;
+  const { h, api, fmtTime, fmtWhen, say, fail, crumb, remote, confirmRun } = deps;
   const root = opts.root;
   // The blocks stack with air between them, as Home's do: the page owns
   // that stack inside its wrapper.
@@ -114,7 +114,7 @@ export function agentsView(deps, opts) {
       {
         label: "Run now", icon: "play",
         fn: () => makeAgentRunner({
-          api, say, fail, harness: a.name, remote, confirmRun,
+          api, say, fail, harness: a.name, remote, confirmRun, fmtWhen,
           // The runner the list last saw this agent on, if any: the same
           // "where it runs now" the agent page reads from its own job.
           getKnown: () => (a.job && a.runner ? { runner: a.runner } : null),

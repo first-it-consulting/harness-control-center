@@ -488,7 +488,7 @@ async function agentsPage() {
   const root = h("div", {});
   show(root);
   const page = agentsView({
-    h, api, fmtTime, say, fail,
+    h, api, fmtTime, fmtWhen, say, fail,
     remote: deviceName !== null, confirmRun,
     crumb: (label) => shell.setBreadcrumb([{ label: "Agents" }, { label }]),
   }, { root });
@@ -539,6 +539,9 @@ async function agentPage(harness, runner, id) {
   // The sidebar lights this agent's own sub-row, as the mockup has it.
   shell.setActiveNav("agents", harness);
   const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun,
+    // The turn ending is the sidebar's cue too: its agent row wears the
+    // waiting word without waiting for the five-second agent poll.
+    refreshSidebar: () => shell.refreshAgents(),
     // A settled page stops its poll so a finished run is not asked about
     // twice a second; a run begun from the page, or an address walked to,
     // wakes it again through this hook, or the new run is read once and

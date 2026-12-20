@@ -17,6 +17,12 @@ export const OPEN = new Set(["waiting", "awaiting_approval"]);
 // asking the runner again.
 export const HOLDING = new Set(["provisioning", "running", "waiting", "awaiting_approval"]);
 
+// LIVE are the states a run is in while it is going: queued for a slot,
+// starting, working, or waiting for a person. A second run of the same
+// agent would take another slot beside any of them, so starting one is a
+// decision and not a start - Run now asks first, whoever began the run.
+export const LIVE = new Set(["queued", ...HOLDING]);
+
 export const isOpenSession = (j) => Boolean(j) && OPEN.has(j.state);
 
 // startedAt is the sort key for a run: the moment as a number, so runs
@@ -31,6 +37,16 @@ export function startedAt(j) {
 export function openSessions(jobs, harness) {
   return (jobs || [])
     .filter((j) => isOpenSession(j) && (!harness || j.harness === harness))
+    .sort((a, b) => startedAt(b) - startedAt(a));
+}
+
+// liveJobs are the runs that are going - queued, starting, working or
+// waiting - newest first, or only the ones of one agent when a name is
+// given. A run started by a schedule or a loop is a live job like any
+// other: the list reads the jobs, not who began them.
+export function liveJobs(jobs, harness) {
+  return (jobs || [])
+    .filter((j) => Boolean(j) && LIVE.has(j.state) && (!harness || j.harness === harness))
     .sort((a, b) => startedAt(b) - startedAt(a));
 }
 

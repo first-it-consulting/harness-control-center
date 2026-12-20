@@ -1287,20 +1287,23 @@ globalThis.onShowModal = (d) => {
 const runner = makeAgentRunner({
   h, api, say: () => {}, fail: (e) => { throw e; }, harness: "my agent", remote: false,
   confirmRun: async () => true, getKnown: () => ({ runner: "r" }),
+  fmtWhen: (s) => String(s).slice(11, 16),
 });
-// The dialog says which, and the safe way through is the first button.
-globalThis.__answer = "Continue the open session";
+// The dialog names the live run and its state, and the safe way through is
+// the first button.
+globalThis.__answer = "Open it";
 await runner.runNow();
-if (!seen || seen.labels.join("|") !== "Continue the open session|Start a new run anyway|Cancel") {
+if (!seen || seen.labels.join("|") !== "Open it|Start another anyway|Cancel") {
   throw new Error("the dialog wears: " + JSON.stringify(seen));
 }
 if (seen.primary !== "primary") throw new Error("the first button is not the primary: " + seen.primary);
+if (!seen.note.includes("(started 10:00, waits for you)")) throw new Error("the question does not name the state: " + seen.note);
 if (!seen.note.includes("1 of 2 free on r")) throw new Error("the note says: " + seen.note);
-if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("continue jumped to " + location.hash);
-if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("continue started a run");
+if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("open jumped to " + location.hash);
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("open started a run");
 // Starting anyway starts the run, through the ordinary confirmation.
 posted.length = 0; seen = null; location.hash = "#/agents";
-globalThis.__answer = "Start a new run anyway";
+globalThis.__answer = "Start another anyway";
 await runner.runNow();
 if (!posted.includes("POST /api/runs")) throw new Error("start anyway posted nothing: " + posted.join(","));
 // Cancel starts nothing and moves nowhere.
@@ -1473,8 +1476,12 @@ await new Promise((r) => setTimeout(r, 10));
 if (!posted.includes("POST /api/runners/r/jobs/s3/end")) throw new Error("End session posted nothing: " + posted.join(","));
 if (s3.state !== "succeeded") throw new Error("the ended session still says " + s3.state);
 // Run now starts the agent again: the page follows the new run at once.
+// The count starts at the click: the first session's own turn_end already
+// woke the page once when its view mounted, and that wake is not the start
+// answer's.
 const runBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "Run now");
 if (!runBtn) throw new Error("no Run now button");
+wakes = 0;
 runBtn.click();
 await new Promise((r) => setTimeout(r, 10));
 if (wakes !== 1) throw new Error("the start answer woke the poll " + wakes + " times");
@@ -1679,6 +1686,161 @@ if (!hasText(log, "the poem after the stall")) throw new Error("a stalled fetch 
 if (!hasText(log, "End of turn")) throw new Error("the end of turn is not shown: " + log.textContent);
 console.log("OK");
 `, map[string]string{"SESSION_JS": "session.js"})
+}
+
+// TestRunNowAsksBeforeASecondRun pins A2: a run already going - working,
+// waiting or queued - makes Run now a decision, not a start, whoever began
+// the run. The dialog names the run and its state ("(started 10:00,
+// working…)"), "Open it" walks to the live run, "Start another anyway"
+// starts the second run, and with several live runs each wears its own
+// line, newest first.
+func TestRunNowAsksBeforeASecondRun(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+const AT2 = "2026-12-17T10:01:00Z";
+const s0 = { id: "s0", harness: "my agent", runner: "r", state: "succeeded", session: true, created: AT, started: AT, finished: AT };
+let live = [{ id: "s1", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT }];
+const posted = [];
+let asked = null;
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: live.concat([s0]), errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 1 } }];
+  if (path === "/api/runners/r/jobs/s1") return live.find((j) => j.id === "s1") || s0;
+  if (method === "POST" && path === "/api/runs") return { runner: "r", id: "s2" };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+// The dialog is answered by hand here: the stub's default would press the
+// first button, and this test walks to the live run and starts another.
+globalThis.onShowModal = (d) => { asked = d; };
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const root = document.createElement("div");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(11, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {}, refreshSidebar: () => {},
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const runBtn = walk(root).find((c) => c.tagName === "button" && c.textContent.trim() === "Run now" && !c.disabled);
+if (!runBtn) throw new Error("no Run now button");
+// One live run: the dialog names it and its state.
+asked = null;
+runBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!asked) throw new Error("Run now did not ask with a run going");
+const q = asked.textContent;
+if (!q.includes("already has a run going.")) throw new Error("the question does not say a run is going: " + q);
+if (!q.includes("(started 10:00, working…)")) throw new Error("the question does not name the state: " + q);
+const btns = walk(asked).filter((c) => c.tagName === "button").map((c) => c.textContent.trim());
+if (btns.join("|") !== "Open it|Start another anyway|Cancel") throw new Error("the buttons are: " + btns.join("|"));
+// "Open it" walks to the live run.
+asked.childNodes[1].childNodes[0].click();
+await new Promise((r) => setTimeout(r, 10));
+if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("Open it did not walk to the live run: " + location.hash);
+// Two live runs: one line each, newest first; "Start another anyway" starts.
+live = [
+  { id: "s2", harness: "my agent", runner: "r", state: "running", session: true, created: AT2, started: AT2 },
+  { id: "s1", harness: "my agent", runner: "r", state: "waiting", session: true, created: AT, started: AT },
+];
+asked = null;
+runBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!asked) throw new Error("Run now did not ask with two runs going");
+const q2 = asked.textContent;
+if (!q2.includes("already has 2 runs going:")) throw new Error("the question does not count: " + q2);
+if (q2.indexOf("10:01") > q2.indexOf("10:00")) throw new Error("the lines are not newest first: " + q2);
+if (!q2.includes("(started 10:01, working…)")) throw new Error("the working line is missing: " + q2);
+if (!q2.includes("(started 10:00, waits for you)")) throw new Error("the waiting line is missing: " + q2);
+posted.length = 0;
+asked.childNodes[1].childNodes[1].click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runs")) throw new Error("Start another anyway posted nothing: " + posted.join(","));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestAgentPageTurnEndFlipsThePageAtOnce pins the cycle-2 finding: at the
+// turn's end the conversation shows the words, and in the same tick the
+// header pill, the meta line and the sidebar's cue follow - the runner moves
+// the job the moment the turn ends, so the page reads again at once instead
+// of a poll later. Once the run has ended the meta line speaks of history
+// again ("last run …, took …") instead of "open since".
+func TestAgentPageTurnEndFlipsThePageAtOnce(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+let job = { id: "s1", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT };
+let events = [];
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+let sidebar = 0;
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(11, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {}, refreshSidebar: () => { sidebar++; },
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The turn runs: the conversation wears the sign of life and the header
+// says the run is going, not that it finished before.
+if (!hasText(root, "The agent is working")) throw new Error("no sign of life while the turn runs: " + root.textContent.slice(0, 300));
+if (!root.textContent.includes("running since 10:00")) throw new Error("the header does not say the run is going: " + root.textContent.slice(0, 300));
+// The turn ends: the words land, and in the same tick the page follows.
+job = Object.assign({}, job, { state: "waiting" });
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem the agent wrote" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(root, "the poem the agent wrote")) throw new Error("the words did not arrive: " + root.textContent.slice(0, 300));
+const pills = byClass(root, "pill");
+if (!pills[0] || !pills[0].textContent.includes("waits for you")) throw new Error("the header pill still says: " + (pills[0] || {}).textContent);
+if (!root.textContent.includes("open since 10:00")) throw new Error("the header does not say the session is open: " + root.textContent.slice(0, 300));
+if (sidebar < 1) throw new Error("the sidebar was not told the turn ended");
+// The run ends: the meta line speaks of history again.
+job = Object.assign({}, job, { state: "succeeded", finished: AT });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+if (!root.textContent.includes("last run 10:00")) throw new Error("the header does not speak of history once ended: " + root.textContent.slice(0, 300));
+if (root.textContent.includes("open since")) throw new Error("an ended session still wears open since: " + root.textContent.slice(0, 300));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
 // TestSessionViewHiddenTabCatchesUpOnItsWords pins the other half of the
@@ -9201,13 +9363,13 @@ func TestAgentPagePhone(t *testing.T) {
 const { agentView } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 globalThis.location = { hash: "", assign: () => {} };
-// The ask dialog answers with its first button; the open-session dialog
-// answers with "Start a new run anyway", because this test's agent has an
-// open session and the run it expects is the one started anyway.
+// The ask dialog answers with its first button; the live-run dialog
+// answers with "Start another anyway", because this test's agent has a run
+// going and the run it expects is the one started anyway.
 globalThis.onShowModal = (d) => {
   if (d.id !== "ask") return;
   const btns = d.childNodes[d.childNodes.length - 1].childNodes;
-  const start = [...btns].find((b) => b.textContent === "Start a new run anyway");
+  const start = [...btns].find((b) => b.textContent === "Start another anyway");
   (start || btns[0]).click();
 };
 const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
@@ -14658,9 +14820,9 @@ console.log("OK");
 }
 
 // TestAgentMetaFoldIn pins the agent page's one line under the header: a
-// run in progress says so ("running since ..." - or "starting up" before
-// it has started), and never "has not run yet" under a pill that says
-// running. A finished run still says "last run".
+// run in progress says so ("running since ..." - or the word the run wears
+// while it waits for a slot or its sandbox), and never "has not run yet"
+// under a pill that says running. A finished run still says "last run".
 func TestAgentMetaFoldIn(t *testing.T) {
 	runViewTest(t, `
 const { agentView } = await import(new URL("__AGENT_JS__"));
@@ -14695,10 +14857,20 @@ const render = async () => {
 // run while the pill above it says running.
 let line = await render();
 if (!line.includes("running since 00:00:01")) throw new Error("a running agent's line: " + line.slice(0, 400));
-// Before it has started: "starting up".
+// Before it has started the line wears the word the run wears - queued -
+// and not "starting up", which is the sandbox being built. The pill wears
+// the same word, so the check reads the meta line itself.
 current = job("queued", { started: null });
-line = await render();
-if (!line.includes("starting up")) throw new Error("an agent that has not started its line: " + line.slice(0, 400));
+{
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+  await view.load();
+  const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+  const meta = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-meta"));
+  const mt = meta ? meta.textContent : "";
+  if (!mt.includes("queued")) throw new Error("a queued agent's line: " + mt);
+  if (mt.includes("starting up")) throw new Error("a queued agent still says starting up: " + mt);
+}
 // A finished run still says "last run", and never "running since".
 current = job("succeeded", { finished: "2026-12-02T00:05:00Z" });
 line = await render();

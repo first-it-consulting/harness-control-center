@@ -16,7 +16,7 @@ import { TERMINAL, plainState } from "./states.js";
 import { fmtCost, fmtNumber, fmtUsage, fmtWhenSecs as fmtWhenSecsDefault, money } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
-import { freeSlots, openSessions, queuedReasonPlain } from "./slots.js";
+import { freeSlots, liveJobs, openSessions, queuedReasonPlain } from "./slots.js";
 import { deleteAgent, harnessEditor } from "./harness-form.js";
 
 const MAX_RUNS = 10;
@@ -141,7 +141,19 @@ export function agentHash(job) {
 // is the run the page would have begun. getKnown answers the job the caller
 // last saw this agent on - the page reads its own, the list reads its row.
 export function makeAgentRunner(deps) {
-  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted } = deps;
+  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen } = deps;
+
+  // liveLine is one live run as the Run now dialog lists it: the state in
+  // the words the page wears, and when it began - except a queued run,
+  // which has not begun yet and wears no time.
+  function liveLine(j) {
+    if (j.state === "queued") return "(queued)";
+    const at = j.started || j.created;
+    const word = j.state === "running" ? "working…"
+      : j.state === "awaiting_approval" ? "waits for your approval"
+      : plainState(j.state);
+    return "(started " + (at ? fmtWhen(at) : "?") + ", " + word + ")";
+  }
 
   // get runs one call and answers fallback instead of throwing: one dead
   // runner must not blank the answer.
@@ -214,25 +226,28 @@ export function makeAgentRunner(deps) {
       say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
       return;
     }
-    // An agent that already has a session open is a decision, not a start:
-    // continuing that session is usually what was meant, and a new run
-    // takes another slot. The dialog says which, and the way through a
-    // keyboard takes is the safe one.
+    // A run already going - working, waiting or queued - is a decision, not
+    // a start: opening it is usually what was meant, and a new run takes
+    // another slot beside it. The dialog names each live run and its state,
+    // and the way through a keyboard takes is the safe one. Who began the
+    // run does not matter: a schedule's or a loop's run is live like any.
     const jd = await get(() => api("GET", "/api/jobs"), null);
-    const open = openSessions((jd && jd.jobs) || [], harness);
-    if (open.length) {
+    const live = liveJobs((jd && jd.jobs) || [], harness);
+    if (live.length) {
       const all = await get(() => api("GET", "/api/runners"), []);
       const st = ((Array.isArray(all) ? all : []).find((x) => x.name === where) || {}).status;
       const free = freeSlots(st);
+      const lines = live.map(liveLine);
       const pick = await askChoice(
-        harness + (open.length === 1 ? " already has an open session." : " already has " + open.length + " open sessions."),
-        [{ label: "Continue the open session", primary: true }, { label: "Start a new run anyway" }, { label: "Cancel" }],
+        harness + (live.length === 1 ? " already has a run going. " : " already has " + live.length + " runs going:\n") +
+        lines.join("\n"),
+        [{ label: "Open it", primary: true }, { label: "Start another anyway" }, { label: "Cancel" }],
         "A new run takes another slot: " + (free === null
           ? "how many are free is not known."
           : free + " of " + st.maxConcurrent + " free on " + where) + ".");
       if (pick === null || pick === "Cancel") return;
-      if (pick === "Continue the open session") {
-        const j = open[0];
+      if (pick === "Open it") {
+        const j = live[0];
         location.hash = agentHash({ harness, runner: j.runner, id: j.id });
         return;
       }
@@ -356,7 +371,7 @@ export function triggerWords(trigger, scheds) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake, refreshSidebar } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
   let description = null; // read once: the harness description rarely moves
@@ -474,7 +489,7 @@ export function agentView(deps, opts) {
   // The Run now path, shared with the All agents list's row menu: the page
   // reads its own last job for where the run would go.
   const { runNow } = makeAgentRunner({
-    api, say, fail, harness, remote, confirmRun,
+    api, say, fail, harness, remote, confirmRun, fmtWhen,
     getKnown: () => known,
     onStarted,
   });
@@ -764,20 +779,24 @@ export function agentView(deps, opts) {
 
     // The one line under the header: what it does, where it runs, when it
     // last ran and for how long, and how much it may touch. The runner's
-    // name is the one word on the line that is not muted. The last run is
-    // the agent's newest finished run, not this one: a run in progress has
-    // not finished, and the mockup's line speaks of the last time it ran -
-    // unless nothing has ever finished, and this one is going right now:
-    // then the line says so, instead of "has not run yet" under a pill
-    // that says running.
+    // name is the one word on the line that is not muted. While a run is
+    // going the line speaks of this run - "open since" for a session a
+    // person can still answer, "running since" for a turn in flight - and
+    // "last run …, took …" only once the run has ended: the present must
+    // not read as history, and history must not hide the present.
     const parts = [description || null];
     parts.push(j || runner ? h("span", {}, "runs on ", h("b", {}, (j && j.runner) || runner)) : null);
     const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
-    parts.push(lastRun
-      ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
-        (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
-      : j && !TERMINAL.has(j.state)
-        ? (j.started ? "running since " + fmtWhen(j.started) : "starting up")
+    const live = j && !TERMINAL.has(j.state);
+    const openNow = live && (j.state === "waiting" || j.state === "awaiting_approval");
+    parts.push(live
+      ? h("span", {}, openNow
+        ? "open since " + fmtWhen(j.started || j.created)
+        : j.started ? "running since " + fmtWhen(j.started)
+          : j.state === "queued" ? "queued" : "starting up")
+      : lastRun
+        ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
+          (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
         : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk, c.reasons));
     pageMeta(h, meta, parts);
@@ -1003,7 +1022,12 @@ export function agentView(deps, opts) {
         // inside it, no heading and no facts of its own - the right column
         // carries the facts.
         panels.conversation.replaceChildren(h("div", { class: "card agent-chat" },
-          sessionView({ h, api, fail, badge, fmtTime, remote }, path, j, { bare: true })));
+          sessionView({ h, api, fail, badge, fmtTime, remote }, path, j,
+            // The turn ending is the page's cue to read again at once: the
+            // runner moves the job the moment the turn ends, so the header
+            // pill, the State card and the sidebar's row follow the words
+            // in the same tick instead of a poll later.
+            { bare: true, onTurnEnd: () => { wakePage(); if (refreshSidebar) refreshSidebar(); } })));
       }
       return;
     }
