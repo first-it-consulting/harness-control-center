@@ -354,9 +354,15 @@ function isMarkerLine(line) {
 // isAgentDiagnostic says whether a console line is one of the agent's own
 // machine diagnostics: Claude Code's notices carry a "[claude-code:" tag
 // with a JSON payload beside them. They are noise next to the answer - the
-// technical log keeps every line, the answer keeps the agent's words.
+// technical log keeps every line, the answer keeps the agent's words. The
+// model notice Claude Code prints when it does not know the model (a local
+// model among them) can arrive on stdout with no tag; it always begins with
+// the same words, so the match is anchored to them - an agent writing its
+// own sentence about a model keeps its words. The stderr form of the notice
+// is prefixed HCC-STDERR, which isMarkerLine already drops.
+const MODEL_NOTICE = /^(?:HCC-STDERR\s+)?Claude Code doesn't recognize the model\b/;
 function isAgentDiagnostic(line) {
-  return line.includes("[claude-code:");
+  return line.includes("[claude-code:") || MODEL_NOTICE.test(line);
 }
 
 // triggerWords is the button a harness with a trigger wears on its page:

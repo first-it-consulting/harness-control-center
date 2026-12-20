@@ -10118,13 +10118,19 @@ const text = [
   "HCC-STDERR warning: unrecognized model",
   "another answer line",
   "Claude Code doesn't recognize the model \"probe\" - assuming a context window of 200k tokens [claude-code:unrecognized_model] {\"model\":\"probe\"}",
+  "Claude Code doesn't recognize the model \"qwen-local\", so it assumes a context window of 200k tokens. Update Claude Code, or see https://code.claude.com/docs/en/model-config",
+  "HCC-STDERR Claude Code doesn't recognize the model \"qwen-local\", so it assumes a context window of 200k tokens. Update Claude Code, or see https://code.claude.com/docs/en/model-config",
+  "I don't recognize the model you named.",
   "HCC-STDERR Error: boom",
   "HCC-RESULT-END exit=0",
   "HCC-SHUTDOWN",
 ].join("\n");
 const got = agentAnswer(text);
-if (got !== "the answer line\nanother answer line") {
-  throw new Error("agentAnswer = " + JSON.stringify(got) + ", want only the stdout lines");
+// The model notices are dropped in every shape they arrive in - tagged,
+// bare on stdout, and prefixed HCC-STDERR - but the agent's own sentence
+// about a model is its words and stays.
+if (got !== "the answer line\nanother answer line\nI don't recognize the model you named.") {
+  throw new Error("agentAnswer = " + JSON.stringify(got) + ", want the stdout lines and the agent's own sentence, without the model notices");
 }
 // An empty answer (the agent printed nothing but stderr) is empty, not the
 // stderr: the page says "The agent printed nothing." instead.
