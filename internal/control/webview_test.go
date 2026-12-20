@@ -3888,7 +3888,9 @@ const MODELS = {
   "omlx": [{ id: "qwen3:8b" }],
 };
 let failed = [];
+const calls = [];
 const api = async (method, path, body) => {
+  calls.push(method + " " + path);
   if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/harnesses") return [
@@ -3956,11 +3958,12 @@ if (!byTag(head, "button").some((b) => b.textContent === "+ Add connection")) th
 // colour, and today's spend.
 const stats = root.childNodes[1];
 const vals = byTag(stats, "b").map((b) => b.textContent);
-// The Models figure counts what the connections list, hidden ones
-// included; the sub says how many of them the pickers carry.
-if (vals.join("/") !== "4/6/2/$0.41") throw new Error("the stats read " + vals.join("/"));
+// The Models figure counts what the connections that are on list, hidden
+// ones included - a switched-off connection is never asked, so nothing of
+// its is counted; the sub says how many of them the pickers carry.
+if (vals.join("/") !== "4/5/2/$0.41") throw new Error("the stats read " + vals.join("/"));
 if (cls(byTag(stats, "b")[2]) !== "warn") throw new Error("the unencrypted stat does not warn");
-for (const sub of ["3 on, 1 switched off", "5 in the picker · used by 3 agents", "http in your own network", "on models with a price"]) {
+for (const sub of ["3 on, 1 switched off", "4 in the picker · used by 3 agents", "http in your own network", "on models with a price"]) {
   if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
 }
 
@@ -4000,15 +4003,23 @@ if (!hasText(grp0f, "· 3 models")) throw new Error("the folded row counts wrong
 byTag(grp0f, "button").filter((b) => cls(b).includes("grp-toggle"))[0].click();
 await settle();
 if (!hasText(grp[2], "switched off")) throw new Error("the switched-off group does not say so");
+// The switched-off connection is never asked for its models: the page
+// wears one muted line in its place, not a red pill and an error the
+// server, being off, cannot answer.
+if (calls.some((c) => c.includes("/api/providers/omlx/models"))) {
+  throw new Error("a switched-off connection was asked for its models");
+}
 const rows = trs.filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
 if (rows.length !== 8) throw new Error("there are " + rows.length + " model rows, not 8");
 if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the switched-off connection's row is not dimmed");
+if (!hasText(rows[6], "switched off — not asked for its models")) {
+  throw new Error("the switched-off connection wears no muted line: " + rows[6].textContent);
+}
 if (!hasText(rows[7], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
 // The price column, first hit wins: the provider's report, the person's
 // override, a free connection, and no price at all.
 if (!hasText(modelsPanel, "$5.00 / $25 · from LiteLLM")) throw new Error("the reported price is not worn");
 if (!hasText(modelsPanel, "$3.00 / $15 · set by you")) throw new Error("the person's price is not worn");
-if (!hasText(modelsPanel, "free")) throw new Error("the free connection's model does not say free");
 if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
 if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
 if (!hasText(modelsPanel, "answering") || !hasText(modelsPanel, "not answering")) throw new Error("the status column does not say");
@@ -4126,6 +4137,24 @@ opusCell.click();
 for (const fn of document.listeners.click || []) fn({ target: document.body });
 if (popOf(opusCell)) throw new Error("a click outside did not close the editor");
 
+// A switch on the Connections tab saves and repaints: the connection
+// comes on, its models answer again, and the stats follow. While the free
+// mark stands, its model wears "free".
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+const sw = byTag(connPanel, "input").filter((i) => cls(i) === "switch")[2];
+sw.checked = true;
+sw.fire("change");
+await settle();
+await settle();
+await settle();
+if (!putBody) throw new Error("the switch did not save");
+if (!hasText(stats, "4 on")) throw new Error("the stats did not follow the switch");
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
+const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
+if (!hasText(modelsPanel, "free")) throw new Error("the free connection's model does not say free");
+
 // The dialog wears the free switch, and the connection's free mark
 // round-trips through it: switched off, the connection's models wear no
 // price any more.
@@ -4143,20 +4172,6 @@ await settle();
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
 const qwenCell = cellOf(rowOf("qwen3:8b"));
 if (!hasText(qwenCell, "no price · token budget only")) throw new Error("the freed connection's model still says free: " + qwenCell.textContent);
-
-// A switch on the Connections tab saves and repaints: the connection
-// comes on, its models answer again, and the stats follow.
-byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
-const sw = byTag(connPanel, "input").filter((i) => cls(i) === "switch")[2];
-sw.checked = true;
-sw.fire("change");
-await settle();
-if (!putBody) throw new Error("the switch did not save");
-if (!hasText(stats, "4 on")) throw new Error("the stats did not follow the switch");
-byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
-if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
-const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
-if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
 
 // Back on Models, the menu lives on the connection's group row: the rows
 // below it are models, and a menu on one of them would read as acting on

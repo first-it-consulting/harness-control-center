@@ -77,11 +77,13 @@ export async function modelsView(ui) {
       count: (rows) => rows.filter((r) => r.state !== "gone").length,
     },
     columns: [
-      { key: "id", label: "Model", render: (r) => (r.state === "err"
-        ? h("span", { class: "muted" }, "The connection did not answer" + (r.err ? ": " + r.err : ""))
-        : h("span", { class: "model-cell" },
-          r.gone ? h("span", { class: "muted" }, r.id) : h("b", {}, r.id),
-          r.kind ? h("span", { class: "kind-chip" }, r.kind) : null)) },
+      { key: "id", label: "Model", render: (r) => (r.note
+        ? h("span", { class: "muted" }, r.note)
+        : r.state === "err"
+          ? h("span", { class: "muted" }, "The connection did not answer" + (r.err ? ": " + r.err : ""))
+          : h("span", { class: "model-cell" },
+            r.gone ? h("span", { class: "muted" }, r.id) : h("b", {}, r.id),
+            r.kind ? h("span", { class: "kind-chip" }, r.kind) : null)) },
       { key: "pname", label: "Connection", render: (r) => h("span", { class: "prov" }, r.pname) },
       { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, page, r) },
       // A model that is no longer offered has no users to speak of: the
@@ -206,11 +208,21 @@ export async function modelsView(ui) {
         groupChip: (p.url || "").startsWith("http://") ? { text: "unencrypted", cls: "warn" }
           : (p.url || "").startsWith("https://") ? { text: "encrypted", cls: "ok" } : null,
         // The group's own reload sits left of its dots: the connection's
-        // list again, without a page reload, spinning while it answers.
-        groupAct: h("span", { class: "grp-acts" }, reload,
+        // list again, without a page reload, spinning while it answers. A
+        // switched-off connection wears no reload: it is never asked, and a
+        // button that only earns an error is a lie.
+        groupAct: h("span", { class: "grp-acts" }, p.disabled ? null : reload,
           rowMenu(h, p.name, connectionMenuItems(page, page.providers.indexOf(p)))),
       });
       const got = page.models.find((m) => m.name === p.name);
+      if (got && got.off) {
+        // A switched-off connection was never asked: one muted line says
+        // so, in place of a red pill and an error the server, being off,
+        // cannot answer.
+        rows.push({ dim: true, id: "", pname: p.name, price: null, used: 0, state: "off",
+          note: "switched off — not asked for its models" });
+        continue;
+      }
       if (!got || !got.ok) {
         rows.push({ dim: Boolean(p.disabled), id: "", pname: p.name, price: null, used: 0, state: "err", err: got && got.err });
         continue;
@@ -270,14 +282,19 @@ export async function modelsView(ui) {
     page.credentials = creds.credentials;
     page.harnesses = Array.isArray(lib) ? lib : [];
     page.today = (ag && ag.today) || null;
-    // Every connection is asked for its whole model list (the manage
-    // view: everything the server answers, so the table can wear a switch
-    // for all of them); one that does not answer wears its error in its
-    // own group and leaves the rest alone.
+    // Every connection that is on is asked for its whole model list (the
+    // manage view: everything the server answers, so the table can wear a
+    // switch for all of them); one that does not answer wears its error in
+    // its own group and leaves the rest alone. A switched-off connection is
+    // not asked at all: its server is off, the ask only earns an error, and
+    // the page is read often enough that the error would be noise - its
+    // group wears one muted line instead.
     page.models = await Promise.all(page.providers.map((p) =>
-      api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models?view=manage")
-        .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
-          (err) => ({ name: p.name, ok: false, err: err.message }))));
+      p.disabled
+        ? Promise.resolve({ name: p.name, ok: false, off: true })
+        : api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models?view=manage")
+            .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
+              (err) => ({ name: p.name, ok: false, err: err.message }))));
     paint();
   };
   await page.reload();
@@ -606,7 +623,19 @@ export function scheduleNote(sc) {
 async function save(page, next) {
   try {
     const res = await page.ui.api("PUT", "/api/providers", { providers: next });
+    const wasOff = new Set(page.providers.filter((p) => p.disabled).map((p) => p.name));
     page.providers = res.providers;
+    // A connection that was switched off and is switched on now must be
+    // asked for its list: the page never asks one while it is off, so its
+    // group would still wear the muted line until its models arrive.
+    const woke = res.providers.filter((p) => !p.disabled && wasOff.has(p.name));
+    if (woke.length) {
+      const lists = await Promise.all(woke.map((p) =>
+        page.ui.api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models?view=manage")
+          .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
+            (err) => ({ name: p.name, ok: false, err: err.message }))));
+      page.models = page.models.map((m) => lists.find((l) => l.name === m.name) || m);
+    }
     // The rows read the connections, so a repaint is all a switch or a
     // save needs; the page refetches its models when it must.
     page.paint();
