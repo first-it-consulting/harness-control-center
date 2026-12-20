@@ -42,9 +42,14 @@ type Remote struct {
 	// CertFile and KeyFile are the user's own TLS material. Without
 	// them the Control Center makes and reuses its own CA and server
 	// certificate in its config dir.
-	CertFile string   `yaml:"certFile,omitempty" json:"certFile,omitempty"`
-	KeyFile  string   `yaml:"keyFile,omitempty" json:"keyFile,omitempty"`
-	Devices  []Device `yaml:"devices,omitempty" json:"devices,omitempty"`
+	CertFile string `yaml:"certFile,omitempty" json:"certFile,omitempty"`
+	KeyFile  string `yaml:"keyFile,omitempty" json:"keyFile,omitempty"`
+	// Off stops the listener while the address stays configured, so
+	// turning remote access back on does not have to be typed again: the
+	// switch turns the listener, not the address. The zero value (false)
+	// is "not off", so a config that only sets Listen still runs.
+	Off     bool     `yaml:"off,omitempty" json:"off,omitempty"`
+	Devices []Device `yaml:"devices,omitempty" json:"devices,omitempty"`
 }
 
 // Device is one paired device. The token itself is never stored: only

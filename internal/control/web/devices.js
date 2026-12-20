@@ -153,6 +153,13 @@ function parseNames(text) {
   return out;
 }
 
+// uniq keeps the first of each repeated word, in order.
+function uniq(list) {
+  const out = [];
+  for (const x of list) if (!out.includes(x)) out.push(x);
+  return out;
+}
+
 // buildListen joins the chosen host and port back into the address the
 // listener binds. An IPv6 literal wears brackets, the way the config does.
 function buildListen(host, port) {
@@ -198,30 +205,42 @@ function render(ui, root, head, st, active) {
     value: split.port || "7443", "aria-label": "Port", size: 6,
   });
 
-  // Other names: typed as a comma list, worn as chips. The listen address
-  // and this Mac's own names answer and are named on the certificate
-  // without being typed, so this field is only for the extra names a
-  // person reaches the Mac by.
+  // Other names: the chips ARE the list. The field is only for adding - a
+  // name lands in a chip on a comma, Enter or blur and the field empties,
+  // so a name is never shown twice. The listen address and this Mac's own
+  // names answer and are named on the certificate without being typed, so
+  // this is only for the extra names a person reaches the Mac by.
+  let names = parseNames(st.hosts);
   const namesInput = h("input", {
-    value: (st.hosts || []).join(", "),
-    placeholder: "hcc.fritz.box, nas.lan", "aria-label": "Other names",
+    value: "", placeholder: "type a name, then , or Enter", "aria-label": "Other names",
   });
   const chips = h("div", { class: "name-chips" });
-  const paintChips = () => chips.replaceChildren(...parseNames(namesInput.value).map((n) => nameChip(h, n, () => {
-    namesInput.value = parseNames(namesInput.value).filter((x) => x !== n).join(", ");
+  const paintChips = () => chips.replaceChildren(...names.map((n) => nameChip(h, n, () => {
+    names = names.filter((x) => x !== n);
     paintChips();
   })));
-  namesInput.addEventListener("input", paintChips);
+  const commitNames = () => {
+    for (const n of parseNames(namesInput.value)) if (!names.includes(n)) names.push(n);
+    namesInput.value = "";
+    paintChips();
+  };
+  namesInput.addEventListener("input", () => { if (namesInput.value.includes(",")) commitNames(); });
+  namesInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); commitNames(); } });
+  namesInput.addEventListener("blur", commitNames);
   paintChips();
 
   const cert = h("input", { value: st.certFile || "", placeholder: "/path/to/fullchain.pem (optional)", "aria-label": "Certificate" });
   const key = h("input", { value: st.keyFile || "", placeholder: "/path/to/privkey.pem (optional)", "aria-label": "Key" });
 
-  const payload = () => ({
+  // wantOff is the switch's other half: off keeps the address in the
+  // config and only stops the listener, so turning it back on comes up on
+  // the same address and port instead of the defaults.
+  const payload = (wantOff) => ({
     listen: buildListen(hostSel.value, port.value),
-    hosts: parseNames(namesInput.value),
+    hosts: uniq(names.concat(parseNames(namesInput.value))),
     certFile: cert.value.trim(),
     keyFile: key.value.trim(),
+    off: Boolean(wantOff),
   });
   // One PUT, one notice, one redraw: Save and the switch both go through
   // it, so neither can forget the word that says what happened.
@@ -231,17 +250,19 @@ function render(ui, root, head, st, active) {
     render(ui, root, head, next, active);
     return next;
   };
-  const save = () => put(payload()).catch((err) => fail(err));
+  // Save applies the form. While the listener runs that re-binds it, so the
+  // button says "and restart"; while it is off, Save is what turns it on.
+  const save = () => put(payload(false)).catch((err) => fail(err));
 
   // The on/off switch. On reads the form and binds it; off stops the
-  // listener and keeps the form, so turning it back on is one press. A
-  // refused change puts the switch back where it was.
+  // listener but keeps the address, so turning it back on is one press on
+  // the same address. A refused change puts the switch back where it was.
   const box = h("input", { type: "checkbox", class: "switch", "aria-label": "Remote access" });
   box.checked = Boolean(st.running);
   box.addEventListener("change", async () => {
     const on = box.checked;
     try {
-      await put(on ? payload() : Object.assign(payload(), { listen: "" }));
+      await put(payload(!on));
     } catch (err) {
       box.checked = !on;
       fail(err);
@@ -275,7 +296,7 @@ function render(ui, root, head, st, active) {
           h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
           h("label", {}, "Its key ", key))),
       h("div", { class: "actions" },
-        h("button", { class: "primary", onclick: save }, "Save"))),
+        h("button", { class: "primary", onclick: save }, st.running ? "Save and restart" : "Save"))),
     st.running && st.ownCA ? card(h, "The certificate a phone must trust",
       h("p", {}, "Fingerprint: ", h("code", {}, st.fingerprint)),
       h("p", { class: "muted" }, "The pairing page offers the certificate for download. Check the fingerprint against this screen on the phone before trusting it."),

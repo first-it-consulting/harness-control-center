@@ -9636,10 +9636,12 @@ console.log("OK");
 
 // TestDevicesRemoteForm pins the reworked remote form: the Host picker
 // defaults to this Mac's own address and offers 0.0.0.0, the port is its
-// own field wearing 7443, the other names are chips, the two rows are laid
-// out as Host|Port|Names then cert|key, the on/off switch shows the running
-// state and PUTs an empty address when turned off, Save joins host and port,
-// and a chip's remove takes its name out of the list.
+// own field wearing 7443, the chips ARE the name list (the field starts
+// empty and a comma commits a name into a chip), the two rows are laid out
+// as Host|Port|Names then cert|key, the on/off switch shows the running
+// state, turning it off KEEPS the address (off flag, listener stops) so a
+// later on comes up on the same host and port, and the button beside the
+// switch says "Save and restart" while the listener runs.
 func TestDevicesRemoteForm(t *testing.T) {
 	runViewTest(t, `
 const { devicesView } = await import(new URL("__DEVICES_JS__"));
@@ -9658,7 +9660,7 @@ const api = async (method, path, body) => {
   if (method === "GET" && path === "/api/remote") return st;
   if (method === "PUT" && path === "/api/remote") {
     puts.push(JSON.parse(JSON.stringify(body)));
-    st = { ...st, listen: body.listen, hosts: body.hosts, running: body.listen !== "" };
+    st = { ...st, listen: body.listen, hosts: body.hosts, running: body.listen !== "" && !body.off };
     return st;
   }
   if (path === "/api/devices") return { devices: [] };
@@ -9676,60 +9678,81 @@ const ui = {
 await devicesView(ui);
 await settle();
 
+const qSel = () => byTag(root, "select").find((s) => s.getAttribute("aria-label") === "Host");
+const qPort = () => byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Port");
+const qNames = () => byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Other names");
+const qChips = () => byTag(root, "div").find((d) => cls(d).includes("name-chips"));
+const qBox = () => byTag(root, "input").find((i) => cls(i).includes("switch") && i.getAttribute("aria-label") === "Remote access");
+const qPrimary = () => byTag(root, "button").find((b) => cls(b).includes("primary"));
+const chipCount = () => byTag(root, "span").filter((s) => cls(s) === "name-chip").length;
+
 // The Host picker defaults to this Mac's own address and offers every address.
-const hostSel = byTag(root, "select").find((s) => s.getAttribute("aria-label") === "Host");
-if (!hostSel) throw new Error("there is no Host picker");
-if (hostSel.value !== "192.168.1.10") throw new Error("the Host picker wears " + hostSel.value + ", not this Mac's address");
-const hostOpts = byTag(hostSel, "option").map((o) => o.getAttribute("value"));
-if (!hostOpts.includes("0.0.0.0")) throw new Error("the Host picker has no 0.0.0.0");
+if (qSel().value !== "192.168.1.10") throw new Error("the Host picker wears " + qSel().value + ", not this Mac's address");
+if (!byTag(qSel(), "option").map((o) => o.getAttribute("value")).includes("0.0.0.0")) throw new Error("the Host picker has no 0.0.0.0");
 
 // The port is its own field, wearing the saved port.
-const port = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Port");
-if (!port) throw new Error("there is no Port field");
-if (port.value !== "7443") throw new Error("the Port wears " + port.value + ", not 7443");
+if (qPort().value !== "7443") throw new Error("the Port wears " + qPort().value + ", not 7443");
 
-// The other names are worn as chips, one per saved name.
-const chips = byTag(root, "div").find((d) => cls(d).includes("name-chips"));
-if (!chips) throw new Error("there are no name chips");
-if (!chips.textContent.includes("hcc.test") || !chips.textContent.includes("nas.lan")) {
-  throw new Error("the chips do not wear the saved names: " + chips.textContent);
+// The chips are the list: the field starts empty and the saved names are chips.
+if (qNames().value !== "") throw new Error("the names field should start empty, the chips are the list: " + qNames().value);
+if (!qChips().textContent.includes("hcc.test") || !qChips().textContent.includes("nas.lan")) {
+  throw new Error("the chips do not wear the saved names: " + qChips().textContent);
 }
 
 // The two rows: Host | Port | Names, then cert | key.
 if (!byTag(root, "div").some((d) => cls(d).includes("remote-row") && cls(d).includes("r3"))) throw new Error("there is no three-field row");
 if (!byTag(root, "div").some((d) => cls(d).includes("remote-row") && cls(d).includes("r2"))) throw new Error("there is no two-field row");
 
-// The on/off switch is the page's toggle and shows the running state.
-const box = byTag(root, "input").find((i) => cls(i).includes("switch") && i.getAttribute("aria-label") === "Remote access");
-if (!box) throw new Error("there is no on/off switch");
-if (!box.checked) throw new Error("the switch is off while the listener runs");
+// The switch shows the running state, and the button says what it does while on.
+if (!qBox().checked) throw new Error("the switch is off while the listener runs");
+if (qPrimary().textContent.trim() !== "Save and restart") throw new Error("the button while on does not say it restarts: " + qPrimary().textContent);
 
-// Turning the switch off PUTs an empty listen address.
+// A comma commits a typed name into a chip and empties the field.
+qNames().value = "qa-one.example,";
+qNames().fire("input");
+await settle();
+if (!qChips().textContent.includes("qa-one.example")) throw new Error("the comma did not make a chip: " + qChips().textContent);
+if (qNames().value !== "") throw new Error("the field did not clear after the comma: " + qNames().value);
+
+// Turning the switch off KEEPS the address and stops the listener.
+let box = qBox();
 box.checked = false;
 box.fire("change");
 await settle();
 if (puts.length !== 1) throw new Error("the switch did not PUT once: " + puts.length);
-if (puts[0].listen !== "") throw new Error("turning off did not empty the listen address: " + puts[0].listen);
+if (puts[0].listen !== "192.168.1.10:7443") throw new Error("turning off forgot the address: " + puts[0].listen);
+if (puts[0].off !== true) throw new Error("turning off did not set the off flag");
 if (!said.some((m) => m.includes("off"))) throw new Error("nothing said the listener went off: " + JSON.stringify(said));
+if (qBox().checked) throw new Error("the switch stayed on after turning off");
+if (qPrimary().textContent.trim() !== "Save") throw new Error("the button while off should just say Save: " + qPrimary().textContent);
 
-// Save PUTs the host and port joined, with the names.
-const port2 = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Port");
-port2.value = "8443";
-const save = byTag(root, "button").find((b) => b.textContent === "Save");
-if (!save) throw new Error("there is no Save button");
-save.click();
+// On with port 7444 binds 7444; off keeps 7444; on again binds 7444.
+qPort().value = "7444";
+box = qBox();
+box.checked = true;
+box.fire("change");
 await settle();
-if (puts.length !== 2) throw new Error("Save did not PUT: " + puts.length);
-if (puts[1].listen !== "192.168.1.10:8443") throw new Error("Save did not join host and port: " + puts[1].listen);
-if (puts[1].hosts.join(",") !== "hcc.test,nas.lan") throw new Error("Save lost the names: " + JSON.stringify(puts[1].hosts));
+if (puts[1].listen !== "192.168.1.10:7444") throw new Error("on did not bind 7444: " + puts[1].listen);
+if (puts[1].off !== false) throw new Error("on did not clear the off flag");
+box = qBox();
+box.checked = false;
+box.fire("change");
+await settle();
+if (puts[2].listen !== "192.168.1.10:7444") throw new Error("off forgot 7444: " + puts[2].listen);
+if (puts[2].off !== true) throw new Error("the second off did not set the off flag");
+box = qBox();
+box.checked = true;
+box.fire("change");
+await settle();
+if (puts[3].listen !== "192.168.1.10:7444") throw new Error("on after off did not bind 7444: " + puts[3].listen);
 
-// Removing a chip takes the name out of the list.
+// A chip's remove takes one chip away.
+const before = chipCount();
 const x = byTag(root, "button").find((b) => cls(b).includes("name-chip-x"));
 if (!x) throw new Error("a chip has no remove");
 x.click();
 await settle();
-const namesInput = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Other names");
-if (namesInput.value.includes("hcc.test")) throw new Error("the chip's remove left the name in the list: " + namesInput.value);
+if (chipCount() !== before - 1) throw new Error("the chip's remove did not remove a chip: " + before + " -> " + chipCount());
 console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
 }

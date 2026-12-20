@@ -57,7 +57,9 @@ func (s *Server) pairBase() string {
 // remoteApply stops the current listener and starts one for cfg, off
 // when cfg has no address. The caller has validated cfg.
 func (s *Server) remoteApply(cfg Remote) error {
-	if cfg.Listen == "" {
+	// No address, or the switch is off: the listener goes down but the
+	// address stays in the config, so turning it back on is one press.
+	if cfg.Listen == "" || cfg.Off {
 		s.remoteStop()
 		return nil
 	}
@@ -329,6 +331,7 @@ func (s *Server) remoteGet(w http.ResponseWriter, _ *http.Request) {
 	s.remoteMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"listen": r0.Listen, "hosts": r0.Hosts, "certFile": r0.CertFile, "keyFile": r0.KeyFile,
+		"off":     r0.Off,
 		"running": running, "fingerprint": fp, "ownCA": own, "addr": addr,
 		// The machine's own address, so the remote form's Host picker can
 		// default to the one a phone reaches this Mac on.
@@ -346,11 +349,12 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 		Hosts    []string `json:"hosts"`
 		CertFile string   `json:"certFile"`
 		KeyFile  string   `json:"keyFile"`
+		Off      bool     `json:"off"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	next := Remote{Listen: strings.TrimSpace(in.Listen), Hosts: in.Hosts, CertFile: in.CertFile, KeyFile: in.KeyFile}
+	next := Remote{Listen: strings.TrimSpace(in.Listen), Hosts: in.Hosts, CertFile: in.CertFile, KeyFile: in.KeyFile, Off: in.Off}
 	if err := next.Validate(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -371,6 +375,7 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Remote.Listen, cfg.Remote.Hosts = next.Listen, next.Hosts
 	cfg.Remote.CertFile, cfg.Remote.KeyFile = next.CertFile, next.KeyFile
+	cfg.Remote.Off = next.Off
 	if err := SaveConfig(s.cfgPath, cfg); err != nil {
 		s.cfgMu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -444,8 +449,9 @@ func (s *Server) StartRemote(override string) error {
 	s.mu.Unlock()
 	if override != "" {
 		cfg.Listen = override
+		cfg.Off = false
 	}
-	if cfg.Listen == "" {
+	if cfg.Listen == "" || cfg.Off {
 		return nil
 	}
 	if len(cfg.Hosts) == 0 {
