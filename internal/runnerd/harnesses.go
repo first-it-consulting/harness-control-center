@@ -38,6 +38,7 @@ var (
 // built before the manifest existed has none and the runner keeps going.
 func ReadHarnessManifest(rootfs string) ([]runner.HarnessVersion, error) {
 	path := filepath.Join(filepath.Dir(rootfs), "harnesses.json")
+	//nolint:gosec // the runner's own image configuration names the file
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

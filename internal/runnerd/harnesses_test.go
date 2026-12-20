@@ -21,11 +21,11 @@ func manifestRootfs(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	rootfs := filepath.Join(dir, "rootfs.ext4")
-	if err := os.WriteFile(rootfs, []byte{}, 0o644); err != nil {
+	if err := os.WriteFile(rootfs, []byte{}, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if content != "" {
-		if err := os.WriteFile(filepath.Join(dir, "harnesses.json"), []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "harnesses.json"), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

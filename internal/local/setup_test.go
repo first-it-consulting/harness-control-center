@@ -267,7 +267,7 @@ func TestUpFailedInstallLeavesNoManifest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(manifest), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(manifest, []byte("[{\"name\":\"claude-code\",\"version\":\"9.9.8\"}]\n"), 0o644); err != nil {
+	if err := os.WriteFile(manifest, []byte("[{\"name\":\"claude-code\",\"version\":\"9.9.8\"}]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.say = "HCC-INSTALL-ERROR boom\n"

@@ -19,10 +19,10 @@ func FuzzReadHarnessManifest(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		dir := t.TempDir()
 		rootfs := filepath.Join(dir, "rootfs.ext4")
-		if err := os.WriteFile(rootfs, nil, 0o644); err != nil {
+		if err := os.WriteFile(rootfs, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "harnesses.json"), data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "harnesses.json"), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		entries, err := ReadHarnessManifest(rootfs)
