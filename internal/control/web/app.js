@@ -155,12 +155,15 @@ function storeLinkSession(id) {
   }
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, callOpts) {
   const opts = { method, headers: { "X-HCC-Session": session }, credentials: "omit" };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
+  // The live session's polls abort a fetch that stops answering; the signal
+  // rides through so the request is really cancelled, not just abandoned.
+  if (callOpts && callOpts.signal) opts.signal = callOpts.signal;
   const resp = await fetch(path, opts);
   let data = null;
   try {

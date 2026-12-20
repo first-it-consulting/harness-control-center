@@ -22,6 +22,10 @@ const JOB_MS = 5000; // the job's own state and usage
 export function sessionView(deps, jobPath, job, opts) {
   const { h, api, fail, badge, fmtTime, remote } = deps;
   const bare = Boolean(opts && opts.bare);
+  // A fetch that stops answering must not hold the poll guard for good: after
+  // this long the request is aborted and the next tick asks again. The tests
+  // lower it; production keeps the ten seconds.
+  const pollTimeoutMs = deps.pollTimeoutMs || 10000;
 
   let events = [];
   let last = 0; // sequence number of the last event we show
@@ -33,6 +37,9 @@ export function sessionView(deps, jobPath, job, opts) {
   let ended = false;
   let state = job.state;
   let usage = job.usage;
+  // When the turn started, for the working row's ticking timer.
+  const startedAt = job.started ? new Date(job.started).getTime()
+    : job.created ? new Date(job.created).getTime() : 0;
 
   const log = h("div", { class: "session-log", "aria-live": "polite" });
   const side = h("dl", { class: "facts" });
@@ -184,12 +191,42 @@ export function sessionView(deps, jobPath, job, opts) {
       body);
   }
 
+  // The agent is alive but has not said anything yet: the turn is running and
+  // the words only arrive at the end of it. "Nothing said yet." is true but
+  // reads as broken - the user took it for one and ended the session - so the
+  // row wears the sign of life instead: a timer that ticks, the tokens read so
+  // far, and dots that pulse so the row never looks stalled.
+  function isWorking() {
+    return !done && events.length === 0 &&
+      (state === "running" || state === "provisioning" || state === "queued");
+  }
+
+  function elapsedText() {
+    if (!startedAt) return "0:00";
+    const secs = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+    return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+  }
+
+  function workingRow() {
+    const tokens = usage ? (usage.inputTokens || 0) + (usage.outputTokens || 0) : 0;
+    return h("p", { class: "session-working muted", "aria-live": "polite" },
+      "The agent is working",
+      h("span", { class: "working-dots", "aria-hidden": "true" }, "…"),
+      " ", elapsedText(), " · ", fmtNumber(tokens), " tokens");
+  }
+
+  // What the log is showing, so a state flip can retire the working row at
+  // once: the State card and the conversation should not disagree.
+  let showingWorking = false;
+
   function render() {
     const nearBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
+    const working = events.length === 0 && isWorking();
+    showingWorking = working;
     // replaceChildren takes nodes, one per argument: an array thrown at it
     // whole is a TypeError, and the conversation never appears.
     log.replaceChildren(...(events.length === 0
-      ? [h("p", { class: "muted" }, "Nothing said yet.")]
+      ? [working ? workingRow() : h("p", { class: "muted" }, "Nothing said yet.")]
       : events.map(row)));
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
@@ -214,8 +251,12 @@ export function sessionView(deps, jobPath, job, opts) {
   async function poll() {
     if (polling) return;
     polling = true;
+    // Abort a fetch that stops answering so the guard below is released and
+    // the next tick asks again; a hung request must not freeze the room.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), pollTimeoutMs);
     try {
-      const d = await api("GET", jobPath + "/session?after=" + last);
+      const d = await api("GET", jobPath + "/session?after=" + last, undefined, { signal: ctrl.signal });
       const got = (d && d.events) || [];
       const fresh = got.filter((e) => e.seq > last);
       if (fresh.length === 0) return;
@@ -223,18 +264,28 @@ export function sessionView(deps, jobPath, job, opts) {
       events = events.concat(fresh);
       render();
     } finally {
+      clearTimeout(timer);
       polling = false;
     }
   }
 
   // The job's state decides what the viewer may do, so it is refreshed too.
   async function refreshJob() {
-    const j = await api("GET", jobPath);
-    state = j.state;
-    usage = j.usage;
-    done = TERMINAL.has(j.state);
-    setControls();
-    renderSide();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), pollTimeoutMs);
+    try {
+      const j = await api("GET", jobPath, undefined, { signal: ctrl.signal });
+      state = j.state;
+      usage = j.usage;
+      done = TERMINAL.has(j.state);
+      setControls();
+      renderSide();
+      // The working row gives way at once when the state leaves the working
+      // set - no waiting for the next tick to stop the lie.
+      if (showingWorking && !isWorking()) render();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   render();
@@ -253,7 +304,12 @@ export function sessionView(deps, jobPath, job, opts) {
       clearInterval(timer);
       return;
     }
-    if (!done && !gone) poll().catch(lost);
+    if (!done && !gone) {
+      poll().catch(lost);
+      // The working row's timer ticks every second while the turn runs and
+      // nothing has been said yet.
+      if (isWorking()) render();
+    }
   }, POLL_MS);
   let jobTimer = setInterval(() => {
     if (!root.isConnected) {

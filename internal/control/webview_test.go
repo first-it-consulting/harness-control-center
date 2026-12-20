@@ -1402,8 +1402,9 @@ console.log("OK");
 // TestAgentPageEndThenRunNowStreamsTheNewSession checks the face a person
 // meets after ending a session and starting the agent again: the page
 // follows the new run at once, the conversation is the new session's - the
-// old one's words gone, "Nothing said yet." until the new agent speaks -
-// and the new session's turns stream into the panel without a reload.
+// old one's words gone, the sign of life ("The agent is working") until the
+// new agent speaks - and the new session's turns stream into the panel
+// without a reload.
 func TestAgentPageEndThenRunNowStreamsTheNewSession(t *testing.T) {
 	runViewTest(t, `
 const { agentView } = await import(new URL("__AGENT_JS__"));
@@ -1480,10 +1481,11 @@ if (wakes !== 1) throw new Error("the start answer woke the poll " + wakes + " t
 if (!posted.includes("GET /api/runners/r/jobs/s4")) throw new Error("the page did not read the new job: " + posted.join(","));
 if (location.hash !== "#/agent/my%20agent/r/s4") throw new Error("the address does not name the new run: " + location.hash);
 // The conversation is the new session's now: the old words are gone and
-// the new one has not spoken yet.
+// the new one wears the sign of life while its first turn runs.
 if (hasText(root, "the first session's words")) throw new Error("the ended session's words are still on the page");
 if (byClass(root, "session-bare").length !== 1) throw new Error("the conversation did not remount for the new session");
-if (!hasText(root, "Nothing said yet.")) throw new Error("the new conversation does not wait for words: " + root.textContent.slice(0, 300));
+if (!hasText(root, "The agent is working")) throw new Error("the new conversation does not wear the sign of life: " + root.textContent.slice(0, 300));
+if (hasText(root, "Nothing said yet.")) throw new Error("the working row must replace the plain line: " + root.textContent.slice(0, 300));
 // The new agent speaks: its turn streams into the panel, without a reload.
 // The new view's loops are the intervals after the first session's two.
 s4events = [
@@ -1565,6 +1567,161 @@ if (!hasText(await openPage(), "words the agent said")) {
 }
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestSessionViewWorkingRowIsTheSignOfLife pins A1: while the turn runs and
+// the runner has recorded no words yet, the conversation wears the sign of
+// life - "The agent is working" with a ticking timer and the tokens read so
+// far - instead of "Nothing said yet.", which is true but reads as broken
+// (the user took it for one and ended the session). It also keeps the
+// no-hole property of the blank-session hunt: the words of a turn land in
+// the next tick after the runner records them, and a turn that ends without
+// words retires the working row at once.
+func TestSessionViewWorkingRowIsTheSignOfLife(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const AT = "2026-12-20T02:00:00Z";
+let state = "running";
+let events = []; // the runner has recorded nothing yet
+const api = async (method, path) => {
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  return { state: state, usage: { inputTokens: 10970, outputTokens: 1, costKnown: false } };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: { inputTokens: 0, outputTokens: 0, costKnown: false } });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+// The turn is running with no words: the sign of life, not the plain line.
+if (!hasText(log, "The agent is working")) throw new Error("a running turn with no words should show the sign of life: " + log.textContent);
+if (!hasText(log, "tokens")) throw new Error("the sign of life counts the tokens read so far: " + log.textContent);
+if (hasText(log, "Nothing said yet.")) throw new Error("the working row must replace the plain line: " + log.textContent);
+// The tick keeps it alive while the turn runs.
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "The agent is working")) throw new Error("the tick dropped the sign of life: " + log.textContent);
+// The turn ends without words: the row gives way to the plain line at once,
+// through the job refresh, so the State card and the conversation agree.
+state = "waiting";
+await timers[1]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "Nothing said yet.")) throw new Error("a turn that ended without words should say so: " + log.textContent);
+if (hasText(log, "The agent is working")) throw new Error("the sign of life outstayed the turn: " + log.textContent);
+// The words of a new turn land one tick later - the way the runner writes
+// them (the text and the turn_end share one instant, the next poll comes
+// after it).
+state = "running";
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem the agent wrote" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "the poem the agent wrote")) throw new Error("the words one tick after they were recorded never arrived: " + log.textContent);
+if (!hasText(log, "End of turn")) throw new Error("the end of turn is not shown: " + log.textContent);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
+// TestSessionViewStalledFetchDoesNotFreezeThePoll pins the client-side poll
+// timeout: a fetch that stops answering is aborted after pollTimeoutMs, the
+// poll guard is released, and the next tick asks again - the words still
+// arrive. Without the abort, one hung request holds the guard for good and
+// the conversation freezes on whatever it showed last (the plausible hole
+// behind the 11-second blank session).
+func TestSessionViewStalledFetchDoesNotFreezeThePoll(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const AT = "2026-12-20T02:00:00Z";
+let stalled = false;
+let events = [];
+const api = async (method, path, body, callOpts) => {
+  if (path.includes("/session")) {
+    if (stalled) {
+      // The fetch stops answering: it settles only when the view aborts it.
+      return await new Promise((resolve, reject) => {
+        const onAbort = () => reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+        if (callOpts && callOpts.signal) {
+          if (callOpts.signal.aborted) return onAbort();
+          callOpts.signal.addEventListener("abort", onAbort);
+        }
+      });
+    }
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  return { state: "running", usage: { inputTokens: 10970, outputTokens: 1, costKnown: false } };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s, pollTimeoutMs: 30 },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: null });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "The agent is working")) throw new Error("the mount should show the sign of life: " + log.textContent);
+// The next fetch stalls: the abort timer (30 ms) fires and releases the guard.
+stalled = true;
+await timers[0]();
+await new Promise((r) => setTimeout(r, 60));
+// The view survived the stall: the sign of life is still there, not frozen
+// on an error or a blank log.
+if (!hasText(log, "The agent is working")) throw new Error("the stalled fetch broke the view: " + log.textContent);
+// The runner answers again and the words are recorded: the next tick brings
+// them - the guard was released, not held for good.
+stalled = false;
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem after the stall" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "the poem after the stall")) throw new Error("a stalled fetch froze the poll for good: " + log.textContent);
+if (!hasText(log, "End of turn")) throw new Error("the end of turn is not shown: " + log.textContent);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
+// TestSessionViewHiddenTabCatchesUpOnItsWords pins the other half of the
+// hunt: a background tab. The conversation's own poll is not gated on
+// document.hidden (the shell's sidebar is), and the runner's events are
+// cumulative (after=last), so ticks missed while the tab is hidden lose
+// nothing - the first tick after the words are recorded brings every one of
+// them. This is the tab the user came back to and still saw "Nothing said
+// yet."
+func TestSessionViewHiddenTabCatchesUpOnItsWords(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const AT = "2026-12-20T02:00:00Z";
+globalThis.document.hidden = true; // the tab is in the background
+let events = [];
+const api = async (method, path) => {
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  return { state: "waiting", usage: null };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "waiting", usage: null });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+// The tab is hidden while the turn runs: ticks come and go with no words.
+await timers[0](); await new Promise((r) => setTimeout(r, 10));
+await timers[0](); await new Promise((r) => setTimeout(r, 10));
+await timers[0](); await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "Nothing said yet.")) throw new Error("a hidden tab with no words: " + log.textContent);
+// The poem is recorded while the tab is still hidden.
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem written while hidden" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+// The user comes back: one tick brings every word the hidden tab missed.
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "the poem written while hidden")) throw new Error("the hidden tab lost the words: " + log.textContent);
+if (!hasText(log, "End of turn")) throw new Error("the end of turn is not shown: " + log.textContent);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
 }
 
 // TestHomeCountsOpenSessions checks Home's waiting card counts the

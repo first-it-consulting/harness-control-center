@@ -1276,6 +1276,11 @@ dialog .form-stack > p.note { margin: 0; }
 @container page (max-width: 75rem) { .session { grid-template-columns: 1fr; } }
 .session-side .facts { margin: 0; }
 .session-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; max-height: 60vh; overflow-y: auto; overflow-x: hidden; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+/* The sign of life while the turn runs and nothing has been said yet: the
+   dots pulse so the row never looks stalled, beside a timer that ticks. */
+.session-working { margin: 0; }
+.working-dots { display: inline-block; animation: hcc-pulse 1.4s ease-in-out infinite; }
+@keyframes hcc-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }
 .session-row.message { border-left: 3px solid var(--ok); }
