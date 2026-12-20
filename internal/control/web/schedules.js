@@ -107,7 +107,8 @@ function repeatsCell(h, s) {
 // in the tooltip, and the whole thing linked while the runner still keeps
 // the job. Once the runner has pruned it there is nothing to link to, and
 // the cell says so in muted words; a schedule that never ran wears a dash.
-function lastRunCell(h, ui, s) {
+// Exported for the test.
+export function lastRunCell(h, ui, s) {
   if (!s.lastJob) return quiet(h, UNKNOWN);
   if (s.lastJobGone) return quiet(h, "no longer kept");
   const face = [];
@@ -121,12 +122,13 @@ function lastRunCell(h, ui, s) {
     href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob),
   };
   // A run the runner cannot describe (a schedule saved before the state
-  // was kept, on a runner that does not send it) wears the old quiet
-  // word rather than an empty link.
+  // was kept, on a runner that does not send it) still links to it, but in
+  // plain words rather than a bare "open" - a word with no referent reads
+  // as a glitch beside a column of states and times.
   const said = [s.lastJobState ? why(s.lastJobState) : "", s.lastRunAt ? ui.fmtWhenSecs(s.lastRunAt) : ""]
     .filter(Boolean).join(" ");
   if (said) attrs.title = said;
-  return h("a", attrs, ...(face.length ? face : ["open"]));
+  return h("a", attrs, ...(face.length ? face : ["view the run"]));
 }
 
 // schedulesView renders the page (ui.show) and keeps it fresh (ui.every).

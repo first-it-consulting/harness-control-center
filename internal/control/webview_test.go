@@ -999,6 +999,36 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestSchedulesLastRunFallsBackToWords pins the Last run column's fallback:
+// a run the runner keeps but cannot describe (no state, no time) links to
+// the run in plain words, never a bare "open" - a word with no referent
+// reads as a glitch beside a column of states and times.
+func TestSchedulesLastRunFallsBackToWords(t *testing.T) {
+	runViewTest(t, `
+const { lastRunCell } = await import(new URL("__SCHEDULES_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const ui = { listTime: (t) => String(t), listTimeTip: () => "", fmtWhenSecs: (t) => String(t) };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+
+// A run with neither a state nor a time: the cell is a link, in words.
+const bare = lastRunCell(h, ui, { runner: "local", lastJob: "job-9" });
+if (bare.tagName !== "a") throw new Error("the undescribed run is not a link");
+if (say(bare) !== "view the run") throw new Error("the undescribed run's link says: " + say(bare));
+if (!(bare.getAttribute("href") || "").includes("job-9")) throw new Error("the link does not point at the run");
+
+// A run the runner describes still shows its state and time, not the words.
+const described = lastRunCell(h, ui, { runner: "local", lastJob: "job-8", lastJobState: "succeeded", lastRunAt: 1000 });
+const text = say(described);
+if (!text.includes("finished")) throw new Error("the described run lost its state: " + text);
+if (text.includes("view the run")) throw new Error("the described run wears the fallback words: " + text);
+
+// A schedule that never ran wears the dash; a pruned one says so.
+if (say(lastRunCell(h, ui, { runner: "local" })) !== "—") throw new Error("a never-run schedule wears no dash");
+if (!say(lastRunCell(h, ui, { runner: "local", lastJob: "j", lastJobGone: true })).includes("no longer kept")) throw new Error("a pruned run does not say so");
+console.log("OK");
+`, map[string]string{"SCHEDULES_JS": "schedules.js"})
+}
+
 // TestAgentsListUsesTheTable checks the list of every agent as the mockup
 // draws it: the figures, the tabs, the search and the filters, the table
 // with its pills, risk badges and mono model names, problems first, a row
@@ -10508,14 +10538,14 @@ if (!hasText(r3, "up to 5 runs, every 30 min")) {
 if (!hasText(r3, "0 of 5")) throw new Error("the loop that never ran does not say so");
 if (!hasText(r3, "since ")) throw new Error("the loop does not say since when it runs");
 
-// The old schedule (a job, no time): the link alone, its share of its
+// The old schedule (a job, no time): the link in words, its share of its
 // runs, a dash next.
 const r5 = kept[4];
 if (!hasText(r5, "up to 1 run, one after another")) throw new Error("a single-run loop is not singular: " + r5.textContent);
 const tds = byTag(r5, "td");
 if (tds[4].textContent !== "1 of 1") throw new Error("the old schedule's runs read: " + tds[4].textContent);
 if (tds[5].textContent.trim() !== "—") throw new Error("the old schedule's next run is not a dash");
-if (tds[6].textContent.trim() !== "open") throw new Error("the old schedule's last run is not the link alone");
+if (tds[6].textContent.trim() !== "view the run") throw new Error("the old schedule's last run is not the link alone");
 if (byTag(tds[6], "a")[0].getAttribute("href") !== "#/job/shelf-03/job-5") throw new Error("the old schedule's job link is wrong");
 
 // The row menus: the active rows offer Pause, the paused ones Resume, and
