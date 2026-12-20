@@ -12,11 +12,11 @@
 
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
-import { TERMINAL, plainState } from "./states.js";
+import { TERMINAL, jobDot, plainState } from "./states.js";
 import { fmtCost, fmtNumber, fmtUsage, fmtWhenSecs as fmtWhenSecsDefault, money } from "./format.js";
 import { tip } from "./shell.js";
-import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
-import { freeSlots, liveJobs, openSessions, queuedReasonPlain } from "./slots.js";
+import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
+import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
 import { deleteAgent, harnessEditor } from "./harness-form.js";
 
 const MAX_RUNS = 10;
@@ -90,6 +90,14 @@ function statePill(h, state) {
   return pill(h, [dot(h, DOT_KIND[kind] || "n"), " " + plainState(state)], kind);
 }
 
+// liveStateWord is a live run's state in the words the page wears: a turn
+// in flight is "working…" - the page's own word for running, the word the
+// working row and the sidebar wear - and the plain state word for the rest,
+// so a chip and a pill never disagree about the same run.
+function liveStateWord(state) {
+  return state === "running" ? "working…" : plainState(state);
+}
+
 // riskChip is the mockup's risk tag: a small tinted rectangle in the meta
 // line, not the pill the badges wear. The tooltip carries the engine's
 // reasons, so the tag is never a bare coloured word.
@@ -141,7 +149,7 @@ export function agentHash(job) {
 // is the run the page would have begun. getKnown answers the job the caller
 // last saw this agent on - the page reads its own, the list reads its row.
 export function makeAgentRunner(deps) {
-  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen } = deps;
+  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen, refreshSidebar } = deps;
 
   // liveLine is one live run as the Run now dialog lists it: the state in
   // the words the page wears, and when it began - except a queued run,
@@ -275,6 +283,11 @@ export function makeAgentRunner(deps) {
       }
       say("Started.");
       location.hash = agentHash({ harness, runner: r.runner, id: r.id });
+      // The sidebar follows the start at once, as it follows the turn end:
+      // its agent row wears the running word without waiting for the next
+      // shell poll (the lead's case showed "idle" for two seconds after
+      // Run now while the run was working).
+      if (refreshSidebar) refreshSidebar();
       // The start answer is the page's cue to read again at once: the
       // address follows it, and a page that was settled and stopped its
       // poll must not stay frozen on the run that just ended.
@@ -492,6 +505,7 @@ export function agentView(deps, opts) {
     api, say, fail, harness, remote, confirmRun, fmtWhen,
     getKnown: () => known,
     onStarted,
+    refreshSidebar,
   });
 
   // load reads the page again. One at a time: a runner that answers slower
@@ -970,44 +984,49 @@ export function agentView(deps, opts) {
           : h("p", { class: "muted" }, "Nothing reported yet.")));
   }
 
-  // drawOpen wears the agent's open sessions as one slim line under the
-  // header meta: each session a chip - its start time linked to the
-  // conversation, the one the conversation shows outlined with the word
-  // "shown" inside - and a small End beside it that asks first, as the
-  // End session button does. A card between the header and the tabs
-  // pushed the tabs down, and two bare links could not be told apart.
+  // drawOpen wears the agent's live runs as one slim line under the header
+  // meta: each run a chip - its start time and the state word in the state's
+  // colour, linked to the conversation, the one the conversation shows
+  // outlined with the word "shown" inside - and a small End beside it that
+  // asks first, as the End session button does. Working runs belong on this
+  // line as much as waiting ones: a run started while another is open must
+  // appear here at once (the user's complaint was that the second run did
+  // not appear at the top), not wait until it asks something. A card between
+  // the header and the tabs pushed the tabs down, and two bare links could
+  // not be told apart.
   function drawOpen(mine) {
-    const open = openSessions(mine, harness);
-    if (!open.length) { openSlot.replaceChildren(); return; }
+    const live = liveJobs(mine, harness);
+    if (!live.length) { openSlot.replaceChildren(); return; }
     const shown = known && known.id ? known.id : "";
-    // Two sessions started in the same minute would wear the same word on
-    // their chips, and a row of identical chips is a row nobody clicks with
-    // intent. When a minute wears two sessions, the chips of that minute
-    // wear seconds too. The shown chip is plain text inside its ring: it is
-    // not a way out, it is where you already are.
-    const minutes = open.map((j) => {
+    // Two runs started in the same minute would wear the same word on their
+    // chips, and a row of identical chips is a row nobody clicks with
+    // intent. When a minute wears two runs, the chips of that minute wear
+    // seconds too. The shown chip is plain text inside its ring: it is not
+    // a way out, it is where you already are.
+    const minutes = live.map((j) => {
       const d = new Date(j.started || j.created || 0);
       return isNaN(d) ? "" : d.toDateString() + " " + d.getHours() + ":" + d.getMinutes();
     });
     const clash = minutes.some((m, i) => m !== "" && minutes.indexOf(m) !== i);
     openSlot.replaceChildren(h("p", { class: "agent-open-line" },
-      h("span", {}, open.length + (open.length === 1 ? " open session:" : " open sessions:")),
-      ...open.map((j) => {
+      h("span", {}, live.length + (live.length === 1 ? " run going:" : " runs going:")),
+      ...live.map((j) => {
         const at = clash ? fmtWhenSecs(j.started || j.created) : fmtWhen(j.started || j.created);
+        const word = liveStateWord(j.state);
         const isShown = j.id === shown;
         return h("span", { class: "agent-open-chip" + (isShown ? " shown" : "") },
           isShown
             ? h("span", { class: "agent-open-time", title: "This is the conversation shown." },
-              dot(h, "y"), " " + at + " shown")
+              dot(h, jobDot(j.state)), " " + at + " " + word + " shown")
             : h("a", {
               class: "agent-open-time",
               href: agentHash({ harness, runner: j.runner, id: j.id }),
-              title: "Show the conversation of the session that started " + at,
-            }, dot(h, "y"), " " + at),
+              title: "Show the conversation of the run that is " + word + " since " + at,
+            }, dot(h, jobDot(j.state)), " " + at + " " + word),
           h("button", {
             class: "agent-open-end pill-hit", type: "button",
-            "aria-label": "End the session that started " + at,
-            title: "End the session that started " + at,
+            "aria-label": "End the run that is " + word + " since " + at,
+            title: "End the run that is " + word + " since " + at,
             onclick: () => endFromSheet(j),
           }, "End"));
       })));
@@ -1083,10 +1102,31 @@ export function agentView(deps, opts) {
   }
 
   async function endFromSheet(j) {
-    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
+    // The end flag reaches the guest between turns, so ending a working
+    // session does nothing until the turn ends. While the agent works,
+    // ending is a three-way decision (the lead's case ran four minutes of
+    // thinking on an End that never arrived): end now cancels the job.
+    let pick;
+    if (j.state === "running") {
+      pick = await endTurnChoice();
+    } else {
+      pick = (await ask("End this session? The agent is closed and the job finishes with its results.")) ? "end" : "Cancel";
+    }
+    if (pick === null || pick === "Cancel") return;
     try {
-      await api("POST", jobPath(j) + "/end");
-      say("The session is ending.");
+      if (pick === endNowLabel) {
+        await api("POST", jobPath(j) + "/cancel");
+        say("Stopping...");
+        // The job is over at once, so the conversation must not keep
+        // ticking "working" under a header that says stopped: remount it on
+        // the new job. "End after this turn" leaves the job going, and the
+        // view keeps ticking until the turn ends on its own.
+        sessionMounted = null;
+      } else {
+        await api("POST", jobPath(j) + "/end");
+        say("The session is ending.");
+      }
+      await load();
     } catch (err) {
       fail(err);
     }

@@ -8,7 +8,7 @@ const WHO = { agent: "agent", user: "You", system: "system", supervisor: "superv
 
 import { TERMINAL } from "./states.js";
 import { renderMarkdown } from "./markdown.js";
-import { ask } from "./ask.js";
+import { ask, endNowLabel, endTurnChoice } from "./ask.js";
 import { fmtCost, fmtNumber } from "./format.js";
 
 const POLL_MS = 1000; // new lines from the agent
@@ -129,9 +129,19 @@ export function sessionView(deps, jobPath, job, opts) {
   }
 
   async function endSession() {
-    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
+    // The end flag reaches the guest between turns, so ending a working
+    // session quietly does nothing until the turn ends - the lead's case
+    // ran four minutes of thinking on an End that never arrived. While the
+    // agent works, ending is a decision with three ways through it.
+    let pick;
+    if (state === "running") {
+      pick = await endTurnChoice();
+    } else {
+      pick = (await ask("End this session? The agent is closed and the job finishes with its results.")) ? "end" : "Cancel";
+    }
+    if (pick === null || pick === "Cancel") return;
     try {
-      await api("POST", jobPath + "/end");
+      await api("POST", pick === endNowLabel ? jobPath + "/cancel" : jobPath + "/end");
       // The VM takes a moment to close, so the job still says "waiting" for
       // a few seconds. The controls follow the click; the State card keeps
       // refreshing until the job is terminal, so it converges with the header
@@ -139,6 +149,10 @@ export function sessionView(deps, jobPath, job, opts) {
       ended = true;
       setControls();
       renderSide();
+      // Read the job again at once: after "End now" the job is over, and
+      // the working row must not keep ticking under a header that already
+      // says stopped for the five seconds the next job poll would take.
+      refreshJob().catch(lost);
     } catch (err) {
       fail(err);
     }

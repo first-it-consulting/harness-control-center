@@ -491,6 +491,10 @@ async function agentsPage() {
     h, api, fmtTime, fmtWhen, say, fail,
     remote: deviceName !== null, confirmRun,
     crumb: (label) => shell.setBreadcrumb([{ label: "Agents" }, { label }]),
+    // A run begun from the list's row menu is the sidebar's cue too, as it
+    // is from the agent page: the row wears the running word at once. The
+    // poke is guaranteed: a fetch in flight gets one more pass after it.
+    refreshSidebar: () => shell.refreshAgents(true),
   }, { root });
   // One fetch serves the sidebar and this page: the shell polls and hands
   // the same answer here. Two 5s polls of the same document would only
@@ -540,8 +544,9 @@ async function agentPage(harness, runner, id) {
   shell.setActiveNav("agents", harness);
   const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun,
     // The turn ending is the sidebar's cue too: its agent row wears the
-    // waiting word without waiting for the five-second agent poll.
-    refreshSidebar: () => shell.refreshAgents(),
+    // waiting word without waiting for the five-second agent poll. The poke
+    // is guaranteed: a fetch in flight gets one more pass after it.
+    refreshSidebar: () => shell.refreshAgents(true),
     // A settled page stops its poll so a finished run is not asked about
     // twice a second; a run begun from the page, or an address walked to,
     // wakes it again through this hook, or the new run is read once and

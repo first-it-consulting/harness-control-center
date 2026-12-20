@@ -990,10 +990,10 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
-// TestAgentPageOpenSessions checks the agent page's open sessions line:
-// every session of the agent that waits for a person is named by its start
-// time, the one the conversation shows is marked, and each wears its own
-// act that ends it.
+// TestAgentPageOpenSessions checks the agent page's runs-going line: every
+// live run of the agent is named by its start time and its state word, the
+// one the conversation shows is marked, and each wears its own act that
+// ends it.
 func TestAgentPageOpenSessions(t *testing.T) {
 	runViewTest(t, `
 const { agentView } = await import(new URL("__AGENT_JS__"));
@@ -1034,10 +1034,13 @@ const view = agentView(deps, { harness: "my agent", root });
 await view.load();
 await new Promise((r) => setTimeout(r, 10));
 const line = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-open-line"));
-if (!line) throw new Error("no open sessions line: " + root.textContent.slice(0, 300));
-if (!line.textContent.includes("2 open sessions:")) throw new Error("the line does not count the sessions: " + line.textContent);
+if (!line) throw new Error("no runs-going line: " + root.textContent.slice(0, 300));
+if (!line.textContent.includes("2 runs going:")) throw new Error("the line does not count the runs: " + line.textContent);
+// Every chip wears the state word next to its time: a waiting session and
+// an approval both read "waits for you", the word the pills wear.
 const chips = byTag(line, "span").filter((c) => (c.className || "").toString().split(" ").includes("agent-open-chip"));
 if (chips.length !== 2) throw new Error("the line carries " + chips.length + " chips");
+if (!chips.every((c) => (c.textContent || "").includes("waits for you"))) throw new Error("a chip wears no state word: " + line.textContent);
 // The shown session's chip is plain text inside its ring - it is where
 // you already are, not a way out - and the other session is the link.
 const links = byTag(line, "a");
@@ -1190,7 +1193,7 @@ console.log("OK");
 
 // TestAgentPageRunNowShowsTheNewRun checks that after Run now the page shows
 // the new run at once: the start answer reads the page again (the new job,
-// the open sessions line, the shown marker) and wakes the poll a settled
+// the runs-going line, the shown marker) and wakes the poll a settled
 // page had stopped, without a reload.
 func TestAgentPageRunNowShowsTheNewRun(t *testing.T) {
 	runViewTest(t, `
@@ -1241,8 +1244,8 @@ if (!posted.includes("GET /api/runners/r/jobs/s3")) {
   throw new Error("the page did not read the new job: " + posted.join(","));
 }
 const line = byClass(root, "agent-open-line")[0];
-if (!line || !line.textContent.includes("1 open session:")) {
-  throw new Error("the new session is not in the open sessions line: " + root.textContent.slice(0, 300));
+if (!line || !line.textContent.includes("1 run going:")) {
+  throw new Error("the new session is not in the runs-going line: " + root.textContent.slice(0, 300));
 }
 const shown = byClass(root, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
 if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
@@ -1318,7 +1321,7 @@ console.log("OK");
 
 // TestAgentPageLiveStateRepaints checks that a run the page watches keeps
 // its face current: when the turn ends and the job waits for a person, the
-// header pill, the open sessions line, the This session card and the Budget
+// header pill, the runs-going line, the This session card and the Budget
 // card all say the new state - and the conversation is not remounted, so
 // what was typed and what was said stay where they are. This is the page
 // half of the live update; that the poll keeps asking after the address
@@ -1366,14 +1369,18 @@ const view = agentView(deps, { harness: "my agent", root });
 await view.load();
 await new Promise((r) => setTimeout(r, 10));
 // The run is going: the three state pills - the header's, the Runs row's
-// and the This session card's - all say running, no session waits for a
-// person, and the budget is empty.
+// and the This session card's - all say running, the line under the header
+// wears the working run too, and the budget is empty.
 let pills = byClass(root, "pill");
 if (pills.length < 3) throw new Error("the page wears " + pills.length + " state pills");
 if (!pills[0].textContent.includes("running")) throw new Error("the header pill says: " + pills[0].textContent);
 if (!pills[1].textContent.includes("running")) throw new Error("the Runs row's pill says: " + pills[1].textContent);
 if (!pills[2].textContent.includes("running")) throw new Error("the This session pill says: " + pills[2].textContent);
-if (byClass(root, "agent-open-line").length !== 0) throw new Error("a running job wears an open sessions line");
+const runLine = byClass(root, "agent-open-line")[0];
+if (!runLine || !runLine.textContent.includes("1 run going:")) {
+  throw new Error("a working run wears no runs-going line: " + root.textContent.slice(0, 300));
+}
+if (!runLine.textContent.includes("working…")) throw new Error("the working chip wears no working word: " + runLine.textContent);
 if (!hasText(root, "0 tokens")) throw new Error("the budget does not start at 0 tokens: " + root.textContent.slice(0, 300));
 // The turn ends: the job waits for a person and has spent its tokens. The
 // page reads again - this is what the poll's tick does - and every face
@@ -1387,9 +1394,10 @@ if (!pills[0].textContent.includes("waits for you")) throw new Error("the header
 if (!pills[1].textContent.includes("waits for you")) throw new Error("the Runs row's pill still says: " + pills[1].textContent);
 if (!pills[2].textContent.includes("waits for you")) throw new Error("the This session pill still says: " + pills[2].textContent);
 const line = byClass(root, "agent-open-line")[0];
-if (!line || !line.textContent.includes("1 open session:")) {
-  throw new Error("the waiting session wears no open sessions line: " + root.textContent.slice(0, 300));
+if (!line || !line.textContent.includes("1 run going:")) {
+  throw new Error("the waiting session wears no runs-going line: " + root.textContent.slice(0, 300));
 }
+if (!line.textContent.includes("waits for you")) throw new Error("the waiting chip wears no waiting word: " + line.textContent);
 const shown = byClass(line, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
 if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
 if (!/11,?122 tokens/.test(root.textContent)) {
@@ -1505,6 +1513,113 @@ if (!hasText(root, "the new session's words")) {
   throw new Error("the new session's words did not stream in: " + root.textContent.slice(0, 400));
 }
 if (!hasText(root, "End of turn")) throw new Error("the new session's end of turn is not shown");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestAgentPageEndWorkingAsksThreeWays pins the lead's case: the end flag
+// reaches the guest between turns, so ending a WORKING session with the
+// plain question did nothing while the turn ran - the job kept running and
+// the page kept saying "working…". While the turn is in flight, End session
+// (the button and the chip's End alike) asks the three-way question: end
+// after this turn, end now - which cancels, the only way that stops a turn
+// in flight - or cancel. A waiting session keeps the plain question.
+func TestAgentPageEndWorkingAsksThreeWays(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+let job = { id: "s1", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT, lastEvent: AT };
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.includes("/session")) return { events: [] };
+  return {};
+};
+let seen = null;
+globalThis.onShowModal = (d) => {
+  if (d.id !== "ask") return;
+  const btns = [...d.childNodes[d.childNodes.length - 1].childNodes];
+  seen = { labels: btns.map((b) => b.textContent), primary: btns[0].className, note: d.childNodes[0].textContent || "" };
+  const want = globalThis.__answer;
+  (btns.find((b) => b.textContent === want) || btns[0]).click();
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+// A fresh page per answer: the End button follows its own click, so one
+// page cannot answer the question twice.
+const openPage = async () => {
+  const root = document.createElement("div");
+  const deps = {
+    h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+    fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+    fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+    plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+    confirmRun: async () => true, wake: () => {},
+  };
+  const view = agentView(deps, { harness: "my agent", root });
+  await view.load();
+  await new Promise((r) => setTimeout(r, 10));
+  return root;
+};
+const endBtnOf = (root) => walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+const NOW = "End now (stops it at once, keeps what it has)";
+// A working session asks the three-way question, and the calm way is first.
+posted.length = 0; seen = null; delete globalThis.__answer;
+let root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (!seen || seen.labels.join("|") !== "End after this turn|" + NOW + "|Cancel") {
+  throw new Error("a working session wears: " + JSON.stringify(seen));
+}
+if (seen.primary !== "primary") throw new Error("the calm way is not the primary: " + seen.primary);
+if (!seen.note.includes("Ending after this turn closes the session when the turn ends")) throw new Error("the note says: " + seen.note);
+// The keyboard way - the first button - ends after this turn: the plain /end.
+if (!posted.includes("POST /api/runners/r/jobs/s1/end")) throw new Error("ending after the turn posted nothing: " + posted.join(","));
+// "End now" cancels - the only way that stops a turn in flight - and does
+// not also end.
+posted.length = 0; seen = null; globalThis.__answer = NOW;
+root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/r/jobs/s1/cancel")) throw new Error("ending now did not cancel: " + posted.join(","));
+if (posted.includes("POST /api/runners/r/jobs/s1/end")) throw new Error("ending now also ended: " + posted.join(","));
+// Cancel posts nothing.
+posted.length = 0; seen = null; globalThis.__answer = "Cancel";
+root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (posted.some((p) => p.startsWith("POST"))) throw new Error("cancel posted: " + posted.join(","));
+// A waiting session keeps the plain question: yes ends it, no three ways.
+posted.length = 0; seen = null; delete globalThis.__answer;
+job = Object.assign({}, job, { state: "waiting" });
+root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (!seen || seen.labels.join("|") !== "Yes|Cancel") throw new Error("a waiting session wears: " + JSON.stringify(seen));
+if (!posted.includes("POST /api/runners/r/jobs/s1/end")) throw new Error("the plain question ended nothing: " + posted.join(","));
+// The chip's End on a working run asks the same question and cancels the
+// same way: the line and the button are the same act.
+posted.length = 0; seen = null; globalThis.__answer = NOW;
+job = Object.assign({}, job, { state: "running" });
+root = await openPage();
+const chipEnd = walk(root).find((c) => c.tagName === "button" && c.textContent === "End" && (c.className || "").toString().includes("agent-open-end"));
+if (!chipEnd) throw new Error("the working run wears no chip End");
+chipEnd.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!seen || seen.labels.join("|") !== "End after this turn|" + NOW + "|Cancel") {
+  throw new Error("the chip End wears: " + JSON.stringify(seen));
+}
+if (!posted.includes("POST /api/runners/r/jobs/s1/cancel")) throw new Error("the chip End did not cancel: " + posted.join(","));
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
@@ -2967,6 +3082,28 @@ const shell6 = mountShell({
 }, document.createElement("body"));
 await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
 if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
+
+// A poke that arrives while a fetch is in flight is not dropped: the pass in
+// flight may have started before the fact the poke carries (a run submitted
+// between the request and its answer), so one more pass runs after it - the
+// row after "Run now" must not wait for the next beat.
+let poked = 0;
+let gate = null;
+const shell8 = mountShell({
+  ...deps,
+  api: async (method, path) => {
+    if (path !== "/api/agents") return { agents: [], errors: {} };
+    poked++;
+    if (poked === 1) await new Promise((r) => { gate = r; });
+    return { agents, errors: {} };
+  },
+}, document.createElement("body"));
+const firstPass = shell8.refreshAgents();
+const thePoke = shell8.refreshAgents(true);
+gate();
+await Promise.all([firstPass, thePoke]);
+for (let i = 0; i < 20 && poked < 2; i++) await new Promise((r) => setTimeout(r, 25));
+if (poked !== 2) throw new Error("a poke during a fetch made " + poked + " calls");
 
 // A wall of agents that all wait shows every one of them: what waits is
 // what a person came here to see, and nothing is cut behind a count.

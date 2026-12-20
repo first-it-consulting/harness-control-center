@@ -476,6 +476,14 @@ export function mountShell(deps, mount) {
   let last = null;
   let lastKey = "";
   let busy = false;
+  // A poke (a run submitted, a turn ended) that arrives while a fetch is in
+  // flight is not dropped: the pass in flight may have started before the
+  // fact the poke carries, so one more pass runs after it. Without this the
+  // poke after "Run now" could be the one that gets swallowed, and the row
+  // would wear "idle" until the next beat. The shell's own beat is not a
+  // poke: its overlapping ticks stay dropped, or a slow runner would be
+  // asked twice in a row forever.
+  let again = false;
   // The agent whose page is open: on that page the mockup lights the
   // agent's own sub-row, not the "Agents" parent above it.
   let activeAgent = null;
@@ -495,8 +503,8 @@ export function mountShell(deps, mount) {
     return () => { const i = runnerSubs.indexOf(fn); if (i >= 0) runnerSubs.splice(i, 1); };
   }
 
-  async function refreshAgents() {
-    if (busy) return;
+  async function refreshAgents(poke) {
+    if (busy) { if (poke) again = true; return; }
     busy = true;
     let d = null;
     try { d = await api("GET", "/api/agents"); last = d; } catch (err) {
@@ -508,11 +516,13 @@ export function mountShell(deps, mount) {
         : "The Control Center could not read its agent library.";
       foldBox.replaceChildren(h("p", { class: "nav-note" }, why));
       busy = false;
+      if (again) { again = false; refreshAgents(); }
       return;
     }
     busy = false;
     for (const fn of subs) fn(d);
     renderFold((d && d.agents) || [], (d && d.errors) || {});
+    if (again) { again = false; refreshAgents(); }
   }
 
   // renderFold paints the sub-list from the last answer: what waits, what

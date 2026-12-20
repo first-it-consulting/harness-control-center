@@ -22,6 +22,27 @@ export function approvalQuestion(a, approve) {
 // once, so the tap deserves a word first.
 export const cancelQuestion = "Cancel this run? The agent stops at once; the job keeps what it has.";
 
+// endNowLabel is the button that stops a turn in flight where it is. It is
+// a constant because askChoice resolves to the label of the button pressed,
+// and the callers act on that word: ending now cancels the job, the only
+// way that reaches a turn already running.
+export const endNowLabel = "End now (stops it at once, keeps what it has)";
+
+// endTurnChoice is the question a run in flight asks before it is ended:
+// the end flag reaches the guest between turns, so ending a working
+// session quietly does nothing until the turn ends - the lead's case ran
+// four minutes of thinking on an End that never arrived. Ending now stops
+// the turn where it is and keeps what it has; ending after this turn
+// closes the session when the turn ends. The calm way wears the accent.
+export function endTurnChoice() {
+  return askChoice(
+    "The agent is in the middle of a turn.",
+    [{ label: "End after this turn", primary: true },
+      { label: endNowLabel },
+      { label: "Cancel" }],
+    "Ending after this turn closes the session when the turn ends; ending now stops the turn where it is and keeps what it has.");
+}
+
 // ask shows the question and resolves to true for yes, false otherwise
 // (No, Escape, or another question taking its place).
 export function ask(question, yes = "Yes", no = "Cancel") {
