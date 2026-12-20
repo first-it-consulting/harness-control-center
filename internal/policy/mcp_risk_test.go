@@ -99,11 +99,12 @@ func TestMCPServerRisk(t *testing.T) {
 			"holds your secret github-pat; it could send it to api.github.com",
 		}},
 		{"stdio with a wildcard", base + mcpStdioWildcard, RiskMedium, []string{
-			"the MCP server broad may reach any subdomain of example.com",
+			"can reach any subdomain of example.com",
+			"through the MCP server broad",
 		}},
 		{"sse", base + mcpSSE, RiskLow, []string{
 			"can use the MCP server events at sse.example.com",
-			"the agent may call every tool it offers (SSE cannot be filtered)",
+			"may call every tool the server offers (SSE cannot be filtered)",
 		}},
 		// The agent's overall tier is the highest of its own rules and
 		// its servers': a named host is low, an unpinned fetch is medium.
@@ -156,7 +157,7 @@ func TestRateMCPServerAlone(t *testing.T) {
 			Egress: []string{"api.github.com"}, Env: map[string]spec.EnvValue{"GITHUB_PAT": {Secret: "github-pat"}}}, RiskMedium,
 			[]string{"holds your secret github-pat; it could send it to api.github.com"}},
 		{"sse", spec.MCPServer{Name: "events", Type: "sse", URL: "https://sse.example.com/events"}, RiskLow,
-			[]string{"the agent may call every tool it offers (SSE cannot be filtered)"}},
+			[]string{"may call every tool the server offers (SSE cannot be filtered)"}},
 		// A plugin server adds no tier of its own: the plugin's risk is
 		// the plugin's own, rated where plugins are rated.
 		{"plugin", spec.MCPServer{Name: "notes", Plugin: "notes-mcp"}, RiskSafe, nil},

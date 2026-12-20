@@ -172,9 +172,9 @@ func (e *Engine) Risk() (Risk, []string) {
 	// credential cross someone else's network in the open.
 	if modelPrivate {
 		if modelScheme == "http" {
-			say("its model is on your own network, unencrypted (http)")
+			say("has its model on your own network, unencrypted (http)")
 		} else {
-			say("its model is on your own network")
+			say("has its model on your own network")
 		}
 	}
 	if modelScheme == "http" && !modelPrivate {
@@ -226,7 +226,7 @@ func rateMCPServer(srv spec.MCPServer, rate func(Risk, string), say func(string)
 			// gate would promise a filter that does not run (the spec
 			// refuses both): the whole toolset is open. Worth saying; it
 			// adds no score of its own.
-			say("the agent may call every tool it offers (SSE cannot be filtered)")
+			say("may call every tool the server offers (SSE cannot be filtered)")
 		}
 	case "stdio":
 		rateStdioMCPServer(srv, rate, say)
@@ -285,10 +285,10 @@ func rateStdioMCPServer(srv spec.MCPServer, rate func(Risk, string), _ func(stri
 		rate(RiskMedium, fmt.Sprintf("holds your secret %s; it could send it to %s", secret, strings.Join(reach, ", ")))
 	}
 	for _, h := range wildcard {
-		rate(RiskMedium, fmt.Sprintf("the MCP server %s may reach %s", srv.Name, describeEgress(h, nil)))
+		rate(RiskMedium, fmt.Sprintf("can reach %s through the MCP server %s", describeEgress(h, nil), srv.Name))
 	}
 	if len(named) > 0 {
-		rate(RiskLow, fmt.Sprintf("the MCP server %s may reach %s", srv.Name, strings.Join(named, ", ")))
+		rate(RiskLow, fmt.Sprintf("can reach %s through the MCP server %s", strings.Join(named, ", "), srv.Name))
 	}
 	if hasPkg {
 		if pkg.Pinned {
