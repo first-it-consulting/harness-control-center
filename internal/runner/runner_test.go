@@ -1131,6 +1131,37 @@ func TestLoadMarksUnfinishedJobsFailedAndRecovers(t *testing.T) {
 	}
 }
 
+// TestLoadDoesNotAdvertiseARestoredSession checks the wire tells the truth
+// about a session whose conversation died with the previous process: a
+// restored job keeps its state but is no longer a session, so the page does
+// not open a session view and fetch a conversation that answers 404.
+func TestLoadDoesNotAdvertiseARestoredSession(t *testing.T) {
+	created := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	store := newMemStore(
+		Job{ID: "job-sess", Harness: "a", State: StateTimedOut, Created: created, Finished: created.Add(time.Minute), Session: true},
+	)
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Shutdown(context.Background()) }()
+	j, ok := r.Get("job-sess")
+	if !ok {
+		t.Fatal("the stored session job was not loaded")
+	}
+	if j.Session {
+		t.Error("a restored job still advertises a session whose conversation is not kept")
+	}
+	if j.State != StateTimedOut {
+		t.Errorf("State = %q, want the stored timed_out", j.State)
+	}
+	// The conversation is genuinely not served: asking for it says not a
+	// session, which is the 404 the page must not trip over.
+	if _, err := r.SessionEvents("job-sess", 0); err == nil {
+		t.Error("SessionEvents served a conversation for a restored job")
+	}
+}
+
 func TestPrune(t *testing.T) {
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	var stored []Job

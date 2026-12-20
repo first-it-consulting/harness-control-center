@@ -333,6 +333,12 @@ func (r *Runner) load() error {
 			sj.Finished = r.cfg.Now()
 			r.save(sj)
 		}
+		// A restored job's conversation is not kept: the session log lives in
+		// memory and died with the previous process. The job is therefore no
+		// longer a session anyone can read or write, and the wire must not
+		// advertise one - or the page would open a session view and fetch a
+		// conversation that answers 404.
+		sj.Session = false
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		j := &job{Job: sj, ctx: ctx, cancel: cancel}
