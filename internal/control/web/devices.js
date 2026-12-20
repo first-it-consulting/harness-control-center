@@ -128,43 +128,154 @@ function deviceTable(ui, devs, phone, reload) {
   }).el;
 }
 
+// splitListen pulls the host and the port out of a saved listen address
+// ("192.168.1.10:7443", "[fd00::1]:7443"), so the form can wear them as
+// two fields. An address with no port keeps its host and leaves the port
+// empty; the form then offers its default.
+function splitListen(listen) {
+  const s = String(listen || "").trim();
+  if (!s) return { host: "", port: "" };
+  let m = s.match(/^\[(.+)\]:(\d+)$/);
+  if (m) return { host: m[1], port: m[2] };
+  m = s.match(/^([^:]+):(\d+)$/);
+  if (m) return { host: m[1], port: m[2] };
+  return { host: s, port: "" };
+}
+
+// parseNames is the comma (or space, or semicolon, or newline) list of
+// extra names, lower-cased, without the empty words and without repeats.
+function parseNames(text) {
+  const out = [];
+  for (const part of String(text || "").split(/[\n,;\s]+/)) {
+    const n = part.trim().toLowerCase();
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+// buildListen joins the chosen host and port back into the address the
+// listener binds. An IPv6 literal wears brackets, the way the config does.
+function buildListen(host, port) {
+  const hh = String(host || "").trim();
+  if (!hh) return "";
+  const p = String(port || "").trim() || "7443";
+  if (hh.includes(":") && !hh.startsWith("[")) return "[" + hh + "]:" + p;
+  return hh + ":" + p;
+}
+
+// nameChip is one typed name as a pill with its own remove.
+function nameChip(h, name, onRemove) {
+  return h("span", { class: "name-chip" },
+    h("span", { class: "name-chip-text" }, name),
+    h("button", {
+      type: "button", class: "name-chip-x", "aria-label": "Remove " + name,
+      onclick: onRemove,
+    }, "×"));
+}
+
 function render(ui, root, head, st, active) {
   const { h, api, set, fail, say } = ui;
-  const listen = h("input", { value: st.listen || "", placeholder: "192.168.1.10:7443", size: 24 });
-  const hosts = h("input", { value: (st.hosts || []).join(", "), placeholder: "hcc.fritz.box (optional)", size: 32 });
-  const cert = h("input", { value: st.certFile || "", placeholder: "/path/to/fullchain.pem (optional)", size: 32 });
-  const key = h("input", { value: st.keyFile || "", placeholder: "/path/to/privkey.pem (optional)", size: 32 });
-  const save = async () => {
-    const split = (t) => t.split(/[\n,;\s]+/).filter(Boolean);
+  const split = splitListen(st.listen);
+  const ownIP = st.localIP || "";
+
+  // The Host picker: this Mac's own address first (the one a phone reaches
+  // it on), then every address, and - so editing never silently moves a
+  // listener that already runs on another address - the saved host when it
+  // is neither.
+  const hostChoices = [];
+  if (ownIP) hostChoices.push({ value: ownIP, label: ownIP + " (this Mac)" });
+  hostChoices.push({ value: "0.0.0.0", label: "0.0.0.0 (every address)" });
+  if (split.host && split.host !== ownIP && split.host !== "0.0.0.0") {
+    hostChoices.push({ value: split.host, label: split.host });
+  }
+  const hostSel = h("select", { "aria-label": "Host" },
+    hostChoices.map((c) => h("option", { value: c.value }, c.label)));
+  hostSel.value = split.host && hostChoices.some((c) => c.value === split.host)
+    ? split.host : (ownIP || hostChoices[0].value);
+
+  const port = h("input", {
+    type: "number", min: "1", max: "65535", step: "1",
+    value: split.port || "7443", "aria-label": "Port", size: 6,
+  });
+
+  // Other names: typed as a comma list, worn as chips. The listen address
+  // and this Mac's own names answer and are named on the certificate
+  // without being typed, so this field is only for the extra names a
+  // person reaches the Mac by.
+  const namesInput = h("input", {
+    value: (st.hosts || []).join(", "),
+    placeholder: "hcc.fritz.box, nas.lan", "aria-label": "Other names",
+  });
+  const chips = h("div", { class: "name-chips" });
+  const paintChips = () => chips.replaceChildren(...parseNames(namesInput.value).map((n) => nameChip(h, n, () => {
+    namesInput.value = parseNames(namesInput.value).filter((x) => x !== n).join(", ");
+    paintChips();
+  })));
+  namesInput.addEventListener("input", paintChips);
+  paintChips();
+
+  const cert = h("input", { value: st.certFile || "", placeholder: "/path/to/fullchain.pem (optional)", "aria-label": "Certificate" });
+  const key = h("input", { value: st.keyFile || "", placeholder: "/path/to/privkey.pem (optional)", "aria-label": "Key" });
+
+  const payload = () => ({
+    listen: buildListen(hostSel.value, port.value),
+    hosts: parseNames(namesInput.value),
+    certFile: cert.value.trim(),
+    keyFile: key.value.trim(),
+  });
+  // One PUT, one notice, one redraw: Save and the switch both go through
+  // it, so neither can forget the word that says what happened.
+  const put = async (body) => {
+    const next = await api("PUT", "/api/remote", body);
+    say(next.running ? "The remote listener is up." : "Remote access is off.");
+    render(ui, root, head, next, active);
+    return next;
+  };
+  const save = () => put(payload()).catch((err) => fail(err));
+
+  // The on/off switch. On reads the form and binds it; off stops the
+  // listener and keeps the form, so turning it back on is one press. A
+  // refused change puts the switch back where it was.
+  const box = h("input", { type: "checkbox", class: "switch", "aria-label": "Remote access" });
+  box.checked = Boolean(st.running);
+  box.addEventListener("change", async () => {
+    const on = box.checked;
     try {
-      const next = await api("PUT", "/api/remote", {
-        listen: listen.value.trim(),
-        hosts: split(hosts.value).map((x) => x.toLowerCase()),
-        certFile: cert.value.trim(),
-        keyFile: key.value.trim(),
-      });
-      say(next.running ? "The remote listener is up." : "Remote access is off.");
-      render(ui, root, head, next, active);
+      await put(on ? payload() : Object.assign(payload(), { listen: "" }));
     } catch (err) {
+      box.checked = !on;
       fail(err);
     }
-  };
+  });
+
   // The cards that only exist while the listener runs are collected and
   // filtered, so the stack never wears a hole.
   const cards = [
-    card(h, st.running ? "Remote access (on)" : "Remote access (off)",
+    card(h, "Remote access",
+      h("div", { class: "remote-toggle" },
+        h("div", {},
+          h("b", {}, st.running ? "On" : "Off"),
+          h("div", { class: "muted" }, st.running
+            ? "Your paired devices can reach this Control Center."
+            : "Nothing is reachable from other devices yet.")),
+        box),
       h("div", { class: "form-stack" },
-        h("label", {}, "Address to serve https on ", listen),
-        // The listen address and this Mac's <hostname>.local answer and are
-        // named on the certificate without being typed, so this field is
-        // only for extra names.
-        h("label", { title: "Extra names you use to reach this Mac, e.g. a FritzBox or WireGuard name. Its address and <hostname>.local are always included." },
-          "Other names (optional) ", hosts),
-        h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
-        h("label", {}, "Its key ", key)),
+        // Row 1: Host | Port | Names. Row 2: cert | key.
+        h("div", { class: "remote-row r3" },
+          h("label", {}, "Host ", hostSel),
+          h("label", {}, "Port ", port),
+          h("div", { class: "remote-names" },
+            // The listen address and this Mac's <hostname>.local answer and
+            // are named on the certificate without being typed, so the hover
+            // says what is included anyway.
+            h("label", { title: "Extra names you use to reach this Mac, e.g. a FritzBox or WireGuard name. Its address and <hostname>.local are always included." },
+              "Other names ", namesInput),
+            chips)),
+        h("div", { class: "remote-row r2" },
+          h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
+          h("label", {}, "Its key ", key))),
       h("div", { class: "actions" },
-        h("button", { class: "primary", onclick: save }, "Save"),
-        st.listen ? h("button", { onclick: async () => { listen.value = ""; await save(); } }, "Turn off") : null)),
+        h("button", { class: "primary", onclick: save }, "Save"))),
     st.running && st.ownCA ? card(h, "The certificate a phone must trust",
       h("p", {}, "Fingerprint: ", h("code", {}, st.fingerprint)),
       h("p", { class: "muted" }, "The pairing page offers the certificate for download. Check the fingerprint against this screen on the phone before trusting it."),

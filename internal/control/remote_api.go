@@ -330,6 +330,9 @@ func (s *Server) remoteGet(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"listen": r0.Listen, "hosts": r0.Hosts, "certFile": r0.CertFile, "keyFile": r0.KeyFile,
 		"running": running, "fingerprint": fp, "ownCA": own, "addr": addr,
+		// The machine's own address, so the remote form's Host picker can
+		// default to the one a phone reaches this Mac on.
+		"localIP": localIP(),
 		// What the listener actually answers to (and the self-made
 		// certificate names): typed names, the address, the machine's
 		// own names. The page shows it, so nothing answers unseen.

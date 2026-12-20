@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -187,6 +188,72 @@ func localNames() []string {
 		return nil
 	}
 	return localNamesFrom(h)
+}
+
+// localIP is this machine's own address on the local network - the one a
+// phone would reach it on - for the remote form's Host picker to default to.
+// "" when the machine has no usable address, and the picker then offers only
+// 0.0.0.0. A variable so a test can name this machine anything.
+var localIP = detectLocalIP
+
+// detectLocalIP is the first non-loopback IPv4 of an up interface, private
+// ranges first: the address a device on the LAN uses, not a tunnel or a
+// container bridge that happens to be listed first.
+func detectLocalIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var first string
+	for _, ifi := range ifaces {
+		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifi.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ip, ok := addrIP(a)
+			if !ok || ip.To4() == nil || ip.IsLoopback() {
+				continue
+			}
+			if isPrivateIPv4(ip) {
+				return ip.String()
+			}
+			if first == "" {
+				first = ip.String()
+			}
+		}
+	}
+	return first
+}
+
+func addrIP(a net.Addr) (net.IP, bool) {
+	switch v := a.(type) {
+	case *net.IPNet:
+		return v.IP, true
+	case *net.IPAddr:
+		return v.IP, true
+	}
+	return nil, false
+}
+
+// isPrivateIPv4 is the RFC1918 range a home or office LAN uses.
+func isPrivateIPv4(ip net.IP) bool {
+	four := ip.To4()
+	if four == nil {
+		return false
+	}
+	switch {
+	case four[0] == 10:
+		return true
+	case four[0] == 172 && four[1] >= 16 && four[1] <= 31:
+		return true
+	case four[0] == 192 && four[1] == 168:
+		return true
+	}
+	return false
 }
 
 // hostname is a variable so a test can name this machine anything.
