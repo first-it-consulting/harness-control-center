@@ -103,7 +103,7 @@ const fake = http.createServer((req, res) => {
 });
 await new Promise((r) => fake.listen(fakeSock, r));
 
-const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/runs", "#/schedules",
+const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/agent/smoke-agent-7", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/mcp-servers", "#/mcp-server/smoke-mcp", "#/network", "#/credentials",
   "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
   "#/account-preferences", "#/account-security", "#/job/smoke-runner/gone-job", "#/sessions/smoke-runner/gone-session",
@@ -222,6 +222,13 @@ try {
     // detail page gives way to another the way the palette's jump walks.
     const yaml2 = yaml.replace("smoke-agent", "smoke-agent-2");
     await fetch("/api/harnesses", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ yaml: yaml2, replaces: "" }) });
+    // Five more, so the library outgrows the sidebar fold's five recent
+    // rows: the library is alphabetical, so smoke-agent-7 is one the fold
+    // leaves out, and its page must still wear a lit row (the pin).
+    for (const n of [3, 4, 5, 6, 7]) {
+      const yn = yaml.replace("smoke-agent", "smoke-agent-" + n);
+      await fetch("/api/harnesses", { method: "PUT", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ yaml: yn, replaces: "" }) });
+    }
     const post = (name, sock) => fetch("/api/runners", { method: "POST", headers: { "X-HCC-Session": s, "Content-Type": "application/json" }, body: JSON.stringify({ name: name, socket: sock }) });
     const rs = await Promise.all([post("smoke-runner", "/tmp/hcc-smoke-absent.sock"),
       post("smoke-runner-2", "/tmp/hcc-smoke-absent-2.sock"),
@@ -272,6 +279,10 @@ try {
     // The Settings tab deep link: the page wears the edit form, whose save
     // bar says so before anything changed.
     "#/agent/smoke-agent/settings": { h1: "smoke-agent",       crumb: "smoke-agent",        agentRow: true, text: "Nothing to save yet." },
+    // The agent the fold leaves out: its page must still wear a lit row,
+    // pinned above "All agents", or the sidebar says nothing about where
+    // you are.
+    "#/agent/smoke-agent-7": { h1: "smoke-agent-7",            crumb: "smoke-agent-7",      agentRow: true },
     "#/runs":                { h1: "Runs",                     crumb: "Runs",               nav: "runs",        empty: "No runs match this list." },
     "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedule matches this list." },
     "#/runners":             { h1: "Runners",                  crumb: "Runners",            nav: "runners",     rows: 3 },
@@ -283,7 +294,7 @@ try {
     "#/credentials":         { h1: "Secrets & variables",      crumb: "Secrets & variables", nav: "credentials", row: "smoke-secret" },
     "#/tools":               { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 5 },
     "#/tools/sets":          { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 5, row: "Python" },
-    "#/tools/agents":        { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 2, row: "smoke-agent" },
+    "#/tools/agents":        { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 7, row: "smoke-agent" },
     "#/tools/runners":       { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 4, row: "smoke-runner" },
     "#/dashboard":           { h1: "Dashboard",                crumb: "Dashboard",          nav: "dashboard" },
     "#/devices":             { h1: "Devices",                  crumb: "Devices",            nav: null },

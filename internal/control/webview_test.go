@@ -214,9 +214,10 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
-// TestShellSidebarSessionCount checks the sidebar's answer to several open
-// sessions: the count rides in muted words on the name's own line, and one
-// session - or none - wears nothing, because a single one is the dot's story.
+// TestShellSidebarSessionCount checks the sidebar's answer to open sessions:
+// the badge wears the number of things waiting for a person - approvals
+// first, then the sessions - even for a single one, because a yellow dot on
+// its own says nothing to a person who does not know what the dot means.
 func TestShellSidebarSessionCount(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
@@ -225,6 +226,7 @@ const api = async (method, path) => {
   return { agents: [
     { name: "write-me-poem", status: "needs_you", waiting: 2, target: "server:h" },
     { name: "lone", status: "needs_you", waiting: 1, target: "server:h" },
+    { name: "asked", status: "needs_you", waiting: 3, approvals: 1, target: "server:h" },
     { name: "quiet", status: "idle", target: "server:h" },
   ], errors: {} };
 };
@@ -232,25 +234,107 @@ const mount = document.createElement("body");
 const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
 await shell.refreshAgents();
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
-const rows = () => walk(mount).filter((c) => c.tagName === "a" && (c.className || "").includes("nav-agent"));
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const rows = () => walk(mount).filter((c) => c.tagName === "a" && hasClass(c, "nav-agent"));
 const row = (name) => rows().find((r) => r.textContent.includes(name));
+const badge = (r) => walk(r).find((c) => hasClass(c, "nav-badge"));
+// Two waiting sessions wear their number in the badge, and the number is
+// not repeated beside the name.
 const many = row("write-me-poem");
-if (!many || !many.textContent.includes("write-me-poem (2)")) {
-  throw new Error("the row does not count the open sessions: " + (many ? many.textContent : "no row"));
+const mb = badge(many);
+if (!mb || mb.textContent !== "2") {
+  throw new Error("two waiting sessions wear no number: " + (mb ? mb.textContent : "no badge"));
 }
-const muted = walk(many).find((c) => (c.className || "").toString().split(" ").includes("muted"));
-if (!muted) throw new Error("the count is not muted");
-if ((muted.getAttribute("title") || "") !== "2 open sessions") {
-  throw new Error("the count's tooltip says: " + muted.getAttribute("title"));
+if ((mb.getAttribute("title") || "") !== "2 open sessions waiting") {
+  throw new Error("the badge's tooltip says: " + mb.getAttribute("title"));
 }
+if (many.textContent.includes("(")) throw new Error("the number is worn twice: " + many.textContent);
+// One waiting session wears its number too: the dot alone is not an answer.
 const lone = row("lone");
-if (!lone || lone.textContent.includes("(")) {
-  throw new Error("one session wears a count: " + (lone ? lone.textContent : "no row"));
+const lb = badge(lone);
+if (!lb || lb.textContent !== "1") {
+  throw new Error("one waiting session wears no number: " + (lb ? lb.textContent : "no badge"));
 }
+if ((lb.getAttribute("title") || "") !== "waits for you") {
+  throw new Error("the single session's words are: " + lb.getAttribute("title"));
+}
+// Approvals take the badge - they are the sharper ask - and the waiting
+// sessions keep a muted number of their own beside the name.
+const asked = row("asked");
+const ab = badge(asked);
+if (!ab || ab.textContent !== "1") {
+  throw new Error("the approvals badge is wrong: " + (ab ? ab.textContent : "no badge"));
+}
+if ((ab.getAttribute("title") || "") !== "1 approval waiting") {
+  throw new Error("the approvals tooltip says: " + ab.getAttribute("title"));
+}
+if (!asked.textContent.includes("asked (3)")) {
+  throw new Error("the waiting sessions lost their number: " + asked.textContent);
+}
+const muted = walk(asked).find((c) => hasClass(c, "muted") && c.textContent.includes("(3)"));
+if (!muted || (muted.getAttribute("title") || "") !== "3 open sessions") {
+  throw new Error("the muted number's tooltip says: " + (muted ? muted.getAttribute("title") : "nothing"));
+}
+// An agent with nothing waiting wears no badge.
 const quiet = row("quiet");
-if (!quiet || quiet.textContent.includes("(")) {
-  throw new Error("no session wears a count: " + (quiet ? quiet.textContent : "no row"));
+if (badge(quiet)) throw new Error("an idle agent wears a badge: " + quiet.textContent);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
 }
+
+// TestShellSidebarPinsTheOpenAgent checks the sidebar always says where you
+// are: the agent whose page is open wears its own lit row even when the
+// fold's five recent rows would leave it out (the Tools page's agent table,
+// the palette and a deep link all open those). The pin sits above the
+// "All agents" link; an agent the library cannot name at all leaves the
+// "Agents" parent wearing the light.
+func TestShellSidebarPinsTheOpenAgent(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const AG = (name, mins) => ({ name, description: "", risk: "low", target: "server:h", status: "idle",
+  lastEvent: "2026-12-02T09:" + String(mins).padStart(2, "0") + ":00Z" });
+// Seven agents: the fold keeps the five newest, and agent-06 is the one
+// it leaves out.
+const names = ["agent-00", "agent-01", "agent-02", "agent-03", "agent-04", "agent-05", "agent-06"];
+const agents = names.map((n, i) => AG(n, 30 - i));
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const rows = () => walk(mount).filter((c) => c.tagName === "a" && hasClass(c, "nav-agent"));
+const link = () => walk(mount).find((c) => hasClass(c, "nav-all"));
+const parent = () => walk(mount).find((c) => c.getAttribute && c.getAttribute("data-nav") === "agents");
+await shell.refreshAgents();
+if (rows().length !== 5) throw new Error("the fold lists " + rows().length + " agents, want five");
+// Open the agent the fold left out: it is pinned as a lit row of its own.
+shell.setActiveNav("agent", "agent-06");
+if (rows().length !== 6) throw new Error("the open agent was not pinned: " + rows().length + " rows");
+const pinned = rows().find((r) => hasClass(r, "active"));
+if (!pinned || !pinned.textContent.includes("agent-06")) {
+  throw new Error("no lit row for the open agent: " + rows().map((r) => r.textContent).join(" / "));
+}
+// The pin sits above the "All agents" link, inside the same sub-list.
+const sub = walk(mount).find((c) => hasClass(c, "nav-sub"));
+const order = sub ? sub.childNodes : [];
+const pi = order.indexOf(pinned);
+const li = order.indexOf(link());
+if (pi < 0 || li < 0 || pi > li) throw new Error("the pin does not sit above the All agents link");
+// An agent the fold already holds wears its own row's light, and no pin
+// appears beside it.
+shell.setActiveNav("agent", "agent-02");
+if (rows().length !== 5) throw new Error("an in-fold agent gained a pin: " + rows().length + " rows");
+const lit = rows().find((r) => hasClass(r, "active"));
+if (!lit || !lit.textContent.includes("agent-02")) throw new Error("the in-fold agent's row is not lit");
+if (hasClass(parent(), "active")) throw new Error("the Agents parent lights while its agent's row does");
+// An agent the library cannot name at all: no row can wear the light, so
+// the "Agents" parent takes it instead of the sidebar saying nothing.
+shell.setActiveNav("agent", "ghost");
+if (rows().length !== 5) throw new Error("a ghost agent was pinned: " + rows().length + " rows");
+if (!hasClass(parent(), "active")) throw new Error("the Agents parent does not say where you are");
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }

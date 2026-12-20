@@ -523,7 +523,23 @@ export function mountShell(deps, mount) {
   function renderFold(list, errors) {
     allCount.textContent = " (" + list.length + ")";
     const { needs, running, rest } = sidebarOrder(list);
-    const rows = needs.concat(running, rest.slice(0, MAX_RECENT)).map(row);
+    const shown = needs.concat(running, rest.slice(0, MAX_RECENT));
+    // The agent whose page is open wears its own row even when the fold
+    // would leave it out: the Tools page's agent table, the search palette
+    // and a deep link all open agents the five recent rows do not hold.
+    // The pin sits above "All agents (N)" and wears the light, so the
+    // sidebar always says where you are. When the library cannot name the
+    // open agent at all, no row can wear the light, and the "Agents"
+    // parent takes it instead.
+    let pinned = null;
+    if (activeAgent && !shown.some((a) => a.name === activeAgent)) {
+      pinned = list.find((a) => a && a.name === activeAgent) || null;
+    }
+    const rows = shown.concat(pinned ? [pinned] : []).map(row);
+    if (activeAgent) {
+      const parent = links.find((a) => a.getAttribute("data-nav") === "agents");
+      if (parent) parent.classList.toggle("active", !pinned && !rows.some((r) => r.classList.contains("active")));
+    }
     // One runner out of five answering is not a reason to show nothing, and
     // it is not a fact worth hiding either. The line stays short - the full
     // sentence is the tooltip - because the sidebar has to stay scannable.
@@ -586,21 +602,29 @@ export function mountShell(deps, mount) {
     // and that runs nothing now wears a red dot with the word "idle",
     // because the word must not claim a failure is still happening - the
     // list's Last run pill carries the result. Waiting agents wear their
-    // "(N)" and badge instead of a word, and an unknown state wears nothing
-    // rather than a wrong one.
+    // count in the badge instead of a word, and an unknown state wears
+    // nothing rather than a wrong one.
     const st = agentState(a);
     const NOW = { idle: "idle", running: "running", scheduled: "scheduled", failed: "idle" };
     const stateWord = NOW[st]
       ? h("span", { class: "muted nav-state" }, NOW[st])
       : null;
-    const count = a.approvals > 0 ? String(a.approvals) : null;
+    // The badge is the number of things waiting for a person: approvals
+    // first - they are the sharper ask - then the open sessions that wait.
+    // A waiting agent wears its count even for one, as the mockup's row
+    // does ("Job offers 1"): a yellow dot on its own says nothing to a
+    // person who does not know what the dot means.
+    const count = a.approvals > 0 ? String(a.approvals)
+      : a.waiting > 0 ? String(a.waiting) : null;
     const words = a.approvals > 0
       ? a.approvals + (a.approvals === 1 ? " approval" : " approvals") + " waiting"
-      : a.waiting > 0 ? "waits for you" : "";
-    // Several open sessions is more than a dot can say: the count rides in
-    // muted words on the name's own line. One session - or none - wears
-    // nothing, because a single one is the dot's own story.
-    const many = a.waiting > 1
+      : a.waiting > 1 ? a.waiting + " open sessions waiting"
+      : a.waiting === 1 ? "waits for you" : "";
+    // The muted count beside the name only when the badge already wears
+    // the approvals: then the waiting sessions need a word of their own.
+    // When the badge wears the waiting count itself, a second "(N)" would
+    // only repeat it.
+    const many = a.approvals > 0 && a.waiting > 1
       ? h("span", { class: "muted", title: a.waiting + " open sessions" }, " (" + a.waiting + ")")
       : null;
     return h("a", {
