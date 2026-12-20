@@ -21,6 +21,21 @@ import (
 // controlService builds the user's launchd agent; tests replace it.
 var controlService = control.DefaultService
 
+// resolveDir turns the --dir flag into an absolute path. A relative --dir
+// left every path below it relative too, and the credential store refuses a
+// secretFile that is not a clean absolute path, so every new secret would be
+// rejected; resolving once at startup keeps the whole tree absolute.
+func resolveDir(dir string) (string, error) {
+	if dir == "" {
+		d, err := control.DefaultDir()
+		if err != nil {
+			return "", err
+		}
+		dir = d
+	}
+	return filepath.Abs(dir)
+}
+
 func cmdControl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintf(stderr, "hcc control: expected serve, mcp, install or uninstall\n\n%s", usage)
@@ -45,14 +60,12 @@ func cmdControl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if _, err := parseFlags(fs, args[1:]); err != nil {
 		return exitUsage
 	}
-	if *dir == "" {
-		d, err := control.DefaultDir()
-		if err != nil {
-			fmt.Fprintln(stderr, "hcc control:", err)
-			return exitInvalid
-		}
-		*dir = d
+	d, err := resolveDir(*dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "hcc control:", err)
+		return exitInvalid
 	}
+	*dir = d
 	if err := os.MkdirAll(*dir, 0o700); err != nil { //nolint:gosec // the user's own directory
 		fmt.Fprintln(stderr, "hcc control:", err)
 		return exitInvalid
