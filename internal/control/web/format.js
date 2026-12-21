@@ -504,9 +504,10 @@ const HARNESS_NAMES = { "claude-code": "Claude Code" };
 
 // harnessLabel names a harness the way the pages say it: the display name
 // for the runtimes we know, the name as given for any other, and the
-// version beside it only when there is one. No name, no label: a page with
-// nothing to say shows nothing, never "undefined".
+// version beside it. A run on an image built before versions were recorded
+// carries no version, and says so instead of looking broken. No name, no
+// label: a page with nothing to say shows nothing, never "undefined".
 export function harnessLabel(name, version) {
   if (!name) return "";
-  return (HARNESS_NAMES[name] || name) + (version ? " " + version : "");
+  return (HARNESS_NAMES[name] || name) + (version ? " " + version : " (version unknown)");
 }

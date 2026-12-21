@@ -197,10 +197,16 @@ type Status struct {
 
 // HarnessVersion is one harness an image carries: the agent program inside
 // the image (today always Claude Code) and its version, exactly as the
-// image's harnesses.json manifest reports them. No version is ever guessed.
+// image's harnesses.json manifest reports them. No version is ever guessed:
+// an image built before manifests existed is reported with no version and
+// Manifest false, and the UI says so instead of inventing one.
 type HarnessVersion struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Manifest is false when the entry did not come from a manifest: the
+	// runner knows the image carries this harness by its name alone, which
+	// is how an image built before phase 1 still gets an update offered.
+	Manifest bool `json:"manifest"`
 }
 
 // Store persists jobs. Save is called with the runner's lock held, so it

@@ -67,6 +67,11 @@ func ReadHarnessManifest(rootfs string) ([]runner.HarnessVersion, error) {
 		return nil, fmt.Errorf("harnesses.json: %d entries, at most %d", len(entries), manifestMaxEntries)
 	}
 	seen := make(map[string]bool, len(entries))
+	for i := range entries {
+		// A manifest is by definition a manifest: the flag says whether the
+		// entry came from one, and a file never gets to set it.
+		entries[i].Manifest = true
+	}
 	for _, e := range entries {
 		if !manifestNameRe.MatchString(e.Name) {
 			return nil, fmt.Errorf("harnesses.json: invalid harness name %q", e.Name)
@@ -84,8 +89,13 @@ func ReadHarnessManifest(rootfs string) ([]runner.HarnessVersion, error) {
 
 // Harnesses reads the manifest of every configured image and returns the
 // entries by image name. A manifest that cannot be read is logged and
-// skipped: a bad file never stops the runner, and an image without one
-// simply reports no harness version.
+// skipped: a bad file never stops the runner.
+//
+// An image whose rootfs is on disk but that carries no usable manifest is
+// reported with no version and Manifest false, under the harness named after
+// the image: it was built before manifests existed, and without a row the
+// versions page could never offer it an update. An image that is not
+// installed reports nothing at all.
 func (c *Config) Harnesses(log *slog.Logger) map[string][]runner.HarnessVersion {
 	var out map[string][]runner.HarnessVersion
 	for name, img := range c.Images {
@@ -93,9 +103,16 @@ func (c *Config) Harnesses(log *slog.Logger) map[string][]runner.HarnessVersion 
 		if err != nil {
 			log.Warn("an image's harness manifest could not be read; the image reports no harness version",
 				"image", name, "err", err)
-			continue
+			entries = nil
 		}
 		if len(entries) == 0 {
+			if !imageInstalled(img.RootFS) {
+				continue
+			}
+			if out == nil {
+				out = map[string][]runner.HarnessVersion{}
+			}
+			out[name] = []runner.HarnessVersion{{Name: name}}
 			continue
 		}
 		if out == nil {
@@ -104,4 +121,13 @@ func (c *Config) Harnesses(log *slog.Logger) map[string][]runner.HarnessVersion 
 		out[name] = entries
 	}
 	return out
+}
+
+// imageInstalled says whether the image's rootfs is on disk.
+func imageInstalled(rootfs string) bool {
+	if rootfs == "" {
+		return false
+	}
+	_, err := os.Stat(rootfs)
+	return err == nil
 }

@@ -171,6 +171,11 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 	// The version the image carries now is what the event's "from" says;
 	// it is read before the build, because the swap replaces it.
 	from := r.imageVersion(image)
+	if from == "" {
+		// An image built before manifests existed carries no version: the
+		// log says "unknown" rather than an arrow with nothing before it.
+		from = "unknown"
+	}
 	// A rollback restores the previous image, so its event and state name
 	// that version, not the version the request carried.
 	to := version

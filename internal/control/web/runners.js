@@ -21,12 +21,15 @@ const dialog = document.getElementById("dialog");
 
 // imageList names each image the runner carries, with the harness its
 // manifest reports beside it ("claude-code (Claude Code 2.1.353)"). An
-// image without a manifest - or one whose manifest reports more than one
-// harness - is listed as it is: no version is ever guessed.
+// image with no recorded version - one built before manifests existed, or
+// one whose manifest reports more than one harness - is listed as it is:
+// no version is ever guessed, and the versions page is where an unknown
+// one is explained and updated from.
 function imageList(st) {
   return (st.images || []).map((img) => {
     const entries = st.harnesses && st.harnesses[img];
-    const label = entries && entries.length === 1 ? harnessLabel(entries[0].name, entries[0].version) : "";
+    const label = entries && entries.length === 1 && entries[0].version
+      ? harnessLabel(entries[0].name, entries[0].version) : "";
     return label ? img + " (" + label + ")" : img;
   }).join(", ");
 }

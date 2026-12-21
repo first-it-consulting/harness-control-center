@@ -274,6 +274,10 @@ type harnessVersionView struct {
 	Runner  string `json:"runner"`
 	Image   string `json:"image"`
 	Version string `json:"version"`
+	// Manifest is false when the runner read no manifest for this image:
+	// it was built before versions were recorded, so the page says
+	// "unknown" and offers an update instead of guessing a version.
+	Manifest bool `json:"manifest"`
 	// Prev is the version the runner's previous image of this image
 	// carries, when it keeps one: the menu offers a roll back to it.
 	Prev string `json:"prev,omitempty"`
@@ -416,7 +420,7 @@ func (s *Server) harnessVersions(ctx context.Context) map[string][]harnessVersio
 		defer mu.Unlock()
 		for image, entries := range st.Harnesses {
 			for _, e := range entries {
-				out[e.Name] = append(out[e.Name], harnessVersionView{Runner: ref.Name, Image: image, Version: e.Version, Prev: st.HarnessPrev[image]})
+				out[e.Name] = append(out[e.Name], harnessVersionView{Runner: ref.Name, Image: image, Version: e.Version, Manifest: e.Manifest, Prev: st.HarnessPrev[image]})
 			}
 		}
 		return nil

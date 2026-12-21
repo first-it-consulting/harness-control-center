@@ -344,6 +344,48 @@ func (l *logBuffer) String() string {
 // Every finished update leaves an entry in the runner's event log: who
 // started it, when, from which version to which, and the result. An update
 // that is still running has no entry yet - the log is of what happened.
+// An image built before manifests existed carries no version: the update
+// log says "unknown" rather than an arrow with nothing before it.
+func TestHarnessUpdateFromUnknownImage(t *testing.T) {
+	gate := make(chan updateResult, 4)
+	events := make(chan HarnessUpdate, 8)
+	r, err := New(Config{
+		HarnessUpdateEvents: events,
+		Provider:            &fakeProvider{},
+		Images:              []string{"claude-code"},
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code"}},
+		},
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			res := <-gate
+			return res.entries, "staging", res.err
+		},
+		HarnessSwap: func(string, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+
+	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, "", false); err != nil {
+		t.Fatal(err)
+	}
+	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}}
+	readState(t, events, "ready")
+
+	got := r.Status().HarnessUpdateEvents
+	if len(got) != 1 {
+		t.Fatalf("the log holds %d entries, want 1: %v", len(got), got)
+	}
+	if got[0].From != "unknown" || got[0].To != "2.1.353" {
+		t.Fatalf("the entry is %+v, want unknown → 2.1.353", got[0])
+	}
+}
+
 func TestHarnessUpdateEventLog(t *testing.T) {
 	gate := make(chan updateResult, 4)
 	events := make(chan HarnessUpdate, 8)

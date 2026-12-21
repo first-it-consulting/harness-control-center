@@ -31,13 +31,21 @@ const PLANNED = [
 
 // versionNewest is the highest version a runner reports for a harness:
 // versions are dotted numbers, compared part by part, so 2.1.353 is newer
-// than 2.1.310 without reading them as one decimal.
+// than 2.1.310 without reading them as one decimal. An image with no
+// recorded version is no candidate: it is the one being updated from.
 function versionNewest(versions) {
   let best = null;
   for (const v of versions || []) {
+    if (!v.version) continue;
     if (!best || newerThan(v.version, best)) best = v.version;
   }
   return best;
+}
+
+// versionText is the version a row wears: what the manifest reported, or
+// "unknown" for an image built before versions were recorded.
+function versionText(v) {
+  return v.version || "unknown";
 }
 
 // fmtAt is when an update happened, in the short form the log wears:
@@ -121,9 +129,9 @@ export async function harnessesView(ui) {
           if (!vs.length) return h("span", { class: "muted" }, "not reported yet");
           const newest = versionNewest(vs);
           return h("div", { class: "harnesses-versions" },
-            vs.map((v) => (v.version === newest
-              ? h("span", {}, v.runner + " · " + v.version)
-              : h("span", { class: "harnesses-behind" }, v.runner + " · " + v.version + " – update ready"))));
+            vs.map((v) => (v.version && v.version === newest
+              ? h("span", {}, v.runner + " · " + versionText(v))
+              : h("span", { class: "harnesses-behind" }, v.runner + " · " + versionText(v) + " – update ready"))));
         },
       },
       { key: "defaults", label: "Defaults", render: (r) => h("span", {}, r.planned ? "–" : thinkingText(r)) },
@@ -495,7 +503,14 @@ export async function harnessPage(ui, name, tab0) {
           render: (v) => h("div", {}, h("b", {}, v.runner),
             kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null),
         },
-        { key: "version", label: "Installed", render: (v) => v.version || "(not reported)" },
+        {
+          key: "version",
+          label: "Installed",
+          // An image built before versions were recorded has no version to
+          // show: the page says so, and the menu offers the update that
+          // gives it one.
+          render: (v) => v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
+        },
         {
           key: "state",
           label: "State",
@@ -536,8 +551,9 @@ export async function harnessPage(ui, name, tab0) {
             // registry's, so the retry asks for the release it still names.
             ...((updateOf(v) || {}).state === "failed"
               ? [{ label: "Retry update", fn: () => startUpdate(v.runner) }]
-              // No update to offer on a runner that already has the newest.
-              : v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
+              // No update to offer on a runner that already has the newest,
+              // and none to name when no version is known at all.
+              : !newest || v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
             // A roll back only where the runner keeps a previous image,
             // and it names the version that one carries.
             ...(v.prev ? [{ label: "Roll back to " + v.prev, fn: () => startUpdate(v.runner, "rollback") }] : []),
@@ -615,7 +631,7 @@ export async function harnessPage(ui, name, tab0) {
       columns: [
         { key: "runner", label: "Runner", render: (v) => v.runner },
         { key: "image", label: "Image", render: (v) => v.image },
-        { key: "version", label: "Version", render: (v) => v.version },
+        { key: "version", label: "Version", render: (v) => versionText(v) },
         {
           key: "state",
           label: "State",

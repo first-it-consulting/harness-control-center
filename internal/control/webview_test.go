@@ -17757,8 +17757,10 @@ if (harnessLabel("claude-code", "2.1.353") !== "Claude Code 2.1.353") {
 if (harnessLabel("x-y", "1") !== "x-y 1") {
   throw new Error("an unknown name does not travel as given: " + harnessLabel("x-y", "1"));
 }
-if (harnessLabel("claude-code") !== "Claude Code") {
-  throw new Error("a harness without a version is not the bare name: " + harnessLabel("claude-code"));
+// A run on an image built before versions were recorded has no version:
+// the label says so rather than leaving a bare name.
+if (harnessLabel("claude-code") !== "Claude Code (version unknown)") {
+  throw new Error("a harness without a version says so: " + harnessLabel("claude-code"));
 }
 if (harnessLabel() !== "" || harnessLabel("", "2.1.353") !== "") {
   throw new Error("no name is not an empty label: " + JSON.stringify([harnessLabel(), harnessLabel("", "2.1.353")]));
@@ -17827,6 +17829,17 @@ if (!t2.includes("base, claude-code")) {
 if (t2.includes("undefined") || t2.includes("Claude Code")) {
   throw new Error("a runner without a manifest wears a harness: " + t2.slice(0, 400));
 }
+// An image built before manifests existed is reported with no version: the
+// runner page lists it bare, and the versions page is where "unknown" is
+// explained and updated from.
+const old = await mount({ base: [{ name: "base" }], "claude-code": [{ name: "claude-code" }] });
+const t3 = text(old);
+if (!t3.includes("base, claude-code")) {
+  throw new Error("an image with no recorded version is not listed: " + t3.slice(0, 400));
+}
+if (t3.includes("unknown") || t3.includes("base (")) {
+  throw new Error("the runner page guesses or doubles a name: " + t3.slice(0, 400));
+}
 console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
 }
@@ -17849,6 +17862,10 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		`(updateOf(v) || {}).state === "failed"`,
 		`{ label: "Retry update", fn: () => startUpdate(v.runner) }`,
 		`u.cached.replace(/^cache: /, "")`,
+		// An image built before versions were recorded wears "unknown" and
+		// says why, instead of an empty cell.
+		`return v.version || "unknown";`,
+		`"unknown (built before versions were recorded)"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("harnesses.js lacks %q", want)
