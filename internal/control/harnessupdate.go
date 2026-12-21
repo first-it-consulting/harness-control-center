@@ -137,7 +137,10 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-	if err := c.HarnessUpdate(ctx, name, version, integrity, req.Action); err != nil {
+	// The name is empty: the Control Center's sessions carry an opaque id
+	// and no operator name, and the runner's event log says "" when a
+	// request named nobody rather than guessing one.
+	if err := c.HarnessUpdate(ctx, name, version, integrity, req.Action, ""); err != nil {
 		var api *runnerd.APIError
 		// The runner's own refusal is worn as it came: 501 when it cannot
 		// build an image, 409 when an update of that image is already
@@ -172,12 +175,16 @@ func (s *Server) harnessUpdateOverSSH(w http.ResponseWriter, ref RunnerRef, imag
 // The runner's hold on an image, as an update over ssh needs it: all three
 // go to the runner's own API, over ssh for a Linux runner. An update that
 // cannot hold the image does not swap it.
+//
+// The hold is a lease, so holding is also how it is renewed: the wait loop
+// calls holdImage again on every poll, and a Control Center that dies stops
+// renewing and the runner lets the jobs in by itself.
 func (s *Server) holdImage(ctx context.Context, name, image string) error {
 	c, err := s.client(name)
 	if err != nil {
 		return err
 	}
-	return c.ImageHold(ctx, image)
+	return c.ImageHold(ctx, image, imageHoldTTL)
 }
 
 func (s *Server) imageHold(ctx context.Context, name, image string) (runner.ImageHold, error) {

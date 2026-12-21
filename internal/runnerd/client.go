@@ -301,13 +301,14 @@ func (c *Client) EndSession(ctx context.Context, id string) error {
 // version and the integrity are the registry's, and the runner checks them
 // again before anything runs. There is no URL: the runner builds the fetch
 // URL from the version itself.
-func (c *Client) HarnessUpdate(ctx context.Context, image, version, integrity, action string) error {
+func (c *Client) HarnessUpdate(ctx context.Context, image, version, integrity, action, by string) error {
 	body, err := json.Marshal(struct {
 		Image     string `json:"image"`
 		Version   string `json:"version"`
 		Integrity string `json:"integrity"`
 		Action    string `json:"action"`
-	}{image, version, integrity, action})
+		By        string `json:"by"`
+	}{image, version, integrity, action, by})
 	if err != nil {
 		return err
 	}
@@ -315,13 +316,18 @@ func (c *Client) HarnessUpdate(ctx context.Context, image, version, integrity, a
 }
 
 // ImageHold holds new jobs for an image on the runner: they queue while the
-// hold is on, as they do across the few ms of a swap. An update driven over
+// lease runs, as they do across the few ms of a swap. An update driven over
 // ssh holds the image before it waits for the jobs that already boot from
-// it, and ReleaseImage takes the hold off again.
-func (c *Client) ImageHold(ctx context.Context, image string) error {
+// it, renews the lease on every poll, and ReleaseImage takes the hold off
+// again. ttl is how long the lease lasts; nothing (0 or less) leaves it to
+// the runner's default.
+func (c *Client) ImageHold(ctx context.Context, image string, ttl time.Duration) error {
 	path, err := imageHoldPath(image)
 	if err != nil {
 		return err
+	}
+	if ttl > 0 {
+		path += "?ttl=" + strconv.FormatInt(int64(ttl/time.Second), 10)
 	}
 	return c.do(ctx, http.MethodPost, path, nil, nil)
 }

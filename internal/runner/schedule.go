@@ -371,6 +371,9 @@ func (r *Runner) scheduler() {
 	defer timer.Stop()
 	for {
 		r.fireDue()
+		// An image hold is a lease: it ends on its own, whether or not
+		// whoever put it on comes back for it.
+		r.expireHolds()
 		wait := time.Hour
 		r.mu.Lock()
 		now := r.cfg.Now()
@@ -383,6 +386,9 @@ func (r *Runner) scheduler() {
 			wait = min(wait, max(d.Sub(now), 0))
 		}
 		r.mu.Unlock()
+		if d := r.holdDeadline(); !d.IsZero() {
+			wait = min(wait, max(d.Sub(r.cfg.Now()), 0))
+		}
 		timer.Reset(wait)
 		select {
 		case <-r.stopScheduler:

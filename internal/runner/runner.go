@@ -236,12 +236,15 @@ type Runner struct {
 	// harnessMu guards the manifest table an update swaps in whole; the
 	// jobs already running keep the version they were submitted with.
 	harnessMu sync.RWMutex
-	// updateMu guards the update states and the updates map; swapMu the
-	// images in the few ms of their swap, which hold new jobs.
-	updateMu sync.RWMutex
-	updates  map[string]HarnessUpdate
-	swapMu   sync.Mutex
-	swapping map[string]bool
+	// updateMu guards the update states, the updates map and the event log
+	// of finished updates; swapMu the images' hold leases, which hold new
+	// jobs. Both are in memory: a restart clears the holds with everything
+	// else, and an update that was mid-flight is gone with the process.
+	updateMu     sync.RWMutex
+	updates      map[string]HarnessUpdate
+	updateEvents []HarnessUpdateEvent
+	swapMu       sync.Mutex
+	holds        map[string]holdLease
 
 	mu      sync.Mutex
 	jobs    map[string]*job
@@ -310,7 +313,7 @@ func New(cfg Config) (*Runner, error) {
 	r := &Runner{cfg: cfg, jobs: map[string]*job{}, subs: map[chan Event]struct{}{},
 		schedules: map[string]*schedule{}, wake: make(chan struct{}, 1), approvals: map[string]*pendingApproval{},
 		updates:       map[string]HarnessUpdate{},
-		swapping:      map[string]bool{},
+		holds:         map[string]holdLease{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
 	r.pricing = maps.Clone(cfg.Pricing)
 	if r.pricing == nil {
@@ -826,8 +829,8 @@ func (r *Runner) dispatch() {
 	var start []*job
 	for r.running < r.cfg.MaxConcurrent && len(r.queue) > 0 {
 		j := r.queue[0]
-		if r.imageSwapping(j.spec.Image) {
-			break // held across the swap: it starts the moment it is over
+		if r.imageHeld(j.spec.Image) {
+			break // held for an update: it starts the moment the hold is off
 		}
 		r.queue = r.queue[1:]
 		r.running++
@@ -1140,8 +1143,10 @@ func (r *Runner) Status() Status {
 		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
 		Running: r.running, Queued: len(r.queue), Waiting: waiting,
 		Killed: r.killed, Schedules: len(r.schedules), Tools: offered, Harnesses: harnesses,
-		HarnessUpdates: r.harnessUpdates(),
-		LastContact:    r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
+		HarnessUpdates:      r.harnessUpdates(),
+		HarnessUpdateEvents: r.harnessUpdateEvents(),
+		ImageHolds:          r.imageHolds(),
+		LastContact:         r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {
 		tc := r.toolCacheStatus()

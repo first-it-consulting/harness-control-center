@@ -225,8 +225,10 @@ func TestHarnessUpdateSSHOrder(t *testing.T) {
 	if st.Error != "" {
 		t.Fatalf("the update failed: %s", st.Error)
 	}
-	// Each stage uploads the script itself: the host keeps no copy.
-	want := []string{"build-guest", "upload", "stage:build", "hold", "wait", "upload", "stage:swap", "release"}
+	// Each stage uploads the script itself: the host keeps no copy. The
+	// hold is renewed on the poll that found the jobs, because a hold is a
+	// lease and the wait must not outlive it.
+	want := []string{"build-guest", "upload", "stage:build", "hold", "wait", "hold", "upload", "stage:swap", "release"}
 	if got := fake.all(); !slices.Equal(got, want) {
 		t.Errorf("the update ran %v, want %v", got, want)
 	}

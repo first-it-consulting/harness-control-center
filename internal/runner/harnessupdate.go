@@ -44,6 +44,21 @@ const (
 // boots from the image it swaps.
 const updatePoll = 100 * time.Millisecond
 
+// How long an image's hold lasts. A hold is a lease, not a lock: the
+// Control Center renews it while it waits for the jobs, and a Control
+// Center that died mid-update must not queue an image's jobs for ever.
+const (
+	// DefaultImageHoldTTL is what a hold lasts when nobody says.
+	DefaultImageHoldTTL = 15 * time.Minute
+	// MaxImageHoldTTL bounds what a caller may ask a hold to last.
+	MaxImageHoldTTL = 30 * time.Minute
+)
+
+// maxUpdateEvents is how many finished updates a runner keeps in its event
+// log, oldest dropped first. It is a recent history for the runner page,
+// not an archive.
+const maxUpdateEvents = 50
+
 // HarnessUpdate is one image's update in flight or its last result: what
 // the runner's status reports and the runner page shows.
 type HarnessUpdate struct {
@@ -52,11 +67,29 @@ type HarnessUpdate struct {
 	At     time.Time `json:"at"`
 }
 
+// HarnessUpdateEvent is one finished update in the runner's event log: who
+// started it, when, from which version to which, and the result. It is
+// written when the update ends (ready or failed), never when it starts, so
+// the log holds no update that is still running.
+type HarnessUpdateEvent struct {
+	At       time.Time `json:"at"`
+	By       string    `json:"by,omitempty"`
+	Image    string    `json:"image"`
+	From     string    `json:"from,omitempty"`
+	To       string    `json:"to"`
+	State    string    `json:"state"`
+	Reason   string    `json:"reason,omitempty"`
+	Rollback bool      `json:"rollback,omitempty"`
+}
+
 // ImageHold is what a runner answers about an image's hold: whether new
-// jobs for it queue, and how many jobs still boot from it.
+// jobs for it queue, how many jobs still boot from it, and how long the
+// lease lasts (a hold with no lease never ends on its own).
 type ImageHold struct {
-	Held bool `json:"held"`
-	Jobs int  `json:"jobs"`
+	Held  bool      `json:"held"`
+	Jobs  int       `json:"jobs"`
+	Since time.Time `json:"since,omitzero"`
+	Until time.Time `json:"until,omitzero"`
 }
 
 // HarnessBuilder builds the image at a version into a staging directory
@@ -87,7 +120,11 @@ func (r *Runner) notify(st HarnessUpdate) {
 // A runner without a builder, an unknown image, a second update while one
 // is building and a value that is not a version or an integrity are all
 // refused before anything runs.
-func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback bool) error {
+//
+// by names the session or operator that asked for the update, as the
+// request carried it; "" when the request named nobody. It is kept in the
+// event the finished update writes, so the log says who moved the image.
+func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollback bool) error {
 	if r.cfg.HarnessBuilder == nil || r.cfg.HarnessSwap == nil {
 		return ErrNoHarnessBuilder
 	}
@@ -100,6 +137,9 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 	if !IntegrityRe.MatchString(integrity) {
 		return fmt.Errorf("%w %q", ErrBadIntegrity, integrity)
 	}
+	// The version the image carries now is what the event's "from" says;
+	// it is read before the build, because the swap replaces it.
+	from := r.imageVersion(image)
 	r.updateMu.Lock()
 	if st, ok := r.updates[image]; ok && (st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting) {
 		r.updateMu.Unlock()
@@ -115,6 +155,10 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		if err != nil {
 			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: err.Error(), At: time.Now()}
 			r.updates[image] = st
+			r.recordUpdateLocked(HarnessUpdateEvent{
+				At: st.At, By: by, Image: image, From: from, To: version,
+				State: HarnessUpdateFailed, Reason: err.Error(), Rollback: rollback,
+			})
 			r.updateMu.Unlock()
 			r.notify(st)
 			return
@@ -122,8 +166,12 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		r.updateMu.Unlock()
 		// The build ran alongside the jobs; the swap waits for them. The
 		// hold goes on before the wait, so a job that starts in the gap
-		// between the last check and the swap is held like the rest.
-		r.setImageHold(image, true)
+		// between the last check and the swap is held like the rest. It is
+		// a lease like any other: a swap that never returns releases the
+		// image by itself instead of queueing its jobs for ever. The image
+		// is the one this update already checked, so the hold cannot be
+		// refused for an unknown name.
+		_ = r.HoldImage(image, DefaultImageHoldTTL)
 		for n := r.jobsUsingImage(image); n > 0; n = r.jobsUsingImage(image) {
 			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: fmt.Sprintf("waits for %d running jobs", n), At: time.Now()}
 			r.updateMu.Lock()
@@ -133,17 +181,25 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 			time.Sleep(updatePoll)
 		}
 		serr := r.cfg.HarnessSwap(staging, image)
-		r.setImageHold(image, false)
+		r.ReleaseImage(image)
 		r.updateMu.Lock()
 		if serr != nil {
 			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: serr.Error(), At: time.Now()}
 			r.updates[image] = st
+			r.recordUpdateLocked(HarnessUpdateEvent{
+				At: st.At, By: by, Image: image, From: from, To: version,
+				State: HarnessUpdateFailed, Reason: serr.Error(), Rollback: rollback,
+			})
 			r.updateMu.Unlock()
 			r.notify(st)
 			return
 		}
 		st := HarnessUpdate{State: HarnessUpdateReady, Detail: version, At: time.Now()}
 		r.updates[image] = st
+		r.recordUpdateLocked(HarnessUpdateEvent{
+			At: st.At, By: by, Image: image, From: from, To: version,
+			State: HarnessUpdateReady, Rollback: rollback,
+		})
 		// The next job sees the manifest the new image carries; the jobs
 		// already running keep the version they were submitted with.
 		r.harnessMu.Lock()
@@ -173,44 +229,137 @@ func (r *Runner) jobsUsingImage(image string) int {
 	return n
 }
 
-// setImageHold puts the hold on an image or takes it off. While it is on,
-// dispatch holds every new job for that image in the queue.
-func (r *Runner) setImageHold(image string, held bool) {
-	r.swapMu.Lock()
-	r.swapping[image] = held
-	r.swapMu.Unlock()
+// holdLease is one image's hold: when it went on and when it ends. A hold
+// is a lease and not a lock, so the runner never waits for its holder to
+// come back and take it off.
+type holdLease struct {
+	since time.Time
+	until time.Time
 }
 
-// HoldImage holds new jobs for an image: they queue while it is held, as
-// they do across the few ms of a swap. An update driven from the Control
+// HoldImage holds new jobs for an image: they queue while the lease runs,
+// as they do across the few ms of a swap. An update driven from the Control
 // Center over ssh holds the image before it waits for the jobs that already
 // boot from it, so the wait ends none of them and the swap sees none
-// starting; ReleaseImage takes the hold off again.
-func (r *Runner) HoldImage(image string) error {
+// starting; it renews the lease on every poll, and ReleaseImage takes the
+// hold off again.
+//
+// ttl is how long the lease lasts: nothing (0 or less) means
+// DefaultImageHoldTTL, and more than MaxImageHoldTTL is cut down to it. A
+// hold that is already on keeps the time it went on and only moves its
+// end, so "held since" survives the renewals.
+func (r *Runner) HoldImage(image string, ttl time.Duration) error {
 	if !slices.Contains(r.cfg.Images, image) {
 		return fmt.Errorf("%w %q", ErrUnknownImage, image)
 	}
-	r.setImageHold(image, true)
+	if ttl <= 0 {
+		ttl = DefaultImageHoldTTL
+	}
+	ttl = min(ttl, MaxImageHoldTTL)
+	now := r.cfg.Now()
+	r.swapMu.Lock()
+	h := r.holds[image]
+	if h.since.IsZero() {
+		h.since = now
+	}
+	h.until = now.Add(ttl)
+	r.holds[image] = h
+	r.swapMu.Unlock()
+	r.wakeScheduler() // the sweeper must not sleep past the new end
 	return nil
 }
 
 // ReleaseImage lets the jobs held for an image start again.
 func (r *Runner) ReleaseImage(image string) {
-	r.setImageHold(image, false)
+	r.swapMu.Lock()
+	delete(r.holds, image)
+	r.swapMu.Unlock()
 	r.dispatch()
 }
 
-// ImageHoldState reports whether an image is held and how many jobs still
-// boot from it.
+// ImageHoldState reports whether an image is held, how long the lease
+// lasts, and how many jobs still boot from it.
 func (r *Runner) ImageHoldState(image string) ImageHold {
-	return ImageHold{Held: r.imageSwapping(image), Jobs: r.jobsUsingImage(image)}
+	h := r.lease(image)
+	h.Jobs = r.jobsUsingImage(image)
+	return h
 }
 
-// imageSwapping reports whether an image is in the few ms of its swap.
-func (r *Runner) imageSwapping(image string) bool {
+// lease is one image's hold as the runner reports it: whether the lease is
+// still running, and when it went on and ends. A lease that has run out
+// reads as not held even before the sweeper comes for it, so nobody is
+// told an image is held when it is not.
+func (r *Runner) lease(image string) ImageHold {
 	r.swapMu.Lock()
 	defer r.swapMu.Unlock()
-	return r.swapping[image]
+	h, ok := r.holds[image]
+	if !ok || !r.cfg.Now().Before(h.until) {
+		return ImageHold{}
+	}
+	return ImageHold{Held: true, Since: h.since, Until: h.until}
+}
+
+// imageHeld reports whether an image's lease is still running.
+func (r *Runner) imageHeld(image string) bool {
+	return r.lease(image).Held
+}
+
+// expireHolds releases the holds whose lease ran out and lets their jobs
+// start: a Control Center that died mid-update must not queue an image's
+// jobs for ever. It runs from the scheduler's own loop, which wakes at the
+// nearest end.
+func (r *Runner) expireHolds() {
+	now := r.cfg.Now()
+	r.swapMu.Lock()
+	var expired []string
+	for image, h := range r.holds {
+		if !now.Before(h.until) {
+			expired = append(expired, image)
+			delete(r.holds, image)
+		}
+	}
+	r.swapMu.Unlock()
+	slices.Sort(expired)
+	for _, image := range expired {
+		r.cfg.Log.Info("image hold on " + image + " expired; jobs start again")
+	}
+	if len(expired) > 0 {
+		r.dispatch()
+	}
+}
+
+// holdDeadline is the nearest lease end, zero when no image is held: what
+// the scheduler waits for so an expired hold is released on time.
+func (r *Runner) holdDeadline() time.Time {
+	r.swapMu.Lock()
+	defer r.swapMu.Unlock()
+	var nearest time.Time
+	for _, h := range r.holds {
+		if nearest.IsZero() || h.until.Before(nearest) {
+			nearest = h.until
+		}
+	}
+	return nearest
+}
+
+// imageVersion is the version an image carries now, as its manifest
+// reports it, or "" when it carries none: no version is ever guessed.
+func (r *Runner) imageVersion(image string) string {
+	r.harnessMu.RLock()
+	defer r.harnessMu.RUnlock()
+	if vs := r.cfg.Harnesses[image]; len(vs) > 0 {
+		return vs[0].Version
+	}
+	return ""
+}
+
+// recordUpdateLocked writes one finished update to the event log, oldest
+// dropped first. r.updateMu is held.
+func (r *Runner) recordUpdateLocked(e HarnessUpdateEvent) {
+	r.updateEvents = append(r.updateEvents, e)
+	if len(r.updateEvents) > maxUpdateEvents {
+		r.updateEvents = append([]HarnessUpdateEvent(nil), r.updateEvents[len(r.updateEvents)-maxUpdateEvents:]...)
+	}
 }
 
 // harnessUpdates returns a copy of the update states for the status.
@@ -223,6 +372,32 @@ func (r *Runner) harnessUpdates() map[string]HarnessUpdate {
 	out := make(map[string]HarnessUpdate, len(r.updates))
 	for k, v := range r.updates {
 		out[k] = v
+	}
+	return out
+}
+
+// harnessUpdateEvents returns a copy of the event log for the status.
+func (r *Runner) harnessUpdateEvents() []HarnessUpdateEvent {
+	r.updateMu.RLock()
+	defer r.updateMu.RUnlock()
+	return slices.Clone(r.updateEvents)
+}
+
+// imageHolds returns the images held right now, with their leases, for the
+// status: a queued job for one of them can say why it waits.
+func (r *Runner) imageHolds() map[string]ImageHold {
+	r.swapMu.Lock()
+	defer r.swapMu.Unlock()
+	now := r.cfg.Now()
+	var out map[string]ImageHold
+	for image, h := range r.holds {
+		if !now.Before(h.until) {
+			continue
+		}
+		if out == nil {
+			out = map[string]ImageHold{}
+		}
+		out[image] = ImageHold{Held: true, Since: h.since, Until: h.until}
 	}
 	return out
 }

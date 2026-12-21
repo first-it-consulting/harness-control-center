@@ -34,6 +34,11 @@ const (
 	// imageHoldPoll is how often an update asks its runner how many jobs
 	// still boot from the image it is about to swap.
 	imageHoldPoll = 2 * time.Second
+	// imageHoldTTL is how long each of those asks keeps the image held.
+	// The wait renews it every poll, so this only has to outlast one poll
+	// by a margin: a Control Center that dies mid-update stops renewing,
+	// and the runner lets the image's jobs in when the lease runs out.
+	imageHoldTTL = runner.DefaultImageHoldTTL
 	// holdReleaseTimeout is all the hold coming off an image gets. It is
 	// the last thing an update does, and a hold left on a runner queues
 	// every job that image would run for ever.
@@ -286,6 +291,10 @@ sudo -n -v 2>/dev/null || { echo "` + sudoPasswordMsg + `" >&2; exit ` + strconv
 // waitImage waits until no job boots from image any more. The hold is
 // already on, so no new job starts while it waits; the count is the
 // runner's own, and every change of it is a line the runner's card shows.
+//
+// Every poll renews the lease: a build that outlives the first one must not
+// let the jobs in under the swap. A renewal that fails ends the update,
+// because a hold that cannot be renewed is a hold the runner will drop.
 func (m *runnerInstaller) waitImage(ctx context.Context, ref RunnerRef, st *runnerInstallState, image string) error {
 	poll := m.holdPoll
 	if poll <= 0 {
@@ -299,6 +308,9 @@ func (m *runnerInstaller) waitImage(ctx context.Context, ref RunnerRef, st *runn
 		}
 		if h.Jobs == 0 {
 			return nil
+		}
+		if err := m.holdImage(ctx, ref.Name, image); err != nil {
+			return fmt.Errorf("renew the hold on %s on %s: %w", image, ref.SSH, err)
 		}
 		if h.Jobs != last {
 			m.logf(st, "Waiting for %d running jobs to finish…", h.Jobs)

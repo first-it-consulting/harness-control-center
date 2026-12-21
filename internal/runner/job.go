@@ -171,6 +171,13 @@ type Status struct {
 	// HarnessUpdates are the image updates in flight or their last
 	// result, by image: what the versions tab shows while an update runs.
 	HarnessUpdates map[string]HarnessUpdate `json:"harnessUpdates,omitempty"`
+	// HarnessUpdateEvents are the finished updates this runner remembers,
+	// oldest first: who started each, when, from which version to which,
+	// and the result. At most maxUpdateEvents of them.
+	HarnessUpdateEvents []HarnessUpdateEvent `json:"harnessUpdateEvents,omitempty"`
+	// ImageHolds are the images held for an update right now, with their
+	// lease: a job queued behind one can say why it waits.
+	ImageHolds map[string]ImageHold `json:"imageHolds,omitempty"`
 	// ToolCache is what the runner has fetched from its mirror and keeps
 	// between jobs (ADR-0026). Nil when the runner has no cache.
 	ToolCache *ToolCache `json:"toolCache,omitempty"`
