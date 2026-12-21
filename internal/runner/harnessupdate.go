@@ -13,8 +13,7 @@ import (
 // the two values that never reach a shell unvalidated.
 var (
 	// ErrNoHarnessBuilder is what a runner that cannot update over its
-	// API answers with: only the runners that can (vz today) carry a
-	// builder.
+	// API answers with: only the runners that can (vz today) carry one.
 	ErrNoHarnessBuilder = errors.New("runner: this runner does not update over its API")
 	ErrUnknownImage     = errors.New("runner: unknown image")
 	ErrAlreadyBuilding  = errors.New("runner: an update is already building")
@@ -34,9 +33,14 @@ var (
 // The states an image's update wears while it runs and after.
 const (
 	HarnessUpdateBuilding = "building"
+	HarnessUpdateWaiting  = "waiting"
 	HarnessUpdateReady    = "ready"
 	HarnessUpdateFailed   = "failed"
 )
+
+// updatePoll is how often the swap looks for the last job that still
+// boots from the image it swaps.
+const updatePoll = 100 * time.Millisecond
 
 // HarnessUpdate is one image's update in flight or its last result: what
 // the runner's status reports and the runner page shows.
@@ -46,20 +50,27 @@ type HarnessUpdate struct {
 	At     time.Time `json:"at"`
 }
 
-// HarnessBuilder builds (or rolls back to) the image at a version and
-// returns the manifest entries the image then carries. It is wired only
-// on runners that can update over their API (vz today); the version and
-// the integrity it receives are already validated.
-type HarnessBuilder func(image, version, integrity string, rollback bool) ([]HarnessVersion, error)
+// HarnessBuilder builds the image at a version into a staging directory
+// and returns the manifest entries the new image carries and where they
+// are. It is wired only on runners that can update over their API (vz
+// today); the version and the integrity it receives are already
+// validated. The swap is a separate step (HarnessSwap) so the runner can
+// hold it until no job boots from the image any more.
+type HarnessBuilder func(image, version, integrity string, rollback bool) (entries []HarnessVersion, staging string, err error)
+
+// HarnessSwap puts the staged image in place of the live one.
+type HarnessSwap func(staging, image string) error
 
 // StartHarnessUpdate begins an update (or a rollback) of an image in the
-// background: the image wears "building" until the builder answers, then
-// "ready" with the version it landed or "failed" with the reason. A
-// runner without a builder, an unknown image, a second update while one
+// background: the image wears "building" while the builder runs, "waiting"
+// while jobs still boot from it, then "ready" with the version it landed
+// or "failed" with the reason. The swap itself happens only when no job
+// uses the image, and new jobs for it are held (queued) across the swap.
+// A runner without a builder, an unknown image, a second update while one
 // is building and a value that is not a version or an integrity are all
 // refused before anything runs.
 func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback bool) error {
-	if r.cfg.HarnessBuilder == nil {
+	if r.cfg.HarnessBuilder == nil || r.cfg.HarnessSwap == nil {
 		return ErrNoHarnessBuilder
 	}
 	if !slices.Contains(r.cfg.Images, image) {
@@ -72,18 +83,39 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		return fmt.Errorf("%w %q", ErrBadIntegrity, integrity)
 	}
 	r.updateMu.Lock()
-	if st, ok := r.updates[image]; ok && st.State == HarnessUpdateBuilding {
+	if st, ok := r.updates[image]; ok && (st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting) {
 		r.updateMu.Unlock()
 		return fmt.Errorf("%w for %q", ErrAlreadyBuilding, image)
 	}
 	r.updates[image] = HarnessUpdate{State: HarnessUpdateBuilding, At: time.Now()}
 	r.updateMu.Unlock()
 	go func() {
-		entries, err := r.cfg.HarnessBuilder(image, version, integrity, rollback)
+		entries, staging, err := r.cfg.HarnessBuilder(image, version, integrity, rollback)
 		r.updateMu.Lock()
-		defer r.updateMu.Unlock()
 		if err != nil {
 			r.updates[image] = HarnessUpdate{State: HarnessUpdateFailed, Detail: err.Error(), At: time.Now()}
+			r.updateMu.Unlock()
+			return
+		}
+		r.updateMu.Unlock()
+		// The build ran alongside the jobs; the swap waits for them.
+		for n := r.jobsUsingImage(image); n > 0; n = r.jobsUsingImage(image) {
+			r.updateMu.Lock()
+			r.updates[image] = HarnessUpdate{State: HarnessUpdateWaiting, Detail: fmt.Sprintf("waits for %d running jobs", n), At: time.Now()}
+			r.updateMu.Unlock()
+			time.Sleep(updatePoll)
+		}
+		r.swapMu.Lock()
+		r.swapping[image] = true
+		r.swapMu.Unlock()
+		serr := r.cfg.HarnessSwap(staging, image)
+		r.swapMu.Lock()
+		r.swapping[image] = false
+		r.swapMu.Unlock()
+		r.updateMu.Lock()
+		if serr != nil {
+			r.updates[image] = HarnessUpdate{State: HarnessUpdateFailed, Detail: serr.Error(), At: time.Now()}
+			r.updateMu.Unlock()
 			return
 		}
 		r.updates[image] = HarnessUpdate{State: HarnessUpdateReady, Detail: version, At: time.Now()}
@@ -95,8 +127,31 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		}
 		r.cfg.Harnesses[image] = entries
 		r.harnessMu.Unlock()
+		r.updateMu.Unlock()
+		r.dispatch() // the jobs held across the swap may start now
 	}()
 	return nil
+}
+
+// jobsUsingImage counts the jobs that boot from an image and are not
+// finished with it: provisioning or running.
+func (r *Runner) jobsUsingImage(image string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, j := range r.jobs {
+		if (j.State == StateProvisioning || j.State == StateRunning) && j.spec.Image == image {
+			n++
+		}
+	}
+	return n
+}
+
+// imageSwapping reports whether an image is in the few ms of its swap.
+func (r *Runner) imageSwapping(image string) bool {
+	r.swapMu.Lock()
+	defer r.swapMu.Unlock()
+	return r.swapping[image]
 }
 
 // harnessUpdates returns a copy of the update states for the status.

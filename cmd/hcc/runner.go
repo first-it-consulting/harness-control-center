@@ -148,9 +148,14 @@ func serve(configPath string, log *slog.Logger) error {
 	// with the repository's build script configured. Linux runners update
 	// over ssh (the Control Center's install path), never over their API.
 	var builder runner.HarnessBuilder
+	var swapper runner.HarnessSwap
 	if cfg.IsVZ() && cfg.VZ.BuildScript != "" {
-		builder = func(image, version, integrity string, rollback bool) ([]runner.HarnessVersion, error) {
-			return local.UpdateHarnessImage(cfg.VZ.ImageRoot, cfg.VZ.BuildScript, image, version, integrity, rollback)
+		builder = func(image, version, integrity string, rollback bool) ([]runner.HarnessVersion, string, error) {
+			staging, entries, err := local.BuildHarnessImage(cfg.VZ.ImageRoot, cfg.VZ.BuildScript, image, version, integrity, rollback)
+			return entries, staging, err
+		}
+		swapper = func(staging, image string) error {
+			return local.SwapHarnessImage(cfg.VZ.ImageRoot, image, staging)
 		}
 	}
 	rcfg := runner.Config{
@@ -160,6 +165,7 @@ func serve(configPath string, log *slog.Logger) error {
 		Tools:               catalogs,
 		Harnesses:           cfg.Harnesses(log),
 		HarnessBuilder:      builder,
+		HarnessSwap:         swapper,
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,
 		ToolsDenyFile:       cfg.ToolsDenyFile,

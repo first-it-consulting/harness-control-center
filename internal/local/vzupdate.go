@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
@@ -14,48 +15,48 @@ import (
 )
 
 // updateTimeout bounds one image build: the kernel and the base image are
-// cached, so a rebuild is one Docker run.
-const updateTimeout = 20 * time.Minute
+// cached, so a rebuild is one Docker run. A var so a test can shorten it.
+var updateTimeout = 20 * time.Minute
 
-// UpdateHarnessImage builds the image at a version and swaps it into the
-// image root, keeping the old directory as <image>.prev for one rollback.
-// The build is the repository's own script (hack/vz/build-images.sh,
-// ADR-0016) and the validated version and integrity are its only inputs:
-// the script fetches the tarball and verifies it against the integrity,
-// the single point where the tarball is checked. A rollback swaps the
-// previous directory back, the same path in reverse.
-func UpdateHarnessImage(imageRoot, script, image, version, integrity string, rollback bool) ([]runner.HarnessVersion, error) {
+// BuildHarnessImage builds the image at a version into a staging directory
+// next to the live one and returns the manifest entries the new image
+// carries and where the build left them. The build is the repository's own
+// script (hack/vz/build-images.sh, ADR-0016) and the validated version and
+// integrity are its only inputs: the script fetches the tarball and
+// verifies it against the integrity, the single point where the tarball is
+// checked. The script builds every image; only the one asked for is ever
+// swapped (SwapHarnessImage), and the staging directory is removed on
+// every path, including the timeout.
+func BuildHarnessImage(imageRoot, script, image, version, integrity string, rollback bool) (staging string, entries []runner.HarnessVersion, err error) {
 	if !runner.SemverRe.MatchString(version) {
-		return nil, runner.ErrBadVersion
+		return "", nil, runner.ErrBadVersion
 	}
 	if !runner.IntegrityRe.MatchString(integrity) {
-		return nil, runner.ErrBadIntegrity
+		return "", nil, runner.ErrBadIntegrity
 	}
-	dir := filepath.Join(imageRoot, image)
-	prev := dir + ".prev"
 	if rollback {
+		// A rollback builds nothing: the previous directory swaps back and
+		// its manifest is what the image then carries.
+		prev := filepath.Join(imageRoot, image+".prev")
 		st, err := os.Stat(prev)
 		if err != nil || !st.IsDir() {
-			return nil, errors.New("there is no previous image to roll back to")
+			return "", nil, errors.New("there is no previous image to roll back to")
 		}
-		tmp := dir + ".rolling-back"
-		if err := os.RemoveAll(tmp); err != nil {
-			return nil, err
+		entries, err := readImageManifest(prev)
+		if err != nil {
+			return "", nil, err
 		}
-		if err := os.Rename(dir, tmp); err != nil {
-			return nil, err
-		}
-		if err := os.Rename(prev, dir); err != nil {
-			_ = os.Rename(tmp, dir)
-			return nil, err
-		}
-		_ = os.RemoveAll(tmp)
-		return readImageManifest(dir)
+		return "", entries, nil
 	}
-	staging := dir + ".new"
+	staging = filepath.Join(imageRoot, image+".new")
 	if err := os.RemoveAll(staging); err != nil {
-		return nil, err
+		return "", nil, err
 	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(staging)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), updateTimeout)
 	defer cancel()
 	//nolint:gosec // the script is the runner's own configured build script
@@ -63,30 +64,63 @@ func UpdateHarnessImage(imageRoot, script, image, version, integrity string, rol
 	cmd.Env = append(os.Environ(), "CC_VERSION="+version, "CC_INTEGRITY="+integrity)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		_ = os.RemoveAll(staging)
-		return nil, fmt.Errorf("the image build failed: %w: %s", err, tailOf(string(out)))
+		if strings.Contains(string(out), "needs Docker") {
+			return "", nil, errors.New("docker is not running; start Docker Desktop and try again")
+		}
+		return "", nil, fmt.Errorf("the image build failed: %w: %s", err, tailOf(string(out)))
 	}
-	// The build writes the image inside its OUT directory (OUT/<image>/…),
-	// so what swaps into place is that directory, not the whole OUT.
+	src := filepath.Join(staging, image)
+	st, err := os.Stat(src)
+	if err != nil || !st.IsDir() {
+		return "", nil, fmt.Errorf("the image build left no %s directory", image)
+	}
+	entries, err = readImageManifest(src)
+	if err != nil {
+		return "", nil, err
+	}
+	return staging, entries, nil
+}
+
+// SwapHarnessImage puts the staged image in place of the live one, keeping
+// the old directory as <image>.prev for one rollback. An empty staging is
+// a rollback: the previous directory swaps back, the same path in reverse.
+func SwapHarnessImage(imageRoot, image, staging string) error {
+	dir := filepath.Join(imageRoot, image)
+	prev := dir + ".prev"
+	if staging == "" {
+		st, err := os.Stat(prev)
+		if err != nil || !st.IsDir() {
+			return errors.New("there is no previous image to roll back to")
+		}
+		tmp := dir + ".rolling-back"
+		if err := os.RemoveAll(tmp); err != nil {
+			return err
+		}
+		if err := os.Rename(dir, tmp); err != nil {
+			return err
+		}
+		if err := os.Rename(prev, dir); err != nil {
+			_ = os.Rename(tmp, dir)
+			return err
+		}
+		return os.RemoveAll(tmp)
+	}
 	src := filepath.Join(staging, image)
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
-		_ = os.RemoveAll(staging)
-		return nil, fmt.Errorf("the image build left no %s directory", image)
+		return fmt.Errorf("the staged build left no %s directory", image)
 	}
 	if err := os.RemoveAll(prev); err != nil {
-		_ = os.RemoveAll(staging)
-		return nil, err
+		return err
 	}
 	if err := os.Rename(dir, prev); err != nil {
-		_ = os.RemoveAll(staging)
-		return nil, err
+		return err
 	}
 	if err := os.Rename(src, dir); err != nil {
 		_ = os.Rename(prev, dir)
-		return nil, err
+		return err
 	}
-	_ = os.RemoveAll(staging)
-	return readImageManifest(dir)
+	// The build wrote every image; the ones not swapped are discarded.
+	return os.RemoveAll(staging)
 }
 
 // readImageManifest returns what the image's harnesses.json reports.

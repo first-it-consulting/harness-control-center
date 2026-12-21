@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 )
 
 var (
@@ -33,11 +35,12 @@ func TestHarnessUpdateState(t *testing.T) {
 		Harnesses: map[string][]HarnessVersion{
 			"claude-code": {{Name: "claude-code", Version: "2.1.310"}},
 		},
-		HarnessBuilder: func(image, version, integrity string, rollback bool) ([]HarnessVersion, error) {
+		HarnessBuilder: func(image, version, integrity string, rollback bool) ([]HarnessVersion, string, error) {
 			calls = append(calls, image+" "+version+" "+integrity+" rollback="+boolStr(rollback))
 			res := <-gate
-			return res.entries, res.err
+			return res.entries, "staging", res.err
 		},
+		HarnessSwap: func(string, string) error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +65,7 @@ func TestHarnessUpdateState(t *testing.T) {
 	}
 
 	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}}
-	waitUpdateState(t, r, "claude-code", "ready")
+	waitUpdateState(t, r, "ready")
 	st := r.Status().HarnessUpdates["claude-code"]
 	if st.Detail != "2.1.353" {
 		t.Fatalf("the ready state says %q, not the version", st.Detail)
@@ -76,7 +79,7 @@ func TestHarnessUpdateState(t *testing.T) {
 		t.Fatalf("starting the rollback: %v", err)
 	}
 	gate <- updateResult{err: errors.New("no previous image")}
-	waitUpdateState(t, r, "claude-code", "failed")
+	waitUpdateState(t, r, "failed")
 	if st := r.Status().HarnessUpdates["claude-code"]; st.Detail == "" {
 		t.Fatal("the failed state wears no reason")
 	}
@@ -102,16 +105,16 @@ func TestHarnessUpdateWithoutBuilder(t *testing.T) {
 	}
 }
 
-func waitUpdateState(t *testing.T, r *Runner, image, want string) {
+func waitUpdateState(t *testing.T, r *Runner, want string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if st := r.Status().HarnessUpdates[image]; st.State == want {
+		if st := r.Status().HarnessUpdates["claude-code"]; st.State == want {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("the update never reached %q: %+v", want, r.Status().HarnessUpdates[image])
+	t.Fatalf("the update never reached %q: %+v", want, r.Status().HarnessUpdates["claude-code"])
 }
 
 func boolStr(b bool) string {
@@ -124,9 +127,9 @@ func boolStr(b bool) string {
 // The integrity is validated as strictly as the version: free text, a
 // sha256 or a bare base64 blob never reaches the builder.
 func TestHarnessUpdateRejectsBadIntegrity(t *testing.T) {
-	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"}, HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, error) {
-		return nil, nil
-	}})
+	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"}, HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+		return nil, "staging", nil
+	}, HarnessSwap: func(string, string) error { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,4 +148,72 @@ func TestHarnessUpdateRejectsBadIntegrity(t *testing.T) {
 			t.Fatalf("version %q reached the builder", bad)
 		}
 	}
+}
+
+// The swap waits for the jobs that boot from the image, and a new job for
+// it is held (queued) across the few ms of the swap.
+func TestHarnessUpdateWaitsAndHolds(t *testing.T) {
+	gate := make(chan updateResult, 2)
+	swapGate := make(chan struct{})
+	r, err := New(Config{
+		Provider: &fakeProvider{},
+		Images:   []string{"claude-code"},
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			res := <-gate
+			return res.entries, "staging", res.err
+		},
+		HarnessSwap: func(string, string) error {
+			<-swapGate
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	r.mu.Lock()
+	r.jobs["j1"] = &job{Job: Job{ID: "j1", State: StateRunning}, spec: sandbox.Spec{Image: "claude-code"}}
+	r.mu.Unlock()
+
+	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, false); err != nil {
+		t.Fatal(err)
+	}
+	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}}
+	waitUpdateState(t, r, "waiting")
+	if st := r.Status().HarnessUpdates["claude-code"]; !strings.Contains(st.Detail, "waits for 1 running jobs") {
+		t.Fatalf("the waiting state says %q", st.Detail)
+	}
+
+	// The job ends: the swap starts and holds the door while it runs.
+	r.mu.Lock()
+	delete(r.jobs, "j1")
+	r.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for !r.imageSwapping("claude-code") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !r.imageSwapping("claude-code") {
+		t.Fatal("the swap never started after the last job ended")
+	}
+	r.mu.Lock()
+	r.queue = append(r.queue, &job{Job: Job{ID: "j2", State: StateQueued}, spec: sandbox.Spec{Image: "claude-code"}})
+	r.mu.Unlock()
+	r.dispatch()
+	r.mu.Lock()
+	held := len(r.queue)
+	r.mu.Unlock()
+	if held != 1 {
+		t.Fatalf("the job was not held across the swap: %d queued", held)
+	}
+	// The held job is dropped before the swap ends: the fake job is not a
+	// runnable job, and the hold itself is what this test proves.
+	r.mu.Lock()
+	r.queue = nil
+	r.mu.Unlock()
+	close(swapGate)
+	waitUpdateState(t, r, "ready")
 }

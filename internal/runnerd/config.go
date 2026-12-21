@@ -433,6 +433,19 @@ func (c *Config) Validate() error {
 		}
 	case ProviderVZ:
 		paths["vz.stagingDir"], paths["vz.imageRoot"] = c.VZ.StagingDir, c.VZ.ImageRoot
+		if c.VZ.BuildScript != "" {
+			// The runner executes this path: it must be absolute, the
+			// runner's user's own, and not writable by anyone else.
+			if !filepath.IsAbs(c.VZ.BuildScript) {
+				add("vz.buildScript must be an absolute path")
+			} else if err := checkOwnedBySelf(c.VZ.BuildScript); err != nil {
+				add("vz.buildScript: %s", err)
+			} else if st, err := os.Stat(c.VZ.BuildScript); err != nil {
+				add("vz.buildScript: %s", err)
+			} else if st.Mode().Perm()&0o022 != 0 {
+				add("vz.buildScript is world-writable")
+			}
+		}
 		if c.Firecracker != (FirecrackerConfig{}) {
 			add("the firecracker section is only for provider firecracker")
 		}

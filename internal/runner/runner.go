@@ -64,10 +64,12 @@ type Config struct {
 	// read from the image's harnesses.json manifest at start (catalogue
 	// phase 1). An image without a manifest has no entry.
 	Harnesses map[string][]HarnessVersion
-	// HarnessBuilder builds (or rolls back to) an image at a version;
-	// wired only on runners that can update over their API (vz today).
-	// Without one the update door answers 501.
+	// HarnessBuilder builds an image at a version into a staging
+	// directory; HarnessSwap puts the staged image in place. Both are
+	// wired only on runners that can update over their API (vz today);
+	// without them the update door answers 501.
 	HarnessBuilder HarnessBuilder
+	HarnessSwap    HarnessSwap
 	// ToolSources are the on-demand sources by image name (ADR-0026):
 	// the https mirror and the pinned keys a package not in the catalog
 	// is fetched and verified from. ToolCache is where fetched packages
@@ -231,9 +233,12 @@ type Runner struct {
 	// harnessMu guards the manifest table an update swaps in whole; the
 	// jobs already running keep the version they were submitted with.
 	harnessMu sync.RWMutex
-	// updateMu guards the update states and the updates map.
+	// updateMu guards the update states and the updates map; swapMu the
+	// images in the few ms of their swap, which hold new jobs.
 	updateMu sync.RWMutex
 	updates  map[string]HarnessUpdate
+	swapMu   sync.Mutex
+	swapping map[string]bool
 
 	mu      sync.Mutex
 	jobs    map[string]*job
@@ -302,6 +307,7 @@ func New(cfg Config) (*Runner, error) {
 	r := &Runner{cfg: cfg, jobs: map[string]*job{}, subs: map[chan Event]struct{}{},
 		schedules: map[string]*schedule{}, wake: make(chan struct{}, 1), approvals: map[string]*pendingApproval{},
 		updates:       map[string]HarnessUpdate{},
+		swapping:      map[string]bool{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
 	r.pricing = maps.Clone(cfg.Pricing)
 	if r.pricing == nil {
@@ -817,6 +823,9 @@ func (r *Runner) dispatch() {
 	var start []*job
 	for r.running < r.cfg.MaxConcurrent && len(r.queue) > 0 {
 		j := r.queue[0]
+		if r.imageSwapping(j.spec.Image) {
+			break // held across the swap: it starts the moment it is over
+		}
 		r.queue = r.queue[1:]
 		r.running++
 		start = append(start, j)

@@ -33,6 +33,7 @@ func startUpdateDaemon(t *testing.T, builder runner.HarnessBuilder) *testDaemon 
 		Provider:       testProvider{},
 		Images:         []string{"base", "claude-code"},
 		HarnessBuilder: builder,
+		HarnessSwap:    func(string, string) error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -71,9 +72,9 @@ func postUpdate(t *testing.T, d *testDaemon, body string) error {
 // the whole door.
 func TestHarnessUpdateRequestShape(t *testing.T) {
 	gate := make(chan updateResult, 1)
-	d := startUpdateDaemon(t, func(string, string, string, bool) ([]runner.HarnessVersion, error) {
+	d := startUpdateDaemon(t, func(string, string, string, bool) ([]runner.HarnessVersion, string, error) {
 		res := <-gate
-		return res.Entries, res.Err
+		return res.Entries, "staging", res.Err
 	})
 	for _, bad := range []string{
 		`{"image":"claude-code","version":"2.1.353","url":"https://evil.example/x.tgz"}`,
@@ -105,9 +106,9 @@ func TestHarnessUpdateRequestShape(t *testing.T) {
 // the version it landed, and the reason when it failed.
 func TestHarnessUpdateStatus(t *testing.T) {
 	gate := make(chan updateResult, 2)
-	d := startUpdateDaemon(t, func(string, string, string, bool) ([]runner.HarnessVersion, error) {
+	d := startUpdateDaemon(t, func(string, string, string, bool) ([]runner.HarnessVersion, string, error) {
 		res := <-gate
-		return res.Entries, res.Err
+		return res.Entries, "staging", res.Err
 	})
 	ctx := context.Background()
 	if err := postUpdate(t, d, `{"image":"claude-code","version":"2.1.353","integrity":"`+sum+`"}`); err != nil {

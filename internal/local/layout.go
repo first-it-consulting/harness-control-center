@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 
@@ -114,7 +115,7 @@ func (l Layout) runnerConfig() (*localConfig, error) {
 		Socket:        l.Socket(),
 		StateDir:      l.path("state"),
 		Provider:      "vz",
-		VZ:            runnerd.VZConfig{StagingDir: l.path("staging"), ImageRoot: l.images()},
+		VZ:            runnerd.VZConfig{StagingDir: l.path("staging"), ImageRoot: l.images(), BuildScript: buildScriptFromBinary()},
 		Images:        images,
 		Network:       localNetwork{ProxyPort: 3128},
 		Credentials:   l.credentials(),
@@ -178,4 +179,56 @@ func writeExclusive(path string, data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// buildScriptFromBinary is the repository's image build script when the
+// runner binary comes from a checkout: the absolute path of
+// hack/vz/build-images.sh beside it, or "" when there is none (an
+// installed runner updates over ssh, not over its API).
+func buildScriptFromBinary() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	cand := filepath.Join(filepath.Dir(exe), "..", "hack", "vz", "build-images.sh")
+	if st, err := os.Stat(cand); err != nil || st.IsDir() {
+		return ""
+	}
+	abs, err := filepath.Abs(cand)
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+
+// ensureBuildScript writes the build script into an existing runner.yaml
+// when the config predates it (the update path): the line is added to the
+// vz block, and nothing else in the file is touched.
+func (l Layout) ensureBuildScript() error {
+	script := buildScriptFromBinary()
+	if script == "" {
+		return nil
+	}
+	data, err := os.ReadFile(l.Config())
+	if err != nil {
+		return err
+	}
+	if strings.Contains(string(data), "buildScript:") {
+		return nil
+	}
+	lines := strings.Split(string(data), "\n")
+	var out []string
+	added := false
+	for _, line := range lines {
+		out = append(out, line)
+		if !added && strings.HasPrefix(line, "  imageRoot:") {
+			out = append(out, "  buildScript: "+script)
+			added = true
+		}
+	}
+	if !added {
+		return nil
+	}
+	//nolint:gosec // the config is this layout's own file, resolved above
+	return os.WriteFile(l.Config(), []byte(strings.Join(out, "\n")), 0o600)
 }
