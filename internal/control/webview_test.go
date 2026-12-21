@@ -9525,6 +9525,39 @@ console.log("OK");
 // as the ssh paths - updateLocal's own askChoice and stop. The cancel and
 // the denied stop act nothing, the plain update question's cancel keeps the
 // setup from running, and only the whole way through does the setup run.
+// TestUpdateWaitsWordsSingularAndPlural pins the update-waiting wording the
+// lead asked for: when every job waits the pill says it in one phrase, the
+// card drops a zero part, and the question and its danger button agree on
+// the pronoun (one job is "it", several are "them").
+func TestUpdateWaitsWordsSingularAndPlural(t *testing.T) {
+	runViewTest(t, `
+const m = await import(new URL("__RUNNERS_JS__"));
+const eq = (got, want, what) => {
+  if (got !== want) throw new Error(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want));
+};
+// Every job waits for a person: one phrase, singular and plural.
+eq(m.waitingPill({ running: 1, waiting: 1, queued: 0 }), "1 session waits for you", "all-waiting pill");
+eq(m.waitingPill({ running: 2, waiting: 2, queued: 0 }), "2 sessions wait for you", "all-waiting pill plural");
+// A mix keeps the breakdown, so the queued is never hidden.
+eq(m.waitingPill({ running: 2, waiting: 1, queued: 0 }), "2 jobs (1 running, 1 waiting)", "mixed pill");
+eq(m.waitingPill({ running: 3, waiting: 1, queued: 2 }), "5 jobs (2 running, 1 waiting, 2 queued)", "mixed pill with queue");
+// The card wears only the counts that are not zero.
+eq(m.jobsLine({ running: 1, waiting: 1, queued: 0 }), "1 waiting for you", "card all-waiting");
+eq(m.jobsLine({ running: 2, waiting: 1, queued: 0 }), "1 running + 1 waiting for you", "card mixed");
+eq(m.jobsLine({ running: 1, waiting: 0, queued: 1 }), "1 running + 1 queued", "card running and queued");
+// The question and the danger button agree on the pronoun.
+eq(m.updateWaitingQuestion({ running: 1, waiting: 1, queued: 0 }),
+  "This runner has 1 session waiting for you. Updating restarts it and would end it. Answer or end a waiting session on its page, or stop it and update.",
+  "singular question");
+eq(m.updateWaitingQuestion({ running: 2, waiting: 1, queued: 0 }),
+  "This runner has 1 running and 1 session waiting for you. Updating restarts it and would end them. Answer or end a waiting session on its page, or stop them and update.",
+  "plural question");
+eq(m.updateStopLabel({ running: 1, waiting: 1, queued: 0 }), "Stop it and update", "singular button");
+eq(m.updateStopLabel({ running: 2, waiting: 1, queued: 0 }), "Stop them and update", "plural button");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
+}
+
 func TestRunnerPageUpdateWaitsWithHonestWords(t *testing.T) {
 	runViewTest(t, `
 const dialog = document.createElement("dialog");

@@ -197,14 +197,32 @@ function jobCountsText(c) {
   return parts.length ? parts.join(", ") + " and " + wait : wait;
 }
 
+// jobsLine is the status card's Jobs row: only the counts that are not
+// zero, joined with "+", so a card never wears a "0 running" beside a
+// waiting session.
+export function jobsLine(st) {
+  const c = jobCounts(st);
+  const working = Math.max(0, c.running - c.waiting);
+  const parts = [];
+  if (working) parts.push(working + " running");
+  if (c.waiting) parts.push(c.waiting + " waiting for you");
+  if (c.queued) parts.push(c.queued + " queued");
+  return parts.join(" + ") || "0 running";
+}
+
 // waitingPill is the pill's own words: the total a restart would end, with
 // the breakdown in parentheses - "3 jobs (2 running, 1 queued)". The pill
 // owns its count, so a reader cannot take it for the runner's load beside
 // it, and the total is the number the restart actually ends. A session that
 // waits for a person wears its own word in the breakdown too.
-function waitingPill(c) {
+export function waitingPill(c) {
   const total = c.running + c.queued;
   const working = Math.max(0, c.running - c.waiting);
+  // When every job waits for a person, one phrase says it; a breakdown of a
+  // single number would read clumsily.
+  if (working === 0 && !c.queued && c.waiting) {
+    return c.waiting + (c.waiting === 1 ? " session waits for you" : " sessions wait for you");
+  }
   const parts = [];
   if (working) parts.push(working + " running");
   if (c.waiting) parts.push(c.waiting + " waiting");
@@ -221,11 +239,12 @@ function waitingPill(c) {
 // question names the person's own action first: answer or end it on its
 // page, or stop the jobs on purpose.
 export function updateWaitingQuestion(c) {
+  const one = (c.running + c.queued) === 1;
   const tail = c.waiting
-    ? " Answer or end a waiting session on its page, or stop them and update."
+    ? " Answer or end a waiting session on its page, or stop " + (one ? "it" : "them") + " and update."
     : " Wait until they finish, or stop them first.";
   return "This runner has " + jobCountsText(c) +
-    ". Updating restarts it and would end them." + tail;
+    ". Updating restarts it and would end " + (one ? "it" : "them") + "." + tail;
 }
 
 // updateWaitingStop is the confirmation before jobs are stopped on
@@ -233,6 +252,12 @@ export function updateWaitingQuestion(c) {
 export function updateWaitingStop(name, up, waiting) {
   return "Stop " + waiting + (waiting === 1 ? " job" : " jobs") + " on " + name +
     " and update it to " + up + "? The jobs end where they are.";
+}
+
+// updateStopLabel is the danger button's word, matching the question's own
+// pronoun: one job is "it", several are "them".
+export function updateStopLabel(c) {
+  return (c.running + c.queued) === 1 ? "Stop it and update" : "Stop them and update";
 }
 
 // needsSudoPassword says whether an install error is the host's sudo
@@ -252,9 +277,10 @@ async function updateLocal(ui, r, after) {
   const c = jobCounts(st);
   const waiting = c.running + c.queued;
   if (waiting > 0) {
+    const label = updateStopLabel(c);
     const pick = await askChoice(updateWaitingQuestion(c),
-      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
-    if (pick !== "Stop them and update") return;
+      [{ label, danger: true }, { label: "Cancel" }]);
+    if (pick !== label) return;
     if (!(await ask(updateWaitingStop(r.name, r.localUpdate, waiting)))) return;
     try {
       await api("POST", "/api/runners/" + encodeURIComponent(r.name) + "/kill");
@@ -535,9 +561,10 @@ export async function runnersView(ui) {
     const c = jobCounts(s.st);
     const waiting = c.running + c.queued;
     if (!up || !waiting) return;
+    const label = updateStopLabel(c);
     const pick = await askChoice(updateWaitingQuestion(c),
-      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
-    if (pick !== "Stop them and update") return;
+      [{ label, danger: true }, { label: "Cancel" }]);
+    if (pick !== label) return;
     if (!(await ask(updateWaitingStop(name, up, waiting)))) return;
     try {
       await api("POST", "/api/runners/" + encodeURIComponent(name) + "/kill");
@@ -1005,10 +1032,7 @@ export async function runnerView(ui, name, tab0) {
         // as one number the way "2 running, 1 queued" can, and a session
         // that waits for a person wears its own word here as it wears it on
         // the pill, so the card and the pill never disagree.
-        h("dt", {}, "Jobs"), h("dd", {},
-          Math.max(0, st.running - (st.waiting || 0)) + " running"
-            + (st.waiting ? " + " + st.waiting + " waiting for you" : "")
-            + (st.queued ? " + " + st.queued + " queued" : "")),
+        h("dt", {}, "Jobs"), h("dd", {}, jobsLine(st)),
         h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
         h("dt", {}, "Tool mirror"), h("dd", {}, mirrorText(st)),
         h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),
@@ -1068,9 +1092,10 @@ export async function runnerView(ui, name, tab0) {
     // the local path hands itself to it whole: asking here first and then
     // letting updateLocal ask again would ask the person twice.
     if (r.localUpdate) { await doUpdate(); return; }
+    const label = updateStopLabel(c);
     const pick = await askChoice(updateWaitingQuestion(c),
-      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
-    if (pick !== "Stop them and update") return;
+      [{ label, danger: true }, { label: "Cancel" }]);
+    if (pick !== label) return;
     if (!(await ask(updateWaitingStop(r.name, up, waiting)))) return;
     try {
       await api("POST", path + "/kill");
