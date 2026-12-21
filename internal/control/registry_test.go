@@ -56,9 +56,9 @@ func TestParseRegistryPackument(t *testing.T) {
 
 func TestHarnessRegistryEndpoint(t *testing.T) {
 	var hits int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		atomic.AddInt32(&hits, 1)
-		io.WriteString(w, packument)
+		_, _ = io.WriteString(w, packument)
 	}))
 	defer srv.Close()
 	pointRegistry(t, srv.URL+"/")
@@ -85,7 +85,7 @@ func TestHarnessRegistryEndpoint(t *testing.T) {
 }
 
 func TestHarnessRegistryUnreachable(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
