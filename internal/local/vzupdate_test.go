@@ -336,30 +336,53 @@ func TestBuildHarnessImageCapFails(t *testing.T) {
 
 // A slow download lands its bytes in the host cache dir, not in staging, and
 // prints no line for its whole length: the stall detector must read that
-// growth as progress and let the build finish, or it would kill the very
-// slow first fill it was meant to save.
-func TestBuildHarnessImageCacheGrowthIsProgress(t *testing.T) {
-	setBuildBudget(t, 200*time.Millisecond, 10*time.Second, 20*time.Millisecond)
-	t.Setenv("HCC_BUILD_CACHE", t.TempDir())
-	root := t.TempDir()
-	writeImage(t, root)
-	// Grows the cache dir every 20ms for ~600ms and prints nothing.
-	script := fakeScript(t, `#!/bin/sh
-out="$1"
-d="$HCC_BUILD_CACHE/apk"
-mkdir -p "$d"
-i=0
-while [ $i -lt 30 ]; do
-	head -c 20480 /dev/zero >> "$d/blob"
-	i=$((i+1))
-	sleep 0.02
-done
-mkdir -p "$out/claude-code"
-printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" > "$out/claude-code/harnesses.json"
-: > "$out/claude-code/rootfs.ext4"
-`)
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err != nil {
-		t.Fatalf("a build growing the cache dir is not a stall: %v", err)
+// growth as progress and let the build finish, or it would kill the very slow
+// first fill it was meant to save. The clock and the probe are injected, so
+// this is the decision on a frozen clock with growth on every tick - no
+// real-time budget, no race against a script's writes.
+func TestBuildWatchCacheGrowthIsProgress(t *testing.T) {
+	clock := time.Now()
+	grown := int64(0)
+	w := &buildWatch{
+		stagingDir: t.TempDir(), cacheDir: t.TempDir(),
+		stallTimeout: time.Minute, lastOutput: clock,
+		now:   func() time.Time { return clock },
+		probe: func() int64 { grown += 4096; return grown },
+	}
+	cancel := func() {}
+	for i := 0; i < 10000; i++ {
+		clock = clock.Add(time.Millisecond) // time passes while the bytes land
+		if w.checkTick(cancel) {
+			t.Fatalf("cache growth on tick %d read as a stall", i)
+		}
+	}
+}
+
+// The same detector, with no growth and no output: past the stall budget it
+// fails, naming the phase the build last named, so the person sees where it
+// stopped. Injected clock and probe, so the budget is exact and deterministic.
+func TestBuildWatchStallNamesThePhase(t *testing.T) {
+	clock := time.Now()
+	w := &buildWatch{
+		stagingDir: t.TempDir(), cacheDir: t.TempDir(),
+		stallTimeout: 5 * time.Minute, lastOutput: clock, lastPhase: "fetching nodejs",
+		now:   func() time.Time { return clock },
+		probe: func() int64 { return 0 }, // nothing grows
+	}
+	cancel := func() {}
+	clock = clock.Add(4 * time.Minute) // four minutes of silence, under the budget
+	if w.checkTick(cancel) {
+		t.Fatal("stalled under the budget")
+	}
+	clock = clock.Add(2 * time.Minute) // six minutes: past it, no output and no growth
+	if !w.checkTick(cancel) {
+		t.Fatal("a build with no output and no growth did not stall")
+	}
+	w.mu.Lock()
+	phase := w.stallPhase
+	w.mu.Unlock()
+	if phase != "fetching nodejs" {
+		t.Fatalf("the stall names %q, want the last phase", phase)
 	}
 }
 

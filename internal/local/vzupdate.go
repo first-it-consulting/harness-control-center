@@ -260,20 +260,40 @@ type buildWatch struct {
 	stallPhase   string
 	stagingDir   string
 	cacheDir     string
+	lastSize     int64
 	stallTimeout time.Duration
 	pollInterval time.Duration
+	// now and probe are injected by a test to make the stall decision
+	// deterministic; nil means the real default (the wall clock and the
+	// directory sizes). No test waits on a real-time budget.
+	now   func() time.Time
+	probe func() int64
+}
+
+func (w *buildWatch) nowFn() func() time.Time {
+	if w.now != nil {
+		return w.now
+	}
+	return time.Now
+}
+
+func (w *buildWatch) probeFn() func() int64 {
+	if w.probe != nil {
+		return w.probe
+	}
+	return w.dirSize
 }
 
 func (w *buildWatch) noteOutput() {
 	w.mu.Lock()
-	w.lastOutput = time.Now()
+	w.lastOutput = w.nowFn()()
 	w.mu.Unlock()
 }
 
 func (w *buildWatch) notePhase(phase string) {
 	w.mu.Lock()
 	w.lastPhase = phase
-	w.lastOutput = time.Now()
+	w.lastOutput = w.nowFn()()
 	w.mu.Unlock()
 }
 
@@ -317,29 +337,42 @@ func apkCacheDir() string {
 	return filepath.Join(cache, "apk")
 }
 
-// watchStall cancels the build when it has not moved for stallTimeout, naming
-// the phase it last named. It runs until the context is done.
+// checkTick is one stall check: it reads the probed size, notes progress when
+// it grew since the last tick, and reports whether the build has stalled - no
+// new output and no growth for stallTimeout - naming the phase it last named.
+// watchStall calls it on every tick; a test calls it directly with the clock
+// and the probe injected, so the decision is deterministic and free of any
+// real-time budget.
+func (w *buildWatch) checkTick(cancel context.CancelFunc) bool {
+	if size := w.probeFn()(); size != w.lastSize {
+		w.lastSize = size
+		w.noteOutput()
+	}
+	w.mu.Lock()
+	lp, phase := w.lastOutput, w.lastPhase
+	w.mu.Unlock()
+	if w.nowFn()().Sub(lp) > w.stallTimeout {
+		w.mu.Lock()
+		w.stalled, w.stallPhase = true, phase
+		w.mu.Unlock()
+		cancel()
+		return true
+	}
+	return false
+}
+
+// watchStall cancels the build when it has not moved for stallTimeout. It
+// runs until the context is done; the overall cap is the context's deadline.
 func (w *buildWatch) watchStall(ctx context.Context, cancel context.CancelFunc) {
 	ticker := time.NewTicker(w.pollInterval)
 	defer ticker.Stop()
-	lastSize := w.dirSize()
+	w.lastSize = w.probeFn()()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if size := w.dirSize(); size != lastSize {
-				lastSize = size
-				w.noteOutput()
-			}
-			w.mu.Lock()
-			lp, phase := w.lastOutput, w.lastPhase
-			w.mu.Unlock()
-			if time.Since(lp) > w.stallTimeout {
-				w.mu.Lock()
-				w.stalled, w.stallPhase = true, phase
-				w.mu.Unlock()
-				cancel()
+			if w.checkTick(cancel) {
 				return
 			}
 		}
