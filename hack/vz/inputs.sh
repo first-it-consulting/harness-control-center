@@ -37,10 +37,28 @@ fetch() {
 		esac
 	}
 	if [[ -f $dest ]] && ok "$dest"; then return 0; fi
+	# A partial download resumes while it is fresh (within seven days) and
+	# the server still offers the same bytes; an old or changed one is
+	# discarded and the download starts over.
+	local part="$dest.part" resume=() etag cur mtime now
+	if [[ -f $part ]]; then
+		now=$(date +%s)
+		mtime=$(stat -f %m "$part" 2>/dev/null || stat -c %Y "$part" 2>/dev/null || echo 0)
+		etag=$(cat "$part.etag" 2>/dev/null || true)
+		cur=$(curl -fsSI --proto '=https' --tlsv1.2 "$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Ee][Tt]ag: *//p' | head -1)
+		if (( now - mtime <= 604800 )) && [[ -n $etag && $etag == "$cur" ]]; then
+			resume=(-C -)
+		else
+			rm -f "$part" "$part.etag"
+		fi
+	fi
 	echo "== fetching $url"
-	curl -fsSL --proto '=https' --tlsv1.2 -o "$dest.part" "$url"
-	ok "$dest.part" || { echo "CHECKSUM MISMATCH for $url" >&2; rm -f "$dest.part"; exit 1; }
-	mv "$dest.part" "$dest"
+	curl -fsSL "${resume[@]}" --proto '=https' --tlsv1.2 -D "$part.headers" -o "$part" "$url"
+	sed -n 's/^[Ee][Tt]ag: *//p' "$part.headers" 2>/dev/null | head -1 >"$part.etag" || true
+	rm -f "$part.headers"
+	ok "$part" || { echo "CHECKSUM MISMATCH for $url" >&2; rm -f "$part" "$part.etag"; exit 1; }
+	mv "$part" "$dest"
+	rm -f "$part.etag"
 }
 
 check_tools() {
