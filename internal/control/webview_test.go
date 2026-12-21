@@ -17830,3 +17830,24 @@ if (t2.includes("undefined") || t2.includes("Claude Code")) {
 console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
 }
+
+// The update log's words and the pills' comparison live in the web source;
+// assert them there, so a regression is caught without a browser. The lead
+// checks the rendered page in the real app on top of these.
+func TestHarnessesWebSourceWords(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("web", "harnesses.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(src)
+	for _, want := range []string{
+		`", " + p(d.getHours()) + ":" + p(d.getMinutes())`,
+		`if (by === "owner") return "you";`,
+		`return by || "runner API";`,
+		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("harnesses.js lacks %q", want)
+		}
+	}
+}

@@ -537,6 +537,28 @@ func TestHarnessUpdateOverAPI(t *testing.T) {
 	if out["state"] != runner.HarnessUpdateBuilding || out["version"] != "2.1.354" {
 		t.Errorf("the answer is %+v", out)
 	}
+	// The event log names the owner the Control Center passed, not "": the
+	// log says who moved the image.
+	var events []any
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && len(events) == 0 {
+		out = map[string]any{}
+		if code := ts.do(http.MethodGet, "/api/runners/mac", nil, &out); code != http.StatusOK {
+			t.Fatalf("runner status: %d", code)
+		}
+		st, _ := out["status"].(map[string]any)
+		events, _ = st["harnessUpdateEvents"].([]any)
+		if len(events) == 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if len(events) == 0 {
+		t.Fatal("the update left no event")
+	}
+	e, _ := events[len(events)-1].(map[string]any)
+	if e["by"] != "owner" {
+		t.Errorf("the event names %v, want the owner", e["by"])
+	}
 }
 
 // A runner that reports no version cannot be rolled back: the Control

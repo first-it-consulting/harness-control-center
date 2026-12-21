@@ -129,9 +129,12 @@ else
 		apk_root update -q >/dev/null 2>&1 || true
 		# The index stamp: what the repositories offered at this build. A
 		# cached tree is reused only while it still matches.
-		index_stamp=$(find /var/cache/apk "$t/var/cache/apk" -name 'APKINDEX*.tar.gz' 2>/dev/null | sort | xargs -r cat 2>/dev/null | sha256sum | cut -d' ' -f1)
 		echo "# name version file... (built by build-images.sh)" >$cat/tools.txt
-		seeded=""
+		# The pool holds fetched files by name and a per-package set file names
+		# what the last build used, so the next build seeds that whole set and
+		# apk fetch adds only what is missing or new.
+		pool=/apkcache/pool
+		mkdir -p $pool
 		for p in $TOOLS; do
 			# Fetch into the mounted cache, not the container's /tmp: a slow
 			# download's bytes then grow a directory the host can see, which is
@@ -140,34 +143,42 @@ else
 			# leading dot keeps it out of the prune glob below.
 			d=/apkcache/.fetch-$p
 			rm -rf $d && mkdir $d
-			cdir=/apkcache/$p
-			fresh=1
-			if [ -f "$cdir/.stamp" ] && [ "$(cat "$cdir/.stamp")" = "$index_stamp" ]; then
-				# Seed the previous tree; apk fetch skips what is already
-				# here and downloads only what the index now lacks.
-				cp -f "$cdir"/*.apk $d/ 2>/dev/null && fresh=0
-			fi
+			for f in $(cat /apkcache/set-$p 2>/dev/null); do
+				[ -f "$pool/$f" ] && cp -f "$pool/$f" "$d/$f"
+			done
 			echo "== fetching $p"
 			apk_root fetch --recursive --quiet -o $d "$p"
+			# One file per package name, the newest by apk's own compare, read
+			# from each file's .PKGINFO, so the own check below sees exactly
+			# one file even when a seeded version sits beside a new one.
+			for n in $(for f in $(cd $d && ls); do tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p'; done | sort -u); do
+				keep=""
+				for f in $(cd $d && ls); do
+					[ "$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p')" = "$n" ] || continue
+					if [ -z "$keep" ]; then keep=$f; continue; fi
+					kv=$(tar -xzOf "$d/$keep" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
+					vv=$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
+					[ "$(apk version -t "$kv" "$vv")" = ">" ] && keep=$f
+				done
+				for f in $(cd $d && ls); do
+					[ "$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p')" = "$n" ] || continue
+					[ "$f" = "$keep" ] || rm -f "$d/$f"
+				done
+			done
 			own=$(cd $d && ls | grep -E "^$(echo "$p" | sed 's/+/\\+/g')-[0-9][^-]*-r[0-9]+\.apk\$" || true)
 			[ "$(echo "$own" | wc -w)" -eq 1 ] || { echo "tool $p: cannot tell its package file"; exit 1; }
-			version=${own#"$p"-}
-			version=${version%.apk}
+			version=$(tar -xzOf "$d/$own" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
 			files=""
 			for f in $(cd $d && ls); do
 				echo "$installed" | grep -qxF "${f%.apk}" || files="$files $f"
 			done
 			echo "$p $version$files" >>$cat/tools.txt
 			cp -f $d/*.apk $cat/files/
-			# Keep this tree for the next build; a fresh fetch replaces it.
-			rm -rf "$cdir" && mkdir -p "$cdir"
-			cp -f $d/*.apk "$cdir"/
-			echo "$index_stamp" >"$cdir/.stamp"
-			[ "$fresh" -eq 0 ] && seeded="$seeded $p"
+			# The set this build used, for the next build to seed.
+			(cd $d && ls) >/apkcache/set-$p
 			rm -rf $d
 		done
 		ok=1
-		bad_cache=""
 		while read -r p version files; do
 			case "$p" in "" | "#"*) continue ;; esac
 			rm -rf /tmp/scratch && cp -a $t /tmp/scratch
@@ -179,27 +190,25 @@ else
 			# of the guest's own apk check.
 			# shellcheck disable=SC2086 # file names contain no spaces
 			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache --no-scripts --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
-				if echo " $seeded " | grep -q " $p "; then
-					# A cached tree that no longer verifies: drop it and stop.
-					rm -rf "/apkcache/$p"
-					bad_cache="$p"
-					ok=0
-				else
-					echo "tool $p does not install offline:"
-					echo "$log"
-					ok=0
-				fi
+				echo "tool $p does not install offline:"
+				echo "$log"
+				ok=0
+			else
+				# The check passed: the set goes to the pool now, so a later
+				# failure does not lose what this build already proved.
+				for f in $(cat /apkcache/set-$p 2>/dev/null); do
+					[ -f "$cat/files/$f" ] && cp -f "$cat/files/$f" "$pool/$f"
+				done
 			fi
 		done <$cat/tools.txt
 		rm -rf /tmp/scratch
-		[ -z "$bad_cache" ] || { echo "a cached package failed its signature check; nothing was changed"; exit 1; }
 		[ $ok -eq 1 ] || exit 1
-		# Prune the cache to what this build used: a package no longer in
-		# TOOLS leaves no directory behind.
-		for cdir in /apkcache/*/; do
-			[ -d "$cdir" ] || continue
-			p=$(basename "$cdir")
-			echo " $TOOLS " | grep -q " $p " || rm -rf "$cdir"
+		# Prune the pool to the sets this green build used: a file no set
+		# names leaves no trace behind.
+		used=$(cat /apkcache/set-* 2>/dev/null | sort -u)
+		for f in $pool/*.apk; do
+			[ -f "$f" ] || continue
+			echo "$used" | grep -qxF "$(basename "$f")" || rm -f "$f"
 		done
 		mib=$(($(du -sm $cat/files | cut -f1) * 5 / 4 + 32))
 		ext4 $cat/files /out/claude-code/tools.ext4 "${mib}M" hcc-tools
