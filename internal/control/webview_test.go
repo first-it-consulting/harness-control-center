@@ -4033,13 +4033,53 @@ for (const t of rows) {
   if (!(cell.textContent || "").trim()) throw new Error("a model row wears no name: " + t.textContent);
 }
 
-// The "Show in model picker" column: a switch on every model row, none
+// The "In picker" column: a switch on every model row, none
 // on the unanswered one; the hidden model's switch is off; the gone
 // model wears a quiet "no longer offered" row with its switch (off, so
 // it can be cleaned up); the server's word rides beside the name as a
 // quiet chip; a switched-off connection's switch is disabled.
 const ths = byTag(modelsPanel, "th").map((t) => (t.textContent || ""));
-if (!ths.includes("Show in model picker")) throw new Error("the table has no show-in-picker column");
+if (!ths.includes("In picker")) throw new Error("the table has no in-picker column");
+// The chip, the price sentence and the count wear one line each at 1280:
+// their columns carry the width classes (style.css .col-conn/.col-price/
+// .col-count) on head and cell alike, the connection cell wears the
+// nowrap .prov chip, and the count rides on a .nowrap span (the cell
+// rule wears break-word, and .col-used belongs to the Credentials page).
+const thEls = byTag(modelsPanel, "th");
+const thWith = (label, want) => {
+  const t = thEls.find((x) => (x.textContent || "") === label);
+  if (!t) throw new Error("the table has no " + label + " column");
+  if (!cls(t).split(" ").includes(want)) throw new Error("the " + label + " head wears no " + want);
+};
+thWith("Connection", "col-conn");
+thWith("Price per 1M tokens (in / out)", "col-price");
+thWith("Used by", "col-count");
+const cells0 = byTag(rows[0], "td");
+for (const [i, want] of [[1, "col-conn"], [2, "col-price"], [3, "col-count"]]) {
+  if (!cls(cells0[i]).split(" ").includes(want)) throw new Error("cell " + i + " wears no " + want);
+}
+if (!byTag(cells0[1], "span").some((s) => cls(s).split(" ").includes("prov"))) {
+  throw new Error("the connection cell wears no chip");
+}
+if (!byTag(cells0[3], "span").some((s) => cls(s).split(" ").includes("nowrap"))) {
+  throw new Error("the used-by count wears no nowrap span");
+}
+// The model name may wrap only after its "/": the name wears nowrap
+// parts around a <wbr> and the whole name in its title. The chip wears
+// the full name in its title and an inner span the column ellipsizes.
+// The status column wears its width class.
+const nameB = byTag(rows[0], "b").find((x) => cls(x).split(" ").includes("model-name"));
+if (!nameB) throw new Error("the model name wears no model-name");
+if (nameB.getAttribute("title") !== "Runpod/FLUX.2-klein-4B-mflux-4bit") throw new Error("the model name wears no title");
+const nparts = byTag(nameB, "span").filter((s) => cls(s).split(" ").includes("np"));
+if (nparts.length !== 2 || nparts[0].textContent !== "Runpod/" || nparts[1].textContent !== "FLUX.2-klein-4B-mflux-4bit") {
+  throw new Error("the model name is not split at its slash: " + nameB.textContent);
+}
+if (byTag(nameB, "wbr").length !== 1) throw new Error("the model name has no break after its slash");
+const prov0 = byTag(cells0[1], "span").find((s) => cls(s).split(" ").includes("prov"));
+if (prov0.getAttribute("title") !== "mlx-server") throw new Error("the chip wears no title");
+if (!byTag(prov0, "span").some((s) => cls(s).split(" ").includes("prov-name"))) throw new Error("the chip has no name span");
+thWith("Status", "col-state");
 const switches = byTag(modelsPanel, "input").filter((i) => cls(i) === "switch");
 if (switches.length !== 7) throw new Error("there are " + switches.length + " switches, not 7");
 if (byTag(rows[7], "input").length !== 0) throw new Error("the unanswered row wears a switch");
@@ -4050,7 +4090,7 @@ if (rowSwitch(gemmaRow).checked !== false) throw new Error("the hidden model's s
 const goneRow = rows.find((t) => hasText(t, "gone-model"));
 if (!goneRow) throw new Error("the gone model has no row");
 if (!hasText(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
-if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+if (!byTag(goneRow, "span").some((s) => cls(s).split(" ").includes("muted") && s.textContent === "gone-model")) {
   throw new Error("the gone row's name is not quiet");
 }
 if (rowSwitch(goneRow).checked !== false) throw new Error("the gone model's switch is on");
@@ -6357,7 +6397,7 @@ if (!byTag(rowNamed("chat-b"), "span").some((s) => cls(s).includes("kind-chip") 
 // turning it on cleans the list up.
 const goneRow = rowNamed("gone-model");
 if (!has(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
-if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+if (!byTag(goneRow, "span").some((s) => cls(s).split(" ").includes("muted") && s.textContent === "gone-model")) {
   throw new Error("the gone row's name is not quiet");
 }
 if (switchOf(goneRow).checked !== false) throw new Error("the gone model's switch is on");

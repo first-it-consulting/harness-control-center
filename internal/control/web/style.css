@@ -709,9 +709,17 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
   background: rgba(234, 179, 8, 0.13); color: var(--warning); }
 .table-wrap table.list-table tbody tr.dim { opacity: 0.55; }
 /* The connection a model sits at, as a small bordered chip: the name is
-   the chip's whole content, and a long name wraps inside it. */
+   the chip's whole content and stays on one line - a name broken
+   mid-word ("mlx-/server") reads as damage, not as a long name. The
+   column's width gives the chip its room; the model column takes the
+   slack. */
 .prov { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--border);
-  border-radius: 6px; padding: 1px 7px; color: var(--muted); overflow-wrap: anywhere; }
+  border-radius: 6px; padding: 1px 7px; color: var(--muted); white-space: nowrap; max-width: 100%; }
+/* A connection name longer than its column ellipsizes inside the chip,
+   and the chip wears the whole name in its title (models.js). The cap
+   is what lets the column shrink: a nowrap name without one keeps the
+   table's whole width to itself and pushes the model name out. */
+.prov .prov-name { min-width: 0; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The price column (ADR-0030): the cell wears a hover hint that it can be
    clicked, and clicking it opens the editor as a card anchored under the
    cell. The card is absolutely placed against the page section (the
@@ -719,7 +727,8 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    its height; the hover hint stops while the editor is open, or the cell
    would sit in a hover band. The number spinners go: the two boxes are
    typed into, not spun. */
-.price-cell { display: inline-block; cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; }
+.price-cell { display: inline-block; cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px;
+  white-space: nowrap; }
 .price-cell:hover:not(:has(.price-pop)) { background: var(--hover); }
 .models-root { position: relative; }
 .price-pop { position: absolute; z-index: 30; display: inline-flex; flex-direction: column; gap: 6px;
@@ -733,17 +742,47 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
 /* The model cell: the name and, beside it, the server's quiet word for
    what the model is (the "capabilities" hint chip). The chip is a label,
    never a control: it hides and switches nothing. */
-.model-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.model-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: normal; }
+/* The model name may wrap only after its "/": the parts wear nowrap and
+   the <wbr> between them is the only break (models.js modelNameParts).
+   A break at a hyphen cuts "Qwen4-35B-A3B-MLX-Serve-8bit" in half and
+   reads as damage. */
+.model-cell .np { white-space: nowrap; }
 /* The capabilities hint as a quiet tag: the lock's own size, shape and
    muted grey, on a subtle ground - never a bordered box that reads as a
    button to press. */
 .kind-chip { color: var(--muted); font-size: 11px; padding: 1px 7px; border-radius: 6px;
   background: var(--badge-bg); border: 0; flex: none; white-space: nowrap; }
-/* The switch column keeps a fixed width so its header wraps to at most
-   two lines and the table stays as wide as it was at 1280; the switch
-   sits centred under it. */
-.list-table th.col-show, .list-table td.col-show { width: 120px; }
+/* The switch column keeps a fixed width so the room the model name
+   needs stays free; its head reads "In picker" and fits on one line at
+   90px, and the switch sits centred under it. */
+.list-table th.col-show, .list-table td.col-show { width: 90px; }
 .list-table td.col-show { text-align: center; }
+/* The connection chip, the price's sentence and the used-by count wear
+   one line each: at 1280 the table has room for them beside the model
+   name, and a chip broken mid-name, a price on three lines or a count
+   on two reads as damage. The model column takes the slack. The count's
+   own nowrap rides on its span (.nowrap): the Credentials page's "Used
+   as" column owns .col-used with a min-width of its own, and the cell
+   rule wears break-word, so a width here would not keep the words. */
+.list-table th.col-conn, .list-table td.col-conn { width: 140px; }
+.list-table th.col-price, .list-table td.col-price { width: 210px; }
+.list-table th.col-count, .list-table td.col-count { width: 80px; }
+.list-table th.col-state, .list-table td.col-state { width: 110px; }
+/* The model name is the most important cell in the row: the column
+   keeps at least 300px at 1280 and takes whatever the other columns
+   leave, so a long name wraps at most after its "/". */
+.models-root .list-table th:first-child, .models-root .list-table td:first-child { min-width: 300px; }
+/* The switch head wears one line: "In picker" at the column's width
+   would otherwise break into two lines and read as a broken head. The
+   other heads fit on one line at their columns' widths without it, and
+   a nowrap there would only push the table past 1280. */
+.models-root .list-table th.col-show { white-space: nowrap; }
+/* The models table wears tighter side padding than the default (the
+   runs and schedules tables do the same): six columns at 1280 need the
+   pixels, and ten a side still reads as air. */
+.models-root .table-wrap table.list-table th,
+.models-root .table-wrap table.list-table td { padding-inline: 10px; }
 /* A stat value that warns (an unencrypted connection) wears the warn colour. */
 .stat b.warn { color: var(--warning); }
 .th-sort { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; background: none; border: 0;

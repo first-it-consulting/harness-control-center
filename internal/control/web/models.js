@@ -58,6 +58,16 @@ function writeFold(m) {
   try { localStorage.setItem(FOLD_KEY, JSON.stringify(m)); } catch { /* private mode */ }
 }
 
+// modelNameParts splits a model name at its first "/": the name may
+// wrap there and nowhere else. A break at a hyphen cuts a name like
+// "Qwen4-35B-A3B-MLX-Serve-8bit" in half and reads as damage; the
+// <wbr> between the two nowrap parts is the only break the name takes.
+function modelNameParts(h, id) {
+  const i = id.indexOf("/");
+  if (i < 0) return [h("span", { class: "np" }, id)];
+  return [h("span", { class: "np" }, id.slice(0, i + 1)), h("wbr"), h("span", { class: "np" }, id.slice(i + 1))];
+}
+
 export async function modelsView(ui) {
   const { h, api, set, show, fail } = ui;
   const page = { ui, providers: [], credentials: [], models: [], today: null, harnesses: [] };
@@ -82,20 +92,31 @@ export async function modelsView(ui) {
         : r.state === "err"
           ? h("span", { class: "muted" }, "The connection did not answer" + (r.err ? ": " + r.err : ""))
           : h("span", { class: "model-cell" },
-            r.gone ? h("span", { class: "muted" }, r.id) : h("b", {}, r.id),
+            r.gone ? h("span", { class: "muted model-name", title: r.id }, modelNameParts(h, r.id))
+              : h("b", { class: "model-name", title: r.id }, modelNameParts(h, r.id)),
             r.kind ? h("span", { class: "kind-chip" }, r.kind) : null)) },
-      { key: "pname", label: "Connection", render: (r) => h("span", { class: "prov" }, r.pname) },
-      { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, page, r) },
+      // Connection, price and used-by wear one line each (style.css
+      // .col-conn/.col-price/.col-count): at 1280 the chip was broken
+      // mid-name, the price's sentence took three lines and the count
+      // wrapped to two. The model column takes the slack. The count's
+      // nowrap rides on a span: the Credentials page's "Used as" column
+      // owns .col-used, and the cell rule wears break-word. The chip
+      // ellipsizes a name longer than its column and wears the whole
+      // name in its title.
+      { key: "pname", label: "Connection", cls: "col-conn",
+        render: (r) => h("span", { class: "prov", title: r.pname }, h("span", { class: "prov-name" }, r.pname)) },
+      { key: "price", label: "Price per 1M tokens (in / out)", cls: "col-price", render: (r) => priceCell(h, page, r) },
       // A model that is no longer offered has no users to speak of: the
       // cell is a dash unless an agent still uses it, and then the count
       // is what matters.
-      { key: "used", label: "Used by", render: (r) => ((r.state === "err" || (r.state === "gone" && r.used === 0))
-        ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
-      { key: "state", label: "Status", render: (r) => modelPill(h, r) },
-      // The switch column keeps a fixed width (style.css .col-show) so its
-      // header wraps to at most two lines and the table stays as wide as
-      // it was at 1280.
-      { key: "show", label: "Show in model picker", cls: "col-show", render: (r) => showSwitch(page, r) },
+      { key: "used", label: "Used by", cls: "col-count", render: (r) => h("span", { class: "nowrap" },
+        (r.state === "err" || (r.state === "gone" && r.used === 0))
+          ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
+      { key: "state", label: "Status", cls: "col-state", render: (r) => modelPill(h, r) },
+      // The switch column keeps a fixed width (style.css .col-show) so
+      // its header wraps to at most two lines and the room the model
+      // name needs stays free.
+      { key: "show", label: "In picker", cls: "col-show", render: (r) => showSwitch(page, r) },
       // No dots here: the rows are the connection's models, and a menu on
       // one of them would read as acting on that model alone. The menu
       // lives on the connection's group row, where its whole reach is
