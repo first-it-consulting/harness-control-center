@@ -73,7 +73,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	defer cancel()
 	// The stall detector watches the build from the side: it cancels when
 	// nothing moves for the stall budget, naming the phase it last named.
-	w := &buildWatch{stagingDir: staging, stallTimeout: buildStallTimeout, pollInterval: buildPollInterval}
+	w := &buildWatch{stagingDir: staging, cacheDir: apkCacheDir(), stallTimeout: buildStallTimeout, pollInterval: buildPollInterval}
 	w.noteOutput()
 	go w.watchStall(ctx, cancel)
 	//nolint:gosec // the script is the runner's own configured build script
@@ -259,6 +259,7 @@ type buildWatch struct {
 	stalled      bool
 	stallPhase   string
 	stagingDir   string
+	cacheDir     string
 	stallTimeout time.Duration
 	pollInterval time.Duration
 }
@@ -276,19 +277,44 @@ func (w *buildWatch) notePhase(phase string) {
 	w.mu.Unlock()
 }
 
-// dirSize is the total size of the staging directory's files, 0 when it does
-// not exist yet: growth here is progress, as is a new output line.
+// dirSize is the total size of the staging and cache directories' files, 0
+// when they do not exist yet: growth in either is progress, as is a new
+// output line. A slow download lands its bytes in the cache dir (the build
+// fetches into a mounted temp there), so watching it keeps a healthy slow
+// line from reading as a stall.
 func (w *buildWatch) dirSize() int64 {
 	var total int64
-	_ = filepath.WalkDir(w.stagingDir, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
-			}
+	for _, dir := range []string{w.stagingDir, w.cacheDir} {
+		if dir == "" {
+			continue
 		}
-		return nil
-	})
+		_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				if info, err := d.Info(); err == nil {
+					total += info.Size()
+				}
+			}
+			return nil
+		})
+	}
 	return total
+}
+
+// apkCacheDir is the host directory the build's tool packages are cached in
+// ($CACHE/apk): the same path build-images.sh computes, from the same
+// environment, where a download's bytes land and the stall detector reads
+// their growth. Empty when no home directory can be found, which simply
+// leaves the cache dir unwatched.
+func apkCacheDir() string {
+	cache := os.Getenv("HCC_BUILD_CACHE")
+	if cache == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		cache = filepath.Join(home, "Library/Caches/hcc-build")
+	}
+	return filepath.Join(cache, "apk")
 }
 
 // watchStall cancels the build when it has not moved for stallTimeout, naming

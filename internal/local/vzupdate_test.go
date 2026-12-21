@@ -11,6 +11,20 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
 
+// TestMain points HCC_BUILD_CACHE at a throwaway dir for the whole package:
+// the stall detector watches the host cache dir, and no test may walk the
+// user's real ~/Library/Caches/hcc-build.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "hcc-build-cache")
+	if err != nil {
+		os.Exit(1)
+	}
+	os.Setenv("HCC_BUILD_CACHE", dir)
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func sumFor(c string) string { return "sha512-" + strings.Repeat(c, 86) + "==" }
 
 // setBuildBudget shortens the stall budget for a test and restores it after.
@@ -317,6 +331,35 @@ func TestBuildHarnessImageCapFails(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "claude-code.new")); !os.IsNotExist(err) {
 		t.Fatal("the staging directory outlived the cap")
+	}
+}
+
+// A slow download lands its bytes in the host cache dir, not in staging, and
+// prints no line for its whole length: the stall detector must read that
+// growth as progress and let the build finish, or it would kill the very
+// slow first fill it was meant to save.
+func TestBuildHarnessImageCacheGrowthIsProgress(t *testing.T) {
+	setBuildBudget(t, 200*time.Millisecond, 10*time.Second, 20*time.Millisecond)
+	t.Setenv("HCC_BUILD_CACHE", t.TempDir())
+	root := t.TempDir()
+	writeImage(t, root)
+	// Grows the cache dir every 20ms for ~600ms and prints nothing.
+	script := fakeScript(t, `#!/bin/sh
+out="$1"
+d="$HCC_BUILD_CACHE/apk"
+mkdir -p "$d"
+i=0
+while [ $i -lt 30 ]; do
+	head -c 20480 /dev/zero >> "$d/blob"
+	i=$((i+1))
+	sleep 0.02
+done
+mkdir -p "$out/claude-code"
+printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" > "$out/claude-code/harnesses.json"
+: > "$out/claude-code/rootfs.ext4"
+`)
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err != nil {
+		t.Fatalf("a build growing the cache dir is not a stall: %v", err)
 	}
 }
 

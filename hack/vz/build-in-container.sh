@@ -133,7 +133,12 @@ else
 		echo "# name version file... (built by build-images.sh)" >$cat/tools.txt
 		seeded=""
 		for p in $TOOLS; do
-			d=/tmp/fetch-$p
+			# Fetch into the mounted cache, not the container's /tmp: a slow
+			# download's bytes then grow a directory the host can see, which is
+			# how the runner's stall detector tells a slow line from a stuck one
+			# (it watches $CACHE/apk, never the container's filesystem). The
+			# leading dot keeps it out of the prune glob below.
+			d=/apkcache/.fetch-$p
 			rm -rf $d && mkdir $d
 			cdir=/apkcache/$p
 			fresh=1
