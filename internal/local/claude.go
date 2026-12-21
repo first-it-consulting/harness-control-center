@@ -21,8 +21,8 @@ import (
 // release images leave it out (ADR-0016) and setup fetches it on the
 // user's Mac. It must match hack/vz/inputs.sh (a test checks).
 const (
-	ClaudeCodeVersion   = "2.1.310"
-	claudeCodeIntegrity = "sha512-w0h8eJdDUmnCAtMSthCBC8AeB0nmnBhueVD9XPyPOxC8Sf+4zLy6k0hbAC+StonX80M0f7YVzHaQ9VXtNSxlWQ=="
+	ClaudeCodeVersion   = "2.1.353"
+	claudeCodeIntegrity = "sha512-gH7/b33kKrQCGihAxnkPD2aOs92IFNjfes2FxlLnaDekl/tUDpAw2utVbNWe8v49Pp5fE4jF7GwPmVV103c1Ng=="
 	claudeCodeURL       = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64-musl/-/claude-code-linux-arm64-musl-" + ClaudeCodeVersion + ".tgz"
 )
 

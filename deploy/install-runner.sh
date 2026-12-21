@@ -151,8 +151,8 @@ rm -f "$rule"
 
 # Claude Code's native musl build, from the npm registry, checked against
 # the registry's sha512 integrity value.
-CC_VERSION=2.1.310
-CC_INTEGRITY="sha512-NuXHtNyJMa59njKJBHSIY8oVxDYydVaWsa+Ij7VV0bLMSjWjK2L76WG6OhQmJjwGqjOVKd542DhPVDsrX+iB+g=="
+CC_VERSION=2.1.353
+CC_INTEGRITY="sha512-wLFczYTzu0lZtkoz/quZTkzRxvaYTBrS5Ra+Eb30AQdUiI1/KyJbMl+DboLz+kdPMW3Fi497X077aVUZ7xWxSQ=="
 CC_URL="https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64-musl/-/claude-code-linux-x64-musl-${CC_VERSION}.tgz"
 
 build=$(mktemp -d)
