@@ -122,6 +122,11 @@ else
 		cat=/tmp/catalog
 		mkdir -p $cat/files /apkcache
 		installed=$(apk_root info -v 2>/dev/null)
+		# Download the index once, persisted, so the stamp below is what the
+		# repositories offer now and the fetches reuse it instead of each
+		# re-downloading it. A failed update leaves the stamp empty, which
+		# simply misses the cache and fetches fresh.
+		apk_root update -q >/dev/null 2>&1 || true
 		# The index stamp: what the repositories offered at this build. A
 		# cached tree is reused only while it still matches.
 		index_stamp=$(find /var/cache/apk "$t/var/cache/apk" -name 'APKINDEX*.tar.gz' 2>/dev/null | sort | xargs -r cat 2>/dev/null | sha256sum | cut -d' ' -f1)
@@ -138,7 +143,7 @@ else
 				cp -f "$cdir"/*.apk $d/ 2>/dev/null && fresh=0
 			fi
 			echo "== fetching $p"
-			apk_root fetch --no-cache --recursive --quiet -o $d "$p"
+			apk_root fetch --recursive --quiet -o $d "$p"
 			own=$(cd $d && ls | grep -E "^$(echo "$p" | sed 's/+/\\+/g')-[0-9][^-]*-r[0-9]+\.apk\$" || true)
 			[ "$(echo "$own" | wc -w)" -eq 1 ] || { echo "tool $p: cannot tell its package file"; exit 1; }
 			version=${own#"$p"-}
