@@ -1106,19 +1106,24 @@ export function agentView(deps, opts) {
         const at = clash ? fmtWhenSecs(j.started || j.created) : fmtWhen(j.started || j.created);
         const word = liveStateWord(j.state);
         const isShown = j.id === shown;
-        return h("span", { class: "agent-open-chip" + (isShown ? " shown" : "") },
+        return h("span", {
+          class: "agent-open-chip" + (isShown ? " shown" : ""),
+          // The outline marks the shown run; aria-current carries that to a
+          // screen reader, because the words alone cannot say it.
+          ...(isShown ? { "aria-current": "true" } : {}),
+        },
           isShown
             ? h("span", { class: "agent-open-time", title: "This is the conversation shown." },
-              dot(h, jobDot(j.state)), " " + at + " " + word + " shown")
+              dot(h, jobDot(j.state)), " " + at + " " + word)
             : h("a", {
               class: "agent-open-time",
               href: agentHash({ harness, runner: j.runner, id: j.id }),
-              title: "Show the conversation of the run that is " + word + " since " + at,
+              title: "Show the conversation of the run (" + word + " since " + at + ")",
             }, dot(h, jobDot(j.state)), " " + at + " " + word),
           h("button", {
             class: "agent-open-end pill-hit", type: "button",
-            "aria-label": "End the run that is " + word + " since " + at,
-            title: "End the run that is " + word + " since " + at,
+            "aria-label": "End the run (" + word + " since " + at + ")",
+            title: "End the run (" + word + " since " + at + ")",
             onclick: () => endFromSheet(j),
           }, "End"));
       })));

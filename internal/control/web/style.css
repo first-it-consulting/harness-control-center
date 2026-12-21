@@ -1467,6 +1467,12 @@ dialog .form-stack > p.note { margin: 0; }
 /* The disclosure hugs its words, so the keyboard's ring wraps the text and
    not the whole card; a mouse click leaves no ring at all. */
 .override-disclosure > summary { color: var(--accent); cursor: pointer; display: inline-block; max-width: 100%; }
+/* The inline-block face above drops the browser's own triangle, so the
+   disclosure wears the same ▸/▾ the other disclosures draw, and the open
+   one keeps 10px of air before its first field. */
+.override-disclosure > summary::before { content: "▸ "; }
+.override-disclosure[open] > summary::before { content: "▾ "; }
+.override-disclosure[open] > summary { margin-bottom: 10px; }
 .override-disclosure > summary:hover, .override-disclosure > summary:focus-visible { text-decoration: underline; }
 /* A disclosure's ring wraps its words and only for the keyboard: a mouse
    click leaves no ring, and the ring never spans the whole card. */

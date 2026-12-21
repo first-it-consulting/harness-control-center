@@ -1647,7 +1647,7 @@ if (links[0].textContent.includes("shown")) throw new Error("the other session i
 // The session the conversation below shows is the one marked: its chip
 // wears the outline and the word inside it, and no link.
 const shownChip = chips.find((c) => (c.className || "").toString().split(" ").includes("shown"));
-if (!shownChip || !shownChip.textContent.includes("shown")) throw new Error("the shown session is not marked: " + line.textContent);
+if (!shownChip || shownChip.getAttribute("aria-current") !== "true") throw new Error("the shown session is not marked: " + line.textContent);
 if (walk(shownChip).some((c) => c.tagName === "a")) throw new Error("the shown chip is still a link: " + shownChip.textContent);
 const ends = byTag(line, "button").filter((b) => b.textContent === "End");
 if (ends.length !== 2) throw new Error("the line carries " + ends.length + " End acts");
@@ -1743,7 +1743,7 @@ if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length
 if (walk(shown[0]).some((c) => c.tagName === "a")) {
   throw new Error("the shown chip is still a link: " + shown[0].textContent);
 }
-if (!shown[0].textContent.includes("shown")) throw new Error("the shown chip does not say shown");
+if (shown[0].getAttribute("aria-current") !== "true") throw new Error("the shown chip does not wear aria-current");
 const times = byClass(root, "agent-open-chip").map((c) => {
   const t = walk(c).find((x) => (x.className || "").toString().split(" ").includes("agent-open-time"));
   return (t && t.textContent) || "";
@@ -1851,7 +1851,7 @@ if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length
 if (walk(shown[0]).some((c) => c.tagName === "a")) {
   throw new Error("the shown chip is still a link: " + shown[0].textContent);
 }
-if (!shown[0].textContent.includes("shown")) throw new Error("the shown chip does not say shown");
+if (shown[0].getAttribute("aria-current") !== "true") throw new Error("the shown chip does not wear aria-current");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
