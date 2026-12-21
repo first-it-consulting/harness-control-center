@@ -98,6 +98,45 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 	}
 }
 
+// An update build carries only the image's own rootfs; the swap must leave
+// the shared kernel beside it byte-identical, and the live image must wear
+// everything the runner's config names: rootfs, tools and the manifest.
+func TestUpdateSwapKeepsTheImageComplete(t *testing.T) {
+	root := t.TempDir()
+	writeImage(t, root)
+	kdir := filepath.Join(root, "kernel")
+	if err := os.MkdirAll(kdir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kdir, "Image"), []byte("kernel-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := fakeScript(t, `#!/bin/sh
+out="$1"
+mkdir -p "$out/claude-code"
+printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" > "$out/claude-code/harnesses.json"
+: > "$out/claude-code/rootfs.ext4"
+: > "$out/claude-code/tools.ext4"
+echo "# catalog" > "$out/claude-code/tools.txt"
+`)
+	staging, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SwapHarnessImage(root, "claude-code", staging); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"rootfs.ext4", "tools.ext4", "tools.txt", "harnesses.json"} {
+		if _, err := os.Stat(filepath.Join(root, "claude-code", f)); err != nil {
+			t.Fatalf("the live image lost %s: %v", f, err)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(root, "kernel", "Image"))
+	if err != nil || string(got) != "kernel-bytes" {
+		t.Fatalf("the swap touched the shared kernel: %v", err)
+	}
+}
+
 // The version and the integrity are validated before anything runs: the
 // script never sees free text.
 func TestBuildHarnessImageValidates(t *testing.T) {
