@@ -239,3 +239,91 @@ func TestHarnessCatalogPutSavesAndValidates(t *testing.T) {
 		t.Errorf("the saved budget did not stick: %+v", cat.Harnesses)
 	}
 }
+
+// harnessAt is a claude-code harness with a model at endpoint and no budget
+// of its own, for the resolution's endpoint rules.
+func harnessAt(endpoint string) *spec.Harness {
+	return &spec.Harness{Spec: spec.Spec{Runtime: spec.RuntimeClaudeCode, Model: &spec.Model{Name: "m", Endpoint: endpoint}}}
+}
+
+// TestResolveSkipsAnthropicEndpoint: the catalogue's default is for models
+// outside Anthropic's API. There Claude Code thinks adaptively on its own
+// and the guest exports only MAX_THINKING_TOKENS, so a fixed cap would turn
+// adaptive thinking into a cap nobody chose. The host is matched after
+// normalising it, exactly as the guest's hcc_thinking_env does.
+func TestResolveSkipsAnthropicEndpoint(t *testing.T) {
+	for _, ep := range []string{"https://api.anthropic.com", "https://API.Anthropic.com.", "http://api.anthropic.com:443"} {
+		h := harnessAt(ep)
+		if applied := resolveHarnessDefaults(h, catalogWith(iptr(8000))); applied {
+			t.Errorf("%s: the default was applied at Anthropic's API", ep)
+		}
+		if h.Spec.Model.ThinkingTokens != 0 {
+			t.Errorf("%s: thinkingTokens = %d, want 0", ep, h.Spec.Model.ThinkingTokens)
+		}
+	}
+}
+
+// TestResolveSkipsEmptyEndpoint: an agent with no endpoint runs on the
+// runtime's own Anthropic default, so the catalogue's default must not cap it.
+func TestResolveSkipsEmptyEndpoint(t *testing.T) {
+	h := harnessAt("")
+	if applied := resolveHarnessDefaults(h, catalogWith(iptr(8000))); applied {
+		t.Error("the default was applied to an agent with no endpoint")
+	}
+	if h.Spec.Model.ThinkingTokens != 0 {
+		t.Errorf("thinkingTokens = %d, want 0", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+// TestResolveKeepsAgentValueAtAnthropic: an agent's own budget still applies
+// at Anthropic's API - only the catalogue's default is skipped there.
+func TestResolveKeepsAgentValueAtAnthropic(t *testing.T) {
+	h := harnessAt("https://api.anthropic.com")
+	h.Spec.Model.ThinkingTokens = 2048
+	if applied := resolveHarnessDefaults(h, catalogWith(iptr(8000))); applied {
+		t.Error("the catalogue overrode the agent's own budget")
+	}
+	if h.Spec.Model.ThinkingTokens != 2048 {
+		t.Errorf("thinkingTokens = %d, want the agent's 2048", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+// TestExplainAnthropicAgentDecides: an Anthropic agent with no budget of its
+// own explains as uncapped - Claude Code decides - not as carrying the
+// catalogue's default.
+func TestExplainAnthropicAgentDecides(t *testing.T) {
+	ts := newTestServer(t)
+	doc := ts.s.applyHarnessDefaults([]byte(atEndpoint("worker", "https://api.anthropic.com")))
+	chk, _ := checkHarness(string(doc))
+	if !chk.Valid {
+		t.Fatalf("the harness did not check: %v", chk.Errors)
+	}
+	explained := strings.Join(chk.Explain, "\n")
+	if !strings.Contains(explained, "Claude Code decides") {
+		t.Errorf("an Anthropic agent's explanation does not say Claude Code decides:\n%s", explained)
+	}
+	if strings.Contains(explained, "8,000 tokens") {
+		t.Errorf("the catalogue default reached an Anthropic agent:\n%s", explained)
+	}
+}
+
+// TestSupervisorBundleMemberGetsDefault: a supervisor's member travels in the
+// same bundle, so it must arrive with the catalogue's thinking budget
+// resolved in, exactly as it would when run alone - not uncapped just because
+// a supervisor watches it.
+func TestSupervisorBundleMemberGetsDefault(t *testing.T) {
+	ts := newTestServer(t)
+	member := atEndpoint("member", "http://lab.lan:11434") // a member with no budget of its own
+	bundle := ts.s.superviseeDocs("supervisor document", []supervisee{{name: "member", doc: member}})
+	_, memberPart, ok := strings.Cut(bundle, "\n---\n")
+	if !ok {
+		t.Fatalf("the bundle did not append the member:\n%s", bundle)
+	}
+	h, err := spec.Parse([]byte(memberPart))
+	if err != nil {
+		t.Fatalf("the appended member does not parse: %v", err)
+	}
+	if h.Spec.Model.ThinkingTokens != 8000 {
+		t.Errorf("the bundle member arrived with thinkingTokens %d, want the default 8000", h.Spec.Model.ThinkingTokens)
+	}
+}

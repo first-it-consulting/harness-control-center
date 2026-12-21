@@ -34,6 +34,14 @@ import (
 // bound an overnight run.
 const defaultHarnessThinkingTokens = 8000
 
+// anthropicAPIHost is Anthropic's own API. The catalogue's thinking default
+// is for models outside it: the guest's hcc_thinking_env
+// (deploy/images/common.sh) turns on the capability that makes Claude Code
+// send a budget only outside Anthropic's API, so at it - or with no endpoint,
+// the runtime's own Anthropic default - a budget would only cap adaptive
+// thinking, which nobody chose. The guest matches on the same normalised host.
+const anthropicAPIHost = "api.anthropic.com"
+
 // knownHarnesses are the agent programs a catalogue entry may name. Only
 // claude-code can run today; a name outside this is a mistake, not a
 // placeholder for a harness that does not exist yet.
@@ -158,6 +166,14 @@ func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
 	if m == nil || m.ThinkingTokens != 0 {
 		return false
 	}
+	// The default is for models outside Anthropic's API. At it - or with no
+	// endpoint, which is the runtime's own Anthropic default - Claude Code
+	// thinks adaptively on its own and a fixed cap would change that for an
+	// agent nobody configured it for. An agent's own value (above) still
+	// applies there. EndpointHostPort normalises the host as the guest does.
+	if _, host, _ := m.EndpointHostPort(); host == "" || host == anthropicAPIHost {
+		return false
+	}
 	d, ok := cat.Defaults(h.Spec.Runtime)
 	if !ok || d.ThinkingTokens == nil {
 		return false
@@ -198,6 +214,17 @@ func (s *Server) applyHarnessDefaults(doc []byte) []byte {
 		return doc
 	}
 	return out
+}
+
+// superviseeDocs appends each member's document to the bundle the runner
+// receives, with the harness catalogue's thinking budget resolved into it, so
+// a member runs under a supervisor exactly as it would alone - the same agent
+// must not get a cap alone and no cap under a supervisor.
+func (s *Server) superviseeDocs(doc string, agents []supervisee) string {
+	for _, a := range agents {
+		doc += "\n---\n" + string(s.applyHarnessDefaults([]byte(a.doc)))
+	}
+	return doc
 }
 
 // harnessCatalogView is one harness as the Harnesses page shows it.

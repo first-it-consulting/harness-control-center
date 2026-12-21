@@ -1655,9 +1655,9 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		for _, a := range agents {
-			doc += "\n---\n" + a.doc
-		}
+		// Each member's document carries the catalogue's thinking budget too:
+		// a member must run under a supervisor exactly as it would alone.
+		doc = s.superviseeDocs(doc, agents)
 	}
 	if chk.Trigger != "" {
 		sc, err := c.AddSchedule(ctx, []byte(doc))
