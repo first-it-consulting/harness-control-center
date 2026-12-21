@@ -5883,7 +5883,7 @@ updMenus[1].click();
 const updItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
 const upd = updItems.find((b) => (b.textContent || "").startsWith("↑ Update to"));
 if (!upd) throw new Error("the runner behind the newest wears no Update item: " + versPanel.textContent);
-if (upd.getAttribute("disabled") === null) throw new Error("the Update item is live before phase 3");
+if (upd.getAttribute("disabled") !== null) throw new Error("the Update item is not live");
 console.log("OK");
 `
 
@@ -5965,7 +5965,10 @@ if (!byTag(versions, "span").some((x) => (x.getAttribute("title") || "") === "sh
   throw new Error("the short checksum wears no full-hash title");
 }
 const policy = byTag(versions, "select")[0];
-if (!policy || policy.getAttribute("disabled") === null) throw new Error("the update policy is not disabled");
+if (!policy || policy.getAttribute("disabled") !== null) throw new Error("the update policy is disabled");
+if (![...policy.childNodes].map((o) => o.textContent).join("|").includes("Always newest, when idle")) throw new Error("the policy options are not the mockup's");
+if (![...policy.childNodes].map((o) => o.textContent).join("|").includes("Stay on this version")) throw new Error("the policy options are not the mockup's");
+if (!hasText(versions, "Checks start in a later release.")) throw new Error("the box does not say when the checks start");
 // The rows: the runner with its kind, the version, the state pill.
 if (!hasText(versions, "This Mac")) throw new Error("the local row does not wear its kind");
 if (!hasText(versions, "Linux")) throw new Error("the ssh row does not wear its kind");
@@ -5986,7 +5989,7 @@ menus[1].click();
 const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
 if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");
 if (!items[0].textContent.includes("Update to 2.1.353")) throw new Error("the menu does not offer the update: " + items[0].textContent);
-if (items[0].getAttribute("disabled") === null) throw new Error("the update item is live before phase 3");
+if (items[0].getAttribute("disabled") !== null) throw new Error("the update item is not live");
 if (!items[2].textContent.includes("Show image details")) throw new Error("the menu has no image details");
 if (items[2].getAttribute("disabled") !== null) throw new Error("the image details are disabled");
 // The what-an-update-does box at the bottom, and the old one gone.

@@ -405,8 +405,13 @@ export async function harnessPage(ui, name, tab0) {
     // The registry box: what the npm registry says is newest, and the
     // update policy that will one day act on it. The policy wears its
     // disabled face until the one-click update arrives.
-    const policy = h("select", { disabled: "", title: "One-click update arrives in a later release" },
-      ["Ask me", "Always newest, when idle", "Keep pinned"].map((o) => h("option", { selected: o === "Ask me" }, o)));
+    const policy = h("select", {},
+      ["Ask me", "Always newest, when idle", "Stay on this version"].map((o) => h("option", { selected: o === "Ask me" }, o)));
+    const startUpdate = (runner) => {
+      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: "update" })
+        .then(() => page.reload())
+        .catch((err) => say(String((err && err.message) || err)));
+    };
     const regBox = h("div", { class: "info-box" }, h("span", { class: "muted" }, "Asking the npm registry…"));
     api("GET", "/api/harness-registry/" + encodeURIComponent(page.name)).then((rel) => {
       set(regBox,
@@ -417,14 +422,16 @@ export async function harnessPage(ui, name, tab0) {
               h("span", { title: rel.checksum }, String(rel.checksum).slice(0, 16) + "…"),
               " from the npm registry · ",
               h("a", { href: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md" }, "What's new"))),
-          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy)));
+          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
+            h("span", { class: "muted" }, "Checks start in a later release."))));
     }).catch((err) => {
       set(regBox,
         h("div", { class: "info-head" },
           h("div", { class: "reg-col" },
             h("b", {}, "Newest release: not reachable"),
             h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
-          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy)));
+          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
+            h("span", { class: "muted" }, "Checks start in a later release."))));
     });
 
     const showImageDetails = (v) => {
@@ -462,7 +469,7 @@ export async function harnessPage(ui, name, tab0) {
           label: "",
           render: (v) => rowMenu(h, v.runner, [
             // No update to offer on a runner that already has the newest.
-            ...(v.version === newest ? [] : [{ label: "↑ Update to " + newest, disabled: true }]),
+            ...(v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
             { label: "Other version…", disabled: true },
             { label: "Show image details", fn: () => showImageDetails(v) },
           ], { bordered: true }),
