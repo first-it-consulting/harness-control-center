@@ -616,6 +616,11 @@ export function listTable(h, opts) {
       foldable ? icon(open ? "chevron" : "chevronRight", "grp-chev") : null,
       h("b", {}, g.group),
       g.groupSmall ? h("small", {}, g.groupSmall) : null,
+      // The address is its own piece so it can ellipsize (style.css
+      // .grp-url) with the whole address in its title; the separators ride
+      // in the text so the row reads as one muted line.
+      g.groupUrl ? h("small", { class: "grp-url", title: g.groupUrl }, (g.groupSmall ? " · " : "") + g.groupUrl) : null,
+      g.groupTail ? h("small", {}, " · " + g.groupTail) : null,
       g.groupChip ? h("span", { class: "grp-lock " + g.groupChip.cls }, g.groupChip.text) : null,
       foldable && !open
         ? h("small", { class: "grp-count" }, "· " + (g.count || 0) + (g.count === 1 ? " model" : " models"))

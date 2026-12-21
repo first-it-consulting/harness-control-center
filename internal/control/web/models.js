@@ -212,8 +212,11 @@ export async function modelsView(ui) {
   function modelRows() {
     const rows = [];
     for (const p of page.providers) {
-      const small = [typeOf(p.type).label, p.url, p.disabled ? "switched off" : p.private ? "your network" : null]
-        .filter(Boolean).join(" · ");
+      // The address wears its own piece: at narrow widths it is the one
+      // that gives way (it ellipsizes, and its title carries the whole
+      // address), so the chip and the group's reload and dots at the row's
+      // right end never collide with it.
+      const tail = p.disabled ? "switched off" : p.private ? "your network" : null;
       // The connection's own dots live on its group row: every action the
       // menu offers reaches the whole connection and the models under it,
       // and the group row is where that reach is visible.
@@ -222,7 +225,7 @@ export async function modelsView(ui) {
         onclick: () => reloadOne(page, p.name, reload),
       }, icon("refresh", "grp-reload-ico"));
       rows.push({
-        group: p.name, groupSmall: small,
+        group: p.name, groupSmall: typeOf(p.type).label, groupUrl: p.url || null, groupTail: tail,
         // The chip by the group's name: plain http wears the amber
         // "unencrypted", https the green "encrypted" mirror of it; an
         // address with no scheme wears neither.

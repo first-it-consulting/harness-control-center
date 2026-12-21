@@ -4053,6 +4053,13 @@ if (grp.length !== 4) throw new Error("there are " + grp.length + " group rows, 
 if (!hasText(grp[0], "mlx-server") || !hasText(grp[0], "LiteLLM · http://mac.home:11234 · your network")) {
   throw new Error("the first group row does not say what it is");
 }
+// The address wears its own piece with the whole address in its title: at
+// narrow widths it is the piece that gives way (it ellipsizes), so the
+// chip and the group's reload and dots never collide with it.
+const urlPiece = byTag(grp[0], "small").filter((s) => cls(s).includes("grp-url"))[0];
+if (!urlPiece || urlPiece.getAttribute("title") !== "http://mac.home:11234") {
+  throw new Error("the group address wears no whole title: " + (urlPiece ? String(urlPiece.getAttribute("title")) : "missing"));
+}
 if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the http connection has no lock");
 if (byTag(grp[1], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the https connection wears a lock");
 // The green mirror: an https group wears an "encrypted" chip in the ok

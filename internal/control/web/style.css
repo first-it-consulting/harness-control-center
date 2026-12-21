@@ -694,12 +694,39 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    Enter and Space and aria-expanded says which way the group is. The rest
    of the row folds it too, for the mouse. */
 .table-wrap table.list-table tr.grp-row .grp-toggle { display: inline-flex; align-items: center; gap: 6px;
-  background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; text-align: left; }
+  background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; text-align: left;
+  max-width: 100%; }
+/* The head is one line: its pieces sit in a row and the address is the one
+   that gives way (it ellipsizes, the whole address in its title), so the
+   name, the chip and the actions never collide with it, however narrow the
+   row is. The pieces keep their spacing from the row's gap, not from a
+   margin each wore as inline text. */
+.table-wrap table.list-table tr.grp-row .grp-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.table-wrap table.list-table tr.grp-row .grp-head > b,
+.table-wrap table.list-table tr.grp-row .grp-head > small:not(.grp-url),
+.table-wrap table.list-table tr.grp-row .grp-head > .grp-lock { flex: none; }
+.table-wrap table.list-table tr.grp-row .grp-head small,
+.table-wrap table.list-table tr.grp-row .grp-head .grp-lock { margin-left: 0; }
+/* The row's own actions sit absolutely at its right end and are wider
+   than the 46px the group cell reserves for them: a head that runs to the
+   content's right edge puts its chip under the reload. Rows with actions
+   reserve the actions' whole width, so the head and the actions never
+   share a pixel. */
+.table-wrap table.list-table tr.grp-row:has(.grp-act) td { padding-right: 72px; }
 .table-wrap table.list-table tr.grp-row .grp-chev { width: 12px; height: 12px; flex: none; color: var(--muted); }
 .table-wrap table.list-table tr.grp-row .grp-count { color: var(--muted); }
 /* The group's own actions sit side by side at its right end. */
 .table-wrap table.list-table tr.grp-row .grp-acts { display: inline-flex; align-items: center; gap: 2px; }
 .table-wrap table.list-table tr.grp-row .grp-reload-ico { width: 15px; height: 15px; }
+/* The group row's address gives way first: it ellipsizes and wears the
+   whole address in its title, so the chip and the reload and dots at the
+   row's right end never collide with it, however narrow the row is. The
+   pieces after the type keep their spacing from their own leading " · ",
+   not from the margin the single small line wore. */
+.table-wrap table.list-table tr.grp-row .grp-url { min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.table-wrap table.list-table tr.grp-row .grp-toggle small + small { margin-left: 0; }
+.table-wrap table.list-table tr.grp-row .grp-lock { flex: none; }
 /* The reload button spins while its connection answers. */
 .spin svg { animation: hcc-spin 0.9s linear infinite; }
 @keyframes hcc-spin { to { transform: rotate(360deg); } }
@@ -783,6 +810,27 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    pixels, and ten a side still reads as air. */
 .models-root .table-wrap table.list-table th,
 .models-root .table-wrap table.list-table td { padding-inline: 10px; }
+/* Below about 1100px the Models table drops its Connection column: the
+   chip repeats the group header the row sits under, so hiding it costs
+   nothing, and the pixels go to the model name and the switch. Measured
+   at 1024 that still leaves the table 783px in a 697px box - the switch
+   column rides off-screen - so the Used-by count goes with it: the count
+   is a convenience beside the names, the switch is how a model is
+   offered, and the offer must stay reachable without scrolling. */
+@media (max-width: 1100px) {
+  .models-root .list-table th.col-conn, .models-root .list-table td.col-conn { display: none; }
+  .models-root .list-table th.col-count, .models-root .list-table td.col-count { display: none; }
+  /* Both columns gone still left 707px in a 697px box at 1024: the side
+     padding tightens to six a side, which is the air, not the content -
+     the model name keeps its column and its break after the "/". Six a
+     side is also the air the model name and the price keep between them,
+     twelve in all, which is as close as they sit. */
+  .models-root .table-wrap table.list-table th,
+  .models-root .table-wrap table.list-table td { padding-inline: 6px; }
+  /* The price's sentence may wrap to two lines below 1100: its column is
+     where the pixels come from, and a wrapped price still reads whole. */
+  .models-root .price-cell { white-space: normal; }
+}
 /* A stat value that warns (an unencrypted connection) wears the warn colour. */
 .stat b.warn { color: var(--warning); }
 .th-sort { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; background: none; border: 0;
