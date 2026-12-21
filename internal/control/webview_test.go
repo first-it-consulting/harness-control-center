@@ -6376,7 +6376,11 @@ if (!byTag(chips[0], "span").some((s) => cls(s).includes("dot") && cls(s).includ
 if (byTag(db, "span").some((s) => cls(s).includes("pill") && s.textContent === "current")) throw new Error("the current copy still wears a second pill");
 if (chips[1].textContent !== "hcc-dev2 · older version") throw new Error("the older chip does not name the gap: " + chips[1].textContent);
 if (!byTag(db, "button").some((b) => b.textContent === "copy now")) throw new Error("an older copy has no copy now");
-if (!hasText(legend, "● current copy · amber = older version, copy now updates it")) throw new Error("the legend is missing: " + legend.textContent);
+// The legend explains the two chip shapes: its dot is the same green as the
+// chips' dot and the older-version word wears the same amber.
+if (!hasText(legend, "current copy · older version (amber): copy now updates it")) throw new Error("the legend is missing: " + legend.textContent);
+if (!byTag(legend, "span").some((s) => cls(s).includes("dot") && cls(s).includes("g"))) throw new Error("the legend dot is not the chips' green");
+if (!byTag(legend, "span").some((s) => cls(s).includes("text-warn"))) throw new Error("the legend's older version is not amber");
 if (!hasText(db, "1 hour ago")) throw new Error("the row does not say when it changed");
 const gh = rows[1];
 if (!hasText(gh, "Added to requests to api.github.com")) throw new Error("the web secret does not name its hosts");

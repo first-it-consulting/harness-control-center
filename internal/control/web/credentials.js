@@ -110,7 +110,8 @@ export async function credentialsView(ui, tab) {
     // The legend under the secrets table says what the two chip shapes mean,
     // so the column needs no second pill to explain itself.
     secrets: h("div", {}, secretsTable.el,
-      h("p", { class: "muted small" }, "● current copy · amber = older version, copy now updates it"),
+      h("p", { class: "muted small" }, dot(h, "g"), " current copy · ",
+        h("span", { class: "text-warn" }, "older version"), " (amber): copy now updates it"),
       runnerBox),
     variables: h("div", {}, variablesTable.el),
     sets: h("div", {},

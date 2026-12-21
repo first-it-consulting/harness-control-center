@@ -387,6 +387,29 @@ try {
         + "  h1=" + JSON.stringify(res && res.h1));
     }
   }
+  // At 1024 nothing may be hidden: every table on a list page fits its
+  // card, so no column is cut off and no sideways scroll appears (the
+  // secrets table's Updated column and dots were, before its columns
+  // became fixed fractions).
+  phase = "1024 overflow";
+  await call("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+  const mark1024 = problems.length;
+  await evalJS(`location.hash = "#/credentials"`);
+  await sleep(1100);
+  const over = await evalJS(`(() => {
+    const bad = [];
+    for (const w of document.querySelectorAll(".table-wrap")) {
+      if (w.scrollWidth > w.clientWidth + 1) bad.push("a table overflows its wrap by " + (w.scrollWidth - w.clientWidth) + "px");
+    }
+    return bad;
+  })()`);
+  await call("Emulation.clearDeviceMetricsOverride");
+  if ((over && over.length) || problems.length !== mark1024) {
+    problems.push({ phase: "1024 overflow", text: JSON.stringify(over || []) });
+  }
+  console.log("1024 overflow".padEnd(21) + "clean".padEnd(9)
+    + ((over && over.length) ? "PROBLEMS " + JSON.stringify(over) : "clean"));
+
   // The row menu on the last row of the runners list: the case the user
   // hit - a short table whose last row sits at the card's edge, the menu
   // clipped by the card's overflow. The list is a layer on the body now:
