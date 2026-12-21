@@ -2682,8 +2682,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The runner copies of a secret: the name as a chip, its state, and the
    button that brings an older copy up to date - one pair per runner, in a
    wrapping row so a runner with many copies still reads top-down. */
-.run-copies { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
-.run-copy { display: inline-flex; align-items: center; gap: 6px; }
+/* One chip per runner copy, whole at the wrap: a chip never breaks inside,
+   and the chips wrap as units with a 6 px gap between them. */
+.run-copies { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.run-copy { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 /* The card under the secrets table appears only when a runner holds a
    secret this page does not; the air above it is the column's own. */
 .runner-box:not(:empty) { margin-top: 20px; }

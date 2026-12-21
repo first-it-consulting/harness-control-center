@@ -6357,13 +6357,26 @@ const secretsPanel = root.childNodes[3];
 const variablesPanel = root.childNodes[4];
 const setsPanel = root.childNodes[5];
 const table = secretsPanel.childNodes[0];
-const runnerBox = secretsPanel.childNodes[1];
+const legend = secretsPanel.childNodes[1];
+const runnerBox = secretsPanel.childNodes[2];
 const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
 if (rows.length !== 2) throw new Error("there are " + rows.length + " secret rows, not 2");
 const db = rows[0];
 if (!hasText(db, "The agent reads it")) throw new Error("the read secret does not say so");
-if (!hasText(db, "hcc-dev") || !hasText(db, "current") || !hasText(db, "older version")) throw new Error("the copies are not listed");
+// One chip per copy: the current one is the runner's name with a green dot
+// in front and its state in the title; an older one is an amber chip that
+// names the version gap, followed by the button that closes it.
+const chips = byTag(db, "span").filter((s) => cls(s).includes("run-copy"));
+if (chips.length !== 2) throw new Error("there are " + chips.length + " copy chips, not 2");
+if (chips[0].textContent !== "hcc-dev") throw new Error("the current chip is not the runner's name: " + chips[0].textContent);
+if (chips[0].getAttribute("title") !== "hcc-dev: current copy" || chips[0].getAttribute("aria-label") !== "hcc-dev: current copy") {
+  throw new Error("the current chip does not say its state: " + chips[0].getAttribute("title"));
+}
+if (!byTag(chips[0], "span").some((s) => cls(s).includes("dot") && cls(s).includes("g"))) throw new Error("the current chip wears no green dot");
+if (byTag(db, "span").some((s) => cls(s).includes("pill") && s.textContent === "current")) throw new Error("the current copy still wears a second pill");
+if (chips[1].textContent !== "hcc-dev2 · older version") throw new Error("the older chip does not name the gap: " + chips[1].textContent);
 if (!byTag(db, "button").some((b) => b.textContent === "copy now")) throw new Error("an older copy has no copy now");
+if (!hasText(legend, "● current copy · amber = older version, copy now updates it")) throw new Error("the legend is missing: " + legend.textContent);
 if (!hasText(db, "1 hour ago")) throw new Error("the row does not say when it changed");
 const gh = rows[1];
 if (!hasText(gh, "Added to requests to api.github.com")) throw new Error("the web secret does not name its hosts");
