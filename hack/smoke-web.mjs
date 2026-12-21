@@ -319,7 +319,7 @@ try {
     // The Harnesses catalogue: the list, and one harness's page.
     "#/harnesses": { h1: "Harnesses", crumb: "Harnesses", nav: "harnesses", row: "Claude Code" },
     "#/harnesses/claude-code": { h1: "Claude Code", crumb: "Claude Code", nav: "harnesses", text: "Thinking" },
-    "#/harnesses/claude-code/versions": { h1: "Claude Code", crumb: "Claude Code", nav: "harnesses", text: "Updating a harness" },
+    "#/harnesses/claude-code/versions": { h1: "Claude Code", crumb: "Claude Code", nav: "harnesses", text: "What an update does" },
     "#/settings/models": { h1: "Models", crumb: "Models", nav: "models" },
     // An address nothing answers wears the page's own words, and lights
     // nothing.

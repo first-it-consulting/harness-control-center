@@ -1446,6 +1446,8 @@ dialog .form-stack > p.note { margin: 0; }
 /* The box's head wears its two halves at the box's width: the words left,
    the link to the harness page right, as the mockup draws them. */
 .info-box .info-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+/* The registry box's left column stacks its two lines, as the mockup does. */
+.info-box .reg-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 /* The disclosure and its grid run the box's full width, so the override
    field wears half the box and its placeholder reads in full. */
 .info-box .override-disclosure { width: 100%; }

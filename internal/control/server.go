@@ -284,6 +284,9 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/harnesses/{name}", s.harness)
 	mux.HandleFunc("PUT /api/harnesses", s.saveHarness)
 	mux.HandleFunc("DELETE /api/harnesses/{name}", s.deleteHarness)
+	// The npm registry's newest release of a harness runtime, cached for a
+	// quarter of an hour: the Versions tab's "newest release" line.
+	mux.HandleFunc("GET /api/harness-registry/{name}", s.harnessRegistry)
 	// The harness catalogue (harnesses.yaml): per-harness defaults such as
 	// the thinking budget. Distinct from /api/harnesses, the agent library.
 	mux.HandleFunc("GET /api/harness-catalog", s.harnessCatalogGet)

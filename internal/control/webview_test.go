@@ -5873,11 +5873,17 @@ if (globalThis.location.hash !== "#/agent/worker-a") throw new Error("a Used by 
 tabBtns[1].click();
 await settle();
 const versPanel = panel(2);
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the newest version wears no green text: " + versPanel.textContent);
-if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the newest version still wears a pill");
-const upd = byTag(versPanel, "button").find((b) => (b.textContent || "").startsWith("Update"));
-if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
-if (upd.getAttribute("disabled") === null) throw new Error("the Update button is live before phase 3");
+if (!byTag(settings, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the settings card's newest wears no green text: " + settings.textContent);
+if (byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the settings card's newest still wears a pill");
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no pill: " + versPanel.textContent);
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "update ready")) throw new Error("the versions tab's behind row wears no update-ready pill");
+const updMenus = byTag(versPanel, "button").filter((b) => cls(b).includes("row-menu"));
+if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
+updMenus[1].click();
+const updItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+const upd = updItems.find((b) => (b.textContent || "").startsWith("↑ Update to"));
+if (!upd) throw new Error("the runner behind the newest wears no Update item: " + versPanel.textContent);
+if (upd.getAttribute("disabled") === null) throw new Error("the Update item is live before phase 3");
 console.log("OK");
 `
 
@@ -5915,12 +5921,15 @@ const cat = {
   harnesses: [
     {
       name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
-      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
+        { runner: "hcc-dev", image: "claude-code", version: "2.1.310" }],
     },
   ],
 };
 const api = async (method, path) => {
   if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }, { name: "hcc-dev", status: { target: "server:hcc-dev" } }];
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
   throw new Error("unexpected call " + method + " " + path);
 };
 const ui = {
@@ -5939,7 +5948,7 @@ await settle();
 const root = globalThis.__page;
 const panel = (i) => root.childNodes[i];
 const clickTab = (name) => {
-  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && x.textContent === name);
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
   if (!b) throw new Error("no " + name + " tab");
   b.click();
 };
@@ -5947,14 +5956,32 @@ clickTab("Versions");
 const versions = panel(2);
 if (versions.hidden) throw new Error("the Versions tab did not open");
 if (globalThis.location.hash !== "#/harnesses/claude-code/versions") throw new Error("clicking Versions did not put the tab in the address: " + globalThis.location.hash);
-if (!hasText(versions, "local")) throw new Error("the versions tab does not name the runner");
-if (!hasText(versions, "2.1.353")) throw new Error("the versions tab does not show the version");
-if (!hasText(versions, "claude-code")) throw new Error("the versions tab does not show the image");
-const updateBtn = byTag(versions, "button").find((b) => /update/i.test(b.textContent || ""));
-if (updateBtn) throw new Error("the versions tab has an update action (that is phase 3)");
-const info = byTag(versions, "div").find((d) => cls(d).includes("info-box"));
-if (!info) throw new Error("the versions tab has no info box");
-if (!hasText(info, "image")) throw new Error("the info box does not say how to update: " + info.textContent);
+// The registry box: the newest release the npm registry names, and the
+// update policy wearing its disabled face until phase 3.
+if (!hasText(versions, "Newest release: 2.1.353")) throw new Error("the registry box does not name the newest release: " + versions.textContent);
+if (!hasText(versions, "Released 2026-12-19")) throw new Error("the registry box does not say when it landed");
+if (!hasText(versions, "Update policy")) throw new Error("the box has no update policy");
+const policy = byTag(versions, "select")[0];
+if (!policy || policy.getAttribute("disabled") === null) throw new Error("the update policy is not disabled");
+// The rows: the runner with its kind, the version, the state pill.
+if (!hasText(versions, "this Mac")) throw new Error("the local row does not wear its kind");
+if (!hasText(versions, "ssh hcc-dev")) throw new Error("the ssh row does not wear its kind");
+const pills = byTag(versions, "span").filter((x) => cls(x).includes("pill"));
+if (!pills.some((x) => x.textContent === "newest")) throw new Error("the newest row wears no newest pill");
+if (!pills.some((x) => x.textContent === "update ready")) throw new Error("the runner behind wears no update-ready pill");
+// The ⋯ menu: the update disabled until phase 3, the image details live.
+const menus = byTag(versions, "button").filter((b) => cls(b).includes("row-menu"));
+if (menus.length !== 2) throw new Error("the rows wear " + menus.length + " menus, not 2");
+menus[1].click();
+const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");
+if (!items[0].textContent.includes("Update to 2.1.353")) throw new Error("the menu does not offer the update: " + items[0].textContent);
+if (items[0].getAttribute("disabled") === null) throw new Error("the update item is live before phase 3");
+if (!items[2].textContent.includes("Show image details")) throw new Error("the menu has no image details");
+if (items[2].getAttribute("disabled") !== null) throw new Error("the image details are disabled");
+// The what-an-update-does box at the bottom, and the old one gone.
+if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");
+if (hasText(versions, "Updating a harness")) throw new Error("the old update box is still there");
 
 // A deep link to the tab opens it without a click, so back and forward can
 // walk to it: the page reads the tab the address names.

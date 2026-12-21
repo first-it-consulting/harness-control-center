@@ -185,9 +185,13 @@ export function rowMenu(h, name, items, opts) {
         kids.push(h("div", { class: "row-pop-div", "aria-hidden": "true" }));
         divided = true;
       }
+      // A disabled item wears the disabled attribute and runs nothing: the
+      // menu keeps the shape of the future action while the action itself
+      // arrives in a later release.
       kids.push(h("button", {
         class: "row-menu-item" + (it.danger ? " danger" : ""), type: "button", role: "menuitem",
-        onclick: () => { close(); it.fn(); },
+        ...(it.disabled ? { disabled: "" } : {}),
+        onclick: () => { if (it.disabled) return; close(); it.fn(); },
       }, it.icon ? icon(it.icon, "row-menu-ico") : null, h("span", {}, it.label)));
     }
     pop = h("div", { class: "row-pop-layer", role: "menu", tabindex: "-1" }, ...kids);

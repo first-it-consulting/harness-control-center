@@ -33,6 +33,7 @@ fuzz:
 	$(GO) test ./internal/cron -run='^$$' -fuzz='^FuzzNext$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzParse$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEffectiveLines$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzRegistryPackument$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzSplitMembers$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzParseIndex$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzSignMember$$' -fuzztime=$(FUZZTIME)

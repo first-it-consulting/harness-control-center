@@ -5,7 +5,7 @@
 // the page edits a single number and shows the rest. The planned harnesses
 // are greyed rows that open nothing: they say what they are, and a harness
 // joins the live rows once a runner carries it.
-import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar } from "./components.js";
+import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar, rowMenu } from "./components.js";
 import { fmtNumber, numEngine, plural } from "./format.js";
 
 // MIN_THINKING and MAX_THINKING are the bounds the Control Center holds a
@@ -219,6 +219,9 @@ export async function harnessPage(ui, name, tab0) {
       return;
     }
     page.harness = harness;
+    // The runners answer the kind column ("this Mac", "ssh <host>"); a
+    // catalogue that answers without them still paints, kindless.
+    page.runners = await api("GET", "/api/runners").catch(() => []);
     paintHead();
     paintSettings();
     paintVersions();
@@ -390,31 +393,89 @@ export async function harnessPage(ui, name, tab0) {
     const hs = page.harness;
     const vs = hs.versions || [];
     const newest = versionNewest(vs);
+    const runners = page.runners || [];
+    const kindOf = (name) => {
+      const r = runners.find((x) => x.name === name);
+      const t = (r && r.status && r.status.target) || "";
+      if (t === "local") return "this Mac";
+      if (t.startsWith("server:")) return "ssh " + t.slice("server:".length);
+      return t;
+    };
+
+    // The registry box: what the npm registry says is newest, and the
+    // update policy that will one day act on it. The policy wears its
+    // disabled face until the one-click update arrives.
+    const policy = h("select", { disabled: "", title: "One-click update arrives in a later release" },
+      ["Ask me", "Always newest, when idle", "Keep pinned"].map((o) => h("option", { selected: o === "Ask me" }, o)));
+    const regBox = h("div", { class: "info-box" }, h("span", { class: "muted" }, "Asking the npm registry…"));
+    api("GET", "/api/harness-registry/" + encodeURIComponent(page.name)).then((rel) => {
+      set(regBox,
+        h("div", { class: "info-head" },
+          h("div", { class: "reg-col" },
+            h("b", {}, "Newest release: " + rel.version),
+            h("span", {}, "Released " + String(rel.released).slice(0, 10) + " · checksum " + String(rel.checksum).slice(0, 16) + "… from the npm registry · ",
+              h("a", { href: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md" }, "What's new"))),
+          h("label", {}, "Update policy", policy)));
+    }).catch((err) => {
+      set(regBox,
+        h("div", { class: "info-head" },
+          h("div", { class: "reg-col" },
+            h("b", {}, "Newest release: not reachable"),
+            h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
+          h("label", {}, "Update policy", policy)));
+    });
+
+    const showImageDetails = (v) => {
+      const dialog = typeof document.getElementById === "function" ? document.getElementById("dialog") : null;
+      if (!dialog || typeof dialog.showModal !== "function") return;
+      set(dialog,
+        h("div", { class: "form-stack" },
+          h("h2", {}, v.image + " on " + v.runner),
+          h("p", { class: "muted" }, "Version reported: " + (v.version || "not reported") + " · runs on " + (kindOf(v.runner) || v.runner)),
+          h("p", { class: "muted" }, "The runner's page lists its images and the tools they carry."),
+          h("div", { class: "actions" },
+            h("a", { class: "button", href: "#/runner/" + encodeURIComponent(v.runner) }, "Open the runner"),
+            h("button", { type: "button", onclick: () => dialog.close() }, "Close"))));
+      dialog.showModal();
+    };
+
     const table = listTable(h, {
       chrome: false,
-      bare: true,
       columns: [
-        { key: "runner", label: "Runner", render: (v) => v.runner },
-        { key: "image", label: "Image", render: (v) => v.image },
-        { key: "version", label: "Version", render: (v) => v.version },
+        {
+          key: "runner",
+          label: "Runner",
+          render: (v) => h("div", {}, h("b", {}, v.runner),
+            kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null),
+        },
+        { key: "version", label: "Installed", render: (v) => v.version || "(not reported)" },
         {
           key: "state",
           label: "State",
-          render: (v) => (v.version === newest ? h("span", { class: "ok-text" }, "newest")
-            // The update arrives in a later release: the button wears the
-            // mockup's place now, disabled until then.
-            : h("button", { class: "link-button", disabled: true, title: "One-click update arrives in a later release" }, "Update…")),
+          render: (v) => (v.version === newest ? pill(h, "newest", "ok")
+            : pill(h, "update ready", "warn")),
+        },
+        {
+          key: "act",
+          label: "",
+          render: (v) => rowMenu(h, v.runner, [
+            { label: "↑ Update to " + newest, disabled: true },
+            { label: "Other version…", disabled: true },
+            { label: "Show image details", fn: () => showImageDetails(v) },
+          ]),
         },
       ],
       rows: vs,
       empty: "No runner reports this harness yet.",
     });
     set(panels.versions,
+      regBox,
       table.el,
       h("div", { class: "info-box" },
-        h("b", {}, "Updating a harness"),
-        h("span", {}, "A harness's version comes from the runner's sandbox image. To move a runner to a newer "
-          + (hs.displayName || hs.name) + ", redeploy that runner with an updated image; a one-click update arrives in a later release.")));
+        h("b", {}, "What an update does"),
+        h("span", {}, "The runner fetches the new version, checks its checksum and builds a fresh sandbox image next to the old one."),
+        h("span", {}, "Running jobs finish on the old version; the next run starts on the new one. The old image stays for one rollback."),
+        h("span", {}, "Each run records the harness version it used, so you see it on the run page.")));
   }
 
   function paintUsedBy() {
