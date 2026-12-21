@@ -1414,6 +1414,71 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
+// TestRunsStoppedRowDoesNotRepeatItsWord checks the stopped row: a stop
+// by a person stores the transition's word as the job's error, and the
+// row's sub-line would then say "stopped" under the pill that already
+// says it. The row wears the pill alone; a stop with a reason keeps its
+// sub-line.
+func TestRunsStoppedRowDoesNotRepeatItsWord(t *testing.T) {
+	runViewTest(t, `
+const { jobsView } = await import(new URL("__RUNS_JS__"));
+globalThis.location = { hash: "#/runs" };
+const J = (id, harness, state, extra) => Object.assign({
+  id, harness, runner: "local", state,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z",
+}, extra || {});
+const JOBS = [
+  J("c1", "plain-stop", "cancelled", { error: "stopped" }),
+  J("c2", "parent-stop", "cancelled", { error: "stopped: its parent agent ended" }),
+];
+const api = async (method, path) => {
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners?status=false") return [{ name: "local" }];
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", maxConcurrent: 2, running: 0, queued: 0, waiting: 0 } }];
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const root = document.createElement("div");
+const ui = {
+  h, api,
+  set: (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+    }
+  },
+  show: (...kids) => { root.replaceChildren(...kids.flat().filter((k) => k && k.nodeType === 1)); },
+  fail: (err) => { throw err; },
+  every: () => {},
+  fmtWhen: (s) => (s ? "T" : "—"),
+  listTime: (s) => (s ? "T" : "—"),
+  listTimeTip: (s) => "tip",
+  fmtDuration: () => "—",
+  fmtUsage: () => "—",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  say: () => {},
+};
+await jobsView(ui, "", "");
+await new Promise((r) => setTimeout(r, 10));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td"
+  && !(tr.className || "").toString().split(" ").includes("row-sub"));
+if (rows().length !== 2) throw new Error("the list has " + rows().length + " rows");
+const msgs = (tr) => byTag(tr, "div").filter((d) => (d.className || "").toString().split(" ").includes("runs-msg"));
+const r1 = rows().find((tr) => text(tr).includes("plain-stop"));
+const r2 = rows().find((tr) => text(tr).includes("parent-stop"));
+if (!r1 || !r2) throw new Error("the two stopped rows are missing");
+if (!text(r1).includes("stopped")) throw new Error("the plain stop wears no pill word: " + text(r1));
+if (msgs(r1).length !== 0) throw new Error("the plain stop repeats its word: " + text(r1));
+if (msgs(r2).length !== 1 || !text(msgs(r2)[0]).includes("stopped: its parent agent ended")) {
+  throw new Error("the stop with a reason lost its sub-line: " + text(r2));
+}
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
 // TestAgentPageOpenSessions checks the agent page's runs-going line: every
 // live run of the agent is named by its start time and its state word, the
 // one the conversation shows is marked, and each wears its own act that
