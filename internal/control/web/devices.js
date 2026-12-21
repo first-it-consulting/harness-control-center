@@ -52,7 +52,12 @@ export async function devicesView(ui, tab) {
 // switch, the certificate and the pairing live on the computer.
 async function phoneDevices(ui) {
   const { h, api, set, show, fail } = ui;
-  const head = pageHeader(h, "Devices", "Pairing new devices and changing remote access is done on your computer.");
+  // The one act a device may take is on itself; the box says so in the
+  // same words and the same blue as the device's Home.
+  const head = h("div", { class: "page-head" },
+    h("h1", {}, "Devices"),
+    h("div", { class: "info-box" },
+      h("span", {}, "This device can remove only itself. To pair a device or remove another one, use the computer the Control Center runs on.")));
   const root = h("section", { class: "devices-root" });
   show(root);
   set(root, head, h("div", { class: "muted" }, "Loading…"));

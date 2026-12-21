@@ -9099,10 +9099,10 @@ console.log("OK");
 // A job cleared from the runner's list answers 404 for good. The view
 // must say so once, keep what it has, and stop asking - not freeze in
 // silence on a swallowed error.
-// TestComputerActCard checks the card the phone face shows instead of
-// the editor: it says the act happens on the computer and points back
-// at the agents, with no form in it - and both gates (the home page and
-// the harness editor) show it on the phone face.
+// TestComputerActCard checks the card the harness editor shows on a paired
+// device: it says the act happens on the computer and points back at the
+// agents, with no form in it - and the two gates (the home page and the
+// harness editor) both turn the device face away from the create form.
 func TestComputerActCard(t *testing.T) {
 	runViewTest(t, `
 const { computerActCard } = await import(new URL("__HOME_JS__"));
@@ -9123,14 +9123,20 @@ console.log("OK");
 		t.Fatal(err)
 	}
 	src := string(app)
-	for _, fn := range []string{"async function homePage()", "async function harnessView(name)"} {
-		i := strings.Index(src, fn)
+	// The home page greets a paired device with its own view (what the
+	// device can do), the harness editor with the card: both gate on the
+	// device face, neither offers the create form there.
+	for _, gate := range []struct{ fn, wants string }{
+		{"async function homePage()", "deviceHomeView"},
+		{"async function harnessView(name)", "computerActCard"},
+	} {
+		i := strings.Index(src, gate.fn)
 		if i < 0 {
-			t.Fatalf("app.js no longer has %s", fn)
+			t.Fatalf("app.js no longer has %s", gate.fn)
 		}
 		body := src[i : i+500]
-		if !strings.Contains(body, "deviceName") || !strings.Contains(body, "computerActCard") {
-			t.Errorf("%s does not gate on the phone face through computerActCard", fn)
+		if !strings.Contains(body, "deviceName") || !strings.Contains(body, gate.wants) {
+			t.Errorf("%s does not gate on the device face through %s", gate.fn, gate.wants)
 		}
 	}
 }
@@ -17878,3 +17884,52 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		t.Errorf("harnesses.js refreshes the versions page through page.reload, which it does not have")
 	}
 }
+
+// TestDeviceHomeWatchesAndSteers checks the paired device's Home: the blue
+// box that says where the changes happen, one row per run that holds a slot
+// (waiting for a person or running now) with its End, the finished runs
+// below in the recent list, and the one muted line when nothing holds a
+// slot. End is the run's own end call, the one the agent page makes.
+func TestDeviceHomeWatchesAndSteers(t *testing.T) {
+	runViewTest(t, deviceHomeBody, map[string]string{"HOME_JS": "home.js"})
+}
+
+const deviceHomeBody = `
+const { deviceHomeView } = await import(new URL("__HOME_JS__"));
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const ISO = new Date(Date.now() - 60e3).toISOString();
+const END = [];
+let JOBS = { jobs: [
+  { id: "j1", runner: "r1", harness: "poet", state: "waiting", started: ISO },
+  { id: "j2", runner: "r1", harness: "scout", state: "running", started: ISO },
+  { id: "j3", runner: "r1", harness: "finished-one", state: "succeeded", started: ISO },
+] };
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [] };
+  if (path === "/api/jobs") return JOBS;
+  if (method === "POST" && path.endsWith("/end")) { END.push(path); return {}; }
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("div");
+const page = deviceHomeView({ h, api, say: () => {}, fail: (e) => { throw e; }, fmtWhen: (s) => String(s).slice(0, 16) }, { root });
+await page.load();
+await settle();
+const boxes = root.querySelectorAll(".info-box");
+if (boxes.length !== 1) throw new Error("the blue box is not there: " + root.textContent.slice(0, 200));
+if (!boxes[0].textContent.includes("This device watches and steers agents")) throw new Error("the box's words: " + boxes[0].textContent);
+const rows = root.querySelectorAll(".home-wait-row");
+if (rows.length !== 2) throw new Error("the rows are " + rows.length + ": " + root.textContent.slice(0, 300));
+if (!rows[0].textContent.includes("poet") || !rows[1].textContent.includes("scout")) throw new Error("the rows are not the waiting and the running run: " + root.textContent.slice(0, 300));
+if (rows.some((r) => r.textContent.includes("finished-one"))) throw new Error("a finished run wears a row");
+const ends = root.querySelectorAll(".home-end");
+if (ends.length !== 2) throw new Error("the End buttons are " + ends.length);
+ends[0].click();
+await settle();
+if (END.length !== 1 || !END[0].endsWith("/jobs/j1/end")) throw new Error("End did not end the first run: " + END.join(","));
+JOBS = { jobs: [{ id: "j9", runner: "r1", harness: "finished-one", state: "succeeded", started: ISO }] };
+await page.load();
+await settle();
+if (!root.textContent.includes("Nothing is running right now.")) throw new Error("the empty line is missing: " + root.textContent.slice(0, 300));
+if (!root.textContent.includes("finished-one")) throw new Error("the recent list lost the finished run");
+console.log("OK");
+`

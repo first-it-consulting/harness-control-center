@@ -10,7 +10,7 @@ import { problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
 import { NO_AGE, fmtCompact, fmtNumber, money } from "./format.js";
-import { openSessions } from "./slots.js";
+import { HOLDING, openSessions } from "./slots.js";
 
 const WHEN = [
   ["once", "Once now", "", "Once now"],
@@ -71,6 +71,17 @@ function hostOf(url) {
   } catch {
     return "";
   }
+}
+
+// jobDot is the colour of a run's state, in the sidebar's own mapping:
+// yellow is "needs you" and nothing else - a run that is merely running is
+// green, like every other run that is well. The owner Home and the paired
+// device's Home wear the same colours, so it lives at the top of the module.
+function jobDot(state) {
+  if (state === "succeeded" || state === "running") return "g";
+  if (["failed", "timed_out", "over_budget", "cancelled"].includes(state)) return "r";
+  if (state === "awaiting_approval" || state === "needs_you") return "y";
+  return "n";
 }
 
 // buildDoc is the harness the box describes, as the form document the
@@ -144,6 +155,96 @@ export function computerActCard(deps) {
     h("h1", {}, "Agents"),
     h("p", {}, "Creating and editing agents is done on your computer. From here you watch and steer them."),
     h("a", { class: "button primary", href: "#/agents" }, "All agents"));
+}
+
+// deviceHomeView is the paired device's Home. The create form is a computer
+// act, so the device's front page is what the device CAN do: the runs that
+// wait for a person or run now, each with the way in (its name) and the way
+// out (End), and the recent runs below - the same rows and the same words
+// the owner Home wears, minus the box. The blue box at the top says where
+// the changes happen, so the page never reads as an empty computer page.
+export function deviceHomeView(deps, opts) {
+  const { h, api, say, fail } = deps;
+  const root = opts.root;
+  let jobs = [];
+  let agents = [];
+  const fmtWhen = deps.fmtWhen || ((s) => String(s || "").slice(0, 16));
+  const box = h("div", { class: "info-box" },
+    h("span", {}, "This device watches and steers agents. To create or change agents, use the computer the Control Center runs on."));
+  const live = h("div", { class: "card" });
+  const recent = h("div", { class: "card home-recent" });
+  root.className = (root.className ? root.className + " " : "") + "home-root";
+  root.replaceChildren(box, live, recent);
+
+  // endJob is the same call the agent page's End button makes: the remote
+  // listener allows steering, so a device may end a run from here.
+  async function endJob(j) {
+    try {
+      await api("POST", "/api/runners/" + encodeURIComponent(j.runner)
+        + "/jobs/" + encodeURIComponent(j.id) + "/end");
+      say("Ended the run.");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    await load();
+  }
+
+  function rowFor(j) {
+    return h("div", { class: "home-wait-row" },
+      dot(h, jobDot(j.state)),
+      h("div", { class: "home-wait-text" },
+        h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(j.harness) }, j.harness),
+        h("p", { class: "muted" }, plainState(j.state) + " since " + fmtWhen(j.started || j.created))),
+      h("div", { class: "home-decide" },
+        h("button", { class: "home-end", type: "button", onclick: () => endJob(j) }, "End")));
+  }
+
+  function draw() {
+    // The rows are the runs that hold a slot: the ones running now and the
+    // ones waiting for a person. A finished run is news for the list
+    // below, not a row here.
+    const rows = jobs.filter((j) => HOLDING.has(j.state)).map(rowFor);
+    live.replaceChildren(
+      h("div", { class: "card-head" }, h("h2", {}, "Waiting or running")),
+      rows.length === 0
+        ? h("p", { class: "muted" }, "Nothing is running right now.")
+        : h("div", { class: "home-wait-list" }, ...rows));
+    const runs = jobs.slice()
+      .sort((x, y) => String(y.started || y.created || "").localeCompare(String(x.started || x.created || "")))
+      .slice(0, 6);
+    recent.replaceChildren(
+      h("div", { class: "card-head" }, h("h2", {}, "Recent activity"),
+        h("a", { class: "card-link", href: "#/runs" }, "All runs →")),
+      runs.length === 0
+        ? h("p", { class: "muted" }, "No runs yet: the first one you start lands here.")
+        : h("ul", { class: "home-recent-list" }, ...runs.map((j) => h("li", {},
+          h("span", { class: "dot " + jobDot(j.state), "aria-hidden": "true" }),
+          h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },
+            j.harness || j.id),
+          h("span", { class: "muted home-recent-detail" },
+            [j.runner, plainState(j.state)].filter(Boolean).join(" · ")),
+          h("span", { class: "muted home-recent-time" }, fmtWhen(j.started || j.created))))));
+  }
+
+  async function load() {
+    const [a, jb] = await Promise.allSettled([
+      api("GET", "/api/agents"),
+      api("GET", "/api/jobs").catch(() => ({ jobs: [] })),
+    ]);
+    agents = (a.status === "fulfilled" && a.value && a.value.agents) || [];
+    jobs = (jb.status === "fulfilled" && jb.value && jb.value.jobs) || [];
+    draw();
+  }
+
+  // set takes the answer the shell polls, so the rows stay true while the
+  // page stands open, as the owner Home's cards do.
+  function set(payload) {
+    agents = ((payload && payload.agents) || []);
+    draw();
+  }
+
+  return { root, load, set };
 }
 
 // confirmActions wires the confirmation dialog's three buttons. Start and
@@ -701,16 +802,6 @@ export function homeView(deps, opts) {
       : day.map((c, i) => (i * (w / (n - 1))).toFixed(1) + "," + y(c).toFixed(1)).join(" "));
     svg.append(line);
     return svg;
-  }
-
-  // jobDot is the colour of a run's state, in the sidebar's own mapping:
-  // yellow is "needs you" and nothing else - a run that is merely running is
-  // green, like every other run that is well.
-  function jobDot(state) {
-    if (state === "succeeded" || state === "running") return "g";
-    if (["failed", "timed_out", "over_budget", "cancelled"].includes(state)) return "r";
-    if (state === "awaiting_approval" || state === "needs_you") return "y";
-    return "n";
   }
 
   // drawRecent is the last few runs, newest first: the page's answer to

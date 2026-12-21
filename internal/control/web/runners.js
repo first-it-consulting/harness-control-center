@@ -168,9 +168,11 @@ export function runnerActionItems(ui, r, pending, after) {
   // belongs above that line, not under it with the things that end jobs.
   const items = [];
   if (st && st.killed) items.push({ label: "Accept jobs again", icon: "play", fn: act("resume", r.name + " accepts jobs again. Its schedules stay paused until you resume them.") });
-  if (r.installing && r.ssh) items.push({ label: "Show progress", icon: "external", primary: true, fn: () => installRunner(ui, r, update || (st && st.version), after) });
-  if (!r.installing && r.ssh && !pending && !st) items.push({ label: "Install Runner", icon: "plus", primary: true, fn: () => installRunner(ui, r, undefined, after) });
-  if (hasUpdateButton(r)) items.push({ label: "Update runner", icon: "up", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
+  // Installing and updating write to the machine: the remote listener
+  // refuses them, so a paired device's menu wears neither.
+  if (!ui.deviceName && r.installing && r.ssh) items.push({ label: "Show progress", icon: "external", primary: true, fn: () => installRunner(ui, r, update || (st && st.version), after) });
+  if (!ui.deviceName && !r.installing && r.ssh && !pending && !st) items.push({ label: "Install Runner", icon: "plus", primary: true, fn: () => installRunner(ui, r, undefined, after) });
+  if (!ui.deviceName && hasUpdateButton(r)) items.push({ label: "Update runner", icon: "up", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
   // Stopping is only an offer while there is something to stop: an idle
   // runner's menu wears the other rows and not this one.
   if (st && !st.killed && st.running + st.queued > 0) items.push({ label: "Stop all jobs", icon: "stop", danger: true, fn: act("kill", "Stopping every job on " + r.name + ".") });
@@ -443,7 +445,9 @@ export async function runnersView(ui) {
   // every runner has an Edit, so every row wears the dots.
   const menu = (s) => {
     const r = s.v || s.ref;
-    const items = [{
+    // Edit and Remove are writes the remote listener refuses, so a paired
+    // device's menu wears only what a device may do: stop, accept again.
+    const items = deviceName ? [] : [{
       label: "Edit", icon: "pencil",
       fn: () => { location.hash = "#/runner/" + encodeURIComponent(r.name) + "/settings"; },
     }];
@@ -456,7 +460,8 @@ export async function runnersView(ui) {
       else if (it.label === "Stop all jobs") items.push({ ...it, danger: false });
       else items.push(it);
     }
-    items.push({
+    if (deviceName && items.length === 0) return null;
+    if (!deviceName) items.push({
       label: "Remove", icon: "trash", danger: true,
       fn: async () => {
         if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
@@ -596,6 +601,9 @@ export async function runnersView(ui) {
   // while one does, the red and the reason when one failed - and the row's
   // click leaves it alone, as it leaves every button in a row alone.
   const updatePill = (s, up) => {
+    // Updating writes to the machine, so a paired device wears no pill:
+    // the version cell stays a plain version.
+    if (deviceName) return null;
     const phase = phaseOf(s);
     const name = s.ref.name;
     if (phase === "updating") {
@@ -737,7 +745,10 @@ export async function runnersView(ui) {
     h("div", { class: "head" },
       h("div", {}, h("h1", {}, "Runners"),
         h("p", { class: "muted" }, "A runner is a machine that starts the sandboxes. Each one has its own limits, images and blocked tools.")),
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: openAdd }, "+ Add runner"))),
+      // Adding a runner is a computer act: a paired device wears no button
+      // that the remote listener would refuse.
+      h("div", { class: "actions" },
+        deviceName ? null : h("button", { class: "primary", onclick: openAdd }, "+ Add runner"))),
     setupSlot,
     stats,
     table.el);
@@ -906,7 +917,7 @@ const stateKind = (s) => (s === "succeeded" ? "ok"
 // link named ("#/runner/<name>/images"); an unknown one falls back to the
 // first tab, as the router's parts are untrusted.
 export async function runnerView(ui, name, tab0) {
-  const { h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration } = ui;
+  const { h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName } = ui;
   let hosts = [];
   try {
     hosts = (await api("GET", "/api/ssh-hosts")).hosts;
@@ -926,9 +937,13 @@ export async function runnerView(ui, name, tab0) {
     return;
   }
 
+  // The Settings tab is a write (its save bar PUTs the runner's config), so
+  // a paired device wears the four tabs that only read; its runs and its
+  // blocked tools stay, and the blue box on the page says where changes
+  // happen.
   const TABS = [
     { id: "overview", label: "Overview" },
-    { id: "settings", label: "Settings" },
+    ...(deviceName ? [] : [{ id: "settings", label: "Settings" }]),
     { id: "blocked", label: "Blocked tools" },
     { id: "images", label: "Images & tools" },
     { id: "runs", label: "Runs" },

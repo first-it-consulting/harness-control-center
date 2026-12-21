@@ -635,8 +635,11 @@ export async function harnessPage(ui, name, tab0) {
         {
           key: "state",
           label: "State",
+          // Updating writes to the runner, so a paired device wears the
+          // words and not the way to do it.
           render: (v) => (v.version === newest ? h("span", { class: "ok-text" }, "newest")
-            : h("a", { class: "link-button", href: "#/harnesses/" + encodeURIComponent(page.name) + "/versions" }, "Update…")),
+            : ui.deviceName ? h("span", { class: "muted" }, "behind")
+              : h("a", { class: "link-button", href: "#/harnesses/" + encodeURIComponent(page.name) + "/versions" }, "Update…")),
         },
       ],
       rows: vs,

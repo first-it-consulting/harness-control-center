@@ -2,7 +2,7 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView, paintThenLoad } from "./agents.js";
-import { homeView, confirmBody, confirmActions, computerActCard } from "./home.js";
+import { homeView, confirmBody, confirmActions, computerActCard, deviceHomeView } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { runnersView, runnerView, runnerFields, updateTo, hasUpdateButton } from "./runners.js";
@@ -390,15 +390,16 @@ function route() {
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
     runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName }),
-    runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration }, n, t),
-    credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
-    models: () => modelsView({ h, api, set, show, fail, say, badge }),
-    mcpServers: () => mcpServersView({ h, api, set, show, fail, say }),
-    mcpServer: (n, t) => mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t),
+    runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName }, n, t),
+    credentials: (n) => (deviceName ? deviceWritePage("Secrets & variables")
+      : credentialsView({ h, api, set, show, fail, say, badge }, n)),
+    models: () => (deviceName ? deviceWritePage("Models") : modelsView({ h, api, set, show, fail, say, badge })),
+    mcpServers: () => (deviceName ? deviceWritePage("MCP servers") : mcpServersView({ h, api, set, show, fail, say })),
+    mcpServer: (n, t) => (deviceName ? deviceWritePage("MCP servers") : mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t)),
     harnesses: (n, t) => (n
-      ? harnessPage({ h, api, set, show, fail, say, crumb: (label) => shell.setBreadcrumb([{ label: "Setup" }, { label: "Harnesses", href: "#/harnesses" }, { label }]) }, n, t)
-      : harnessesView({ h, api, set, show, fail, say })),
-    network: () => networkView({ h, api, set, show, fail, say, badge }),
+      ? harnessPage({ h, api, set, show, fail, say, deviceName, crumb: (label) => shell.setBreadcrumb([{ label: "Setup" }, { label: "Harnesses", href: "#/harnesses" }, { label }]) }, n, t)
+      : harnessesView({ h, api, set, show, fail, say, deviceName })),
+    network: () => (deviceName ? deviceWritePage("Network") : networkView({ h, api, set, show, fail, say, badge })),
     tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
     schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
@@ -458,15 +459,23 @@ function confirmRun(check, o) {
   });
 }
 
-// homePage is the front page: one question, one box. A phone does not
-// get the question: creating and editing agents is a computer act.
+// homePage is the front page: one question, one box. A paired device does
+// not get the question: creating and editing agents is a computer act, so
+// its front page is what the device can do - watch and steer - under the
+// blue box that says where the changes happen.
 async function homePage() {
-  if (deviceName) {
-    show(computerActCard({ h }));
-    return;
-  }
   const root = h("div", {});
   show(root);
+  if (deviceName) {
+    const page = deviceHomeView({ h, api, say, fail, fmtWhen }, { root });
+    onPageLeave(shell.subscribeAgents((d) => page.set(d)));
+    try {
+      await page.load();
+    } catch (err) {
+      fail(err);
+    }
+    return;
+  }
   const page = homeView({
     h, api, say, fail, plural, badge, fmtTime, fmtWhen,
     openConfirm: homeConfirm,
@@ -941,6 +950,19 @@ const SETTINGS_PAGE = [
   ["runs", "All runs", "Every run on every runner, newest first — the plain table, for when something is odd."],
   ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
 ];
+
+// deviceWritePage is a Setup page whose whole content is a write the remote
+// listener refuses: on a paired device the page wears the one blue box that
+// says where the change happens, and no button that would fail. The pages
+// that only read (Tools, Runs, Schedules, the Harnesses list) stay as they
+// are; the runner's own page keeps its runs and loses its Settings tab.
+function deviceWritePage(title) {
+  return h("div", { class: "empty" },
+    h("h1", {}, title),
+    h("div", { class: "info-box" },
+      h("span", {}, "Changes are made on the computer the Control Center runs on.")),
+    h("a", { class: "button primary", href: "#/agents" }, "All agents"));
+}
 
 function settingsView() {
   if (deviceName) {
