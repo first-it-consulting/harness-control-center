@@ -1,0 +1,241 @@
+package control
+
+import (
+	"net/http"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v4"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
+)
+
+// The harness catalogue (harnesses.yaml, next to models.yaml) holds a
+// per-harness thinking-budget default. The Control Center resolves it into
+// a harness's spec.model.thinkingTokens before it checks, explains and
+// submits, so the runner and hcc explain see the effective budget. An
+// agent's own thinkingTokens always wins; a default that would break the
+// spec bounds, or reach maxOutputTokens, is not applied (the agent then
+// runs without a cap). The library file on disk is never rewritten.
+
+func iptr(n int) *int { return &n }
+
+// resolveHarness is a claude-code harness with a model and no budget.
+func resolveHarness(t *testing.T) *spec.Harness {
+	t.Helper()
+	h, err := spec.Parse([]byte(atEndpoint("worker", "http://lab.lan:11434")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// catalogWith is a catalogue holding one claude-code entry.
+func catalogWith(tokens *int) HarnessCatalog {
+	return HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode, ThinkingTokens: tokens}}}
+}
+
+func TestHarnessCatalogMissingFileUsesDefault(t *testing.T) {
+	ts := newTestServer(t)
+	cat, err := ts.s.loadHarnessCatalog()
+	if err != nil {
+		t.Fatalf("a missing catalogue must load: %v", err)
+	}
+	d, ok := cat.Defaults("claude-code")
+	if !ok {
+		t.Fatalf("the built-in catalogue has no claude-code: %+v", cat.Harnesses)
+	}
+	if d.ThinkingTokens == nil || *d.ThinkingTokens != 8000 {
+		t.Errorf("the built-in claude-code budget = %v, want 8000", d.ThinkingTokens)
+	}
+}
+
+func TestHarnessCatalogRejects(t *testing.T) {
+	cases := []struct{ name, doc string }{
+		{"unknown field", "harnesses:\n  - name: claude-code\n    thinkingTokens: 8000\n    bogus: 1\n"},
+		{"budget below the minimum", "harnesses:\n  - name: claude-code\n    thinkingTokens: 500\n"},
+		{"budget above the maximum", "harnesses:\n  - name: claude-code\n    thinkingTokens: 300000\n"},
+		{"duplicate harness", "harnesses:\n  - name: claude-code\n    thinkingTokens: 8000\n  - name: claude-code\n    thinkingTokens: 4000\n"},
+		{"unknown harness name", "harnesses:\n  - name: codex\n    thinkingTokens: 8000\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newTestServer(t)
+			if err := os.WriteFile(ts.s.harnessesPath(), []byte(tc.doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ts.s.loadHarnessCatalog(); err == nil {
+				t.Errorf("%s: the catalogue loaded without an error", tc.name)
+			}
+		})
+	}
+}
+
+func TestResolveAppliesDefault(t *testing.T) {
+	h := resolveHarness(t)
+	if applied := resolveHarnessDefaults(h, catalogWith(iptr(8000))); !applied {
+		t.Error("the default was not applied to an agent with no budget")
+	}
+	if h.Spec.Model.ThinkingTokens != 8000 {
+		t.Errorf("thinkingTokens = %d, want 8000", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+func TestResolveKeepsAgentValue(t *testing.T) {
+	h := resolveHarness(t)
+	h.Spec.Model.ThinkingTokens = 2048
+	if applied := resolveHarnessDefaults(h, catalogWith(iptr(8000))); applied {
+		t.Error("the catalogue overrode the agent's own budget")
+	}
+	if h.Spec.Model.ThinkingTokens != 2048 {
+		t.Errorf("thinkingTokens = %d, want the agent's 2048", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+func TestResolveSkipsWhenOverMaxOutput(t *testing.T) {
+	h := resolveHarness(t)
+	h.Spec.Model.MaxOutputTokens = 4000
+	if applied := resolveHarnessDefaults(h, catalogWith(iptr(8000))); applied {
+		t.Error("a default reaching maxOutputTokens was applied")
+	}
+	if h.Spec.Model.ThinkingTokens != 0 {
+		t.Errorf("thinkingTokens = %d, want 0 (not applied)", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+func TestResolveZeroMeansNoCap(t *testing.T) {
+	h := resolveHarness(t)
+	if applied := resolveHarnessDefaults(h, catalogWith(iptr(0))); applied {
+		t.Error("a zero default was applied as a cap")
+	}
+	if h.Spec.Model.ThinkingTokens != 0 {
+		t.Errorf("thinkingTokens = %d, want 0", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+// TestRunSubmitsResolvedBudget checks the document s.run hands the runner
+// carries the resolved budget: with no catalogue file the built-in default
+// (8000) reaches a claude-code agent that asked for none.
+func TestRunSubmitsResolvedBudget(t *testing.T) {
+	ts := newTestServer(t)
+	doc := ts.s.applyHarnessDefaults([]byte(atEndpoint("worker", "http://lab.lan:11434")))
+	h, err := spec.Parse(doc)
+	if err != nil {
+		t.Fatalf("the resolved document does not parse: %v", err)
+	}
+	if h.Spec.Model.ThinkingTokens != 8000 {
+		t.Errorf("the runner would get thinkingTokens %d, want 8000", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+func TestExplainShowsHarnessBudget(t *testing.T) {
+	ts := newTestServer(t)
+	doc := ts.s.applyHarnessDefaults([]byte(atEndpoint("worker", "http://lab.lan:11434")))
+	chk, _ := checkHarness(string(doc))
+	explained := strings.Join(chk.Explain, "\n")
+	if !strings.Contains(explained, "up to 8,000 tokens per answer") {
+		t.Errorf("the explanation lost the budget:\n%s", explained)
+	}
+	if !strings.Contains(explained, "Claude Code") {
+		t.Errorf("the explanation does not name the harness as the budget's source:\n%s", explained)
+	}
+
+	// With no cap in the catalogue, the explanation says the harness decides.
+	if err := os.WriteFile(ts.s.harnessesPath(), []byte("harnesses:\n  - name: claude-code\n    thinkingTokens: 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc = ts.s.applyHarnessDefaults([]byte(atEndpoint("worker", "http://lab.lan:11434")))
+	chk, _ = checkHarness(string(doc))
+	explained = strings.Join(chk.Explain, "\n")
+	if !strings.Contains(explained, "decides") {
+		t.Errorf("with no cap the explanation does not say the harness decides:\n%s", explained)
+	}
+}
+
+// TestHarnessDefaultsRoundTrip guards the resolution's safety: the document
+// applyHarnessDefaults marshals must parse back to the very same harness,
+// so the runner runs what the Control Center checked and explained.
+func TestHarnessDefaultsRoundTrip(t *testing.T) {
+	h := resolveHarness(t)
+	h.Spec.Model.ThinkingTokens = 8000
+	data, err := yaml.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := spec.Parse(data)
+	if err != nil {
+		t.Fatalf("the resolved document does not parse back: %v", err)
+	}
+	if !reflect.DeepEqual(h, again) {
+		t.Errorf("marshal/parse changed the harness:\nbefore %+v\nafter  %+v", h, again)
+	}
+}
+
+// TestCheckEndpointResolvesBudget pins the wiring through the HTTP layer:
+// POST /api/check resolves the catalogue's thinking budget into the harness
+// it explains, so the check a person reviews before a run names the budget
+// the run would use. Without the resolution wired into checkDoc the harness
+// would explain as uncapped instead, and this would not find the budget.
+func TestCheckEndpointResolvesBudget(t *testing.T) {
+	ts := newTestServer(t)
+	var c Check
+	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": atEndpoint("worker", "http://lab.lan:11434")}, &c)
+	if !c.Valid {
+		t.Fatalf("the harness did not check: %v", c.Errors)
+	}
+	if explained := strings.Join(c.Explain, "\n"); !strings.Contains(explained, "up to 8,000 tokens per answer") {
+		t.Errorf("the check did not resolve the budget:\n%s", explained)
+	}
+}
+
+// harnessCatalogEntry is one entry of the GET /api/harness-catalog answer.
+type harnessCatalogEntry struct {
+	Name           string `json:"name"`
+	DisplayName    string `json:"displayName"`
+	ThinkingTokens int    `json:"thinkingTokens"`
+}
+
+// TestHarnessCatalogGetAnswers lists the built-in catalogue: the one
+// harness hcc can run, with its budget and the name a person reads.
+func TestHarnessCatalogGetAnswers(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct {
+		Harnesses []harnessCatalogEntry `json:"harnesses"`
+	}
+	if code := ts.do(http.MethodGet, "/api/harness-catalog", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/harness-catalog = %d", code)
+	}
+	if len(out.Harnesses) != 1 || out.Harnesses[0].Name != "claude-code" {
+		t.Fatalf("the catalogue is %+v", out.Harnesses)
+	}
+	if out.Harnesses[0].DisplayName != "Claude Code" || out.Harnesses[0].ThinkingTokens != 8000 {
+		t.Errorf("the built-in entry = %+v", out.Harnesses[0])
+	}
+}
+
+// TestHarnessCatalogPutSavesAndValidates: a save writes the budget and the
+// next read shows it; a budget the spec would reject is refused and leaves
+// the file alone.
+func TestHarnessCatalogPutSavesAndValidates(t *testing.T) {
+	ts := newTestServer(t)
+	var out map[string]any
+	if code := ts.do(http.MethodPut, "/api/harness-catalog/claude-code", map[string]any{"thinkingTokens": 999999}, &out); code != http.StatusBadRequest {
+		t.Errorf("PUT with an out-of-range budget = %d, want 400", code)
+	}
+	if _, err := ts.s.loadHarnessCatalog(); err != nil {
+		t.Fatalf("a refused save must not write the file: %v", err)
+	}
+	if code := ts.do(http.MethodPut, "/api/harness-catalog/claude-code", map[string]any{"thinkingTokens": 4096}, &out); code != http.StatusOK {
+		t.Fatalf("PUT = %d: %v", code, out)
+	}
+	cat, err := ts.s.loadHarnessCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := cat.Defaults("claude-code")
+	if !ok || d.ThinkingTokens == nil || *d.ThinkingTokens != 4096 {
+		t.Errorf("the saved budget did not stick: %+v", cat.Harnesses)
+	}
+}

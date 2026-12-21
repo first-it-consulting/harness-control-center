@@ -160,6 +160,9 @@ type Server struct {
 
 	// modelsMu serializes the model catalog's reads and writes.
 	modelsMu sync.Mutex
+	// harnessMu serializes the harness catalogue's load-modify-saves, so
+	// two tabs saving different harness budgets cannot lose one another's.
+	harnessMu sync.Mutex
 	// priceMu guards priceCache: what each provider last listed and the
 	// prices it reported with them (ADR-0030). In memory only, like the
 	// seen map: a restart forgets and the next listing fills it again.
@@ -281,6 +284,10 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/harnesses/{name}", s.harness)
 	mux.HandleFunc("PUT /api/harnesses", s.saveHarness)
 	mux.HandleFunc("DELETE /api/harnesses/{name}", s.deleteHarness)
+	// The harness catalogue (harnesses.yaml): per-harness defaults such as
+	// the thinking budget. Distinct from /api/harnesses, the agent library.
+	mux.HandleFunc("GET /api/harness-catalog", s.harnessCatalogGet)
+	mux.HandleFunc("PUT /api/harness-catalog/{name}", s.harnessCatalogPut)
 	mux.HandleFunc("GET /api/runners/{runner}/credentials", s.credentialList)
 	mux.HandleFunc("GET /api/runners/{runner}/tools/available", s.toolsAvailable)
 	mux.HandleFunc("PUT /api/runners/{runner}/credentials/{name}", s.credentialSet)
@@ -1388,6 +1395,9 @@ func (s *Server) checkDoc(yamlDoc string) Check {
 	if err != nil {
 		return Check{Errors: []string{err.Error()}}
 	}
+	// The check must show the budget a run would use: the harness
+	// catalogue's thinking default resolved in, as s.run resolves it.
+	resolved = s.applyHarnessDefaults(resolved)
 	// The errors name a server by its name, never by its raw spec path:
 	// the person reads "MCP server svc-001", not "spec.mcp.servers[0]".
 	names := mcpNames([]byte(yamlDoc))
@@ -1547,6 +1557,10 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	// The harness catalogue's thinking budget is resolved into the document
+	// before it is checked, explained and handed to the runner, so all three
+	// see the effective budget. The library file on disk is never rewritten.
+	resolved = s.applyHarnessDefaults(resolved)
 	chk, h := checkHarness(string(resolved))
 	if !chk.Valid {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the harness is not valid", "check": chk})

@@ -332,6 +332,16 @@ func isPrivateHost(host string) bool {
 	return spec.IsPrivateName(strings.ToLower(host))
 }
 
+// HarnessDisplayName is a harness's name as a person reads it: the runtime
+// key ("claude-code") becomes the product name ("Claude Code"). An unknown
+// runtime is shown as it is, never guessed.
+func HarnessDisplayName(name string) string {
+	if name == spec.RuntimeClaudeCode {
+		return "Claude Code"
+	}
+	return name
+}
+
 // Explain describes in plain language what the harness can do. It is
 // shown to the user before every start and must stay understandable
 // for someone who has never read the spec.
@@ -361,8 +371,11 @@ func (e *Engine) Explain() []string {
 		if m.MaxOutputTokens > 0 {
 			line += " Each answer is at most " + groupDigits(int64(m.MaxOutputTokens)) + " tokens long."
 		}
-		if m.ThinkingTokens > 0 {
-			line += " It may think for up to " + groupDigits(int64(m.ThinkingTokens)) + " tokens per answer (they count toward the budget)."
+		switch {
+		case m.ThinkingTokens > 0:
+			line += " It may think for up to " + groupDigits(int64(m.ThinkingTokens)) + " tokens per answer, a limit " + HarnessDisplayName(s.Runtime) + " applies (they count toward the budget)."
+		default:
+			line += " It may think as much as " + HarnessDisplayName(s.Runtime) + " decides (they count toward the budget)."
 		}
 		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
 			line += " UNENCRYPTED: prompts, code and the credential cross the network in clear text."
