@@ -501,7 +501,15 @@ a.card:hover { border-color: var(--muted); }
 .info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 16px 20px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .info-box b { color: #e6e7ea; font-size: 14px; }
 .harnesses-name { display: flex; flex-direction: column; gap: 2px; }
-.harnesses-versions { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+/* The by-line sits right under the name, as the mockup draws it: the .small
+   margin would push it a third of a line lower. */
+.harnesses-name .small { margin: 0; }
+/* The version column wears the table's own weight: the mockup writes it in
+   ordinary words, not in bold. */
+.harnesses-versions { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 400; }
+/* The mockup's rows are tighter than the system table's: 8 px of vertical
+   padding per cell, so a row stands about 59 px tall as the mockup draws it. */
+.harnesses-root .table-wrap table.list-table td { padding-block: 8px; }
 /* A runner behind the newest version: the amber line the mockup draws, so
    "update ready" reads at a glance and the newest needs no colour. */
 .harnesses-behind { color: #f0b45a; }

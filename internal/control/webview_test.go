@@ -5645,6 +5645,10 @@ const behind = byTag(row, "span").find((s) => cls(s).includes("harnesses-behind"
 if (!behind || !hasText(behind, "local · 2.1.310 – update ready")) {
   throw new Error("the runner behind the newest wears no amber update line: " + row.textContent);
 }
+// The newest version wears a plain span of its own, at the table's weight:
+// with two runners on two versions the column must not bold the whole cell.
+const newest = byTag(row, "span").find((s) => hasText(s, "qa-p2 · 2.1.353") && !cls(s).includes("harnesses-behind"));
+if (!newest) throw new Error("the newest version wears no plain span: " + row.textContent);
 // The defaults wear the engine's format under a de locale.
 if (!hasText(row, "Thinking max 8,000")) throw new Error("the row does not show the thinking default: " + row.textContent);
 if (hasText(row, "Thinking max 8.000")) throw new Error("the defaults wear the owner's locale: " + row.textContent);
