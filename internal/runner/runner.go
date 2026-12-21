@@ -70,6 +70,9 @@ type Config struct {
 	// without them the update door answers 501.
 	HarnessBuilder HarnessBuilder
 	HarnessSwap    HarnessSwap
+	// HarnessUpdateEvents receives every state change of every update:
+	// tests read the states off it instead of polling the status.
+	HarnessUpdateEvents chan HarnessUpdate
 	// ToolSources are the on-demand sources by image name (ADR-0026):
 	// the https mirror and the pinned keys a package not in the catalog
 	// is fetched and verified from. ToolCache is where fetched packages

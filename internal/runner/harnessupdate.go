@@ -61,6 +61,15 @@ type HarnessBuilder func(image, version, integrity string, rollback bool) (entri
 // HarnessSwap puts the staged image in place of the live one.
 type HarnessSwap func(staging, image string) error
 
+// notify hands one state change to the events channel when a runner
+// carries one: tests read the states off a channel instead of polling.
+func (r *Runner) notify(st HarnessUpdate) {
+	if r.cfg.HarnessUpdateEvents == nil {
+		return
+	}
+	r.cfg.HarnessUpdateEvents <- st
+}
+
 // StartHarnessUpdate begins an update (or a rollback) of an image in the
 // background: the image wears "building" while the builder runs, "waiting"
 // while jobs still boot from it, then "ready" with the version it landed
@@ -87,22 +96,33 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		r.updateMu.Unlock()
 		return fmt.Errorf("%w for %q", ErrAlreadyBuilding, image)
 	}
-	r.updates[image] = HarnessUpdate{State: HarnessUpdateBuilding, At: time.Now()}
+	st := HarnessUpdate{State: HarnessUpdateBuilding, At: time.Now()}
+	r.updates[image] = st
 	r.updateMu.Unlock()
+	r.notify(st)
 	go func() {
 		entries, staging, err := r.cfg.HarnessBuilder(image, version, integrity, rollback)
 		r.updateMu.Lock()
 		if err != nil {
-			r.updates[image] = HarnessUpdate{State: HarnessUpdateFailed, Detail: err.Error(), At: time.Now()}
+			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: err.Error(), At: time.Now()}
+			r.updates[image] = st
 			r.updateMu.Unlock()
+			r.notify(st)
 			return
 		}
 		r.updateMu.Unlock()
-		// The build ran alongside the jobs; the swap waits for them.
+		// The build ran alongside the jobs; the swap waits for them. The
+		// hold goes on before the wait, so a job that starts in the gap
+		// between the last check and the swap is held like the rest.
+		r.swapMu.Lock()
+		r.swapping[image] = true
+		r.swapMu.Unlock()
 		for n := r.jobsUsingImage(image); n > 0; n = r.jobsUsingImage(image) {
+			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: fmt.Sprintf("waits for %d running jobs", n), At: time.Now()}
 			r.updateMu.Lock()
-			r.updates[image] = HarnessUpdate{State: HarnessUpdateWaiting, Detail: fmt.Sprintf("waits for %d running jobs", n), At: time.Now()}
+			r.updates[image] = st
 			r.updateMu.Unlock()
+			r.notify(st)
 			time.Sleep(updatePoll)
 		}
 		r.swapMu.Lock()
@@ -114,11 +134,14 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		r.swapMu.Unlock()
 		r.updateMu.Lock()
 		if serr != nil {
-			r.updates[image] = HarnessUpdate{State: HarnessUpdateFailed, Detail: serr.Error(), At: time.Now()}
+			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: serr.Error(), At: time.Now()}
+			r.updates[image] = st
 			r.updateMu.Unlock()
+			r.notify(st)
 			return
 		}
-		r.updates[image] = HarnessUpdate{State: HarnessUpdateReady, Detail: version, At: time.Now()}
+		st := HarnessUpdate{State: HarnessUpdateReady, Detail: version, At: time.Now()}
+		r.updates[image] = st
 		// The next job sees the manifest the new image carries; the jobs
 		// already running keep the version they were submitted with.
 		r.harnessMu.Lock()
@@ -128,6 +151,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		r.cfg.Harnesses[image] = entries
 		r.harnessMu.Unlock()
 		r.updateMu.Unlock()
+		r.notify(st)
 		r.dispatch() // the jobs held across the swap may start now
 	}()
 	return nil

@@ -28,10 +28,12 @@ type updateResult struct {
 // while one is building is refused.
 func TestHarnessUpdateState(t *testing.T) {
 	gate := make(chan updateResult, 4)
+	events := make(chan HarnessUpdate, 8)
 	var calls []string
 	r, err := New(Config{
-		Provider: &fakeProvider{},
-		Images:   []string{"base", "claude-code"},
+		HarnessUpdateEvents: events,
+		Provider:            &fakeProvider{},
+		Images:              []string{"base", "claude-code"},
 		Harnesses: map[string][]HarnessVersion{
 			"claude-code": {{Name: "claude-code", Version: "2.1.310"}},
 		},
@@ -65,7 +67,7 @@ func TestHarnessUpdateState(t *testing.T) {
 	}
 
 	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}}
-	waitUpdateState(t, r, "ready")
+	readState(t, events, "ready")
 	st := r.Status().HarnessUpdates["claude-code"]
 	if st.Detail != "2.1.353" {
 		t.Fatalf("the ready state says %q, not the version", st.Detail)
@@ -79,7 +81,7 @@ func TestHarnessUpdateState(t *testing.T) {
 		t.Fatalf("starting the rollback: %v", err)
 	}
 	gate <- updateResult{err: errors.New("no previous image")}
-	waitUpdateState(t, r, "failed")
+	readState(t, events, "failed")
 	if st := r.Status().HarnessUpdates["claude-code"]; st.Detail == "" {
 		t.Fatal("the failed state wears no reason")
 	}
@@ -105,16 +107,16 @@ func TestHarnessUpdateWithoutBuilder(t *testing.T) {
 	}
 }
 
-func waitUpdateState(t *testing.T, r *Runner, want string) {
+// waitState reads states off the runner's events channel until one wears
+// want: the test never polls a clock or a deadline.
+func readState(t *testing.T, events chan HarnessUpdate, want string) HarnessUpdate {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if st := r.Status().HarnessUpdates["claude-code"]; st.State == want {
-			return
+	for {
+		st := <-events
+		if st.State == want {
+			return st
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("the update never reached %q: %+v", want, r.Status().HarnessUpdates["claude-code"])
 }
 
 func boolStr(b bool) string {
@@ -154,15 +156,19 @@ func TestHarnessUpdateRejectsBadIntegrity(t *testing.T) {
 // it is held (queued) across the few ms of the swap.
 func TestHarnessUpdateWaitsAndHolds(t *testing.T) {
 	gate := make(chan updateResult, 2)
+	events := make(chan HarnessUpdate, 8)
 	swapGate := make(chan struct{})
+	swapEntered := make(chan struct{}, 1)
 	r, err := New(Config{
-		Provider: &fakeProvider{},
-		Images:   []string{"claude-code"},
+		Provider:            &fakeProvider{},
+		Images:              []string{"claude-code"},
+		HarnessUpdateEvents: events,
 		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
 			res := <-gate
 			return res.entries, "staging", res.err
 		},
 		HarnessSwap: func(string, string) error {
+			swapEntered <- struct{}{}
 			<-swapGate
 			return nil
 		},
@@ -183,8 +189,7 @@ func TestHarnessUpdateWaitsAndHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}}
-	waitUpdateState(t, r, "waiting")
-	if st := r.Status().HarnessUpdates["claude-code"]; !strings.Contains(st.Detail, "waits for 1 running jobs") {
+	if st := readState(t, events, "waiting"); !strings.Contains(st.Detail, "waits for 1 running jobs") {
 		t.Fatalf("the waiting state says %q", st.Detail)
 	}
 
@@ -192,13 +197,7 @@ func TestHarnessUpdateWaitsAndHolds(t *testing.T) {
 	r.mu.Lock()
 	delete(r.jobs, "j1")
 	r.mu.Unlock()
-	deadline := time.Now().Add(5 * time.Second)
-	for !r.imageSwapping("claude-code") && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !r.imageSwapping("claude-code") {
-		t.Fatal("the swap never started after the last job ended")
-	}
+	<-swapEntered
 	r.mu.Lock()
 	r.queue = append(r.queue, &job{Job: Job{ID: "j2", State: StateQueued}, spec: sandbox.Spec{Image: "claude-code"}})
 	r.mu.Unlock()
@@ -215,5 +214,5 @@ func TestHarnessUpdateWaitsAndHolds(t *testing.T) {
 	r.queue = nil
 	r.mu.Unlock()
 	close(swapGate)
-	waitUpdateState(t, r, "ready")
+	readState(t, events, "ready")
 }
