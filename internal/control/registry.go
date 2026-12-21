@@ -109,6 +109,20 @@ func fetchRegistry(pkg string) (registryRelease, error) {
 	return parseRegistryPackument(b)
 }
 
+// platformPackage names the npm package the images build from for one
+// architecture: the runtime package with the platform suffix the musl
+// images use. The main package's checksum is not the tarball's - the build
+// fetches the platform one - so the update sends this package's integrity.
+func platformPackage(pkg, arch string) (string, bool) {
+	switch arch {
+	case "arm64":
+		return pkg + "-linux-arm64-musl", true
+	case "amd64":
+		return pkg + "-linux-x64-musl", true
+	}
+	return "", false
+}
+
 // registryIntegrityFor returns the integrity the registry recorded for one
 // exact version. A rollback names the version the image already carries,
 // which is not the newest one, so the newest release's checksum would be

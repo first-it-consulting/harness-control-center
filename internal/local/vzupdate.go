@@ -64,10 +64,28 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	cmd.Env = append(os.Environ(), "CC_VERSION="+version, "CC_INTEGRITY="+integrity)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		if strings.Contains(string(out), "needs Docker") {
+		// The state, the event log and the readers wear one plain sentence;
+		// the script's own tail goes to the runner's log and nowhere else.
+		raw := tailOf(string(out))
+		switch {
+		case strings.Contains(string(out), "needs Docker"):
 			return "", nil, errors.New("docker is not running; start Docker Desktop and try again")
+		case strings.Contains(string(out), "CHECKSUM MISMATCH"):
+			return "", nil, &runner.UpdateBuildError{
+				Mapped: "the downloaded package does not match the registry's checksum; nothing was changed",
+				Raw:    raw,
+			}
+		case strings.Contains(string(out), "curl:"):
+			return "", nil, &runner.UpdateBuildError{
+				Mapped: "the package could not be downloaded: " + firstLineOf(string(out), "curl:"),
+				Raw:    raw,
+			}
+		default:
+			return "", nil, &runner.UpdateBuildError{
+				Mapped: fmt.Sprintf("the image build failed (%v); see the runner log", err),
+				Raw:    raw,
+			}
 		}
-		return "", nil, fmt.Errorf("the image build failed: %w: %s", err, tailOf(string(out)))
 	}
 	src := filepath.Join(staging, image)
 	st, err := os.Stat(src)
@@ -146,6 +164,21 @@ func PreviousHarnessVersion(imageRoot, image string) (string, bool) {
 // readImageManifest returns what the image's harnesses.json reports.
 func readImageManifest(dir string) ([]runner.HarnessVersion, error) {
 	return runnerd.ReadHarnessManifest(filepath.Join(dir, "rootfs.ext4"))
+}
+
+// firstLineOf returns the first line of s that contains mark, trimmed and
+// cut short: the reason a download failed, in one line for a status.
+func firstLineOf(s, mark string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, mark) {
+			line = strings.TrimSpace(line)
+			if len(line) > 200 {
+				line = line[:200]
+			}
+			return line
+		}
+	}
+	return "unknown reason"
 }
 
 // tailOf keeps the last of a build's output: the reason a build failed is

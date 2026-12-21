@@ -2,9 +2,11 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 )
 
 // httptestServer answers body to every registry request.
@@ -63,6 +66,7 @@ func TestHarnessUpdateRoute(t *testing.T) {
 func TestHarnessCatalogUpdateValidation(t *testing.T) {
 	ts := newTestServer(t)
 	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	sayInfo(t, ts, RunnerRef{Name: "agent", SSH: "host"})
 	for _, tc := range []struct {
 		name string
 		body any
@@ -186,6 +190,36 @@ func (f *updateFake) release(context.Context, string, string) error {
 
 // wire points a test server's installer at the fake, both the ssh side and
 // the runner's hold.
+// infoSocket answers the runner's /v1/info over a unix socket: a test that
+// cannot spawn ssh can still tell the update the runner's architecture.
+func infoSocket(t *testing.T) string {
+	t.Helper()
+	// A short path: the unix socket's limit is the length of its whole
+	// path, and the test's temp dir is already long.
+	path := filepath.Join(os.TempDir(), fmt.Sprintf("hccinf%d.sock", time.Now().UnixNano()))
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/info" {
+			_ = json.NewEncoder(w).Encode(runner.Status{Target: "server:host", Arch: "amd64"})
+			return
+		}
+		http.NotFound(w, r)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return path
+}
+
+// sayInfo gives an ssh runner's door a test double that answers /v1/info.
+func sayInfo(t *testing.T, ts *testServer, ref RunnerRef) {
+	t.Helper()
+	ts.s.clients[ref] = runnerd.NewUnixClient(infoSocket(t))
+}
+
 func (f *updateFake) wire(ts *testServer) {
 	ts.s.installs.findSource = func() (string, error) { return "/src/hcc", nil }
 	ts.s.installs.runCommand = f.runCommand
@@ -216,6 +250,7 @@ func TestHarnessUpdateSSHOrder(t *testing.T) {
 	}}
 	fake.wire(ts)
 	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	sayInfo(t, ts, RunnerRef{Name: "agent", SSH: "host"})
 
 	var out runnerInstallState
 	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
@@ -249,6 +284,7 @@ func TestHarnessUpdateSSHReleasesOnFailure(t *testing.T) {
 	fake := &updateFake{failStage: "swap"}
 	fake.wire(ts)
 	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	sayInfo(t, ts, RunnerRef{Name: "agent", SSH: "host"})
 
 	var out runnerInstallState
 	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
@@ -269,6 +305,7 @@ func TestHarnessUpdateSSHReleasesOnFailure(t *testing.T) {
 	stuck.wire(ts2)
 	ts2.s.installs.updateTimeout = 50 * time.Millisecond
 	ts2.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	sayInfo(t, ts2, RunnerRef{Name: "agent", SSH: "host"})
 	if code := ts2.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
 		t.Fatalf("update: %d %v", code, out)
 	}
@@ -315,6 +352,7 @@ func TestHarnessUpdateSSHWithoutAHold(t *testing.T) {
 	fake.wire(ts)
 	ts.s.installs.holdImage = func(context.Context, string, string) error { return errUnreachable }
 	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	sayInfo(t, ts, RunnerRef{Name: "agent", SSH: "host"})
 
 	var out runnerInstallState
 	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
@@ -341,6 +379,7 @@ func TestHarnessUpdateSSHNeedsAPassword(t *testing.T) {
 	fake := &updateFake{failStage: "build", exit96: true}
 	fake.wire(ts)
 	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	sayInfo(t, ts, RunnerRef{Name: "agent", SSH: "host"})
 
 	var out runnerInstallState
 	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
@@ -368,6 +407,7 @@ func TestHarnessUpdateOverSSH(t *testing.T) {
 	f.wire(ts)
 	ts.s.installs.runCommand = fake.run
 	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	sayInfo(t, ts, RunnerRef{Name: "agent", SSH: "host"})
 
 	var out runnerInstallState
 	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
@@ -528,5 +568,63 @@ func TestRegistryIntegrityFor(t *testing.T) {
 	}
 	if _, err := registryIntegrityFor("@anthropic-ai/claude-code", "9.9.9"); err == nil {
 		t.Error("a version the registry does not have answers an integrity")
+	}
+}
+
+// The update sends the platform package's integrity, not the main
+// package's: the build fetches the platform tarball and refuses the main
+// package's checksum. Both architectures are covered, because the platform
+// package follows the architecture the runner reports.
+func TestHarnessUpdateSendsPlatformIntegrity(t *testing.T) {
+	armSum := "sha512-" + strings.Repeat("A", 86) + "=="
+	x64Sum := "sha512-" + strings.Repeat("B", 86) + "=="
+	pack := func(sum string) string {
+		return `{"dist-tags":{"latest":"2.1.354"},"time":{"2.1.354":"2026-12-20T10:00:00.000Z"},` +
+			`"versions":{"2.1.353":{"dist":{"integrity":"` + oldSum + `"}},"2.1.354":{"dist":{"integrity":"` + sum + `"}}}}`
+	}
+	packs := map[string]string{
+		"/@anthropic-ai/claude-code":                  pack(newSum),
+		"/@anthropic-ai/claude-code-linux-arm64-musl": pack(armSum),
+		"/@anthropic-ai/claude-code-linux-x64-musl":   pack(x64Sum),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := packs[r.URL.Path]; ok {
+			_, _ = io.WriteString(w, p)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	pointRegistry(t, srv.URL+"/")
+
+	ts := newTestServer(t)
+	for _, c := range []struct{ runner, arch, want string }{
+		{"mac-x64", "amd64", x64Sum},
+		{"mac-arm", "arm64", armSum},
+	} {
+		got := make(chan string, 4)
+		sock := startRunnerTuned(t, func(cfg runner.Config) runner.Config {
+			cfg.Arch = c.arch
+			cfg.HarnessBuilder = func(_ string, version, integrity string, _ bool) ([]runner.HarnessVersion, string, error) {
+				got <- integrity
+				return []runner.HarnessVersion{{Name: "claude-code", Version: version}}, "staging", nil
+			}
+			cfg.HarnessSwap = func(string, string) error { return nil }
+			return cfg
+		})
+		ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: c.runner, Socket: sock}, nil)
+		var out map[string]any
+		if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update",
+			map[string]any{"runner": c.runner, "action": "update"}, &out); code != http.StatusAccepted {
+			t.Fatalf("%s: %d %v", c.runner, code, out)
+		}
+		select {
+		case i := <-got:
+			if i != c.want {
+				t.Fatalf("%s: the update sent %q, want the platform package's %q", c.runner, i, c.want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the builder never ran", c.runner)
+		}
 	}
 }

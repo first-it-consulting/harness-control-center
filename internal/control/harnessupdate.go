@@ -81,24 +81,29 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), runnerTimeout)
 	defer cancel()
 
-	// A runner reached over ssh has one target, the one an install gives
-	// it; any other runner is asked, both for its target and - on a
-	// rollback - for the version its image carries.
-	target, installed := "server:"+ref.Name, ""
-	if ref.SSH == "" {
-		c, err := s.client(ref.Name)
-		if err != nil {
-			writeError(w, http.StatusNotFound, err)
-			return
-		}
-		st, err := c.Info(ctx)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err)
-			return
-		}
-		target, installed = st.Target, harnessVersionOf(st, name)
+	// The runner is asked, ssh or not: its target says how the update
+	// reaches it, its architecture says which platform package the build
+	// fetches, and on a rollback its manifest says the version the image
+	// carries.
+	c, err := s.client(ref.Name)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err)
+		return
 	}
+	st, err := c.Info(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	target, installed := st.Target, harnessVersionOf(st, name)
 	route := harnessUpdateRoute(target)
+	// The build fetches the platform package, not the main one: the
+	// integrity sent must be the tarball's, or the fetch refuses it.
+	pk, ok := platformPackage(pkg, st.Arch)
+	if !ok {
+		writeError(w, http.StatusBadGateway, fmt.Errorf("%s reports the architecture %q, which has no platform package", ref.Name, st.Arch))
+		return
+	}
 
 	var version, integrity string
 	switch {
@@ -113,28 +118,26 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 		// The runner's door takes a version and an integrity even for a
 		// rollback, and the newest release's checksum would be the wrong
 		// answer for the version the image carries.
-		i, err := registryIntegrityFor(pkg, installed)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err)
-			return
-		}
-		version, integrity = installed, i
+		version = installed
 	default:
 		rel, err := registryReleaseFor(pkg)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err)
 			return
 		}
-		version, integrity = rel.Version, rel.Checksum
+		version = rel.Version
+	}
+	if version != "" {
+		i, err := registryIntegrityFor(pk, version)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		integrity = i
 	}
 
 	if route == "ssh" {
 		s.harnessUpdateOverSSH(w, ref, name, version, integrity, req.Action == "rollback")
-		return
-	}
-	c, err := s.client(ref.Name)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err)
 		return
 	}
 	// The name is empty: the Control Center's sessions carry an opaque id

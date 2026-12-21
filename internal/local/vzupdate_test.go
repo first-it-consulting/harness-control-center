@@ -1,11 +1,14 @@
 package local
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
 
 func sumFor(c string) string { return "sha512-" + strings.Repeat(c, 86) + "==" }
@@ -155,5 +158,34 @@ func TestPreviousHarnessVersion(t *testing.T) {
 	v, ok := PreviousHarnessVersion(root, "claude-code")
 	if !ok || v != "2.1.352" {
 		t.Fatalf("the previous image reports %q, %v", v, ok)
+	}
+}
+
+// A failed build wears one plain sentence in the state and the event log;
+// the script's own tail is kept for the runner's log and nowhere else.
+func TestBuildHarnessImageFailureWords(t *testing.T) {
+	cases := []struct{ script, want string }{
+		{`#!/bin/sh
+echo "== fetching x"
+echo "curl: (22) The requested URL returned error: 404"
+exit 22`, "the package could not be downloaded: curl: (22) The requested URL returned error: 404"},
+		{`#!/bin/sh
+echo "CHECKSUM MISMATCH for x"
+exit 1`, "the downloaded package does not match the registry's checksum; nothing was changed"},
+		{`#!/bin/sh
+echo "make: *** [image] Error 1"
+exit 2`, "the image build failed (exit status 2); see the runner log"},
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		script := fakeScript(t, c.script)
+		_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false)
+		var be *runner.UpdateBuildError
+		if !errors.As(err, &be) || be.Mapped != c.want {
+			t.Fatalf("the failure wears %v, want %q", err, c.want)
+		}
+		if be.Raw == "" {
+			t.Fatalf("the failure keeps no raw tail: %+v", be)
+		}
 	}
 }

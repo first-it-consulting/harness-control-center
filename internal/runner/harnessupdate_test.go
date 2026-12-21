@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ var (
 	sum353 = "sha512-" + "A" + strings.Repeat("B", 85) + "=="
 	sum354 = "sha512-" + "C" + strings.Repeat("D", 85) + "=="
 	sum310 = "sha512-" + "E" + strings.Repeat("F", 85) + "=="
+	sum352 = "sha512-" + "G" + strings.Repeat("H", 85) + "=="
 )
 
 // updateResult is what a fake HarnessBuilder hands back when it finishes.
@@ -582,5 +584,60 @@ func TestHarnessPrevReported(t *testing.T) {
 	})
 	if got := plain.Status().HarnessPrev; len(got) != 0 {
 		t.Fatalf("a runner without the hook reports %+v", got)
+	}
+}
+
+// The event log survives a restart: it is kept beside the runner's state,
+// append-only, so a runner that came back still says who moved the image.
+func TestHarnessUpdateEventsSurviveARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update-events.jsonl")
+	events := make(chan HarnessUpdate, 4)
+	mk := func() *Runner {
+		r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"},
+			HarnessUpdateEvents: events, UpdateEventsFile: path,
+			HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+				return nil, "", errors.New("boom")
+			},
+			HarnessSwap: func(string, string) error { return nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := mk()
+	if err := r.StartHarnessUpdate("claude-code", "2.1.352", sum352, "codex", false); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, events, "failed")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := mk()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = after.Shutdown(ctx)
+	})
+	got := after.Status().HarnessUpdateEvents
+	if len(got) != 1 || got[0].By != "codex" || got[0].To != "2.1.352" || got[0].State != "failed" {
+		t.Fatalf("the restart lost the log: %+v", got)
+	}
+	// The architecture the runner reports is the host's unless said.
+	if got := after.Status().Arch; got == "" {
+		t.Fatal("the runner reports no architecture")
+	}
+	plain, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"}, Arch: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = plain.Shutdown(ctx)
+	})
+	if got := plain.Status().Arch; got != "amd64" {
+		t.Fatalf("the runner reports %q, not the said architecture", got)
 	}
 }

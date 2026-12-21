@@ -144,7 +144,11 @@ type SuperviseState struct {
 
 // Status describes a runner.
 type Status struct {
-	Target        string   `json:"target"`
+	Target string `json:"target"`
+	// Arch is the architecture the runner runs on: the Control Center
+	// fetches the platform package the images build from, and the platform
+	// package follows the architecture.
+	Arch          string   `json:"arch,omitempty"`
 	Images        []string `json:"images"`
 	MaxConcurrent int      `json:"maxConcurrent"`
 	MaxDiskMiB    int      `json:"maxDiskMiB"`

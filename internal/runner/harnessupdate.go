@@ -1,10 +1,13 @@
 package runner
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -20,6 +23,16 @@ var (
 	ErrBadVersion       = errors.New("runner: not a version")
 	ErrBadIntegrity     = errors.New("runner: not an integrity")
 )
+
+// UpdateBuildError is a build failure whose raw output the runner keeps:
+// the mapped sentence is what the state, the event log and the readers
+// wear, and the raw tail only the runner's own log.
+type UpdateBuildError struct {
+	Mapped string
+	Raw    string
+}
+
+func (e *UpdateBuildError) Error() string { return e.Mapped }
 
 // The values that reach the build script are validated here as strictly as
 // they can be: a version is semver and nothing else, an integrity is an npm
@@ -153,6 +166,13 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		entries, staging, err := r.cfg.HarnessBuilder(image, version, integrity, rollback)
 		r.updateMu.Lock()
 		if err != nil {
+			// A build failure that knows the raw output keeps it for the
+			// runner's own log: the state and the event wear the mapped
+			// sentence, never the script's tail.
+			var be *UpdateBuildError
+			if errors.As(err, &be) {
+				r.cfg.Log.Info("harness update build failed", "image", image, "reason", be.Mapped, "output", be.Raw)
+			}
 			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: err.Error(), At: time.Now()}
 			r.updates[image] = st
 			r.recordUpdateLocked(HarnessUpdateEvent{
@@ -370,12 +390,61 @@ func (r *Runner) imageVersion(image string) string {
 }
 
 // recordUpdateLocked writes one finished update to the event log, oldest
-// dropped first. r.updateMu is held.
+// dropped first, and keeps it beside the runner's state: a restart must not
+// lose who moved the image and what came of it. r.updateMu is held.
 func (r *Runner) recordUpdateLocked(e HarnessUpdateEvent) {
 	r.updateEvents = append(r.updateEvents, e)
 	if len(r.updateEvents) > maxUpdateEvents {
 		r.updateEvents = append([]HarnessUpdateEvent(nil), r.updateEvents[len(r.updateEvents)-maxUpdateEvents:]...)
 	}
+	if r.cfg.UpdateEventsFile != "" {
+		if err := saveUpdateEvents(r.cfg.UpdateEventsFile, r.updateEvents); err != nil {
+			r.cfg.Log.Warn("the update log could not be written", "error", err)
+		}
+	}
+}
+
+// loadUpdateEvents reads the persisted event log: the last maxUpdateEvents
+// lines of it, so a restart picks up where the log left off. A file that is
+// not there, or a line that is not one, is not an error: the log is a
+// memory of updates, not a promise.
+func loadUpdateEvents(path string) []HarnessUpdateEvent {
+	//nolint:gosec // the runner's own state directory names the file
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []HarnessUpdateEvent
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var e HarnessUpdateEvent
+		if json.Unmarshal([]byte(line), &e) == nil {
+			out = append(out, e)
+		}
+	}
+	if len(out) > maxUpdateEvents {
+		out = out[len(out)-maxUpdateEvents:]
+	}
+	return out
+}
+
+// saveUpdateEvents writes the whole log again: the file stays small (the
+// cap is maxUpdateEvents lines) and an append that races a trim cannot
+// leave a half line behind.
+func saveUpdateEvents(path string, events []HarnessUpdateEvent) error {
+	var b strings.Builder
+	for _, e := range events {
+		line, err := json.Marshal(e)
+		if err != nil {
+			continue
+		}
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	return os.WriteFile(path, []byte(b.String()), 0o600)
 }
 
 // harnessUpdates returns a copy of the update states for the status.

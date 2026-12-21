@@ -173,6 +173,7 @@ func serve(configPath string, log *slog.Logger) error {
 		HarnessBuilder:      builder,
 		HarnessSwap:         swapper,
 		HarnessPrev:         prev,
+		UpdateEventsFile:    filepath.Join(cfg.StateDir, "update-events.jsonl"),
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,
 		ToolsDenyFile:       cfg.ToolsDenyFile,

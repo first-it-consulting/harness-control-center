@@ -22,6 +22,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,6 +55,10 @@ type Config struct {
 	// "local" (default) or "server:<name>". Harnesses addressed to any
 	// other target are rejected.
 	Target string
+	// Arch is the architecture the runner runs on; the Control Center
+	// fetches the platform package the images build from, and the platform
+	// package follows the architecture. Empty means the host's.
+	Arch string
 	// Images are the spec.sandbox.image names the provider can boot.
 	// Unknown names are rejected.
 	Images []string
@@ -78,6 +83,10 @@ type Config struct {
 	// HarnessUpdateEvents receives every state change of every update:
 	// tests read the states off it instead of polling the status.
 	HarnessUpdateEvents chan HarnessUpdate
+	// UpdateEventsFile is where the finished updates are kept between
+	// restarts: append-only JSON lines, the last maxUpdateEvents of them.
+	// Empty keeps the log in memory alone.
+	UpdateEventsFile string
 	// ToolSources are the on-demand sources by image name (ADR-0026):
 	// the https mirror and the pinned keys a package not in the catalog
 	// is fetched and verified from. ToolCache is where fetched packages
@@ -288,6 +297,9 @@ func New(cfg Config) (*Runner, error) {
 	if cfg.Target == "" {
 		cfg.Target = spec.DefaultTarget
 	}
+	if cfg.Arch == "" {
+		cfg.Arch = runtime.GOARCH
+	}
 	if cfg.MaxConcurrent <= 0 {
 		cfg.MaxConcurrent = 1
 	}
@@ -340,6 +352,9 @@ func New(cfg Config) (*Runner, error) {
 		if err := r.loadSchedules(); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.UpdateEventsFile != "" {
+		r.updateEvents = loadUpdateEvents(cfg.UpdateEventsFile)
 	}
 	go r.scheduler()
 	return r, nil
@@ -1159,7 +1174,7 @@ func (r *Runner) Status() Status {
 		}
 	}
 	st := Status{
-		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
+		Target: r.cfg.Target, Arch: r.cfg.Arch, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
 		Running: r.running, Queued: len(r.queue), Waiting: waiting,
 		Killed: r.killed, Schedules: len(r.schedules), Tools: offered, Harnesses: harnesses,
 		HarnessUpdates:      r.harnessUpdates(),
