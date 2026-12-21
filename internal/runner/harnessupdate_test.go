@@ -106,7 +106,7 @@ func TestHarnessUpdateFailedKeepsCacheCount(t *testing.T) {
 		HarnessUpdateEvents: events,
 		Provider:            &fakeProvider{},
 		Images:              []string{"claude-code"},
-		HarnessBuilder: func(image, version, integrity string, rollback bool) ([]HarnessVersion, string, error) {
+		HarnessBuilder: func(image, _, _ string, _ bool) ([]HarnessVersion, string, error) {
 			r.RecordUpdatePhase(image, "cache: 6 of 9 packages already downloaded")
 			res := <-gate
 			return res.entries, "staging", res.err
