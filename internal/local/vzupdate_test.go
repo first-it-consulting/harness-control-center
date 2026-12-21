@@ -136,3 +136,24 @@ func TestBuildHarnessImageDockerMissing(t *testing.T) {
 		t.Fatalf("the error is %v, not the Docker way out", err)
 	}
 }
+
+// The previous image reports the version it carries, so the menu can name
+// it; a runner with no kept previous image reports none.
+func TestPreviousHarnessVersion(t *testing.T) {
+	root := t.TempDir()
+	if v, ok := PreviousHarnessVersion(root, "claude-code"); ok || v != "" {
+		t.Fatalf("a runner with no previous image reports %q, %v", v, ok)
+	}
+	prev := filepath.Join(root, "claude-code.prev")
+	if err := os.MkdirAll(prev, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prev, "harnesses.json"),
+		[]byte(`[{"name":"claude-code","version":"2.1.352"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v, ok := PreviousHarnessVersion(root, "claude-code")
+	if !ok || v != "2.1.352" {
+		t.Fatalf("the previous image reports %q, %v", v, ok)
+	}
+}

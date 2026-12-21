@@ -407,8 +407,8 @@ export async function harnessPage(ui, name, tab0) {
     // disabled face until the one-click update arrives.
     const policy = h("select", {},
       ["Ask me", "Always newest, when idle", "Stay on this version"].map((o) => h("option", { selected: o === "Ask me" }, o)));
-    const startUpdate = (runner) => {
-      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: "update" })
+    const startUpdate = (runner, action) => {
+      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: action || "update" })
         .then(() => page.reload())
         .catch((err) => say(String((err && err.message) || err)));
     };
@@ -470,6 +470,9 @@ export async function harnessPage(ui, name, tab0) {
           render: (v) => rowMenu(h, v.runner, [
             // No update to offer on a runner that already has the newest.
             ...(v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
+            // A roll back only where the runner keeps a previous image,
+            // and it names the version that one carries.
+            ...(v.prev ? [{ label: "Roll back to " + v.prev, fn: () => startUpdate(v.runner, "rollback") }] : []),
             { label: "Other version…", disabled: true },
             { label: "Show image details", fn: () => showImageDetails(v) },
           ], { bordered: true }),

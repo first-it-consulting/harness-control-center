@@ -547,3 +547,40 @@ func TestImageHoldDoesNotSurviveARestart(t *testing.T) {
 		t.Fatalf("the restart kept the holds: %v", got)
 	}
 }
+
+// The runner reports which images have a previous image to roll back to
+// and the version that one carries, so the menu can offer "Roll back to
+// X" and nothing else. A runner with no hook reports none.
+func TestHarnessPrevReported(t *testing.T) {
+	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"base", "claude-code"},
+		HarnessPrev: func(image string) (string, bool) {
+			if image == "claude-code" {
+				return "2.1.352", true
+			}
+			return "", false
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	got := r.Status().HarnessPrev
+	if len(got) != 1 || got["claude-code"] != "2.1.352" {
+		t.Fatalf("the status reports %+v for the previous images", got)
+	}
+	plain, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = plain.Shutdown(ctx)
+	})
+	if got := plain.Status().HarnessPrev; len(got) != 0 {
+		t.Fatalf("a runner without the hook reports %+v", got)
+	}
+}

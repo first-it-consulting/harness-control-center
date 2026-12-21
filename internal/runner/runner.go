@@ -70,6 +70,11 @@ type Config struct {
 	// without them the update door answers 501.
 	HarnessBuilder HarnessBuilder
 	HarnessSwap    HarnessSwap
+	// HarnessPrev reports, for one image, the version the previous image
+	// kept beside it carries, and whether there is one. Every runner that
+	// keeps images on disk answers it, vz and Firecracker alike: both keep
+	// <image>.prev after a swap.
+	HarnessPrev func(image string) (string, bool)
 	// HarnessUpdateEvents receives every state change of every update:
 	// tests read the states off it instead of polling the status.
 	HarnessUpdateEvents chan HarnessUpdate
@@ -1139,6 +1144,20 @@ func (r *Runner) Status() Status {
 			waiting++
 		}
 	}
+	// The previous images are the runner's own files; asking is a stat and
+	// a read of one small file, and the menu offers a roll back only where
+	// there is something to roll back to.
+	var prev map[string]string
+	if r.cfg.HarnessPrev != nil {
+		for _, image := range images {
+			if v, ok := r.cfg.HarnessPrev(image); ok {
+				if prev == nil {
+					prev = map[string]string{}
+				}
+				prev[image] = v
+			}
+		}
+	}
 	st := Status{
 		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
 		Running: r.running, Queued: len(r.queue), Waiting: waiting,
@@ -1146,6 +1165,7 @@ func (r *Runner) Status() Status {
 		HarnessUpdates:      r.harnessUpdates(),
 		HarnessUpdateEvents: r.harnessUpdateEvents(),
 		ImageHolds:          r.imageHolds(),
+		HarnessPrev:         prev,
 		LastContact:         r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {

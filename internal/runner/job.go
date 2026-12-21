@@ -178,6 +178,10 @@ type Status struct {
 	// ImageHolds are the images held for an update right now, with their
 	// lease: a job queued behind one can say why it waits.
 	ImageHolds map[string]ImageHold `json:"imageHolds,omitempty"`
+	// HarnessPrev names, by image, the version the previous image carries
+	// when one is kept beside it: the menu offers a roll back only where
+	// there is something to roll back to.
+	HarnessPrev map[string]string `json:"harnessPrev,omitempty"`
 	// ToolCache is what the runner has fetched from its mirror and keeps
 	// between jobs (ADR-0026). Nil when the runner has no cache.
 	ToolCache *ToolCache `json:"toolCache,omitempty"`

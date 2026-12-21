@@ -158,6 +158,12 @@ func serve(configPath string, log *slog.Logger) error {
 			return local.SwapHarnessImage(cfg.VZ.ImageRoot, image, staging)
 		}
 	}
+	// Every runner that keeps images on disk answers which ones have a
+	// previous image to roll back to: vz and Firecracker alike, both keep
+	// <image>.prev beside the live one.
+	prev := func(image string) (string, bool) {
+		return local.PreviousHarnessVersion(cfg.ImageRoot(), image)
+	}
 	rcfg := runner.Config{
 		Provider:            provider,
 		Target:              cfg.Target,
@@ -166,6 +172,7 @@ func serve(configPath string, log *slog.Logger) error {
 		Harnesses:           cfg.Harnesses(log),
 		HarnessBuilder:      builder,
 		HarnessSwap:         swapper,
+		HarnessPrev:         prev,
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,
 		ToolsDenyFile:       cfg.ToolsDenyFile,

@@ -123,6 +123,26 @@ func SwapHarnessImage(imageRoot, image, staging string) error {
 	return os.RemoveAll(staging)
 }
 
+// PreviousHarnessVersion reports the version the previous image of image
+// carries, and whether there is one: a swap keeps the old directory as
+// <image>.prev beside the live one, on every provider that keeps images on
+// disk. The menu offers a roll back only where this says yes.
+func PreviousHarnessVersion(imageRoot, image string) (string, bool) {
+	entries, err := readImageManifest(filepath.Join(imageRoot, image+".prev"))
+	if err != nil {
+		return "", false
+	}
+	for _, e := range entries {
+		if e.Name == image {
+			return e.Version, true
+		}
+	}
+	if len(entries) > 0 {
+		return entries[0].Version, true
+	}
+	return "", false
+}
+
 // readImageManifest returns what the image's harnesses.json reports.
 func readImageManifest(dir string) ([]runner.HarnessVersion, error) {
 	return runnerd.ReadHarnessManifest(filepath.Join(dir, "rootfs.ext4"))

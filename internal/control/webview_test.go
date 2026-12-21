@@ -5922,14 +5922,15 @@ const cat = {
     {
       name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
       versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
-        { runner: "hcc-dev", image: "claude-code", version: "2.1.310" }],
+        { runner: "hcc-dev", image: "claude-code", version: "2.1.310", prev: "2.1.309" }],
     },
   ],
 };
-const api = async (method, path) => {
+const api = async (method, path, body) => {
   if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
   if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }, { name: "hcc-dev", status: { target: "server:hcc-dev" } }];
   if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  if (path === "/api/harness-catalog/claude-code/update" && method === "POST") { globalThis.__upd = body; return {}; }
   throw new Error("unexpected call " + method + " " + path);
 };
 const ui = {
@@ -5987,11 +5988,18 @@ if (newestItems.length !== 2) throw new Error("the newest row's menu wears " + n
 if (newestItems.some((b) => (b.textContent || "").startsWith("↑ Update to"))) throw new Error("the newest row still offers an update");
 menus[1].click();
 const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");
+if (items.length !== 4) throw new Error("the menu wears " + items.length + " items, not 4");
 if (!items[0].textContent.includes("Update to 2.1.353")) throw new Error("the menu does not offer the update: " + items[0].textContent);
 if (items[0].getAttribute("disabled") !== null) throw new Error("the update item is not live");
-if (!items[2].textContent.includes("Show image details")) throw new Error("the menu has no image details");
-if (items[2].getAttribute("disabled") !== null) throw new Error("the image details are disabled");
+if (!items[1].textContent.includes("Roll back to 2.1.309")) throw new Error("the menu does not name the roll back: " + items[1].textContent);
+if (items[1].getAttribute("disabled") !== null) throw new Error("the roll back is not live");
+if (!items[3].textContent.includes("Show image details")) throw new Error("the menu has no image details");
+if (items[3].getAttribute("disabled") !== null) throw new Error("the image details are disabled");
+items[1].click();
+await settle();
+if (!globalThis.__upd || globalThis.__upd.action !== "rollback" || globalThis.__upd.runner !== "hcc-dev") {
+  throw new Error("the roll back asked for " + JSON.stringify(globalThis.__upd));
+}
 // The what-an-update-does box at the bottom, and the old one gone.
 if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");
 if (hasText(versions, "Updating a harness")) throw new Error("the old update box is still there");

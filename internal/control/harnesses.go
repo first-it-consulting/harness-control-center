@@ -274,6 +274,9 @@ type harnessVersionView struct {
 	Runner  string `json:"runner"`
 	Image   string `json:"image"`
 	Version string `json:"version"`
+	// Prev is the version the runner's previous image of this image
+	// carries, when it keeps one: the menu offers a roll back to it.
+	Prev string `json:"prev,omitempty"`
 }
 
 // harnessCatalogGet answers GET /api/harness-catalog: the harnesses the
@@ -413,7 +416,7 @@ func (s *Server) harnessVersions(ctx context.Context) map[string][]harnessVersio
 		defer mu.Unlock()
 		for image, entries := range st.Harnesses {
 			for _, e := range entries {
-				out[e.Name] = append(out[e.Name], harnessVersionView{Runner: ref.Name, Image: image, Version: e.Version})
+				out[e.Name] = append(out[e.Name], harnessVersionView{Runner: ref.Name, Image: image, Version: e.Version, Prev: st.HarnessPrev[image]})
 			}
 		}
 		return nil
