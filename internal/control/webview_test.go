@@ -1962,6 +1962,67 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestAgentPageHeaderSpeaksAboutTheRunShown pins the header's time line:
+// a deep link to one old run wears that run's own moment ("the run shown
+// finished ..."), never the newest run's time as its own; a page that
+// shows the newest run still says "last run".
+func TestAgentPageHeaderSpeaksAboutTheRunShown(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent/r/old-1" };
+const J = (id, fin) => ({ id, harness: "my agent", runner: "r", state: "succeeded", session: false,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", finished: fin, lastEvent: fin,
+  usage: { inputTokens: 10, outputTokens: 10, costKnown: false } });
+const oldJob = J("old-1", "2026-12-02T01:00:00Z");
+const newJob = J("new-1", "2026-12-02T02:00:00Z");
+const CHECK = { valid: true, name: "my agent", target: "r", risk: "low", reasons: [], explain: [], trigger: "" };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [newJob, oldJob], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "r", maxConcurrent: 2, running: 0, waiting: 0 } }];
+  // Copies, the way the real Control Center answers: the single-job GET
+  // and the list never hand out the same object, so a comparison of
+  // objects, not of ids, would pass here and fail on the real page.
+  if (path === "/api/runners/r/jobs/old-1") return Object.assign({}, oldJob);
+  if (path === "/api/runners/r/jobs/new-1") return Object.assign({}, newJob);
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const sessionView = () => h("div", {}, "conversation");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "59 min",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {},
+};
+// The deep link to the old run: the header names the old run's moment.
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", runner: "r", id: "old-1", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const text = root.textContent;
+if (!text.includes("the run shown finished 2026-12-02T01:00, took 59 min")) {
+  throw new Error("the deep-linked page does not speak about the run shown: " + text.slice(0, 300));
+}
+if (text.includes("last run ")) throw new Error("the deep-linked page wears the newest run's time: " + text.slice(0, 300));
+// The page that shows the newest run still says "last run".
+const root2 = document.createElement("div");
+const view2 = agentView(deps, { harness: "my agent", root: root2 });
+await view2.load();
+await new Promise((r) => setTimeout(r, 10));
+const text2 = root2.textContent;
+if (!text2.includes("last run 2026-12-02T02:00")) {
+  throw new Error("the newest page does not say last run: " + text2.slice(0, 300));
+}
+if (text2.includes("the run shown")) throw new Error("the newest page speaks about a shown run: " + text2.slice(0, 300));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestAgentPageEndThenRunNowStreamsTheNewSession checks the face a person
 // meets after ending a session and starting the agent again: the page
 // follows the new run at once, the conversation is the new session's - the

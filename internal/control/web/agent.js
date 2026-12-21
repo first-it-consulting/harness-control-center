@@ -849,7 +849,14 @@ export function agentView(deps, opts) {
     // line names a place even before there is a run.
     const where = (j && j.runner) || runner || (up.length === 1 ? up[0] : null);
     parts.push(where ? h("span", {}, "runs on ", h("b", {}, where)) : null);
-    const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
+    // The header speaks about the run the page shows. A deep link to one
+    // old run must not wear the newest run's time as its own: when the
+    // shown run is not the newest, the line says "the run shown finished"
+    // and names its own moment; the newest run's time stays off the page
+    // until the page shows it.
+    const shown = j && j.finished ? j : null;
+    const newest = (mine || [])[0];
+    const lastRun = shown || (mine || []).find((x) => x && x.finished) || null;
     const live = j && !TERMINAL.has(j.state);
     const openNow = live && (j.state === "waiting" || j.state === "awaiting_approval");
     parts.push(live
@@ -858,7 +865,8 @@ export function agentView(deps, opts) {
         : j.started ? "running since " + fmtWhen(j.started)
           : j.state === "queued" ? "queued" : "starting up")
       : lastRun
-        ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
+        ? h("span", {}, (shown && newest && shown.id !== newest.id ? "the run shown finished " : "last run ") +
+          fmtWhen(lastRun.finished) +
           (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
         : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk, c.reasons));
