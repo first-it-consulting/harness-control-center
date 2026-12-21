@@ -19,7 +19,9 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		os.Exit(1)
 	}
-	os.Setenv("HCC_BUILD_CACHE", dir)
+	if err := os.Setenv("HCC_BUILD_CACHE", dir); err != nil {
+		os.Exit(1)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
@@ -28,10 +30,10 @@ func TestMain(m *testing.M) {
 func sumFor(c string) string { return "sha512-" + strings.Repeat(c, 86) + "==" }
 
 // setBuildBudget shortens the stall budget for a test and restores it after.
-func setBuildBudget(t *testing.T, stall, capD, poll time.Duration) {
+func setBuildBudget(t *testing.T, stall, capD time.Duration) {
 	t.Helper()
 	oldS, oldC, oldP := buildStallTimeout, buildCapTimeout, buildPollInterval
-	buildStallTimeout, buildCapTimeout, buildPollInterval = stall, capD, poll
+	buildStallTimeout, buildCapTimeout, buildPollInterval = stall, capD, 20*time.Millisecond
 	t.Cleanup(func() { buildStallTimeout, buildCapTimeout, buildPollInterval = oldS, oldC, oldP })
 }
 
@@ -177,7 +179,7 @@ func TestBuildHarnessImageValidates(t *testing.T) {
 func TestBuildHarnessImageTimeout(t *testing.T) {
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
-	setBuildBudget(t, 100*time.Millisecond, 10*time.Second, 20*time.Millisecond)
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
 	writeImage(t, root)
 	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err == nil {
 		t.Fatal("a build that never finishes is not a timeout")
@@ -242,7 +244,7 @@ echo "failed to connect to the docker API at unix:///Users/x/.docker/run/docker.
 exit 1`, "docker is not running; start Docker Desktop and try again"},
 		{`#!/bin/sh
 echo "docker: command not found"
-exit 127`, "Docker is not installed; install Docker Desktop"},
+exit 127`, "docker is not installed; install Docker Desktop"},
 		{`#!/bin/sh
 echo "== kernel 6.18.59"
 exit 137`, "the build was stopped by the system, probably out of memory; nothing was changed"},
@@ -288,7 +290,7 @@ printf '%s\n' "$HCC_UPDATE_IMAGE" > "$out/what-was-built"
 // A build that stops moving ends as failed with the stall in plain words, and
 // the staging dir is gone: nothing was changed and nothing is left behind.
 func TestBuildHarnessImageTimeoutWearsPlainWords(t *testing.T) {
-	setBuildBudget(t, 100*time.Millisecond, 10*time.Second, 20*time.Millisecond)
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
 	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil)
@@ -308,7 +310,7 @@ func TestBuildHarnessImageStallFails(t *testing.T) {
 	// The stall is measured from the build's last output, and the phase line
 	// is that output: the budget must clear process start-up and the copy of
 	// the line, so it is generous here (the no-output tests use 100ms).
-	setBuildBudget(t, time.Second, 10*time.Second, 20*time.Millisecond)
+	setBuildBudget(t, time.Second, 10*time.Second)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\necho \"== fetching nodejs\"\nsleep 5\n")
 	writeImage(t, root)
@@ -325,7 +327,7 @@ func TestBuildHarnessImageStallFails(t *testing.T) {
 // A build that keeps moving but runs past the overall cap fails with the cap,
 // not the stall: slow progress is allowed, a runaway total is not.
 func TestBuildHarnessImageCapFails(t *testing.T) {
-	setBuildBudget(t, 10*time.Second, 150*time.Millisecond, 20*time.Millisecond)
+	setBuildBudget(t, 10*time.Second, 150*time.Millisecond)
 	root := t.TempDir()
 	// Prints a phase line every 20ms, so the stall never fires; the cap does.
 	script := fakeScript(t, "#!/bin/sh\ni=0\nwhile [ $i -lt 200 ]; do echo \"== fetching nodejs\"; i=$((i+1)); sleep 0.02; done\n")
@@ -410,7 +412,7 @@ func TestBuildHarnessImageReportsPhases(t *testing.T) {
 // A cancelled build takes its container with it: the script names the
 // container by the staging dir, and the runner removes exactly that one.
 func TestCancelledBuildRemovesItsContainer(t *testing.T) {
-	setBuildBudget(t, 100*time.Millisecond, 10*time.Second, 20*time.Millisecond)
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "docker-args.log")
 	fake := filepath.Join(dir, "docker")

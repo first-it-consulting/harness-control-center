@@ -118,7 +118,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 				Raw:    raw,
 			}
 		case strings.Contains(s, "docker: command not found"):
-			return "", nil, errors.New("Docker is not installed; install Docker Desktop")
+			return "", nil, errors.New("docker is not installed; install Docker Desktop")
 		case strings.Contains(s, "needs Docker"), strings.Contains(s, "Cannot connect to the Docker daemon"),
 			strings.Contains(s, "failed to connect to the docker API"), strings.Contains(s, "Is the docker daemon running"):
 			return "", nil, errors.New("docker is not running; start Docker Desktop and try again")
