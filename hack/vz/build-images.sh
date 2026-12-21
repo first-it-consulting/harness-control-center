@@ -30,7 +30,7 @@ UPDATE_IMAGE=${HCC_UPDATE_IMAGE:-}
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo "this builds arm64 images on an Apple Silicon Mac" >&2; exit 1; }
 command -v docker >/dev/null || { echo "needs Docker (a Linux container builds the images)" >&2; exit 1; }
 check_tools "$TOOLS"
-mkdir -p "$CACHE" "$OUT"
+mkdir -p "$CACHE" "$CACHE/apk" "$OUT"
 
 if [ -z "$UPDATE_IMAGE" ]; then
 	fetch "$KERNEL_URL" "sha256:$KERNEL_SHA256" "$CACHE/linux-$KERNEL_VERSION.tar.xz"
@@ -47,6 +47,7 @@ docker run --rm --platform linux/arm64 \
 	-v "$REPO/deploy/images:/src/images:ro" \
 	-v "$HERE/build-in-container.sh:/src/build.sh:ro" \
 	-v "$CACHE:/cache:ro" \
+	-v "$CACHE/apk:/apkcache" \
 	-v "$OUT:/out" \
 	-e KERNEL_VERSION="$KERNEL_VERSION" -e ALPINE_VERSION="$ALPINE_VERSION" -e CC_VERSION="$CC_VERSION" -e TOOLS="$TOOLS" \
 	-e HCC_UPDATE_IMAGE="$UPDATE_IMAGE" \

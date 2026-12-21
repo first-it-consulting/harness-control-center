@@ -111,13 +111,33 @@ else
 		# The tool catalog (ADR-0010), as install-runner.sh builds it: each
 		# package's signed file and those of the dependencies the image
 		# lacks, then an offline test install from the files alone.
+		#
+		# The fetched files live in a host cache (/apkcache, one directory
+		# per package) so a rebuild does not download them again. The cache
+		# is a download shortcut, never a trust one: every file is still
+		# verified by the offline install below against the image's own
+		# keys. A package whose files are no longer current (the APKINDEX
+		# moved) is fetched fresh, and a cached file that fails that check
+		# drops its cache entry and stops the build.
 		cat=/tmp/catalog
-		mkdir -p $cat/files
+		mkdir -p $cat/files /apkcache
 		installed=$(apk_root info -v 2>/dev/null)
+		# The index stamp: what the repositories offered at this build. A
+		# cached tree is reused only while it still matches.
+		index_stamp=$(find /var/cache/apk "$t/var/cache/apk" -name 'APKINDEX*.tar.gz' 2>/dev/null | sort | xargs -r cat 2>/dev/null | sha256sum | cut -d' ' -f1)
 		echo "# name version file... (built by build-images.sh)" >$cat/tools.txt
+		seeded=""
 		for p in $TOOLS; do
 			d=/tmp/fetch-$p
-			mkdir $d
+			rm -rf $d && mkdir $d
+			cdir=/apkcache/$p
+			fresh=1
+			if [ -f "$cdir/.stamp" ] && [ "$(cat "$cdir/.stamp")" = "$index_stamp" ]; then
+				# Seed the previous tree; apk fetch skips what is already
+				# here and downloads only what the index now lacks.
+				cp -f "$cdir"/*.apk $d/ 2>/dev/null && fresh=0
+			fi
+			echo "== fetching $p"
 			apk_root fetch --no-cache --recursive --quiet -o $d "$p"
 			own=$(cd $d && ls | grep -E "^$(echo "$p" | sed 's/+/\\+/g')-[0-9][^-]*-r[0-9]+\.apk\$" || true)
 			[ "$(echo "$own" | wc -w)" -eq 1 ] || { echo "tool $p: cannot tell its package file"; exit 1; }
@@ -129,23 +149,52 @@ else
 			done
 			echo "$p $version$files" >>$cat/tools.txt
 			cp -f $d/*.apk $cat/files/
+			# Keep this tree for the next build; a fresh fetch replaces it.
+			rm -rf "$cdir" && mkdir -p "$cdir"
+			cp -f $d/*.apk "$cdir"/
+			echo "$index_stamp" >"$cdir/.stamp"
+			[ "$fresh" -eq 0 ] && seeded="$seeded $p"
 			rm -rf $d
 		done
 		ok=1
+		bad_cache=""
 		while read -r p version files; do
 			case "$p" in "" | "#"*) continue ;; esac
 			rm -rf /tmp/scratch && cp -a $t /tmp/scratch
 			args=""
 			for f in $files; do args="$args $cat/files/$f"; done
+			# A cached tree is verified deeply: a real install (no scripts)
+			# reads every file's signature, which --simulate does not. A
+			# fresh fetch is checked as before, by simulation alone.
+			if echo " $seeded " | grep -q " $p "; then
+				mode="--no-scripts"
+			else
+				mode="--simulate"
+			fi
 			# shellcheck disable=SC2086 # file names contain no spaces
-			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache --simulate --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
-				echo "tool $p does not install offline:"
-				echo "$log"
-				ok=0
+			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache "$mode" --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
+				if [ "$mode" = "--no-scripts" ]; then
+					# A cached tree that no longer verifies: drop it and stop.
+					rm -rf "/apkcache/$p"
+					bad_cache="$p"
+					ok=0
+				else
+					echo "tool $p does not install offline:"
+					echo "$log"
+					ok=0
+				fi
 			fi
 		done <$cat/tools.txt
 		rm -rf /tmp/scratch
+		[ -z "$bad_cache" ] || { echo "a cached package failed its signature check; nothing was changed"; exit 1; }
 		[ $ok -eq 1 ] || exit 1
+		# Prune the cache to what this build used: a package no longer in
+		# TOOLS leaves no directory behind.
+		for cdir in /apkcache/*/; do
+			[ -d "$cdir" ] || continue
+			p=$(basename "$cdir")
+			echo " $TOOLS " | grep -q " $p " || rm -rf "$cdir"
+		done
 		mib=$(($(du -sm $cat/files | cut -f1) * 5 / 4 + 32))
 		ext4 $cat/files /out/claude-code/tools.ext4 "${mib}M" hcc-tools
 		cp $cat/tools.txt /out/claude-code/tools.txt
