@@ -565,7 +565,9 @@ export function listTable(h, opts) {
   // row - the user's report was a row navigating from under its menu.
   const rowEls = (list) => list.map((r) => {
     const attrs = { class: "row" + (r && r.dim ? " dim" : "") };
-    if (opts.onRow) {
+    // A row that opens nothing (a planned harness) wears no nav style and
+    // takes no click: the pointer on a row that does nothing is a lie.
+    if (opts.onRow && !(r && r.noNav)) {
       attrs.onclick = (ev) => { if (!fromControl(ev)) opts.onRow(r); };
       // The row is the thing you open, and it says so: the pointer and the
       // hover wear the style, and the keyboard gets the row as a stop that
@@ -583,7 +585,7 @@ export function listTable(h, opts) {
     const subTr = subEl
       ? h("tr", { class: "row-sub" }, h("td", { colspan: String(cols.length) }, subEl))
       : null;
-    if (opts.onRow) {
+    if (opts.onRow && !(r && r.noNav)) {
       // Enter opens the row, and a key that lands on the row's own controls
       // is not a key on the row. The listener rides on the element itself:
       // h() wires only the four events a field or a button wears.

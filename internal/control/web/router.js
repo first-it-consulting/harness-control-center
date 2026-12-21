@@ -26,7 +26,7 @@ const CRUMB = {
 // alone, and "#/" - the address the sidebar's Home wears - is home.
 const GROUP_OF = {
   agent: "Agents",
-  runner: "Setup", "mcp-server": "Setup",
+  runner: "Setup", "mcp-server": "Setup", harnesses: "Setup",
 };
 
 // ALIAS names the old addresses that redirect: their crumb is the crumb of
@@ -77,8 +77,8 @@ export function crumbFor(parts) {
     return [{ label: GROUP_OF["mcp-server"] }, { label: CRUMB["mcp-servers"], href: "#/mcp-servers" }, { label: parts[1] }];
   }
   // A harness's page walks back the same way: Setup › Harnesses › <name>.
-  // The list itself is a sidebar item, so it wears its own name alone (as
-  // the runners and MCP servers do) and is not in GROUP_OF.
+  // The list wears its group as the mockup draws it (Setup › Harnesses);
+  // the detail below walks one step further into the harness's name.
   if (parts[0] === "harnesses" && parts[1]) {
     return [{ label: "Setup" }, { label: CRUMB.harnesses, href: "#/harnesses" }, { label: parts[1] }];
   }

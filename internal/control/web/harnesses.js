@@ -3,9 +3,10 @@
 // budget every agent using it starts from. A harness is read-only apart
 // from that budget: its version comes from the runner's sandbox image, so
 // the page edits a single number and shows the rest. The planned harnesses
-// are not rows; a harness appears once a runner carries it.
+// are greyed rows that open nothing: they say what they are, and a harness
+// joins the live rows once a runner carries it.
 import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar } from "./components.js";
-import { fmtNumber, plural } from "./format.js";
+import { fmtNumber, numEngine, plural } from "./format.js";
 
 // MIN_THINKING and MAX_THINKING are the bounds the Control Center holds a
 // budget to (spec.MinThinkingTokens .. spec.MaxThinkingTokens). 0 means no
@@ -18,6 +19,37 @@ const MAX_THINKING = 262144;
 // name. The catalogue does not carry it, and only the harnesses that run
 // have a row, so this stays a one-line table.
 const PUBLISHER = { "claude-code": "Anthropic" };
+
+// PLANNED are the agent programs the catalogue design names but no image
+// carries yet. They wear greyed rows that say so and open nothing: a person
+// sees the shape of the catalogue without a row that leads nowhere.
+const PLANNED = [
+  { name: "codex", displayName: "Codex", by: "by OpenAI" },
+  { name: "pi", displayName: "pi", by: "coding agent" },
+  { name: "opencode", displayName: "OpenCode", by: "open source" },
+];
+
+// versionNewest is the highest version a runner reports for a harness:
+// versions are dotted numbers, compared part by part, so 2.1.353 is newer
+// than 2.1.310 without reading them as one decimal.
+function versionNewest(versions) {
+  let best = null;
+  for (const v of versions || []) {
+    if (!best || newerThan(v.version, best)) best = v.version;
+  }
+  return best;
+}
+
+function newerThan(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
 
 const LEAD = "The agent program that runs inside the sandbox. Each harness keeps its own settings; an agent only picks one.";
 const FOOTER = "Versions come from the runners: each runner reports which harnesses its sandbox images carry. A harness appears here as soon as one runner has it.";
@@ -33,7 +65,7 @@ function publisherOf(name) {
 // agent, or that it decides for itself when the budget is 0.
 function thinkingText(harness) {
   return harness.thinkingTokens > 0
-    ? "Thinking max " + fmtNumber(harness.thinkingTokens)
+    ? "Thinking max " + numEngine(harness.thinkingTokens)
     : "Thinking: no cap";
 }
 
@@ -52,26 +84,33 @@ export async function harnessesView(ui) {
       {
         key: "name",
         label: "Harness",
+        // The name is bold text, not a link: the row is the thing you open,
+        // and a link inside it would be a second, smaller way in.
         render: (r) => h("div", { class: "harnesses-name" },
-          h("a", { href: "#/harnesses/" + encodeURIComponent(r.name) }, r.displayName || r.name),
-          publisherOf(r.name) ? h("span", { class: "muted small" }, publisherOf(r.name)) : null),
+          h("b", {}, r.displayName || r.name),
+          (r.by || publisherOf(r.name)) ? h("span", { class: "muted small" }, r.by || publisherOf(r.name)) : null),
       },
       {
         key: "version",
         label: "Version on runners",
         render: (r) => {
+          if (r.planned) return h("span", { class: "muted" }, "not in any image yet");
           const vs = r.versions || [];
           if (!vs.length) return h("span", { class: "muted" }, "not reported yet");
+          const newest = versionNewest(vs);
           return h("div", { class: "harnesses-versions" },
-            vs.map((v) => h("span", {}, v.runner + " · " + v.version)));
+            vs.map((v) => (v.version === newest
+              ? h("span", {}, v.runner + " · " + v.version)
+              : h("span", { class: "harnesses-behind" }, v.runner + " · " + v.version + " – update ready"))));
         },
       },
-      { key: "defaults", label: "Defaults", render: (r) => h("span", {}, thinkingText(r)) },
+      { key: "defaults", label: "Defaults", render: (r) => h("span", {}, r.planned ? "–" : thinkingText(r)) },
       { key: "agents", label: "Agents", render: (r) => String(r.agents || 0) },
       {
         key: "state",
         label: "State",
-        render: (r) => (r.agents > 0 ? pill(h, "in use", "ok") : pill(h, "not used", "mute")),
+        render: (r) => (r.planned ? pill(h, "planned", "mute")
+          : r.agents > 0 ? pill(h, "in use", "ok") : pill(h, "not used", "mute")),
       },
     ],
     rows: [],
@@ -94,7 +133,11 @@ export async function harnessesView(ui) {
       return;
     }
     page.harnesses = (list && list.harnesses) || [];
-    table.setRows(page.harnesses);
+    table.setRows(page.harnesses.concat(PLANNED.map((p) => ({
+      planned: true, noNav: true, dim: true,
+      name: p.name, displayName: p.displayName, by: p.by,
+      versions: [], thinkingTokens: 0, agents: 0,
+    }))));
   };
   await page.reload();
 }

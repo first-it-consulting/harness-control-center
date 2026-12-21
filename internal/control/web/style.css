@@ -502,6 +502,9 @@ a.card:hover { border-color: var(--muted); }
 .info-box b { color: #e6e7ea; font-size: 14px; }
 .harnesses-name { display: flex; flex-direction: column; gap: 2px; }
 .harnesses-versions { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+/* A runner behind the newest version: the amber line the mockup draws, so
+   "update ready" reads at a glance and the newest needs no colour. */
+.harnesses-behind { color: #f0b45a; }
 .harnesses-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
 .harnesses-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 900px) { .harnesses-cols { grid-template-columns: minmax(0, 1fr); } }

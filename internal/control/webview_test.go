@@ -170,7 +170,7 @@ eq(cr(["harness"]), "Agents › New agent", "the new editor's crumb");
 eq(cr(["new"]), "Agents › New agent", "the other new address wears the same crumb");
 eq(cr(["harness", "web-01"]), "Agents › web-01 › Edit", "the editor's crumb names the agent");
 eq(cr(["jobs"]), "Agents", "the old jobs address wears the list's crumb");
-eq(cr(["harnesses"]), "Harnesses", "the harnesses list wears its own name");
+eq(cr(["harnesses"]), "Setup › Harnesses", "the harnesses list wears its group");
 eq(cr(["harnesses", "claude-code"]), "Setup › Harnesses › claude-code", "a harness's crumb names it");
 eq(cr(["harnesses", "claude-code", "versions"]), "Setup › Harnesses › claude-code", "the tab is not in the crumb");
 eq(cr(["usage"]), "Dashboard", "the old usage address wears the dashboard's crumb");
@@ -5562,17 +5562,19 @@ if (!byTag(gone, "a").some((a) => a.getAttribute("href") === "#/mcp-servers")) t
 console.log("OK");
 `
 
-// TestHarnessesListShowsClaudeCode checks the Harnesses list as the
-// catalogue wears it: the head, and the harness a runner carries with its
-// name, the version its runners report, the thinking default and how many
-// agents use it. The planned harnesses are not rows - phase 2 shows only
-// what runs.
+// TestHarnessesListShowsClaudeCode checks the Harnesses list as the mockup
+// draws it: the name is bold text and the row opens the harness, the version
+// column names each runner and ambers the ones behind the newest, the
+// defaults wear the engine's number format, and the planned harnesses are
+// greyed rows that open nothing.
 func TestHarnessesListShowsClaudeCode(t *testing.T) {
-	runViewTest(t, harnessesListBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+	runViewTest(t, harnessesListBody, map[string]string{"HARNESSES_JS": "harnesses.js", "PREFS_JS": "prefs.js"})
 }
 
 const harnessesListBody = `
 const { harnessesView } = await import(new URL("__HARNESSES_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+applyPrefs({ rev: 0, numberFormat: "de" });
 
 globalThis.location = { hash: "" };
 
@@ -5598,7 +5600,8 @@ const CATALOG = {
   harnesses: [
     {
       name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 4,
-      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.310" },
+                 { runner: "qa-p2", image: "claude-code", version: "2.1.353" }],
     },
   ],
 };
@@ -5631,12 +5634,35 @@ if (!table) throw new Error("the list has no table");
 const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("navrow"));
 if (rows().length !== 1) throw new Error("there are " + rows().length + " rows, not 1");
 const row = rows()[0];
+// The name is bold text, not a link: the row is the thing you open.
+if (byTag(row, "a").some((a) => hasText(a, "Claude Code"))) throw new Error("the harness name is still a link");
+row.click();
+if (globalThis.location.hash !== "#/harnesses/claude-code") throw new Error("the row does not open the harness: " + globalThis.location.hash);
 if (!hasText(row, "Claude Code")) throw new Error("the row does not name Claude Code");
-if (!hasText(row, "local · 2.1.353")) throw new Error("the row does not show the version its runners carry");
-if (!hasText(row, "Thinking max 8,000")) throw new Error("the row does not show the thinking default");
+// The version column: the newest plain, the runners behind it amber.
+if (!hasText(row, "qa-p2 · 2.1.353")) throw new Error("the row does not show the version its runners carry");
+const behind = byTag(row, "span").find((s) => cls(s).includes("harnesses-behind"));
+if (!behind || !hasText(behind, "local · 2.1.310 – update ready")) {
+  throw new Error("the runner behind the newest wears no amber update line: " + row.textContent);
+}
+// The defaults wear the engine's format under a de locale.
+if (!hasText(row, "Thinking max 8,000")) throw new Error("the row does not show the thinking default: " + row.textContent);
+if (hasText(row, "Thinking max 8.000")) throw new Error("the defaults wear the owner's locale: " + row.textContent);
 if (!hasText(row, "in use")) throw new Error("the row does not show the harness is in use");
 const cells = byTag(row, "td");
 if (cells[3].textContent.trim() !== "4") throw new Error("the agents cell does not read 4: " + cells[3].textContent);
+// The planned harnesses: greyed rows that say so and open nothing.
+const planned = byTag(table, "tr").filter((t) => cls(t).includes("dim"));
+if (planned.length !== 3) throw new Error("there are " + planned.length + " planned rows, not 3");
+for (const p of planned) {
+  if (!hasText(p, "not in any image yet")) throw new Error("a planned row does not say so: " + p.textContent);
+  if (!hasText(p, "planned")) throw new Error("a planned row wears no planned pill: " + p.textContent);
+  if (cls(p).includes("navrow")) throw new Error("a planned row opens like a row: " + cls(p));
+}
+const pcells = byTag(planned[0], "td");
+if (pcells[3].textContent.trim() !== "0") throw new Error("a planned row's agents cell does not read 0: " + pcells[3].textContent);
+planned[0].click();
+if (globalThis.location.hash !== "#/harnesses/claude-code") throw new Error("a planned row opened a harness: " + globalThis.location.hash);
 console.log("OK");
 `
 
