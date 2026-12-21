@@ -141,7 +141,9 @@ func TestClaudePinMatchesBuildInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := strings.ReplaceAll(string(data), "\r\n", "\n") // a Windows checkout
-	for _, want := range []string{`CC_VERSION=` + ClaudeCodeVersion + "\n", `CC_INTEGRITY="` + claudeCodeIntegrity + `"`} {
+	// The pin may wear an environment override (an update passes a
+	// validated version and integrity through it); the default must stay.
+	for _, want := range []string{`CC_VERSION=${CC_VERSION:-` + ClaudeCodeVersion + `}`, `CC_INTEGRITY=${CC_INTEGRITY:-"` + claudeCodeIntegrity + `"}`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("hack/vz/inputs.sh lacks %s", want)
 		}

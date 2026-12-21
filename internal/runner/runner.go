@@ -64,6 +64,10 @@ type Config struct {
 	// read from the image's harnesses.json manifest at start (catalogue
 	// phase 1). An image without a manifest has no entry.
 	Harnesses map[string][]HarnessVersion
+	// HarnessBuilder builds (or rolls back to) an image at a version;
+	// wired only on runners that can update over their API (vz today).
+	// Without one the update door answers 501.
+	HarnessBuilder HarnessBuilder
 	// ToolSources are the on-demand sources by image name (ADR-0026):
 	// the https mirror and the pinned keys a package not in the catalog
 	// is fetched and verified from. ToolCache is where fetched packages
@@ -224,6 +228,12 @@ type Runner struct {
 	// indexes holds the mirror indexes this runner has verified, so a job
 	// and a search do not each pull the mirror's whole package list.
 	indexes *toolIndexes
+	// harnessMu guards the manifest table an update swaps in whole; the
+	// jobs already running keep the version they were submitted with.
+	harnessMu sync.RWMutex
+	// updateMu guards the update states and the updates map.
+	updateMu sync.RWMutex
+	updates  map[string]HarnessUpdate
 
 	mu      sync.Mutex
 	jobs    map[string]*job
@@ -291,6 +301,7 @@ func New(cfg Config) (*Runner, error) {
 	}
 	r := &Runner{cfg: cfg, jobs: map[string]*job{}, subs: map[chan Event]struct{}{},
 		schedules: map[string]*schedule{}, wake: make(chan struct{}, 1), approvals: map[string]*pendingApproval{},
+		updates:       map[string]HarnessUpdate{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
 	r.pricing = maps.Clone(cfg.Pricing)
 	if r.pricing == nil {
@@ -588,6 +599,8 @@ type enqueueOpts struct {
 // entry is a copy: the job keeps the version it was submitted with even
 // after an update replaces what the images carry.
 func (r *Runner) runtimeVersion(h *spec.Harness) *HarnessVersion {
+	r.harnessMu.RLock()
+	defer r.harnessMu.RUnlock()
 	for _, e := range r.cfg.Harnesses[h.Spec.Sandbox.Image] {
 		if e.Name == h.Spec.Runtime {
 			return &e
@@ -1089,6 +1102,7 @@ func (r *Runner) Status() Status {
 	// The harness manifests are copied, never aliased: Status is a snapshot
 	// the caller may keep while the runner goes on.
 	var harnesses map[string][]HarnessVersion
+	r.harnessMu.RLock()
 	for name, entries := range r.cfg.Harnesses {
 		if len(entries) == 0 {
 			continue
@@ -1100,6 +1114,7 @@ func (r *Runner) Status() Status {
 		copy(cp, entries)
 		harnesses[name] = cp
 	}
+	r.harnessMu.RUnlock()
 	// A waiting session is inside Running already; counting it apart is
 	// what lets the UI say "2 of 2 · 2 sessions waiting for you" instead
 	// of a full runner with no explanation.
@@ -1113,7 +1128,8 @@ func (r *Runner) Status() Status {
 		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
 		Running: r.running, Queued: len(r.queue), Waiting: waiting,
 		Killed: r.killed, Schedules: len(r.schedules), Tools: offered, Harnesses: harnesses,
-		LastContact: r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
+		HarnessUpdates: r.harnessUpdates(),
+		LastContact:    r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {
 		tc := r.toolCacheStatus()

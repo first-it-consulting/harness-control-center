@@ -168,6 +168,9 @@ type Status struct {
 	// its harnesses.json manifest reports them (catalogue phase 1). An
 	// image without a manifest has no entry: no version is ever guessed.
 	Harnesses map[string][]HarnessVersion `json:"harnesses,omitempty"`
+	// HarnessUpdates are the image updates in flight or their last
+	// result, by image: what the versions tab shows while an update runs.
+	HarnessUpdates map[string]HarnessUpdate `json:"harnessUpdates,omitempty"`
 	// ToolCache is what the runner has fetched from its mirror and keeps
 	// between jobs (ADR-0026). Nil when the runner has no cache.
 	ToolCache *ToolCache `json:"toolCache,omitempty"`

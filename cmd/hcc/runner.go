@@ -144,12 +144,22 @@ func serve(configPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The update builder exists only where an update can run: a vz runner
+	// with the repository's build script configured. Linux runners update
+	// over ssh (the Control Center's install path), never over their API.
+	var builder runner.HarnessBuilder
+	if cfg.IsVZ() && cfg.VZ.BuildScript != "" {
+		builder = func(image, version, integrity string, rollback bool) ([]runner.HarnessVersion, error) {
+			return local.UpdateHarnessImage(cfg.VZ.ImageRoot, cfg.VZ.BuildScript, image, version, integrity, rollback)
+		}
+	}
 	rcfg := runner.Config{
 		Provider:            provider,
 		Target:              cfg.Target,
 		Images:              images,
 		Tools:               catalogs,
 		Harnesses:           cfg.Harnesses(log),
+		HarnessBuilder:      builder,
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,
 		ToolsDenyFile:       cfg.ToolsDenyFile,

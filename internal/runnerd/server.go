@@ -105,6 +105,7 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/tools/available", s.toolsAvailable)
 	mux.HandleFunc("POST /v1/mcp/probe", s.mcpProbe)
 	mux.HandleFunc("GET /v1/events", s.events)
+	mux.HandleFunc("POST /v1/harness-update", s.harnessUpdate)
 	mux.HandleFunc("POST /v1/kill", s.kill)
 	mux.HandleFunc("POST /v1/resume", s.resume)
 	s.http = &http.Server{

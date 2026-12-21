@@ -197,6 +197,10 @@ type VZConfig struct {
 	StagingDir string `yaml:"stagingDir"`
 	// ImageRoot holds the images (kernel, root file systems, catalogs).
 	ImageRoot string `yaml:"imageRoot"`
+	// BuildScript is the repository's image build (hack/vz/build-images.sh,
+	// ADR-0016) this runner updates with. Without it the runner cannot
+	// update over its API and the update door answers 501.
+	BuildScript string `yaml:"buildScript"`
 }
 
 // Providers.

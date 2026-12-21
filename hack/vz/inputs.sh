@@ -10,8 +10,11 @@ ALPINE_VERSION=3.24.3
 ALPINE_SHA256=4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50
 # Claude Code is not ours to redistribute: release images leave it out, and
 # hcc fetches it on the user's machine (internal/local keeps its own pin).
-CC_VERSION=2.1.353
-CC_INTEGRITY="sha512-gH7/b33kKrQCGihAxnkPD2aOs92IFNjfes2FxlLnaDekl/tUDpAw2utVbNWe8v49Pp5fE4jF7GwPmVV103c1Ng=="
+# An update may override the pin: the runner validates the version and the
+# integrity as strictly as they can be (internal/runner) before it sets
+# these, so only those two validated values ever reach the shell.
+CC_VERSION=${CC_VERSION:-2.1.353}
+CC_INTEGRITY=${CC_INTEGRITY:-"sha512-gH7/b33kKrQCGihAxnkPD2aOs92IFNjfes2FxlLnaDekl/tUDpAw2utVbNWe8v49Pp5fE4jF7GwPmVV103c1Ng=="}
 # The tool catalog's Alpine packages (ADR-0010).
 DEFAULT_TOOLS="python3 py3-pip nodejs npm make gcc musl-dev curl go"
 
