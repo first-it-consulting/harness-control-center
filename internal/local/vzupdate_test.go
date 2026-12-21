@@ -13,6 +13,14 @@ import (
 
 func sumFor(c string) string { return "sha512-" + strings.Repeat(c, 86) + "==" }
 
+// setBuildBudget shortens the stall budget for a test and restores it after.
+func setBuildBudget(t *testing.T, stall, capD, poll time.Duration) {
+	t.Helper()
+	oldS, oldC, oldP := buildStallTimeout, buildCapTimeout, buildPollInterval
+	buildStallTimeout, buildCapTimeout, buildPollInterval = stall, capD, poll
+	t.Cleanup(func() { buildStallTimeout, buildCapTimeout, buildPollInterval = oldS, oldC, oldP })
+}
+
 // fakeBuild is a build script that stands in for hack/vz/build-images.sh:
 // it writes the image the environment asks for into its OUT directory and
 // records what it was given, so the test can see the validated values.
@@ -155,9 +163,7 @@ func TestBuildHarnessImageValidates(t *testing.T) {
 func TestBuildHarnessImageTimeout(t *testing.T) {
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
-	old := updateTimeout
-	updateTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { updateTimeout = old })
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second, 20*time.Millisecond)
 	writeImage(t, root)
 	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err == nil {
 		t.Fatal("a build that never finishes is not a timeout")
@@ -259,21 +265,58 @@ printf '%s\n' "$HCC_UPDATE_IMAGE" > "$out/what-was-built"
 	}
 }
 
-// A stalled build ends as failed with the timeout in plain words, and the
-// staging dir is gone: nothing was changed and nothing is left behind.
+// A build that stops moving ends as failed with the stall in plain words, and
+// the staging dir is gone: nothing was changed and nothing is left behind.
 func TestBuildHarnessImageTimeoutWearsPlainWords(t *testing.T) {
-	old := updateTimeout
-	updateTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { updateTimeout = old })
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second, 20*time.Millisecond)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
 	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil)
 	var be *runner.UpdateBuildError
-	if !errors.As(err, &be) || be.Mapped != "the image build took longer than 100ms; nothing was changed" {
-		t.Fatalf("the timeout wears %v, want the plain sentence", err)
+	if !errors.As(err, &be) || be.Mapped != "no progress for 100ms; nothing was changed" {
+		t.Fatalf("the stall wears %v, want the plain sentence", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "claude-code.new")); !os.IsNotExist(err) {
-		t.Fatalf("the staging dir survived the timeout: %v", err)
+		t.Fatalf("the staging dir survived the stall: %v", err)
+	}
+}
+
+// A build that stops moving - no output and no staging growth for the stall
+// budget - fails naming the phase it last named: the person sees where it
+// stalled, not just that it did.
+func TestBuildHarnessImageStallFails(t *testing.T) {
+	// The stall is measured from the build's last output, and the phase line
+	// is that output: the budget must clear process start-up and the copy of
+	// the line, so it is generous here (the no-output tests use 100ms).
+	setBuildBudget(t, time.Second, 10*time.Second, 20*time.Millisecond)
+	root := t.TempDir()
+	script := fakeScript(t, "#!/bin/sh\necho \"== fetching nodejs\"\nsleep 5\n")
+	writeImage(t, root)
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	want := "no progress for 1s while fetching nodejs; nothing was changed"
+	if err == nil || err.Error() != want {
+		t.Fatalf("the stall wears %v, want %q", err, want)
+	}
+	if _, err := os.Stat(filepath.Join(root, "claude-code.new")); !os.IsNotExist(err) {
+		t.Fatal("the staging directory outlived the stall")
+	}
+}
+
+// A build that keeps moving but runs past the overall cap fails with the cap,
+// not the stall: slow progress is allowed, a runaway total is not.
+func TestBuildHarnessImageCapFails(t *testing.T) {
+	setBuildBudget(t, 10*time.Second, 150*time.Millisecond, 20*time.Millisecond)
+	root := t.TempDir()
+	// Prints a phase line every 20ms, so the stall never fires; the cap does.
+	script := fakeScript(t, "#!/bin/sh\ni=0\nwhile [ $i -lt 200 ]; do echo \"== fetching nodejs\"; i=$((i+1)); sleep 0.02; done\n")
+	writeImage(t, root)
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	want := "the image build took longer than 150ms; nothing was changed"
+	if err == nil || err.Error() != want {
+		t.Fatalf("the cap wears %v, want %q", err, want)
+	}
+	if _, err := os.Stat(filepath.Join(root, "claude-code.new")); !os.IsNotExist(err) {
+		t.Fatal("the staging directory outlived the cap")
 	}
 }
 
@@ -295,9 +338,7 @@ func TestBuildHarnessImageReportsPhases(t *testing.T) {
 // A cancelled build takes its container with it: the script names the
 // container by the staging dir, and the runner removes exactly that one.
 func TestCancelledBuildRemovesItsContainer(t *testing.T) {
-	old := updateTimeout
-	updateTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { updateTimeout = old })
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second, 20*time.Millisecond)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "docker-args.log")
 	fake := filepath.Join(dir, "docker")

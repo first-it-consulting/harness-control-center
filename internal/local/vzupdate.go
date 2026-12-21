@@ -6,19 +6,29 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 )
 
-// updateTimeout bounds one image build: the kernel and the base image are
-// cached, so a rebuild is one Docker run. A var so a test can shorten it.
-var updateTimeout = 20 * time.Minute
+// A build is bounded by a stall budget, not a fixed total: it fails only when
+// nothing moves for buildStallTimeout - no new output line and no growth of
+// the staging directory - with buildCapTimeout as the overall backstop. A cold
+// first fill on a slow line downloads for a long time without printing, so a
+// fixed total would kill it; the stall budget lets slow progress run. Vars so
+// a test can shorten them.
+var (
+	buildStallTimeout = 10 * time.Minute
+	buildCapTimeout   = 90 * time.Minute
+	buildPollInterval = 5 * time.Second
+)
 
 // BuildHarnessImage builds the image at a version into a staging directory
 // next to the live one and returns the manifest entries the new image
@@ -59,50 +69,64 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 			_ = os.RemoveAll(staging)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), updateTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), buildCapTimeout)
 	defer cancel()
+	// The stall detector watches the build from the side: it cancels when
+	// nothing moves for the stall budget, naming the phase it last named.
+	w := &buildWatch{stagingDir: staging, stallTimeout: buildStallTimeout, pollInterval: buildPollInterval}
+	w.noteOutput()
+	go w.watchStall(ctx, cancel)
 	//nolint:gosec // the script is the runner's own configured build script
 	cmd := exec.CommandContext(ctx, script, staging)
 	// HCC_UPDATE_IMAGE names the image the build updates: the script then
 	// builds that one rootfs and skips the kernel and the base, which the
 	// swap would throw away anyway (ADR-0032).
 	cmd.Env = append(os.Environ(), "CC_VERSION="+version, "CC_INTEGRITY="+integrity, "HCC_UPDATE_IMAGE="+image)
-	// The script's "==" lines are its phases: the state wears the phase
-	// while the build runs, so a stalled build says where it stalled.
+	// The script's "==" lines are its phases: the state wears the phase while
+	// the build runs, and the last one names where a stalled build stopped.
 	var buf bytes.Buffer
-	cmd.Stdout = io.MultiWriter(&buf, &phaseWriter{progress: progress})
+	cmd.Stdout = io.MultiWriter(&buf, &buildOutput{watch: w, progress: progress})
 	cmd.Stderr = cmd.Stdout
 	configureBuildCmd(cmd)
-	// The script's docker child outlives the script when the deadline
-	// hits; WaitDelay closes the pipes, so the timeout ends the build.
+	// The script's docker child outlives the script when the build is cut
+	// short; WaitDelay closes the pipes, so the cut ends the build.
 	cmd.WaitDelay = 10 * time.Second
 	err = cmd.Run()
-	out := buf.Bytes()
+	s := buf.String()
 	if err != nil && ctx.Err() != nil {
-		// The deadline hit: the build's own container is named by the
-		// staging dir, so exactly that one is removed and nothing else.
+		// The build was cut: its own container is named by the staging dir,
+		// so exactly that one is removed and nothing else.
 		cleanupBuildContainers(staging)
 	}
 	if err != nil {
 		// The state, the event log and the readers wear one plain sentence;
 		// the script's own tail goes to the runner's log and nowhere else.
-		raw := tailOf(string(out))
+		raw := tailOf(s)
+		w.mu.Lock()
+		stalled, phase := w.stalled, w.stallPhase
+		w.mu.Unlock()
 		switch {
-		case ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		case stalled:
+			msg := fmt.Sprintf("no progress for %s; nothing was changed", buildStallTimeout)
+			if phase != "" {
+				msg = fmt.Sprintf("no progress for %s while %s; nothing was changed", buildStallTimeout, phase)
+			}
+			return "", nil, &runner.UpdateBuildError{Mapped: msg, Raw: raw}
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			return "", nil, &runner.UpdateBuildError{
-				Mapped: fmt.Sprintf("the image build took longer than %s; nothing was changed", updateTimeout),
+				Mapped: fmt.Sprintf("the image build took longer than %s; nothing was changed", buildCapTimeout),
 				Raw:    raw,
 			}
-		case strings.Contains(string(out), "needs Docker"), strings.Contains(string(out), "Cannot connect to the Docker daemon"):
+		case strings.Contains(s, "needs Docker"), strings.Contains(s, "Cannot connect to the Docker daemon"):
 			return "", nil, errors.New("docker is not running; start Docker Desktop and try again")
-		case strings.Contains(string(out), "CHECKSUM MISMATCH"):
+		case strings.Contains(s, "CHECKSUM MISMATCH"):
 			return "", nil, &runner.UpdateBuildError{
 				Mapped: "the downloaded package does not match the registry's checksum; nothing was changed",
 				Raw:    raw,
 			}
-		case strings.Contains(string(out), "curl:"):
+		case strings.Contains(s, "curl:"):
 			return "", nil, &runner.UpdateBuildError{
-				Mapped: "the package could not be downloaded: " + firstLineOf(string(out), "curl:"),
+				Mapped: "the package could not be downloaded: " + firstLineOf(s, "curl:"),
 				Raw:    raw,
 			}
 		case strings.Contains(err.Error(), "exit status 137"):
@@ -223,27 +247,104 @@ func tailOf(s string) string {
 	return "…" + s[len(s)-maxTail:]
 }
 
-// phaseWriter turns the script's "==" lines into phase reports: one
-// callback per line, carrying the line after the marker.
-type phaseWriter struct {
+// buildWatch tracks whether a build is still moving: the last time it wrote
+// output, the last phase it named, and the staging directory's size.
+// watchStall fails a build that has not moved for stallTimeout; the overall
+// cap is the context's own deadline. The durations are set from the package
+// vars at construction so a test can shorten them.
+type buildWatch struct {
+	mu           sync.Mutex
+	lastOutput   time.Time
+	lastPhase    string
+	stalled      bool
+	stallPhase   string
+	stagingDir   string
+	stallTimeout time.Duration
+	pollInterval time.Duration
+}
+
+func (w *buildWatch) noteOutput() {
+	w.mu.Lock()
+	w.lastOutput = time.Now()
+	w.mu.Unlock()
+}
+
+func (w *buildWatch) notePhase(phase string) {
+	w.mu.Lock()
+	w.lastPhase = phase
+	w.lastOutput = time.Now()
+	w.mu.Unlock()
+}
+
+// dirSize is the total size of the staging directory's files, 0 when it does
+// not exist yet: growth here is progress, as is a new output line.
+func (w *buildWatch) dirSize() int64 {
+	var total int64
+	_ = filepath.WalkDir(w.stagingDir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
+// watchStall cancels the build when it has not moved for stallTimeout, naming
+// the phase it last named. It runs until the context is done.
+func (w *buildWatch) watchStall(ctx context.Context, cancel context.CancelFunc) {
+	ticker := time.NewTicker(w.pollInterval)
+	defer ticker.Stop()
+	lastSize := w.dirSize()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if size := w.dirSize(); size != lastSize {
+				lastSize = size
+				w.noteOutput()
+			}
+			w.mu.Lock()
+			lp, phase := w.lastOutput, w.lastPhase
+			w.mu.Unlock()
+			if time.Since(lp) > w.stallTimeout {
+				w.mu.Lock()
+				w.stalled, w.stallPhase = true, phase
+				w.mu.Unlock()
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// buildOutput notes that the build wrote output (progress for the stall
+// detector) and reports each "==" line as a phase, for the state and for the
+// stall message that names where the build stopped.
+type buildOutput struct {
+	watch    *buildWatch
 	progress func(string)
 	buf      []byte
 }
 
-func (w *phaseWriter) Write(p []byte) (int, error) {
-	if w.progress == nil {
-		return len(p), nil
-	}
-	w.buf = append(w.buf, p...)
+func (o *buildOutput) Write(p []byte) (int, error) {
+	o.watch.noteOutput()
+	o.buf = append(o.buf, p...)
 	for {
-		i := bytes.IndexByte(w.buf, '\n')
+		i := bytes.IndexByte(o.buf, '\n')
 		if i < 0 {
 			break
 		}
-		line := string(w.buf[:i])
-		w.buf = w.buf[i+1:]
+		line := string(o.buf[:i])
+		o.buf = o.buf[i+1:]
 		if rest, ok := strings.CutPrefix(line, "== "); ok {
-			w.progress(strings.TrimSpace(rest))
+			rest = strings.TrimSpace(rest)
+			o.watch.notePhase(rest)
+			if o.progress != nil {
+				o.progress(rest)
+			}
 		}
 	}
 	return len(p), nil
