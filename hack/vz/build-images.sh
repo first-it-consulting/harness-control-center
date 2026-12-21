@@ -37,6 +37,7 @@ echo "== hcc-guest (linux/arm64)"
 
 echo "== building in $BUILDER"
 docker run --rm --platform linux/arm64 \
+	--label "hcc.build=$OUT" \
 	-v "$REPO/deploy/images:/src/images:ro" \
 	-v "$HERE/build-in-container.sh:/src/build.sh:ro" \
 	-v "$CACHE:/cache:ro" \

@@ -225,3 +225,35 @@ func TestBuildHarnessImageReportsPhases(t *testing.T) {
 		t.Fatalf("the phases are %v", phases)
 	}
 }
+
+// A cancelled build takes its container with it: the script names the
+// container by the staging dir, and the runner removes exactly that one.
+func TestCancelledBuildRemovesItsContainer(t *testing.T) {
+	old := updateTimeout
+	updateTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { updateTimeout = old })
+	dir := t.TempDir()
+	log := filepath.Join(dir, "docker-args.log")
+	fake := filepath.Join(dir, "docker")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\nexit 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	//nolint:gosec // the fake docker must be executable
+	if err := os.Chmod(fake, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	root := t.TempDir()
+	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil); err == nil {
+		t.Fatal("a build that never finishes is not a timeout")
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("the fake docker was never asked: %v", err)
+	}
+	want := "ps -q --filter label=hcc.build=" + filepath.Join(root, "claude-code.new")
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("the cleanup asked for %q, not the build's own containers:\n%s", want, data)
+	}
+}

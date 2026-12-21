@@ -69,11 +69,17 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	var buf bytes.Buffer
 	cmd.Stdout = io.MultiWriter(&buf, &phaseWriter{progress: progress})
 	cmd.Stderr = cmd.Stdout
+	configureBuildCmd(cmd)
 	// The script's docker child outlives the script when the deadline
 	// hits; WaitDelay closes the pipes, so the timeout ends the build.
 	cmd.WaitDelay = 10 * time.Second
 	err = cmd.Run()
 	out := buf.Bytes()
+	if err != nil && ctx.Err() != nil {
+		// The deadline hit: the build's own container is named by the
+		// staging dir, so exactly that one is removed and nothing else.
+		cleanupBuildContainers(staging)
+	}
 	if err != nil {
 		// The state, the event log and the readers wear one plain sentence;
 		// the script's own tail goes to the runner's log and nowhere else.
@@ -231,4 +237,19 @@ func (w *phaseWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// cleanupBuildContainers removes the containers a cancelled build left
+// running: the build script names them by the staging directory, so only
+// the cancelled build's own containers are ever removed.
+func cleanupBuildContainers(staging string) {
+	//nolint:gosec // the filter names the build's own staging directory
+	out, err := exec.Command("docker", "ps", "-q", "--filter", "label=hcc.build="+staging).Output()
+	if err != nil {
+		return
+	}
+	for _, id := range strings.Fields(string(out)) {
+		//nolint:gosec // the id comes from docker's own listing
+		_ = exec.Command("docker", "rm", "-f", id).Run()
+	}
 }
