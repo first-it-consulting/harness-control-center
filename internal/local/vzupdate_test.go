@@ -178,6 +178,9 @@ exit 2`, "the image build failed (exit status 2); see the runner log"},
 		{`#!/bin/sh
 echo "Cannot connect to the Docker daemon at unix:///x. Is the docker daemon running?"
 exit 1`, "docker is not running; start Docker Desktop and try again"},
+		{`#!/bin/sh
+echo "== kernel 6.18.59"
+exit 137`, "the build was stopped by the system, probably out of memory; nothing was changed"},
 	}
 	for _, c := range cases {
 		root := t.TempDir()
@@ -190,6 +193,30 @@ exit 1`, "docker is not running; start Docker Desktop and try again"},
 		if errors.As(err, &be) && be.Raw == "" {
 			t.Fatalf("the failure keeps no raw tail: %+v", be)
 		}
+	}
+}
+
+// An update build names the image it updates: the script then builds that
+// one rootfs and skips the kernel and the base, because the swap keeps only
+// the image's own directory and throws the rest of the staging away.
+func TestBuildHarnessImageNamesTheImageItUpdates(t *testing.T) {
+	root := t.TempDir()
+	script := fakeScript(t, `#!/bin/sh
+out="$1"
+mkdir -p "$out/claude-code"
+printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" > "$out/claude-code/harnesses.json"
+: > "$out/claude-code/rootfs.ext4"
+printf '%s\n' "$HCC_UPDATE_IMAGE" > "$out/what-was-built"
+`)
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "claude-code.new", "what-was-built"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != "claude-code" {
+		t.Fatalf("the build was told to update %q, want claude-code", strings.TrimSpace(string(got)))
 	}
 }
 

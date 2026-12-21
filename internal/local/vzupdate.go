@@ -63,7 +63,10 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	defer cancel()
 	//nolint:gosec // the script is the runner's own configured build script
 	cmd := exec.CommandContext(ctx, script, staging)
-	cmd.Env = append(os.Environ(), "CC_VERSION="+version, "CC_INTEGRITY="+integrity)
+	// HCC_UPDATE_IMAGE names the image the build updates: the script then
+	// builds that one rootfs and skips the kernel and the base, which the
+	// swap would throw away anyway (ADR-0032).
+	cmd.Env = append(os.Environ(), "CC_VERSION="+version, "CC_INTEGRITY="+integrity, "HCC_UPDATE_IMAGE="+image)
 	// The script's "==" lines are its phases: the state wears the phase
 	// while the build runs, so a stalled build says where it stalled.
 	var buf bytes.Buffer
@@ -100,6 +103,13 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 		case strings.Contains(string(out), "curl:"):
 			return "", nil, &runner.UpdateBuildError{
 				Mapped: "the package could not be downloaded: " + firstLineOf(string(out), "curl:"),
+				Raw:    raw,
+			}
+		case strings.Contains(err.Error(), "exit status 137"):
+			// The kernel compile is the memory hog; a SIGKILL there is the
+			// system running out, and the plain sentence says so.
+			return "", nil, &runner.UpdateBuildError{
+				Mapped: "the build was stopped by the system, probably out of memory; nothing was changed",
 				Raw:    raw,
 			}
 		default:

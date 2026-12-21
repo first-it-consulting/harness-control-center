@@ -22,13 +22,19 @@ CACHE=${HCC_BUILD_CACHE:-"$HOME/Library/Caches/hcc-build"}
 # shellcheck source=hack/vz/inputs.sh
 . "$HERE/inputs.sh"
 TOOLS=${HCC_TOOLS-$DEFAULT_TOOLS}
+# HCC_UPDATE_IMAGE=<image> builds that one image's rootfs only (ADR-0032):
+# an update never touches the kernel or the base, and the swap keeps only
+# the image's own directory, so building the rest would be thrown away.
+UPDATE_IMAGE=${HCC_UPDATE_IMAGE:-}
 
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo "this builds arm64 images on an Apple Silicon Mac" >&2; exit 1; }
 command -v docker >/dev/null || { echo "needs Docker (a Linux container builds the images)" >&2; exit 1; }
 check_tools "$TOOLS"
 mkdir -p "$CACHE" "$OUT"
 
-fetch "$KERNEL_URL" "sha256:$KERNEL_SHA256" "$CACHE/linux-$KERNEL_VERSION.tar.xz"
+if [ -z "$UPDATE_IMAGE" ]; then
+	fetch "$KERNEL_URL" "sha256:$KERNEL_SHA256" "$CACHE/linux-$KERNEL_VERSION.tar.xz"
+fi
 fetch "$ALPINE_URL" "sha256:$ALPINE_SHA256" "$CACHE/alpine-minirootfs-$ALPINE_VERSION-aarch64.tar.gz"
 fetch "$CC_URL" "$CC_INTEGRITY" "$CACHE/claude-code-linux-arm64-musl-$CC_VERSION.tgz"
 
@@ -43,6 +49,7 @@ docker run --rm --platform linux/arm64 \
 	-v "$CACHE:/cache:ro" \
 	-v "$OUT:/out" \
 	-e KERNEL_VERSION="$KERNEL_VERSION" -e ALPINE_VERSION="$ALPINE_VERSION" -e CC_VERSION="$CC_VERSION" -e TOOLS="$TOOLS" \
+	-e HCC_UPDATE_IMAGE="$UPDATE_IMAGE" \
 	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
 	"$BUILDER" sh /src/build.sh
 echo "== images in $OUT"
