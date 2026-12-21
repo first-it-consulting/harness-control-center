@@ -193,6 +193,28 @@ hcc_no_agent() {
 	return 1
 }
 
+# Applies a thinking budget to Claude Code (the cap, and for a model outside
+# Anthropic's API the capability that makes it send the budget). Anthropic's
+# own API rejects a fixed budget with a 400, so there - and with no endpoint,
+# where Claude Code falls back to its own - only the cap is set. $1 is the
+# endpoint URL, $2 the budget in tokens ("" for no cap). The host is normalised
+# as spec.NormalizeHost does - lowercased, without userinfo or a trailing dot -
+# so a variant of Anthropic's name is still caught; the task carries the
+# endpoint as the harness wrote it, and tr is already the image's (hcc_task).
+hcc_thinking_env() {
+	[ -n "$2" ] || return 0
+	export MAX_THINKING_TOKENS="$2"
+	host=${1#*://}
+	host=${host%%/*}
+	host=${host##*@}
+	host=${host%%:*}
+	host=$(printf '%s' "$host" | tr 'A-Z' 'a-z')
+	host=${host%.}
+	if [ -n "$host" ] && [ "$host" != "api.anthropic.com" ]; then
+		export CLAUDE_CODE_MODEL_CAPABILITIES=-adaptive_thinking
+	fi
+}
+
 # The writable disk (spec.sandbox.diskMiB), if the runner attached one:
 # the only virtio disk that is not read-only.
 hcc_disk() {

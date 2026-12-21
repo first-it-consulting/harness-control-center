@@ -249,7 +249,9 @@ fi
 # For a model Claude Code does not know, its real window (else 200k).
 [ -n "$WINDOW" ] && export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WINDOW"
 [ -n "$MAXOUT" ] && export CLAUDE_CODE_MAX_OUTPUT_TOKENS="$MAXOUT"
-[ -n "$THINK" ] && export MAX_THINKING_TOKENS="$THINK"
+# A thinking budget caps Claude Code's thinking; outside Anthropic's API it
+# also turns on the capability that makes it send the budget.
+hcc_thinking_env "$ENDPOINT" "$THINK"
 export DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
 	CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 USE_BUILTIN_RIPGREP=0
 
