@@ -53,9 +53,21 @@ fetch() {
 		fi
 	fi
 	echo "== fetching $url"
-	curl -fsSL "${resume[@]}" --proto '=https' --tlsv1.2 -D "$part.headers" -o "$part" "$url"
-	sed -n 's/^[Ee][Tt]ag: *//p' "$part.headers" 2>/dev/null | head -1 >"$part.etag" || true
+	dl=0
+	if ! curl -fsSL "${resume[@]}" --proto '=https' --tlsv1.2 -D "$part.headers" -o "$part" "$url"; then
+		dl=1
+	fi
+	# The ETag behind these bytes, kept whether the download finished or died
+	# mid-way: without it a truncated download could never be resumed.
+	if [[ -s $part.headers ]]; then
+		tr -d '\r' <"$part.headers" 2>/dev/null | sed -n 's/^[Ee][Tt]ag: *//p' | head -1 >"$part.etag" || true
+	fi
 	rm -f "$part.headers"
+	if (( dl )); then
+		# The download died mid-way: the partial stays so the next fetch
+		# resumes it. Only a complete download is checked and renamed.
+		return 1
+	fi
 	ok "$part" || { echo "CHECKSUM MISMATCH for $url" >&2; rm -f "$part" "$part.etag"; exit 1; }
 	mv "$part" "$dest"
 	rm -f "$part.etag"
