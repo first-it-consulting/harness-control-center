@@ -519,6 +519,16 @@ a.card:hover { border-color: var(--muted); }
 .harnesses-root .card-head h2 { margin: 0; font-size: 16px; color: var(--text); text-transform: none; letter-spacing: 0; }
 .harnesses-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
 .harnesses-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+/* The mockup's page title is the page's loudest word: 28 px bold, and the
+   meta line under it carries a tight middle dot, not the wide one the
+   agent pages space their items with. */
+.harnesses-root .agent-head-main h1 { font-size: 28px; font-weight: 700; }
+.harnesses-root .agent-meta { gap: 6px; }
+.harnesses-root .agent-meta .meta-item::before { margin-right: 6px; }
+/* The aside card wears no head rule: its title, then the risk line, then
+   the bullets, as the mockup draws them. */
+.harnesses-root aside.card > h2 { margin: 0 0 8px; font-size: 16px; }
+.harnesses-root .risk-line { margin: 0 0 14px; }
 @media (max-width: 900px) { .harnesses-cols { grid-template-columns: minmax(0, 1fr); } }
 .page-head { margin: 0 0 1rem; }
 .page-head h1 { margin: 0 0 0.25rem; }

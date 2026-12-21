@@ -205,8 +205,8 @@ func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
 // capFrom is one catalogue lever as a cap to apply: 0 (no cap), a negative
 // and every value the spec would refuse are left alone, as an agent's own
 // value is.
-func capFrom(n *int, min, max int) int {
-	if n == nil || *n <= 0 || *n < min || *n > max {
+func capFrom(n *int, lo, hi int) int {
+	if n == nil || *n <= 0 || *n < lo || *n > hi {
 		return 0
 	}
 	return *n
@@ -256,9 +256,17 @@ type harnessCatalogView struct {
 	DisplayName     string               `json:"displayName"`
 	ThinkingTokens  int                  `json:"thinkingTokens"`
 	MaxOutputTokens int                  `json:"maxOutputTokens"`
-	Agents          int                  `json:"agents"`
-	AgentNames      []string             `json:"agentNames"`
+	AgentList       []harnessAgentView   `json:"agents"`
 	Versions        []harnessVersionView `json:"versions"`
+}
+
+// harnessAgentView is one agent a harness governs, as the Used by tab
+// lists it: its name, where it runs and the thinking budget it overrides
+// the harness with (0: it takes the harness's).
+type harnessAgentView struct {
+	Name           string `json:"name"`
+	Target         string `json:"target"`
+	ThinkingTokens int    `json:"thinkingTokens"`
 }
 
 // harnessVersionView is one runner's copy of a harness's image.
@@ -338,25 +346,24 @@ func (s *Server) harnessCatalogViews(ctx context.Context, cat HarnessCatalog) []
 		if d.ThinkingTokens != nil {
 			tokens = *d.ThinkingTokens
 		}
-		cap := 0
+		outCap := 0
 		if d.MaxOutputTokens != nil {
-			cap = *d.MaxOutputTokens
+			outCap = *d.MaxOutputTokens
 		}
 		vs := versions[d.Name]
 		if vs == nil {
 			vs = []harnessVersionView{}
 		}
-		names := agents[d.Name]
-		if names == nil {
-			names = []string{}
+		alist := agents[d.Name]
+		if alist == nil {
+			alist = []harnessAgentView{}
 		}
 		out[i] = harnessCatalogView{
 			Name:            d.Name,
 			DisplayName:     policy.HarnessDisplayName(d.Name),
 			ThinkingTokens:  tokens,
-			MaxOutputTokens: cap,
-			Agents:          len(names),
-			AgentNames:      names,
+			MaxOutputTokens: outCap,
+			AgentList:       alist,
 			Versions:        vs,
 		}
 	}
@@ -365,8 +372,8 @@ func (s *Server) harnessCatalogViews(ctx context.Context, cat HarnessCatalog) []
 
 // harnessAgentsByRuntime names the saved agents by their runtime, so the
 // page can say how many agents a harness's defaults govern and who they are.
-func (s *Server) harnessAgentsByRuntime() map[string][]string {
-	names := map[string][]string{}
+func (s *Server) harnessAgentsByRuntime() map[string][]harnessAgentView {
+	names := map[string][]harnessAgentView{}
 	if s.lib == nil {
 		return names
 	}
@@ -382,7 +389,11 @@ func (s *Server) harnessAgentsByRuntime() map[string][]string {
 		if err != nil {
 			continue
 		}
-		names[h.Spec.Runtime] = append(names[h.Spec.Runtime], e.Name)
+		row := harnessAgentView{Name: e.Name, Target: h.Spec.Target}
+		if h.Spec.Model != nil {
+			row.ThinkingTokens = h.Spec.Model.ThinkingTokens
+		}
+		names[h.Spec.Runtime] = append(names[h.Spec.Runtime], row)
 	}
 	return names
 }

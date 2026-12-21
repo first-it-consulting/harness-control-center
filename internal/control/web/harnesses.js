@@ -105,12 +105,12 @@ export async function harnessesView(ui) {
         },
       },
       { key: "defaults", label: "Defaults", render: (r) => h("span", {}, r.planned ? "–" : thinkingText(r)) },
-      { key: "agents", label: "Agents", render: (r) => String(r.agents || 0) },
+      { key: "agents", label: "Agents", render: (r) => String((r.agents || []).length) },
       {
         key: "state",
         label: "State",
         render: (r) => (r.planned ? pill(h, "planned", "mute")
-          : r.agents > 0 ? pill(h, "in use", "ok") : pill(h, "not used", "mute")),
+          : (r.agents || []).length > 0 ? pill(h, "in use", "ok") : pill(h, "not used", "mute")),
       },
     ],
     rows: [],
@@ -168,7 +168,7 @@ export async function harnessPage(ui, name, tab0) {
     return [
       { id: "settings", label: "Settings" },
       { id: "versions", label: behind ? ["Versions", pill(h, behind + (behind === 1 ? " update" : " updates"), "warn")] : "Versions" },
-      { id: "usedby", label: hs ? "Used by (" + (hs.agents || 0) + ")" : "Used by" },
+      { id: "usedby", label: hs ? "Used by (" + (hs.agents || []).length + ")" : "Used by" },
     ];
   };
   // The tab a deep link named, when it names one of the page's tabs; an
@@ -231,7 +231,8 @@ export async function harnessPage(ui, name, tab0) {
   function paintHead() {
     const hs = page.harness;
     pageHead(h, head, hs.displayName || hs.name, [], []);
-    const used = hs.agents > 0 ? "used by " + plural(hs.agents, "agent") : "not used yet";
+    const n = (hs.agents || []).length;
+    const used = n > 0 ? "used by " + plural(n, "agent") : "not used yet";
     pageMeta(h, meta, [publisherOf(hs.name) || null, used]);
     // The crumb the address could not know wears the display name, as the
     // title does: the address carries the harness's name, not its words.
@@ -259,6 +260,7 @@ export async function harnessPage(ui, name, tab0) {
     const outInput = h("input", {
       type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
       value: String(savedOut),
+      placeholder: "Claude Code's default: " + fmtNumber(32000),
       oninput: () => {
         bar.setDirty(true);
         const r = readBudget();
@@ -269,7 +271,7 @@ export async function harnessPage(ui, name, tab0) {
     });
     const bar = saveBar(h, {
       saveLabel: "Save",
-      cleanNote: "Changes apply to the next run of " + plural(hs.agents || 0, "agent")
+      cleanNote: "Changes apply to the next run of " + plural((hs.agents || []).length, "agent")
         + ". Schedules pick it up when re-saved.",
       onSave: () => save(),
       onDiscard: () => {
@@ -357,20 +359,25 @@ export async function harnessPage(ui, name, tab0) {
               h("h2", {}, "Thinking"),
               h("span", { class: "muted small" }, "how long the model may think")),
             h("div", { class: "form-stack" },
-              h("label", {}, "Thinking budget (tokens)", input,
-                h("span", { class: "note" },
-                  "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap.")))),
+              h("div", { class: "row" },
+                h("label", {}, "Thinking budget (tokens)", input,
+                  h("span", { class: "note" },
+                    "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap."))))),
           h("div", { class: "card" },
             h("div", { class: "card-head" },
               h("h2", {}, "Run limits"),
               h("span", { class: "muted small" }, "defaults for every agent")),
             h("div", { class: "form-stack" },
-              h("label", {}, "Output per answer (tokens)", outInput,
-                h("span", { class: "note" },
-                  "The most one answer may reach; 0 leaves it to the model.")))),
+              h("div", { class: "row" },
+                h("label", {}, "Output per answer (tokens)", outInput,
+                  h("span", { class: "note" },
+                    "The most one answer may reach; 0 leaves it to Claude Code's default: "
+                      + fmtNumber(32000) + "."))))),
+          versionsCard(),
           problem),
         h("aside", { class: "card" },
-          h("div", { class: "card-head" }, h("h2", {}, "What it may do"), riskPill),
+          h("h2", {}, "What it may do"),
+          h("p", { class: "risk-line" }, "Risk: ", riskPill),
           h("ul", { class: "harnesses-list" },
             h("li", {}, "Runs unattended inside the sandbox; the sandbox and the agent's permissions set the limits."),
             h("li", {}, "Settings here change cost and duration, not rights."),
@@ -401,11 +408,7 @@ export async function harnessPage(ui, name, tab0) {
       empty: "No runner reports this harness yet.",
     });
     set(panels.versions,
-      h("div", { class: "card" },
-        h("div", { class: "card-head" },
-          h("h2", {}, "Versions on runners"),
-          h("span", { class: "muted small" }, "reported by each runner")),
-        table.el),
+      table.el,
       h("div", { class: "info-box" },
         h("b", {}, "Updating a harness"),
         h("span", {}, "A harness's version comes from the runner's sandbox image. To move a runner to a newer "
@@ -414,16 +417,53 @@ export async function harnessPage(ui, name, tab0) {
 
   function paintUsedBy() {
     const hs = page.harness;
-    const names = hs.agentNames || [];
-    set(panels.usedby,
-      h("div", { class: "card" },
-        h("div", { class: "card-head" },
-          h("h2", {}, "Used by"),
-          h("span", { class: "muted small" }, plural(hs.agents || 0, "agent"))),
-        names.length
-          ? h("ul", { class: "harnesses-list" }, names.map((n) => h("li", {},
-            h("a", { href: "#/agent/" + encodeURIComponent(n) }, n))))
-          : h("p", { class: "muted" }, "No agent uses this harness yet.")));
+    const rows = hs.agents || [];
+    const table = listTable(h, {
+      chrome: false,
+      columns: [
+        { key: "name", label: "Agent", render: (a) => h("b", {}, a.name) },
+        { key: "target", label: "Runs on", render: (a) => a.target || "–" },
+        {
+          key: "own",
+          label: "Own settings",
+          render: (a) => (a.thinkingTokens > 0 ? "thinking " + numEngine(a.thinkingTokens) : "uses harness"),
+        },
+      ],
+      rows,
+      onRow: (a) => { location.hash = "#/agent/" + encodeURIComponent(a.name); },
+      empty: "No agent uses this harness yet.",
+    });
+    set(panels.usedby, table.el);
+  }
+
+  // versionsCard is the Settings tab's third card: the runners and the
+  // version each carries, the newest in green and the runners behind it a
+  // link into the Versions tab.
+  function versionsCard() {
+    const hs = page.harness;
+    const vs = hs.versions || [];
+    const newest = versionNewest(vs);
+    const table = listTable(h, {
+      chrome: false,
+      columns: [
+        { key: "runner", label: "Runner", render: (v) => v.runner },
+        { key: "image", label: "Image", render: (v) => v.image },
+        { key: "version", label: "Version", render: (v) => v.version },
+        {
+          key: "state",
+          label: "State",
+          render: (v) => (v.version === newest ? pill(h, "newest", "ok")
+            : h("a", { class: "link-button", href: "#/harnesses/" + encodeURIComponent(page.name) + "/versions" }, "Update…")),
+        },
+      ],
+      rows: vs,
+      empty: "No runner reports this harness yet.",
+    });
+    return h("div", { class: "card" },
+      h("div", { class: "card-head" },
+        h("h2", {}, "Versions on runners"),
+        h("span", { class: "muted small" }, "reported by each runner")),
+      table.el);
   }
 
   await page.load();

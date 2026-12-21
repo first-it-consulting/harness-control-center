@@ -394,14 +394,21 @@ func TestHarnessCatalogCarriesAgentNames(t *testing.T) {
 	}
 	var out struct {
 		Harnesses []struct {
-			Name       string   `json:"name"`
-			AgentNames []string `json:"agentNames"`
+			Name   string `json:"name"`
+			Agents []struct {
+				Name           string `json:"name"`
+				Target         string `json:"target"`
+				ThinkingTokens int    `json:"thinkingTokens"`
+			} `json:"agents"`
 		} `json:"harnesses"`
 	}
 	if code := ts.do(http.MethodGet, "/api/harness-catalog", nil, &out); code != http.StatusOK {
 		t.Fatalf("GET /api/harness-catalog = %d", code)
 	}
-	if len(out.Harnesses) != 1 || len(out.Harnesses[0].AgentNames) != 1 || out.Harnesses[0].AgentNames[0] != "worker-a" {
-		t.Errorf("the view does not carry the agent names: %+v", out.Harnesses)
+	if len(out.Harnesses) != 1 || len(out.Harnesses[0].Agents) != 1 {
+		t.Fatalf("the view does not carry the agents: %+v", out.Harnesses)
+	}
+	if a := out.Harnesses[0].Agents[0]; a.Name != "worker-a" || a.Target == "" || a.ThinkingTokens != 0 {
+		t.Errorf("the agent row is wrong: %+v", a)
 	}
 }

@@ -5599,7 +5599,8 @@ const append = (el, kids) => {
 const CATALOG = {
   harnesses: [
     {
-      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 4,
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000,
+      agents: [{ name: "worker-a" }, { name: "worker-b" }, { name: "worker-c" }, { name: "worker-d" }],
       versions: [{ runner: "local", image: "claude-code", version: "2.1.310" },
                  { runner: "qa-p2", image: "claude-code", version: "2.1.353" }],
     },
@@ -5705,7 +5706,8 @@ const cat = {
   harnesses: [
     {
       name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, maxOutputTokens: 32000,
-      agents: 2, agentNames: ["worker-a", "worker-b"],
+      agents: [{ name: "worker-a", target: "local", thinkingTokens: 0 },
+        { name: "worker-b", target: "qa-p2", thinkingTokens: 2048 }],
       versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
         { runner: "qa-p2", image: "claude-code", version: "2.1.310" }],
     },
@@ -5810,18 +5812,47 @@ if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTo
   throw new Error("the save did not write both levers: " + JSON.stringify(puts[puts.length - 1]));
 }
 
-// The aside wears the engine's word on a bare harness: Risk: safe.
-if (!byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "safe")) throw new Error("the aside wears no risk pill");
+// The aside wears the engine's word on a bare harness: a Risk line under
+// the title, and no head rule around it.
+const aside = byTag(settings, "aside")[0];
+if (!aside) throw new Error("the settings tab has no aside card");
+if (!byTag(aside, "span").some((x) => cls(x).includes("pill") && x.textContent === "safe")) throw new Error("the aside wears no risk pill");
+if (!hasText(aside, "Risk:")) throw new Error("the aside does not label the risk: " + aside.textContent);
+if (byTag(aside, "div").some((d) => cls(d).includes("card-head"))) throw new Error("the aside wears a head rule");
 
-// The Used by tab lists the agents and links to them.
+// The Settings tab's third card: the versions on the runners, the newest
+// in green and the runner behind it a link into the Versions tab.
+if (!hasText(settings, "Versions on runners")) throw new Error("the settings tab has no Versions on runners card");
+const vLink = byTag(settings, "a").find((a) => (a.textContent || "").startsWith("Update"));
+if (!vLink) throw new Error("the runner behind the newest wears no Update link in the settings card");
+if (vLink.getAttribute("href") !== "#/harnesses/claude-code/versions") throw new Error("the Update link does not open the Versions tab: " + vLink.getAttribute("href"));
+
+// The output field shows the effective default while it is empty.
+if (outInput.getAttribute("placeholder") !== "Claude Code's default: 32,000") {
+  throw new Error("the output field does not show the effective default: " + outInput.getAttribute("placeholder"));
+}
+
+// Both fields sit in a two-column grid, half width, not full width alone.
+for (const f of [budgetInput(), outInput]) {
+  const rowDiv = f.parent && f.parent.parent;
+  if (!rowDiv || !cls(rowDiv).includes("row")) throw new Error("a field does not sit in a two-column row: " + (rowDiv && cls(rowDiv)));
+  if (!cls(rowDiv.parent).includes("form-stack")) throw new Error("the row is not inside the card's form");
+}
+
+// The Used by tab is a table: the agent, where it runs, and its own
+// settings; a row opens the agent.
 tabBtns[2].click();
 await settle();
 const usedBy = panel(3);
 if (usedBy.hidden) throw new Error("the Used by tab did not open");
-const links = byTag(usedBy, "a");
-if (!links.some((a) => a.getAttribute("href") === "#/agent/worker-a") || !links.some((a) => a.getAttribute("href") === "#/agent/worker-b")) {
-  throw new Error("the Used by tab does not link its agents: " + usedBy.textContent);
-}
+if (!byTag(usedBy, "table")) throw new Error("the Used by tab has no table: " + usedBy.textContent);
+if (!hasText(usedBy, "worker-a") || !hasText(usedBy, "worker-b")) throw new Error("the Used by tab does not name its agents: " + usedBy.textContent);
+if (!hasText(usedBy, "uses harness")) throw new Error("an agent without its own budget does not say it uses the harness: " + usedBy.textContent);
+if (!hasText(usedBy, "thinking 2,048")) throw new Error("an agent with its own budget does not show it: " + usedBy.textContent);
+const usedRows = byTag(usedBy, "tr").filter((t) => cls(t).includes("navrow"));
+if (usedRows.length !== 2) throw new Error("the Used by tab has " + usedRows.length + " rows, not 2");
+usedRows[0].click();
+if (globalThis.location.hash !== "#/agent/worker-a") throw new Error("a Used by row does not open its agent: " + globalThis.location.hash);
 
 // The Versions tab: the newest wears a green pill, the runner behind it an
 // Update button that phase 3 will wake - disabled until then.
@@ -5868,7 +5899,7 @@ const append = (el, kids) => {
 const cat = {
   harnesses: [
     {
-      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 4,
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
       versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }],
     },
   ],
@@ -7080,7 +7111,7 @@ const api = async (method, path, body) => {
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
   if (path === "/api/harness/decode") return { doc };
-  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 1, versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [], versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/variables") return { variables: [] };
   if (path === "/api/sets") return { sets: [] };
