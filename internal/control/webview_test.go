@@ -6424,6 +6424,85 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// TestHarnessFormRunsOnNamesTheRunner pins the "Runs on" select: its
+// options name the runner from the runner list first and say where it
+// sits after it ("· this Mac", "· ssh <host>"), and the raw target lives
+// only in the option's title - never on the face, where a cut-short
+// address tells the owner nothing about the machine they are picking.
+func TestHarnessFormRunsOnNamesTheRunner(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const CHECK = { valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [], reach: { hosts: [] }, maxTokens: 100000, maxCostUSD: 1 };
+const doc = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
+  spec: { prompt: "hi", target: "local", model: { provider: "anthropic", name: "claude-opus-5-5", endpoint: "https://api.anthropic.com" }, sandbox: { image: "claude-code" } },
+};
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [
+    { name: "local", status: { target: "local", images: ["claude-code"], tools: {} } },
+    { name: "hcc-dev", status: { target: "server:hcc-dev", images: ["claude-code"], tools: {} } },
+  ];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: [] };
+  if (path === "/api/harness/decode") return { doc };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses") return [];
+  if (path.indexOf("/credentials") >= 0) return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: () => {},
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+let embedded = null;
+await harnessEditor(ui, null, "", { embed: (el) => { embedded = el; } });
+await settle();
+await settle();
+if (!embedded) throw new Error("the editor did not embed");
+const sel = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.target");
+if (!sel) throw new Error("the form wears no Runs on select");
+const opts = (sel.childNodes || []).filter((c) => c.tagName === "option");
+const labels = opts.map((o) => (o.textContent || "").trim());
+const titles = opts.map((o) => o.getAttribute("title"));
+if (!labels.includes("local · this Mac")) throw new Error("the local option does not name the runner: " + labels.join(" | "));
+if (!labels.includes("hcc-dev · ssh hcc-dev")) throw new Error("the remote option does not name the runner: " + labels.join(" | "));
+if (!titles.includes("server:hcc-dev") || !titles.includes("local")) throw new Error("the raw target is not in the option's title: " + titles.join(" | "));
+for (const l of labels) {
+  if (l.indexOf("server:") === 0) throw new Error("the option's face wears the raw target: " + l);
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 const modelsBody = `
 const { modelsView } = await import(new URL("__MODELS_JS__"));
 

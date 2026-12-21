@@ -640,7 +640,17 @@ function basics(ed) {
   const { h } = ed.ui;
   const targets = [...new Set(ed.ctx.runners.map((r) => r.status && r.status.target).filter(Boolean))].sort();
   if (!targets.includes("local")) targets.unshift("local");
-  const target = select(ed, "spec.target", targets.map((t) => [t, t === "local" ? "This Mac (local)" : t + runnerNames(ed, t)]), {}, true);
+  // Name first: the option wears the runner's own name from the runner
+  // list and, after it, where the runner sits - "this Mac" or the ssh
+  // host. The raw target is the option's value and its title, never its
+  // face: a target is an address, and an address cut short in the closed
+  // face tells the owner nothing about the machine they are picking.
+  const target = select(ed, "spec.target", targets.map((t) => {
+    const names = runnersFor(ed, t).map((r) => r.name);
+    const where = t === "local" ? "this Mac"
+      : t.startsWith("server:") ? "ssh " + t.slice("server:".length) : t;
+    return [t, (names.length > 0 ? names.join(", ") : t) + " · " + where, { title: t }];
+  }), {}, true);
   target.addEventListener("change", async () => {
     await loadCredentials(ed);
     render(ed);
@@ -698,10 +708,6 @@ function imageWarning(ed) {
   return h("div", { class: "muted" }, "This agent needs the claude-code image.");
 }
 
-function runnerNames(ed, target) {
-  const names = runnersFor(ed, target).map((r) => r.name);
-  return names.length > 0 ? " (" + names.join(", ") + ")" : "";
-}
 
 function task(ed) {
   const { h } = ed.ui;
