@@ -18,12 +18,6 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
 
-// harnessNamed is okHarness with another name and description.
-func harnessNamed(name, desc string) string {
-	return strings.Replace(okHarness, "{name: hello, description: says hello}",
-		"{name: "+name+", description: "+desc+"}", 1)
-}
-
 // harnessOnTarget is a harness meant for one named runner.
 func harnessOnTarget(name, target string) string {
 	return strings.Replace(harnessNamed(name, "lives on "+target), "  prompt: hi\n",
