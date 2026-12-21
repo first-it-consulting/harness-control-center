@@ -20,11 +20,14 @@
 # it is written to /etc/hcc/tools-deny and read back by later updates.
 #
 # Update mode (ADR-0032), driven by the environment and with no positional
-# arguments: HCC_UPDATE_IMAGE=<image> rebuilds that one image at
-# CC_VERSION/CC_INTEGRITY and swaps it in, keeping the image it replaces as
-# <image>.prev; HCC_UPDATE_IMAGE=<image> with HCC_ROLLBACK=1 builds nothing
-# and swaps <image>.prev back. The Control Center runs it that way over
-# ssh; nothing else on the host changes, and the runner keeps running.
+# arguments: HCC_UPDATE_IMAGE=<image> with HCC_UPDATE_STAGE=build rebuilds
+# that one image at CC_VERSION/CC_INTEGRITY into <image>.new and leaves the
+# live image alone; HCC_UPDATE_STAGE=swap puts the staged one in place,
+# keeping the image it replaces as <image>.prev; HCC_UPDATE_STAGE=rollback
+# (or HCC_ROLLBACK=1) builds nothing and swaps <image>.prev back. The
+# Control Center runs the stages over ssh and holds the image on the runner
+# between them, so the swap ends no running job; nothing else on the host
+# changes, and the runner keeps running.
 set -euo pipefail
 
 UPDATE_IMAGE=${HCC_UPDATE_IMAGE:-}
@@ -328,33 +331,54 @@ swap_image_back() {
 	sudo rm -rf --one-file-system "$tmp"
 }
 
-# update_image is the whole of update mode: one image, at the version and
-# the integrity asked for, or the one behind it. The version and the
-# integrity are checked here as strictly as they can be, because they reach
-# a URL and a shell on this host.
+# update_image is update mode, in the stages the Control Center drives
+# (ADR-0032): HCC_UPDATE_STAGE=build rebuilds the image into its staging
+# directory and leaves the live one alone, =swap puts the staged one in
+# place, =rollback walks the swap back. The build is the minutes-long part
+# and runs alongside the runner's jobs; only the swap disturbs them, so the
+# Control Center holds the image on the runner for the swap alone. The
+# version and the integrity are checked here as strictly as they can be,
+# because they reach a URL and a shell on this host.
 update_image() {
 	[[ $UPDATE_IMAGE =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || { echo "invalid image name: $UPDATE_IMAGE" >&2; exit 1; }
 	[[ $ROLLBACK == 0 || $ROLLBACK == 1 ]] || { echo "HCC_ROLLBACK is 0 or 1, not $ROLLBACK" >&2; exit 1; }
+	local stage=${HCC_UPDATE_STAGE:-}
 	if [[ $ROLLBACK == 1 ]]; then
+		stage=rollback
+	fi
+	case $stage in
+	rollback)
 		sudo test -d "$IMAGES/$UPDATE_IMAGE.prev" || { echo "there is no previous $UPDATE_IMAGE image to roll back to" >&2; exit 1; }
 		swap_image_back "$UPDATE_IMAGE"
 		echo "== $UPDATE_IMAGE rolled back to the image it carried before"
-		return
-	fi
-	# Only the claude-code image has a build here; anything else would have
-	# to be installed by hand.
-	[[ $UPDATE_IMAGE == claude-code ]] || { echo "install-runner.sh builds only the claude-code image, not $UPDATE_IMAGE" >&2; exit 1; }
-	[[ $CC_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || { echo "CC_VERSION is not a version: $CC_VERSION" >&2; exit 1; }
-	[[ $CC_INTEGRITY =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || { echo "CC_INTEGRITY is not an integrity" >&2; exit 1; }
-	[[ -n $GUEST_BIN && -f $GUEST_BIN ]] || { echo "missing HCC_GUEST_BIN: the image carries the guest" >&2; exit 1; }
-	echo "== image '$UPDATE_IMAGE' at Claude Code $CC_VERSION"
-	local staging=$IMAGES/$UPDATE_IMAGE.new
-	sudo rm -rf --one-file-system "$staging"
-	sudo install -d -o root -g root -m 0755 "$staging"
-	IMAGE_DIR=$staging
-	build_claude_image
-	record claude-code "$(claude_inputs)"
-	swap_image "$UPDATE_IMAGE"
+		;;
+	build)
+		# Only the claude-code image has a build here; anything else would
+		# have to be installed by hand.
+		[[ $UPDATE_IMAGE == claude-code ]] || { echo "install-runner.sh builds only the claude-code image, not $UPDATE_IMAGE" >&2; exit 1; }
+		[[ $CC_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || { echo "CC_VERSION is not a version: $CC_VERSION" >&2; exit 1; }
+		[[ $CC_INTEGRITY =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || { echo "CC_INTEGRITY is not an integrity" >&2; exit 1; }
+		[[ -n $GUEST_BIN && -f $GUEST_BIN ]] || { echo "missing HCC_GUEST_BIN: the image carries the guest" >&2; exit 1; }
+		echo "== image '$UPDATE_IMAGE' at Claude Code $CC_VERSION"
+		local staging=$IMAGES/$UPDATE_IMAGE.new
+		sudo rm -rf --one-file-system "$staging"
+		sudo install -d -o root -g root -m 0755 "$staging"
+		IMAGE_DIR=$staging
+		build_claude_image
+		record claude-code "$(claude_inputs)"
+		echo "== the $UPDATE_IMAGE image is built; the swap puts it in place"
+		;;
+	swap)
+		[[ $UPDATE_IMAGE == claude-code ]] || { echo "install-runner.sh swaps only the claude-code image, not $UPDATE_IMAGE" >&2; exit 1; }
+		IMAGE_DIR=$IMAGES/$UPDATE_IMAGE.new
+		swap_image "$UPDATE_IMAGE"
+		echo "== $UPDATE_IMAGE updated"
+		;;
+	*)
+		echo "HCC_UPDATE_STAGE is build, swap or rollback, not $stage" >&2
+		exit 1
+		;;
+	esac
 }
 
 if [[ -n $UPDATE_IMAGE ]]; then

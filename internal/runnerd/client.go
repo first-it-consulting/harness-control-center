@@ -314,6 +314,47 @@ func (c *Client) HarnessUpdate(ctx context.Context, image, version, integrity, a
 	return c.do(ctx, http.MethodPost, "/v1/harness-update", bytes.NewReader(body), nil)
 }
 
+// ImageHold holds new jobs for an image on the runner: they queue while the
+// hold is on, as they do across the few ms of a swap. An update driven over
+// ssh holds the image before it waits for the jobs that already boot from
+// it, and ReleaseImage takes the hold off again.
+func (c *Client) ImageHold(ctx context.Context, image string) error {
+	path, err := imageHoldPath(image)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, path, nil, nil)
+}
+
+// ReleaseImage lets the jobs an image's hold queued start again.
+func (c *Client) ReleaseImage(ctx context.Context, image string) error {
+	path, err := imageHoldPath(image)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// ImageHoldState reports whether an image is held and how many jobs still
+// boot from it: what an update polls while it waits for them.
+func (c *Client) ImageHoldState(ctx context.Context, image string) (runner.ImageHold, error) {
+	path, err := imageHoldPath(image)
+	if err != nil {
+		return runner.ImageHold{}, err
+	}
+	var out runner.ImageHold
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// imageHoldPath is the hold's path for an image, checked as strictly as the
+// daemon checks it: the name goes into a URL path.
+func imageHoldPath(image string) (string, error) {
+	if !runner.ImageRe.MatchString(image) {
+		return "", fmt.Errorf("runnerd: invalid image name %q", image)
+	}
+	return "/v1/images/" + image + "/hold", nil
+}
+
 // KillAll engages the kill switch.
 func (c *Client) KillAll(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/v1/kill", nil, nil)

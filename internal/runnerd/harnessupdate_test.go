@@ -66,6 +66,55 @@ func postUpdate(t *testing.T, d *testDaemon, body string) error {
 	return d.client.do(context.Background(), "POST", "/v1/harness-update", strings.NewReader(body), nil)
 }
 
+// The hold door an update over ssh drives: an image is held, the runner
+// says how many jobs still boot from it, and the hold comes off. An image
+// the runner does not carry is refused, and a name that is not a name never
+// reaches the runner's jobs.
+func TestHarnessImageHoldDoor(t *testing.T) {
+	d := startUpdateDaemon(t, func(string, string, string, bool) ([]runner.HarnessVersion, string, error) {
+		return nil, "staging", nil
+	})
+	ctx := context.Background()
+	var h runner.ImageHold
+	if err := d.client.do(ctx, "POST", "/v1/images/claude-code/hold", nil, &h); err != nil {
+		t.Fatal(err)
+	}
+	if !h.Held || h.Jobs != 0 {
+		t.Fatalf("the hold answered %+v", h)
+	}
+	if err := d.client.do(ctx, "GET", "/v1/images/claude-code/hold", nil, &h); err != nil {
+		t.Fatal(err)
+	}
+	if !h.Held {
+		t.Fatalf("the held image reports %+v", h)
+	}
+	if err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/hold", nil, &h); err != nil {
+		t.Fatal(err)
+	}
+	if h.Held {
+		t.Fatalf("the image is still held: %+v", h)
+	}
+	// Taking a hold that is not on is not an error: the Control Center
+	// releases on every path, and a second release must not fail one.
+	if err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/hold", nil, &h); err != nil || h.Held {
+		t.Fatalf("releasing an unheld image: %+v %v", h, err)
+	}
+
+	var apiErr *APIError
+	err := d.client.do(ctx, "POST", "/v1/images/nope/hold", nil, nil)
+	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		t.Fatalf("an image the runner does not carry is answered with %v", err)
+	}
+	for _, image := range []string{"CLAUDE-CODE", "-claude", "claude code", strings.Repeat("a", 65), "claude-code;rm"} {
+		for _, method := range []string{"GET", "POST", "DELETE"} {
+			err := d.client.do(ctx, method, "/v1/images/"+image+"/hold", nil, nil)
+			if !errors.As(err, &apiErr) || apiErr.Status != 400 {
+				t.Fatalf("%s %q is answered with %v, not 400", method, image, err)
+			}
+		}
+	}
+}
+
 // The endpoint takes image, version and action and nothing else: a
 // request carrying a URL or any other field is refused, as is a version
 // that is not a strict semver, and a runner without a builder refuses

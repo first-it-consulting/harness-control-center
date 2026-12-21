@@ -79,3 +79,62 @@ func (s *Server) harnessUpdate(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 	}
 }
+
+// The hold door (ADR-0032). An update driven over ssh builds the image on
+// the host and swaps it with install-runner.sh, so the runner never learns
+// of it; the Control Center holds the image here instead, waits for the jobs
+// that boot from it, swaps, and releases it. The hold is the runner's own
+// swapping hold - the one dispatch already consults - so a held image's new
+// jobs queue for as long as the hold is on.
+
+// holdImageName is the image a hold names, checked as strictly as the
+// Control Center and install-runner.sh check it: it reaches a path here and
+// a directory on the host.
+func holdImageName(w http.ResponseWriter, req *http.Request) (string, bool) {
+	image := req.PathValue("image")
+	if !runner.ImageRe.MatchString(image) {
+		writeError(w, http.StatusBadRequest, errors.New("hold: the image is not an image name"))
+		return "", false
+	}
+	return image, true
+}
+
+// holdImage holds new jobs for an image: they queue until the hold comes
+// off with DELETE /v1/images/{image}/hold. An image the runner does not
+// carry is refused, so a hold is never silently a no-op.
+func (s *Server) holdImage(w http.ResponseWriter, req *http.Request) {
+	image, ok := holdImageName(w, req)
+	if !ok {
+		return
+	}
+	err := s.r.HoldImage(image)
+	if err != nil {
+		if errors.Is(err, runner.ErrUnknownImage) {
+			writeError(w, http.StatusNotFound, err)
+		} else {
+			writeError(w, http.StatusBadRequest, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, s.r.ImageHoldState(image))
+}
+
+// imageHold answers whether an image is held and how many jobs still boot
+// from it: what an update polls while it waits for them to finish.
+func (s *Server) imageHold(w http.ResponseWriter, req *http.Request) {
+	image, ok := holdImageName(w, req)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.r.ImageHoldState(image))
+}
+
+// releaseImage takes the hold off an image, and the jobs it held start.
+func (s *Server) releaseImage(w http.ResponseWriter, req *http.Request) {
+	image, ok := holdImageName(w, req)
+	if !ok {
+		return
+	}
+	s.r.ReleaseImage(image)
+	writeJSON(w, http.StatusOK, s.r.ImageHoldState(image))
+}

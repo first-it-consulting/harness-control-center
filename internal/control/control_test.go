@@ -58,6 +58,11 @@ func newTestServer(t *testing.T) *testServer {
 	s.auth.setHosts([]string{host, "localhost:7878"})
 	// Tests' ssh runners must never be dialed for real.
 	s.installs.activeJobs = unreachable
+	s.installs.holdImage = func(context.Context, string, string) error { return errUnreachable }
+	s.installs.imageHold = func(context.Context, string, string) (runner.ImageHold, error) {
+		return runner.ImageHold{}, errUnreachable
+	}
+	s.installs.releaseImage = func(context.Context, string, string) error { return errUnreachable }
 	ts := &testServer{t: t, s: s, dir: dir}
 	rec := ts.raw(http.MethodGet, "/login?token="+s.auth.loginToken, "", nil)
 	loc := rec.Header().Get("Location")

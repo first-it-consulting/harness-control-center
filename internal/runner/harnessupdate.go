@@ -21,13 +21,15 @@ var (
 	ErrBadIntegrity     = errors.New("runner: not an integrity")
 )
 
-// The two values that reach the build script are validated here as
-// strictly as they can be: a version is semver and nothing else, an
-// integrity is an npm sha512 and nothing else. Free text never reaches a
-// shell, on this runner or on the one behind ssh.
+// The values that reach the build script are validated here as strictly as
+// they can be: a version is semver and nothing else, an integrity is an npm
+// sha512 and nothing else, an image is a name and nothing else - it reaches
+// a path on the host. Free text never reaches a shell, on this runner or on
+// the one behind ssh.
 var (
 	SemverRe    = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$`)
 	IntegrityRe = regexp.MustCompile(`^sha512-[A-Za-z0-9+/]{86}==$`)
+	ImageRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
 // The states an image's update wears while it runs and after.
@@ -48,6 +50,13 @@ type HarnessUpdate struct {
 	State  string    `json:"state"`
 	Detail string    `json:"detail,omitempty"`
 	At     time.Time `json:"at"`
+}
+
+// ImageHold is what a runner answers about an image's hold: whether new
+// jobs for it queue, and how many jobs still boot from it.
+type ImageHold struct {
+	Held bool `json:"held"`
+	Jobs int  `json:"jobs"`
 }
 
 // HarnessBuilder builds the image at a version into a staging directory
@@ -114,9 +123,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 		// The build ran alongside the jobs; the swap waits for them. The
 		// hold goes on before the wait, so a job that starts in the gap
 		// between the last check and the swap is held like the rest.
-		r.swapMu.Lock()
-		r.swapping[image] = true
-		r.swapMu.Unlock()
+		r.setImageHold(image, true)
 		for n := r.jobsUsingImage(image); n > 0; n = r.jobsUsingImage(image) {
 			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: fmt.Sprintf("waits for %d running jobs", n), At: time.Now()}
 			r.updateMu.Lock()
@@ -125,13 +132,8 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity string, rollback b
 			r.notify(st)
 			time.Sleep(updatePoll)
 		}
-		r.swapMu.Lock()
-		r.swapping[image] = true
-		r.swapMu.Unlock()
 		serr := r.cfg.HarnessSwap(staging, image)
-		r.swapMu.Lock()
-		r.swapping[image] = false
-		r.swapMu.Unlock()
+		r.setImageHold(image, false)
 		r.updateMu.Lock()
 		if serr != nil {
 			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: serr.Error(), At: time.Now()}
@@ -169,6 +171,39 @@ func (r *Runner) jobsUsingImage(image string) int {
 		}
 	}
 	return n
+}
+
+// setImageHold puts the hold on an image or takes it off. While it is on,
+// dispatch holds every new job for that image in the queue.
+func (r *Runner) setImageHold(image string, held bool) {
+	r.swapMu.Lock()
+	r.swapping[image] = held
+	r.swapMu.Unlock()
+}
+
+// HoldImage holds new jobs for an image: they queue while it is held, as
+// they do across the few ms of a swap. An update driven from the Control
+// Center over ssh holds the image before it waits for the jobs that already
+// boot from it, so the wait ends none of them and the swap sees none
+// starting; ReleaseImage takes the hold off again.
+func (r *Runner) HoldImage(image string) error {
+	if !slices.Contains(r.cfg.Images, image) {
+		return fmt.Errorf("%w %q", ErrUnknownImage, image)
+	}
+	r.setImageHold(image, true)
+	return nil
+}
+
+// ReleaseImage lets the jobs held for an image start again.
+func (r *Runner) ReleaseImage(image string) {
+	r.setImageHold(image, false)
+	r.dispatch()
+}
+
+// ImageHoldState reports whether an image is held and how many jobs still
+// boot from it.
+func (r *Runner) ImageHoldState(image string) ImageHold {
+	return ImageHold{Held: r.imageSwapping(image), Jobs: r.jobsUsingImage(image)}
 }
 
 // imageSwapping reports whether an image is in the few ms of its swap.

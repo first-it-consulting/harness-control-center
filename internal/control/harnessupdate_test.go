@@ -1,13 +1,21 @@
 package control
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
@@ -87,6 +95,264 @@ func TestHarnessCatalogUpdateValidation(t *testing.T) {
 	}
 }
 
+// updateFake is a runner host and a runner in one: it records, in order,
+// what an update does - the stages it runs over ssh and the holds it puts
+// on the runner - so a test reads the sequence off it instead of guessing
+// from the log.
+type updateFake struct {
+	mu     sync.Mutex
+	events []string
+	// jobs is how many jobs the runner says still boot from the image; the
+	// wait records every answer that is not zero and then ends.
+	jobs func() int
+	// failStage is the ssh stage that fails, and exit96 makes it fail the
+	// way a host whose sudo has no cached credentials does.
+	failStage string
+	exit96    bool
+}
+
+func (f *updateFake) record(e string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, e)
+}
+
+func (f *updateFake) all() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.events...)
+}
+
+// runCommand is the installer's runCommand: the guest build, the upload and
+// each stage of the script, in the order they run.
+func (f *updateFake) runCommand(_ context.Context, _, name string, args, _ []string, _ []byte, out io.Writer) error {
+	joined := strings.Join(args, " ")
+	switch {
+	case name == "go":
+		f.record("build-guest")
+	case name == "ssh" && strings.Contains(joined, "mktemp"):
+		_, _ = fmt.Fprintln(out, fakeRemoteDir)
+	case name == "scp":
+		f.record("upload")
+	case name == "ssh":
+		stage := updateStageOf(joined)
+		f.record("stage:" + stage)
+		if f.failStage != "" && stage == f.failStage {
+			if f.exit96 {
+				return exit96Error()
+			}
+			return errors.New("fake failure")
+		}
+	default:
+		_, _ = fmt.Fprintf(out, "%s finished\n", name)
+	}
+	return nil
+}
+
+// updateStageOf is the stage a remote script asks for.
+func updateStageOf(joined string) string {
+	const key = "HCC_UPDATE_STAGE="
+	i := strings.Index(joined, key)
+	if i < 0 {
+		return "none"
+	}
+	stage := joined[i+len(key):]
+	if j := strings.IndexAny(stage, " \\'\""); j >= 0 {
+		stage = stage[:j]
+	}
+	return stage
+}
+
+func (f *updateFake) hold(context.Context, string, string) error {
+	f.record("hold")
+	return nil
+}
+
+func (f *updateFake) state(_ context.Context, _, _ string) (runner.ImageHold, error) {
+	n := 0
+	if f.jobs != nil {
+		n = f.jobs()
+	}
+	if n > 0 {
+		f.record("wait")
+	}
+	return runner.ImageHold{Held: true, Jobs: n}, nil
+}
+
+func (f *updateFake) release(context.Context, string, string) error {
+	f.record("release")
+	return nil
+}
+
+// wire points a test server's installer at the fake, both the ssh side and
+// the runner's hold.
+func (f *updateFake) wire(ts *testServer) {
+	ts.s.installs.findSource = func() (string, error) { return "/src/hcc", nil }
+	ts.s.installs.runCommand = f.runCommand
+	ts.s.installs.holdImage = f.hold
+	ts.s.installs.imageHold = f.state
+	ts.s.installs.releaseImage = f.release
+	ts.s.installs.holdPoll = time.Millisecond
+	ts.s.installs.updateTimeout = 5 * time.Second
+}
+
+// An update over ssh builds the image first, alongside any job the runner
+// has, and only then holds it, waits for its jobs and swaps: the build is
+// the minutes-long part, and only the swap disturbs the jobs.
+func TestHarnessUpdateSSHOrder(t *testing.T) {
+	srv := httptestServer(t, updatePackument)
+	pointRegistry(t, srv.URL+"/")
+
+	ts := newTestServer(t)
+	// The runner answers 2 jobs on the first ask and none after: the wait
+	// runs once and the swap follows.
+	asks := 0
+	fake := &updateFake{jobs: func() int {
+		asks++
+		if asks == 1 {
+			return 2
+		}
+		return 0
+	}}
+	fake.wire(ts)
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+
+	var out runnerInstallState
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
+		t.Fatalf("update: %d %v", code, out)
+	}
+	st := waitRunnerInstall(t, ts, "agent")
+	if st.Error != "" {
+		t.Fatalf("the update failed: %s", st.Error)
+	}
+	// Each stage uploads the script itself: the host keeps no copy.
+	want := []string{"build-guest", "upload", "stage:build", "hold", "wait", "upload", "stage:swap", "release"}
+	if got := fake.all(); !slices.Equal(got, want) {
+		t.Errorf("the update ran %v, want %v", got, want)
+	}
+	// The wait is visible while it waits: the count the runner answered.
+	if !slices.Contains(st.Log, "Waiting for 2 running jobs to finish…") {
+		t.Errorf("the log never said it waits: %q", st.Log)
+	}
+}
+
+// The hold comes off on every path out of an update: a stage that fails,
+// and a wait that runs out of time. A hold left on a runner would queue
+// every job that image runs for ever.
+func TestHarnessUpdateSSHReleasesOnFailure(t *testing.T) {
+	srv := httptestServer(t, updatePackument)
+	pointRegistry(t, srv.URL+"/")
+
+	ts := newTestServer(t)
+	fake := &updateFake{failStage: "swap"}
+	fake.wire(ts)
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+
+	var out runnerInstallState
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
+		t.Fatalf("update: %d %v", code, out)
+	}
+	st := waitRunnerInstall(t, ts, "agent")
+	if !strings.Contains(st.Error, "fake failure") {
+		t.Fatalf("the update failed with %q, not the stage's error", st.Error)
+	}
+	if got := fake.all(); len(got) == 0 || got[len(got)-1] != "release" {
+		t.Errorf("a failed update left the hold on: %v", got)
+	}
+
+	// A runner whose jobs never end: the wait runs out of time, and the
+	// hold still comes off.
+	ts2 := newTestServer(t)
+	stuck := &updateFake{jobs: func() int { return 1 }}
+	stuck.wire(ts2)
+	ts2.s.installs.updateTimeout = 50 * time.Millisecond
+	ts2.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+	if code := ts2.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
+		t.Fatalf("update: %d %v", code, out)
+	}
+	st = waitRunnerInstall(t, ts2, "agent")
+	if !strings.Contains(st.Error, "waiting for the jobs") {
+		t.Fatalf("the update failed with %q, not the wait running out", st.Error)
+	}
+	if got := stuck.all(); len(got) == 0 || got[len(got)-1] != "release" {
+		t.Errorf("a timed-out update left the hold on: %v", got)
+	}
+}
+
+// TestHelperProcess is not a test: it is the process the fake host runs to
+// answer a stage with a real exit code, as the runner host's script does.
+func TestHelperProcess(_ *testing.T) {
+	if os.Getenv("HCC_FAKE_EXIT") == "" {
+		return
+	}
+	os.Exit(sudoPasswordExit)
+}
+
+// exit96Error is a real *exec.ExitError with the code the runner host's
+// script exits with when sudo has no cached credentials: the mapping reads
+// the code off it, and a plain error cannot carry one.
+func exit96Error() error {
+	cmd := exec.Command(os.Args[0], "-test.run=TestHelperProcess")
+	cmd.Env = append(os.Environ(), "HCC_FAKE_EXIT=1")
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != sudoPasswordExit {
+		panic("the helper process did not exit " + strconv.Itoa(sudoPasswordExit))
+	}
+	return err
+}
+
+// An update whose runner cannot be held does not swap: it would end the
+// jobs running under it, which is the one thing the hold is for.
+func TestHarnessUpdateSSHWithoutAHold(t *testing.T) {
+	srv := httptestServer(t, updatePackument)
+	pointRegistry(t, srv.URL+"/")
+
+	ts := newTestServer(t)
+	fake := &updateFake{}
+	fake.wire(ts)
+	ts.s.installs.holdImage = func(context.Context, string, string) error { return errUnreachable }
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+
+	var out runnerInstallState
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
+		t.Fatalf("update: %d %v", code, out)
+	}
+	st := waitRunnerInstall(t, ts, "agent")
+	if !strings.Contains(st.Error, "hold claude-code") {
+		t.Fatalf("the update failed with %q, not the hold it could not put on", st.Error)
+	}
+	for _, e := range fake.all() {
+		if e == "stage:swap" {
+			t.Errorf("the image was swapped without a hold: %v", fake.all())
+		}
+	}
+}
+
+// A runner host whose sudo has no cached credentials says so in words: the
+// script's exit code 96 never reaches a person as a number.
+func TestHarnessUpdateSSHNeedsAPassword(t *testing.T) {
+	srv := httptestServer(t, updatePackument)
+	pointRegistry(t, srv.URL+"/")
+
+	ts := newTestServer(t)
+	fake := &updateFake{failStage: "build", exit96: true}
+	fake.wire(ts)
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
+
+	var out runnerInstallState
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "agent", "action": "update"}, &out); code != http.StatusAccepted {
+		t.Fatalf("update: %d %v", code, out)
+	}
+	st := waitRunnerInstall(t, ts, "agent")
+	if st.Error != sudoPasswordMsg {
+		t.Errorf("the failure wears %q, want %q", st.Error, sudoPasswordMsg)
+	}
+	if strings.Contains(st.Error, "96") {
+		t.Errorf("the exit code reached the person: %q", st.Error)
+	}
+}
+
 // An update over ssh runs the runner's own install-runner.sh in its update
 // mode: the image, the version and the integrity the registry named, and
 // the guest the image carries. A rollback builds nothing.
@@ -96,7 +362,8 @@ func TestHarnessUpdateOverSSH(t *testing.T) {
 
 	ts := newTestServer(t)
 	fake := &fakeInstallCommands{}
-	ts.s.installs.findSource = func() (string, error) { return "/src/hcc", nil }
+	f := &updateFake{}
+	f.wire(ts)
 	ts.s.installs.runCommand = fake.run
 	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "agent", SSH: "host"}, nil)
 
@@ -109,13 +376,23 @@ func TestHarnessUpdateOverSSH(t *testing.T) {
 		t.Fatalf("the update failed: %s", st.Error)
 	}
 	remote := updateRemoteCommand(fake.all())
-	for _, want := range []string{"HCC_UPDATE_IMAGE=claude-code", "CC_VERSION=2.1.354", "CC_INTEGRITY=" + newSum, "HCC_GUEST_BIN=./hcc-guest-linux-amd64", "install-runner.sh"} {
+	for _, want := range []string{"HCC_UPDATE_IMAGE=claude-code", "HCC_UPDATE_STAGE=build", "CC_VERSION=2.1.354", "CC_INTEGRITY=" + newSum, "HCC_GUEST_BIN=./hcc-guest-linux-amd64", "install-runner.sh"} {
 		if !strings.Contains(remote, want) {
 			t.Errorf("the remote command lacks %q: %s", want, remote)
 		}
 	}
 	if strings.Contains(remote, "HCC_ROLLBACK") {
 		t.Errorf("an update asks for a rollback: %s", remote)
+	}
+	// The swap is its own stage, and it names no version.
+	swap := updateStageCommand(fake.all(), "swap")
+	for _, want := range []string{"HCC_UPDATE_IMAGE=claude-code", "HCC_UPDATE_STAGE=swap", "install-runner.sh"} {
+		if !strings.Contains(swap, want) {
+			t.Errorf("the swap command lacks %q: %s", want, swap)
+		}
+	}
+	if strings.Contains(swap, "CC_VERSION") || strings.Contains(swap, "CC_INTEGRITY") || strings.Contains(swap, "HCC_GUEST_BIN") {
+		t.Errorf("the swap names a version: %s", swap)
 	}
 	var guest, uploaded int
 	for _, c := range fake.all() {
@@ -140,8 +417,8 @@ func TestHarnessUpdateOverSSH(t *testing.T) {
 	if st := waitRunnerInstall(t, ts, "agent"); st.Error != "" {
 		t.Fatalf("the rollback failed: %s", st.Error)
 	}
-	remote = updateRemoteCommand(rollbackFake.all())
-	for _, want := range []string{"HCC_UPDATE_IMAGE=claude-code", "HCC_ROLLBACK=1"} {
+	remote = updateStageCommand(rollbackFake.all(), "rollback")
+	for _, want := range []string{"HCC_UPDATE_IMAGE=claude-code", "HCC_UPDATE_STAGE=rollback", "HCC_ROLLBACK=1"} {
 		if !strings.Contains(remote, want) {
 			t.Errorf("the rollback command lacks %q: %s", want, remote)
 		}
@@ -168,8 +445,17 @@ func TestHarnessUpdateOverSSH(t *testing.T) {
 
 // updateRemoteCommand is the remote script the installer ran, if any.
 func updateRemoteCommand(cmds []recordedCommand) string {
+	return updateStageCommand(cmds, "")
+}
+
+// updateStageCommand is the remote script the installer ran for one stage.
+func updateStageCommand(cmds []recordedCommand, stage string) string {
 	for _, c := range cmds {
-		if a := strings.Join(c.args, " "); c.name == "ssh" && strings.Contains(a, "install-runner.sh") {
+		a := strings.Join(c.args, " ")
+		if c.name != "ssh" || !strings.Contains(a, "install-runner.sh") {
+			continue
+		}
+		if stage == "" || updateStageOf(a) == stage {
 			return a
 		}
 	}

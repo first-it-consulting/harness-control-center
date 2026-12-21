@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -33,7 +32,7 @@ type harnessUpdateRequest struct {
 
 // harnessImageRe is the image an update names, as strictly as
 // install-runner.sh takes it: it reaches a path on the runner host.
-var harnessImageRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var harnessImageRe = runner.ImageRe
 
 // harnessUpdateRoute answers how an update reaches a runner's build: a
 // runner whose target is server:<name> is a Linux/KVM host, whose images
@@ -130,7 +129,7 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if route == "ssh" {
-		s.harnessUpdateOverSSH(w, r, ref, name, version, integrity, req.Action == "rollback")
+		s.harnessUpdateOverSSH(w, ref, name, version, integrity, req.Action == "rollback")
 		return
 	}
 	c, err := s.client(ref.Name)
@@ -157,15 +156,10 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 // harnessUpdateOverSSH starts install-runner.sh in its update mode on the
 // runner host, in the background: a build takes minutes, so the answer is
 // 202 and the runner's install state carries the log, as an install's does.
-func (s *Server) harnessUpdateOverSSH(w http.ResponseWriter, r *http.Request, ref RunnerRef, image, version, integrity string, rollback bool) {
-	// The swap puts a new image under the runner, so - as an install does -
-	// it waits until no job runs or waits there.
-	ctx, cancel := context.WithTimeout(r.Context(), runnerTimeout)
-	defer cancel()
-	if n, err := s.installs.activeJobs(ctx, ref.Name); err == nil && n > 0 {
-		writeError(w, http.StatusConflict, fmt.Errorf("%s has %d jobs running or queued: an update swaps its image and would end them. Wait until they finish, or stop them first", ref.Name, n))
-		return
-	}
+// The build runs alongside the runner's jobs; the swap holds the image,
+// waits for the jobs that boot from it and swaps, so a running job is never
+// ended (ADR-0032).
+func (s *Server) harnessUpdateOverSSH(w http.ResponseWriter, ref RunnerRef, image, version, integrity string, rollback bool) {
 	if err := s.installs.startUpdate(ref, "server:"+ref.Name, image, version, integrity, rollback); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -173,6 +167,33 @@ func (s *Server) harnessUpdateOverSSH(w http.ResponseWriter, r *http.Request, re
 	st, _ := s.installs.status(ref.Name)
 	s.log.Info("harness update started", "runner", ref.Name, "image", image, "rollback", rollback)
 	writeJSON(w, http.StatusAccepted, st)
+}
+
+// The runner's hold on an image, as an update over ssh needs it: all three
+// go to the runner's own API, over ssh for a Linux runner. An update that
+// cannot hold the image does not swap it.
+func (s *Server) holdImage(ctx context.Context, name, image string) error {
+	c, err := s.client(name)
+	if err != nil {
+		return err
+	}
+	return c.ImageHold(ctx, image)
+}
+
+func (s *Server) imageHold(ctx context.Context, name, image string) (runner.ImageHold, error) {
+	c, err := s.client(name)
+	if err != nil {
+		return runner.ImageHold{}, err
+	}
+	return c.ImageHoldState(ctx, image)
+}
+
+func (s *Server) releaseImage(ctx context.Context, name, image string) error {
+	c, err := s.client(name)
+	if err != nil {
+		return err
+	}
+	return c.ReleaseImage(ctx, image)
 }
 
 // harnessVersionOf is the version an image carries on a runner, as its

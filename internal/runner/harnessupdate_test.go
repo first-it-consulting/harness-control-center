@@ -107,6 +107,55 @@ func TestHarnessUpdateWithoutBuilder(t *testing.T) {
 	}
 }
 
+// The hold an update driven over ssh puts on an image: new jobs for it
+// queue while it is on, the runner says how many jobs still boot from it,
+// and the hold comes off again. An image the runner does not carry is
+// refused, so a hold is never silently a no-op.
+func TestHarnessImageHold(t *testing.T) {
+	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"}, MaxConcurrent: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	if err := r.HoldImage("nope"); !errors.Is(err, ErrUnknownImage) {
+		t.Fatalf("an unknown image is held: %v", err)
+	}
+	r.mu.Lock()
+	r.jobs["j1"] = &job{Job: Job{ID: "j1", State: StateRunning}, spec: sandbox.Spec{Image: "claude-code"}}
+	r.queue = append(r.queue, &job{Job: Job{ID: "j2", State: StateQueued}, spec: sandbox.Spec{Image: "claude-code"}})
+	r.mu.Unlock()
+
+	if h := r.ImageHoldState("claude-code"); h.Held || h.Jobs != 1 {
+		t.Fatalf("the image wears %+v before the hold", h)
+	}
+	if err := r.HoldImage("claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if h := r.ImageHoldState("claude-code"); !h.Held || h.Jobs != 1 {
+		t.Fatalf("the held image wears %+v", h)
+	}
+	// A job for the image queues while it is held, as across a swap.
+	r.dispatch()
+	r.mu.Lock()
+	held := len(r.queue)
+	r.mu.Unlock()
+	if held != 1 {
+		t.Fatalf("the job was not held: %d queued", held)
+	}
+	// The fake job is not a runnable job: the hold is what this proves.
+	r.mu.Lock()
+	r.queue = nil
+	r.mu.Unlock()
+	r.ReleaseImage("claude-code")
+	if h := r.ImageHoldState("claude-code"); h.Held || h.Jobs != 1 {
+		t.Fatalf("the image still wears %+v after the release", h)
+	}
+}
+
 // waitState reads states off the runner's events channel until one wears
 // want: the test never polls a clock or a deadline.
 func readState(t *testing.T, events chan HarnessUpdate, want string) HarnessUpdate {

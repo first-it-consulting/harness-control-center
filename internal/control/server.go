@@ -211,6 +211,9 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	// in or out; the 30-day slide needs none.
 	s.auth.save = s.saveSessions
 	s.installs.activeJobs = s.activeJobs
+	s.installs.holdImage = s.holdImage
+	s.installs.imageHold = s.imageHold
+	s.installs.releaseImage = s.releaseImage
 	// The library parses through the MCP catalogue: an agent names a
 	// server, and what is saved and listed is the document as written,
 	// checked as the resolved one.
