@@ -11,6 +11,16 @@ import { renderMarkdown } from "./markdown.js";
 import { ask, endNowLabel, endTurnChoice } from "./ask.js";
 import { fmtCost, fmtNumber } from "./format.js";
 
+// The row a person's words wear: the body face and the "You" label, no
+// clock - a console line carries none, and the run's prompt has no moment
+// of its own to show. The record view opens with the same row, so the live
+// view and the record view open the conversation the same way.
+export function userRow(h, text) {
+  return h("div", { class: "session-row text user" },
+    h("div", { class: "session-meta" }, h("span", { class: "session-who" }, "You")),
+    h("div", { class: "session-plain md-body" }, ...renderMarkdown(h, text)));
+}
+
 const POLL_MS = 1000; // new lines from the agent
 const JOB_MS = 5000; // the job's own state and usage
 
@@ -34,6 +44,11 @@ export function sessionView(deps, jobPath, job, opts) {
   const pollTimeoutMs = deps.pollTimeoutMs || 10000;
 
   let events = [];
+  // The run's prompt opens the conversation, the way the record view opens
+  // with it: the stream does not carry the prompt, the job does (the
+  // single-job GET's field; the job lists keep it off). A job stored before
+  // the runner kept the prompt has none, and shows none.
+  const promptText = job && typeof job.prompt === "string" ? job.prompt : "";
   let last = 0; // sequence number of the last event we show
   let done = TERMINAL.has(job.state);
   // ended is the person pressing "End session"; done is the job really being
@@ -272,10 +287,20 @@ export function sessionView(deps, jobPath, job, opts) {
     showingWorking = working;
     // replaceChildren takes nodes, one per argument: an array thrown at it
     // whole is a TypeError, and the conversation never appears.
-    const kids = events.length === 0
-      ? (working ? [workingRow(), ...(isStuck() ? [stuckRow()] : [])]
-        : [h("p", { class: "muted" }, "Nothing said yet.")])
-      : events.map(row);
+    // The person's words open it, the way the record view opens: the run's
+    // prompt is the first message of the run, in both views.
+    const kids = [];
+    if (promptText) kids.push(userRow(h, promptText));
+    if (events.length === 0) {
+      if (working) {
+        kids.push(workingRow());
+        if (isStuck()) kids.push(stuckRow());
+      } else if (!promptText) {
+        kids.push(h("p", { class: "muted" }, "Nothing said yet."));
+      }
+    } else {
+      kids.push(...events.map(row));
+    }
     log.replaceChildren(...kids);
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }

@@ -1557,7 +1557,9 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
 .session-bare .session-meta .session-at { margin-left: 0; }
 /* Your own words in the body face; the agent's keep the mono one. */
 .session-bare .session-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
-.session-bare .session-meta .session-who::after { content: "·"; margin: 0 4px;
+/* The dot separates the name from the clock; a row without a clock (the
+   run's prompt, in both views) wears no dangling separator. */
+.session-bare .session-meta .session-who:not(:last-child)::after { content: "·"; margin: 0 4px;
   font-weight: 400; color: var(--muted); }
 .session-bare .session-text, .session-bare .session-full { font-size: 13px; }
 /* Tool calls are one compact grey line: the glyph the mockup writes, the

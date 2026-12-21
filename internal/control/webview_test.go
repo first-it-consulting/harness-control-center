@@ -3064,6 +3064,67 @@ func TestSessionViewRendersRows(t *testing.T) {
 	runViewTest(t, sessionBody, map[string]string{"SESSION_JS": "session.js"})
 }
 
+// TestSessionViewOpensWithThePrompt pins the first message of the live view:
+// the run's prompt, from the job the single-job GET carries, opens the
+// conversation the way the record view opens - the person's words, the "You"
+// label, no clock. The sign of life still rides under it while the agent
+// works, and a job stored before the runner kept the prompt shows no first
+// message: the record never invents words that were not sent.
+func TestSessionViewOpensWithThePrompt(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+
+let events = [];
+let jobState = "running";
+const api = async (method, path) => {
+  if (path.includes("/session")) return { events: events.slice() };
+  return { state: jobState, usage: null };
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s };
+const root = sessionView(deps, "/api/runners/r/jobs/j1",
+  { runner: "r", model: "m", state: "running", usage: null, prompt: "write me a poem" });
+// The view asks for what is there at mount; that poll holds the guard until
+// the microtasks run, so the first tick below only releases it.
+await timers[0]();
+const log = root.childNodes[0].childNodes[1];
+let rows = log.childNodes;
+if (rows.length !== 2) throw new Error("want the prompt row and the working row, got " + rows.length);
+const first = rows[0];
+if (!String(first.className).split(" ").includes("user")) {
+  throw new Error("the prompt row does not wear the person's face: " + first.className);
+}
+if (!first.textContent.startsWith("You")) throw new Error("the prompt row is not labelled You: " + first.textContent);
+if (!first.textContent.includes("write me a poem")) throw new Error("the prompt is not shown: " + first.textContent);
+// No clock on it: the prompt has no moment of its own, and the record view
+// shows none either.
+if (first.childNodes[0].childNodes.length !== 1) {
+  throw new Error("the prompt row wears a clock: " + first.childNodes[0].childNodes.length);
+}
+// The sign of life still rides under the prompt while the agent works.
+if (!String(rows[1].className).includes("session-working")) {
+  throw new Error("the working row is gone: " + rows[1].className);
+}
+// The agent's words arrive under the prompt, and the prompt stays first.
+events = [{ seq: 1, at: "2026-12-02T00:00:00Z", kind: "text", author: "agent", text: "hello" }];
+jobState = "waiting";
+await timers[0]();
+rows = log.childNodes;
+if (rows.length !== 2) throw new Error("want the prompt and the agent's word, got " + rows.length);
+if (!rows[0].textContent.includes("write me a poem")) throw new Error("the prompt moved: " + rows[0].textContent);
+if (!rows[1].textContent.includes("hello")) throw new Error("the agent's word is missing: " + rows[1].textContent);
+// A job stored before the runner kept the prompt shows no first message.
+events = [];
+jobState = "succeeded";
+const bare = sessionView(deps, "/api/runners/r/jobs/j2",
+  { runner: "r", model: "m", state: "succeeded", usage: null });
+const bareLog = bare.childNodes[0].childNodes[1];
+if (bareLog.childNodes.length !== 1 || !bareLog.childNodes[0].textContent.includes("Nothing said yet.")) {
+  throw new Error("a job without a prompt changed the empty state");
+}
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
 // domStub is a DOM small enough to hold these views and strict enough to
 // catch the mistakes that matter: nodes only, and text only.
 const domStub = `

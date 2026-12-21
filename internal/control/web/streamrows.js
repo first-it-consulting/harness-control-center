@@ -9,6 +9,7 @@
 // the page as text.
 
 import { renderMarkdown } from "./markdown.js";
+import { userRow } from "./session.js";
 
 // streamEvents parses console text into the conversation it carries. A line
 // that is not a stream event (the VM's noise, the agent's own prose) gives no
@@ -87,12 +88,9 @@ export function streamRows(h, events) {
     }
     // A row the person wrote (the run's prompt) wears the live view's face
     // for their words: the body face and the "You" label, no clock - a
-    // console line carries none.
-    if (e.author === "user") {
-      return h("div", { class: "session-row text user" },
-        h("div", { class: "session-meta" }, h("span", { class: "session-who" }, "You")),
-        h("div", { class: "session-plain md-body" }, ...renderMarkdown(h, e.text)));
-    }
+    // console line carries none. The face is the live view's own, so both
+    // views open the conversation the same way.
+    if (e.author === "user") return userRow(h, e.text);
     return h("div", { class: "session-row text agent" },
       h("div", { class: "session-text md-body" }, ...renderMarkdown(h, e.text)));
   });
