@@ -81,7 +81,7 @@ export async function harnessEditor(ui, name, template, opts) {
   let doc;
   let localAdded = false;
   try {
-    const [runners, providers, policies, limits, decoded, mcpCatalog] = await Promise.all([
+    const [runners, providers, policies, limits, decoded, mcpCatalog, harnessCatalog] = await Promise.all([
       api("GET", "/api/runners"),
       api("GET", "/api/providers").then((r) => r.providers).catch(() => []),
       api("GET", "/api/policies").then((r) => r.policies).catch(() => []),
@@ -90,13 +90,17 @@ export async function harnessEditor(ui, name, template, opts) {
       // The catalogue the picker offers; a Control Center without one
       // (or without the file) simply offers nothing.
       api("GET", "/api/mcp-servers").then((r) => r.servers || []).catch(() => []),
+      // The harness catalogue: what each harness gives every agent, so the
+      // Basics card can show the effective thinking budget and the box can
+      // say what an override falls back to.
+      api("GET", "/api/harness-catalog").then((r) => r.harnesses || []).catch(() => []),
     ]);
     const store = await api("GET", "/api/credentials").then((r) => r.credentials).catch(() => []);
     const variables = await api("GET", "/api/variables").then((r) => r.variables).catch(() => []);
     const sets = await api("GET", "/api/sets").then((r) => r.sets).catch(() => []);
     const harnessList = await api("GET", "/api/harnesses").catch(() => []);
     const harnesses = Array.isArray(harnessList) ? harnessList : [];
-    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses, mcpServers: mcpCatalog };
+    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses, mcpServers: mcpCatalog, harnessCatalog };
     doc = decoded.doc;
     // An agent saved before the form carried the connection's declaration
     // keeps a rating that no longer matches its connection: the form adds
@@ -670,7 +674,21 @@ function basics(ed) {
   // screen - greyed out, not selectable - until the person picks the agent
   // image; the stored file is not rewritten behind their back.
   const savedImage = get(ed.doc, "spec.sandbox.image") || "";
-  const imageOpts = images.filter((i) => i !== "base").map((i) => [i, IMAGE_LABELS[i] || i]);
+  // The harnesses this runner's images carry, with the version each carries:
+  // the picker's face is the harness's words plus that version, and its value
+  // stays the image name the spec stores. A runner that reports no harnesses
+  // still offers the images it holds.
+  const imageOpts = [];
+  for (const r of runnersFor(ed, targetOf(ed.doc))) {
+    for (const list of Object.values((r.status && r.status.harnesses) || {})) {
+      for (const hv of list || []) {
+        if (!imageOpts.some(([v]) => v === hv.name)) imageOpts.push([hv.name, harnessLabel(hv.name, hv.version)]);
+      }
+    }
+  }
+  if (imageOpts.length === 0) {
+    for (const i of images.filter((i) => i !== "base")) imageOpts.push([i, IMAGE_LABELS[i] || i]);
+  }
   if (savedImage === "base") {
     imageOpts.unshift(["base", IMAGE_LABELS.base, { disabled: true }]);
   }
@@ -684,8 +702,9 @@ function basics(ed) {
     h("div", { class: "row" },
       h("label", {}, "Runs on", target,
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
-      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", imageOpts, {}, true),
-        help(h, "The VM image the agent runs in. claude-code carries the agent."))),
+      h("label", {}, "Harness", select(ed, "spec.sandbox.image", imageOpts, {}, true),
+        help(h, "The agent program that runs in the sandbox. Only the harnesses this runner's images carry are offered."))),
+    fromHarnessBox(ed),
     imageWarning(ed),
   ];
 }
@@ -696,6 +715,41 @@ const IMAGE_LABELS = {
   "claude-code": "claude-code (with the agent)",
   base: "base (empty Linux, no agent)",
 };
+
+// harnessLabel is a harness option's face: the harness's words and the
+// version the runner reports, e.g. "Claude Code 2.1.353".
+function harnessLabel(name, version) {
+  const words = String(name || "").split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w));
+  return words.join(" ") + (version ? " " + version : "");
+}
+
+// fromHarnessBox is the blue box under Basics: what the harness gives this
+// agent and the one setting an agent may override. The thinking budget left
+// the Model card - thinking belongs to the harness, so the box shows what the
+// harness gives and lets an agent override it for itself alone.
+function fromHarnessBox(ed) {
+  const { h } = ed.ui;
+  const name = get(ed.doc, "spec.sandbox.image") || "";
+  const cat = (ed.ctx.harnessCatalog || []).find((x) => x.name === name) || null;
+  const display = (cat && cat.displayName) || harnessLabel(name);
+  const budget = cat && cat.thinkingTokens > 0 ? fmtNumber(cat.thinkingTokens) : null;
+  const m = get(ed.doc, "spec.model") || {};
+  const prov = (ed.ctx.providers || []).find((p) => sameURL(p.url, m.endpoint));
+  const anthropic = Boolean(prov && prov.type === "anthropic") || /^claude/i.test(m.name || "");
+  return h("div", { class: "info-box" },
+    h("div", { class: "row" },
+      h("b", {}, "From the harness"),
+      h("a", { href: "#/harnesses/" + encodeURIComponent(name) }, "Edit " + display + " settings")),
+    h("span", {}, budget ? "Thinking budget " + budget : "Thinking: the harness decides"),
+    h("label", {}, "Override for this agent only",
+      number(ed, "spec.model.thinkingTokens", {
+        min: "1024", max: "262144", step: "1",
+        placeholder: budget ? "use harness (" + budget + ")" : "use the harness's default",
+      })),
+    anthropic
+      ? h("span", { class: "muted" }, "Anthropic's API decides how long Claude Code thinks; this cap does not force a fixed budget there (adaptive stays).")
+      : null);
+}
 
 // imageWarning speaks when a stored agent still names the empty image:
 // the dropdown no longer offers base, so the file has to move to the
@@ -783,8 +837,9 @@ function model(ed) {
       modelPicker(ed, "spec.model.smallModel", current, { label: "Model for quick side tasks", empty: "The same model",
         hint: "A faster model at the same connection for summaries and titles." }),
       h("div", { class: "row" },
-        h("label", {}, "Longest answer (tokens)", number(ed, "spec.model.maxOutputTokens", { min: "1024", max: "262144", step: "1", placeholder: "runtime default" })),
-        h("label", {}, "Thinking per answer (tokens)", number(ed, "spec.model.thinkingTokens", { min: "1024", max: "262144", step: "1", placeholder: "Claude Code's default (it thinks)" }))))));
+        // The thinking budget is not here: it belongs to the harness, and the
+        // Basics card's "From the harness" box shows it and its override.
+        h("label", {}, "Longest answer (tokens)", number(ed, "spec.model.maxOutputTokens", { min: "1024", max: "262144", step: "1", placeholder: "runtime default" }))))));
   return out;
 }
 

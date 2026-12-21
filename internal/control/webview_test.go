@@ -6940,6 +6940,146 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// agentFormMount is the editor mounted on a stub Control Center that carries
+// one harness the runner has (claude-code 2.1.353, thinking budget 8,000).
+// The model and the connection's type come from globals so one mount serves
+// both the ordinary and the Anthropic cases.
+const agentFormMount = `
+globalThis.location = { hash: "" };
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const has = (el, text) => (el.textContent || "").includes(text);
+const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const CHECK = {
+  valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [],
+  reach: { hosts: [] }, maxTokens: 100000, maxCostUSD: 1,
+};
+const MODEL = globalThis.__MODEL || "m";
+const PROVIDER_TYPE = globalThis.__PROVTYPE || "litellm";
+const doc = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
+  spec: {
+    prompt: "hi",
+    model: { name: MODEL, endpoint: "http://mac-studio.fritz.box:11234" },
+    permissions: { network: { egress: [{ host: "mac-studio.fritz.box", ports: [11234] }] } },
+  },
+};
+const encodies = [];
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], harnesses: { "claude-code": [{ name: "claude-code", version: "2.1.353" }] }, tools: {} } }];
+  if (path === "/api/providers") return { providers: [{ name: "mac-studio", type: PROVIDER_TYPE, url: "http://mac-studio.fritz.box:11234", local: true, private: true, usedBy: ["h"] }] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harness/decode") return { doc };
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 1, versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses" && method === "PUT") return {};
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/runners/local/credentials") return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") { encodies.push(body && body.doc ? JSON.parse(JSON.stringify(body.doc)) : undefined); return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK }; }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: () => {},
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+let embedded = null;
+await harnessEditor(ui, null, "", { embed: (el) => { embedded = el; } });
+await settle();
+await settle();
+if (!embedded) throw new Error("the editor did not embed");
+`
+
+// TestAgentFormHarnessPicker pins the Basics card's harness picker: the label
+// is "Harness", the options carry the version the runner reports, and the old
+// "Sandbox image" label is gone.
+func TestAgentFormHarnessPicker(t *testing.T) {
+	runViewTest(t, agentFormMount+`
+const labels = byTag(embedded, "label");
+if (!labels.some((l) => (l.textContent || "").trim().indexOf("Harness") === 0)) throw new Error("Basics has no Harness label");
+if (has(embedded, "Sandbox image")) throw new Error("the Sandbox image label is still there");
+const opts = byTag(embedded, "option").map((o) => o.textContent);
+if (!opts.some((t) => t.indexOf("Claude Code") === 0 && t.indexOf("2.1.353") >= 0)) throw new Error("no harness option carries its version: " + opts.join(" | "));
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormFromTheHarnessBox pins the blue box under Basics: it shows the
+// harness's thinking budget, links to the harness page, and its override
+// writes spec.model.thinkingTokens - and clearing it removes the field.
+func TestAgentFormFromTheHarnessBox(t *testing.T) {
+	runViewTest(t, agentFormMount+`
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+if (!box) throw new Error("there is no From the harness box");
+if (!has(box, "Thinking budget 8,000")) throw new Error("the box does not show the harness budget: " + box.textContent);
+if (!byTag(box, "a").some((a) => (a.getAttribute("href") || "") === "#/harnesses/claude-code")) throw new Error("the box does not link to the harness page");
+const ov = byTag(box, "input").find((i) => i.getAttribute("type") === "number");
+if (!ov) throw new Error("the box has no override input");
+if ((ov.getAttribute("placeholder") || "").indexOf("use harness") < 0) throw new Error("the override does not say it falls back to the harness: " + ov.getAttribute("placeholder"));
+ov.value = "2048";
+fire(ov, "input");
+await settle();
+const save = byTag(embedded, "button").find((b) => b.textContent === "Save");
+if (!save) throw new Error("no Save button");
+const last = () => encodies[encodies.length - 1];
+save.click();
+await settle();
+await settle();
+if (!encodies.length) throw new Error("saving did not encode");
+if (last().spec.model.thinkingTokens !== 2048) throw new Error("the override did not save 2048: " + JSON.stringify(last()));
+const before = encodies.length;
+ov.value = "";
+fire(ov, "input");
+await settle();
+save.click();
+await settle();
+await settle();
+if (encodies.length <= before) throw new Error("the second save did not encode");
+if (last().spec.model && ("thinkingTokens" in last().spec.model)) throw new Error("clearing the override did not remove the field: " + JSON.stringify(last()));
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormAnthropicModelNote pins the Anthropic case: the box says the
+// cap does not force a fixed budget on Anthropic's API, where Claude Code
+// decides (adaptive stays).
+func TestAgentFormAnthropicModelNote(t *testing.T) {
+	runViewTest(t, `globalThis.__MODEL = "claude-sonnet-5-5"; globalThis.__PROVTYPE = "anthropic";
+`+agentFormMount+`
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+if (!box) throw new Error("there is no From the harness box");
+if (!has(box, "Anthropic")) throw new Error("the box does not name Anthropic: " + box.textContent);
+if (!has(box, "adaptive")) throw new Error("the box does not say adaptive stays: " + box.textContent);
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 // TestHarnessFormRunsOnNamesTheRunner pins the "Runs on" select: its
 // options name the runner from the runner list first and say where it
 // sits after it ("· this Mac", "· ssh <host>"), and the raw target lives
@@ -15935,7 +16075,7 @@ const LINE = "This agent needs the claude-code image.";
 // A fresh harness: the agent's image is on offer and selected, and the empty
 // base image is not on offer at all.
 await harnessEditor(ui, "", "");
-if (!text(root).includes("Sandbox image")) throw new Error("the image field has no visible label");
+if (!text(root).includes("Harness")) throw new Error("the image field has no visible label");
 let sel = imageSelect();
 if (!sel) throw new Error("no image select with the new labels");
 if (option(sel, "base")) throw new Error("the empty base image is offered to a fresh harness");
