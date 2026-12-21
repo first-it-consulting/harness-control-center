@@ -496,10 +496,13 @@ a.card:hover { border-color: var(--muted); }
 .models-root .table-search { flex: 0 1 300px; }
 /* The Harnesses page: the catalogue list and the harness detail. The detail
    sets a form beside a "what it may do" card; the blue info box is the hint
-   style the design names (bg #17203a, border #2c3d6b). It stays dark in both
-   themes so it reads as the one callout colour, with light text on it. */
-.info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 16px 20px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+   style the design names. One rule for the whole UI: the dark face keeps the
+   callout blue, the light face gets a pale blue that sits on a white page. */
+.info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 14px 18px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .info-box b { color: #e6e7ea; font-size: 14px; }
+[data-theme="light"] .info-box { background: #eef3ff; border-color: #c7d6fb; color: #1d2b4f; }
+[data-theme="light"] .info-box b { color: #0f1a33; }
+[data-theme="light"] .info-box a { color: #2456d6; }
 .harnesses-name { display: flex; flex-direction: column; gap: 2px; }
 /* The by-line sits right under the name, as the mockup draws it: the .small
    margin would push it a third of a line lower. */
@@ -1440,12 +1443,15 @@ dialog .form-stack > p.note { margin: 0; }
 /* A turn stuck in its reasoning: the warning line and its way out, in the
    waiting colour so it reads as "this needs you", not as a crash. */
 .session-stuck { margin: 0; color: var(--warn); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-/* The calm blue box the session wears while a model thinks at length: the
-   same blue the rest of the UI uses for hints, so a long turn reads as work. */
-.info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 10px 14px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 /* The box's head wears its two halves at the box's width: the words left,
    the link to the harness page right, as the mockup draws them. */
 .info-box .info-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+/* The disclosure and its grid run the box's full width, so the override
+   field wears half the box and its placeholder reads in full. */
+.info-box .override-disclosure { width: 100%; }
+/* The field's own label wears the form's label colour, not the box's dim
+   text: it names a field, it is not a note. */
+.info-box .override-disclosure label { color: var(--text); }
 /* The override hides behind a disclosure whose face is a blue link, the
    way every other way-in on the page reads. */
 .override-disclosure > summary { color: var(--accent); cursor: pointer; }
