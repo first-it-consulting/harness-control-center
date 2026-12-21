@@ -1190,6 +1190,20 @@ func (r *Runner) Status() Status {
 	return st
 }
 
+// RecordUpdatePhase wears the phase a running build reports, so the state
+// says where the build is while it runs. A phase for an update that is not
+// building is dropped: the log and the readers wear the states, not phases.
+func (r *Runner) RecordUpdatePhase(image, phase string) {
+	r.updateMu.Lock()
+	defer r.updateMu.Unlock()
+	st, ok := r.updates[image]
+	if !ok || st.State != HarnessUpdateBuilding || st.Phase == phase {
+		return
+	}
+	st.Phase = phase
+	r.updates[image] = st
+}
+
 // Get returns a snapshot of one job.
 func (r *Runner) Get(id string) (Job, bool) {
 	r.mu.Lock()

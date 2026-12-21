@@ -1,9 +1,11 @@
 package local
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +29,7 @@ var updateTimeout = 20 * time.Minute
 // checked. The script builds every image; only the one asked for is ever
 // swapped (SwapHarnessImage), and the staging directory is removed on
 // every path, including the timeout.
-func BuildHarnessImage(imageRoot, script, image, version, integrity string, rollback bool) (staging string, entries []runner.HarnessVersion, err error) {
+func BuildHarnessImage(imageRoot, script, image, version, integrity string, rollback bool, progress func(string)) (staging string, entries []runner.HarnessVersion, err error) {
 	if !runner.SemverRe.MatchString(version) {
 		return "", nil, runner.ErrBadVersion
 	}
@@ -62,12 +64,26 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	//nolint:gosec // the script is the runner's own configured build script
 	cmd := exec.CommandContext(ctx, script, staging)
 	cmd.Env = append(os.Environ(), "CC_VERSION="+version, "CC_INTEGRITY="+integrity)
-	out, err := cmd.CombinedOutput()
+	// The script's "==" lines are its phases: the state wears the phase
+	// while the build runs, so a stalled build says where it stalled.
+	var buf bytes.Buffer
+	cmd.Stdout = io.MultiWriter(&buf, &phaseWriter{progress: progress})
+	cmd.Stderr = cmd.Stdout
+	// The script's docker child outlives the script when the deadline
+	// hits; WaitDelay closes the pipes, so the timeout ends the build.
+	cmd.WaitDelay = 10 * time.Second
+	err = cmd.Run()
+	out := buf.Bytes()
 	if err != nil {
 		// The state, the event log and the readers wear one plain sentence;
 		// the script's own tail goes to the runner's log and nowhere else.
 		raw := tailOf(string(out))
 		switch {
+		case ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return "", nil, &runner.UpdateBuildError{
+				Mapped: fmt.Sprintf("the image build took longer than %s; nothing was changed", updateTimeout),
+				Raw:    raw,
+			}
 		case strings.Contains(string(out), "needs Docker"), strings.Contains(string(out), "Cannot connect to the Docker daemon"):
 			return "", nil, errors.New("docker is not running; start Docker Desktop and try again")
 		case strings.Contains(string(out), "CHECKSUM MISMATCH"):
@@ -189,4 +205,30 @@ func tailOf(s string) string {
 		return s
 	}
 	return "…" + s[len(s)-maxTail:]
+}
+
+// phaseWriter turns the script's "==" lines into phase reports: one
+// callback per line, carrying the line after the marker.
+type phaseWriter struct {
+	progress func(string)
+	buf      []byte
+}
+
+func (w *phaseWriter) Write(p []byte) (int, error) {
+	if w.progress == nil {
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := string(w.buf[:i])
+		w.buf = w.buf[i+1:]
+		if rest, ok := strings.CutPrefix(line, "== "); ok {
+			w.progress(strings.TrimSpace(rest))
+		}
+	}
+	return len(p), nil
 }

@@ -5933,7 +5933,8 @@ const api = async (method, path, body) => {
     { name: "local", status: { target: "local" } },
     { name: "hcc-dev", status: { target: "server:hcc-dev" } },
     { name: "qa-p2", status: { target: "local",
-      harnessUpdates: { "claude-code": { state: "waiting", detail: "waits for 1 running job" } },
+      harnessUpdates: { "claude-code": { state: "building", phase: "fetching packages",
+        at: new Date(Date.now() - 5 * 60 * 1000).toISOString() } },
       harnessUpdateEvents: [{ at: "2026-12-21T15:03:30", by: "codex", image: "claude-code", from: "2.1.353", to: "2.1.352", state: "ready" }] } },
   ];
   if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
@@ -5988,9 +5989,9 @@ if (!pills.some((x) => x.textContent === "update ready")) throw new Error("the r
 // details are live on both.
 const menus = byTag(versions, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (menus.length !== 3) throw new Error("the rows wear " + menus.length + " menus, not 3");
-// The row with an update in flight wears its state and the reason.
-if (!pills.some((x) => x.textContent === "waiting")) throw new Error("the updating row wears no waiting pill");
-if (!hasText(versions, "waits for 1 running job")) throw new Error("the waiting row does not say why: " + versions.textContent);
+// The row with a build in flight wears the phase and the minutes.
+if (!pills.some((x) => x.textContent === "building")) throw new Error("the updating row wears no building pill");
+if (!hasText(versions, "building · fetching packages · 5 min")) throw new Error("the building row does not wear phase and minutes: " + versions.textContent);
 // The update log names who moved the image, when, from which to which.
 if (!hasText(versions, "Update log")) throw new Error("the tab has no update log");
 if (!hasText(versions, "codex")) throw new Error("the update log does not name who: " + versions.textContent);

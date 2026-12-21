@@ -75,9 +75,13 @@ const maxUpdateEvents = 50
 // HarnessUpdate is one image's update in flight or its last result: what
 // the runner's status reports and the runner page shows.
 type HarnessUpdate struct {
-	State  string    `json:"state"`
-	Detail string    `json:"detail,omitempty"`
-	At     time.Time `json:"at"`
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+	// Phase is what a running build says it is doing ("fetching …",
+	// "building in …"): the state wears it while the build runs, so a
+	// stalled build says where it stalled.
+	Phase string    `json:"phase,omitempty"`
+	At    time.Time `json:"at"`
 }
 
 // HarnessUpdateEvent is one finished update in the runner's event log: who

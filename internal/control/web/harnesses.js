@@ -471,6 +471,14 @@ export async function harnessPage(ui, name, tab0) {
             // An update in flight or its last result wears its own word
             // and reason; the pills of the installed version come after.
             const u = updateOf(v);
+            if (u && u.state === "building") {
+              // A build wears its phase and how long it has run: a stalled
+              // build says where it stalled instead of looking broken.
+              return h("div", {}, pill(h, "building", "warn"),
+                u.phase ? h("span", { class: "muted small" }, " · " + u.phase) : null,
+                h("span", { class: "muted small" }, " · " +
+                  Math.max(0, Math.round((Date.now() - new Date(u.at).getTime()) / 60000)) + " min"));
+            }
             if (u && u.state !== "ready") {
               return h("div", {}, pill(h, u.state, u.state === "failed" ? "bad" : "warn"),
                 u.detail ? h("span", { class: "muted small" }, " " + u.detail) : null);

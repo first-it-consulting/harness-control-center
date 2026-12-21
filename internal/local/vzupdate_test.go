@@ -59,7 +59,7 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 	script := fakeScript(t, fakeBuild)
 	writeImage(t, root)
 
-	staging, entries, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false)
+	staging, entries, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
 	if err != nil {
 		t.Fatalf("the build failed: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 	}
 
 	// A rollback swaps the previous directory back, the same path in reverse.
-	_, entries, err = BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true)
+	_, entries, err = BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true, nil)
 	if err != nil {
 		t.Fatalf("the rollback build failed: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, "claude-code", "rootfs.ext4")); string(b) != "old" {
 		t.Fatal("the rollback did not bring the old image back")
 	}
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true, nil); err == nil {
 		t.Fatal("a rollback with no previous image is not refused")
 	}
 }
@@ -104,10 +104,10 @@ func TestBuildHarnessImageValidates(t *testing.T) {
 	root := t.TempDir()
 	script := fakeScript(t, fakeBuild)
 	writeImage(t, root)
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353; rm -rf /", sumFor("A"), false); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353; rm -rf /", sumFor("A"), false, nil); err == nil {
 		t.Fatal("a version with a shell metacharacter reached the script")
 	}
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", "sha256-abc", false); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", "sha256-abc", false, nil); err == nil {
 		t.Fatal("a sha256 integrity reached the script")
 	}
 }
@@ -120,7 +120,7 @@ func TestBuildHarnessImageTimeout(t *testing.T) {
 	updateTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { updateTimeout = old })
 	writeImage(t, root)
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err == nil {
 		t.Fatal("a build that never finishes is not a timeout")
 	}
 	if _, err := os.Stat(filepath.Join(root, "claude-code.new")); !os.IsNotExist(err) {
@@ -134,7 +134,7 @@ func TestBuildHarnessImageDockerMissing(t *testing.T) {
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\necho 'needs Docker (a Linux container builds the images)' >&2\nexit 1\n")
 	writeImage(t, root)
-	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false)
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
 	if err == nil || !strings.Contains(err.Error(), "docker is not running; start Docker Desktop and try again") {
 		t.Fatalf("the error is %v, not the Docker way out", err)
 	}
@@ -182,7 +182,7 @@ exit 1`, "docker is not running; start Docker Desktop and try again"},
 	for _, c := range cases {
 		root := t.TempDir()
 		script := fakeScript(t, c.script)
-		_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false)
+		_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil)
 		if err == nil || err.Error() != c.want {
 			t.Fatalf("the failure wears %v, want %q", err, c.want)
 		}
@@ -190,5 +190,38 @@ exit 1`, "docker is not running; start Docker Desktop and try again"},
 		if errors.As(err, &be) && be.Raw == "" {
 			t.Fatalf("the failure keeps no raw tail: %+v", be)
 		}
+	}
+}
+
+// A stalled build ends as failed with the timeout in plain words, and the
+// staging dir is gone: nothing was changed and nothing is left behind.
+func TestBuildHarnessImageTimeoutWearsPlainWords(t *testing.T) {
+	old := updateTimeout
+	updateTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { updateTimeout = old })
+	root := t.TempDir()
+	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil)
+	var be *runner.UpdateBuildError
+	if !errors.As(err, &be) || be.Mapped != "the image build took longer than 100ms; nothing was changed" {
+		t.Fatalf("the timeout wears %v, want the plain sentence", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "claude-code.new")); !os.IsNotExist(err) {
+		t.Fatalf("the staging dir survived the timeout: %v", err)
+	}
+}
+
+// The script's "==" lines are the phases the state wears while it runs.
+func TestBuildHarnessImageReportsPhases(t *testing.T) {
+	root := t.TempDir()
+	script := fakeScript(t, "#!/bin/sh\necho \"== fetching packages\"\n"+strings.TrimPrefix(fakeBuild, "#!/bin/sh\n"))
+	var phases []string
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false,
+		func(p string) { phases = append(phases, p) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(phases) == 0 || phases[0] != "fetching packages" {
+		t.Fatalf("the phases are %v", phases)
 	}
 }

@@ -149,9 +149,18 @@ func serve(configPath string, log *slog.Logger) error {
 	// over ssh (the Control Center's install path), never over their API.
 	var builder runner.HarnessBuilder
 	var swapper runner.HarnessSwap
+	// The builder reports its phases to the runner that exists a moment
+	// later: updates start only once the daemon serves, so the pointer is
+	// set before any build can run.
+	var running *runner.Runner
 	if cfg.IsVZ() && cfg.VZ.BuildScript != "" {
 		builder = func(image, version, integrity string, rollback bool) ([]runner.HarnessVersion, string, error) {
-			staging, entries, err := local.BuildHarnessImage(cfg.VZ.ImageRoot, cfg.VZ.BuildScript, image, version, integrity, rollback)
+			staging, entries, err := local.BuildHarnessImage(cfg.VZ.ImageRoot, cfg.VZ.BuildScript, image, version, integrity, rollback,
+				func(phase string) {
+					if running != nil {
+						running.RecordUpdatePhase(image, phase)
+					}
+				})
 			return entries, staging, err
 		}
 		swapper = func(staging, image string) error {
@@ -229,6 +238,7 @@ func serve(configPath string, log *slog.Logger) error {
 		rcfg.MCP = mgr
 	}
 	r, err := runner.New(rcfg)
+	running = r
 	if err != nil {
 		return err
 	}
