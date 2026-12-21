@@ -166,13 +166,29 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		r.updateMu.Unlock()
 		// The build ran alongside the jobs; the swap waits for them. The
 		// hold goes on before the wait, so a job that starts in the gap
-		// between the last check and the swap is held like the rest. It is
-		// a lease like any other: a swap that never returns releases the
-		// image by itself instead of queueing its jobs for ever. The image
-		// is the one this update already checked, so the hold cannot be
-		// refused for an unknown name.
-		_ = r.HoldImage(image, DefaultImageHoldTTL)
-		for n := r.jobsUsingImage(image); n > 0; n = r.jobsUsingImage(image) {
+		// between the last check and the swap is held like the rest, and
+		// it is renewed on every poll: a wait that outlasts the first
+		// lease must not swap with the image un-held. A hold that cannot
+		// go on fails the update rather than swapping anyway. The image is
+		// the one this update already checked, so the only refusal left is
+		// one the update itself must not survive.
+		for {
+			if herr := r.HoldImage(image, DefaultImageHoldTTL); herr != nil {
+				st := HarnessUpdate{State: HarnessUpdateFailed, Detail: herr.Error(), At: time.Now()}
+				r.updateMu.Lock()
+				r.updates[image] = st
+				r.recordUpdateLocked(HarnessUpdateEvent{
+					At: st.At, By: by, Image: image, From: from, To: version,
+					State: HarnessUpdateFailed, Reason: herr.Error(), Rollback: rollback,
+				})
+				r.updateMu.Unlock()
+				r.notify(st)
+				return
+			}
+			n := r.jobsUsingImage(image)
+			if n == 0 {
+				break
+			}
 			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: fmt.Sprintf("waits for %d running jobs", n), At: time.Now()}
 			r.updateMu.Lock()
 			r.updates[image] = st

@@ -456,6 +456,61 @@ func TestImageHoldLeaseRenews(t *testing.T) {
 	}
 }
 
+// The wait for the running jobs must not outlive the image's hold: the
+// lease is renewed on every poll, so an update that waits past its first
+// lease still swaps under a hold, and the swap itself sees the hold on.
+func TestHarnessUpdateRenewsHoldWhileWaiting(t *testing.T) {
+	clock := &fakeClock{}
+	clock.set("2026-12-21 10:00")
+	events := make(chan HarnessUpdate, 16)
+	var r *Runner
+	var swapHeld bool
+	r, err := New(Config{
+		Now:                 clock.Now,
+		HarnessUpdateEvents: events,
+		Provider:            &fakeProvider{},
+		Images:              []string{"claude-code"},
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			return []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}, "staging", nil
+		},
+		HarnessSwap: func(string, string) error {
+			swapHeld = r.ImageHoldState("claude-code").Held
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	r.mu.Lock()
+	r.jobs["j1"] = &job{Job: Job{ID: "j1", State: StateRunning}, spec: sandbox.Spec{Image: "claude-code"}}
+	r.mu.Unlock()
+
+	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, "", false); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, events, "waiting")
+	// The wait runs past the first lease: the clock moves beyond
+	// DefaultImageHoldTTL while the job is still up.
+	clock.set("2026-12-21 10:20")
+	time.Sleep(3 * updatePoll)
+	if h := r.ImageHoldState("claude-code"); !h.Held {
+		t.Fatalf("the hold lapsed while the update waited: %+v", h)
+	}
+	// The swap happens under the renewed hold, not after it lapsed.
+	r.mu.Lock()
+	delete(r.jobs, "j1")
+	r.mu.Unlock()
+	readState(t, events, "ready")
+	if !swapHeld {
+		t.Fatal("the swap ran with the image un-held")
+	}
+}
+
 // A restart clears the holds: they are the runner's own and live in memory,
 // so a runner that came back queues nobody behind an update it knows
 // nothing about.
