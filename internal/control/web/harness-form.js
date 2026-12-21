@@ -3,7 +3,7 @@ import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.
 import { filterChip, pill, saveBar } from "./components.js";
 import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
-import { fmtNumber } from "./format.js";
+import { fmtNumber, numEngine } from "./format.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -566,7 +566,7 @@ async function loadCredentials(ed) {
 function render(ed) {
   const { h, set } = ed.ui;
   set(ed.formBox,
-    section(ed, "Basics", basics(ed), "name, where it runs"),
+    section(ed, "Basics", basics(ed), "name, where it runs, which harness"),
     section(ed, "Task", task(ed), "what the agent should do"),
     section(ed, "Model", model(ed), "which model it thinks with"),
     section(ed, "When it runs", trigger(ed), "now, on a schedule, or on a loop"),
@@ -687,7 +687,10 @@ function basics(ed) {
     }
   }
   if (imageOpts.length === 0) {
-    for (const i of images.filter((i) => i !== "base")) imageOpts.push([i, IMAGE_LABELS[i] || i]);
+    // No runner reported a version for these images (an old image, or a
+    // runner that reads no manifest): the option says so, and never
+    // invents a version or a "(with the agent)" gloss.
+    for (const i of images.filter((i) => i !== "base")) imageOpts.push([i, harnessLabel(i) + " (version not reported)"]);
   }
   if (savedImage === "base") {
     imageOpts.unshift(["base", IMAGE_LABELS.base, { disabled: true }]);
@@ -732,20 +735,31 @@ function fromHarnessBox(ed) {
   const name = get(ed.doc, "spec.sandbox.image") || "";
   const cat = (ed.ctx.harnessCatalog || []).find((x) => x.name === name) || null;
   const display = (cat && cat.displayName) || harnessLabel(name);
-  const budget = cat && cat.thinkingTokens > 0 ? fmtNumber(cat.thinkingTokens) : null;
+  const budget = cat && cat.thinkingTokens > 0 ? numEngine(cat.thinkingTokens) : null;
   const m = get(ed.doc, "spec.model") || {};
   const prov = (ed.ctx.providers || []).find((p) => sameURL(p.url, m.endpoint));
   const anthropic = Boolean(prov && prov.type === "anthropic") || /^claude/i.test(m.name || "");
+  // The override hides behind a disclosure: closed while the agent takes
+  // the harness's budget, open once it overrides it, so the box reads as
+  // what the agent gets and only opens on what it changes.
+  const ov = get(ed.doc, "spec.model.thinkingTokens");
+  const hasOverride = ov !== undefined && ov !== null && String(ov) !== "";
+  const disclosure = h("details", { class: "override-disclosure" },
+    h("summary", {}, "Override for this agent only"),
+    h("div", { class: "form-stack" },
+      h("div", { class: "row" },
+        h("label", {}, "Thinking budget",
+          number(ed, "spec.model.thinkingTokens", {
+            min: "1024", max: "262144", step: "1",
+            placeholder: budget ? "use harness (" + budget + ")" : "use the harness's default",
+          })))));
+  disclosure.open = hasOverride;
   return h("div", { class: "info-box" },
-    h("div", { class: "row" },
+    h("div", { class: "info-head" },
       h("b", {}, "From the harness"),
       h("a", { href: "#/harnesses/" + encodeURIComponent(name) }, "Edit " + display + " settings")),
-    h("span", {}, budget ? "Thinking budget " + budget : "Thinking: the harness decides"),
-    h("label", {}, "Override for this agent only",
-      number(ed, "spec.model.thinkingTokens", {
-        min: "1024", max: "262144", step: "1",
-        placeholder: budget ? "use harness (" + budget + ")" : "use the harness's default",
-      })),
+    h("span", {}, budget ? "Thinking budget " + budget : "Thinking budget: the harness decides"),
+    disclosure,
     anthropic
       ? h("span", { class: "muted" }, "Anthropic's API decides how long Claude Code thinks; this cap does not force a fixed budget there (adaptive stays).")
       : null);

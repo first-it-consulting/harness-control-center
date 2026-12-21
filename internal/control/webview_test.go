@@ -5812,6 +5812,17 @@ if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTo
   throw new Error("the save did not write both levers: " + JSON.stringify(puts[puts.length - 1]));
 }
 
+// An empty output field is the default: it saves as 0, and the field wears
+// the placeholder again after the save.
+outInput.value = "";
+outInput.fire("input");
+saveBtn().click();
+await settle();
+if (puts.length !== 3 || puts[2].maxOutputTokens !== 0) {
+  throw new Error("an empty output field did not save 0: " + JSON.stringify(puts[puts.length - 1]));
+}
+if (outInput.value !== "") throw new Error("the output field did not go back to its placeholder: " + outInput.value);
+
 // The aside wears the engine's word on a bare harness: a Risk line under
 // the title, and no head rule around it.
 const aside = byTag(settings, "aside")[0];
@@ -5828,8 +5839,11 @@ if (!vLink) throw new Error("the runner behind the newest wears no Update link i
 if (vLink.getAttribute("href") !== "#/harnesses/claude-code/versions") throw new Error("the Update link does not open the Versions tab: " + vLink.getAttribute("href"));
 
 // The output field shows the effective default while it is empty.
-if (outInput.getAttribute("placeholder") !== "Claude Code's default: 32,000") {
+if (outInput.getAttribute("placeholder") !== "32,000") {
   throw new Error("the output field does not show the effective default: " + outInput.getAttribute("placeholder"));
+}
+if (!hasText(settings, "Claude Code's default is 32,000. The most one answer may reach.")) {
+  throw new Error("the output hint does not say the default: " + settings.textContent);
 }
 
 // Both fields sit in a two-column grid, half width, not full width alone.
@@ -5859,7 +5873,8 @@ if (globalThis.location.hash !== "#/agent/worker-a") throw new Error("a Used by 
 tabBtns[1].click();
 await settle();
 const versPanel = panel(2);
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the newest version wears no pill: " + versPanel.textContent);
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the newest version wears no green text: " + versPanel.textContent);
+if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the newest version still wears a pill");
 const upd = byTag(versPanel, "button").find((b) => (b.textContent || "").startsWith("Update"));
 if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
 if (upd.getAttribute("disabled") === null) throw new Error("the Update button is live before phase 3");
@@ -7100,7 +7115,8 @@ const doc = {
   apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
   spec: {
     prompt: "hi",
-    model: { name: MODEL, endpoint: "http://mac-studio.fritz.box:11234" },
+    model: { name: MODEL, endpoint: "http://mac-studio.fritz.box:11234",
+      ...(globalThis.__OVERRIDE ? { thinkingTokens: globalThis.__OVERRIDE } : {}) },
     permissions: { network: { egress: [{ host: "mac-studio.fritz.box", ports: [11234] }] } },
   },
 };
@@ -7154,6 +7170,7 @@ if (!labels.some((l) => (l.textContent || "").trim().indexOf("Harness") === 0)) 
 if (has(embedded, "Sandbox image")) throw new Error("the Sandbox image label is still there");
 const opts = byTag(embedded, "option").map((o) => o.textContent);
 if (!opts.some((t) => t.indexOf("Claude Code") === 0 && t.indexOf("2.1.353") >= 0)) throw new Error("no harness option carries its version: " + opts.join(" | "));
+if (opts.some((t) => t.includes("(with the agent)"))) throw new Error("an option still wears the old gloss: " + opts.join(" | "));
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -7167,8 +7184,17 @@ const box = byTag(embedded, "div").find((d) => (d.className || "").includes("inf
 if (!box) throw new Error("there is no From the harness box");
 if (!has(box, "Thinking budget 8,000")) throw new Error("the box does not show the harness budget: " + box.textContent);
 if (!byTag(box, "a").some((a) => (a.getAttribute("href") || "") === "#/harnesses/claude-code")) throw new Error("the box does not link to the harness page");
+const disc = byTag(box, "details").find((d) => (d.className || "").includes("override-disclosure"));
+if (!disc) throw new Error("the box has no override disclosure");
+if (!has(disc, "Override for this agent only")) throw new Error("the disclosure does not say what it overrides: " + disc.textContent);
+if (disc.open !== false) throw new Error("the disclosure is open without an override");
 const ov = byTag(box, "input").find((i) => i.getAttribute("type") === "number");
 if (!ov) throw new Error("the box has no override input");
+let inDisc = false;
+for (let n = ov; n && n !== box; n = n.parent) if (n === disc) inDisc = true;
+if (!inDisc) throw new Error("the override input does not sit in the disclosure");
+const gridRow = ov.parent.parent;
+if (!gridRow || !(gridRow.className || "").includes("row")) throw new Error("the override does not sit in a two-column row");
 if ((ov.getAttribute("placeholder") || "").indexOf("use harness") < 0) throw new Error("the override does not say it falls back to the harness: " + ov.getAttribute("placeholder"));
 ov.value = "2048";
 fire(ov, "input");
@@ -7190,6 +7216,22 @@ await settle();
 await settle();
 if (encodies.length <= before) throw new Error("the second save did not encode");
 if (last().spec.model && ("thinkingTokens" in last().spec.model)) throw new Error("clearing the override did not remove the field: " + JSON.stringify(last()));
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormOverrideDisclosureOpen pins the other half of the
+// disclosure: an agent that already overrides the budget opens it, so the
+// field it changed is not hidden behind a word.
+func TestAgentFormOverrideDisclosureOpen(t *testing.T) {
+	runViewTest(t, `globalThis.__OVERRIDE = 2048;
+`+agentFormMount+`
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+if (!box) throw new Error("there is no From the harness box");
+const disc = byTag(box, "details").find((d) => (d.className || "").includes("override-disclosure"));
+if (!disc) throw new Error("the box has no override disclosure");
+if (disc.open !== true) throw new Error("an agent with an override keeps the disclosure closed");
+if (!has(box, "Thinking budget 8,000")) throw new Error("the summary line does not wear the engine's numbers: " + box.textContent);
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
@@ -16196,7 +16238,7 @@ const ui = { h, api,
   say: () => {}, runDialog: () => {}, checkBlock: () => [] };
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const text = (el) => walk(el).map((c) => c.textContent || "").join("");
-const imageSelect = () => walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+const imageSelect = () => walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("Claude Code (version not reported)")));
 const option = (sel, v) => walk(sel).find((o) => o.tagName === "option" && o.getAttribute("value") === v);
 const LINE = "This agent needs the claude-code image.";
 

@@ -259,8 +259,8 @@ export async function harnessPage(ui, name, tab0) {
     });
     const outInput = h("input", {
       type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
-      value: String(savedOut),
-      placeholder: "Claude Code's default: " + fmtNumber(32000),
+      value: savedOut ? String(savedOut) : "",
+      placeholder: fmtNumber(32000),
       oninput: () => {
         bar.setDirty(true);
         const r = readBudget();
@@ -276,7 +276,7 @@ export async function harnessPage(ui, name, tab0) {
       onSave: () => save(),
       onDiscard: () => {
         input.value = String(saved);
-        outInput.value = String(savedOut);
+        outInput.value = savedOut ? String(savedOut) : "";
         bar.setDirty(false);
         set(problem);
       },
@@ -302,7 +302,8 @@ export async function harnessPage(ui, name, tab0) {
     }
     function readOutput() {
       const raw = String(outInput.value).trim();
-      if (raw === "") return { error: "Enter an output cap, or 0 for the model's own." };
+      // An empty field is the default, as the placeholder says: it stores 0.
+      if (raw === "") return { value: 0 };
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 0) {
         return { error: "The output cap is a whole number of tokens, or 0 for the model's own." };
@@ -336,6 +337,7 @@ export async function harnessPage(ui, name, tab0) {
       savedOut = o.value;
       page.harness.thinkingTokens = r.value;
       page.harness.maxOutputTokens = o.value;
+      outInput.value = savedOut ? String(savedOut) : "";
       bar.setSaved();
       say("Saved " + (page.harness.displayName || page.name) + ".");
     }
@@ -371,8 +373,7 @@ export async function harnessPage(ui, name, tab0) {
               h("div", { class: "row" },
                 h("label", {}, "Output per answer (tokens)", outInput,
                   h("span", { class: "note" },
-                    "The most one answer may reach; 0 leaves it to Claude Code's default: "
-                      + fmtNumber(32000) + "."))))),
+                    "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),
           versionsCard(),
           problem),
         h("aside", { class: "card" },
@@ -391,6 +392,7 @@ export async function harnessPage(ui, name, tab0) {
     const newest = versionNewest(vs);
     const table = listTable(h, {
       chrome: false,
+      bare: true,
       columns: [
         { key: "runner", label: "Runner", render: (v) => v.runner },
         { key: "image", label: "Image", render: (v) => v.image },
@@ -398,7 +400,7 @@ export async function harnessPage(ui, name, tab0) {
         {
           key: "state",
           label: "State",
-          render: (v) => (v.version === newest ? pill(h, "newest", "ok")
+          render: (v) => (v.version === newest ? h("span", { class: "ok-text" }, "newest")
             // The update arrives in a later release: the button wears the
             // mockup's place now, disabled until then.
             : h("button", { class: "link-button", disabled: true, title: "One-click update arrives in a later release" }, "Update…")),
@@ -445,6 +447,7 @@ export async function harnessPage(ui, name, tab0) {
     const newest = versionNewest(vs);
     const table = listTable(h, {
       chrome: false,
+      bare: true,
       columns: [
         { key: "runner", label: "Runner", render: (v) => v.runner },
         { key: "image", label: "Image", render: (v) => v.image },
@@ -452,7 +455,7 @@ export async function harnessPage(ui, name, tab0) {
         {
           key: "state",
           label: "State",
-          render: (v) => (v.version === newest ? pill(h, "newest", "ok")
+          render: (v) => (v.version === newest ? h("span", { class: "ok-text" }, "newest")
             : h("a", { class: "link-button", href: "#/harnesses/" + encodeURIComponent(page.name) + "/versions" }, "Update…")),
         },
       ],

@@ -513,6 +513,11 @@ a.card:hover { border-color: var(--muted); }
 /* A runner behind the newest version: the amber line the mockup draws, so
    "update ready" reads at a glance and the newest needs no colour. */
 .harnesses-behind { color: #f0b45a; }
+/* The versions card's table runs flush to the card's edges under the head
+   rule: the card is the frame, the table wears none of its own. */
+.harnesses-root .card > .table-wrap { margin: 0 -18px -16px; }
+/* A disabled link-button keeps the link's shape but not the link's colour. */
+.link-button[disabled] { color: var(--muted); cursor: default; }
 /* The mockup's card heads sit flush at the card's top edge with a rule
    under them, in ordinary words at the body's size, not small caps. */
 .harnesses-root .card > .card-head { margin: -16px -18px 16px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
@@ -1438,6 +1443,13 @@ dialog .form-stack > p.note { margin: 0; }
 /* The calm blue box the session wears while a model thinks at length: the
    same blue the rest of the UI uses for hints, so a long turn reads as work. */
 .info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 10px 14px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+/* The box's head wears its two halves at the box's width: the words left,
+   the link to the harness page right, as the mockup draws them. */
+.info-box .info-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+/* The override hides behind a disclosure whose face is a blue link, the
+   way every other way-in on the page reads. */
+.override-disclosure > summary { color: var(--accent); cursor: pointer; }
+.override-disclosure > summary:hover, .override-disclosure > summary:focus-visible { text-decoration: underline; }
 @keyframes hcc-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }
