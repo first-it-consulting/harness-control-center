@@ -5877,7 +5877,7 @@ if (!byTag(settings, "span").some((x) => cls(x).includes("ok-text") && x.textCon
 if (byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the settings card's newest still wears a pill");
 if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no pill: " + versPanel.textContent);
 if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "update ready")) throw new Error("the versions tab's behind row wears no update-ready pill");
-const updMenus = byTag(versPanel, "button").filter((b) => cls(b).includes("row-menu"));
+const updMenus = byTag(versPanel, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
 updMenus[1].click();
 const updItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
@@ -5961,17 +5961,27 @@ if (globalThis.location.hash !== "#/harnesses/claude-code/versions") throw new E
 if (!hasText(versions, "Newest release: 2.1.353")) throw new Error("the registry box does not name the newest release: " + versions.textContent);
 if (!hasText(versions, "Released 2026-12-19")) throw new Error("the registry box does not say when it landed");
 if (!hasText(versions, "Update policy")) throw new Error("the box has no update policy");
+if (!byTag(versions, "span").some((x) => (x.getAttribute("title") || "") === "sha512-abcdef0123456789")) {
+  throw new Error("the short checksum wears no full-hash title");
+}
 const policy = byTag(versions, "select")[0];
 if (!policy || policy.getAttribute("disabled") === null) throw new Error("the update policy is not disabled");
 // The rows: the runner with its kind, the version, the state pill.
-if (!hasText(versions, "this Mac")) throw new Error("the local row does not wear its kind");
-if (!hasText(versions, "ssh hcc-dev")) throw new Error("the ssh row does not wear its kind");
+if (!hasText(versions, "This Mac")) throw new Error("the local row does not wear its kind");
+if (!hasText(versions, "Linux")) throw new Error("the ssh row does not wear its kind");
 const pills = byTag(versions, "span").filter((x) => cls(x).includes("pill"));
 if (!pills.some((x) => x.textContent === "newest")) throw new Error("the newest row wears no newest pill");
 if (!pills.some((x) => x.textContent === "update ready")) throw new Error("the runner behind wears no update-ready pill");
-// The ⋯ menu: the update disabled until phase 3, the image details live.
-const menus = byTag(versions, "button").filter((b) => cls(b).includes("row-menu"));
+// The ⋯ menu: a bordered square button per row; the newest row offers no
+// update, the row behind offers it disabled until phase 3, and the image
+// details are live on both.
+const menus = byTag(versions, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (menus.length !== 2) throw new Error("the rows wear " + menus.length + " menus, not 2");
+if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
+menus[0].click();
+const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (newestItems.length !== 2) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 2");
+if (newestItems.some((b) => (b.textContent || "").startsWith("↑ Update to"))) throw new Error("the newest row still offers an update");
 menus[1].click();
 const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
 if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");

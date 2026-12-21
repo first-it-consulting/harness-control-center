@@ -1448,6 +1448,14 @@ dialog .form-stack > p.note { margin: 0; }
 .info-box .info-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 /* The registry box's left column stacks its two lines, as the mockup does. */
 .info-box .reg-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The update policy is one row: the label to the left of the select, as
+   the mockup draws it, not the form's stacked label above the field. */
+.info-box .policy-row { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.info-box .policy-row label { flex-direction: row; align-items: center; gap: 8px; }
+/* A link in the box wears the app's link style: accent coloured, no
+   underline until the hover, the way a link in a card reads. */
+.info-box a { text-decoration: none; }
+.info-box a:hover, .info-box a:focus-visible { text-decoration: underline; }
 /* The disclosure and its grid run the box's full width, so the override
    field wears half the box and its placeholder reads in full. */
 .info-box .override-disclosure { width: 100%; }

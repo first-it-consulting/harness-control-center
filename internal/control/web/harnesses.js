@@ -397,8 +397,8 @@ export async function harnessPage(ui, name, tab0) {
     const kindOf = (name) => {
       const r = runners.find((x) => x.name === name);
       const t = (r && r.status && r.status.target) || "";
-      if (t === "local") return "this Mac";
-      if (t.startsWith("server:")) return "ssh " + t.slice("server:".length);
+      if (t === "local") return "This Mac";
+      if (t.startsWith("server:")) return "Linux";
       return t;
     };
 
@@ -413,16 +413,18 @@ export async function harnessPage(ui, name, tab0) {
         h("div", { class: "info-head" },
           h("div", { class: "reg-col" },
             h("b", {}, "Newest release: " + rel.version),
-            h("span", {}, "Released " + String(rel.released).slice(0, 10) + " · checksum " + String(rel.checksum).slice(0, 16) + "… from the npm registry · ",
+            h("span", {}, "Released " + String(rel.released).slice(0, 10) + " · checksum ",
+              h("span", { title: rel.checksum }, String(rel.checksum).slice(0, 16) + "…"),
+              " from the npm registry · ",
               h("a", { href: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md" }, "What's new"))),
-          h("label", {}, "Update policy", policy)));
+          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy)));
     }).catch((err) => {
       set(regBox,
         h("div", { class: "info-head" },
           h("div", { class: "reg-col" },
             h("b", {}, "Newest release: not reachable"),
             h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
-          h("label", {}, "Update policy", policy)));
+          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy)));
     });
 
     const showImageDetails = (v) => {
@@ -459,10 +461,11 @@ export async function harnessPage(ui, name, tab0) {
           key: "act",
           label: "",
           render: (v) => rowMenu(h, v.runner, [
-            { label: "↑ Update to " + newest, disabled: true },
+            // No update to offer on a runner that already has the newest.
+            ...(v.version === newest ? [] : [{ label: "↑ Update to " + newest, disabled: true }]),
             { label: "Other version…", disabled: true },
             { label: "Show image details", fn: () => showImageDetails(v) },
-          ]),
+          ], { bordered: true }),
         },
       ],
       rows: vs,
