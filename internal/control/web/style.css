@@ -1464,8 +1464,14 @@ dialog .form-stack > p.note { margin: 0; }
 .info-box .override-disclosure label { color: var(--text); }
 /* The override hides behind a disclosure whose face is a blue link, the
    way every other way-in on the page reads. */
-.override-disclosure > summary { color: var(--accent); cursor: pointer; }
+/* The disclosure hugs its words, so the keyboard's ring wraps the text and
+   not the whole card; a mouse click leaves no ring at all. */
+.override-disclosure > summary { color: var(--accent); cursor: pointer; display: inline-block; max-width: 100%; }
 .override-disclosure > summary:hover, .override-disclosure > summary:focus-visible { text-decoration: underline; }
+/* A disclosure's ring wraps its words and only for the keyboard: a mouse
+   click leaves no ring, and the ring never spans the whole card. */
+details > summary:focus { outline: none; }
+details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 @keyframes hcc-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }
@@ -1603,6 +1609,9 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
 .chip-cap-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 60vh; overflow-y: auto; }
 .agent-tag, .tool-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; }
+/* The package list as one plain line: muted monospace that wraps inside the
+   cell. No boxes and no cap: boxes read as tabs, and a cap hides names. */
+.tool-line { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .agent-yaml { margin: 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The conversation card: the mockup's chat and composer inside one card,
    so the card carries no padding of its own - the chat's padding is the

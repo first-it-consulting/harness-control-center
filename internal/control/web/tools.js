@@ -94,41 +94,20 @@ function blockedCell(ui, row) {
   const { h } = ui;
   if (!row.v.status || row.deny === undefined) return quiet(h, UNKNOWN);
   if (row.deny.length === 0) return quiet(h, EMPTY);
-  return chipCap(h, ui, row.deny, (n) => h("span", { class: "tool-tag" }, n),
-    { title: "Tools blocked on " + row.v.name, name: (x) => x });
+  return plainList(ui, row.deny, "Tools blocked on " + row.v.name);
+}
+
+// plainList is a package list as one plain monospace line: muted, joined by
+// " · ", wrapping inside the cell. No boxes and no cap: boxes read as tabs
+// and a cap hides names, and a list nobody can read is not a report.
+function plainList(ui, names, title) {
+  const { h } = ui;
+  return h("span", { class: "tool-line", title: title }, names.join(" · "));
 }
 
 // nameOf is a package name without its version: the install list may carry
 // "curl@8.5.0-r0" or bare "curl", and the deny list speaks in bare names.
 const nameOf = (t) => String(t).split("@")[0];
-
-// toolChips folds an agent's install list the way the picker wrote it: a
-// set the agent installed whole wears its set name, and the tools that are
-// not part of a whole set wear their own names. A set half installed is not
-// the set, so its half shows as tools.
-function toolChips(tools) {
-  const names = tools.map(nameOf);
-  const chips = [];
-  const covered = new Set();
-  for (const s of TOOL_SETS) {
-    if (s.tools.every((t) => names.includes(t))) {
-      chips.push({ kind: "set", text: s.name });
-      for (const t of s.tools) covered.add(t);
-    }
-  }
-  for (const n of names) {
-    if (!covered.has(n)) chips.push({ kind: "pkg", text: n });
-  }
-  return chips;
-}
-
-// chipOf is one tool chip: a set name wears the body font on a subtle
-// accent tint, so it does not read as a package name in the mono tag; a
-// package keeps the mono tag.
-function chipOf(ui, c) {
-  const { h } = ui;
-  return h("span", { class: "tool-tag" + (c.kind === "set" ? " chip-set" : "") }, c.text);
-}
 
 // agentProblem says what is wrong with an agent's tools, or nothing when
 // there is nothing to say: a tool its runner blocks, or a runner that did
@@ -177,8 +156,7 @@ export async function toolsView(ui, tab) {
       { key: "name", label: "Set", render: (s) => h("b", {}, s.name) },
       {
         key: "tools", label: "Packages",
-        render: (s) => chipCap(h, ui, s.tools, (t) => h("span", { class: "tool-tag" }, t),
-          { title: "Packages in " + s.name, name: (x) => x }),
+        render: (s) => plainList(ui, s.tools, "Packages in " + s.name),
       },
       { key: "used", label: "Used by", render: (s) => usedCell(s) },
     ],
@@ -224,8 +202,8 @@ export async function toolsView(ui, tab) {
       },
       {
         key: "tools", label: "Tools",
-        render: (a) => (a.chips.length
-          ? chipCap(h, ui, a.chips, (c) => chipOf(ui, c), { title: "Tools " + a.name + " asks for", name: (x) => x.text })
+        render: (a) => (a.tools.length
+          ? plainList(ui, a.tools.map(nameOf), "Tools " + a.name + " asks for")
           : quiet(h, EMPTY)),
       },
       { key: "status", label: "Status", render: (a) => statusCell(a) },
@@ -421,7 +399,6 @@ export async function toolsView(ui, tab) {
       name: a.name,
       runner: a.runner || "",
       tools: a.tools || [],
-      chips: toolChips(a.tools || []),
       problem: agentProblem(a, byName, denies),
     }));
     agentRows.sort((a, b) => (a.problem.kind === "" ? 1 : 0) - (b.problem.kind === "" ? 1 : 0)

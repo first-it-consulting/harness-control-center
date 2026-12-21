@@ -269,10 +269,11 @@ if (!lb || lb.textContent !== "1") {
 if ((lb.getAttribute("title") || "") !== "waits for you") {
   throw new Error("the single session's words are: " + lb.getAttribute("title"));
 }
-// The row's word slot wears the waiting state like every other: "waits",
-// the badge's number beside it, the whole phrase in the badge's title.
-const loneWord = walk(lone).find((c) => hasClass(c, "nav-state") && c.textContent === "waits");
-if (!loneWord) throw new Error("a waiting row wears no word: " + lone.textContent);
+// The waiting row's yellow badge IS its state: the dot is already yellow,
+// so a word beside the badge would only crowd the name. The row wears no
+// state word at all; the phrase lives in the badge's title.
+const loneWord = walk(lone).find((c) => hasClass(c, "nav-state"));
+if (loneWord) throw new Error("a waiting row crowds its name with a word: " + lone.textContent);
 // Approvals take the badge - they are the sharper ask - and the waiting
 // sessions keep a muted number of their own beside the name.
 const asked = row("asked");
@@ -361,9 +362,9 @@ console.log("OK");
 // end always says what the agent is doing now: "running", "scheduled" or
 // "idle". An agent whose last run failed and that runs nothing now wears a
 // red dot with the word "idle", because nothing is running; the dot's
-// colour carries the result, the word the present. Waiting agents wear
-// their "(N)" and badge and the word "waits" like every other state. The
-// list's Last run pill asks
+// colour carries the result, the word the present. A waiting agent wears no
+// word at all: its yellow dot and its badge are the whole sentence, and a
+// word beside them would only crowd the name. The list's Last run pill asks
 // the same agentState, and this test holds both surfaces to the same dot
 // for every agent.
 func TestShellSidebarStateDotsAndWords(t *testing.T) {
@@ -412,7 +413,7 @@ const wordOf = (r) => {
 // running wears "idle", not silence.
 const want = {
   go: ["g", "running", "g", "running"],
-  wait: ["y", "waits", "y", "needs you"],
+  wait: ["y", null, "y", "needs you"],
   bad: ["r", "idle", "r", "failed"],
   done: ["n", "idle", "n", "succeeded"],
   fresh: ["n", "idle", "n", "never ran"],
@@ -6914,9 +6915,11 @@ if (!byTag(py, "a").some((a) => a.textContent === "py-work" && a.getAttribute("h
 }
 if (cls(py).includes("navrow")) throw new Error("a set row navigates");
 const cc = srows().find((t) => hasText(t, "C toolchain"));
-if (byTag(cc, "span").filter((x) => cls(x) === "tool-tag").length !== 3) throw new Error("the four-tool set wears more than three chips");
-const ccMore = byTag(cc, "button").find((b) => cls(b).includes("chip-more"));
-if (!ccMore || ccMore.textContent !== "+1 more") throw new Error("the four-tool set has no +1 more");
+const ccLine = byTag(cc, "span").find((x) => cls(x) === "tool-line");
+if (!ccLine || ccLine.textContent !== "gcc · g++ · make · musl-dev") {
+  throw new Error("the set's packages are not one plain line: " + (ccLine ? ccLine.textContent : "no line"));
+}
+if (byTag(cc, "button").some((b) => cls(b).includes("chip-more"))) throw new Error("the plain line still wears a cap");
 // A set no agent uses says the dash, not an empty cell.
 const node = srows().find((t) => hasText(t, "Node"));
 if (!byTag(node, "span").some((s) => cls(s) === "muted" && s.textContent === "—")) throw new Error("an unused set does not say the dash");
@@ -6933,10 +6936,11 @@ if (arows().length !== 4) throw new Error("there are " + arows().length + " agen
 if (!hasText(arows()[0], "blocked-work")) throw new Error("the problems are not first: " + arows()[0].textContent);
 if (!byTag(arows()[0], "span").some((s) => cls(s) === "pill bad" && s.textContent === "blocked")) throw new Error("the blocked tool is not red");
 if (!hasText(arows()[0], "jq, nc are blocked on hcc-dev")) throw new Error("the blocked reason is missing: " + arows()[0].textContent);
-// The set blocked-work installed whole wears its name; nc, which is not in
-// a whole set, wears its own.
-if (!hasText(arows()[0], "HTTP and JSON") || !byTag(arows()[0], "span").some((s) => cls(s) === "tool-tag" && s.textContent === "nc")) {
-  throw new Error("the asked tools are not folded: " + arows()[0].textContent);
+// The asked tools wear as one plain line, every name: a set is a way to
+// type several names at once, not a thing the list folds away.
+const aLine = byTag(arows()[0], "span").find((s) => cls(s) === "tool-line");
+if (!aLine || aLine.textContent !== "curl · jq · nc") {
+  throw new Error("the asked tools are not one plain line: " + (aLine ? aLine.textContent : "no line"));
 }
 if (!byTag(arows()[1], "span").some((s) => cls(s) === "pill warn" && s.textContent === "unknown")) throw new Error("the down runner is not yellow");
 if (!hasText(arows()[1], "mac-mini is not answering")) throw new Error("the unknown reason is missing");
@@ -6947,14 +6951,11 @@ if (!byTag(arows()[0], "a").some((a) => a.getAttribute("href") === "#/runner/hcc
 }
 if (!byTag(arows()[2], "span").some((s) => cls(s) === "muted" && s.textContent === "nothing to install")) throw new Error("the tool-less agent does not say nothing to install");
 if (byTag(arows()[2], "span").some((s) => (cls(s) || "").split(" ").includes("pill"))) throw new Error("the tool-less agent wears a pill");
-// The whole set folded to its name: py-work installed Python whole.
-if (!hasText(arows()[3], "Python") || !hasText(arows()[3], "py-work")) throw new Error("the set is not folded: " + arows()[3].textContent);
+// The whole set wears as its packages on one plain line: py-work installed
+// Python whole, and the line says so name by name.
+if (!hasText(arows()[3], "python3 · py3-pip") || !hasText(arows()[3], "py-work")) throw new Error("the set's packages are not one plain line: " + arows()[3].textContent);
 // The agent that asks for tools its runner answers about wears the green ok.
 if (!byTag(arows()[3], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the allowed-tools agent is not green");
-// The folded set wears its own chip, not the mono package one.
-if (!byTag(arows()[3], "span").some((x) => cls(x).includes("chip-set") && x.textContent === "Python")) {
-  throw new Error("the set name does not wear its own chip");
-}
 // A row click opens the agent's Settings, where the tools are chosen.
 arows()[0].click();
 if (globalThis.location.hash !== "#/agent/blocked-work/settings") throw new Error("the row did not open Settings: " + globalThis.location.hash);

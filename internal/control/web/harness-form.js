@@ -431,9 +431,10 @@ function defaultCheckBlock(ui, c) {
     (c.reasons || []).length > 0 && h("h3", { class: "check-why" },
       "Why " + (c.risk === "high" ? "high risk" : "this risk")),
     (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
-    (c.explain || []).length > 0 && h("details", { class: "check-details" },
-      h("summary", {}, "Details"),
-      h("ul", { class: "explain" }, (c.explain || []).map((l) => h("li", {}, l)))),
+    // The explanation is help text, not a setting: it wears the info box,
+    // shown, instead of hiding behind a disclosure.
+    (c.explain || []).length > 0 && h("div", { class: "info-box" },
+      c.explain.map((l) => h("span", {}, l))),
     (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
   ];
 }
@@ -1029,10 +1030,13 @@ function limits(ed) {
     h("div", { class: "row" },
       h("label", {}, "Longest run time", select(ed, "spec.sandbox.timeout", [["", "Default (" + short(l.defaults.timeout) + ")"], ...TIMEOUTS.map((t) => [t, t])]),
         help(h, "The sandbox is switched off after this.")),
-      h("label", {}, "Most money (USD)", number(ed, "spec.budget.maxCostUSD", { min: "0.01", max: String(l.maxCostUSD), placeholder: String(l.defaults.maxCostUSD) }),
-        help(h, "What the model's use may cost. Counted for models the runner has a price for (runner settings).")),
+      // The pair that reads together first: how long and how much text. The
+      // money limit follows, alone on the second row, and the sandbox
+      // disclosure starts below at the full width.
       h("label", {}, "Most tokens", number(ed, "spec.budget.maxTokens", { min: "1", max: String(l.maxTokens), step: "1", placeholder: fmtNumber(l.defaults.maxTokens) }),
-        help(h, "Text the model reads and writes, in tokens (about ¾ of a word each). Counted for every model."))),
+        help(h, "Text the model reads and writes, in tokens (about ¾ of a word each). Counted for every model.")),
+      h("label", {}, "Most money (USD)", number(ed, "spec.budget.maxCostUSD", { min: "0.01", max: String(l.maxCostUSD), placeholder: String(l.defaults.maxCostUSD) }),
+        help(h, "What the model's use may cost. Counted for models the runner has a price for (runner settings)."))),
     h("details", {}, h("summary", {}, "Size of the sandbox"),
       h("div", { class: "row" },
         h("label", {}, "CPUs", number(ed, "spec.sandbox.cpus", { min: "1", max: String(l.maxCPUs), step: "1", placeholder: String(l.defaults.cpus) }),
@@ -1299,10 +1303,12 @@ function network(ed) {
       h("button", { type: "button", onclick: addHost }, "Add a host"),
       h("button", { type: "button", onclick: openPolicies }, "Add a saved policy")),
     policyHost,
-    help(h, "Nothing else. Host names only, no IPs; *.example.com = all subdomains (web tools only)."),
-    h("details", { class: "more" },
-      h("summary", {}, "More"),
-      help(h, "Only these hosts, on these ports (443, the usual one for https, if none). Database clients and ssh reach the exact hosts listed, on their ports. A host in your own network needs the home-network permission, asked for when you add it.")),
+    // The reach rules are the one thing to read before adding a host, so
+    // they wear the blue info box, always shown: a disclosure hides them
+    // behind a click and wears a full-width ring on the way.
+    h("div", { class: "info-box" },
+      h("span", {}, "Only these hosts, on these ports (443, the usual one for https, if none). Host names only, no IPs; *.example.com means all subdomains (web tools only)."),
+      h("span", {}, "Database clients and ssh reach the exact hosts listed, on their ports. A host in your own network needs the home-network permission, asked for when you add it.")),
   ];
 }
 
