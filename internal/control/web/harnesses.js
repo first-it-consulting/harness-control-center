@@ -401,6 +401,12 @@ export async function harnessPage(ui, name, tab0) {
       if (t.startsWith("server:")) return "Linux";
       return t;
     };
+    // The update the runner reports for one image, when it reports one.
+    const updateOf = (v) => {
+      const r = runners.find((x) => x.name === v.runner);
+      const st = r && r.status;
+      return (st && st.harnessUpdates && st.harnessUpdates[v.image]) || null;
+    };
 
     // The registry box: what the npm registry says is newest, and the
     // update policy that will one day act on it. The policy wears its
@@ -461,8 +467,17 @@ export async function harnessPage(ui, name, tab0) {
         {
           key: "state",
           label: "State",
-          render: (v) => (v.version === newest ? pill(h, "newest", "ok")
-            : pill(h, "update ready", "warn")),
+          render: (v) => {
+            // An update in flight or its last result wears its own word
+            // and reason; the pills of the installed version come after.
+            const u = updateOf(v);
+            if (u && u.state !== "ready") {
+              return h("div", {}, pill(h, u.state, u.state === "failed" ? "bad" : "warn"),
+                u.detail ? h("span", { class: "muted small" }, " " + u.detail) : null);
+            }
+            return v.version === newest ? pill(h, "newest", "ok")
+              : pill(h, "update ready", "warn");
+          },
         },
         {
           key: "act",
@@ -481,9 +496,31 @@ export async function harnessPage(ui, name, tab0) {
       rows: vs,
       empty: "No runner reports this harness yet.",
     });
+    // The update log: what the runners remember of the updates they ran,
+    // newest first: who moved the image, when, from which to which, and
+    // the result. A runner that remembers nothing adds no line.
+    const images = new Set(vs.map((v) => v.image));
+    const events = [];
+    for (const r of runners) {
+      const st = r && r.status;
+      for (const e of (st && st.harnessUpdateEvents) || []) {
+        if (images.has(e.image)) events.push(e);
+      }
+    }
+    events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const logCard = events.length
+      ? h("div", { class: "card" },
+        h("h2", {}, "Update log"),
+        events.map((e) => h("p", { class: "muted small" },
+          String(e.at).slice(0, 16).replace("T", "") + " · " + (e.by || "the runner") +
+          " · " + e.image + " " + e.from + " → " + e.to + " · " + e.state +
+          (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : ""))))
+      : null;
+
     set(panels.versions,
       regBox,
       table.el,
+      logCard,
       h("div", { class: "info-box" },
         h("b", {}, "What an update does"),
         h("span", {}, "The runner fetches the new version, checks its checksum and builds a fresh sandbox image next to the old one."),

@@ -5922,13 +5922,20 @@ const cat = {
     {
       name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
       versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
-        { runner: "hcc-dev", image: "claude-code", version: "2.1.310", prev: "2.1.309" }],
+        { runner: "hcc-dev", image: "claude-code", version: "2.1.310", prev: "2.1.309" },
+        { runner: "qa-p2", image: "claude-code", version: "2.1.352", prev: "2.1.353" }],
     },
   ],
 };
 const api = async (method, path, body) => {
   if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
-  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }, { name: "hcc-dev", status: { target: "server:hcc-dev" } }];
+  if (path === "/api/runners") return [
+    { name: "local", status: { target: "local" } },
+    { name: "hcc-dev", status: { target: "server:hcc-dev" } },
+    { name: "qa-p2", status: { target: "local",
+      harnessUpdates: { "claude-code": { state: "waiting", detail: "waits for 1 running job" } },
+      harnessUpdateEvents: [{ at: "2026-12-21T15:03:30", by: "codex", image: "claude-code", from: "2.1.353", to: "2.1.352", state: "ready" }] } },
+  ];
   if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
   if (path === "/api/harness-catalog/claude-code/update" && method === "POST") { globalThis.__upd = body; return {}; }
   throw new Error("unexpected call " + method + " " + path);
@@ -5980,7 +5987,14 @@ if (!pills.some((x) => x.textContent === "update ready")) throw new Error("the r
 // update, the row behind offers it disabled until phase 3, and the image
 // details are live on both.
 const menus = byTag(versions, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
-if (menus.length !== 2) throw new Error("the rows wear " + menus.length + " menus, not 2");
+if (menus.length !== 3) throw new Error("the rows wear " + menus.length + " menus, not 3");
+// The row with an update in flight wears its state and the reason.
+if (!pills.some((x) => x.textContent === "waiting")) throw new Error("the updating row wears no waiting pill");
+if (!hasText(versions, "waits for 1 running job")) throw new Error("the waiting row does not say why: " + versions.textContent);
+// The update log names who moved the image, when, from which to which.
+if (!hasText(versions, "Update log")) throw new Error("the tab has no update log");
+if (!hasText(versions, "codex")) throw new Error("the update log does not name who: " + versions.textContent);
+if (!hasText(versions, "2.1.353 → 2.1.352")) throw new Error("the update log does not name the move: " + versions.textContent);
 if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
 menus[0].click();
 const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
@@ -6000,6 +6014,10 @@ await settle();
 if (!globalThis.__upd || globalThis.__upd.action !== "rollback" || globalThis.__upd.runner !== "hcc-dev") {
   throw new Error("the roll back asked for " + JSON.stringify(globalThis.__upd));
 }
+menus[2].click();
+const p2items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (p2items.length !== 4) throw new Error("the updating row's menu wears " + p2items.length + " items, not 4");
+if (!p2items[1].textContent.includes("Roll back to 2.1.353")) throw new Error("the updating row does not name its roll back: " + p2items[1].textContent);
 // The what-an-update-does box at the bottom, and the old one gone.
 if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");
 if (hasText(versions, "Updating a harness")) throw new Error("the old update box is still there");
