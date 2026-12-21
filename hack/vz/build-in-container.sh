@@ -135,7 +135,10 @@ else
 		# apk fetch adds only what is missing or new.
 		pool=/apkcache/pool
 		mkdir -p $pool
+		cached=0
+		total=0
 		for p in $TOOLS; do
+			total=$((total+1))
 			# Fetch into the mounted cache, not the container's /tmp: a slow
 			# download's bytes then grow a directory the host can see, which is
 			# how the runner's stall detector tells a slow line from a stuck one
@@ -143,9 +146,11 @@ else
 			# leading dot keeps it out of the prune glob below.
 			d=/apkcache/.fetch-$p
 			rm -rf $d && mkdir $d
+			was=0
 			for f in $(cat /apkcache/set-$p 2>/dev/null); do
-				[ -f "$pool/$f" ] && cp -f "$pool/$f" "$d/$f"
+				if [ -f "$pool/$f" ]; then cp -f "$pool/$f" "$d/$f"; was=1; fi
 			done
+			cached=$((cached+was))
 			echo "== fetching $p"
 			apk_root fetch --recursive --quiet -o $d "$p"
 			# One file per package name, the newest by apk's own compare, read
@@ -178,6 +183,7 @@ else
 			(cd $d && ls) >/apkcache/set-$p
 			rm -rf $d
 		done
+		echo "== cache: $cached of $total packages already downloaded"
 		ok=1
 		while read -r p version files; do
 			case "$p" in "" | "#"*) continue ;; esac

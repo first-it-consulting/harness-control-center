@@ -17850,4 +17850,9 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 			t.Errorf("harnesses.js lacks %q", want)
 		}
 	}
+	// The versions page has no page.reload; refreshing it re-reads the
+	// runners and repaints, so the old call must not come back.
+	if strings.Contains(s, ".then(() => page.reload())") {
+		t.Errorf("harnesses.js refreshes the versions page through page.reload, which it does not have")
+	}
 }

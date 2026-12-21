@@ -438,7 +438,12 @@ export async function harnessPage(ui, name, tab0) {
       ["Ask me", "Always newest, when idle", "Stay on this version"].map((o) => h("option", { selected: o === "Ask me" }, o)));
     const startUpdate = (runner, action) => {
       api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: action || "update" })
-        .then(() => page.reload())
+        .then(async () => {
+          // The runners feed the panel: re-read them so the new state
+          // (building, waiting) shows without a full page reload.
+          page.runners = await api("GET", "/api/runners").catch(() => page.runners);
+          paintVersions();
+        })
         .catch((err) => say(String((err && err.message) || err)));
     };
     const regBox = h("div", { class: "info-box" }, h("span", { class: "muted" }, "Asking the npm registry…"));
