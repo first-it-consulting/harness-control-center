@@ -17845,6 +17845,10 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		`if (by === "owner") return "you";`,
 		`return by || "runner API";`,
 		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
+		// A failed update offers its retry, and wears the cache count.
+		`(updateOf(v) || {}).state === "failed"`,
+		`{ label: "Retry update", fn: () => startUpdate(v.runner) }`,
+		`u.cached.replace(/^cache: /, "")`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("harnesses.js lacks %q", want)

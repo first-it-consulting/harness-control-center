@@ -515,8 +515,13 @@ export async function harnessPage(ui, name, tab0) {
                 h("div", { class: "update-bar", "aria-hidden": "true" }, h("span", {})));
             }
             if (u && u.state !== "ready") {
+              // A failed update also wears how much the build had already
+              // fetched: that is the number that decides a retry.
               return h("div", {}, pill(h, u.state, u.state === "failed" ? "bad" : "warn"),
-                u.detail ? h("span", { class: "muted small" }, " " + u.detail) : null);
+                u.detail ? h("span", { class: "muted small" }, " " + u.detail) : null,
+                u.state === "failed" && u.cached
+                  ? h("span", { class: "muted small" }, " · " + u.cached.replace(/^cache: /, ""))
+                  : null);
             }
             return v.version === newest ? pill(h, "newest", "ok")
               : pill(h, "update ready", "warn");
@@ -526,8 +531,13 @@ export async function harnessPage(ui, name, tab0) {
           key: "act",
           label: "",
           render: (v) => rowMenu(h, v.runner, [
-            // No update to offer on a runner that already has the newest.
-            ...(v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
+            // A failed update is retried with the call that started it, in
+            // place of "Update to": the version and the integrity are the
+            // registry's, so the retry asks for the release it still names.
+            ...((updateOf(v) || {}).state === "failed"
+              ? [{ label: "Retry update", fn: () => startUpdate(v.runner) }]
+              // No update to offer on a runner that already has the newest.
+              : v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
             // A roll back only where the runner keeps a previous image,
             // and it names the version that one carries.
             ...(v.prev ? [{ label: "Roll back to " + v.prev, fn: () => startUpdate(v.runner, "rollback") }] : []),

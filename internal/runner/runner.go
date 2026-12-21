@@ -1207,6 +1207,11 @@ func (r *Runner) RecordUpdatePhase(image, phase string) {
 		return
 	}
 	st.Phase = phase
+	// The cache line is kept past the build: a failed update wears it, so
+	// the page says how much a retry would skip.
+	if strings.HasPrefix(phase, cachePhasePrefix) {
+		st.Cached = phase
+	}
 	r.updates[image] = st
 }
 

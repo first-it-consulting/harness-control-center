@@ -80,8 +80,22 @@ type HarnessUpdate struct {
 	// Phase is what a running build says it is doing ("fetching …",
 	// "building in …"): the state wears it while the build runs, so a
 	// stalled build says where it stalled.
-	Phase string    `json:"phase,omitempty"`
-	At    time.Time `json:"at"`
+	Phase string `json:"phase,omitempty"`
+	// Cached is the build's last "cache: N of M packages already
+	// downloaded" line. A failed update keeps it: how much was already
+	// fetched is what decides whether a retry is worth it.
+	Cached string    `json:"cached,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// cachePhasePrefix is the build's cache line, as build-in-container.sh
+// writes it after the "== " the phase parser strips.
+const cachePhasePrefix = "cache: "
+
+// failedUpdate is the state an update ends in failure: the reason, and the
+// cache count the build had reached before it broke.
+func failedUpdate(prev HarnessUpdate, reason string) HarnessUpdate {
+	return HarnessUpdate{State: HarnessUpdateFailed, Detail: reason, Cached: prev.Cached, At: time.Now()}
 }
 
 // HarnessUpdateEvent is one finished update in the runner's event log: who
@@ -185,7 +199,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			if errors.As(err, &be) {
 				r.cfg.Log.Info("harness update build failed", "image", image, "reason", be.Mapped, "output", be.Raw)
 			}
-			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: err.Error(), At: time.Now()}
+			st := failedUpdate(r.updates[image], err.Error())
 			r.updates[image] = st
 			r.recordUpdateLocked(HarnessUpdateEvent{
 				At: st.At, By: by, Image: image, From: from, To: to,
@@ -206,8 +220,8 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		// one the update itself must not survive.
 		for {
 			if herr := r.HoldImage(image, DefaultImageHoldTTL); herr != nil {
-				st := HarnessUpdate{State: HarnessUpdateFailed, Detail: herr.Error(), At: time.Now()}
 				r.updateMu.Lock()
+				st := failedUpdate(r.updates[image], herr.Error())
 				r.updates[image] = st
 				r.recordUpdateLocked(HarnessUpdateEvent{
 					At: st.At, By: by, Image: image, From: from, To: to,
@@ -232,7 +246,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		r.ReleaseImage(image)
 		r.updateMu.Lock()
 		if serr != nil {
-			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: serr.Error(), At: time.Now()}
+			st := failedUpdate(r.updates[image], serr.Error())
 			r.updates[image] = st
 			r.recordUpdateLocked(HarnessUpdateEvent{
 				At: st.At, By: by, Image: image, From: from, To: to,

@@ -94,6 +94,59 @@ func TestHarnessUpdateState(t *testing.T) {
 	}
 }
 
+// A failed update keeps the cache count its build reached: how much was
+// already fetched is what decides whether a retry is worth it, and the
+// failed line is where that decision is made.
+func TestHarnessUpdateFailedKeepsCacheCount(t *testing.T) {
+	gate := make(chan updateResult, 4)
+	events := make(chan HarnessUpdate, 8)
+	var r *Runner
+	var err error
+	r, err = New(Config{
+		HarnessUpdateEvents: events,
+		Provider:            &fakeProvider{},
+		Images:              []string{"claude-code"},
+		HarnessBuilder: func(image, version, integrity string, rollback bool) ([]HarnessVersion, string, error) {
+			r.RecordUpdatePhase(image, "cache: 6 of 9 packages already downloaded")
+			res := <-gate
+			return res.entries, "staging", res.err
+		},
+		HarnessSwap: func(string, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+
+	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, "", false); err != nil {
+		t.Fatalf("starting the update: %v", err)
+	}
+	gate <- updateResult{err: errors.New("docker is not running; start Docker Desktop and try again")}
+	readState(t, events, "failed")
+	st := r.Status().HarnessUpdates["claude-code"]
+	if st.Cached != "cache: 6 of 9 packages already downloaded" {
+		t.Fatalf("the failed state wears %q, not the build's cache count", st.Cached)
+	}
+	if st.Detail == "" {
+		t.Fatal("the failed state wears no reason")
+	}
+
+	// The next update starts clean: a count from a build that is over is
+	// not this build's progress.
+	if err := r.StartHarnessUpdate("claude-code", "2.1.354", sum354, "", false); err != nil {
+		t.Fatalf("starting the next update: %v", err)
+	}
+	if st := r.Status().HarnessUpdates["claude-code"]; st.Cached != "" {
+		t.Fatalf("a new update inherits the old cache count %q", st.Cached)
+	}
+	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.354"}}}
+	readState(t, events, "ready")
+}
+
 // A runner without a builder refuses the update: only runners that can
 // update over their API (vz today) carry one.
 func TestHarnessUpdateWithoutBuilder(t *testing.T) {
