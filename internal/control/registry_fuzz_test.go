@@ -21,5 +21,15 @@ func FuzzRegistryPackument(f *testing.F) {
 		if rel.Version == "" || rel.Checksum == "" {
 			t.Fatalf("a release without a version or a checksum: %+v", rel)
 		}
+		// The same document, read for one version's integrity: a rollback
+		// asks for exactly that, and a crash or a half answer here would
+		// send a wrong checksum to a runner.
+		got, err := registryIntegrityForBytes(b, "1")
+		if err != nil {
+			return
+		}
+		if got == "" {
+			t.Fatal("an integrity that is not one")
+		}
 	})
 }

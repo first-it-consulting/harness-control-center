@@ -18,13 +18,32 @@
 # HCC_TOOLS_DENY is the separate brake (ADR-0026): names no harness may
 # ask for, however the image or the mirror offers them. Empty by default;
 # it is written to /etc/hcc/tools-deny and read back by later updates.
+#
+# Update mode (ADR-0032), driven by the environment and with no positional
+# arguments: HCC_UPDATE_IMAGE=<image> rebuilds that one image at
+# CC_VERSION/CC_INTEGRITY and swaps it in, keeping the image it replaces as
+# <image>.prev; HCC_UPDATE_IMAGE=<image> with HCC_ROLLBACK=1 builds nothing
+# and swaps <image>.prev back. The Control Center runs it that way over
+# ssh; nothing else on the host changes, and the runner keeps running.
 set -euo pipefail
 
-HCC_BIN=$1
-HELPER_BIN=$2
-GUEST_BIN=$3
-ASSETS=$4
-TARGET=$5
+UPDATE_IMAGE=${HCC_UPDATE_IMAGE:-}
+ROLLBACK=${HCC_ROLLBACK:-0}
+if [[ -n $UPDATE_IMAGE ]]; then
+	# The image carries the guest, so an update needs it too; the assets are
+	# the ones the install already left on this host.
+	GUEST_BIN=${HCC_GUEST_BIN:-}
+	ASSETS=${HCC_ASSETS:-$HOME/.cache/hcc-poc}
+	HCC_BIN=
+	HELPER_BIN=
+	TARGET=
+else
+	HCC_BIN=$1
+	HELPER_BIN=$2
+	GUEST_BIN=$3
+	ASSETS=$4
+	TARGET=$5
+fi
 ADMIN_USER=$(id -un)
 if [[ -z ${HCC_TOOLS+set} ]] && [[ -f /etc/hcc/tools ]]; then
 	HCC_TOOLS=$(cat /etc/hcc/tools)
@@ -36,7 +55,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 LIB=/usr/local/lib/hcc
 IMAGES=$LIB/images
 
-[[ $TARGET =~ ^server:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo "invalid target: $TARGET" >&2; exit 1; }
+if [[ -z $UPDATE_IMAGE ]]; then
+	[[ $TARGET =~ ^server:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo "invalid target: $TARGET" >&2; exit 1; }
+fi
 [[ $(id -u) -ne 0 ]] || { echo "run as an admin user with sudo, not as root" >&2; exit 1; }
 
 # Installed from the Control Center with the user's sudo password: sudo
@@ -97,7 +118,9 @@ if ! command -v mkfs.ext4 >/dev/null; then
 	command -v mkfs.ext4 >/dev/null || { echo "missing mkfs.ext4" >&2; exit 1; }
 fi
 mkdir -p "$ASSETS"
-if [[ ! -x $ASSETS/firecracker || ! -x $ASSETS/jailer ]]; then
+# An update builds one image: firecracker and the jailer are already on the
+# host, so they are neither fetched nor required again.
+if [[ -z $UPDATE_IMAGE ]] && [[ ! -x $ASSETS/firecracker || ! -x $ASSETS/jailer ]]; then
 	fetch_asset "https://github.com/firecracker-microvm/firecracker/releases/download/${FC_VERSION}/firecracker-${FC_VERSION}-x86_64.tgz" \
 		"$FC_SHA256" "$ASSETS/firecracker-${FC_VERSION}.tgz"
 	tar -xzf "$ASSETS/firecracker-${FC_VERSION}.tgz" -C "$ASSETS"
@@ -114,45 +137,24 @@ done
 for tool in /usr/sbin/ip /usr/sbin/nft /usr/bin/openssl; do
 	[[ -x $tool ]] || { echo "missing $tool (iproute2, nftables)" >&2; exit 1; }
 done
-for f in firecracker jailer vmlinux alpine-minirootfs.tar.gz; do
+if [[ -n $UPDATE_IMAGE ]]; then
+	needed_assets="vmlinux alpine-minirootfs.tar.gz"
+else
+	needed_assets="firecracker jailer vmlinux alpine-minirootfs.tar.gz"
+fi
+for f in $needed_assets; do
 	[[ -f $ASSETS/$f ]] || { echo "missing $ASSETS/$f (run hack/firecracker-poc/run.sh first)" >&2; exit 1; }
 done
 
-echo "== users: $RUN_USER (system, no login), group $GROUP (socket access)"
-getent group "$GROUP" >/dev/null || sudo groupadd --system "$GROUP"
-if ! id "$RUN_USER" >/dev/null 2>&1; then
-	sudo useradd --system --user-group --home-dir /var/lib/hcc --no-create-home \
-		--shell /usr/sbin/nologin --comment "hcc runner" "$RUN_USER"
-fi
-sudo usermod -aG "$GROUP" "$RUN_USER"
-sudo usermod -aG "$GROUP" "$ADMIN_USER"
-
-echo "== binaries (root-owned: the helper and the jailer run as root)"
-sudo install -o root -g root -m 0755 "$HCC_BIN" /usr/local/bin/hcc
-sudo install -d -o root -g root -m 0755 "$LIB" "$IMAGES"
-sudo install -o root -g root -m 0755 "$ASSETS/firecracker" "$ASSETS/jailer" "$LIB/"
-sudo install -o root -g root -m 0755 "$HELPER_BIN" "$LIB/hcc-helper"
-# The jail tree is root's (hcc-helper builds every jail); 0711 lets the
-# runner check whether a jail still exists without listing or changing it.
-sudo install -d -o root -g root -m 0711 /var/lib/hcc-jails
-
-echo "== sudoers: $RUN_USER may run exactly $LIB/hcc-helper as root"
-rule=$(mktemp)
-cat >"$rule" <<SUDO
-# Managed by install-runner.sh. The runner's only root access: hcc-helper
-# validates every argument and builds the jailer command from the
-# root-owned /etc/hcc/runner.yaml.
-Defaults:$RUN_USER !requiretty
-$RUN_USER ALL=(root) NOPASSWD: $LIB/hcc-helper
-SUDO
-sudo visudo -cf "$rule" >/dev/null
-sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/hcc-runner
-rm -f "$rule"
-
 # Claude Code's native musl build, from the npm registry, checked against
-# the registry's sha512 integrity value.
-CC_VERSION=2.1.353
-CC_INTEGRITY="sha512-wLFczYTzu0lZtkoz/quZTkzRxvaYTBrS5Ra+Eb30AQdUiI1/KyJbMl+DboLz+kdPMW3Fi497X077aVUZ7xWxSQ=="
+# the registry's sha512 integrity value. An update overrides both: the
+# Control Center looks the release up and asks for it, and the checks in
+# update_image below refuse anything that is not a version and an integrity
+# before either reaches a shell or the network.
+CC_VERSION=${CC_VERSION:-2.1.353}
+CC_INTEGRITY=${CC_INTEGRITY:-"sha512-wLFczYTzu0lZtkoz/quZTkzRxvaYTBrS5Ra+Eb30AQdUiI1/KyJbMl+DboLz+kdPMW3Fi497X077aVUZ7xWxSQ=="}
+# The fetch URL is built from the version here and nowhere else: a request
+# never carries one (ADR-0032).
 CC_URL="https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64-musl/-/claude-code-linux-x64-musl-${CC_VERSION}.tgz"
 
 build=$(mktemp -d)
@@ -162,12 +164,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Where the image being built lands: the live image directory on an install,
+# and a staging directory on an update, whose swap then puts it in place of
+# the live one.
+IMAGE_DIR=$IMAGES
+
 # install_image NAME TREE ROOTFS: kernel and rootfs, root-owned, read-only
 # for the runner.
 install_image() {
-	sudo install -d -o root -g root -m 0755 "$IMAGES/$1"
-	sudo install -o root -g root -m 0644 "$ASSETS/vmlinux" "$IMAGES/$1/vmlinux"
-	sudo install -o root -g root -m 0644 "$3" "$IMAGES/$1/rootfs.ext4"
+	sudo install -d -o root -g root -m 0755 "$IMAGE_DIR/$1"
+	sudo install -o root -g root -m 0644 "$ASSETS/vmlinux" "$IMAGE_DIR/$1/vmlinux"
+	sudo install -o root -g root -m 0644 "$3" "$IMAGE_DIR/$1/rootfs.ext4"
 }
 
 # build_catalog TREE OUT: the tool catalog of the image in TREE (whose
@@ -236,32 +243,23 @@ build_catalog() {
 # Images are rebuilt only when their inputs change.
 stamp() { cat "$@" | sha256sum | cut -d' ' -f1; }
 uptodate() { sudo test -f "$IMAGES/$1/rootfs.ext4" && [ "$(sudo cat "$IMAGES/$1/.inputs" 2>/dev/null)" = "$2" ]; }
-record() { echo "$2" | sudo tee "$IMAGES/$1/.inputs" >/dev/null; }
+record() { echo "$2" | sudo tee "$IMAGE_DIR/$1/.inputs" >/dev/null; }
 
-echo "== image 'base'"
-base_inputs=$(stamp "$HERE/images/common.sh" "$HERE/images/base/init" "$ASSETS/alpine-minirootfs.tar.gz" "$ASSETS/vmlinux")
-if uptodate base "$base_inputs"; then
-	echo "   up to date"
-else
-	mkdir "$build/tree"
-	tar -xzf "$ASSETS/alpine-minirootfs.tar.gz" -C "$build/tree"
-	install -D -m 0644 "$HERE/images/common.sh" "$build/tree/usr/lib/hcc/common.sh"
-	install -m 0755 "$HERE/images/base/init" "$build/tree/init"
-	mkfs.ext4 -q -F -d "$build/tree" -E root_owner=0:0 -L hcc-base "$build/base.ext4" 64M
-	install_image base "$build/tree" "$build/base.ext4"
-	record base "$base_inputs"
-fi
+# claude_inputs is what decides whether the claude-code image is up to
+# date: the version and the integrity, the tool list, and every input whose
+# bytes go into the image.
+claude_inputs() { echo "$CC_VERSION $CC_INTEGRITY tools: $TOOLS" | cat - "$0" "$HERE/images/common.sh" "$HERE/images/claude-code/init" "$HERE/images/claude-code/hcc-subagent" "$GUEST_BIN" "$ASSETS/alpine-minirootfs.tar.gz" "$ASSETS/vmlinux" | sha256sum | cut -d' ' -f1; }
 
-echo "== image 'claude-code' (Claude Code $CC_VERSION)"
-cc_inputs=$(echo "$CC_VERSION $CC_INTEGRITY tools: $TOOLS" | cat - "$0" "$HERE/images/common.sh" "$HERE/images/claude-code/init" "$HERE/images/claude-code/hcc-subagent" "$GUEST_BIN" "$ASSETS/alpine-minirootfs.tar.gz" "$ASSETS/vmlinux" | sha256sum | cut -d' ' -f1)
-if uptodate claude-code "$cc_inputs"; then
-	echo "   up to date"
-else
+# build_claude_image builds the claude-code image at $CC_VERSION into
+# $IMAGE_DIR/claude-code. The tarball is fetched here and checked against
+# $CC_INTEGRITY, and nowhere else: this is the one point a release is
+# verified, on an install and on an update alike.
+build_claude_image() {
+	local tree=$build/cc-tree
 	curl -fsSL --proto '=https' --tlsv1.2 -o "$build/cc.tgz" "$CC_URL"
 	got="sha512-$(openssl dgst -sha512 -binary "$build/cc.tgz" | base64 -w0)"
 	[[ $got == "$CC_INTEGRITY" ]] || { echo "Claude Code integrity mismatch: $got" >&2; exit 1; }
 	tar -xzf "$build/cc.tgz" -C "$build" package/claude
-	tree=$build/cc-tree
 	sudo mkdir "$tree"
 	sudo tar -xzf "$ASSETS/alpine-minirootfs.tar.gz" -C "$tree"
 	sudo install -m 0755 "$build/package/claude" "$tree/usr/local/bin/claude"
@@ -294,11 +292,127 @@ else
 	# this image carries, read by the runner at start. The base image has
 	# none, and a runner reports no version for it.
 	printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" >"$build/harnesses.json"
-	sudo install -o root -g root -m 0644 "$build/harnesses.json" "$IMAGES/claude-code/harnesses.json"
-	sudo rm -f "$IMAGES/claude-code/tools.ext4" "$IMAGES/claude-code/tools.txt"
+	sudo install -o root -g root -m 0644 "$build/harnesses.json" "$IMAGE_DIR/claude-code/harnesses.json"
+	sudo rm -f "$IMAGE_DIR/claude-code/tools.ext4" "$IMAGE_DIR/claude-code/tools.txt"
 	if [[ -n $TOOLS ]]; then
-		sudo install -o root -g root -m 0644 "$build/catalog/tools.ext4" "$build/catalog/tools.txt" "$IMAGES/claude-code/"
+		sudo install -o root -g root -m 0644 "$build/catalog/tools.ext4" "$build/catalog/tools.txt" "$IMAGE_DIR/claude-code/"
 	fi
+}
+
+# swap_image NAME: the image just built in $IMAGE_DIR takes NAME's place,
+# and the one it replaces is kept as NAME.prev, for one rollback.
+swap_image() {
+	local src=$IMAGE_DIR/$1
+	sudo test -d "$src" || { echo "the build left no $1 directory" >&2; exit 1; }
+	sudo rm -rf --one-file-system "$IMAGES/$1.prev"
+	sudo mv "$IMAGES/$1" "$IMAGES/$1.prev"
+	if ! sudo mv "$src" "$IMAGES/$1"; then
+		sudo mv "$IMAGES/$1.prev" "$IMAGES/$1" # the old image is back
+		echo "the swap failed; $1 is as it was" >&2
+		exit 1
+	fi
+	sudo rm -rf --one-file-system "$IMAGE_DIR"
+}
+
+# swap_image_back NAME: the previous image takes NAME's place. The one it
+# replaces is dropped: an update keeps one image back, not two.
+swap_image_back() {
+	local dir=$IMAGES/$1 prev=$IMAGES/$1.prev tmp=$IMAGES/$1.rolling-back
+	sudo rm -rf --one-file-system "$tmp"
+	sudo mv "$dir" "$tmp"
+	if ! sudo mv "$prev" "$dir"; then
+		sudo mv "$tmp" "$dir" # the image is back where it was
+		echo "the rollback failed; $1 is as it was" >&2
+		exit 1
+	fi
+	sudo rm -rf --one-file-system "$tmp"
+}
+
+# update_image is the whole of update mode: one image, at the version and
+# the integrity asked for, or the one behind it. The version and the
+# integrity are checked here as strictly as they can be, because they reach
+# a URL and a shell on this host.
+update_image() {
+	[[ $UPDATE_IMAGE =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || { echo "invalid image name: $UPDATE_IMAGE" >&2; exit 1; }
+	[[ $ROLLBACK == 0 || $ROLLBACK == 1 ]] || { echo "HCC_ROLLBACK is 0 or 1, not $ROLLBACK" >&2; exit 1; }
+	if [[ $ROLLBACK == 1 ]]; then
+		sudo test -d "$IMAGES/$UPDATE_IMAGE.prev" || { echo "there is no previous $UPDATE_IMAGE image to roll back to" >&2; exit 1; }
+		swap_image_back "$UPDATE_IMAGE"
+		echo "== $UPDATE_IMAGE rolled back to the image it carried before"
+		return
+	fi
+	# Only the claude-code image has a build here; anything else would have
+	# to be installed by hand.
+	[[ $UPDATE_IMAGE == claude-code ]] || { echo "install-runner.sh builds only the claude-code image, not $UPDATE_IMAGE" >&2; exit 1; }
+	[[ $CC_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || { echo "CC_VERSION is not a version: $CC_VERSION" >&2; exit 1; }
+	[[ $CC_INTEGRITY =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || { echo "CC_INTEGRITY is not an integrity" >&2; exit 1; }
+	[[ -n $GUEST_BIN && -f $GUEST_BIN ]] || { echo "missing HCC_GUEST_BIN: the image carries the guest" >&2; exit 1; }
+	echo "== image '$UPDATE_IMAGE' at Claude Code $CC_VERSION"
+	local staging=$IMAGES/$UPDATE_IMAGE.new
+	sudo rm -rf --one-file-system "$staging"
+	sudo install -d -o root -g root -m 0755 "$staging"
+	IMAGE_DIR=$staging
+	build_claude_image
+	record claude-code "$(claude_inputs)"
+	swap_image "$UPDATE_IMAGE"
+}
+
+if [[ -n $UPDATE_IMAGE ]]; then
+	update_image
+	exit 0
+fi
+
+echo "== users: $RUN_USER (system, no login), group $GROUP (socket access)"
+getent group "$GROUP" >/dev/null || sudo groupadd --system "$GROUP"
+if ! id "$RUN_USER" >/dev/null 2>&1; then
+	sudo useradd --system --user-group --home-dir /var/lib/hcc --no-create-home \
+		--shell /usr/sbin/nologin --comment "hcc runner" "$RUN_USER"
+fi
+sudo usermod -aG "$GROUP" "$RUN_USER"
+sudo usermod -aG "$GROUP" "$ADMIN_USER"
+
+echo "== binaries (root-owned: the helper and the jailer run as root)"
+sudo install -o root -g root -m 0755 "$HCC_BIN" /usr/local/bin/hcc
+sudo install -d -o root -g root -m 0755 "$LIB" "$IMAGES"
+sudo install -o root -g root -m 0755 "$ASSETS/firecracker" "$ASSETS/jailer" "$LIB/"
+sudo install -o root -g root -m 0755 "$HELPER_BIN" "$LIB/hcc-helper"
+# The jail tree is root's (hcc-helper builds every jail); 0711 lets the
+# runner check whether a jail still exists without listing or changing it.
+sudo install -d -o root -g root -m 0711 /var/lib/hcc-jails
+
+echo "== sudoers: $RUN_USER may run exactly $LIB/hcc-helper as root"
+rule=$(mktemp)
+cat >"$rule" <<SUDO
+# Managed by install-runner.sh. The runner's only root access: hcc-helper
+# validates every argument and builds the jailer command from the
+# root-owned /etc/hcc/runner.yaml.
+Defaults:$RUN_USER !requiretty
+$RUN_USER ALL=(root) NOPASSWD: $LIB/hcc-helper
+SUDO
+sudo visudo -cf "$rule" >/dev/null
+sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/hcc-runner
+rm -f "$rule"
+
+echo "== image 'base'"
+base_inputs=$(stamp "$HERE/images/common.sh" "$HERE/images/base/init" "$ASSETS/alpine-minirootfs.tar.gz" "$ASSETS/vmlinux")
+if uptodate base "$base_inputs"; then
+	echo "   up to date"
+else
+	mkdir "$build/tree"
+	tar -xzf "$ASSETS/alpine-minirootfs.tar.gz" -C "$build/tree"
+	install -D -m 0644 "$HERE/images/common.sh" "$build/tree/usr/lib/hcc/common.sh"
+	install -m 0755 "$HERE/images/base/init" "$build/tree/init"
+	mkfs.ext4 -q -F -d "$build/tree" -E root_owner=0:0 -L hcc-base "$build/base.ext4" 64M
+	install_image base "$build/tree" "$build/base.ext4"
+	record base "$base_inputs"
+fi
+
+echo "== image 'claude-code' (Claude Code $CC_VERSION)"
+cc_inputs=$(claude_inputs)
+if uptodate claude-code "$cc_inputs"; then
+	echo "   up to date"
+else
+	build_claude_image
 	record claude-code "$cc_inputs"
 fi
 

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 )
@@ -95,6 +96,116 @@ func (m *runnerInstaller) start(ref RunnerRef, target string, password []byte) e
 	m.states[ref.Name] = st
 	go m.run(ref, st, password)
 	return nil
+}
+
+// startUpdate begins updating one image on ref in the background, as an
+// install does: the same installer, in its update mode (ADR-0032). The
+// version and the integrity are the registry's; a rollback builds nothing
+// and only swaps the image the runner carried before back.
+func (m *runnerInstaller) startUpdate(ref RunnerRef, target, image, version, integrity string, rollback bool) error {
+	if ref.SSH == "" {
+		return errors.New("only a runner reached over ssh updates here")
+	}
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if !runnerTargetRe.MatchString(target) {
+		return fmt.Errorf("target must be server:<name>, got %q", target)
+	}
+	if !harnessImageRe.MatchString(image) {
+		return fmt.Errorf("image must be 1-64 lowercase letters, digits, '.' , '_' or '-', got %q", safetext.Line(image))
+	}
+	if !rollback {
+		// The two values reach a URL and a shell on the runner host, so
+		// they are checked here as strictly as the script checks them.
+		if !runner.SemverRe.MatchString(version) || !runner.IntegrityRe.MatchString(integrity) {
+			return errors.New("an update needs a version and an integrity")
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st := m.states[ref.Name]; st != nil && st.Running {
+		return errors.New("the runner installation is running already")
+	}
+	st := &runnerInstallState{Target: target, Started: time.Now(), Running: true}
+	m.states[ref.Name] = st
+	go m.runUpdate(ref, st, image, version, integrity, rollback)
+	return nil
+}
+
+// update runs install-runner.sh on the runner host in its update mode. The
+// host keeps no copy of the script - an install removes what it uploaded -
+// so the update uploads the checkout's own, from the place an install takes
+// it, together with the guest the image carries: the script alone cannot
+// rebuild an image.
+func (m *runnerInstaller) update(ref RunnerRef, st *runnerInstallState, image, version, integrity string, rollback bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), runnerInstallTimeout)
+	defer cancel()
+	log := installLogWriter{m, st}
+	root, err := m.findSource()
+	if err != nil {
+		return fmt.Errorf("this runner has no install script; run Update runner first: %w", err)
+	}
+	m.logf(st, "Updating the %s image on %s…", image, ref.SSH)
+	tmp, err := os.MkdirTemp("", "hcc-harness-update-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	// The image's own files (the common shell, the init, the subagent) are
+	// inputs of the build, as they are of an install.
+	files := []string{filepath.Join(root, "deploy", "install-runner.sh"), filepath.Join(root, "deploy", "images")}
+	if !rollback {
+		// The image carries the guest, so an update builds it exactly as
+		// an install does: unstamped, for the same reason.
+		out := filepath.Join(tmp, "hcc-guest-linux-amd64")
+		args := []string{"build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", out, "./cmd/hcc-guest"}
+		if err := m.runCommand(ctx, root, "go", args, linuxBuild, nil, log); err != nil {
+			return fmt.Errorf("build ./cmd/hcc-guest: %w", err)
+		}
+		files = append(files, out)
+	}
+
+	m.logf(st, "Uploading the installer to %s…", ref.SSH)
+	var dirOut bytes.Buffer
+	if err := m.runCommand(ctx, root, "ssh", runnerd.SSHArgs("-T", "--", ref.SSH, `mktemp -d "$HOME/hcc-install.XXXXXXXXXX"`), nil, nil, &dirOut); err != nil {
+		return fmt.Errorf("prepare %s: %w", ref.SSH, err)
+	}
+	dir := strings.TrimSpace(dirOut.String())
+	if !remoteDirRe.MatchString(dir) {
+		return fmt.Errorf("prepare %s: unexpected install directory %q", ref.SSH, safetext.Line(dir))
+	}
+	args := runnerd.SSHArgs(append([]string{"-q", "-r"}, files...)...)
+	args = append(args, ref.SSH+":"+dir+"/")
+	if err := m.runCommand(ctx, root, "scp", args, nil, nil, log); err != nil {
+		return fmt.Errorf("upload to %s: %w", ref.SSH, err)
+	}
+
+	// The image, the version and the integrity are checked above and by the
+	// script itself, so none of them carries a shell's punctuation; the
+	// script has no single quotes, so it goes into sh -c '...' as an install
+	// does. Without a sudo password the update asks sudo for its cached
+	// credentials and says so when it has none.
+	env := "HCC_UPDATE_IMAGE=" + image
+	if rollback {
+		env += " HCC_ROLLBACK=1"
+	} else {
+		env += " HCC_GUEST_BIN=./hcc-guest-linux-amd64 CC_VERSION=" + version + " CC_INTEGRITY=" + integrity
+	}
+	script := `cd ` + dir + ` || exit 1
+trap "cd / && rm -rf ` + dir + `" EXIT
+sudo -n -v 2>/dev/null || { echo "sudo needs your password: run Update runner, which asks for it" >&2; exit 96; }
+` + env + ` ./install-runner.sh
+`
+	if err := m.runCommand(ctx, root, "ssh", runnerd.SSHArgs("-T", "--", ref.SSH, "sh -c '"+script+"'"), nil, nil, log); err != nil {
+		return fmt.Errorf("update on %s: %w", ref.SSH, err)
+	}
+	m.logf(st, "The %s image on %s is updated.", image, ref.SSH)
+	return nil
+}
+
+func (m *runnerInstaller) runUpdate(ref RunnerRef, st *runnerInstallState, image, version, integrity string, rollback bool) {
+	m.finish(st, m.update(ref, st, image, version, integrity, rollback))
 }
 
 func (m *runnerInstaller) status(name string) (runnerInstallState, bool) {

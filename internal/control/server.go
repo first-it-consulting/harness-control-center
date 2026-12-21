@@ -74,6 +74,7 @@ func init() {
 //	GET    /api/harnesses/{name}
 //	PUT    /api/harnesses                        save (named by its metadata.name)
 //	DELETE /api/harnesses/{name}
+//	POST   /api/harness-catalog/{name}/update    update one runner's image to the newest release, or roll it back: {"runner": name, "action": "update"|"rollback"}
 //	GET    /api/runners/{runner}/credentials     the credentials it can broker, without secrets
 //	PUT    /api/runners/{runner}/credentials/{name}   add or change one (the secret is write-only)
 //	DELETE /api/runners/{runner}/credentials/{name}
@@ -291,6 +292,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	// the thinking budget. Distinct from /api/harnesses, the agent library.
 	mux.HandleFunc("GET /api/harness-catalog", s.harnessCatalogGet)
 	mux.HandleFunc("PUT /api/harness-catalog/{name}", s.harnessCatalogPut)
+	mux.HandleFunc("POST /api/harness-catalog/{name}/update", s.harnessCatalogUpdate)
 	mux.HandleFunc("GET /api/runners/{runner}/credentials", s.credentialList)
 	mux.HandleFunc("GET /api/runners/{runner}/tools/available", s.toolsAvailable)
 	mux.HandleFunc("PUT /api/runners/{runner}/credentials/{name}", s.credentialSet)

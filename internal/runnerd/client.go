@@ -295,6 +295,25 @@ func (c *Client) EndSession(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/end", nil, nil)
 }
 
+// HarnessUpdate starts an update of one image on the runner, or a rollback
+// to the image it carried before (action "update" or "rollback"). The
+// runner builds it in the background and its status reports the state; the
+// version and the integrity are the registry's, and the runner checks them
+// again before anything runs. There is no URL: the runner builds the fetch
+// URL from the version itself.
+func (c *Client) HarnessUpdate(ctx context.Context, image, version, integrity, action string) error {
+	body, err := json.Marshal(struct {
+		Image     string `json:"image"`
+		Version   string `json:"version"`
+		Integrity string `json:"integrity"`
+		Action    string `json:"action"`
+	}{image, version, integrity, action})
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v1/harness-update", bytes.NewReader(body), nil)
+}
+
 // KillAll engages the kill switch.
 func (c *Client) KillAll(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/v1/kill", nil, nil)

@@ -1,0 +1,186 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
+)
+
+// A harness update (ADR-0032): a person asks the Control Center to rebuild
+// the image a harness runs in, at the version the npm registry names, or to
+// roll that runner back to the image it carried before. This is an operator
+// action, not an agent capability: it comes from the web UI under the same
+// session and same-origin rules as every other mutating call, and it starts
+// the build the repository already ships - deploy/install-runner.sh over
+// ssh on a Linux runner, the runner's own API on a Mac. There is no second
+// builder, and no URL in the request: the receiver builds the fetch URL
+// from the version and verifies the tarball against the integrity.
+
+// harnessUpdateRequest is POST /api/harness-catalog/{name}/update's body.
+type harnessUpdateRequest struct {
+	// Runner is the runner to update, by its name in control.yaml.
+	Runner string `json:"runner"`
+	// Action is "update" (the newest release) or "rollback".
+	Action string `json:"action"`
+}
+
+// harnessImageRe is the image an update names, as strictly as
+// install-runner.sh takes it: it reaches a path on the runner host.
+var harnessImageRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// harnessUpdateRoute answers how an update reaches a runner's build: a
+// runner whose target is server:<name> is a Linux/KVM host, whose images
+// install-runner.sh builds over ssh; every other target (a Mac's vz runner)
+// updates over its own API, unprivileged.
+func harnessUpdateRoute(target string) string {
+	if strings.HasPrefix(target, "server:") {
+		return "ssh"
+	}
+	return "api"
+}
+
+// harnessCatalogUpdate answers POST /api/harness-catalog/{name}/update: it
+// updates one harness's image on one runner, or rolls it back. The version
+// and the integrity are the registry's, never the request's.
+func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !slices.Contains(knownHarnesses, name) {
+		writeError(w, http.StatusNotFound, errNotFound("no harness called "+name))
+		return
+	}
+	pkg, ok := npmPackages[name]
+	if !ok {
+		writeError(w, http.StatusNotFound, errNotFound("no registry entry for "+name))
+		return
+	}
+	// The image a harness runs in is named after it (spec.Sandbox.Image),
+	// and an image name reaches a path on the runner host.
+	if !harnessImageRe.MatchString(name) {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("%q is not an image name", name))
+		return
+	}
+	var req harnessUpdateRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Action != "update" && req.Action != "rollback" {
+		writeError(w, http.StatusBadRequest, errString("the action is update or rollback"))
+		return
+	}
+	ref, ok := s.config().Runner(req.Runner)
+	if !ok {
+		writeError(w, http.StatusNotFound, errNotFound("no runner called "+req.Runner))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), runnerTimeout)
+	defer cancel()
+
+	// A runner reached over ssh has one target, the one an install gives
+	// it; any other runner is asked, both for its target and - on a
+	// rollback - for the version its image carries.
+	target, installed := "server:"+ref.Name, ""
+	if ref.SSH == "" {
+		c, err := s.client(ref.Name)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		st, err := c.Info(ctx)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		target, installed = st.Target, harnessVersionOf(st, name)
+	}
+	route := harnessUpdateRoute(target)
+
+	var version, integrity string
+	switch {
+	case req.Action == "rollback" && route == "ssh":
+		// The script swaps the image the runner carried before back into
+		// place; it needs neither a version nor an integrity.
+	case req.Action == "rollback":
+		if installed == "" {
+			writeError(w, http.StatusConflict, fmt.Errorf("%s reports no version for %s: it cannot say what to roll back to", ref.Name, name))
+			return
+		}
+		// The runner's door takes a version and an integrity even for a
+		// rollback, and the newest release's checksum would be the wrong
+		// answer for the version the image carries.
+		i, err := registryIntegrityFor(pkg, installed)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		version, integrity = installed, i
+	default:
+		rel, err := registryReleaseFor(pkg)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		version, integrity = rel.Version, rel.Checksum
+	}
+
+	if route == "ssh" {
+		s.harnessUpdateOverSSH(w, r, ref, name, version, integrity, req.Action == "rollback")
+		return
+	}
+	c, err := s.client(ref.Name)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	if err := c.HarnessUpdate(ctx, name, version, integrity, req.Action); err != nil {
+		var api *runnerd.APIError
+		// The runner's own refusal is worn as it came: 501 when it cannot
+		// build an image, 409 when an update of that image is already
+		// running. A runner that cannot be reached is a 502.
+		if errors.As(err, &api) && (api.Status == http.StatusNotImplemented || (api.Status >= 400 && api.Status < 500)) {
+			writeError(w, api.Status, err)
+			return
+		}
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.log.Info("harness update started", "runner", ref.Name, "image", name, "version", version, "rollback", req.Action == "rollback")
+	writeJSON(w, http.StatusAccepted, map[string]string{"state": runner.HarnessUpdateBuilding, "image": name, "version": version})
+}
+
+// harnessUpdateOverSSH starts install-runner.sh in its update mode on the
+// runner host, in the background: a build takes minutes, so the answer is
+// 202 and the runner's install state carries the log, as an install's does.
+func (s *Server) harnessUpdateOverSSH(w http.ResponseWriter, r *http.Request, ref RunnerRef, image, version, integrity string, rollback bool) {
+	// The swap puts a new image under the runner, so - as an install does -
+	// it waits until no job runs or waits there.
+	ctx, cancel := context.WithTimeout(r.Context(), runnerTimeout)
+	defer cancel()
+	if n, err := s.installs.activeJobs(ctx, ref.Name); err == nil && n > 0 {
+		writeError(w, http.StatusConflict, fmt.Errorf("%s has %d jobs running or queued: an update swaps its image and would end them. Wait until they finish, or stop them first", ref.Name, n))
+		return
+	}
+	if err := s.installs.startUpdate(ref, "server:"+ref.Name, image, version, integrity, rollback); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	st, _ := s.installs.status(ref.Name)
+	s.log.Info("harness update started", "runner", ref.Name, "image", image, "rollback", rollback)
+	writeJSON(w, http.StatusAccepted, st)
+}
+
+// harnessVersionOf is the version an image carries on a runner, as its
+// manifest reports it, or "" when the runner reports none: no version is
+// ever guessed.
+func harnessVersionOf(st runner.Status, harness string) string {
+	if vs := st.Harnesses[harness]; len(vs) > 0 {
+		return vs[0].Version
+	}
+	return ""
+}

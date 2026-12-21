@@ -79,24 +79,68 @@ func parseRegistryPackument(b []byte) (registryRelease, error) {
 	return rel, nil
 }
 
-// fetchRegistry asks the registry for one package's packument and parses
-// the newest release out of it. The body is capped: a packument is a few
-// megabytes of history, and a control center has no reason to read more.
-func fetchRegistry(pkg string) (registryRelease, error) {
+// fetchPackument asks the registry for one package's packument. The body
+// is capped: a packument is a few megabytes of history, and a control
+// center has no reason to read more.
+func fetchPackument(pkg string) ([]byte, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(registryURL + pkg)
 	if err != nil {
-		return registryRelease{}, fmt.Errorf("the npm registry cannot be reached: %w", err)
+		return nil, fmt.Errorf("the npm registry cannot be reached: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return registryRelease{}, fmt.Errorf("the npm registry answered %s", resp.Status)
+		return nil, fmt.Errorf("the npm registry answered %s", resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return registryRelease{}, fmt.Errorf("the npm registry's answer could not be read: %w", err)
+		return nil, fmt.Errorf("the npm registry's answer could not be read: %w", err)
+	}
+	return b, nil
+}
+
+// fetchRegistry asks the registry for one package's packument and parses
+// the newest release out of it.
+func fetchRegistry(pkg string) (registryRelease, error) {
+	b, err := fetchPackument(pkg)
+	if err != nil {
+		return registryRelease{}, err
 	}
 	return parseRegistryPackument(b)
+}
+
+// registryIntegrityFor returns the integrity the registry recorded for one
+// exact version. A rollback names the version the image already carries,
+// which is not the newest one, so the newest release's checksum would be
+// the wrong answer: the packument is read again for that one version. It
+// is not cached, because a rollback is rare and a version's integrity
+// never changes.
+func registryIntegrityFor(pkg, version string) (string, error) {
+	b, err := fetchPackument(pkg)
+	if err != nil {
+		return "", err
+	}
+	return registryIntegrityForBytes(b, version)
+}
+
+// registryIntegrityForBytes is the parse of registryIntegrityFor, apart so
+// the fuzz target can feed it a document of its own.
+func registryIntegrityForBytes(b []byte, version string) (string, error) {
+	var p struct {
+		Versions map[string]struct {
+			Dist struct {
+				Integrity string `json:"integrity"`
+			} `json:"dist"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(b, &p); err != nil {
+		return "", fmt.Errorf("the registry's answer is not a packument: %w", err)
+	}
+	v, ok := p.Versions[version]
+	if !ok || v.Dist.Integrity == "" {
+		return "", fmt.Errorf("the registry records no checksum for %s", version)
+	}
+	return v.Dist.Integrity, nil
 }
 
 // registryReleaseFor answers one package's newest release, from the cache
