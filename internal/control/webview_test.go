@@ -5704,8 +5704,10 @@ const append = (el, kids) => {
 const cat = {
   harnesses: [
     {
-      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 4,
-      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }],
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, maxOutputTokens: 32000,
+      agents: 2, agentNames: ["worker-a", "worker-b"],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
+        { runner: "qa-p2", image: "claude-code", version: "2.1.310" }],
     },
   ],
 };
@@ -5719,8 +5721,10 @@ const api = async (method, path, body) => {
     puts.push(body);
     const h = cat.harnesses.find((x) => x.name === mPut[1]);
     if (h && body && typeof body.thinkingTokens === "number") h.thinkingTokens = body.thinkingTokens;
+    if (h && body && typeof body.maxOutputTokens === "number") h.maxOutputTokens = body.maxOutputTokens;
     return JSON.parse(JSON.stringify(cat));
   }
+  if (method === "POST" && path === "/api/check") return { valid: true, risk: "safe", errors: [], explain: [] };
   throw new Error("unexpected call " + method + " " + path);
 };
 const ui = {
@@ -5782,6 +5786,52 @@ if (!hasText(liveErr, "1,024")) throw new Error("the live error does not name th
 saveBtn().click();
 await settle();
 if (puts.length !== 1) throw new Error("the out-of-bound budget saved");
+
+// The tabs: Settings, Versions with its amber update count, Used by (N).
+const tabBtns = byTag(root, "button").filter((b) => cls(b).includes("tab"));
+if (tabBtns.length !== 3) throw new Error("there are " + tabBtns.length + " tabs, not 3");
+if (!tabBtns[1].textContent.startsWith("Versions")) throw new Error("the second tab is not Versions: " + tabBtns[1].textContent);
+if (!byTag(tabBtns[1], "span").some((x) => cls(x).includes("pill") && x.textContent === "1 update")) throw new Error("the Versions tab wears no amber update count: " + tabBtns[1].textContent);
+if (!tabBtns[2].textContent.startsWith("Used by (2)")) throw new Error("the third tab does not count the agents: " + tabBtns[2].textContent);
+
+// The Run limits card: the output cap wears the saved value and saves with
+// the thinking budget in one PUT.
+if (!hasText(settings, "Run limits")) throw new Error("the settings tab has no Run limits card");
+if (!hasText(settings, "defaults for every agent")) throw new Error("the Run limits card does not say it is a default");
+const outInput = byTag(settings, "input").filter((i) => i.getAttribute("type") === "number")[1];
+if (!outInput || outInput.value !== "32000") throw new Error("the output field is not prefilled with 32000: " + (outInput && outInput.value));
+budgetInput().value = "6000";
+budgetInput().fire("input");
+outInput.value = "16000";
+outInput.fire("input");
+saveBtn().click();
+await settle();
+if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTokens !== 6000) {
+  throw new Error("the save did not write both levers: " + JSON.stringify(puts[puts.length - 1]));
+}
+
+// The aside wears the engine's word on a bare harness: Risk: safe.
+if (!byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "safe")) throw new Error("the aside wears no risk pill");
+
+// The Used by tab lists the agents and links to them.
+tabBtns[2].click();
+await settle();
+const usedBy = panel(3);
+if (usedBy.hidden) throw new Error("the Used by tab did not open");
+const links = byTag(usedBy, "a");
+if (!links.some((a) => a.getAttribute("href") === "#/agent/worker-a") || !links.some((a) => a.getAttribute("href") === "#/agent/worker-b")) {
+  throw new Error("the Used by tab does not link its agents: " + usedBy.textContent);
+}
+
+// The Versions tab: the newest wears a green pill, the runner behind it an
+// Update button that phase 3 will wake - disabled until then.
+tabBtns[1].click();
+await settle();
+const versPanel = panel(2);
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the newest version wears no pill: " + versPanel.textContent);
+const upd = byTag(versPanel, "button").find((b) => (b.textContent || "").startsWith("Update"));
+if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
+if (upd.getAttribute("disabled") === null) throw new Error("the Update button is live before phase 3");
 console.log("OK");
 `
 

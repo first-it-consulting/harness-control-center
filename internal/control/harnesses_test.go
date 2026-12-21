@@ -59,6 +59,8 @@ func TestHarnessCatalogRejects(t *testing.T) {
 		{"budget above the maximum", "harnesses:\n  - name: claude-code\n    thinkingTokens: 300000\n"},
 		{"duplicate harness", "harnesses:\n  - name: claude-code\n    thinkingTokens: 8000\n  - name: claude-code\n    thinkingTokens: 4000\n"},
 		{"unknown harness name", "harnesses:\n  - name: codex\n    thinkingTokens: 8000\n"},
+		{"output below the minimum", "harnesses:\n  - name: claude-code\n    maxOutputTokens: 500\n"},
+		{"output above the maximum", "harnesses:\n  - name: claude-code\n    maxOutputTokens: 300000\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -325,5 +327,81 @@ func TestSupervisorBundleMemberGetsDefault(t *testing.T) {
 	}
 	if h.Spec.Model.ThinkingTokens != 8000 {
 		t.Errorf("the bundle member arrived with thinkingTokens %d, want the default 8000", h.Spec.Model.ThinkingTokens)
+	}
+}
+
+// catalogWithOut is a catalogue holding one claude-code entry with both
+// levers, so a test can set the output cap alone.
+func catalogWithOut(tokens, out *int) HarnessCatalog {
+	return HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode, ThinkingTokens: tokens, MaxOutputTokens: out}}}
+}
+
+// TestResolveAppliesOutputDefault: the catalogue's output cap reaches an
+// agent that set none, as the thinking budget does.
+func TestResolveAppliesOutputDefault(t *testing.T) {
+	h := resolveHarness(t)
+	if applied := resolveHarnessDefaults(h, catalogWithOut(nil, iptr(32000))); !applied {
+		t.Error("the output default was not applied to an agent with no cap")
+	}
+	if h.Spec.Model.MaxOutputTokens != 32000 {
+		t.Errorf("maxOutputTokens = %d, want 32000", h.Spec.Model.MaxOutputTokens)
+	}
+}
+
+// TestResolveKeepsAgentOutputValue: an agent's own cap wins over the
+// catalogue's, as its thinking budget does.
+func TestResolveKeepsAgentOutputValue(t *testing.T) {
+	h := resolveHarness(t)
+	h.Spec.Model.MaxOutputTokens = 4096
+	if applied := resolveHarnessDefaults(h, catalogWithOut(nil, iptr(32000))); applied {
+		t.Error("the catalogue overrode the agent's own output cap")
+	}
+	if h.Spec.Model.MaxOutputTokens != 4096 {
+		t.Errorf("maxOutputTokens = %d, want the agent's 4096", h.Spec.Model.MaxOutputTokens)
+	}
+}
+
+// TestHarnessCatalogPutSavesOutputCap: one save writes both levers; a cap
+// the spec would reject is refused and leaves the file alone.
+func TestHarnessCatalogPutSavesOutputCap(t *testing.T) {
+	ts := newTestServer(t)
+	var out map[string]any
+	if code := ts.do(http.MethodPut, "/api/harness-catalog/claude-code", map[string]any{"maxOutputTokens": 300000}, &out); code != http.StatusBadRequest {
+		t.Errorf("PUT with an out-of-range cap = %d, want 400", code)
+	}
+	if _, err := ts.s.loadHarnessCatalog(); err != nil {
+		t.Fatalf("a refused save must not write the file: %v", err)
+	}
+	if code := ts.do(http.MethodPut, "/api/harness-catalog/claude-code", map[string]any{"thinkingTokens": 4096, "maxOutputTokens": 32000}, &out); code != http.StatusOK {
+		t.Fatalf("PUT = %d: %v", code, out)
+	}
+	cat, err := ts.s.loadHarnessCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := cat.Defaults("claude-code")
+	if !ok || d.ThinkingTokens == nil || *d.ThinkingTokens != 4096 || d.MaxOutputTokens == nil || *d.MaxOutputTokens != 32000 {
+		t.Errorf("the saved levers did not stick: %+v", cat.Harnesses)
+	}
+}
+
+// TestHarnessCatalogCarriesAgentNames: the Used by tab lists the agents a
+// harness governs, so the view carries their names, not only their count.
+func TestHarnessCatalogCarriesAgentNames(t *testing.T) {
+	ts := newTestServer(t)
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]string{"yaml": harnessNamed("worker-a", "uses claude-code")}, nil); code != http.StatusOK {
+		t.Fatalf("save agent: %d", code)
+	}
+	var out struct {
+		Harnesses []struct {
+			Name       string   `json:"name"`
+			AgentNames []string `json:"agentNames"`
+		} `json:"harnesses"`
+	}
+	if code := ts.do(http.MethodGet, "/api/harness-catalog", nil, &out); code != http.StatusOK {
+		t.Fatalf("GET /api/harness-catalog = %d", code)
+	}
+	if len(out.Harnesses) != 1 || len(out.Harnesses[0].AgentNames) != 1 || out.Harnesses[0].AgentNames[0] != "worker-a" {
+		t.Errorf("the view does not carry the agent names: %+v", out.Harnesses)
 	}
 }

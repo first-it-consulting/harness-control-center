@@ -142,21 +142,38 @@ export async function harnessesView(ui) {
   await page.reload();
 }
 
-// harnessPage is one harness's page: the Settings tab (the thinking budget,
-// and what changing it does and does not do) and the Versions tab (the
-// version each runner carries, read-only until a later release). There is
-// no get-by-name endpoint, so the page reads the catalogue and finds its
-// harness; an address nothing answers gets the way back.
+// MIN_OUTPUT and MAX_OUTPUT are the bounds the Control Center holds an
+// output cap to (spec.MinOutputTokens .. spec.MaxOutputTokens). 0 means the
+// model decides. They are repeated here so the page can refuse a value the
+// server would refuse before it sends it.
+const MIN_OUTPUT = 1024;
+const MAX_OUTPUT = 262144;
+
+// harnessPage is one harness's page: the Settings tab (the thinking budget
+// and the output cap every agent starts from, and what changing them does
+// and does not do), the Versions tab (the version each runner carries,
+// read-only until a later release) and the Used by tab (the agents the
+// harness governs). There is no get-by-name endpoint, so the page reads the
+// catalogue and finds its harness; an address nothing answers gets the way
+// back.
 export async function harnessPage(ui, name, tab0) {
   const { h, api, set, show, say, crumb } = ui;
   const page = { ui, name, harness: null };
-  const TABS = [
-    { id: "settings", label: "Settings" },
-    { id: "versions", label: "Versions" },
-  ];
+  // The Versions tab wears an amber count of the runners behind the newest
+  // version and the Used by tab the number of agents, once loaded; before
+  // the catalogue answers, both wear their plain words.
+  const tabItems = () => {
+    const hs = page.harness;
+    const behind = hs ? (hs.versions || []).filter((v) => v.version !== versionNewest(hs.versions)).length : 0;
+    return [
+      { id: "settings", label: "Settings" },
+      { id: "versions", label: behind ? ["Versions", pill(h, behind + (behind === 1 ? " update" : " updates"), "warn")] : "Versions" },
+      { id: "usedby", label: hs ? "Used by (" + (hs.agents || 0) + ")" : "Used by" },
+    ];
+  };
   // The tab a deep link named, when it names one of the page's tabs; an
   // unknown one falls back to Settings, as the router's parts are untrusted.
-  let tab = TABS.some((t) => t.id === tab0) ? tab0 : "settings";
+  let tab = tabItems().some((t) => t.id === tab0) ? tab0 : "settings";
   const head = h("div", { class: "agent-top" });
   const meta = h("div", { class: "agent-meta" });
   const tabBar = h("div", {});
@@ -166,11 +183,12 @@ export async function harnessPage(ui, name, tab0) {
   const panels = {
     settings: h("div", { class: "stack" }),
     versions: h("div", { class: "stack" }),
+    usedby: h("div", { class: "stack" }),
   };
   const pick = (id, fromUser) => {
     tab = id;
     for (const k of Object.keys(panels)) panels[k].hidden = k !== id;
-    set(tabBar, tabs(h, TABS, tab, (t) => pick(t, true)));
+    set(tabBar, tabs(h, tabItems(), tab, (t) => pick(t, true)));
     // The tab wears the address, so a deep link and back and forward all
     // reach it. Only a click moves it: the first paint reads the address
     // instead of rewriting it, so mounting does not fight the hash.
@@ -179,7 +197,7 @@ export async function harnessPage(ui, name, tab0) {
       if (location.hash !== want) location.hash = want;
     }
   };
-  show(h("section", { class: "harnesses-root" }, headBlock, panels.settings, panels.versions));
+  show(h("section", { class: "harnesses-root" }, headBlock, panels.settings, panels.versions, panels.usedby));
   pick(tab, false);
 
   const missing = (why) => show(h("section", { class: "harnesses-root" },
@@ -204,6 +222,10 @@ export async function harnessPage(ui, name, tab0) {
     paintHead();
     paintSettings();
     paintVersions();
+    paintUsedBy();
+    // The tab labels wear what the catalogue answered (the update count,
+    // the agent count), so the bar is repainted now that it can.
+    pick(tab, false);
   };
 
   function paintHead() {
@@ -219,6 +241,7 @@ export async function harnessPage(ui, name, tab0) {
   function paintSettings() {
     const hs = page.harness;
     let saved = hs.thinkingTokens || 0;
+    let savedOut = hs.maxOutputTokens || 0;
     const problem = h("div", {});
     const input = h("input", {
       type: "number", min: "0", max: String(MAX_THINKING), step: "1",
@@ -228,7 +251,19 @@ export async function harnessPage(ui, name, tab0) {
       oninput: () => {
         bar.setDirty(true);
         const r = readBudget();
-        if (r.error) set(problem, h("div", { class: "error-box" }, r.error));
+        const o = readOutput();
+        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
+        else set(problem);
+      },
+    });
+    const outInput = h("input", {
+      type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
+      value: String(savedOut),
+      oninput: () => {
+        bar.setDirty(true);
+        const r = readBudget();
+        const o = readOutput();
+        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
         else set(problem);
       },
     });
@@ -237,11 +272,17 @@ export async function harnessPage(ui, name, tab0) {
       cleanNote: "Changes apply to the next run of " + plural(hs.agents || 0, "agent")
         + ". Schedules pick it up when re-saved.",
       onSave: () => save(),
-      onDiscard: () => { input.value = String(saved); bar.setDirty(false); set(problem); },
+      onDiscard: () => {
+        input.value = String(saved);
+        outInput.value = String(savedOut);
+        bar.setDirty(false);
+        set(problem);
+      },
     });
 
-    // readBudget answers { value } or { error }: a budget is a whole number
-    // of tokens, 0 for no cap, or inside the bounds the server holds.
+    // readBudget and readOutput answer { value } or { error }: a lever is a
+    // whole number of tokens, 0 for the model's own decision, or inside the
+    // bounds the server holds.
     function readBudget() {
       const raw = String(input.value).trim();
       if (raw === "") return { error: "Enter a thinking budget, or 0 for no cap." };
@@ -257,26 +298,56 @@ export async function harnessPage(ui, name, tab0) {
       }
       return { value: n };
     }
+    function readOutput() {
+      const raw = String(outInput.value).trim();
+      if (raw === "") return { error: "Enter an output cap, or 0 for the model's own." };
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0) {
+        return { error: "The output cap is a whole number of tokens, or 0 for the model's own." };
+      }
+      if (n !== 0 && (n < MIN_OUTPUT || n > MAX_OUTPUT)) {
+        return {
+          error: "The output cap is 0 (the model decides) or between "
+            + fmtNumber(MIN_OUTPUT) + " and " + fmtNumber(MAX_OUTPUT) + " tokens.",
+        };
+      }
+      return { value: n };
+    }
 
     async function save() {
       set(problem);
       const r = readBudget();
-      if (r.error) {
-        set(problem, h("div", { class: "error-box" }, r.error));
+      const o = readOutput();
+      if (r.error || o.error) {
+        set(problem, h("div", { class: "error-box" }, r.error || o.error));
         return;
       }
       try {
-        await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name), { thinkingTokens: r.value });
+        await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name),
+          { thinkingTokens: r.value, maxOutputTokens: o.value });
       } catch (err) {
         const errs = (err.data && err.data.errors) || [err.message];
         set(problem, h("div", { class: "error-box" }, errs.join("; ")));
         return;
       }
       saved = r.value;
+      savedOut = o.value;
       page.harness.thinkingTokens = r.value;
+      page.harness.maxOutputTokens = o.value;
       bar.setSaved();
       say("Saved " + (page.harness.displayName || page.name) + ".");
     }
+
+    // The risk pill is the engine's word on a bare harness of this runtime:
+    // the harness itself asks for nothing, so the rating says what an agent
+    // adding its own permissions would inherit before it adds them.
+    const riskPill = h("span", { class: "pill mute" }, "…");
+    api("POST", "/api/check", {
+      yaml: "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: probe, description: probe}\nspec:\n  runtime: "
+        + page.name + "\n  prompt: hi\n",
+    }).then((chk) => {
+      set(riskPill, pill(h, String((chk && chk.risk) || "unknown"), "ok"));
+    }).catch(() => set(riskPill, pill(h, "unknown", "mute")));
 
     set(panels.settings,
       h("div", { class: "harnesses-cols" },
@@ -288,10 +359,18 @@ export async function harnessPage(ui, name, tab0) {
             h("div", { class: "form-stack" },
               h("label", {}, "Thinking budget (tokens)", input,
                 h("span", { class: "note" },
-                  "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap."))),
-            problem)),
+                  "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap.")))),
+          h("div", { class: "card" },
+            h("div", { class: "card-head" },
+              h("h2", {}, "Run limits"),
+              h("span", { class: "muted small" }, "defaults for every agent")),
+            h("div", { class: "form-stack" },
+              h("label", {}, "Output per answer (tokens)", outInput,
+                h("span", { class: "note" },
+                  "The most one answer may reach; 0 leaves it to the model.")))),
+          problem),
         h("aside", { class: "card" },
-          h("h3", { class: "card-title" }, "What it may do"),
+          h("div", { class: "card-head" }, h("h2", {}, "What it may do"), riskPill),
           h("ul", { class: "harnesses-list" },
             h("li", {}, "Runs unattended inside the sandbox; the sandbox and the agent's permissions set the limits."),
             h("li", {}, "Settings here change cost and duration, not rights."),
@@ -301,22 +380,50 @@ export async function harnessPage(ui, name, tab0) {
 
   function paintVersions() {
     const hs = page.harness;
+    const vs = hs.versions || [];
+    const newest = versionNewest(vs);
     const table = listTable(h, {
       chrome: false,
       columns: [
         { key: "runner", label: "Runner", render: (v) => v.runner },
         { key: "image", label: "Image", render: (v) => v.image },
         { key: "version", label: "Version", render: (v) => v.version },
+        {
+          key: "state",
+          label: "State",
+          render: (v) => (v.version === newest ? pill(h, "newest", "ok")
+            // The update arrives in a later release: the button wears the
+            // mockup's place now, disabled until then.
+            : h("button", { class: "link-button", disabled: true, title: "One-click update arrives in a later release" }, "Update…")),
+        },
       ],
-      rows: hs.versions || [],
+      rows: vs,
       empty: "No runner reports this harness yet.",
     });
     set(panels.versions,
-      table.el,
+      h("div", { class: "card" },
+        h("div", { class: "card-head" },
+          h("h2", {}, "Versions on runners"),
+          h("span", { class: "muted small" }, "reported by each runner")),
+        table.el),
       h("div", { class: "info-box" },
         h("b", {}, "Updating a harness"),
         h("span", {}, "A harness's version comes from the runner's sandbox image. To move a runner to a newer "
           + (hs.displayName || hs.name) + ", redeploy that runner with an updated image; a one-click update arrives in a later release.")));
+  }
+
+  function paintUsedBy() {
+    const hs = page.harness;
+    const names = hs.agentNames || [];
+    set(panels.usedby,
+      h("div", { class: "card" },
+        h("div", { class: "card-head" },
+          h("h2", {}, "Used by"),
+          h("span", { class: "muted small" }, plural(hs.agents || 0, "agent"))),
+        names.length
+          ? h("ul", { class: "harnesses-list" }, names.map((n) => h("li", {},
+            h("a", { href: "#/agent/" + encodeURIComponent(n) }, n))))
+          : h("p", { class: "muted" }, "No agent uses this harness yet.")));
   }
 
   await page.load();

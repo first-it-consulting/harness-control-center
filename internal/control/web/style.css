@@ -513,6 +513,10 @@ a.card:hover { border-color: var(--muted); }
 /* A runner behind the newest version: the amber line the mockup draws, so
    "update ready" reads at a glance and the newest needs no colour. */
 .harnesses-behind { color: #f0b45a; }
+/* The mockup's card heads sit flush at the card's top edge with a rule
+   under them, in ordinary words at the body's size, not small caps. */
+.harnesses-root .card > .card-head { margin: -16px -18px 16px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.harnesses-root .card-head h2 { margin: 0; font-size: 16px; color: var(--text); text-transform: none; letter-spacing: 0; }
 .harnesses-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
 .harnesses-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 900px) { .harnesses-cols { grid-template-columns: minmax(0, 1fr); } }
@@ -2697,9 +2701,9 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .credentials-root .table-wrap table.list-table th.detail,
 .credentials-root .table-wrap table.list-table td.detail { width: 34%; }
 .credentials-root .table-wrap table.list-table th.nowrap,
-.credentials-root .table-wrap table.list-table td.nowrap { width: 12%; }
+.credentials-root .table-wrap table.list-table td.nowrap { width: 14%; white-space: normal; }
 .credentials-root .table-wrap table.list-table th.cell-act,
-.credentials-root .table-wrap table.list-table td.cell-act { width: 6%; }
+.credentials-root .table-wrap table.list-table td.cell-act { width: 6%; padding-left: 12px; }
 /* The card under the secrets table appears only when a runner holds a
    secret this page does not; the air above it is the column's own. */
 .runner-box:not(:empty) { margin-top: 20px; }

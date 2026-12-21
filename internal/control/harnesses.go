@@ -54,6 +54,10 @@ type HarnessDefaults struct {
 	// default. Nil or 0 means no cap: the agent, and so the runtime,
 	// decides how much to think.
 	ThinkingTokens *int `yaml:"thinkingTokens,omitempty" json:"thinkingTokens,omitempty"`
+	// MaxOutputTokens is the cap one answer may reach by default. Nil or 0
+	// means the model decides. It is not tied to the thinking budget: a
+	// harness may cap answers without capping thinking.
+	MaxOutputTokens *int `yaml:"maxOutputTokens,omitempty" json:"maxOutputTokens,omitempty"`
 }
 
 // HarnessCatalog is harnesses.yaml: the per-harness defaults.
@@ -87,6 +91,9 @@ func (c HarnessCatalog) Validate() error {
 		seen[d.Name] = true
 		if n := d.ThinkingTokens; n != nil && *n != 0 && (*n < spec.MinThinkingTokens || *n > spec.MaxThinkingTokens) {
 			add("%s: thinkingTokens must be 0 (no cap) or between %d and %d", what, spec.MinThinkingTokens, spec.MaxThinkingTokens)
+		}
+		if n := d.MaxOutputTokens; n != nil && *n != 0 && (*n < spec.MinOutputTokens || *n > spec.MaxOutputTokens) {
+			add("%s: maxOutputTokens must be 0 (the model decides) or between %d and %d", what, spec.MinOutputTokens, spec.MaxOutputTokens)
 		}
 	}
 	return errors.Join(errs...)
@@ -163,30 +170,46 @@ func (s *Server) readHarnessFile() HarnessCatalog {
 // reject - out of bounds, or reaching maxOutputTokens - is left alone.
 func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
 	m := h.Spec.Model
-	if m == nil || m.ThinkingTokens != 0 {
-		return false
-	}
-	// The default is for models outside Anthropic's API. At it - or with no
-	// endpoint, which is the runtime's own Anthropic default - Claude Code
-	// thinks adaptively on its own and a fixed cap would change that for an
-	// agent nobody configured it for. An agent's own value (above) still
-	// applies there. EndpointHostPort normalises the host as the guest does.
-	if _, host, _ := m.EndpointHostPort(); host == "" || host == anthropicAPIHost {
+	if m == nil {
 		return false
 	}
 	d, ok := cat.Defaults(h.Spec.Runtime)
-	if !ok || d.ThinkingTokens == nil {
+	if !ok {
 		return false
 	}
-	n := *d.ThinkingTokens
-	if n <= 0 || n < spec.MinThinkingTokens || n > spec.MaxThinkingTokens {
-		return false
+	set := false
+	if m.ThinkingTokens == 0 {
+		// The default is for models outside Anthropic's API. At it - or with no
+		// endpoint, which is the runtime's own Anthropic default - Claude Code
+		// thinks adaptively on its own and a fixed cap would change that for an
+		// agent nobody configured it for. An agent's own value still applies
+		// there. EndpointHostPort normalises the host as the guest does.
+		if _, host, _ := m.EndpointHostPort(); host != "" && host != anthropicAPIHost {
+			if n := capFrom(d.ThinkingTokens, spec.MinThinkingTokens, spec.MaxThinkingTokens); n > 0 && (m.MaxOutputTokens == 0 || n < m.MaxOutputTokens) {
+				m.ThinkingTokens = n
+				set = true
+			}
+		}
 	}
-	if m.MaxOutputTokens != 0 && n >= m.MaxOutputTokens {
-		return false
+	// The output cap is not tied to the endpoint or to the thinking budget:
+	// it bounds one answer wherever the model runs.
+	if m.MaxOutputTokens == 0 {
+		if n := capFrom(d.MaxOutputTokens, spec.MinOutputTokens, spec.MaxOutputTokens); n > 0 {
+			m.MaxOutputTokens = n
+			set = true
+		}
 	}
-	m.ThinkingTokens = n
-	return true
+	return set
+}
+
+// capFrom is one catalogue lever as a cap to apply: 0 (no cap), a negative
+// and every value the spec would refuse are left alone, as an agent's own
+// value is.
+func capFrom(n *int, min, max int) int {
+	if n == nil || *n <= 0 || *n < min || *n > max {
+		return 0
+	}
+	return *n
 }
 
 // applyHarnessDefaults resolves the catalogue's thinking budget into a
@@ -229,11 +252,13 @@ func (s *Server) superviseeDocs(doc string, agents []supervisee) string {
 
 // harnessCatalogView is one harness as the Harnesses page shows it.
 type harnessCatalogView struct {
-	Name           string               `json:"name"`
-	DisplayName    string               `json:"displayName"`
-	ThinkingTokens int                  `json:"thinkingTokens"`
-	Agents         int                  `json:"agents"`
-	Versions       []harnessVersionView `json:"versions"`
+	Name            string               `json:"name"`
+	DisplayName     string               `json:"displayName"`
+	ThinkingTokens  int                  `json:"thinkingTokens"`
+	MaxOutputTokens int                  `json:"maxOutputTokens"`
+	Agents          int                  `json:"agents"`
+	AgentNames      []string             `json:"agentNames"`
+	Versions        []harnessVersionView `json:"versions"`
 }
 
 // harnessVersionView is one runner's copy of a harness's image.
@@ -305,7 +330,7 @@ func (s *Server) harnessCatalogPut(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) harnessCatalogViews(ctx context.Context, cat HarnessCatalog) []harnessCatalogView {
-	agents := s.harnessAgentCounts()
+	agents := s.harnessAgentsByRuntime()
 	versions := s.harnessVersions(ctx)
 	out := make([]harnessCatalogView, len(cat.Harnesses))
 	for i, d := range cat.Harnesses {
@@ -313,31 +338,41 @@ func (s *Server) harnessCatalogViews(ctx context.Context, cat HarnessCatalog) []
 		if d.ThinkingTokens != nil {
 			tokens = *d.ThinkingTokens
 		}
+		cap := 0
+		if d.MaxOutputTokens != nil {
+			cap = *d.MaxOutputTokens
+		}
 		vs := versions[d.Name]
 		if vs == nil {
 			vs = []harnessVersionView{}
 		}
+		names := agents[d.Name]
+		if names == nil {
+			names = []string{}
+		}
 		out[i] = harnessCatalogView{
-			Name:           d.Name,
-			DisplayName:    policy.HarnessDisplayName(d.Name),
-			ThinkingTokens: tokens,
-			Agents:         agents[d.Name],
-			Versions:       vs,
+			Name:            d.Name,
+			DisplayName:     policy.HarnessDisplayName(d.Name),
+			ThinkingTokens:  tokens,
+			MaxOutputTokens: cap,
+			Agents:          len(names),
+			AgentNames:      names,
+			Versions:        vs,
 		}
 	}
 	return out
 }
 
-// harnessAgentCounts counts the saved agents by their runtime, so the page
-// can say how many agents a harness's budget governs.
-func (s *Server) harnessAgentCounts() map[string]int {
-	counts := map[string]int{}
+// harnessAgentsByRuntime names the saved agents by their runtime, so the
+// page can say how many agents a harness's defaults govern and who they are.
+func (s *Server) harnessAgentsByRuntime() map[string][]string {
+	names := map[string][]string{}
 	if s.lib == nil {
-		return counts
+		return names
 	}
 	entries, err := s.lib.List()
 	if err != nil {
-		return counts
+		return names
 	}
 	for _, e := range entries {
 		if e.Error != "" {
@@ -347,9 +382,9 @@ func (s *Server) harnessAgentCounts() map[string]int {
 		if err != nil {
 			continue
 		}
-		counts[h.Spec.Runtime]++
+		names[h.Spec.Runtime] = append(names[h.Spec.Runtime], e.Name)
 	}
-	return counts
+	return names
 }
 
 // harnessVersions asks each runner which harness images it carries, keyed

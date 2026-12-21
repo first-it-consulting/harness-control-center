@@ -400,6 +400,19 @@ try {
     const bad = [];
     for (const w of document.querySelectorAll(".table-wrap")) {
       if (w.scrollWidth > w.clientWidth + 1) bad.push("a table overflows its wrap by " + (w.scrollWidth - w.clientWidth) + "px");
+      // No cell's text may reach into the next cell's box: the Updated
+      // column ran into the dots at 1024 before it wore its own room.
+      for (const row of w.querySelectorAll("tr")) {
+        const tds = [...row.querySelectorAll("td")];
+        for (let i = 0; i < tds.length; i++) {
+          const r = document.createRange();
+          r.selectNodeContents(tds[i]);
+          const box = r.getBoundingClientRect();
+          if (box.width === 0) continue;
+          const limit = i + 1 < tds.length ? tds[i + 1].getBoundingClientRect().left : tds[i].getBoundingClientRect().right;
+          if (box.right > limit + 0.5) bad.push("a cell's text reaches into the next cell by " + Math.round(box.right - limit) + "px");
+        }
+      }
     }
     return bad;
   })()`);
