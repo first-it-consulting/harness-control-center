@@ -611,11 +611,13 @@ export function mountShell(deps, mount) {
     // running and scheduled wear their word; an agent whose last run failed
     // and that runs nothing now wears a red dot with the word "idle",
     // because the word must not claim a failure is still happening - the
-    // list's Last run pill carries the result. Waiting agents wear their
-    // count in the badge instead of a word, and an unknown state wears
-    // nothing rather than a wrong one.
+    // list's Last run pill carries the result. A waiting agent wears its
+    // count in the badge and the word "waits" at the row's end like every
+    // other state: a badge alone is a number with no sentence. The badge's
+    // own title keeps the whole phrase ("waits for you", "N open sessions
+    // waiting"). An unknown state wears nothing rather than a wrong one.
     const st = agentState(a);
-    const NOW = { idle: "idle", running: "running", scheduled: "scheduled", failed: "idle" };
+    const NOW = { idle: "idle", running: "running", scheduled: "scheduled", failed: "idle", needs_you: "waits" };
     const stateWord = NOW[st]
       ? h("span", { class: "muted nav-state" }, NOW[st])
       : null;

@@ -263,6 +263,10 @@ if (!lb || lb.textContent !== "1") {
 if ((lb.getAttribute("title") || "") !== "waits for you") {
   throw new Error("the single session's words are: " + lb.getAttribute("title"));
 }
+// The row's word slot wears the waiting state like every other: "waits",
+// the badge's number beside it, the whole phrase in the badge's title.
+const loneWord = walk(lone).find((c) => hasClass(c, "nav-state") && c.textContent === "waits");
+if (!loneWord) throw new Error("a waiting row wears no word: " + lone.textContent);
 // Approvals take the badge - they are the sharper ask - and the waiting
 // sessions keep a muted number of their own beside the name.
 const asked = row("asked");
@@ -280,9 +284,10 @@ const muted = walk(asked).find((c) => hasClass(c, "muted") && c.textContent.incl
 if (!muted || (muted.getAttribute("title") || "") !== "3 open sessions") {
   throw new Error("the muted number's tooltip says: " + (muted ? muted.getAttribute("title") : "nothing"));
 }
-// An agent with nothing waiting wears no badge.
+// An agent with nothing waiting wears no badge and no waiting word.
 const quiet = row("quiet");
 if (badge(quiet)) throw new Error("an idle agent wears a badge: " + quiet.textContent);
+if (quiet.textContent.includes("waits")) throw new Error("an idle agent wears the waiting word: " + quiet.textContent);
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
@@ -350,8 +355,9 @@ console.log("OK");
 // end always says what the agent is doing now: "running", "scheduled" or
 // "idle". An agent whose last run failed and that runs nothing now wears a
 // red dot with the word "idle", because nothing is running; the dot's
-// colour carries the result, the word the present. Waiting agents keep
-// their "(N)" and badge instead of a word. The list's Last run pill asks
+// colour carries the result, the word the present. Waiting agents wear
+// their "(N)" and badge and the word "waits" like every other state. The
+// list's Last run pill asks
 // the same agentState, and this test holds both surfaces to the same dot
 // for every agent.
 func TestShellSidebarStateDotsAndWords(t *testing.T) {
@@ -400,7 +406,7 @@ const wordOf = (r) => {
 // running wears "idle", not silence.
 const want = {
   go: ["g", "running", "g", "running"],
-  wait: ["y", null, "y", "needs you"],
+  wait: ["y", "waits", "y", "needs you"],
   bad: ["r", "idle", "r", "failed"],
   done: ["n", "idle", "n", "succeeded"],
   fresh: ["n", "idle", "n", "never ran"],
