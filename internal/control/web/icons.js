@@ -30,6 +30,9 @@ const PATHS = {
   // The MCP servers page: a plug - two pins, a body, a cord. Not from the
   // mockup's set: the page is newer than the drawings.
   mcp: "M9 3v4M15 3v4M6 7h12v3a6 6 0 0 1-12 0zM12 16v5",
+  // The Harnesses page: a terminal window with a prompt - the agent program
+  // runs in one. Not from the mockup's set: the page is newer than the drawings.
+  harness: "M3 5h18v14H3zM7 10l2.5 2.5L7 15M13 15h4",
   dashboard: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   devices: "M8 2h8v20H8zM11 18h2",
   signin: "M15 3h4v18h-4M10 17l5-5-5-5M15 12H3",

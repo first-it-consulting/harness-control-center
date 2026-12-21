@@ -8,7 +8,7 @@ import { hashParts } from "./states.js";
 // CRUMB names each route in the top bar's breadcrumb.
 const CRUMB = {
   home: "Home", agents: "Agents", agent: "Agent", runs: "Runs", runners: "Runners",
-  runner: "Runner", models: "Models", network: "Network", credentials: "Secrets & variables",
+  runner: "Runner", harnesses: "Harnesses", models: "Models", network: "Network", credentials: "Secrets & variables",
   tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", devices: "Devices",
   settings: "Settings", "signin-settings": "Password & sessions",
   "account-security": "Password & sessions", "account-preferences": "Preferences",
@@ -31,7 +31,7 @@ const GROUP_OF = {
 
 // ALIAS names the old addresses that redirect: their crumb is the crumb of
 // where they land, not a flash of the product's name on the way through.
-const ALIAS = { jobs: "agents", harnesses: "agents", usage: "dashboard" };
+const ALIAS = { jobs: "agents", usage: "dashboard" };
 
 // crumbFor is the breadcrumb for a hash's parts: the page's own name, with
 // the sidebar's group in front of it when the route lives in one. The bare
@@ -76,6 +76,12 @@ export function crumbFor(parts) {
   if (parts[0] === "mcp-server" && parts[1]) {
     return [{ label: GROUP_OF["mcp-server"] }, { label: CRUMB["mcp-servers"], href: "#/mcp-servers" }, { label: parts[1] }];
   }
+  // A harness's page walks back the same way: Setup › Harnesses › <name>.
+  // The list itself is a sidebar item, so it wears its own name alone (as
+  // the runners and MCP servers do) and is not in GROUP_OF.
+  if (parts[0] === "harnesses" && parts[1]) {
+    return [{ label: "Setup" }, { label: CRUMB.harnesses, href: "#/harnesses" }, { label: parts[1] }];
+  }
   const group = GROUP_OF[parts[0]];
   // An address nothing answers wears the page's own words: the product's
   // name is never a crumb, on any route.
@@ -109,7 +115,8 @@ export function resolveRoute(hash, views) {
     // survives a tab switch instead of losing the run to the tab.
     agent: () => views.agent(parts[1], parts[2], parts[3], parts[4]),
     job: () => views.job(parts[1], parts[2]),
-    harnesses: () => views.redirect("#/agents"),
+    // The Harnesses catalogue: the bare address lists, a name opens one.
+    harnesses: () => views.harnesses(parts[1]),
     harness: () => views.harness(parts[1]),
     new: () => views.harness(""),
     runners: () => views.runners(),

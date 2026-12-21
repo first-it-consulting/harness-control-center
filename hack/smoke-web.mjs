@@ -108,7 +108,7 @@ const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/se
   "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
   "#/account-preferences", "#/account-security", "#/job/smoke-runner/gone-job", "#/sessions/smoke-runner/gone-session",
   "#/harness", "#/harness/smoke-agent", "#/agent/smoke-agent/runs", "#/agent/smoke-agent/maydo",
-  "#/usage", "#/jobs", "#/harnesses", "#/settings/models", "#/nowhere"];
+  "#/usage", "#/jobs", "#/harnesses", "#/harnesses/claude-code", "#/settings/models", "#/nowhere"];
 
 let chrome = null;
 let ws = null;
@@ -316,7 +316,9 @@ try {
     // The old addresses wear the crumb of where they land.
     "#/usage": { h1: "Dashboard", crumb: "Dashboard", nav: "dashboard" },
     "#/jobs": { h1: "Agents", crumb: "All agents", nav: "agents" },
-    "#/harnesses": { h1: "Agents", crumb: "All agents", nav: "agents" },
+    // The Harnesses catalogue: the list, and one harness's page.
+    "#/harnesses": { h1: "Harnesses", crumb: "Harnesses", nav: "harnesses", row: "Claude Code" },
+    "#/harnesses/claude-code": { h1: "Claude Code", crumb: "claude-code", nav: "harnesses", text: "Thinking" },
     "#/settings/models": { h1: "Models", crumb: "Models", nav: "models" },
     // An address nothing answers wears the page's own words, and lights
     // nothing.

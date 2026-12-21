@@ -82,6 +82,7 @@ const views = {
   agent: (r, j, s) => calls.push("agent " + r + " " + j + " " + s),
   job: (r, j) => calls.push("job " + r + " " + j),
   harness: (n) => calls.push("harness " + n),
+  harnesses: (n) => calls.push("harnesses " + n),
   runner: (n, t) => calls.push("runner " + n + " " + t),
   tools: (t) => calls.push("tools " + t),
   devices: (t) => calls.push("devices " + t),
@@ -110,6 +111,8 @@ eq(at("#/runs"), "runs ", "runs without a filter");
 eq(at("#/runs/failed"), "runs failed", "runs with a filter");
 eq(at("#/new"), "harness ", "a new harness");
 eq(at("#/harness/abc"), "harness abc", "a named harness");
+eq(at("#/harnesses"), "harnesses undefined", "the harnesses list");
+eq(at("#/harnesses/claude-code"), "harnesses claude-code", "a harness's page");
 eq(at("#/runner/local"), "runner local undefined", "a runner");
 eq(at("#/runner/local/images"), "runner local images", "a runner's tab");
 eq(at("#/tools"), "tools undefined", "the tools page");
@@ -166,7 +169,8 @@ eq(cr(["harness"]), "Agents › New agent", "the new editor's crumb");
 eq(cr(["new"]), "Agents › New agent", "the other new address wears the same crumb");
 eq(cr(["harness", "web-01"]), "Agents › web-01 › Edit", "the editor's crumb names the agent");
 eq(cr(["jobs"]), "Agents", "the old jobs address wears the list's crumb");
-eq(cr(["harnesses"]), "Agents", "the old harnesses address wears the list's crumb");
+eq(cr(["harnesses"]), "Harnesses", "the harnesses list wears its own name");
+eq(cr(["harnesses", "claude-code"]), "Setup › Harnesses › claude-code", "a harness's crumb names it");
 eq(cr(["usage"]), "Dashboard", "the old usage address wears the dashboard's crumb");
 eq(cr(["settings"]), "Runners", "the bare settings hub wears the first setup page's crumb");
 eq(cr(["settings", "models"]), "Models", "an old settings bookmark wears its page's crumb");
@@ -3724,13 +3728,13 @@ if (!accName || accName.textContent !== "HW") {
   throw new Error("the foot does not wear the owner's name: " + (accName && accName.textContent));
 }
 // The nav items are the destinations, each with an icon in front.
-for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "MCP servers", "Network",
+for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Harnesses", "Models", "MCP servers", "Network",
   "Secrets & variables", "Tools", "Dashboard"]) {
   if (!hasText(sidebar, label)) throw new Error("the sidebar has no " + label);
 }
 const navItems = walk(sidebar).filter((c) => hasClass(c, "nav-item") && !hasClass(c, "nav-agent")
   && !hasClass(c, "nav-all") && !hasClass(c, "nav-more"));
-if (navItems.length !== 11) throw new Error("the sidebar has " + navItems.length + " nav items, want 11");
+if (navItems.length !== 12) throw new Error("the sidebar has " + navItems.length + " nav items, want 12");
 if (!navItems.every((a) => walk(a).some((c) => hasClass(c, "nav-ico")))) {
   throw new Error("a nav item has no icon");
 }
@@ -5553,6 +5557,269 @@ await settle();
 const gone = globalThis.__page;
 if (!hasText(gone, "no server named")) throw new Error("the missing server is not explained");
 if (!byTag(gone, "a").some((a) => a.getAttribute("href") === "#/mcp-servers")) throw new Error("the missing server has no way back");
+console.log("OK");
+`
+
+// TestHarnessesListShowsClaudeCode checks the Harnesses list as the
+// catalogue wears it: the head, and the harness a runner carries with its
+// name, the version its runners report, the thinking default and how many
+// agents use it. The planned harnesses are not rows - phase 2 shows only
+// what runs.
+func TestHarnessesListShowsClaudeCode(t *testing.T) {
+	runViewTest(t, harnessesListBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessesListBody = `
+const { harnessesView } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const CATALOG = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 4,
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }],
+    },
+  ],
+};
+const api = async (method, path) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(CATALOG));
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+const head = root.childNodes[0];
+const h1 = byTag(head, "h1")[0];
+if (!h1 || h1.textContent !== "Harnesses") throw new Error("the head is not titled Harnesses: " + (h1 && h1.textContent));
+
+const table = byTag(root, "table")[0];
+if (!table) throw new Error("the list has no table");
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("navrow"));
+if (rows().length !== 1) throw new Error("there are " + rows().length + " rows, not 1");
+const row = rows()[0];
+if (!hasText(row, "Claude Code")) throw new Error("the row does not name Claude Code");
+if (!hasText(row, "local · 2.1.353")) throw new Error("the row does not show the version its runners carry");
+if (!hasText(row, "Thinking max 8,000")) throw new Error("the row does not show the thinking default");
+if (!hasText(row, "in use")) throw new Error("the row does not show the harness is in use");
+const cells = byTag(row, "td");
+if (cells[3].textContent.trim() !== "4") throw new Error("the agents cell does not read 4: " + cells[3].textContent);
+console.log("OK");
+`
+
+// TestHarnessDetailSavesBudget checks the Claude Code detail's Settings
+// tab: the thinking budget form wears the saved value, a clean form does
+// not save, 6000 writes the budget, and a value under the bound shows the
+// bound and writes nothing.
+func TestHarnessDetailSavesBudget(t *testing.T) {
+	runViewTest(t, harnessDetailSaveBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessDetailSaveBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 4,
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }],
+    },
+  ],
+};
+const puts = [];
+const said = [];
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  const mPut = /^\/api\/harness-catalog\/([^/]+)$/.exec(path);
+  if (method === "PUT" && mPut) {
+    puts.push(body);
+    const h = cat.harnesses.find((x) => x.name === mPut[1]);
+    if (h && body && typeof body.thinkingTokens === "number") h.thinkingTokens = body.thinkingTokens;
+    return JSON.parse(JSON.stringify(cat));
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: (m) => said.push(m),
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+const panel = (i) => root.childNodes[i];
+const budgetInput = () => {
+  const s = panel(1);
+  return byTag(s, "input").find((i) => i.getAttribute("type") === "number") || byTag(s, "input")[0];
+};
+const saveBtn = () => byTag(panel(1), "button").find((b) => b.textContent === "Save");
+
+const headEl = root.childNodes[0].childNodes[0];
+const h1 = byTag(headEl, "h1")[0];
+if (!h1 || h1.textContent !== "Claude Code") throw new Error("the head is not titled Claude Code: " + (h1 && h1.textContent));
+
+const settings = panel(1);
+if (!hasText(settings, "What it may do")) throw new Error("the settings tab has no 'What it may do' card");
+if (!hasText(settings, "not rights")) throw new Error("the card does not say the budget changes no rights");
+if (!hasText(settings, "Schedules")) throw new Error("the save bar does not say schedules pick the change up");
+
+const input = budgetInput();
+if (!input || input.value !== "8000") throw new Error("the budget field is not prefilled with 8000: " + (input && input.value));
+
+saveBtn().click();
+await settle();
+if (puts.length !== 0) throw new Error("a clean form saved");
+
+input.value = "6000";
+input.fire("input");
+saveBtn().click();
+await settle();
+if (puts.length !== 1) throw new Error("the save did not write: " + puts.length);
+if (puts[0].thinkingTokens !== 6000) throw new Error("the PUT body is wrong: " + JSON.stringify(puts[0]));
+if (!said.some((t) => t.indexOf("Claude Code") >= 0)) throw new Error("the save says nothing: " + said.join(" | "));
+
+budgetInput().value = "500";
+budgetInput().fire("input");
+saveBtn().click();
+await settle();
+if (puts.length !== 1) throw new Error("the out-of-bound budget saved");
+const err = byTag(panel(1), "div").find((d) => cls(d).includes("error-box"));
+if (!err) throw new Error("the out-of-bound budget shows no error");
+if (!hasText(err, "1,024")) throw new Error("the error does not name the bound: " + err.textContent);
+console.log("OK");
+`
+
+// TestHarnessDetailVersionsReadOnly checks the Versions tab is read-only
+// in phase 2: it lists the runner, image and version each runner carries,
+// offers no update action, and a blue box says how to update today.
+func TestHarnessDetailVersionsReadOnly(t *testing.T) {
+	runViewTest(t, harnessDetailVersionsBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessDetailVersionsBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: 4,
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }],
+    },
+  ],
+};
+const api = async (method, path) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && x.textContent === name);
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (!hasText(versions, "local")) throw new Error("the versions tab does not name the runner");
+if (!hasText(versions, "2.1.353")) throw new Error("the versions tab does not show the version");
+if (!hasText(versions, "claude-code")) throw new Error("the versions tab does not show the image");
+const updateBtn = byTag(versions, "button").find((b) => /update/i.test(b.textContent || ""));
+if (updateBtn) throw new Error("the versions tab has an update action (that is phase 3)");
+const info = byTag(versions, "div").find((d) => cls(d).includes("info-box"));
+if (!info) throw new Error("the versions tab has no info box");
+if (!hasText(info, "image")) throw new Error("the info box does not say how to update: " + info.textContent);
 console.log("OK");
 `
 
@@ -14104,10 +14371,10 @@ eq(at("#/settings/devices"), "redirect #/devices", "settings devices");
 eq(at("#/settings/signin-settings"), "redirect #/signin-settings", "settings sign-in");
 // A prototype name under settings is not a page: it falls back, not a crash.
 eq(at("#/settings/toString"), "redirect #/runners", "a prototype name under settings");
-// The other moved front pages still redirect.
+// The other moved front pages still redirect. (#/harnesses is no longer one:
+// it is the Harnesses catalogue now, and TestRouterDispatch checks it.)
 eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
 eq(at("#/usage"), "redirect #/dashboard", "the old usage page");
-eq(at("#/harnesses"), "redirect #/agents", "the old harnesses page");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
 }

@@ -486,14 +486,25 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .harnesses-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
-.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .harnesses-root .page-head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs, .harnesses-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
 .models-root .table-search { flex: 0 1 300px; }
+/* The Harnesses page: the catalogue list and the harness detail. The detail
+   sets a form beside a "what it may do" card; the blue info box is the hint
+   style the design names (bg #17203a, border #2c3d6b). It stays dark in both
+   themes so it reads as the one callout colour, with light text on it. */
+.info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 16px 20px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.info-box b { color: #e6e7ea; font-size: 14px; }
+.harnesses-name { display: flex; flex-direction: column; gap: 2px; }
+.harnesses-versions { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.harnesses-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+.harnesses-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 900px) { .harnesses-cols { grid-template-columns: minmax(0, 1fr); } }
 .page-head { margin: 0 0 1rem; }
 .page-head h1 { margin: 0 0 0.25rem; }
 .page-blurb { margin: 0; color: var(--muted); }

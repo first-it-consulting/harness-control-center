@@ -27,6 +27,7 @@ const GROUPS = [
   ] },
   { name: "Setup", items: [
     { id: "runners", label: "Runners", href: "#/runners", ico: "runners" },
+    { id: "harnesses", label: "Harnesses", href: "#/harnesses", ico: "harness" },
     { id: "models", label: "Models", href: "#/models", ico: "models" },
     { id: "mcp-servers", label: "MCP servers", href: "#/mcp-servers", ico: "mcp" },
     { id: "network", label: "Network", href: "#/network", ico: "network" },
@@ -42,7 +43,7 @@ const GROUPS = [
 // them.
 const TABS = { runner: "runners", runners: "runners", models: "models", network: "network",
   "mcp-servers": "mcp-servers", "mcp-server": "mcp-servers",
-  credentials: "credentials", tools: "tools", harness: "agents", harnesses: "agents", new: "agents", home: "home",
+  credentials: "credentials", tools: "tools", harness: "agents", harnesses: "harnesses", new: "agents", home: "home",
   agent: "agents", agents: "agents", job: "runs", jobs: "agents", runs: "runs", sessions: "runs",
   usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners" };
 // Devices and Password & sessions have no sidebar row of their own - they
