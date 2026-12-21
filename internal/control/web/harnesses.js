@@ -104,14 +104,16 @@ export async function harnessesView(ui) {
 // version each runner carries, read-only until a later release). There is
 // no get-by-name endpoint, so the page reads the catalogue and finds its
 // harness; an address nothing answers gets the way back.
-export async function harnessPage(ui, name) {
-  const { h, api, set, show, say } = ui;
+export async function harnessPage(ui, name, tab0) {
+  const { h, api, set, show, say, crumb } = ui;
   const page = { ui, name, harness: null };
   const TABS = [
     { id: "settings", label: "Settings" },
     { id: "versions", label: "Versions" },
   ];
-  let tab = "settings";
+  // The tab a deep link named, when it names one of the page's tabs; an
+  // unknown one falls back to Settings, as the router's parts are untrusted.
+  let tab = TABS.some((t) => t.id === tab0) ? tab0 : "settings";
   const head = h("div", { class: "agent-top" });
   const meta = h("div", { class: "agent-meta" });
   const tabBar = h("div", {});
@@ -122,13 +124,20 @@ export async function harnessPage(ui, name) {
     settings: h("div", { class: "stack" }),
     versions: h("div", { class: "stack" }),
   };
-  const pick = (id) => {
+  const pick = (id, fromUser) => {
     tab = id;
     for (const k of Object.keys(panels)) panels[k].hidden = k !== id;
-    set(tabBar, tabs(h, TABS, tab, pick));
+    set(tabBar, tabs(h, TABS, tab, (t) => pick(t, true)));
+    // The tab wears the address, so a deep link and back and forward all
+    // reach it. Only a click moves it: the first paint reads the address
+    // instead of rewriting it, so mounting does not fight the hash.
+    if (fromUser) {
+      const want = "#/harnesses/" + encodeURIComponent(page.name) + "/" + id;
+      if (location.hash !== want) location.hash = want;
+    }
   };
   show(h("section", { class: "harnesses-root" }, headBlock, panels.settings, panels.versions));
-  pick(tab);
+  pick(tab, false);
 
   const missing = (why) => show(h("section", { class: "harnesses-root" },
     h("div", { class: "empty" }, h("h1", {}, name),
@@ -159,6 +168,9 @@ export async function harnessPage(ui, name) {
     pageHead(h, head, hs.displayName || hs.name, [], []);
     const used = hs.agents > 0 ? "used by " + plural(hs.agents, "agent") : "not used yet";
     pageMeta(h, meta, [publisherOf(hs.name) || null, used]);
+    // The crumb the address could not know wears the display name, as the
+    // title does: the address carries the harness's name, not its words.
+    if (crumb) crumb(hs.displayName || hs.name);
   }
 
   function paintSettings() {
@@ -168,7 +180,14 @@ export async function harnessPage(ui, name) {
     const input = h("input", {
       type: "number", min: "0", max: String(MAX_THINKING), step: "1",
       value: String(saved),
-      oninput: () => bar.setDirty(true),
+      // The bound is checked as it is typed, not only on Save: a value the
+      // server would refuse says so on the spot, in the person's words.
+      oninput: () => {
+        bar.setDirty(true);
+        const r = readBudget();
+        if (r.error) set(problem, h("div", { class: "error-box" }, r.error));
+        else set(problem);
+      },
     });
     const bar = saveBar(h, {
       saveLabel: "Save",
@@ -226,7 +245,7 @@ export async function harnessPage(ui, name) {
             h("div", { class: "form-stack" },
               h("label", {}, "Thinking budget (tokens)", input,
                 h("span", { class: "note" },
-                  "Hard cap per answer; 0 lets the harness decide. Local models honour it."))),
+                  "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap."))),
             problem)),
         h("aside", { class: "card" },
           h("h3", { class: "card-title" }, "What it may do"),

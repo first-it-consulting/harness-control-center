@@ -82,7 +82,7 @@ const views = {
   agent: (r, j, s) => calls.push("agent " + r + " " + j + " " + s),
   job: (r, j) => calls.push("job " + r + " " + j),
   harness: (n) => calls.push("harness " + n),
-  harnesses: (n) => calls.push("harnesses " + n),
+  harnesses: (n, t) => calls.push("harnesses " + n + " " + t),
   runner: (n, t) => calls.push("runner " + n + " " + t),
   tools: (t) => calls.push("tools " + t),
   devices: (t) => calls.push("devices " + t),
@@ -111,8 +111,9 @@ eq(at("#/runs"), "runs ", "runs without a filter");
 eq(at("#/runs/failed"), "runs failed", "runs with a filter");
 eq(at("#/new"), "harness ", "a new harness");
 eq(at("#/harness/abc"), "harness abc", "a named harness");
-eq(at("#/harnesses"), "harnesses undefined", "the harnesses list");
-eq(at("#/harnesses/claude-code"), "harnesses claude-code", "a harness's page");
+eq(at("#/harnesses"), "harnesses undefined undefined", "the harnesses list");
+eq(at("#/harnesses/claude-code"), "harnesses claude-code undefined", "a harness's page");
+eq(at("#/harnesses/claude-code/versions"), "harnesses claude-code versions", "a harness tab deep link");
 eq(at("#/runner/local"), "runner local undefined", "a runner");
 eq(at("#/runner/local/images"), "runner local images", "a runner's tab");
 eq(at("#/tools"), "tools undefined", "the tools page");
@@ -171,6 +172,7 @@ eq(cr(["harness", "web-01"]), "Agents › web-01 › Edit", "the editor's crumb 
 eq(cr(["jobs"]), "Agents", "the old jobs address wears the list's crumb");
 eq(cr(["harnesses"]), "Harnesses", "the harnesses list wears its own name");
 eq(cr(["harnesses", "claude-code"]), "Setup › Harnesses › claude-code", "a harness's crumb names it");
+eq(cr(["harnesses", "claude-code", "versions"]), "Setup › Harnesses › claude-code", "the tab is not in the crumb");
 eq(cr(["usage"]), "Dashboard", "the old usage address wears the dashboard's crumb");
 eq(cr(["settings"]), "Runners", "the bare settings hub wears the first setup page's crumb");
 eq(cr(["settings", "models"]), "Models", "an old settings bookmark wears its page's crumb");
@@ -5679,6 +5681,7 @@ const cat = {
 };
 const puts = [];
 const said = [];
+const crumbs = [];
 const api = async (method, path, body) => {
   if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
   const mPut = /^\/api\/harness-catalog\/([^/]+)$/.exec(path);
@@ -5698,6 +5701,7 @@ const ui = {
     globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
   },
   say: (m) => said.push(m),
+  crumb: (label) => crumbs.push(label),
   fail: (err) => { throw err; },
 };
 
@@ -5720,6 +5724,9 @@ const settings = panel(1);
 if (!hasText(settings, "What it may do")) throw new Error("the settings tab has no 'What it may do' card");
 if (!hasText(settings, "not rights")) throw new Error("the card does not say the budget changes no rights");
 if (!hasText(settings, "Schedules")) throw new Error("the save bar does not say schedules pick the change up");
+if (!hasText(settings, "outside Anthropic")) throw new Error("the hint does not say the cap is for models outside Anthropic's API");
+if (hasText(settings, "Local models honour it")) throw new Error("the vague 'Local models honour it' hint is still there");
+if (!crumbs.some((c) => c === "Claude Code")) throw new Error("the crumb does not wear the display name: " + crumbs.join(" | "));
 
 const input = budgetInput();
 if (!input || input.value !== "8000") throw new Error("the budget field is not prefilled with 8000: " + (input && input.value));
@@ -5738,12 +5745,13 @@ if (!said.some((t) => t.indexOf("Claude Code") >= 0)) throw new Error("the save 
 
 budgetInput().value = "500";
 budgetInput().fire("input");
+await settle();
+const liveErr = byTag(panel(1), "div").find((d) => cls(d).includes("error-box"));
+if (!liveErr) throw new Error("typing an out-of-bound budget shows no error until Save");
+if (!hasText(liveErr, "1,024")) throw new Error("the live error does not name the bound: " + liveErr.textContent);
 saveBtn().click();
 await settle();
 if (puts.length !== 1) throw new Error("the out-of-bound budget saved");
-const err = byTag(panel(1), "div").find((d) => cls(d).includes("error-box"));
-if (!err) throw new Error("the out-of-bound budget shows no error");
-if (!hasText(err, "1,024")) throw new Error("the error does not name the bound: " + err.textContent);
 console.log("OK");
 `
 
@@ -5812,6 +5820,7 @@ const clickTab = (name) => {
 clickTab("Versions");
 const versions = panel(2);
 if (versions.hidden) throw new Error("the Versions tab did not open");
+if (globalThis.location.hash !== "#/harnesses/claude-code/versions") throw new Error("clicking Versions did not put the tab in the address: " + globalThis.location.hash);
 if (!hasText(versions, "local")) throw new Error("the versions tab does not name the runner");
 if (!hasText(versions, "2.1.353")) throw new Error("the versions tab does not show the version");
 if (!hasText(versions, "claude-code")) throw new Error("the versions tab does not show the image");
@@ -5820,6 +5829,16 @@ if (updateBtn) throw new Error("the versions tab has an update action (that is p
 const info = byTag(versions, "div").find((d) => cls(d).includes("info-box"));
 if (!info) throw new Error("the versions tab has no info box");
 if (!hasText(info, "image")) throw new Error("the info box does not say how to update: " + info.textContent);
+
+// A deep link to the tab opens it without a click, so back and forward can
+// walk to it: the page reads the tab the address names.
+globalThis.__page = null;
+await harnessPage(ui, "claude-code", "versions");
+await settle();
+const deep = globalThis.__page;
+if (!deep) throw new Error("the deep link showed no page");
+if (deep.childNodes[1].hidden !== true) throw new Error("the Settings panel is showing on a Versions deep link");
+if (deep.childNodes[2].hidden !== false) throw new Error("a Versions deep link did not open Versions");
 console.log("OK");
 `
 

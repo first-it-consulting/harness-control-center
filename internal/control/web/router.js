@@ -115,8 +115,10 @@ export function resolveRoute(hash, views) {
     // survives a tab switch instead of losing the run to the tab.
     agent: () => views.agent(parts[1], parts[2], parts[3], parts[4]),
     job: () => views.job(parts[1], parts[2]),
-    // The Harnesses catalogue: the bare address lists, a name opens one.
-    harnesses: () => views.harnesses(parts[1]),
+    // The Harnesses catalogue: the bare address lists, a name opens one, and
+    // a third segment names the tab (#/harnesses/<name>/versions) so a deep
+    // link and back and forward reach it.
+    harnesses: () => views.harnesses(parts[1], parts[2]),
     harness: () => views.harness(parts[1]),
     new: () => views.harness(""),
     runners: () => views.runners(),

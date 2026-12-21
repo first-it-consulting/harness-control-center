@@ -108,7 +108,7 @@ const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/se
   "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
   "#/account-preferences", "#/account-security", "#/job/smoke-runner/gone-job", "#/sessions/smoke-runner/gone-session",
   "#/harness", "#/harness/smoke-agent", "#/agent/smoke-agent/runs", "#/agent/smoke-agent/maydo",
-  "#/usage", "#/jobs", "#/harnesses", "#/harnesses/claude-code", "#/settings/models", "#/nowhere"];
+  "#/usage", "#/jobs", "#/harnesses", "#/harnesses/claude-code", "#/harnesses/claude-code/versions", "#/settings/models", "#/nowhere"];
 
 let chrome = null;
 let ws = null;
@@ -318,7 +318,8 @@ try {
     "#/jobs": { h1: "Agents", crumb: "All agents", nav: "agents" },
     // The Harnesses catalogue: the list, and one harness's page.
     "#/harnesses": { h1: "Harnesses", crumb: "Harnesses", nav: "harnesses", row: "Claude Code" },
-    "#/harnesses/claude-code": { h1: "Claude Code", crumb: "claude-code", nav: "harnesses", text: "Thinking" },
+    "#/harnesses/claude-code": { h1: "Claude Code", crumb: "Claude Code", nav: "harnesses", text: "Thinking" },
+    "#/harnesses/claude-code/versions": { h1: "Claude Code", crumb: "Claude Code", nav: "harnesses", text: "Updating a harness" },
     "#/settings/models": { h1: "Models", crumb: "Models", nav: "models" },
     // An address nothing answers wears the page's own words, and lights
     // nothing.
