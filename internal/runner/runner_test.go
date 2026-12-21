@@ -327,10 +327,9 @@ func TestSubmitRecordsRuntimeVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j, ok := r.Get(id)
-	if !ok {
-		t.Fatal("the job was not queued")
-	}
+	// The version is read when the VM boots, not at submit, so the job
+	// carries it once it has started.
+	j := waitState(t, r, id, StateSucceeded)
 	if j.RuntimeVersion == nil || *j.RuntimeVersion != (HarnessVersion{Name: "claude-code", Version: "2.1.353"}) {
 		t.Errorf("RuntimeVersion = %+v, want claude-code 2.1.353", j.RuntimeVersion)
 	}

@@ -2745,3 +2745,11 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The card under the secrets table appears only when a runner holds a
    secret this page does not; the air above it is the column's own. */
 .runner-box:not(:empty) { margin-top: 20px; }
+
+/* The building state's thin indeterminate bar: a long build reads as
+   moving while the phase text says where it is. */
+.update-bar { height: 3px; margin-top: 5px; border-radius: 2px; overflow: hidden;
+  background: color-mix(in srgb, var(--pill-warn-ink) 22%, transparent); }
+.update-bar > span { display: block; height: 100%; width: 40%; border-radius: 2px;
+  background: var(--pill-warn-ink); animation: update-slide 1.3s ease-in-out infinite; }
+@keyframes update-slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }

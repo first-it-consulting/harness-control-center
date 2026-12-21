@@ -238,6 +238,12 @@ exit 2`, "the image build failed (exit status 2); see the runner log"},
 echo "Cannot connect to the Docker daemon at unix:///x. Is the docker daemon running?"
 exit 1`, "docker is not running; start Docker Desktop and try again"},
 		{`#!/bin/sh
+echo "failed to connect to the docker API at unix:///Users/x/.docker/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/x/.docker/run/docker.sock: connect: no such file or directory"
+exit 1`, "docker is not running; start Docker Desktop and try again"},
+		{`#!/bin/sh
+echo "docker: command not found"
+exit 127`, "Docker is not installed; install Docker Desktop"},
+		{`#!/bin/sh
 echo "== kernel 6.18.59"
 exit 137`, "the build was stopped by the system, probably out of memory; nothing was changed"},
 	}

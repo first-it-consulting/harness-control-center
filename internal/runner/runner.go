@@ -779,7 +779,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
 			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil,
 			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog),
-			Tools: resolved, Prompt: h.Spec.Prompt, RuntimeVersion: r.runtimeVersion(h)},
+			Tools: resolved, Prompt: h.Spec.Prompt},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,
@@ -873,6 +873,12 @@ func (r *Runner) execute(j *job) {
 	}()
 
 	r.transition(j, StateProvisioning, "")
+	// The version is read when the VM boots, not when the job was
+	// submitted: a job held across a swap starts on the version the swap
+	// left, and so does one the queue held for concurrency.
+	r.mu.Lock()
+	j.RuntimeVersion = r.runtimeVersion(j.harness)
+	r.mu.Unlock()
 	if j.ctx.Err() != nil {
 		msg := "cancelled before start"
 		if parentEnded(j) {

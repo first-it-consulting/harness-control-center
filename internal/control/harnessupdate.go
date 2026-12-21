@@ -140,10 +140,11 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 		s.harnessUpdateOverSSH(w, ref, name, version, integrity, req.Action == "rollback")
 		return
 	}
-	// The name is empty: the Control Center's sessions carry an opaque id
-	// and no operator name, and the runner's event log says "" when a
-	// request named nobody rather than guessing one.
-	if err := c.HarnessUpdate(ctx, name, version, integrity, req.Action, ""); err != nil {
+	// The Control Center's sessions carry an opaque id and no operator name,
+	// so the update names the owner: the log says who moved the image, and
+	// the UI reads the owner as "you". A call that went straight to the
+	// runner names nobody and reads "runner API".
+	if err := c.HarnessUpdate(ctx, name, version, integrity, req.Action, "owner"); err != nil {
 		var api *runnerd.APIError
 		// The runner's own refusal is worn as it came: 501 when it cannot
 		// build an image, 409 when an update of that image is already

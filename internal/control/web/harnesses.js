@@ -40,6 +40,28 @@ function versionNewest(versions) {
   return best;
 }
 
+// fmtAt is when an update happened, in the short form the log wears:
+// "21 Dec, 17:09". A value that is not a date falls back to its own text.
+function fmtAt(s) {
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return String(s).slice(0, 16).replace("T", " ");
+  const mo = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getDate() + " " + mo + ", " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
+// regCache remembers what the registry said per harness, so the pills
+// compare against the registry's newest and a re-paint does not fetch again.
+const regCache = {};
+
+// whoOf is who moved the image, in the log's words: the owner the Control
+// Center names reads as "you", a named operator as themselves, and a call
+// that went straight to the runner as "runner API".
+function whoOf(by) {
+  if (by === "owner") return "you";
+  return by || "runner API";
+}
+
 function newerThan(a, b) {
   const pa = String(a).split(".").map(Number);
   const pb = String(b).split(".").map(Number);
@@ -392,7 +414,8 @@ export async function harnessPage(ui, name, tab0) {
   function paintVersions() {
     const hs = page.harness;
     const vs = hs.versions || [];
-    const newest = versionNewest(vs);
+    const regRel = regCache[page.name] || null;
+    const newest = (regRel && regRel.version) || versionNewest(vs);
     const runners = page.runners || [];
     const kindOf = (name) => {
       const r = runners.find((x) => x.name === name);
@@ -419,26 +442,30 @@ export async function harnessPage(ui, name, tab0) {
         .catch((err) => say(String((err && err.message) || err)));
     };
     const regBox = h("div", { class: "info-box" }, h("span", { class: "muted" }, "Asking the npm registry…"));
-    api("GET", "/api/harness-registry/" + encodeURIComponent(page.name)).then((rel) => {
-      set(regBox,
-        h("div", { class: "info-head" },
-          h("div", { class: "reg-col" },
-            h("b", {}, "Newest release: " + rel.version),
-            h("span", {}, "Released " + String(rel.released).slice(0, 10) + " · checksum ",
-              h("span", { title: rel.checksum }, String(rel.checksum).slice(0, 16) + "…"),
-              " from the npm registry · ",
-              h("a", { href: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md" }, "What's new"))),
-          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
-            h("span", { class: "muted" }, "Checks start in a later release."))));
-    }).catch((err) => {
-      set(regBox,
-        h("div", { class: "info-head" },
-          h("div", { class: "reg-col" },
-            h("b", {}, "Newest release: not reachable"),
-            h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
-          h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
-            h("span", { class: "muted" }, "Checks start in a later release."))));
-    });
+    const renderReg = (rel) => set(regBox,
+      h("div", { class: "info-head" },
+        h("div", { class: "reg-col" },
+          h("b", {}, "Newest release: " + rel.version),
+          h("span", {}, "Released " + String(rel.released).slice(0, 10) + " · checksum ",
+            h("span", { title: rel.checksum }, String(rel.checksum).slice(0, 16) + "…"),
+            " from the npm registry · ",
+            h("a", { href: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md" }, "What's new"))),
+        h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
+          h("span", { class: "muted" }, "Checks start in a later release."))));
+    const renderRegFail = (err) => set(regBox,
+      h("div", { class: "info-head" },
+        h("div", { class: "reg-col" },
+          h("b", {}, "Newest release: not reachable"),
+          h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
+        h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
+          h("span", { class: "muted" }, "Checks start in a later release."))));
+    if (regRel) {
+      renderReg(regRel);
+    } else {
+      api("GET", "/api/harness-registry/" + encodeURIComponent(page.name))
+        .then((rel) => { regCache[page.name] = rel; paintVersions(); })
+        .catch(renderRegFail);
+    }
 
     const showImageDetails = (v) => {
       const dialog = typeof document.getElementById === "function" ? document.getElementById("dialog") : null;
@@ -473,11 +500,14 @@ export async function harnessPage(ui, name, tab0) {
             const u = updateOf(v);
             if (u && u.state === "building") {
               // A build wears its phase and how long it has run: a stalled
-              // build says where it stalled instead of looking broken.
-              return h("div", {}, pill(h, "building", "warn"),
-                u.phase ? h("span", { class: "muted small" }, " · " + u.phase) : null,
-                h("span", { class: "muted small" }, " · " +
-                  Math.max(0, Math.round((Date.now() - new Date(u.at).getTime()) / 60000)) + " min"));
+              // build says where it stalled instead of looking broken. A
+              // thin bar slides under it so a long build reads as moving.
+              return h("div", { class: "update-build" },
+                h("div", {}, pill(h, "building", "warn"),
+                  u.phase ? h("span", { class: "muted small" }, " · " + u.phase) : null,
+                  h("span", { class: "muted small" }, " · " +
+                    Math.max(0, Math.round((Date.now() - new Date(u.at).getTime()) / 60000)) + " min")),
+                h("div", { class: "update-bar", "aria-hidden": "true" }, h("span", {})));
             }
             if (u && u.state !== "ready") {
               return h("div", {}, pill(h, u.state, u.state === "failed" ? "bad" : "warn"),
@@ -520,7 +550,7 @@ export async function harnessPage(ui, name, tab0) {
       ? h("div", { class: "card" },
         h("h2", {}, "Update log"),
         events.map((e) => h("p", { class: "muted small" },
-          String(e.at).slice(0, 16).replace("T", "") + " · " + (e.by || "the runner") +
+          fmtAt(e.at) + " · " + whoOf(e.by) +
           " · " + e.image + " " + e.from + " → " + e.to + " · " + e.state +
           (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : ""))))
       : null;

@@ -157,6 +157,14 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 	// The version the image carries now is what the event's "from" says;
 	// it is read before the build, because the swap replaces it.
 	from := r.imageVersion(image)
+	// A rollback restores the previous image, so its event and state name
+	// that version, not the version the request carried.
+	to := version
+	if rollback && r.cfg.HarnessPrev != nil {
+		if v, ok := r.cfg.HarnessPrev(image); ok {
+			to = v
+		}
+	}
 	r.updateMu.Lock()
 	if st, ok := r.updates[image]; ok && (st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting) {
 		r.updateMu.Unlock()
@@ -180,7 +188,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: err.Error(), At: time.Now()}
 			r.updates[image] = st
 			r.recordUpdateLocked(HarnessUpdateEvent{
-				At: st.At, By: by, Image: image, From: from, To: version,
+				At: st.At, By: by, Image: image, From: from, To: to,
 				State: HarnessUpdateFailed, Reason: err.Error(), Rollback: rollback,
 			})
 			r.updateMu.Unlock()
@@ -202,7 +210,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 				r.updateMu.Lock()
 				r.updates[image] = st
 				r.recordUpdateLocked(HarnessUpdateEvent{
-					At: st.At, By: by, Image: image, From: from, To: version,
+					At: st.At, By: by, Image: image, From: from, To: to,
 					State: HarnessUpdateFailed, Reason: herr.Error(), Rollback: rollback,
 				})
 				r.updateMu.Unlock()
@@ -213,7 +221,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			if n == 0 {
 				break
 			}
-			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: fmt.Sprintf("waits for %d running jobs", n), At: time.Now()}
+			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: updateWaitDetail(n, r.waitingSessions(image)), At: time.Now()}
 			r.updateMu.Lock()
 			r.updates[image] = st
 			r.updateMu.Unlock()
@@ -227,17 +235,17 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			st := HarnessUpdate{State: HarnessUpdateFailed, Detail: serr.Error(), At: time.Now()}
 			r.updates[image] = st
 			r.recordUpdateLocked(HarnessUpdateEvent{
-				At: st.At, By: by, Image: image, From: from, To: version,
+				At: st.At, By: by, Image: image, From: from, To: to,
 				State: HarnessUpdateFailed, Reason: serr.Error(), Rollback: rollback,
 			})
 			r.updateMu.Unlock()
 			r.notify(st)
 			return
 		}
-		st := HarnessUpdate{State: HarnessUpdateReady, Detail: version, At: time.Now()}
+		st := HarnessUpdate{State: HarnessUpdateReady, Detail: to, At: time.Now()}
 		r.updates[image] = st
 		r.recordUpdateLocked(HarnessUpdateEvent{
-			At: st.At, By: by, Image: image, From: from, To: version,
+			At: st.At, By: by, Image: image, From: from, To: to,
 			State: HarnessUpdateReady, Rollback: rollback,
 		})
 		// The next job sees the manifest the new image carries; the jobs
@@ -256,17 +264,57 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 }
 
 // jobsUsingImage counts the jobs that boot from an image and are not
-// finished with it: provisioning or running.
+// finished with it: provisioning, running or waiting for a message. A
+// waiting session's VM is booted from the image, so the swap waits for it.
 func (r *Runner) jobsUsingImage(image string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := 0
 	for _, j := range r.jobs {
-		if (j.State == StateProvisioning || j.State == StateRunning) && j.spec.Image == image {
+		if jobBootsImage(j, image) {
 			n++
 		}
 	}
 	return n
+}
+
+// waitingSessions counts the sessions that wait for a message: they boot
+// from the image like the running ones, and a person must end them before
+// the swap, so the detail names them.
+func (r *Runner) waitingSessions(image string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, j := range r.jobs {
+		if j.State == StateWaiting && j.spec.Image == image {
+			n++
+		}
+	}
+	return n
+}
+
+// jobBootsImage reports whether a job's VM boots from the image and is not
+// finished with it.
+func jobBootsImage(j *job, image string) bool {
+	return (j.State == StateProvisioning || j.State == StateRunning || j.State == StateWaiting) && j.spec.Image == image
+}
+
+// updateWaitDetail is what the swap says while it waits: how many jobs
+// still boot from the image, and how many of them are sessions a person
+// must end.
+func updateWaitDetail(total, waiting int) string {
+	d := fmt.Sprintf("waits for %d %s", total, pluralN(total, "job", "jobs"))
+	if waiting > 0 {
+		d += fmt.Sprintf(" (%d %s waiting for you)", waiting, pluralN(waiting, "session", "sessions"))
+	}
+	return d
+}
+
+func pluralN(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // holdLease is one image's hold: when it went on and when it ends. A hold

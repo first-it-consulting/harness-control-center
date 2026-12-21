@@ -242,7 +242,7 @@ func TestHarnessUpdateWaitsAndHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}}
-	if st := readState(t, events, "waiting"); !strings.Contains(st.Detail, "waits for 1 running jobs") {
+	if st := readState(t, events, "waiting"); !strings.Contains(st.Detail, "waits for 1 job") {
 		t.Fatalf("the waiting state says %q", st.Detail)
 	}
 
@@ -357,6 +357,114 @@ func TestHarnessUpdateEventLog(t *testing.T) {
 	}
 	if !strings.Contains(e.Reason, "checksum mismatch") {
 		t.Fatalf("the failed entry wears %q, not the reason", e.Reason)
+	}
+}
+
+// A rollback's event names the version it restores, not the version the
+// request carried: the log says 2.1.353 → 2.1.352, not 2.1.353 → 2.1.353.
+func TestHarnessUpdateRollbackEventNamesRestored(t *testing.T) {
+	gate := make(chan updateResult, 1)
+	events := make(chan HarnessUpdate, 8)
+	r, err := New(Config{
+		HarnessUpdateEvents: events,
+		Provider:            &fakeProvider{},
+		Images:              []string{"claude-code"},
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code", Version: "2.1.353"}},
+		},
+		HarnessPrev: func(string) (string, bool) { return "2.1.352", true },
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			res := <-gate
+			return res.entries, "staging", res.err
+		},
+		HarnessSwap: func(string, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, "ada", true); err != nil {
+		t.Fatal(err)
+	}
+	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.352"}}}
+	readState(t, events, "ready")
+	got := r.Status().HarnessUpdateEvents
+	if len(got) != 1 {
+		t.Fatalf("the log holds %d entries, want 1: %v", len(got), got)
+	}
+	e := got[0]
+	if e.From != "2.1.353" || e.To != "2.1.352" || e.State != "ready" || !e.Rollback {
+		t.Fatalf("the entry is %+v, want 2.1.353 → 2.1.352 / ready / rollback", e)
+	}
+}
+
+// A session that waits for a message still boots from the image, so the
+// swap waits for it too; the detail says so, in the singular where there is
+// one job, and names the sessions a person must end.
+func TestJobsUsingImageCountsWaiting(t *testing.T) {
+	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.jobs["j1"] = &job{Job: Job{ID: "j1", State: StateWaiting}, spec: sandbox.Spec{Image: "claude-code"}}
+	r.jobs["j2"] = &job{Job: Job{ID: "j2", State: StateRunning}, spec: sandbox.Spec{Image: "claude-code"}}
+	if n := r.jobsUsingImage("claude-code"); n != 2 {
+		t.Fatalf("a waiting and a running session count %d, want 2", n)
+	}
+	if w := r.waitingSessions("claude-code"); w != 1 {
+		t.Fatalf("waitingSessions is %d, want 1", w)
+	}
+}
+
+func TestUpdateWaitDetail(t *testing.T) {
+	cases := []struct {
+		total, waiting int
+		want           string
+	}{
+		{1, 1, "waits for 1 job (1 session waiting for you)"},
+		{2, 0, "waits for 2 jobs"},
+		{3, 1, "waits for 3 jobs (1 session waiting for you)"},
+		{1, 0, "waits for 1 job"},
+	}
+	for _, c := range cases {
+		if got := updateWaitDetail(c.total, c.waiting); got != c.want {
+			t.Fatalf("updateWaitDetail(%d,%d) = %q, want %q", c.total, c.waiting, got, c.want)
+		}
+	}
+}
+
+// The version a job runs with is read when its VM boots, not when it was
+// submitted: a job held across a swap starts on the version the swap left.
+func TestJobRuntimeVersionStampedAtProvisioning(t *testing.T) {
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"claude-code"}, MaxConcurrent: 1,
+		Harnesses: map[string][]HarnessVersion{"claude-code": {{Name: "claude-code", Version: "2.1.352"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	if err := r.HoldImage("claude-code", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The update swaps while the job is held: the manifest moves on.
+	r.harnessMu.Lock()
+	r.cfg.Harnesses["claude-code"] = []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}
+	r.harnessMu.Unlock()
+	r.ReleaseImage("claude-code")
+	j := waitState(t, r, id, StateSucceeded)
+	if j.RuntimeVersion == nil || j.RuntimeVersion.Version != "2.1.353" {
+		t.Fatalf("the job records %+v, want 2.1.353 (the version at provisioning)", j.RuntimeVersion)
 	}
 }
 
