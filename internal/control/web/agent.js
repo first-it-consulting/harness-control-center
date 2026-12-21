@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, jobDot, plainState } from "./states.js";
-import { fmtCost, fmtNumber, fmtUsage, fmtWhenSecs as fmtWhenSecsDefault, money, usageTitle } from "./format.js";
+import { fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, moneyEngine, moneyFixed, numEngine, usageTitle } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
@@ -894,7 +894,7 @@ export function agentView(deps, opts) {
         {
           key: "usage", label: "Usage",
           render: (j) => (j.usage
-            ? h("span", { class: "nowrap", title: usageTitle(j.usage) }, fmtUsage(j.usage))
+            ? h("span", { class: "nowrap", title: usageTitle(j.usage) }, fmtUsageEngine(j.usage))
             : h("span", {
                 class: "muted nowrap",
                 title: "No usage recorded: the job used no model, or the runner no longer has its details",
@@ -926,9 +926,6 @@ export function agentView(deps, opts) {
     const unknown = h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.");
     const reach = (hasCheck && c.reach) || { hosts: [] };
     const hosts = reach.hosts || [];
-    const budget = [];
-    if (hasCheck && c.maxCostUSD) budget.push(money(c.maxCostUSD));
-    if (hasCheck && c.maxTokens) budget.push(plural(c.maxTokens, "token"));
     panels.maydo.replaceChildren(
       // Said once, at the top: the panel describes the harness as it is
       // stored now, which someone may have edited while this run was going.
@@ -945,14 +942,16 @@ export function agentView(deps, opts) {
             (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
         hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
       section("Limits",
+        // Labelled: an unlabelled pair of numbers under "Limits" reads as
+        // what is still allowed, not as what the last run spent. The limits
+        // themselves are not repeated here in a second voice: the engine's
+        // own budget line in the Risk list says them once, the way the
+        // policy says them, and the budget card sets the spent against the
+        // limit in the same numbers.
         h("p", {}, j && j.usage
-          ? fmtNumber(j.usage.inputTokens) + " in / " + fmtNumber(j.usage.outputTokens) + " out" +
-            (j.usage.costKnown ? " (" + fmtCost(j.usage.costUSD) + ")" : "")
+          ? "Last run used " + numEngine(j.usage.inputTokens) + " in / " + numEngine(j.usage.outputTokens) + " out" +
+            (j.usage.costKnown ? " (" + moneyEngine(j.usage.costUSD, 4) + ")" : "")
           : "nothing spent yet"),
-        budget.length ? h("p", { class: "muted" }, "Limited to " + budget.join(" and ") +
-          // The cost cap only bites where the runner knows what the model
-          // costs; saying "limited to $2.50" alone would promise more.
-          (hasCheck && c.maxCostUSD ? " (the cost cap applies to models the runner has a price for)" : "") + ".") : null,
         j && j.parent ? h("p", { class: "muted" }, "Shared with the agent that started it.") : null),
       section("Risk",
         hasCheck && c.risk ? h("p", {}, badge(c.risk, c.risk, c.risk)) : unknown,
@@ -1022,12 +1021,12 @@ export function agentView(deps, opts) {
       card(h, "Budget",
         h("div", { class: "agent-budget-top" },
           h("b", { title: usageTitle(j && j.usage) },
-            fmtNumber(measured) + " tokens" + (unmeasured > 0 ? " + up to " + fmtNumber(unmeasured) + " not measured" : "")),
-          h("span", { class: "muted" }, maxTokens ? "of " + fmtNumber(maxTokens) : "no limit written")),
+            numEngine(measured) + " tokens" + (unmeasured > 0 ? " + up to " + numEngine(unmeasured) + " not measured" : "")),
+          h("span", { class: "muted" }, maxTokens ? "of " + numEngine(maxTokens) : "no limit written")),
         h("div", { class: "agent-bar" }, fill),
         h("small", { class: "muted" }, [
           maxCost
-            ? money((j && j.usage && j.usage.costKnown) ? j.usage.costUSD : 0) + " of " + money(maxCost)
+            ? moneyFixed((j && j.usage && j.usage.costKnown) ? j.usage.costUSD : 0) + " of " + moneyFixed(maxCost)
             : "no spend limit written in the agent",
           hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
         ].filter(Boolean).join(" · "))),

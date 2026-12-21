@@ -1899,6 +1899,63 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestAgentMoneyOneFormat pins the agent page's money: the engine's
+// budget line rides along in the engine's own voice, the UI does not
+// repeat the limits in a sentence of its own, the usage line says what it
+// is ("Last run used"), and every number the page wears - the usage line,
+// the runs cell, the budget card's pair - wears the engine's number
+// format, so the page and `hcc explain` tell one story in one voice.
+func TestAgentMoneyOneFormat(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [],
+  explain: ["It may reach nothing.", "Stops after 30m0s per run, or once its model has used 1,000,000 tokens (or cost $1.00, for models the runner has a price for)."],
+  maxCostUSD: 1, maxTokens: 1000000, trigger: "" };
+const job = { id: "s1", harness: "my agent", runner: "r", state: "waiting", session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z",
+  usage: { inputTokens: 35220, outputTokens: 1185, costKnown: true, costUSD: 0.0375 } };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 0, waiting: 1 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const sessionView = () => h("div", {}, "conversation");
+const root = document.createElement("div");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {},
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const text = root.textContent;
+// The engine's budget line rides along in the engine's own voice: the page
+// tells the policy story the way the policy tells it.
+if (!text.includes("Stops after")) throw new Error("the engine's budget line is missing: " + text.slice(0, 300));
+if (!text.includes("cost $1.00")) throw new Error("the engine's money is missing: " + text.slice(0, 300));
+// The UI does not repeat the limits in a sentence of its own.
+if (text.includes("Limited to")) throw new Error("the UI repeats the limits: " + text.slice(0, 300));
+// The usage line says what it is, in the engine's number format.
+if (!text.includes("Last run used 35,220 in / 1,185 out")) throw new Error("the usage line wears no label or no engine format: " + text.slice(0, 300));
+if (!text.includes("$0.0375")) throw new Error("the usage cost is not in the engine's format: " + text.slice(0, 300));
+// The runs tab's usage cell wears the same format as the card and the engine.
+if (!text.includes("36,405 tokens")) throw new Error("the runs cell is not in the engine's format: " + text.slice(0, 400));
+// The budget card's pair wears the engine's decimal mark, two on both sides.
+if (!text.includes("$0.04 of $1.00")) throw new Error("the budget card's pair is not one format: " + text.slice(0, 400));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestAgentPageEndThenRunNowStreamsTheNewSession checks the face a person
 // meets after ending a session and starting the agent again: the page
 // follows the new run at once, the conversation is the new session's - the
@@ -7810,7 +7867,13 @@ const CHECK = {
   valid: true, name: "my agent", target: "server:hcc-dev", risk: "high",
   // The real reasons start with the verb (internal/policy/explain.go): the
   // panel prefixes "Because it ".
-  reasons: ["can connect to 2 named hosts"], explain: ["It may reach 2 addresses."], trigger: "",
+  reasons: ["can connect to 2 named hosts"],
+  // The policy engine writes its budget line whenever a budget is set, and
+  // the defaults set one: the page says the spend limit through this line,
+  // in the engine's own voice, not in a sentence of the UI's.
+  explain: ["It may reach 2 addresses.",
+    "Stops after 30m per run, or once its model has used 1,000,000 tokens (or cost $1.00, for models the runner has a price for)."],
+  trigger: "",
   reach: { hosts: [{ host: "api.example.com", ports: [443] }, { host: "*.files.example.com", ports: [443] }], private: true },
   maxCostUSD: 1.0, maxTokens: 1000000,
 };

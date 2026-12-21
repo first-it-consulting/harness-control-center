@@ -334,6 +334,44 @@ export function money(n) {
   return "$" + f(0, 2);
 }
 
+// The engine's number format: dot decimal, comma thousands separator -
+// the way internal/policy writes money and token counts in its explain
+// lines ("$1.00", "1,000,000 tokens"). The agent page quotes those lines
+// and sets the spent against the limit, so every number the page wears
+// wears the engine's format: one story, one voice, on the page that reads
+// the engine's words. The rest of the UI keeps the owner's number format.
+export function numEngine(n) {
+  if (typeof n !== "number" || !isFinite(n)) return String(n);
+  return n.toLocaleString("en-US");
+}
+
+// moneyEngine is a price in the engine's format with the decimals asked
+// for: two on the budget card's pair, four where usage carries them.
+export function moneyEngine(n, decimals) {
+  const r = typeof n === "number" && isFinite(n) ? Math.round(n * 1e6) / 1e6 : 0;
+  const d = typeof decimals === "number" ? decimals : 2;
+  return "$" + r.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+// moneyFixed is the budget card's pair money: the engine's format with two
+// decimals on both sides, so the card and the explain text beside it wear
+// one decimal mark ("$0.00 of $1.00", never "$0 of $1.00").
+export function moneyFixed(n) {
+  return moneyEngine(n, 2);
+}
+
+// fmtUsageEngine is fmtUsage in the engine's number format: the agent page
+// wears it in the runs tab, beside the engine's explain lines and the
+// budget card, so one page wears one format.
+export function fmtUsageEngine(u) {
+  if (!u) return "—";
+  const un = u.unmeasured || 0;
+  let out = numEngine(u.inputTokens + u.outputTokens - un) + " tokens";
+  if (un > 0) out += " + up to " + numEngine(un) + " not measured";
+  if (u.costKnown) out += " (" + moneyEngine(u.costUSD, 4) + ")";
+  return out;
+}
+
 // plural counts in the words the tables wear: the number, the word, and
 // the s only when there is more than one.
 export function plural(n, word) {
