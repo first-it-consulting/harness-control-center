@@ -68,7 +68,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 		// the script's own tail goes to the runner's log and nowhere else.
 		raw := tailOf(string(out))
 		switch {
-		case strings.Contains(string(out), "needs Docker"):
+		case strings.Contains(string(out), "needs Docker"), strings.Contains(string(out), "Cannot connect to the Docker daemon"):
 			return "", nil, errors.New("docker is not running; start Docker Desktop and try again")
 		case strings.Contains(string(out), "CHECKSUM MISMATCH"):
 			return "", nil, &runner.UpdateBuildError{

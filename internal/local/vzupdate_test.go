@@ -175,16 +175,19 @@ exit 1`, "the downloaded package does not match the registry's checksum; nothing
 		{`#!/bin/sh
 echo "make: *** [image] Error 1"
 exit 2`, "the image build failed (exit status 2); see the runner log"},
+		{`#!/bin/sh
+echo "Cannot connect to the Docker daemon at unix:///x. Is the docker daemon running?"
+exit 1`, "docker is not running; start Docker Desktop and try again"},
 	}
 	for _, c := range cases {
 		root := t.TempDir()
 		script := fakeScript(t, c.script)
 		_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false)
-		var be *runner.UpdateBuildError
-		if !errors.As(err, &be) || be.Mapped != c.want {
+		if err == nil || err.Error() != c.want {
 			t.Fatalf("the failure wears %v, want %q", err, c.want)
 		}
-		if be.Raw == "" {
+		var be *runner.UpdateBuildError
+		if errors.As(err, &be) && be.Raw == "" {
 			t.Fatalf("the failure keeps no raw tail: %+v", be)
 		}
 	}
