@@ -163,17 +163,13 @@ else
 			rm -rf /tmp/scratch && cp -a $t /tmp/scratch
 			args=""
 			for f in $files; do args="$args $cat/files/$f"; done
-			# A cached tree is verified deeply: a real install (no scripts)
-			# reads every file's signature, which --simulate does not. A
-			# fresh fetch is checked as before, by simulation alone.
-			if echo " $seeded " | grep -q " $p "; then
-				mode="--no-scripts"
-			else
-				mode="--simulate"
-			fi
+			# Every package is verified deeply, fresh or cached: a real
+			# install (no scripts) reads each file's signature, which
+			# --simulate does not. This closes the gap at build time, on top
+			# of the guest's own apk check.
 			# shellcheck disable=SC2086 # file names contain no spaces
-			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache "$mode" --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
-				if [ "$mode" = "--no-scripts" ]; then
+			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache --no-scripts --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
+				if echo " $seeded " | grep -q " $p "; then
 					# A cached tree that no longer verifies: drop it and stop.
 					rm -rf "/apkcache/$p"
 					bad_cache="$p"
