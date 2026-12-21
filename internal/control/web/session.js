@@ -9,7 +9,7 @@ const WHO = { agent: "agent", user: "You", system: "system", supervisor: "superv
 import { TERMINAL } from "./states.js";
 import { renderMarkdown } from "./markdown.js";
 import { ask, endNowLabel, endTurnChoice } from "./ask.js";
-import { fmtCost, fmtNumber } from "./format.js";
+import { moneyFixed, numEngine } from "./format.js";
 
 // The row a person's words wear: the body face and the "You" label, no
 // clock - a console line carries none, and the run's prompt has no moment
@@ -252,29 +252,53 @@ export function sessionView(deps, jobPath, job, opts) {
     // instead of the metered tokens: the estimate is what is happening now,
     // the meter only knows what the request already charged for.
     const tail = thinking && thinking.tokens
-      ? " · thinking (≈" + fmtNumber(thinking.tokens) + " tokens)"
-      : " · " + fmtNumber(usage ? (usage.inputTokens || 0) + (usage.outputTokens || 0) : 0) + " tokens";
+      ? " · thinking (≈" + numEngine(thinking.tokens) + " tokens)"
+      : " · " + numEngine(usage ? (usage.inputTokens || 0) + (usage.outputTokens || 0) : 0) + " tokens";
     return h("p", { class: "session-working muted", "aria-live": "polite" },
       "The agent is working",
       h("span", { class: "working-dots", "aria-hidden": "true" }, "…"),
       " ", elapsedText(), tail);
   }
 
-  // A turn that thinks for two minutes without a word may be stuck in its
-  // reasoning - the model server's endless-thinking case, where the stream
-  // keeps carrying estimates and never a sentence. The row then says so and
-  // offers the way out: the same End now that cancels a running turn.
-  const STUCK_MS = 2 * 60 * 1000;
-  function isStuck() {
-    if (!thinking || !thinking.tokens || !thinking.since) return false;
-    const since = new Date(thinking.since).getTime();
-    return !isNaN(since) && Date.now() - since >= STUCK_MS;
+  // What the working row says while the model is quiet, in three states.
+  // Before the turn's first token a local model may still be loading, so the
+  // page waits calmly and warns only after five minutes, worded for loading.
+  // Once tokens flow, thinking at length is work and not a hang: the page
+  // shows a calm hint past two minutes. Only tokens that stopped moving for
+  // a minute may wear the yellow "stuck in its reasoning" warning.
+  const LONG_THINK_MS = 2 * 60 * 1000;
+  const STUCK_MS = 60 * 1000;
+  const FIRST_TOKEN_MS = 5 * 60 * 1000;
+  const ago = (when) => {
+    const t = new Date(when).getTime();
+    return isNaN(t) ? 0 : Date.now() - t;
+  };
+
+  function stuckRow(what) {
+    return h("p", { class: "session-stuck" }, what,
+      h("button", { class: "pill-hit", type: "button", onclick: endSession }, "End now"));
   }
 
-  function stuckRow() {
-    return h("p", { class: "session-stuck" },
-      "No answer for 2 minutes — the model may be stuck in its reasoning.",
-      h("button", { class: "pill-hit", type: "button", onclick: endSession }, "End now"));
+  // quietRows is the line under the working row for a silent turn, or null
+  // when nothing should be said (thinking that is flowing and not yet long).
+  function quietRows() {
+    if (thinking && thinking.tokens) {
+      if (ago(thinking.at) >= STUCK_MS) {
+        return stuckRow("No progress for a minute — the model may be stuck in its reasoning.");
+      }
+      if (ago(thinking.since) >= LONG_THINK_MS) {
+        return h("div", { class: "info-box" },
+          h("div", {}, "Still thinking — " + numEngine(thinking.tokens) +
+            " tokens so far. This model thinks at length before it answers; it is working."),
+          h("div", {}, h("button", { class: "button", type: "button", onclick: endSession }, "End now")));
+      }
+      return null;
+    }
+    if (startedAt && ago(startedAt) >= FIRST_TOKEN_MS) {
+      return stuckRow("No answer for 5 minutes — the model may still be loading or its server is unreachable.");
+    }
+    return h("p", { class: "muted" },
+      "Waiting for the model's first token — a local model may still be loading.");
   }
 
   // What the log is showing, so a state flip can retire the working row at
@@ -294,7 +318,8 @@ export function sessionView(deps, jobPath, job, opts) {
     if (events.length === 0) {
       if (working) {
         kids.push(workingRow());
-        if (isStuck()) kids.push(stuckRow());
+        const quiet = quietRows();
+        if (quiet) kids.push(quiet);
       } else if (!promptText) {
         kids.push(h("p", { class: "muted" }, "Nothing said yet."));
       }
@@ -311,8 +336,8 @@ export function sessionView(deps, jobPath, job, opts) {
       h("dt", {}, "Model"), h("dd", {}, job.model || "-"),
       h("dt", {}, "State"), h("dd", {}, badge(state)),
       h("dt", {}, "Model usage"), h("dd", {}, usage
-        ? fmtNumber(usage.inputTokens) + " in / " + fmtNumber(usage.outputTokens) + " out" +
-          (usage.costKnown ? " (" + fmtCost(usage.costUSD) + ")" : "")
+        ? numEngine(usage.inputTokens) + " in / " + numEngine(usage.outputTokens) + " out" +
+          (usage.costKnown ? " (" + moneyFixed(usage.costUSD) + ")" : "")
         : "-"));
   }
 

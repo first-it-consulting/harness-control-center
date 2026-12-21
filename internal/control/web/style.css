@@ -1397,6 +1397,9 @@ dialog .form-stack > p.note { margin: 0; }
 /* A turn stuck in its reasoning: the warning line and its way out, in the
    waiting colour so it reads as "this needs you", not as a crash. */
 .session-stuck { margin: 0; color: var(--warn); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+/* The calm blue box the session wears while a model thinks at length: the
+   same blue the rest of the UI uses for hints, so a long turn reads as work. */
+.info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 10px 14px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 @keyframes hcc-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }

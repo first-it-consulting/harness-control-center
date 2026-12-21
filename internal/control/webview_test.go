@@ -864,6 +864,101 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// sessionMount is the live session view on a stub runner: the clock is the
+// test's, the timers are the test's to tick, and the job is a mutable object
+// the test shapes before mounting.
+const sessionMount = `
+const REAL_NOW = Date.now();
+let NOW = REAL_NOW;
+globalThis.Date = class extends Date { static now() { return NOW; } };
+const ticks = [];
+globalThis.setInterval = (fn) => { ticks.push(fn); return ticks.length; };
+globalThis.clearInterval = () => {};
+globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
+const JOB = { id: "j1", state: "running", started: iso(30000) };
+const api = async (method, path) => {
+  if (path.startsWith("/api/jobs/j1/session")) return { events: [] };
+  if (path === "/api/jobs/j1") return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), remote: false, pollTimeoutMs: 50 };
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const has = (el, text) => (el.textContent || "").includes(text);
+const withClass = (el, cls) => walk(el).find((c) => String(c.className || "").split(" ").includes(cls));
+const mount = () => sessionView(deps, "/api/jobs/j1", JOB);
+const step = async (i) => { ticks[i](); await new Promise((r) => setTimeout(r, 0)); };
+`
+
+// TestSessionRisingThinkingShowsBlueHint pins the long-thinking case the
+// user met: thinking tokens rising for over two minutes is work, not a hang.
+// The page wears the calm blue hint and no yellow warning.
+func TestSessionRisingThinkingShowsBlueHint(t *testing.T) {
+	runViewTest(t, sessionMount+`
+JOB.thinking = { tokens: 35461, at: iso(5000), since: iso(150000) };
+const root = mount();
+const box = withClass(root, "info-box");
+if (!box) throw new Error("rising thinking for over two minutes shows no blue hint");
+if (!has(box, "Still thinking")) throw new Error("the hint does not say it is thinking: " + box.textContent);
+if (!has(box, "35,461")) throw new Error("the hint does not carry the token count: " + box.textContent);
+if (withClass(root, "session-stuck")) throw new Error("rising thinking wears the yellow warning");
+const end = walk(box).find((b) => b.tagName === "button");
+if (!end || has(end, "End now") === false) throw new Error("the hint offers no End now");
+if (String(end.className || "").includes("pill-hit")) throw new Error("the hint's End now wears the warning style");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestSessionStuckWarningOnNoProgress pins the warning's one case: tokens
+// that stopped moving for a minute. Only then may the page say stuck.
+func TestSessionStuckWarningOnNoProgress(t *testing.T) {
+	runViewTest(t, sessionMount+`
+JOB.thinking = { tokens: 35461, at: iso(70000), since: iso(90000) };
+const root = mount();
+const warn = withClass(root, "session-stuck");
+if (!warn) throw new Error("a minute without progress shows no warning");
+if (!has(warn, "stuck in its reasoning")) throw new Error("the warning is not worded for a stuck turn: " + warn.textContent);
+if (withClass(root, "info-box")) throw new Error("a stalled turn still wears the calm hint");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestSessionThinkingCountWearsOneFormat pins the number: the thinking
+// count and the budget card on the same page wear the engine's format, not
+// the owner's locale, so one page never shows two shapes of a number.
+func TestSessionThinkingCountWearsOneFormat(t *testing.T) {
+	runViewTest(t, sessionMount+`
+applyPrefs({ rev: 0, numberFormat: "de" });
+JOB.thinking = { tokens: 10971, at: iso(1000), since: iso(1000) };
+const root = mount();
+const text = root.textContent || "";
+if (!text.includes("10,971")) throw new Error("the thinking count is not in the engine's format: " + text);
+if (text.includes("10.971")) throw new Error("the thinking count wears the owner's locale: " + text);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestSessionWaitingForFirstToken pins the phase before any token: a local
+// model may still be loading, so the page waits calmly for five minutes and
+// only then warns - worded for loading and an unreachable server, not for a
+// stuck turn.
+func TestSessionWaitingForFirstToken(t *testing.T) {
+	runViewTest(t, sessionMount+`
+const root = mount();
+if (!has(root, "Waiting for the model's first token")) throw new Error("the waiting phase says nothing: " + (root.textContent || ""));
+if (withClass(root, "session-stuck")) throw new Error("the waiting phase warns too early");
+NOW += 310000;
+await step(0);
+const warn = withClass(root, "session-stuck");
+if (!warn) throw new Error("five minutes of nothing shows no warning");
+if (!has(warn, "loading")) throw new Error("the warning is not worded for loading: " + warn.textContent);
+if (has(root, "Waiting for the model's first token")) throw new Error("the calm line stayed under the warning");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
 // TestAgentGoneJobSaysNoLongerOnRunner pins G: a job the runner has cleared
 // must not be shown as the last job read. Falling back to it would mount a
 // stale session and fetch its conversation, which 404s - the lead saw the
@@ -2362,9 +2457,9 @@ console.log("OK");
 
 // TestSessionViewThinkingRowAndStuckHint pins the sign of life for a turn the
 // runtime reports as thinking: the working row wears the reasoning estimate
-// instead of the metered tokens, and two minutes of thinking without a word
-// adds the stuck line and its way out, which asks the same three-way question
-// as End session on a running turn.
+// instead of the metered tokens, and two minutes of thinking whose tokens
+// still move wears the calm blue hint - not a warning - whose End now asks
+// the same three-way question as End session on a running turn.
 func TestSessionViewThinkingRowAndStuckHint(t *testing.T) {
 	runViewTest(t, `
 const { sessionView } = await import(new URL("__SESSION_JS__"));
@@ -2384,14 +2479,17 @@ await new Promise((r) => setTimeout(r, 10));
 if (!hasText(log, "thinking (≈2,300 tokens)")) throw new Error("a thinking turn should wear the estimate: " + log.textContent);
 if (hasText(log, "10,971 tokens")) throw new Error("the metered count must give way to the estimate: " + log.textContent);
 if (hasText(log, "No answer for 2 minutes")) throw new Error("a fresh turn is not stuck: " + log.textContent);
-// Two minutes of thinking with no word: the stuck line and its way out.
+// Two minutes of thinking whose tokens still move: the calm hint, not a
+// warning, and its End now still asks the three-way.
 thinking = { tokens: 4571, at: new Date().toISOString(), since: new Date(Date.now() - 3 * 60 * 1000).toISOString() };
 await timers[1]();
 await timers[0]();
 await new Promise((r) => setTimeout(r, 10));
-if (!hasText(log, "No answer for 2 minutes")) throw new Error("two minutes of thinking should say so: " + log.textContent);
-const btn = [...log.querySelectorAll(".pill-hit")].find((b) => b.textContent.trim() === "End now");
-if (!btn) throw new Error("the stuck row has no End now button: " + log.textContent);
+if (hasText(log, "No answer for 2 minutes")) throw new Error("a turn whose thinking still moves is not stuck: " + log.textContent);
+const box = [...log.querySelectorAll(".info-box")][0];
+if (!box || !hasText(box, "Still thinking")) throw new Error("two minutes of moving thinking should wear the calm hint: " + log.textContent);
+const btn = [...box.querySelectorAll(".button")].find((b) => b.textContent.trim() === "End now");
+if (!btn) throw new Error("the hint has no End now button: " + log.textContent);
 btn.click();
 await new Promise((r) => setTimeout(r, 10));
 if (!asked || !asked.textContent.includes("The agent is in the middle of a turn.")) {
@@ -3088,7 +3186,7 @@ const root = sessionView(deps, "/api/runners/r/jobs/j1",
 await timers[0]();
 const log = root.childNodes[0].childNodes[1];
 let rows = log.childNodes;
-if (rows.length !== 2) throw new Error("want the prompt row and the working row, got " + rows.length);
+if (rows.length !== 3) throw new Error("want the prompt row, the working row and the waiting line, got " + rows.length);
 const first = rows[0];
 if (!String(first.className).split(" ").includes("user")) {
   throw new Error("the prompt row does not wear the person's face: " + first.className);
@@ -3100,9 +3198,13 @@ if (!first.textContent.includes("write me a poem")) throw new Error("the prompt 
 if (first.childNodes[0].childNodes.length !== 1) {
   throw new Error("the prompt row wears a clock: " + first.childNodes[0].childNodes.length);
 }
-// The sign of life still rides under the prompt while the agent works.
+// The sign of life still rides under the prompt while the agent works, and
+// under it the calm line for a turn whose first token has not arrived.
 if (!String(rows[1].className).includes("session-working")) {
   throw new Error("the working row is gone: " + rows[1].className);
+}
+if (!hasText(rows[2], "Waiting for the model's first token")) {
+  throw new Error("the waiting line is gone: " + rows[2].textContent);
 }
 // The agent's words arrive under the prompt, and the prompt stays first.
 events = [{ seq: 1, at: "2026-12-02T00:00:00Z", kind: "text", author: "agent", text: "hello" }];
