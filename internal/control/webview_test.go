@@ -9328,6 +9328,344 @@ console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
 }
 
+// TestRunnersUpdateWaitsWithHonestWords pins the words the list wears for
+// a runner with a waiting session: the pill and its tooltip say the session
+// waits for a person, not on the work; the question names the person's own
+// action first; the row menu's guard counts the same honest way. The cancel
+// and the denied stop act nothing on the ssh runner and on the Mac's own;
+// only the confirmed stop ends the jobs on purpose, and then the update
+// takes the runner - the install for the ssh one, the Mac's own setup for
+// the local one.
+func TestRunnersUpdateWaitsWithHonestWords(t *testing.T) {
+	runViewTest(t, `
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const { runnersView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+globalThis.location = { hash: "" };
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+// The ref is what /api/runners?status=false carries; the localUpdate is the
+// Control Center's own news and rides on the runner's view, as fillLocal
+// puts it, never on the ref.
+const refs = [{ name: "build-12", ssh: "b" }, { name: "home" }];
+const statuses = {
+  "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 2, waiting: 1, queued: 0, maxConcurrent: 4, schedules: 0, version: "v0.1.5", lastContact: ago(1) } },
+  "home": { name: "home", localUpdate: "v0.1.6", status: { target: "local", running: 2, waiting: 1, queued: 0, maxConcurrent: 2, schedules: 0, version: "v0.1.5", lastContact: ago(1) } },
+};
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: ["b"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  if (path === "/api/local") return { ready: true, registered: true, socket: "", setup: { running: false, steps: [] } };
+  if (path === "/api/local/setup" && method === "POST") return {};
+  if (path === "/api/runners/build-12/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/build-12/install") return { running: false, error: "" };
+  if (path.endsWith("/kill") && method === "POST") return {};
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + path);
+};
+const said = [];
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+let pollFn = null;
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: (ms, fn) => { pollFn = fn; },
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const rowOf = (name) => rows().find((tr) => text(tr).includes(name));
+const pillOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("update-pill"));
+
+// The pill says the session waits for a person, not on the work.
+const wait = pillOf("build-12");
+if (!wait || wait.textContent.trim() !== "update waits: 2 jobs (1 running, 1 waiting)") {
+  throw new Error("the waiting pill is not honest: " + (wait ? wait.textContent : "none"));
+}
+if (!(wait.getAttribute("title") || "").includes("1 running and 1 session waiting for you on build-12")) {
+  throw new Error("the pill's tooltip is not honest: " + wait.getAttribute("title"));
+}
+
+// One dialog element serves ask and askChoice, so the last shown one is the
+// current one, and its first child says which it is: a box for the choice,
+// the question's own paragraph for the yes/no.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+const cur = () => shown[shown.length - 1];
+const isChoice = () => Boolean(cur() && cur().childNodes[0] && cur().childNodes[0].tagName === "div");
+const choiceButtons = () => cur().childNodes[cur().childNodes.length - 1].childNodes;
+const clickChoice = async (label) => {
+  if (!isChoice()) throw new Error("no choice dialog is open: " + text(cur()));
+  const b = [...choiceButtons()].find((x) => x.textContent === label);
+  if (!b) throw new Error("the choice has no " + label + ": " + choiceButtons().map((x) => x.textContent).join("|"));
+  b.click();
+  await tick(30);
+};
+const clickYesNo = async (yes) => {
+  if (isChoice()) throw new Error("a choice dialog wears the yes/no's place: " + text(cur()));
+  const row = cur().childNodes[cur().childNodes.length - 1].childNodes;
+  (yes ? row[0] : row[1]).click();
+  await tick(30);
+};
+
+const wantQ = "This runner has 1 running and 1 session waiting for you. Updating restarts it and would end them. Answer or end a waiting session on its page, or stop them and update.";
+wait.fire("click");
+await tick(30);
+if (!isChoice()) throw new Error("the waiting pill opened no choice dialog");
+if (!text(cur()).includes(wantQ)) throw new Error("the question is not honest: " + text(cur()).slice(0, 300));
+if (choiceButtons().map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
+  throw new Error("the dialog's ways out are: " + choiceButtons().map((b) => b.textContent).join("|"));
+}
+if (document.activeElement !== choiceButtons()[1]) throw new Error("the keyboard lands on the destructive button");
+// Cancel keeps the jobs: nothing is stopped, nothing is updated.
+choiceButtons()[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("/kill") || c.includes("/install"))) {
+  throw new Error("the cancel acted: " + calls.join("; "));
+}
+// The denied stop keeps the jobs too.
+wait.fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+if (!text(cur()).includes("Stop 2 jobs on build-12 and update it to v0.1.6?")) {
+  throw new Error("the stop confirmation is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("/kill"))) throw new Error("the denied stop stopped jobs: " + calls.join("; "));
+// The confirmed stop ends them on purpose, and the update runs.
+wait.fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+if (!calls.includes("POST /api/runners/build-12/kill")) throw new Error("the confirmed stop did not stop: " + calls.join("; "));
+if (!calls.some((c) => c.includes("build-12/install"))) throw new Error("the update did not run: " + calls.join("; "));
+
+// The row menu's own guard wears the same honest count: the menu's update
+// is the plain yes, and its No keeps the jobs.
+const menuOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("row-menu"));
+menuOf("home").click();
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the row menu did not open");
+const updItem = byTag(pop, "button").find((b) => b.textContent === "Update runner");
+if (!updItem) throw new Error("the local runner's menu has no Update runner");
+updItem.click();
+await tick(30);
+const wantGuard = "Jobs are running or queued on home (1 running and 1 session waiting for you). Updating restarts the runner and would end them. Update anyway?";
+if (!text(cur()).includes(wantGuard)) throw new Error("the row menu's guard is not honest: shown=" + shown.length + " all=" + JSON.stringify(shown.map((d) => text(d).slice(0, 70))) + " want=" + JSON.stringify(wantGuard) + " got=" + JSON.stringify(text(cur())).slice(0, 500));
+await clickYesNo(false);
+if (calls.some((c) => c.includes("home/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the guard's No acted: " + calls.join("; "));
+}
+
+// The Mac's own runner wears the same pill and the same question, and the
+// same ways out: the cancel and the denied stop act nothing, and the
+// confirmed stop ends the jobs and then updates the Mac's own runner.
+const homeWait = pillOf("home");
+if (!homeWait || homeWait.textContent.trim() !== "update waits: 2 jobs (1 running, 1 waiting)") {
+  throw new Error("the local runner's pill is not honest: " + (homeWait ? homeWait.textContent : "none"));
+}
+homeWait.fire("click");
+await tick(30);
+if (!isChoice()) throw new Error("the local pill opened no choice dialog");
+if (!text(cur()).includes(wantQ)) throw new Error("the local pill does not ask the honest question: " + text(cur()).slice(0, 300));
+choiceButtons()[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("home/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the local cancel acted: " + calls.join("; "));
+}
+pillOf("home").fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+if (!text(cur()).includes("Stop 2 jobs on home and update it to v0.1.6?")) {
+  throw new Error("the local stop confirmation is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("home/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the local denied stop acted: " + calls.join("; "));
+}
+pillOf("home").fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+await tick(30);
+if (!calls.includes("POST /api/runners/home/kill")) throw new Error("the local stop did not stop: " + calls.join("; "));
+if (!calls.includes("POST /api/local/setup")) throw new Error("the local update did not run: " + calls.join("; "));
+
+// Both attempts answer and stand down: no pill wears an update that is
+// done, and the notices say the versions the runners got.
+await tick(3000);
+if (pillOf("build-12")) throw new Error("the finished ssh update wears a pill");
+if (pillOf("home")) throw new Error("the finished local update wears a pill");
+if (!said.some((m) => m.includes("Updated build-12 to v0.1.6"))) throw new Error("the ssh update wears no notice: " + said.join(" | "));
+if (!said.some((m) => m.includes("Updated home to v0.1.6"))) throw new Error("the local update wears no notice: " + said.join(" | "));
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
+// TestRunnerPageUpdateWaitsWithHonestWords pins the Mac's own runner's page
+// with a waiting session: the header's pill and button wear the honest
+// count, the status card says the session waits for a person instead of
+// counting it among the running jobs, and the update asks the same question
+// as the ssh paths - updateLocal's own askChoice and stop. The cancel and
+// the denied stop act nothing, the plain update question's cancel keeps the
+// setup from running, and only the whole way through does the setup run.
+func TestRunnerPageUpdateWaitsWithHonestWords(t *testing.T) {
+	runViewTest(t, `
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+globalThis.location = { hash: "" };
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const home = { name: "home", localUpdate: "v0.1.6",
+  status: { target: "local", running: 2, waiting: 1, queued: 0, maxConcurrent: 2, schedules: 0,
+    version: "v0.1.5", lastContact: ago(1), images: ["claude-code"] } };
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: [] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners/home") return home;
+  if (path === "/api/runners") return [home];
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners/home/settings") return {
+    settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+      retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+      minScheduleInterval: "15m", pricing: {}, toolsDeny: [] },
+    bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+  if (path === "/api/runners/home/kill" && method === "POST") return {};
+  if (path === "/api/local/setup" && method === "POST") return {};
+  throw new Error("unexpected " + path);
+};
+const said = [];
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+let pollFn = null;
+const ui = { h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: (ms, fn) => { pollFn = fn; },
+  fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+  plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+await runnerView(ui, "home");
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const warnPill = () => byTag(root, "button").find((b) => (b.className || "").split(" ").includes("pill") && (b.className || "").split(" ").includes("warn"));
+const updBtn = () => byTag(root, "button").find((b) => (b.textContent || "").trim() === "Update runner");
+// The header wears the honest count, as the list does.
+const wait = warnPill();
+if (!wait || wait.textContent.trim() !== "update waits: 2 jobs (1 running, 1 waiting)") {
+  throw new Error("the header's waiting pill is not honest: " + (wait ? wait.textContent : "none"));
+}
+if (!(wait.getAttribute("title") || "").includes("1 running and 1 session waiting for you on home")) {
+  throw new Error("the pill's tooltip is not honest: " + wait.getAttribute("title"));
+}
+// While jobs run the update is not the easy yes.
+if (!updBtn() || (updBtn().className || "").split(" ").includes("primary")) {
+  throw new Error("the update is the easy yes while jobs run: " + (updBtn() ? updBtn().className : "none"));
+}
+// The status card says the session waits for a person: it is not one of
+// the running jobs, and the card never disagrees with the pill.
+if (!text(root).includes("1 running + 1 waiting for you")) {
+  throw new Error("the status card does not say the session waits: " + text(root).slice(0, 400));
+}
+// One dialog element serves ask and askChoice, so the last shown one is the
+// current one, and its first child says which it is: a box for the choice,
+// the question's own paragraph for the yes/no.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+const cur = () => shown[shown.length - 1];
+const isChoice = () => Boolean(cur() && cur().childNodes[0] && cur().childNodes[0].tagName === "div");
+const choiceButtons = () => cur().childNodes[cur().childNodes.length - 1].childNodes;
+const clickChoice = async (label) => {
+  if (!isChoice()) throw new Error("no choice dialog is open: " + text(cur()));
+  const b = [...choiceButtons()].find((x) => x.textContent === label);
+  if (!b) throw new Error("the choice has no " + label + ": " + choiceButtons().map((x) => x.textContent).join("|"));
+  b.click();
+  await tick(30);
+};
+const clickYesNo = async (yes) => {
+  if (isChoice()) throw new Error("a choice dialog wears the yes/no's place: " + text(cur()));
+  const row = cur().childNodes[cur().childNodes.length - 1].childNodes;
+  (yes ? row[0] : row[1]).click();
+  await tick(30);
+};
+const wantQ = "This runner has 1 running and 1 session waiting for you. Updating restarts it and would end them. Answer or end a waiting session on its page, or stop them and update.";
+// The pill asks the same question as the list's, and Cancel acts nothing.
+wait.fire("click");
+await tick(30);
+if (!isChoice()) throw new Error("the waiting pill opened no choice dialog");
+if (!text(cur()).includes(wantQ)) throw new Error("the question is not honest: " + text(cur()).slice(0, 300));
+if (choiceButtons().map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
+  throw new Error("the dialog's ways out are: " + choiceButtons().map((b) => b.textContent).join("|"));
+}
+if (document.activeElement !== choiceButtons()[1]) throw new Error("the keyboard lands on the destructive button");
+choiceButtons()[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the cancel acted: " + calls.join("; "));
+}
+// The button wears the same question, and the denied stop acts nothing.
+updBtn().fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+if (!text(cur()).includes("Stop 2 jobs on home and update it to v0.1.6?")) {
+  throw new Error("the stop confirmation is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the denied stop acted: " + calls.join("; "));
+}
+// The confirmed stop ends the jobs, and then the plain question answers the
+// setup - and its cancel keeps the update from running.
+updBtn().fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+await tick(30);
+if (!calls.includes("POST /api/runners/home/kill")) throw new Error("the stop did not stop: " + calls.join("; "));
+if (!text(cur()).includes("Update the runner on this Mac to v0.1.6?")) {
+  throw new Error("the plain update question is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("/api/local/setup"))) throw new Error("the plain cancel acted: " + calls.join("; "));
+// The whole way through: the stop, then yes to the update, and the setup runs.
+updBtn().fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+await tick(30);
+await clickYesNo(true);
+await tick(30);
+if (!calls.includes("POST /api/local/setup")) throw new Error("the update did not run: " + calls.join("; "));
+if (!said.some((m) => m.includes("Updating the runner on this Mac"))) throw new Error("the update wears no notice: " + said.join(" | "));
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
 // TestRunnerDetailTabsAndSaveBar checks the runner's own page: the five
 // tabs with the runs count, the settings cards with the save bar under
 // them, the deny card moving to the Blocked tools tab and back, and the

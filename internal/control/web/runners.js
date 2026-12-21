@@ -174,35 +174,58 @@ export function runnerActions(ui, r, pending, after) {
 }
 
 // jobCounts is what a restart would end on a runner: the jobs running and
-// the jobs queued behind them, as the runner itself counts them.
+// the jobs queued behind them, as the runner itself counts them. The waiting
+// count rides along: the runner puts a session that waits for a person
+// inside its running count, and the words here must tell the two apart.
 function jobCounts(st) {
-  return st && !st.killed ? { running: st.running || 0, queued: st.queued || 0 } : { running: 0, queued: 0 };
+  return st && !st.killed
+    ? { running: st.running || 0, queued: st.queued || 0, waiting: st.waiting || 0 }
+    : { running: 0, queued: 0, waiting: 0 };
 }
 
-// jobCountsText is that count in words, both numbers: "2 running, 1 queued",
-// or "2 running" when nothing waits behind. The pill's tooltip and the
-// question wear it, so the numbers on a row never disagree.
+// jobCountsText is that count in words, the numbers apart: "2 running, 1
+// queued", or "1 running and 1 session waiting for you". A session that
+// waits waits on the person, not on the work, so it wears its own word and
+// the pill and the question never call it running.
 function jobCountsText(c) {
-  return c.running + " running" + (c.queued ? ", " + c.queued + " queued" : "");
+  const working = Math.max(0, c.running - c.waiting);
+  const parts = [];
+  if (working) parts.push(working + " running");
+  if (c.queued) parts.push(c.queued + " queued");
+  if (!c.waiting) return parts.length ? parts.join(", ") : "0 running";
+  const wait = c.waiting + (c.waiting === 1 ? " session waiting for you" : " sessions waiting for you");
+  return parts.length ? parts.join(", ") + " and " + wait : wait;
 }
 
 // waitingPill is the pill's own words: the total a restart would end, with
 // the breakdown in parentheses - "3 jobs (2 running, 1 queued)". The pill
 // owns its count, so a reader cannot take it for the runner's load beside
-// it, and the total is the number the restart actually ends.
+// it, and the total is the number the restart actually ends. A session that
+// waits for a person wears its own word in the breakdown too.
 function waitingPill(c) {
   const total = c.running + c.queued;
-  if (!c.queued) return total + (total === 1 ? " job" : " jobs") + " running";
-  return total + " jobs (" + c.running + " running, " + c.queued + " queued)";
+  const working = Math.max(0, c.running - c.waiting);
+  const parts = [];
+  if (working) parts.push(working + " running");
+  if (c.waiting) parts.push(c.waiting + " waiting");
+  if (c.queued) parts.push(c.queued + " queued");
+  if (!c.waiting && !c.queued) return total + (total === 1 ? " job" : " jobs") + " running";
+  return total + (total === 1 ? " job" : " jobs") + (parts.length ? " (" + parts.join(", ") + ")" : "");
 }
 
 // updateWaitingQuestion is the sentence the update waits behind: what a
-// restart would end, and the two ways out of waiting. The list and the
-// runner's own page wear the same words, and the words say both numbers -
-// a pill that said "3 jobs running" hid the one that was queued.
+// restart would end, and the ways out of waiting. The list and the runner's
+// own page wear the same words, and the words say both numbers - a pill that
+// said "3 jobs running" hid the one that was queued. A session that waits
+// for a person does not finish on its own until its idle timeout, so the
+// question names the person's own action first: answer or end it on its
+// page, or stop the jobs on purpose.
 export function updateWaitingQuestion(c) {
+  const tail = c.waiting
+    ? " Answer or end a waiting session on its page, or stop them and update."
+    : " Wait until they finish, or stop them first.";
   return "This runner has " + jobCountsText(c) +
-    ". Updating restarts it and would end them. Wait until they finish, or stop them first.";
+    ". Updating restarts it and would end them." + tail;
 }
 
 // updateWaitingStop is the confirmation before jobs are stopped on
@@ -219,13 +242,27 @@ export function updateWaitingStop(name, up, waiting) {
 const needsSudoPassword = (msg) => /sudo needs your password|exit status 96/.test(String(msg || ""));
 
 // updateLocal restarts the Mac's own runner with this Control Center's
-// version. It asks first: a restart ends every job on the runner.
+// version. It asks first: a restart ends every job on the runner. With jobs
+// on it the question is the pill's own - the same words, the same two ways
+// out - so the local path and the ssh paths offer one rule in one shape;
+// a cancel keeps the jobs and tries nothing.
 async function updateLocal(ui, r, after) {
   const { h: _h, api, say, fail } = ui;
   const st = r.status;
-  if (st && st.running + st.queued > 0) {
-    fail(new Error("Jobs are running or queued on " + r.name + ". Updating restarts it and would end them: wait until they finish, or stop them first."));
-    return;
+  const c = jobCounts(st);
+  const waiting = c.running + c.queued;
+  if (waiting > 0) {
+    const pick = await askChoice(updateWaitingQuestion(c),
+      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
+    if (pick !== "Stop them and update") return;
+    if (!(await ask(updateWaitingStop(r.name, r.localUpdate, waiting)))) return;
+    try {
+      await api("POST", "/api/runners/" + encodeURIComponent(r.name) + "/kill");
+      say("Stopping every job on " + r.name + ".");
+    } catch (err) {
+      fail(err);
+      return;
+    }
   }
   if (!(await ask("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay."))) return;
   try {
@@ -448,8 +485,10 @@ export async function runnersView(ui) {
     // elsewhere (a retry after a failure); the waiting pill asks its own
     // question, and stopping the jobs on purpose answers it.
     if (!stopping && st && st.running + st.queued > 0) {
-      const ok = await ask("Jobs are running or queued on " + name + " (" + st.running + " running, "
-        + st.queued + " waiting). Updating restarts the runner and would end them. Update anyway?");
+      // The same words as the pill's: a session that waits for a person is
+      // not a queued job, and the guard must not call it one.
+      const ok = await ask("Jobs are running or queued on " + name + " (" + jobCountsText(jobCounts(st))
+        + "). Updating restarts the runner and would end them. Update anyway?");
       if (!ok) return;
     }
     const local = Boolean(r.localUpdate) || !r.ssh;
@@ -962,10 +1001,14 @@ export async function runnerView(ui, name, tab0) {
         h("div", { class: "error-box" }, r.error)),
       st && h("dl", { class: "facts" },
         h("dt", {}, "State"), h("dd", {}, statePill(h, r)),
-        // Both counts, labeled: "2 running + 1 queued" cannot be misread
-        // as one number the way "2 running, 1 queued" can.
+        // Every count, labeled: "2 running + 1 queued" cannot be misread
+        // as one number the way "2 running, 1 queued" can, and a session
+        // that waits for a person wears its own word here as it wears it on
+        // the pill, so the card and the pill never disagree.
         h("dt", {}, "Jobs"), h("dd", {},
-          st.running + " running" + (st.queued ? " + " + st.queued + " queued" : "")),
+          Math.max(0, st.running - (st.waiting || 0)) + " running"
+            + (st.waiting ? " + " + st.waiting + " waiting for you" : "")
+            + (st.queued ? " + " + st.queued + " queued" : "")),
         h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
         h("dt", {}, "Tool mirror"), h("dd", {}, mirrorText(st)),
         h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),
@@ -1021,6 +1064,10 @@ export async function runnerView(ui, name, tab0) {
     const waiting = c.running + c.queued;
     const up = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
     if (!waiting || !up) return;
+    // The Mac's own runner wears the same question inside updateLocal, so
+    // the local path hands itself to it whole: asking here first and then
+    // letting updateLocal ask again would ask the person twice.
+    if (r.localUpdate) { await doUpdate(); return; }
     const pick = await askChoice(updateWaitingQuestion(c),
       [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
     if (pick !== "Stop them and update") return;
