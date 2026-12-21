@@ -271,6 +271,11 @@ func TestSchedulesReportTheLastRunsFate(t *testing.T) {
 	if got.LastJob == "" || got.LastJobState == "" || got.LastJobGone {
 		t.Fatalf("the kept run's fate is wrong: %+v", got)
 	}
+	// The job leaves queued on the runner's own goroutine; the blocked
+	// provider holds it at running. Wait for that state, then read the
+	// fate and the job once: the two reads see one state, not a transition.
+	waitState(t, e.r, got.LastJob, StateRunning)
+	got = e.sched(s.ID)
 	if j, _ := e.r.Get(got.LastJob); string(j.State) != got.LastJobState {
 		t.Errorf("LastJobState = %q, want the job's %q", got.LastJobState, j.State)
 	}
