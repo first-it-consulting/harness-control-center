@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -31,6 +32,24 @@ func TestRunInvalidSpecExitsNonZero(t *testing.T) {
 	}
 	if strings.Contains(out, "Risk:") || strings.Contains(out, "Started job") {
 		t.Errorf("an invalid spec explained or started a run:\n%s", out)
+	}
+}
+
+// A file that cannot be read is missing, not invalid: the line says
+// cannot read, on all three commands that take a file.
+func TestMissingFileSaysCannotRead(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope.yaml")
+	for _, cmd := range []string{"run", "validate", "explain"} {
+		code, _, stderr := runCLI(cmd, missing)
+		if code != exitInvalid {
+			t.Fatalf("%s: exit %d, want %d", cmd, code, exitInvalid)
+		}
+		if !strings.Contains(stderr, "cannot read "+missing) || !strings.Contains(stderr, "no such file or directory") {
+			t.Errorf("%s: stderr lacks the cannot-read line:\n%s", cmd, stderr)
+		}
+		if strings.Contains(stderr, "is not valid:") {
+			t.Errorf("%s: a missing file is called invalid:\n%s", cmd, stderr)
+		}
 	}
 }
 

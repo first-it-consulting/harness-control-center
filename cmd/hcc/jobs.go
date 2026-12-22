@@ -76,7 +76,7 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	data, e, err := load(pos[0])
 	if err != nil {
-		printInvalid(stderr, pos[0], err)
+		loadInvalid(stderr, "run", pos[0], err)
 		return exitInvalid
 	}
 	c, err := conn.client()
