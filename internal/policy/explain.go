@@ -386,6 +386,9 @@ func (e *Engine) Explain() []string {
 		default:
 			line += " It may think as much as " + HarnessDisplayName(s.Runtime) + " decides (they count toward the budget)."
 		}
+		if m.Effort != "" {
+			line += " It works at " + m.Effort + " effort: how hard it reasons per answer, which costs more the higher the level."
+		}
 		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
 			line += " UNENCRYPTED: prompts, code and the credential cross the network in clear text."
 		}

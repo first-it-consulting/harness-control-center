@@ -9,6 +9,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
@@ -526,5 +527,31 @@ func TestResolveAppliesEffortDefault(t *testing.T) {
 	resolveHarnessDefaults(h, HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode}}})
 	if h.Spec.Model.Effort != "" {
 		t.Errorf("effort = %q, want none", h.Spec.Model.Effort)
+	}
+}
+
+// The effort level is part of what the run does, so hcc explain says it:
+// the level the harness asks for, and nothing when it asks for none.
+func TestExplainShowsEffort(t *testing.T) {
+	cat := HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode, Effort: "xhigh"}}}
+	h := resolveHarness(t)
+	if !resolveHarnessDefaults(h, cat) {
+		t.Fatal("the effort default was not applied")
+	}
+	eng, err := policy.New(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	explained := strings.Join(eng.Explain(), "\n")
+	if !strings.Contains(explained, "at xhigh effort") {
+		t.Errorf("the explanation does not name the effort:\n%s", explained)
+	}
+	h = resolveHarness(t)
+	eng, err = policy.New(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(eng.Explain(), "\n"), "effort") {
+		t.Errorf("a harness with no effort level grew an effort line:\n%s", strings.Join(eng.Explain(), "\n"))
 	}
 }
