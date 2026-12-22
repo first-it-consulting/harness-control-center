@@ -1,7 +1,7 @@
 GO       ?= go
 FUZZTIME ?= 30s
 
-.PHONY: all build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner ui-snap
+.PHONY: all handover build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner ui-snap
 
 all: check build
 
@@ -116,3 +116,7 @@ check: lint test vuln
 
 clean:
 	rm -rf bin dist coverage.out
+
+# The handover check: drives the real app end to end (config tmp/handover.yaml).
+handover:
+	node hack/handover/handover.mjs

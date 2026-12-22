@@ -1,0 +1,31 @@
+# Example handover config. Copy it to tmp/handover.yaml (outside git) and
+# fill in your own machine; the real file must never be committed.
+# Required: url, ccDir, bin, runner, model.
+
+# The Control Center to drive, and the directory it serves from (the
+# handover gets its login link with "<bin> control open -dir <ccDir> -print"
+# and never prints it). A CC on 127.0.0.1:7878 is refused unless the run
+# says --users-cc.
+url: http://127.0.0.1:7899
+ccDir: /home/me/hcc/cc-state
+bin: /home/me/hcc/bin/hcc
+
+# The runner the throwaway agents run on, as the Runners page names it.
+runner: box-a
+
+# The model every handover agent uses, and how the sandbox reaches it:
+# the endpoint, its host, its port, and the credential the runner brokers
+# for that host.
+model: example/model-name
+modelEndpoint: http://modelhost.example:11234
+modelHost: modelhost.example
+modelPort: 11234
+modelCredential: modelhost
+
+# Optional. An ssh runner for the update step (runs only with --ssh-update).
+sshRunner: ""
+# Optional. An MCP server for the MCP step: name plus a plugin the runner
+# has installed, or a URL. Without them the step reports SKIPPED.
+mcpServer: ""
+mcpPlugin: ""
+mcpUrl: ""
