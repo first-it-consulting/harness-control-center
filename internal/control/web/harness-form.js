@@ -5,6 +5,7 @@ import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
 import { fmtNumber, numEngine } from "./format.js";
 import { EFFORT_LEVELS } from "./levels.js";
+import { formCheck, parseNumber, trim } from "./validate.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -229,6 +230,24 @@ function changed(ed, rerender) {
 // refuse says so under the field at once and keeps Save dead.
 const NAME_RE = /^[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?$/;
 
+// A field the server would refuse blocks Save until it is fixed, so a person
+// is not left clicking a dead button. Several fields can be bad at once, so
+// the block is a SET of keys (the name, each number path) and Save unlocks
+// only when the set is empty - the save bar's own setBlocked is a single
+// boolean, so it is driven from this aggregate.
+function recomputeBlock(ed) {
+  const blocked = !!(ed.blockers && ed.blockers.size > 0);
+  if (ed.bar) ed.bar.setBlocked(blocked);
+  // Standalone (no bar): Save is the head button, gated by the server check.
+  // Fold the client block into it so a bad field locks it too.
+  if (ed.saveBtn) ed.saveBtn.disabled = !(ed.check && ed.check.valid) || blocked;
+}
+function setBlock(ed, key, on) {
+  if (!ed.blockers) ed.blockers = new Set();
+  if (on) ed.blockers.add(key); else ed.blockers.delete(key);
+  recomputeBlock(ed);
+}
+
 function validateName(ed) {
   const name = get(ed.doc, "metadata.name") || "";
   const ok = NAME_RE.test(name);
@@ -238,7 +257,7 @@ function validateName(ed) {
       ? "Give the agent a name."
       : "Names are 1-63 lowercase letters, digits or '-', starting and ending with a letter or digit.");
   }
-  if (ed.bar) ed.bar.setBlocked(!ok);
+  setBlock(ed, "name", !ok);
   return ok;
 }
 
@@ -272,7 +291,8 @@ function showCheck(ed, c) {
   ed.check = c;
   ed.ui.set(ed.panel, ...(ed.ui.checkBlock ? ed.ui.checkBlock(c) : defaultCheckBlock(ed.ui, c)));
   ed.runBtn.disabled = !c.valid;
-  ed.saveBtn.disabled = !c.valid;
+  // A client field-block stays in force even while the server check re-runs.
+  recomputeBlock(ed);
 }
 
 // --- the YAML view's tools ---
@@ -624,8 +644,45 @@ function text(ed, path, attrs, transform = (v) => v) {
   return el;
 }
 
+// A number field is a plain text box, not type=number: a number box silently
+// throws away what it cannot parse (typing "e" leaves an empty field, so the
+// person sees no error and the form looks fine until Save fails), whereas a
+// text box keeps their keystrokes, shows why it is refused, and refuses to
+// save until fixed. The value stored is the parsed number (grouping stripped),
+// so what the field checked is exactly what the file carries.
 function number(ed, path, attrs) {
-  return text(ed, path, { type: "number", step: "any", ...attrs }, (v) => (v === undefined ? undefined : Number(v)));
+  const { h } = ed.ui;
+  const el = h("input", { autocomplete: "off", name: path, type: "text", inputmode: "numeric", ...attrs, value: get(ed.doc, path) ?? "" });
+  const errId = path.replace(/[^a-z0-9]+/gi, "-") + "-err";
+  let err = null;
+  el.addEventListener("input", () => {
+    const t = trim(el.value);
+    if (t !== el.value) el.value = t; // trim a pasted " 8000 " where it is shown
+    const msg = formCheck(path, el.value);
+    if (msg) {
+      if (!err) {
+        err = h("p", { class: "field-error", id: errId });
+        const lab = el.closest && el.closest("label");
+        if (lab) lab.appendChild(err);
+      }
+      err.hidden = false;
+      err.textContent = msg;
+      el.classList.add("invalid");
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", errId);
+      setBlock(ed, "num:" + path, true);
+      put(ed.doc, path, undefined);
+    } else {
+      if (err) err.hidden = true;
+      el.classList.remove("invalid");
+      el.setAttribute("aria-invalid", "false");
+      setBlock(ed, "num:" + path, false);
+      const n = parseNumber(path, el.value);
+      put(ed.doc, path, el.value.trim() === "" || Number.isNaN(n) ? undefined : n);
+    }
+    changed(ed);
+  });
+  return el;
 }
 
 function select(ed, path, options, attrs = {}, rerender = false) {
@@ -1084,7 +1141,7 @@ function limits(ed) {
           help(h, "How many processor cores the sandbox gets. A runner with fewer cores than this cannot take the job.")),
         h("label", {}, "Memory", select(ed, "spec.sandbox.memoryMiB", [["", "Default (" + l.defaults.memoryMiB + " MiB)"], ...MEMORY.map((m) => [m, m >= 1024 ? m / 1024 + " GiB" : m + " MiB"])]),
           help(h, "How much memory the sandbox has. A job that needs more than this fails.")),
-        h("label", {}, "Results it can hand back (MiB)", number(ed, "spec.sandbox.diskMiB", { min: "1", max: String(l.maxDiskMiB), step: "1", placeholder: String(l.defaults.diskMiB) }),
+        h("label", {}, "Results it can hand back (MiB)", number(ed, "spec.sandbox.diskMiB", { min: "256", max: String(l.maxDiskMiB), step: "1", placeholder: String(l.defaults.diskMiB) }),
           help(h, "Files the agent leaves in its work folder are returned when it finishes, up to this size.")))),
   ];
 }
@@ -1846,13 +1903,13 @@ function supervising(ed) {
     h("h3", {}, "Watching over others"),
     watchesLine(ed),
     help(h, "Leave this empty unless this agent is meant to watch over other agents. The agents it watches are the saved agents that name it as their supervisor and fit the same runner; they start with it."),
-    h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "0", max: "50", step: "1", placeholder: "0 (it starts nothing)" }),
+    h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "1", max: "50", step: "1", placeholder: "leave empty for the default (5)" }),
       help(h, "How many runs of the agents it supervises one run of this agent may start in total.")),
     checkbox(ed, "It may answer its agents' approvals", approveOn, (on) => {
       put(ed.doc, "spec.supervise.approve.enabled", on || undefined);
       changed(ed, true);
     }),
-    approveOn && h("label", {}, "Approvals it may answer per day", number(ed, "spec.supervise.approve.maxPerDay", { min: "1", max: "100", step: "1", placeholder: "how many in 24 hours" }),
+    approveOn && h("label", {}, "Approvals it may answer per day", number(ed, "spec.supervise.approve.maxPerDay", { min: "1", max: "500", step: "1", placeholder: "how many in 24 hours" }),
       help(h, "A rolling day: an approval counts for 24 hours after it was given. Refusals cost nothing.")),
     approveOn && help(h, "Answering approvals means acting on traffic it only read. Keep the number small, read the conversation, and take it away on the agent's page at any time."),
   ].filter(Boolean);

@@ -7737,7 +7737,7 @@ const disc = byTag(box, "details").find((d) => (d.className || "").includes("ove
 if (!disc) throw new Error("the box has no override disclosure");
 if (!has(disc, "Override for this agent only")) throw new Error("the disclosure does not say what it overrides: " + disc.textContent);
 if (disc.open !== false) throw new Error("the disclosure is open without an override");
-const ov = byTag(box, "input").find((i) => i.getAttribute("type") === "number");
+const ov = byTag(box, "input").find((i) => i.getAttribute("name") === "spec.model.thinkingTokens");
 if (!ov) throw new Error("the box has no override input");
 let inDisc = false;
 for (let n = ov; n && n !== box; n = n.parent) if (n === disc) inDisc = true;
