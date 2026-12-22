@@ -6168,6 +6168,112 @@ if (!globalThis.__upd || globalThis.__upd.runner !== "local") {
 console.log("OK");
 `
 
+// TestHarnessVersionsLeavesBuildingWhenTheRunnerFails checks the Versions
+// page follows the runner while an update is in flight, without a reload:
+// building gives way to failed and its reason, and then to the state the
+// runner reports when the build ends. The page re-reads the runners every
+// couple of seconds while any row builds, and stops when nothing builds.
+func TestHarnessVersionsLeavesBuildingWhenTheRunnerFails(t *testing.T) {
+	runViewTest(t, harnessVersionsFailBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessVersionsFailBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: [{ runner: "doomed", image: "claude-code", version: "2.1.352" },
+        { runner: "happy", image: "claude-code", version: "2.1.352" }],
+    },
+  ],
+};
+// Each runner builds once: "doomed" fails, "happy" ends ready. The page
+// must follow both without a reload.
+const reads = { doomed: 0, happy: 0 };
+const upd = (state) => state === "building"
+  ? { state: "building", phase: "fetching packages", at: new Date().toISOString() }
+  : state === "failed"
+    ? { state: "failed", detail: "docker was not found on the runner's PATH", at: new Date().toISOString() }
+    : { state: "ready", at: new Date().toISOString() };
+const stateOf = (name) => {
+  reads[name]++;
+  if (name === "doomed") return reads[name] === 1 ? "building" : "failed";
+  return reads[name] === 1 ? "building" : "ready";
+};
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") {
+    return ["doomed", "happy"].map((name) => ({
+      name, status: { target: "local", harnessUpdates: { "claude-code": upd(stateOf(name)) } },
+    }));
+  }
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (!hasText(versions, "building")) throw new Error("the row does not wear building: " + versions.textContent);
+if (!hasText(versions, "fetching packages")) throw new Error("the building row wears no phase: " + versions.textContent);
+if (!/building · fetching packages · \d+ s/.test(versions.textContent)) throw new Error("the first minute does not count in seconds: " + versions.textContent);
+// The runner reports failed on the next read; the page must follow.
+const wait = async (want, re) => {
+  for (let i = 0; i < 80; i++) {
+    const text = versions.textContent;
+    if (want(text)) return text;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("the page never reached " + re + ": " + versions.textContent);
+};
+await wait((t) => t.includes("failed") && t.includes("docker was not found on the runner's PATH"), "failed");
+// Then the other build ends and the runner reports ready; the page must
+// follow it without a reload, and no row may still wear building.
+await wait((t) => t.includes("update ready") && !t.includes("building"), "ready");
+console.log("OK");
+`
+
 // TestNetworkPageLists checks the Network page as the system's list wears
 // it: the head with its add button, the strip of numbers (policies, the
 // host names they cover, the ones in the person's own network), and the

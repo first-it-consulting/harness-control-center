@@ -62,12 +62,23 @@ function fmtAt(s) {
 // compare against the registry's newest and a re-paint does not fetch again.
 const regCache = {};
 
+// updatePoll is the one timer that re-reads the runners while an update is
+// in flight; cleared on every paint, so paints never stack timers.
+let updatePoll = null;
+
 // whoOf is who moved the image, in the log's words: the owner the Control
 // Center names reads as "you", a named operator as themselves, and a call
 // that went straight to the runner as "runner API".
 function whoOf(by) {
   if (by === "owner") return "you";
   return by || "runner API";
+}
+
+// elapsed is how long a build has run: seconds in the first minute, so the
+// page visibly moves from the click, then minutes.
+function elapsed(at) {
+  const s = Math.max(0, Math.round((Date.now() - new Date(at).getTime()) / 1000));
+  return s < 60 ? s + " s" : Math.round(s / 60) + " min";
 }
 
 function newerThan(a, b) {
@@ -525,13 +536,13 @@ export async function harnessPage(ui, name, tab0) {
             const u = updateOf(v);
             if (u && u.state === "building") {
               // A build wears its phase and how long it has run: a stalled
-              // build says where it stalled instead of looking broken. A
-              // thin bar slides under it so a long build reads as moving.
+              // build says where it stalled instead of looking broken. The
+              // first minute counts in seconds, so the page visibly moves.
+              // A thin bar slides under it so a long build reads as moving.
               return h("div", { class: "update-build" },
                 h("div", {}, pill(h, "building", "warn"),
                   u.phase ? h("span", { class: "muted small" }, " · " + u.phase) : null,
-                  h("span", { class: "muted small" }, " · " +
-                    Math.max(0, Math.round((Date.now() - new Date(u.at).getTime()) / 60000)) + " min")),
+                  h("span", { class: "muted small" }, " · " + elapsed(u.at))),
                 h("div", { class: "update-bar", "aria-hidden": "true" }, h("span", {})));
             }
             if (u && u.state !== "ready") {
@@ -607,6 +618,19 @@ export async function harnessPage(ui, name, tab0) {
         h("span", {}, "The runner fetches the new version, checks its checksum and builds a fresh sandbox image next to the old one."),
         h("span", {}, "Running jobs finish on the old version; the next run starts on the new one. The old image stays for one rollback."),
         h("span", {}, "Each run records the harness version it used, so you see it on the run page.")));
+    // A build wears its state until the runner reports otherwise. The page
+    // re-reads the runners while any update is in flight, so a build that
+    // fails leaves "building" without a reload.
+    clearTimeout(updatePoll);
+    if (vs.some((v) => (updateOf(v) || {}).state === "building")) {
+      updatePoll = setTimeout(async () => {
+        page.runners = await api("GET", "/api/runners").catch(() => page.runners);
+        paintVersions();
+      }, 2000);
+      // A test harness keeps the process alive while a timer is pending;
+      // the poll must not do that (browsers have no unref).
+      if (updatePoll && typeof updatePoll.unref === "function") updatePoll.unref();
+    }
   }
 
   function paintUsedBy() {
