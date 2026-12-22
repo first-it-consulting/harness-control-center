@@ -9202,31 +9202,30 @@ if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("stored agent")) {
 }
 
 // A harness that runs on its own is not started with a plain yes: that
-// decision needs the explicit "it runs unattended" confirmation, which lives
-// on the harness page.
+// decision needs the explicit "it runs unattended" confirmation, which opens
+// right here with the saved agent - and names a schedule that is there already.
 const withTrigger = async (method, path) => {
   if (path.startsWith("/api/harnesses/")) {
     return { yaml: "kind: Harness", check: Object.assign({}, CHECK, { trigger: "schedule" }) };
   }
   if (path === "/api/jobs") return { jobs: [], errors: {} };
-  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/schedules") return { schedules: [{ harness: "my agent", runner: "r", id: "s1", state: "active", cron: "0 7 * * *" }], errors: {} };
   if (path === "/api/approvals") return { approvals: [] };
   if (path.endsWith("/console")) return { text: "x" };
   if (path.endsWith("/jobs/job-1")) return current;
   return {};
 };
-const viewT = agentView({ ...deps, api: withTrigger },
+let asked = null;
+const viewT = agentView({ ...deps, api: withTrigger, runDialog: async (yaml, o) => { asked = { yaml, ...o }; } },
   { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
 await viewT.load();
 if (button(viewT.root, "Run now")) throw new Error("a scheduled harness offers Run now, which would add a schedule under a plain yes");
-// The Edit link also points at the harness page: the schedule link is the
-// one whose own words say schedule.
-const schedLink = walk(viewT.root).find((c) => c.tagName === "a" &&
-  String(c.getAttribute("href") || "").startsWith("#/harness/") &&
-  (c.textContent || "").toLowerCase().includes("schedule"));
-if (!schedLink) {
-  throw new Error("a scheduled harness gives no way to add its schedule where that is confirmed");
-}
+const schedBtn = button(viewT.root, "Start schedule…");
+if (!schedBtn) throw new Error("a scheduled harness gives no way to add its schedule");
+schedBtn.click();
+for (let i = 0; i < 20 && !asked; i++) await new Promise((r) => setTimeout(r, 0));
+if (!asked || asked.yaml !== "kind: Harness" || !asked.saved) throw new Error("the button does not open the confirmation with the saved agent: " + JSON.stringify(asked));
+if (!asked.warn.includes("scheduled already, on r")) throw new Error("a schedule that is there is not named: " + asked.warn);
 
 // A start is never confirmed on a check that could not be read.
 posted.length = 0;

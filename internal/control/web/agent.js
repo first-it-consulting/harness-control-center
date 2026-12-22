@@ -449,7 +449,7 @@ export function triggerWords(trigger, scheds) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake, refreshSidebar } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, runDialog, wake, refreshSidebar } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
   let description = null; // read once: the harness description rarely moves
@@ -849,6 +849,21 @@ export function agentView(deps, opts) {
     })).then((ed) => { settingsEd = ed; showActiveTab(); }, () => {});
   }
 
+  // startTrigger asks for the schedule or the loop this agent carries. A
+  // second one of the same agent is easy to add by pressing twice and hard to
+  // notice later, so the question names the one that is there.
+  async function startTrigger() {
+    if (!(await beforeRun())) return;
+    const d = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
+    if (!d || !d.yaml) {
+      say("The stored agent could not be read, so nothing was started.", true);
+      return;
+    }
+    const on = (scheds || []).filter((s) => s && (s.state === "active" || s.state === "paused"));
+    await runDialog(d.yaml, { saved: true, warn: on.length
+      ? "It is scheduled already, on " + [...new Set(on.map((s) => s.runner))].join(", ") + " (" + on[0].state + "). This adds another one beside it." : "" });
+  }
+
   // reachableRunners names the runners that are up, not killed by the kill
   // switch, and fit this agent's target - the ones Run now could start it
   // on. Empty is the only case where the page may say no runner is
@@ -876,14 +891,14 @@ export function agentView(deps, opts) {
     let runAct;
     if (c && c.valid && c.trigger) {
       // Starting a harness with a trigger adds a schedule or a loop: the
-      // runner runs it again on its own, without asking. That needs the
-      // explicit "I want it unattended" confirmation, which the harness page
-      // asks for - so this page points there instead of asking a yes/no.
+      // runner runs it again on its own, without asking. The confirmation
+      // that says so opens right here, not behind the editor's Run button.
       const words = triggerWords(c.trigger, scheds);
-      runAct = h("a", {
-        class: "button primary", href: "#/harness/" + encodeURIComponent(harness),
-        title: words.title,
-      }, words.label);
+      runAct = remote ? h("a", {
+        // A paired device may not add one; the page behind the link says so.
+        class: "button primary", href: "#/harness/" + encodeURIComponent(harness), title: words.title,
+      }, words.label)
+        : h("button", { class: "primary", type: "button", title: words.title, onclick: () => startTrigger() }, words.label);
     } else if (c && c.valid && c.offConnection) {
       // Its model's connection is switched off: the run would be
       // refused, so the button is off and the sentence is said out

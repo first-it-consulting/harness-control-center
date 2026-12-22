@@ -565,7 +565,7 @@ async function agentPage(harness, runner, id, tabHint) {
   show(root);
   // The sidebar lights this agent's own sub-row, as the mockup has it.
   shell.setActiveNav("agents", harness);
-  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun,
+  const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun, runDialog,
     // The turn ending is the sidebar's cue too: its agent row wears the
     // waiting word without waiting for the five-second agent poll. The poke
     // is guaranteed: a fetch in flight gets one more pass after it.
@@ -653,7 +653,9 @@ async function harnessView(name) {
 
 // runDialog shows exactly what will start and needs an explicit
 // confirmation; the server checks the same document again.
-async function runDialog(doc) {
+// saved says which page asks: the editor runs what stands in its form, an
+// agent's own page what is saved; warn is a sentence that page wants read first.
+async function runDialog(doc, { saved = false, warn = "" } = {}) {
   let c;
   let runners;
   try {
@@ -717,10 +719,10 @@ async function runDialog(doc) {
     name: c.name,
     runner: matched ? matched.name : c.target,
     check: c,
-    yesLabel: c.trigger ? "Add schedule" : "Start",
+    yesLabel: c.trigger === "loop" ? "Start loop" : c.trigger ? "Add schedule" : "Start",
     // What the code does today, stated plainly: the form's version is what
     // is checked and started, saved or not.
-    note: "Runs the version in this form, saved or not.",
+    note: saved ? "" : "Runs the version in this form, saved or not.",
     noRunner: matched ? null : {
       text: runners.some((r) => fitsRunner(c.target, r))
         ? "The runner this agent names (\"" + c.target + "\") refuses new jobs after Stop all."
@@ -729,6 +731,7 @@ async function runDialog(doc) {
       href: "#/harness/" + encodeURIComponent(c.name),
     },
     extra: h("div", {},
+      warn && h("div", { class: "warn-box" }, warn),
       c.trigger && h("div", { class: "warn-box" }, c.trigger === "schedule"
         ? "This adds a schedule: the runner starts it again and again on its own, without asking you, until you pause or delete it."
         : "This adds a loop: the runner starts it several times in a row on its own, without asking you."),
