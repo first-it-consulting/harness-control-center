@@ -1,6 +1,13 @@
 package egress
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func hostN(i int) string { return fmt.Sprintf("h%d.example", i) }
 
 // newErrProxy returns a proxy whose model host is "api.model", for the
 // counting rules that care which host answered.
@@ -70,8 +77,8 @@ func TestHostErrorClearedOnNextOK(t *testing.T) {
 
 func TestHostErrorConnectAndTLSCountAndClear(t *testing.T) {
 	p := newErrProxy()
-	p.noteFailure("api.any", "connect")
-	p.noteFailure("api.any", "tls")
+	p.noteFailure(context.Background(), "api.any", "connect")
+	p.noteFailure(context.Background(), "api.any", "tls")
 	e, _, ok := counts(p, "api.any")
 	if !ok || e.Count != 2 || e.Code != 0 || e.Kind != "tls" {
 		t.Fatalf("connect/TLS failures did not fold into one streak: %+v", p.HostErrors())
@@ -93,5 +100,43 @@ func TestHostErrorSinceIsFirstAndSortsByTime(t *testing.T) {
 	// Soonest-trouble first: z.host began before a.host.
 	if all[0].Host != "z.host" || all[1].Host != "a.host" {
 		t.Errorf("snapshot not ordered by since: %+v", all)
+	}
+}
+
+// A dial that fails because the job ended is not trouble with the host: the
+// cancelled context must not leave "could not be reached" on the job.
+func TestHostErrorCancellationIsNotTrouble(t *testing.T) {
+	p := newErrProxy()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the run is over
+	p.noteFailure(ctx, "api.model", "connect")
+	if got := p.HostErrors(); len(got) != 0 {
+		t.Errorf("a failure on a cancelled context must not count: %+v", got)
+	}
+}
+
+// A wildcard egress the agent fails on endlessly cannot grow the map without
+// bound: past the cap, new hosts are dropped.
+func TestHostErrorMapIsCapped(t *testing.T) {
+	p := newErrProxy()
+	for i := range maxHostErr + 10 {
+		p.noteStatus(hostN(i), 503)
+	}
+	if got := len(p.HostErrors()); got != maxHostErr {
+		t.Errorf("streaks grew past the cap: got %d, want %d", got, maxHostErr)
+	}
+}
+
+// The host name comes from the agent's CONNECT, so it is neutralised before it
+// can reach a terminal or the UI through the job.
+func TestHostErrorHostNameIsNeutralised(t *testing.T) {
+	p := newErrProxy()
+	p.noteStatus("evil\x1b[31m.host", 503)
+	he := p.HostErrors()
+	if len(he) != 1 {
+		t.Fatalf("want one entry, got %+v", he)
+	}
+	if strings.ContainsRune(he[0].Host, 0x1b) {
+		t.Errorf("an escape survived into the host name: %q", he[0].Host)
 	}
 }

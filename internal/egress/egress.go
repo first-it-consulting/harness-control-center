@@ -247,7 +247,7 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	upstream, err := p.Dial(dctx, netip.AddrPortFrom(target, uint16(port)))
 	cancel()
 	if err != nil {
-		p.noteFailure(host, "connect")
+		p.noteFailure(ctx, host, "connect")
 		p.refuse(conn, http.StatusBadGateway, "cannot connect", host, port, err)
 		return
 	}
@@ -285,6 +285,9 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 func (p *Proxy) resolveChecked(ctx context.Context, conn net.Conn, host string, port int) (netip.Addr, bool) {
 	addrs, err := p.Resolve(ctx, host)
 	if err != nil {
+		// A name that does not resolve is trouble with the host (the model
+		// endpoint gone from DNS, say), not a policy refusal — count it.
+		p.noteFailure(ctx, host, "dns")
 		p.refuse(conn, http.StatusBadGateway, "cannot resolve host", host, port, err)
 		return netip.Addr{}, false
 	}

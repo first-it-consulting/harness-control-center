@@ -62,7 +62,7 @@ func (b *broker) serve(ctx context.Context, conn net.Conn) {
 	_ = tconn.SetDeadline(time.Now().Add(headerTimeout))
 	if err := tconn.HandshakeContext(ctx); err != nil {
 		b.p.Log.Warn("egress: broker handshake failed", "job", b.p.JobID, "host", b.host, "err", err)
-		b.p.noteFailure(b.host, "tls")
+		b.p.noteFailure(ctx, b.host, "tls")
 		return
 	}
 	_ = tconn.SetDeadline(time.Time{})
@@ -140,7 +140,7 @@ func (b *broker) transport() *http.Transport {
 			// Always the checked address, whatever the request said.
 			raw, err := b.p.Dial(ctx, netip.AddrPortFrom(b.target, uint16(b.port))) //nolint:gosec // port is within 1..65535
 			if err != nil {
-				b.p.noteFailure(b.host, "connect")
+				b.p.noteFailure(ctx, b.host, "connect")
 				return nil, err
 			}
 			tc := tls.Client(raw, &tls.Config{
@@ -151,7 +151,7 @@ func (b *broker) transport() *http.Transport {
 			})
 			if err := tc.HandshakeContext(ctx); err != nil {
 				_ = raw.Close()
-				b.p.noteFailure(b.host, "tls")
+				b.p.noteFailure(ctx, b.host, "tls")
 				return nil, err
 			}
 			return tc, nil
@@ -286,7 +286,7 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 
 		resp, err := metered.RoundTrip(out)
 		if err != nil {
-			p.noteFailure(host, "connect")
+			p.noteFailure(ctx, host, "connect")
 			p.refuse(conn, http.StatusBadGateway, "upstream request failed", host, port, err)
 			return
 		}

@@ -1,11 +1,19 @@
 package egress
 
 import (
+	"context"
 	"sort"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
+
+// maxHostErr caps how many hosts carry a streak, so a wildcard egress
+// (*.example.com) an agent can fail on endlessly cannot grow the map without
+// bound. New hosts past the cap are dropped; the hosts already in trouble
+// (the ones worth showing) stay.
+const maxHostErr = 32
 
 // HostError is one host's current streak of trouble, as the proxy saw it on
 // the way to the model and back. It answers "why does a running agent look
@@ -25,6 +33,17 @@ type HostError struct {
 	Count int       `json:"count"`
 	Since time.Time `json:"since"`
 }
+
+// HostErrorReporter is what a Proxy also offers: the current host trouble
+// streaks. The runner holds the sandbox.Proxy (whose own interface is just
+// Serve) and type-asserts to this to read the streaks onto the job, without
+// the sandbox contract having to know about egress.
+type HostErrorReporter interface {
+	HostErrors() []HostError
+}
+
+// compile-time proof that the proxy is a reporter.
+var _ HostErrorReporter = (*Proxy)(nil)
 
 // countsStatus says whether a host's HTTP status counts as trouble worth
 // showing. Server-side failures (5xx) and rate limits (429) count for any
@@ -61,10 +80,17 @@ func (p *Proxy) noteStatus(host string, code int) {
 	p.noteLocked(host, code, "")
 }
 
-// noteFailure records a connect or TLS failure for host (kind is "connect"
-// or "tls"). These count for any host: a host the agent cannot reach at all
-// is trouble whatever it is. A later 2xx from that host clears it.
-func (p *Proxy) noteFailure(host, kind string) {
+// noteFailure records a connect, TLS or DNS failure for host (kind is
+// "connect", "tls" or "dns"). These count for any host: a host the agent
+// cannot reach at all is trouble whatever it is. A later 2xx clears it.
+//
+// ctx guards a false alarm: when the job ends or the agent aborts a request
+// the context is cancelled and the dial/handshake returns an error that is not
+// trouble with the host. A real dial timeout leaves ctx live and still counts.
+func (p *Proxy) noteFailure(ctx context.Context, host, kind string) {
+	if ctx.Err() != nil {
+		return
+	}
 	p.herrMu.Lock()
 	defer p.herrMu.Unlock()
 	p.noteLocked(spec.NormalizeHost(host), 0, kind)
@@ -72,7 +98,7 @@ func (p *Proxy) noteFailure(host, kind string) {
 
 // noteLocked folds one event into the per-host streak. p.herrMu must be held.
 // The newest status or failure describes the streak; the count and Since
-// accumulate from when it began.
+// accumulate from when it began. A new host past maxHostErr is dropped.
 func (p *Proxy) noteLocked(host string, code int, kind string) {
 	if p.hostErr == nil {
 		p.hostErr = make(map[string]*HostError)
@@ -81,7 +107,12 @@ func (p *Proxy) noteLocked(host string, code int, kind string) {
 		e.Code, e.Kind, e.Count = code, kind, e.Count+1
 		return
 	}
-	p.hostErr[host] = &HostError{Host: host, Code: code, Kind: kind, Count: 1, Since: time.Now()}
+	if len(p.hostErr) >= maxHostErr {
+		return
+	}
+	// The host name came from the agent's CONNECT: neutralise it before it
+	// can reach a terminal or the UI as part of the job.
+	p.hostErr[host] = &HostError{Host: safetext.Line(host), Code: code, Kind: kind, Count: 1, Since: time.Now()}
 }
 
 // HostErrors returns a snapshot of the hosts in trouble, soonest-trouble
