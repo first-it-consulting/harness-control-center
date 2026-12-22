@@ -104,6 +104,47 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestRunNowAsksBeforeReading pins the Run-now guard hook: makeAgentRunner
+// calls beforeRun before it reads the stored agent, and starts nothing when the
+// guard declines (so an unsaved-Settings prompt can persist or cancel before
+// what runs is decided).
+func TestRunNowAsksBeforeReading(t *testing.T) {
+	runViewTest(t, `
+const { makeAgentRunner } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "a", target: "local", risk: "low", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [] }, maxCostUSD: 1, maxTokens: 10 };
+let proceed = false; let asked = 0; const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [] };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false } }];
+  if (path === "/api/approvals") return { approvals: [] };
+  return {};
+};
+const mk = () => makeAgentRunner({
+  api, say: () => {}, fail: (e) => { throw e; }, harness: "a", remote: false,
+  confirmRun: async () => true, getKnown: () => null, onStarted: () => {},
+  fmtWhen: (s) => String(s), refreshSidebar: () => {},
+  beforeRun: async () => { asked += 1; return proceed; },
+}).runNow;
+
+// Declined: the guard is asked, and the stored agent is never read.
+proceed = false; calls.length = 0;
+await mk()();
+if (asked !== 1) throw new Error("beforeRun was not consulted");
+if (calls.some((c) => c.startsWith("GET /api/harnesses/"))) throw new Error("Run now read the agent after the guard declined");
+
+// Accepted: it reads on and starts.
+proceed = true; calls.length = 0;
+await mk()();
+if (!calls.some((c) => c.startsWith("GET /api/harnesses/"))) throw new Error("Run now did not read after the guard accepted");
+if (!calls.some((c) => c.startsWith("POST /api/runs"))) throw new Error("Run now did not start after the guard accepted");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestRecordViewHeadsItsFilesArtifacts pins the wording: what a run hands back
 // is its Artifacts, not "Results" - the same word the rest of the app and the
 // docs use for the files an agent produced.

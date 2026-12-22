@@ -173,7 +173,7 @@ export function agentHash(job) {
 // is the run the page would have begun. getKnown answers the job the caller
 // last saw this agent on - the page reads its own, the list reads its row.
 export function makeAgentRunner(deps) {
-  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen, refreshSidebar } = deps;
+  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen, refreshSidebar, beforeRun } = deps;
 
   // liveLine is one live run as the Run now dialog lists it: the state in
   // the words the page wears, and when it began - except a queued run,
@@ -246,6 +246,10 @@ export function makeAgentRunner(deps) {
   // runner will accept, and it shows the same explanation the harness page
   // shows before anything is confirmed.
   async function runNow() {
+    // Unsaved edits in the Settings tab: Run now would start the stored
+    // agent, silently not the edits on screen. Ask first (before the read
+    // below, so "Save and run" persists before what runs is re-read).
+    if (beforeRun && !(await beforeRun())) return;
     // Read again, here, now: what is confirmed has to be what is about to
     // run, not what a poll fetched two seconds ago.
     let d;
@@ -479,6 +483,9 @@ export function agentView(deps, opts) {
   // The form's own changes: the save bar wears them and a leave asks.
   let dirtySettings = false;
   let settingsMounted = false;
+  // The mounted Settings form, so Run now can save its edits (null until the
+  // tab is first opened).
+  let settingsEd = null;
   let firstDraw = true;
   let lastMine = [];
   // The runners' own limits, read with the rest of the page: the sentence
@@ -572,6 +579,31 @@ export function agentView(deps, opts) {
     wakePage();
   }
 
+  // beforeRun guards Run now against unsaved Settings edits: the button
+  // would start the stored agent, not the edits on screen. It asks which
+  // version to run. When a field blocks the save, "Save and run" is not
+  // offered and the dialog says why. Returns whether Run now should go on.
+  async function beforeRun() {
+    if (!dirtySettings || !settingsEd) return true;
+    const blocked = settingsEd.isBlocked();
+    const opts = blocked
+      ? [{ label: "Run the saved version", primary: true }, { label: "Cancel" }]
+      : [{ label: "Save and run", primary: true }, { label: "Run the saved version" }, { label: "Cancel" }];
+    const note = blocked
+      ? "You changed Settings, but some fields are invalid (marked in red) and cannot be saved. Run the version already saved, or cancel and fix them."
+      : "You changed Settings but have not saved. Run your changes, or the version already saved.";
+    const pick = await askChoice("Start which version of this agent?", opts, note);
+    if (!pick || pick === "Cancel") return false;
+    if (pick === "Run the saved version") return true;
+    const ok = await settingsEd.save();
+    if (!ok) {
+      say("The changes could not be saved, so nothing was started.", true);
+      return false;
+    }
+    dirtySettings = false;
+    return true;
+  }
+
   // The Run now path, shared with the All agents list's row menu: the page
   // reads its own last job for where the run would go.
   const { runNow } = makeAgentRunner({
@@ -579,6 +611,7 @@ export function agentView(deps, opts) {
     getKnown: () => known,
     onStarted,
     refreshSidebar,
+    beforeRun,
   });
 
   // load reads the page again. One at a time: a runner that answers slower
@@ -810,7 +843,7 @@ export function agentView(deps, opts) {
     }, harness, null, {
       embed: (body) => panels.settings.replaceChildren(body),
       onDirty: (d) => { dirtySettings = d; },
-    })).then(showActiveTab, () => {});
+    })).then((ed) => { settingsEd = ed; showActiveTab(); }, () => {});
   }
 
   // reachableRunners names the runners that are up, not killed by the kill

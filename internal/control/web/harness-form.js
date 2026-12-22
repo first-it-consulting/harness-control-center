@@ -162,6 +162,11 @@ export async function harnessEditor(ui, name, template, opts) {
   ed.pre = h("pre", { class: "yaml-defaults", hidden: true, "aria-label": "Agent (YAML with defaults)" });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
+  // Let the embedding page save and check the blocked state itself (the agent
+  // page's "Run now" offers "Save and run" without a round trip through a
+  // button click). save returns whether it stored the agent.
+  ed.save = () => save(ed);
+  ed.isBlocked = () => !!(ed.blockers && ed.blockers.size);
   const tabForm = h("button", { type: "button", class: embed ? undefined : "tab active", "aria-pressed": "true", onclick: () => switchMode(ed, "form") }, "Form");
   const tabYAML = h("button", { type: "button", class: embed ? undefined : "tab", "aria-pressed": "false", onclick: () => switchMode(ed, "yaml") }, "YAML");
   ed.tabs = { form: tabForm, yaml: tabYAML };
