@@ -368,17 +368,18 @@ func (l *logBuffer) watch() (<-chan string, func()) {
 }
 
 // awaitLine reads the watched lines until one carries want, or the deadline
-// passes. Waiting for the line itself is what keeps a test from racing the
-// goroutine that writes it: a hold, say, reads as gone the instant its lease
-// runs out, which is before the scheduler has woken to say so.
-func awaitLine(t *testing.T, l *logBuffer, watch <-chan string, want string, within time.Duration) {
+// passes, and hands back that line. Waiting for the line itself is what keeps
+// a test from racing the goroutine that writes it: a hold, say, reads as gone
+// the instant its lease runs out, which is before the scheduler has woken to
+// say so.
+func awaitLine(t *testing.T, l *logBuffer, watch <-chan string, want string, within time.Duration) string {
 	t.Helper()
 	deadline := time.After(within)
 	for {
 		select {
 		case line := <-watch:
 			if strings.Contains(line, want) {
-				return
+				return line
 			}
 		case <-deadline:
 			t.Fatalf("the runner never said %q; the log holds:\n%s", want, l.String())
@@ -662,6 +663,98 @@ func TestImageHoldLeaseExpires(t *testing.T) {
 	awaitLine(t, log, watch, "image hold on claude-code expired; jobs start again", 5*time.Second)
 	if h := r.ImageHoldState("claude-code"); h.Held {
 		t.Fatalf("the lease did not end itself: %+v", h)
+	}
+}
+
+// rawHandler keeps the values a runner logs exactly as it hands them. The
+// handlers the project ships (text and JSON) escape a control character
+// themselves, so a test that reads their output cannot tell a runner that
+// neutralised its value from one that leaned on the handler; this one does
+// not escape, and so sees what the runner passed.
+type rawHandler struct {
+	mu    sync.Mutex
+	attrs []slog.Attr
+	done  chan struct{}
+}
+
+func (h *rawHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *rawHandler) Handle(_ context.Context, rec slog.Record) error {
+	h.mu.Lock()
+	rec.Attrs(func(a slog.Attr) bool {
+		h.attrs = append(h.attrs, a)
+		return true
+	})
+	h.mu.Unlock()
+	select {
+	case h.done <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (h *rawHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *rawHandler) WithGroup(string) slog.Handler      { return h }
+
+func (h *rawHandler) value(name string) (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, a := range h.attrs {
+		if a.Key == name {
+			return a.Value.String(), true
+		}
+	}
+	return "", false
+}
+
+// A build failure logs the script's own tail, and the script's output can
+// carry what the request carried. A newline in it would end the log entry
+// early and forge the next one, and an escape would drive a terminal that
+// reads the log, so the runner neutralises both values itself.
+func TestHarnessUpdateBuildFailureLogsOneLine(t *testing.T) {
+	h := &rawHandler{done: make(chan struct{}, 8)}
+	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"},
+		Log: slog.New(h),
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			return nil, "", &UpdateBuildError{
+				Mapped: "the image build failed\nand a forged line",
+				Raw:    "curl: (22) the package could not be downloaded\x1b[2J\nsecond line",
+			}
+		},
+		HarnessSwap: func(string, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+
+	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, "", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-h.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the runner never logged the build failure")
+	}
+	for _, name := range []string{"reason", "output"} {
+		got, ok := h.value(name)
+		if !ok {
+			t.Fatalf("the log carries no %q field", name)
+		}
+		if strings.ContainsAny(got, "\n\r") || strings.Contains(got, "\x1b") {
+			t.Fatalf("the %q field carries a raw control character: %q", name, got)
+		}
+	}
+	// Neutralised, not dropped: the text is still there to read.
+	out, _ := h.value("output")
+	for _, want := range []string{"curl:", "second line"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the output lost %q: %q", want, out)
+		}
 	}
 }
 

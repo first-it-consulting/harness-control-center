@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 )
 
 // The errors the update door answers with: a runner without a builder,
@@ -199,10 +201,18 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		if err != nil {
 			// A build failure that knows the raw output keeps it for the
 			// runner's own log: the state and the event wear the mapped
-			// sentence, never the script's tail.
+			// sentence, never the script's tail. Both are the script's
+			// text - the mapped one can quote a line of it - and the
+			// script's text can carry what the request carried, so a
+			// newline would end the entry early and forge the next one
+			// and an escape would drive a terminal reading the log. Both
+			// are neutralised here rather than left to the handler's
+			// escaping, and the raw tail is already capped (tailOf, the
+			// last 2 KiB).
 			var be *UpdateBuildError
 			if errors.As(err, &be) {
-				r.cfg.Log.Info("harness update build failed", "image", image, "reason", be.Mapped, "output", be.Raw)
+				r.cfg.Log.Info("harness update build failed", "image", image,
+					"reason", safetext.Line(be.Mapped), "output", safetext.Line(be.Raw))
 			}
 			st := failedUpdate(r.updates[image], err.Error())
 			r.updates[image] = st
