@@ -190,12 +190,17 @@ export function makeAgentRunner(deps) {
     if (known && known.runner) return known.runner;
     const target = (c && c.target) || "";
     const all = (await get(() => api("GET", "/api/runners"), [])) || [];
-    const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
+    // A target that pins a local runner matches that runner by name; the
+    // plain "local" matches every local runner, as before.
+    const fits = (x) => x.status && (!target || (target.startsWith("local:")
+      ? x.status.target === "local" && x.name === target.slice("local:".length)
+      : x.status.target === target));
+    const fit = all.filter((x) => fits(x) && !x.status.killed);
     if (fit.length === 1) return fit[0].name;
     // Every runner that fits is stopped by the kill switch: that is not
     // "no runner fits", and the sentence says the way back instead of
     // leaving the person to guess why nothing started.
-    const stopped = all.filter((x) => x.status && x.status.killed && (!target || x.status.target === target));
+    const stopped = all.filter((x) => fits(x) && x.status.killed);
     if (!fit.length && stopped.length) {
       say((stopped.length === 1 ? "Its runner " + stopped[0].name + " refuses" : "Runners " + stopped.map((x) => x.name).join(", ") + " refuse") +
         " new jobs after Stop all: accept jobs again on the Runners page.", true);
@@ -335,6 +340,19 @@ export function agentAnswer(text) {
   return (end < 0 ? rest : rest.slice(0, end))
     .filter((l) => !isMarkerLine(l) && !isAgentDiagnostic(l))
     .join("\n").trim();
+}
+
+// deadAgent is what an address shows for an agent the library does not hold:
+// the name that is missing and a way back to the list, instead of a page
+// that draws an agent which was never made.
+export function deadAgent(deps, opts) {
+  const { h } = deps;
+  const root = opts.root;
+  root.replaceChildren(h("div", { class: "empty" },
+    h("h1", {}, "No agent named ", h("code", {}, opts.name)),
+    h("p", { class: "muted" }, "There is no agent with that name, so there is nothing to run here."),
+    h("a", { class: "button primary", href: "#/agents" }, "All agents")));
+  return root;
 }
 
 // deadLink is what an old address shows when the run behind it cannot be
@@ -490,6 +508,7 @@ export function agentView(deps, opts) {
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
   let known = null;            // the last job we managed to read
   let jobGone = false;         // the job at this address is not on the runner (it answered 404)
+  let agentGone = false;       // the library holds no harness under this name (it answered 404)
   let scheds = [];             // this harness's schedules, fetched with the rest
   let doc = null;              // the stored harness: its YAML and its check
 
@@ -544,11 +563,25 @@ export function agentView(deps, opts) {
   function settled() {
     // A job the runner has cleared has nothing left to watch, so the page
     // stops asking about it the way it stops for a finished run.
-    return jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
+    return agentGone || jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
   }
 
   async function loadOnce() {
-    doc = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
+    // The library answers 404 for a name it does not hold. That is a person
+    // at an address for an agent that was never made, not a runner out of
+    // reach: the page says so in plain words and stops, instead of drawing
+    // an agent that does not exist and offering to run it.
+    agentGone = false;
+    try {
+      doc = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
+    } catch (err) {
+      doc = null;
+      if (err && err.status === 404) agentGone = true;
+    }
+    if (agentGone) {
+      deadAgent({ h }, { root, name: harness });
+      return;
+    }
     const jobs = (await get(() => api("GET", "/api/jobs"), { jobs: [] })).jobs || [];
     const mine = jobs.filter((j) => j.harness === harness);
     const allR = await get(() => api("GET", "/api/runners"), []);

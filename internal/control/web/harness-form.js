@@ -548,8 +548,14 @@ async function remove(ed) {
 
 const targetOf = (doc) => get(doc, "spec.target") || "local";
 
-// runnersFor are the reachable runners a harness with target runs on.
-const runnersFor = (ed, target) => ed.ctx.runners.filter((r) => r.status && r.status.target === target);
+// runnersFor are the reachable runners a harness with target runs on. A
+// target that pins a local runner ("local:<name>") matches that one
+// runner by name; the plain "local" matches every local runner.
+const runnersFor = (ed, target) => ed.ctx.runners.filter((r) => {
+  if (!r.status) return false;
+  if (target.startsWith("local:")) return r.status.target === "local" && r.name === target.slice("local:".length);
+  return r.status.target === target;
+});
 
 async function loadCredentials(ed) {
   const target = targetOf(ed.doc);
@@ -645,6 +651,11 @@ function basics(ed) {
   const { h } = ed.ui;
   const targets = [...new Set(ed.ctx.runners.map((r) => r.status && r.status.target).filter(Boolean))].sort();
   if (!targets.includes("local")) targets.unshift("local");
+  // A Mac with more than one local runner offers each by name: the plain
+  // "local" means any of them, and "local:<name>" pins one. With a single
+  // local runner the plain "local" is that runner, so nothing is added.
+  const locals = ed.ctx.runners.filter((r) => r.status && r.status.target === "local");
+  if (locals.length > 1) for (const r of locals) targets.push("local:" + r.name);
   // Name first: the option wears the runner's own name from the runner
   // list and, after it, where the runner sits - "this Mac" or the ssh
   // host. The raw target is the option's value and its title, never its
@@ -652,9 +663,14 @@ function basics(ed) {
   // face tells the owner nothing about the machine they are picking.
   const target = select(ed, "spec.target", targets.map((t) => {
     const names = runnersFor(ed, t).map((r) => r.name);
-    const where = t === "local" ? "this Mac"
-      : t.startsWith("server:") ? "ssh " + t.slice("server:".length) : t;
-    return [t, (names.length > 0 ? names.join(", ") : t) + " · " + where, { title: t }];
+    // The plain "local" is a kind of runner, not one runner: its face says
+    // so and lists them, instead of reading like one long name.
+    let face;
+    if (t === "local") face = "any runner on this Mac" + (names.length ? " (" + names.join(", ") + ")" : "");
+    else if (t.startsWith("local:")) face = (names.join(", ") || t) + " · this Mac";
+    else if (t.startsWith("server:")) face = (names.join(", ") || t) + " · ssh " + t.slice("server:".length);
+    else face = t;
+    return [t, face, { title: t }];
   }), {}, true);
   target.addEventListener("change", async () => {
     await loadCredentials(ed);

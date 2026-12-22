@@ -142,6 +142,8 @@ eq(at("#/"), "home", "the empty path");
 eq(at("#/home"), "home", "#/home");
 // Deep links reach their page with their decoded parts.
 eq(at("#/agent/r1/j7/3"), "agent r1 j7 3", "a deep agent link");
+eq(at("#/run/nope"), "agent nope undefined undefined", "#/run/<name> is the agent page");
+eq(at("#/run"), "redirect #/agents", "the bare #/run goes back to the list");
 eq(at("#/agent/r%201/j%2F7"), "agent r 1 j/7 undefined", "encoded parts");
 eq(at("#/job/r/j"), "job r j", "the old job address");
 eq(at("#/runs"), "runs ", "runs without a filter");
@@ -1070,6 +1072,35 @@ await view2.load();
 if (sessionMounts.length !== 0) throw new Error("a plain run opened the session view");
 if (sessionFetches !== 0) throw new Error("a plain run fetched the session");
 if (!say(root2).includes("Console")) throw new Error("a plain run does not show the run/console view: " + say(root2).slice(0, 200));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// An address for an agent the library does not hold says so in plain words
+// and points back to the list: it must not draw an agent that was never
+// made, and must not go on reading jobs for a name that does not exist.
+func TestAgentUnknownNameSaysSo(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+let jobFetches = 0;
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) { const e = new Error("not found"); e.status = 404; throw e; }
+  if (path === "/api/jobs") { jobFetches++; return { jobs: [], errors: {} }; }
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, confirmRun: async () => true };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "nope", root });
+await view.load();
+const said = say(root);
+if (!said.includes("No agent named nope")) throw new Error("an unknown name does not say so: " + said.slice(0, 200));
+if (!said.includes("All agents")) throw new Error("an unknown name offers no way back: " + said.slice(0, 200));
+if (said.includes("Run now")) throw new Error("an unknown name still offers to run it");
+if (jobFetches !== 0) throw new Error("an unknown name still read the jobs: " + jobFetches);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
@@ -7536,7 +7567,7 @@ const doc = {
 };
 const encodies = [];
 const api = async (method, path, body) => {
-  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], harnesses: { "claude-code": [{ name: "claude-code", version: "2.1.353" }] }, tools: {} } }];
+  if (path === "/api/runners") return globalThis.__RUNNERS || [{ name: "local", status: { target: "local", images: ["claude-code"], harnesses: { "claude-code": [{ name: "claude-code", version: "2.1.353" }] }, tools: {} } }];
   if (path === "/api/providers") return { providers: [{ name: "mac-studio", type: PROVIDER_TYPE, url: "http://mac-studio.fritz.box:11234", local: true, private: true, usedBy: ["h"] }] };
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
@@ -7573,6 +7604,54 @@ await settle();
 await settle();
 if (!embedded) throw new Error("the editor did not embed");
 `
+
+// The Basics card's target picker offers every local runner by name when a
+// Mac has more than one, and picking one writes "local:<name>"; with a
+// single local runner the plain "local" is that runner and nothing is added.
+func TestHarnessFormOffersEachLocalRunner(t *testing.T) {
+	runViewTest(t, `globalThis.__RUNNERS = [
+  { name: "p1", status: { target: "local", images: ["claude-code"], tools: {} } },
+  { name: "p2", status: { target: "local", images: ["claude-code"], tools: {} } },
+];
+`+agentFormMount+`
+const targetOf = (el) => byTag(el, "select").find((s) =>
+  [...s.childNodes].some((o) => o.getAttribute("value") === "local"));
+const valuesOf = (s) => [...s.childNodes].map((o) => o.getAttribute("value"));
+
+let target = targetOf(embedded);
+if (!target) throw new Error("no target picker");
+const values = valuesOf(target);
+if (!values.includes("local:p1") || !values.includes("local:p2") || !values.includes("local")) {
+  throw new Error("the picker does not offer every local runner: " + values.join(","));
+}
+const plain = [...target.childNodes].find((o) => o.getAttribute("value") === "local");
+if (!/^any runner on this Mac \(p1, p2\)$/.test((plain.textContent || "").trim())) {
+  throw new Error("the plain local option does not read as a kind: " + plain.textContent);
+}
+target.value = "local:p2";
+fire(target, "change");
+await settle();
+await settle();
+const picked = [...targetOf(embedded).childNodes].filter((o) => o.getAttribute("selected"));
+if (picked.length !== 1 || picked[0].getAttribute("value") !== "local:p2") {
+  throw new Error("picking p2 did not write local:p2: " + JSON.stringify(valuesOf(targetOf(embedded))));
+}
+
+// The stub's decode answers the same document object every mount, so the
+// pick of the first mount is taken off before the second one reads it.
+delete doc.spec.target;
+globalThis.__RUNNERS = [{ name: "p1", status: { target: "local", images: ["claude-code"], tools: {} } }];
+let second = null;
+await harnessEditor(ui, null, "", { embed: (el) => { second = el; } });
+await settle();
+await settle();
+if (!second) throw new Error("the second mount did not embed");
+if (valuesOf(targetOf(second)).some((v) => v.startsWith("local:"))) {
+  throw new Error("a single local runner still wears named options: " + valuesOf(targetOf(second)).join(","));
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
 
 // TestAgentFormHarnessPicker pins the Basics card's harness picker: the label
 // is "Harness", the options carry the version the runner reports, and the old
@@ -7664,11 +7743,12 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
-// TestHarnessFormRunsOnNamesTheRunner pins the "Runs on" select: its
-// options name the runner from the runner list first and say where it
-// sits after it ("· this Mac", "· ssh <host>"), and the raw target lives
-// only in the option's title - never on the face, where a cut-short
-// address tells the owner nothing about the machine they are picking.
+// TestHarnessFormRunsOnNamesTheRunner pins the "Runs on" select: the
+// plain "local" reads as a kind of runner and lists them, a named local
+// runner and an ssh runner name the runner from the runner list first and
+// say where it sits after it, and the raw target lives only in the
+// option's title - never on the face, where a cut-short address tells the
+// owner nothing about the machine they are picking.
 func TestHarnessFormRunsOnNamesTheRunner(t *testing.T) {
 	runViewTest(t, `
 const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
@@ -7733,7 +7813,7 @@ if (!sel) throw new Error("the form wears no Runs on select");
 const opts = (sel.childNodes || []).filter((c) => c.tagName === "option");
 const labels = opts.map((o) => (o.textContent || "").trim());
 const titles = opts.map((o) => o.getAttribute("title"));
-if (!labels.includes("local · this Mac")) throw new Error("the local option does not name the runner: " + labels.join(" | "));
+if (!labels.includes("any runner on this Mac (local)")) throw new Error("the local option does not read as a kind: " + labels.join(" | "));
 if (!labels.includes("hcc-dev · ssh hcc-dev")) throw new Error("the remote option does not name the runner: " + labels.join(" | "));
 if (!titles.includes("server:hcc-dev") || !titles.includes("local")) throw new Error("the raw target is not in the option's title: " + titles.join(" | "));
 for (const l of labels) {

@@ -228,6 +228,9 @@ func TestBuildHarnessImageDockerMissing(t *testing.T) {
 func TestWithDockerDirsDropsEmptyAndDuplicate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// Windows reads the home from USERPROFILE, not HOME; setting both keeps
+	// the test honest on every platform.
+	t.Setenv("USERPROFILE", home)
 	old := dockerPathDirs
 	dockerPathDirs = []string{"/usr/local/bin"}
 	t.Cleanup(func() { dockerPathDirs = old })

@@ -48,7 +48,7 @@ export function crumbFor(parts) {
   if (parts[0] === "agent" && !parts[1]) parts = ["agents"];
   // One agent's page names the agent, not the word "Agent": the crumb is
   // the way back and the way around, and the name is what a person reads.
-  if (parts[0] === "agent" && parts[1]) {
+  if ((parts[0] === "agent" || parts[0] === "run") && parts[1]) {
     return [{ label: GROUP_OF.agent, href: "#/agents" }, { label: parts[1] }];
   }
   // The editor names what it edits: Agents › New agent, or Agents ›
@@ -114,6 +114,11 @@ export function resolveRoute(hash, views) {
     // (#/agent/<name>/<runner>/<id>/<tab>), so a deep link to one run
     // survives a tab switch instead of losing the run to the tab.
     agent: () => views.agent(parts[1], parts[2], parts[3], parts[4]),
+    // "#/run/<name>" is the address a person types for an agent's own page
+    // by its name. It lands there too, and the page says so in plain words
+    // when the library holds no such name; the bare "#/run" goes back to
+    // the list, as an address with nothing in it should.
+    run: () => (parts[1] ? views.agent(parts[1], parts[2], parts[3], parts[4]) : views.redirect("#/agents")),
     job: () => views.job(parts[1], parts[2]),
     // The Harnesses catalogue: the bare address lists, a name opens one, and
     // a third segment names the tab (#/harnesses/<name>/versions) so a deep

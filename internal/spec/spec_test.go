@@ -4,10 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+// targetRe is the target grammar the parser accepts, as the fuzz sees it:
+// any local runner, one named local runner, one ssh runner.
+var targetRe = regexp.MustCompile(`^(local|local:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?|server:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$`)
 
 const minimal = `
 apiVersion: hcc/v1alpha1
@@ -131,6 +136,9 @@ func TestParseRejects(t *testing.T) {
 		{"bad name", strings.Replace(minimal, "name: hello", "name: Hello_World", 1), "metadata.name"},
 		{"empty prompt", strings.Replace(minimal, "Say hello.", "'  '", 1), "spec.prompt"},
 		{"bad target", minimal + "  target: cloud\n", "spec.target"},
+		{"bad target kind", minimal + "  target: localx:p2\n", "spec.target"},
+		{"empty local name", minimal + "  target: \"local:\"\n", "spec.target"},
+		{"target with two names", minimal + "  target: local:p2:3\n", "spec.target"},
 		{"schedule and loop", minimal + "  trigger: {schedule: '* * * * *', loop: {maxIterations: 1}}\n", "mutually exclusive"},
 		{"bad cron", minimal + "  trigger: {schedule: 'every day'}\n", "cron"},
 		{"cron out of range", minimal + "  trigger: {schedule: '61 * * * *'}\n", "minute"},
@@ -164,6 +172,16 @@ func TestParseRejects(t *testing.T) {
 				t.Errorf("error = %q, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The three shapes a target wears are accepted: any local runner, one
+// named local runner, one ssh runner.
+func TestTargetGrammarAccepted(t *testing.T) {
+	for _, target := range []string{"local", "local:p2", "server:homelab-01"} {
+		if _, err := Parse([]byte(minimal + "  target: " + target + "\n")); err != nil {
+			t.Errorf("target %q was refused: %v", target, err)
+		}
 	}
 }
 
@@ -253,12 +271,21 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: true}\n"))
 	f.Add([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: notabool}\n"))
 	f.Add([]byte(minimal + "  mcp: {servers: [{name: g, command: uvx, args: [\"--registry=https://x\", \"p==1.0.0\"], cwd: \"../x\", run: agent-sandbox}]}\n"))
+	// The target grammar: a named local runner, a named server, and the
+	// shapes that are not targets at all.
+	f.Add([]byte(minimal + "  target: local:p2\n"))
+	f.Add([]byte(minimal + "  target: server:homelab-01\n"))
+	f.Add([]byte(minimal + "  target: \"local:\"\n"))
+	f.Add([]byte(minimal + "  target: local:p2:3\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		h, err := Parse(data)
 		if err != nil {
 			return
 		}
 		s := h.Spec
+		if !targetRe.MatchString(s.Target) {
+			t.Fatalf("accepted target %q", s.Target)
+		}
 		if s.Sandbox.Timeout.Duration <= 0 || s.Sandbox.Timeout.Duration > MaxTimeout {
 			t.Fatalf("accepted unbounded timeout %v", s.Sandbox.Timeout)
 		}

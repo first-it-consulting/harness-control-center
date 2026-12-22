@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"go.yaml.in/yaml/v4"
@@ -239,15 +240,54 @@ func (s *Server) applyHarnessDefaults(doc []byte) []byte {
 	return out
 }
 
+// pinLocalDoc unwinds a target that pins a local runner ("local:<name>")
+// to the plain "local" in the document the runner receives: the runner
+// keeps one comparison against its own target, and the name was already
+// settled where the runner is known. It answers false, and the document
+// as it is, when the target pins nothing or the document will not write.
+func (s *Server) pinLocalDoc(h *spec.Harness) ([]byte, bool) {
+	if _, ok := strings.CutPrefix(h.Spec.Target, "local:"); !ok {
+		return nil, false
+	}
+	h.Spec.Target = "local"
+	out, err := yaml.Marshal(h)
+	if err != nil {
+		s.log.Warn("the pinned agent could not be written; running it as it is", "error", safetext.Line(err.Error()))
+		return nil, false
+	}
+	return out, true
+}
+
 // superviseeDocs appends each member's document to the bundle the runner
 // receives, with the harness catalogue's thinking budget resolved into it, so
 // a member runs under a supervisor exactly as it would alone - the same agent
 // must not get a cap alone and no cap under a supervisor.
 func (s *Server) superviseeDocs(doc string, agents []supervisee) string {
 	for _, a := range agents {
-		doc += "\n---\n" + string(s.applyHarnessDefaults([]byte(a.doc)))
+		doc += "\n---\n" + s.memberDoc(a.doc)
 	}
 	return doc
+}
+
+// memberDoc answers one member's document for the bundle with its local
+// pin unwound: a member pinned to the runner its supervisor runs on
+// carries the plain "local", as an unpinned member already does. A member
+// pinned elsewhere never reaches here - checkMemberPins refused it.
+func (s *Server) memberDoc(doc string) string {
+	out := s.applyHarnessDefaults([]byte(doc))
+	h, err := spec.Parse(out)
+	if err != nil {
+		return string(out)
+	}
+	if _, pinned := strings.CutPrefix(h.Spec.Target, "local:"); !pinned {
+		return string(out)
+	}
+	h.Spec.Target = "local"
+	b, err := yaml.Marshal(h)
+	if err != nil {
+		return string(out)
+	}
+	return string(b)
 }
 
 // harnessCatalogView is one harness as the Harnesses page shows it.
