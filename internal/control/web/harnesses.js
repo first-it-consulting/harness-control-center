@@ -236,7 +236,8 @@ export async function harnessesView(ui) {
     paint();
     // The registry says whether all of them are behind; the list does not
     // wait for it, and says what the runners know when it does not answer.
-    await Promise.all(page.harnesses.filter((x) => !regCache[x.name]).map((x) =>
+    // A paired device may not ask it.
+    await Promise.all(page.harnesses.filter((x) => !deviceName && !regCache[x.name]).map((x) =>
       api("GET", "/api/harness-registry/" + encodeURIComponent(x.name))
         .then((rel) => { if (rel && rel.version) { regCache[x.name] = rel; paint(); } })
         .catch(() => {})));
@@ -432,7 +433,8 @@ export async function harnessPage(ui, name, tab0) {
     // the harness itself asks for nothing, so the rating says what an agent
     // adding its own permissions would inherit before it adds them.
     const riskPill = h("span", { class: "pill mute" }, "…");
-    api("POST", "/api/check", {
+    if (ui.deviceName) riskPill.hidden = true;
+    else api("POST", "/api/check", {
       yaml: "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: probe, description: probe}\nspec:\n  runtime: "
         + page.name + "\n  prompt: hi\n",
     }).then((chk) => {
@@ -473,12 +475,13 @@ export async function harnessPage(ui, name, tab0) {
           versionsCard()),
         h("aside", { class: "card" },
           h("h2", {}, "What it may do"),
-          h("p", { class: "risk-line" }, "Risk: ", riskPill),
+          ui.deviceName ? null : h("p", { class: "risk-line" }, "Risk: ", riskPill),
           h("ul", { class: "harnesses-list" },
             h("li", {}, "Runs unattended inside the sandbox; the sandbox and the agent's permissions set the limits."),
             h("li", {}, "Settings here change cost and duration, not rights."),
             h("li", {}, "Every agent may override a setting; the override shows in hcc explain.")))),
-      bar.el);
+      ui.deviceName ? null : bar.el);
+    if (ui.deviceName) for (const el of [effortSel, ...fields.map((f) => f.el)]) el.disabled = true;
   }
 
   function paintVersions() {
@@ -534,7 +537,7 @@ export async function harnessPage(ui, name, tab0) {
     // row is doing.
     const updateChip = (v) => {
       const u = updateOf(v) || {};
-      if (busyReason(v, true)) return null;
+      if (ui.deviceName || busyReason(v, true)) return null;
       if (v.version && v.version === newest) return null;
       if (u.state === "failed") {
         const reason = u.detail || "the runner gave no reason";
@@ -569,7 +572,10 @@ export async function harnessPage(ui, name, tab0) {
           h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
         h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
           h("span", { class: "muted" }, "Checks start in a later release."))));
-    if (regRel) {
+    if (ui.deviceName) {
+      // Updates start on the computer; the listener refuses the registry too.
+      set(regBox, h("span", {}, "Versions are updated on the computer the Control Center runs on."));
+    } else if (regRel) {
       renderReg(regRel);
     } else {
       api("GET", "/api/harness-registry/" + encodeURIComponent(page.name))
@@ -700,7 +706,7 @@ export async function harnessPage(ui, name, tab0) {
             kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null,
             // The older versions live under the row behind this toggle: the
             // count is what the runner says it keeps beside the live one.
-            v.prev ? h("div", {}, h("button", {
+            v.prev && !ui.deviceName ? h("div", {}, h("button", {
               type: "button", class: "link-button small", "aria-expanded": keptOpen(v) ? "true" : "false",
               onclick: () => toggleKept(v),
             }, (keptOpen(v) ? "▾ " : "▸ ") + "1 older version")) : null),
@@ -756,6 +762,7 @@ export async function harnessPage(ui, name, tab0) {
           key: "act",
           label: "",
           render: (v) => {
+            if (ui.deviceName) return null;
             const why = busyReason(v);
             return rowMenu(h, v.runner, [
               // A rebuild builds the version the image already carries: an

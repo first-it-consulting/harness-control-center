@@ -909,8 +909,8 @@ export function agentView(deps, opts) {
     const items = [];
     if (!done && j) items.push({ label: "Cancel run", fn: () => stop(j) });
     if (remote && j && j.session && !TERMINAL.has(j.state)) items.push({ label: "End session", fn: () => endFromSheet(j) });
-    items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, harness) });
-    acts.push(rowMenu(h, harness, items, { bordered: true }));
+    if (!remote) items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, harness) });
+    if (items.length) acts.push(rowMenu(h, harness, items, { bordered: true }));
     acts.push(runAct);
     // A never-run agent on a reachable runner wears no state pill: there is
     // no run to describe, and "unknown" would claim no runner answered when
@@ -922,7 +922,7 @@ export function agentView(deps, opts) {
     const warns = [];
     if (c && c.valid && c.offConnection) {
       warns.push(h("div", { class: "warn-box" }, c.offWhy, " ",
-        h("a", { href: "#/models" }, "Switch it on in Settings > Connections")));
+        h("a", { href: "#/models" }, "Switch it on at the Models page")));
     }
     if (stoppedRun) {
       warns.push(h("div", { class: "warn-box" },

@@ -120,13 +120,15 @@ export function agentsView(deps, opts) {
           getKnown: () => (a.job && a.runner ? { runner: a.runner } : null),
         }).runNow(),
       },
-      { label: "Edit", icon: "pencil", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name) + "/settings"; } },
-      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, a.name) },
+      // A paired device watches and steers: the listener refuses the rest, so
+      // its menu does not offer it.
+      ...(remote ? [] : [{ label: "Edit", icon: "pencil", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name) + "/settings"; } },
+      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, a.name) }]),
     ]);
   }
 
   const table = listTable(h, {
-    lead: newBtn,
+    lead: remote ? null : newBtn,
     search: "",
     searchPlaceholder: "Search agents…",
     filters: [

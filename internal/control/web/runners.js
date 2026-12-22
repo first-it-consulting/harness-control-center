@@ -1066,7 +1066,9 @@ export async function runnerView(ui, name, tab0) {
       connProblem,
       h("div", { class: "actions" }, saveBtn)));
   const pluginsSlot = h("div", {});
-  panels.overview.replaceChildren(connection, pluginsSlot);
+  // How the Control Center reaches a runner is changed on the computer: the
+  // listener refuses the write, so a paired device gets no form for it.
+  panels.overview.replaceChildren(...(deviceName ? [] : [connection]), pluginsSlot);
   panels.images.replaceChildren(h("div", {}));
 
   const loadSettings = () => {
