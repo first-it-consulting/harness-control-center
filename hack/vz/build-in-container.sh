@@ -19,7 +19,7 @@ MINIROOT=/cache/alpine-minirootfs-$ALPINE_VERSION-aarch64.tar.gz
 # An update build (HCC_UPDATE_IMAGE set) skips the kernel and the base: the
 # swap keeps only the image's own directory, and compiling a kernel is the
 # memory hog that an 8 GB Docker VM kills while a job runs (ADR-0032).
-if [ -z "$HCC_UPDATE_IMAGE" ]; then
+if [ -z "${HCC_UPDATE_IMAGE:-}" ]; then
 echo "== kernel $KERNEL_VERSION"
 k_inputs=$(echo "$KERNEL_VERSION" | stamp - /src/images/kernel/vz-arm64.config)
 if uptodate kernel "$k_inputs"; then
@@ -61,7 +61,7 @@ tree() {
 # ext4 TREE OUT SIZE LABEL
 ext4() { mkfs.ext4 -q -F -d "$1" -E root_owner=0:0 -L "$4" "$2" "$3"; }
 
-if [ -z "$HCC_UPDATE_IMAGE" ]; then
+if [ -z "${HCC_UPDATE_IMAGE:-}" ]; then
 echo "== image 'base'"
 b_inputs=$(stamp /src/images/common.sh /src/images/base/init "$MINIROOT" /cache/hcc-guest-linux-arm64)
 if uptodate base "$b_inputs"; then
@@ -75,7 +75,7 @@ else
 fi
 fi
 
-if [ -z "$HCC_UPDATE_IMAGE" ] || [ "$HCC_UPDATE_IMAGE" = "claude-code" ]; then
+if [ -z "${HCC_UPDATE_IMAGE:-}" ] || [ "${HCC_UPDATE_IMAGE:-}" = "claude-code" ]; then
 echo "== image 'claude-code' (Claude Code ${CC_VERSION:-left out})"
 CC_TGZ=/dev/null
 [ -z "$CC_VERSION" ] || CC_TGZ=/cache/claude-code-linux-arm64-musl-$CC_VERSION.tgz
