@@ -316,7 +316,7 @@ export async function harnessPage(ui, name, tab0) {
     const problem = h("div", {});
     const input = h("input", {
       type: "number", min: "0", max: String(MAX_THINKING), step: "1",
-      value: String(saved),
+      value: saved ? fmtNumber(saved) : "",
       // The bound is checked as it is typed, not only on Save: a value the
       // server would refuse says so on the spot, in the person's words.
       oninput: () => {
@@ -328,7 +328,7 @@ export async function harnessPage(ui, name, tab0) {
       },
     });
     const effortSel = h("select", {},
-      [["", "The runtime decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
+      [["", "the runtime decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
         .map(([v, l]) => h("option", { value: v, selected: v === (hs.effort || "") }, l)));
     const turnsInput = h("input", {
       type: "number", min: "0", max: String(MAX_TURNS), step: "1",
@@ -342,7 +342,7 @@ export async function harnessPage(ui, name, tab0) {
     });
     const outInput = h("input", {
       type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
-      value: savedOut ? String(savedOut) : "",
+      value: savedOut ? fmtNumber(savedOut) : "",
       placeholder: fmtNumber(32000),
       oninput: () => {
         bar.setDirty(true);
@@ -358,8 +358,8 @@ export async function harnessPage(ui, name, tab0) {
         + ". Schedules pick it up when re-saved.",
       onSave: () => save(),
       onDiscard: () => {
-        input.value = String(saved);
-        outInput.value = savedOut ? String(savedOut) : "";
+        input.value = saved ? fmtNumber(saved) : "";
+        outInput.value = savedOut ? fmtNumber(savedOut) : "";
         effortSel.value = savedEffort;
         turnsInput.value = String(savedTurns);
         bar.setDirty(false);
@@ -370,8 +370,10 @@ export async function harnessPage(ui, name, tab0) {
     // readBudget and readOutput answer { value } or { error }: a lever is a
     // whole number of tokens, 0 for the model's own decision, or inside the
     // bounds the server holds.
+    // A grouped number ("8,000") reads back as the number it shows.
+    const plain = (v) => String(v).replace(/,/g, "").trim();
     function readBudget() {
-      const raw = String(input.value).trim();
+      const raw = plain(input.value);
       if (raw === "") return { error: "Enter a thinking budget, or 0 for no cap." };
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 0) {
@@ -402,7 +404,7 @@ export async function harnessPage(ui, name, tab0) {
       return { value: n };
     }
     function readOutput() {
-      const raw = String(outInput.value).trim();
+      const raw = plain(outInput.value);
       // An empty field is the default, as the placeholder says: it stores 0.
       if (raw === "") return { value: 0 };
       const n = Number(raw);
@@ -444,7 +446,7 @@ export async function harnessPage(ui, name, tab0) {
       page.harness.maxOutputTokens = o.value;
       page.harness.effort = e.value;
       page.harness.maxTurns = t.value;
-      outInput.value = savedOut ? String(savedOut) : "";
+      outInput.value = savedOut ? fmtNumber(savedOut) : "";
       bar.setSaved();
       say("Saved " + (page.harness.displayName || page.name) + ".");
     }
@@ -475,7 +477,7 @@ export async function harnessPage(ui, name, tab0) {
               h("div", { class: "row" },
                 h("label", {}, "Thinking budget (tokens)", input,
                   h("span", { class: "note" },
-                    "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap."))))),
+                    "Hard cap per answer. 0 = no cap. (At Anthropic's API Claude Code decides.)"))))),
           h("div", { class: "card" },
             h("div", { class: "card-head" },
               h("h2", {}, "Run limits"),

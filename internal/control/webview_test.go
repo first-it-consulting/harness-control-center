@@ -5842,12 +5842,12 @@ const settings = panel(1);
 if (!hasText(settings, "What it may do")) throw new Error("the settings tab has no 'What it may do' card");
 if (!hasText(settings, "not rights")) throw new Error("the card does not say the budget changes no rights");
 if (!hasText(settings, "Schedules")) throw new Error("the save bar does not say schedules pick the change up");
-if (!hasText(settings, "outside Anthropic")) throw new Error("the hint does not say the cap is for models outside Anthropic's API");
+if (!hasText(settings, "Hard cap per answer. 0 = no cap.")) throw new Error("the hint does not lead with what the cap does");
 if (hasText(settings, "Local models honour it")) throw new Error("the vague 'Local models honour it' hint is still there");
 if (!crumbs.some((c) => c === "Claude Code")) throw new Error("the crumb does not wear the display name: " + crumbs.join(" | "));
 
 const input = budgetInput();
-if (!input || input.value !== "8000") throw new Error("the budget field is not prefilled with 8000: " + (input && input.value));
+if (!input || input.value !== "8,000") throw new Error("the budget field is not prefilled with 8,000: " + (input && input.value));
 
 saveBtn().click();
 await settle();
@@ -5883,7 +5883,7 @@ if (!tabBtns[2].textContent.startsWith("Used by (2)")) throw new Error("the thir
 if (!hasText(settings, "Run limits")) throw new Error("the settings tab has no Run limits card");
 if (!hasText(settings, "defaults for every agent")) throw new Error("the Run limits card does not say it is a default");
 const outInput = fieldOf("Output per answer (tokens)");
-if (!outInput || outInput.value !== "32000") throw new Error("the output field is not prefilled with 32000: " + (outInput && outInput.value));
+if (!outInput || outInput.value !== "32,000") throw new Error("the output field is not prefilled with 32,000: " + (outInput && outInput.value));
 // Effort and the turn limit sit in the same form and ride the same PUT.
 const effortSel = fieldOf("Effort");
 const turnsInput = fieldOf("Max turns");
