@@ -7315,6 +7315,10 @@ const values = valuesOf(target);
 if (!values.includes("local:p1") || !values.includes("local:p2") || !values.includes("local")) {
   throw new Error("the picker does not offer every local runner: " + values.join(","));
 }
+const plain = [...target.childNodes].find((o) => o.getAttribute("value") === "local");
+if (!/^any runner on this Mac \(p1, p2\)$/.test((plain.textContent || "").trim())) {
+  throw new Error("the plain local option does not read as a kind: " + plain.textContent);
+}
 target.value = "local:p2";
 fire(target, "change");
 await settle();
@@ -7430,11 +7434,12 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
-// TestHarnessFormRunsOnNamesTheRunner pins the "Runs on" select: its
-// options name the runner from the runner list first and say where it
-// sits after it ("· this Mac", "· ssh <host>"), and the raw target lives
-// only in the option's title - never on the face, where a cut-short
-// address tells the owner nothing about the machine they are picking.
+// TestHarnessFormRunsOnNamesTheRunner pins the "Runs on" select: the
+// plain "local" reads as a kind of runner and lists them, a named local
+// runner and an ssh runner name the runner from the runner list first and
+// say where it sits after it, and the raw target lives only in the
+// option's title - never on the face, where a cut-short address tells the
+// owner nothing about the machine they are picking.
 func TestHarnessFormRunsOnNamesTheRunner(t *testing.T) {
 	runViewTest(t, `
 const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
@@ -7499,7 +7504,7 @@ if (!sel) throw new Error("the form wears no Runs on select");
 const opts = (sel.childNodes || []).filter((c) => c.tagName === "option");
 const labels = opts.map((o) => (o.textContent || "").trim());
 const titles = opts.map((o) => o.getAttribute("title"));
-if (!labels.includes("local · this Mac")) throw new Error("the local option does not name the runner: " + labels.join(" | "));
+if (!labels.includes("any runner on this Mac (local)")) throw new Error("the local option does not read as a kind: " + labels.join(" | "));
 if (!labels.includes("hcc-dev · ssh hcc-dev")) throw new Error("the remote option does not name the runner: " + labels.join(" | "));
 if (!titles.includes("server:hcc-dev") || !titles.includes("local")) throw new Error("the raw target is not in the option's title: " + titles.join(" | "));
 for (const l of labels) {

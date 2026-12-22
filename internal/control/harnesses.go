@@ -264,9 +264,30 @@ func (s *Server) pinLocalDoc(h *spec.Harness) ([]byte, bool) {
 // must not get a cap alone and no cap under a supervisor.
 func (s *Server) superviseeDocs(doc string, agents []supervisee) string {
 	for _, a := range agents {
-		doc += "\n---\n" + string(s.applyHarnessDefaults([]byte(a.doc)))
+		doc += "\n---\n" + s.memberDoc(a.doc)
 	}
 	return doc
+}
+
+// memberDoc answers one member's document for the bundle with its local
+// pin unwound: a member pinned to the runner its supervisor runs on
+// carries the plain "local", as an unpinned member already does. A member
+// pinned elsewhere never reaches here - checkMemberPins refused it.
+func (s *Server) memberDoc(doc string) string {
+	out := s.applyHarnessDefaults([]byte(doc))
+	h, err := spec.Parse(out)
+	if err != nil {
+		return string(out)
+	}
+	if _, pinned := strings.CutPrefix(h.Spec.Target, "local:"); !pinned {
+		return string(out)
+	}
+	h.Spec.Target = "local"
+	b, err := yaml.Marshal(h)
+	if err != nil {
+		return string(out)
+	}
+	return string(b)
 }
 
 // harnessCatalogView is one harness as the Harnesses page shows it.

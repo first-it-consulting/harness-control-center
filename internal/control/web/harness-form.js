@@ -663,9 +663,14 @@ function basics(ed) {
   // face tells the owner nothing about the machine they are picking.
   const target = select(ed, "spec.target", targets.map((t) => {
     const names = runnersFor(ed, t).map((r) => r.name);
-    const where = t === "local" || t.startsWith("local:") ? "this Mac"
-      : t.startsWith("server:") ? "ssh " + t.slice("server:".length) : t;
-    return [t, (names.length > 0 ? names.join(", ") : t) + " · " + where, { title: t }];
+    // The plain "local" is a kind of runner, not one runner: its face says
+    // so and lists them, instead of reading like one long name.
+    let face;
+    if (t === "local") face = "any runner on this Mac" + (names.length ? " (" + names.join(", ") + ")" : "");
+    else if (t.startsWith("local:")) face = (names.join(", ") || t) + " · this Mac";
+    else if (t.startsWith("server:")) face = (names.join(", ") || t) + " · ssh " + t.slice("server:".length);
+    else face = t;
+    return [t, face, { title: t }];
   }), {}, true);
   target.addEventListener("change", async () => {
     await loadCredentials(ed);

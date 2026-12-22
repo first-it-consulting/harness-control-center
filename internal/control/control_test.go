@@ -748,8 +748,8 @@ func startRunnerDaemon(t *testing.T, dir, sock string, tune func(runner.Config) 
 // words, and the pinned runner starts it under the plain "local" target.
 func TestPinnedLocalTargetReachesItsRunner(t *testing.T) {
 	ts := newTestServer(t)
-	p1 := startRunner(t)
-	p2 := startRunner(t)
+	p1 := startSessionRunner(t)
+	p2 := startSessionRunner(t)
 	var ref map[string]any
 	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: p1}, &ref); code != http.StatusCreated {
 		t.Fatalf("add p1: %d %v", code, ref)
@@ -779,6 +779,72 @@ func TestPinnedLocalTargetReachesItsRunner(t *testing.T) {
 	var sched map[string]string
 	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p2", YAML: triggered, Confirmed: true}, &sched); code != http.StatusCreated || sched["schedule"] == "" {
 		t.Errorf("the pinned schedule did not land on p2: %d %v", code, sched)
+	}
+}
+
+// A supervisor whose member is pinned to another local runner is refused at
+// save and at run with the plain words; a member pinned to the supervisor's
+// own runner carries the plain "local" in the bundle.
+func TestSupervisorPins(t *testing.T) {
+	ts := newTestServer(t)
+	p1 := startRunner(t)
+	p2 := startRunner(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: p1}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p1: %d", code)
+	}
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p2", Socket: p2}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p2: %d", code)
+	}
+	member := func(target string) string {
+		line := ""
+		if target != "" {
+			line = "  target: " + target + "\n"
+		}
+		return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: mem, description: a member}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+			"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  supervisor: boss\n" + line
+	}
+	boss := func(target string) string {
+		return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss, description: the boss}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+			"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: " + target + "\n  supervise: {maxStarts: 2}\n"
+	}
+	put := func(yaml string) (int, map[string]any) {
+		var out map[string]any
+		code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": yaml}, &out)
+		return code, out
+	}
+
+	// Save refuses a member pinned elsewhere.
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": member("local:p2")}, &ref); code != http.StatusOK {
+		t.Fatalf("save member: %d", code)
+	}
+	code, out := put(boss("local:p1"))
+	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "member mem is pinned to p2, but this supervisor runs on p1") {
+		t.Errorf("save did not refuse the mismatched pins: %d %v", code, out)
+	}
+
+	// The same pin saves, and the member's document in the bundle carries
+	// the plain "local".
+	if code, _ = put(member("local:p1")); code != http.StatusOK {
+		t.Fatalf("save member on p1: %d", code)
+	}
+	if code, _ = put(boss("local:p1")); code != http.StatusOK {
+		t.Fatalf("save boss on p1: %d", code)
+	}
+	bundled := ts.s.memberDoc(member("local:p1"))
+	if !strings.Contains(bundled, "target: local\n") || strings.Contains(bundled, "local:p1") {
+		t.Errorf("the bundle's member does not carry the plain local:\n%s", bundled)
+	}
+
+	// A member re-pinned after the save is refused at run, not silently
+	// left out of the bundle.
+	if code, _ = put(member("local:p2")); code != http.StatusOK {
+		t.Fatalf("re-pin member: %d", code)
+	}
+	var refused map[string]any
+	if c := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: boss("local:p1"), Confirmed: true}, &refused); c != http.StatusBadRequest ||
+		!strings.Contains(fmt.Sprint(refused["error"]), "member mem is pinned to p2, but this supervisor runs on p1") {
+		t.Errorf("run did not refuse the re-pinned member: %d %v", c, refused)
 	}
 }
 

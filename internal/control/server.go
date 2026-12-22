@@ -1543,6 +1543,42 @@ func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
 	return out, nil
 }
 
+// checkMemberPins refuses a supervisor whose member is pinned to another
+// local runner than the supervisor itself, with the plain words: runner is
+// the runner the supervisor runs on (at run, the one asked; at save, the
+// supervisor's own pin, or "" while it is not pinned, and then an unpinned
+// supervisor with a pinned member is refused too, because no runner can
+// satisfy both). A member that is not pinned runs wherever its supervisor
+// runs and is never refused here.
+func (s *Server) checkMemberPins(sup *spec.Harness, runner string) error {
+	list, err := s.lib.List()
+	if err != nil {
+		return err
+	}
+	supPin, supPinned := strings.CutPrefix(sup.Spec.Target, "local:")
+	if !supPinned {
+		supPin = runner
+	}
+	for _, e := range list {
+		data, err := s.lib.Get(e.Name)
+		if err != nil {
+			continue // it went away between the list and the read
+		}
+		m, err := spec.Parse(data)
+		if err != nil || m.Spec.Supervisor != sup.Metadata.Name {
+			continue
+		}
+		name, pinned := strings.CutPrefix(m.Spec.Target, "local:")
+		if !pinned {
+			continue
+		}
+		if name != supPin {
+			return fmt.Errorf("member %s is pinned to %s, but this supervisor runs on %s", e.Name, name, supPin)
+		}
+	}
+	return nil
+}
+
 type runRequest struct {
 	Runner string `json:"runner"`
 	YAML   string `json:"yaml"`
@@ -1672,6 +1708,13 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		// A member pinned to another local runner is refused here, before
+		// the bundle is built: the supervisor would run without it, and a
+		// silent omission is not a decision a person made.
+		if err := s.checkMemberPins(h, req.Runner); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
 		actual := make([]string, 0, len(agents))
 		for _, a := range agents {
 			actual = append(actual, a.name)
@@ -1768,6 +1811,14 @@ func (s *Server) saveHarness(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
+		}
+	}
+	// A supervisor whose member is pinned elsewhere is refused at save too:
+	// the person should hear it now, not at the first run.
+	if h, err := spec.Parse([]byte(b.YAML)); err == nil && h.Spec.Supervise != nil {
+		if err := s.checkMemberPins(h, ""); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
 		}
 	}
 	name, err := s.lib.Put([]byte(b.YAML))
