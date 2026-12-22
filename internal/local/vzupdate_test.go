@@ -231,7 +231,9 @@ func TestWithDockerDirsDropsEmptyAndDuplicate(t *testing.T) {
 	old := dockerPathDirs
 	dockerPathDirs = []string{"/usr/local/bin"}
 	t.Cleanup(func() { dockerPathDirs = old })
-	got := withDockerDirs("/usr/bin::/usr/bin")
+	// The separator is the platform's: on Windows an empty component is
+	// ";;", not "::".
+	got := withDockerDirs(strings.Join([]string{"/usr/bin", "", "/usr/bin"}, string(os.PathListSeparator)))
 	want := strings.Join([]string{"/usr/bin", "/usr/local/bin", filepath.Join(home, ".docker", "bin")}, string(os.PathListSeparator))
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
