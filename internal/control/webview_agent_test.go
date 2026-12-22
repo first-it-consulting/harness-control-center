@@ -118,6 +118,28 @@ const { runNow } = makeAgentRunner({
 await runNow();
 if (!started) throw new Error("Run now started nothing when two runners fit");
 if (started.runner !== "p2") throw new Error("the run went on the wrong runner: " + JSON.stringify(started.runner));
+
+// A phone has no Escape, so the chooser carries a Cancel that starts nothing.
+started = null;
+globalThis.onShowModal = (dlg) => {
+  const btn = (function w(n){ for (const c of n.childNodes||[]){ if (c.tagName==="button" && (c.textContent||"")==="Cancel") return c; if (c.childNodes){ const r=w(c); if (r) return r; } } return null; })(dlg);
+  if (!btn) throw new Error("the chooser offered no Cancel button");
+  btn.click();
+};
+await runNow();
+if (started) throw new Error("Cancel started a run anyway");
+
+// Three or more runners: the note says "each of these", not "both".
+const three = [{ name: "a1", status: { target: "local", killed: false } }, { name: "b2", status: { target: "local", killed: false } }, { name: "c3", status: { target: "local", killed: false } }];
+let note = "";
+globalThis.onShowModal = (dlg) => { note = dlg.textContent || ""; dlg.fire("cancel"); };
+const { runNow: run3 } = makeAgentRunner({
+  api: async (m, p) => (p === "/api/runners" ? three : (m === "GET" && p.startsWith("/api/harnesses/")) ? { yaml: "y", check: CHECK } : (p === "/api/jobs" ? { jobs: [] } : {})),
+  say: () => {}, fail: (e) => { throw e; }, harness: "a", remote: false,
+  confirmRun: async () => true, getKnown: () => null, onStarted: () => {}, fmtWhen: (s) => String(s), refreshSidebar: () => {},
+});
+await run3();
+if (!note.includes("Each of these")) throw new Error("three runners did not get the each-of-these note: " + note);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }

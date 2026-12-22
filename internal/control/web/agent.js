@@ -215,11 +215,16 @@ export function makeAgentRunner(deps) {
     // "start it from its page" sent them to the very page they were on, with
     // no choice offered. Where your agent runs is a decision, so the dialog
     // makes it; Escape starts nothing.
+    const note = fit.length === 2
+      ? "Both can run this agent; the run goes on the one you pick."
+      : "Each of these can run it; the run goes on the one you pick.";
+    // A Cancel button, because a phone has no Escape. Runner names are
+    // lowercase, so a label of "Cancel" can only be the way out.
     const pick = await askChoice(
       "Which runner should run " + harness + "?",
-      fit.map((x, i) => ({ label: x.name, primary: i === 0 })),
-      "Both can run this agent; the run goes on the one you pick.");
-    return pick || null;
+      [...fit.map((x, i) => ({ label: x.name, primary: i === 0 })), { label: "Cancel" }],
+      note);
+    return pick && pick !== "Cancel" ? pick : null;
   }
 
   // runNow starts this harness again. It only starts what it can say the
