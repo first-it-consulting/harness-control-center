@@ -137,7 +137,7 @@ function agentProblem(a, byName, denies) {
 }
 
 export async function toolsView(ui, tab) {
-  const { h, api, set, show, fail, every, plural } = ui;
+  const { h, api, set, show, fail, every, plural, deviceName } = ui;
   const page = { tab: TABS.some((t) => t.id === tab) ? tab : TABS[0].id };
   const stats = h("div", {});
   const tabBar = h("div", {});
@@ -470,12 +470,17 @@ export async function toolsView(ui, tab) {
   // known about its blocks until the next visit.
   const loadOnce = async () => {
     await loadAgents();
-    await Promise.all(views.map(async (v) => {
-      try {
-        const s = await api("GET", "/api/runners/" + encodeURIComponent(v.name) + "/settings");
-        denies.set(v.name, (s.settings && s.settings.toolsDeny) || []);
-      } catch { /* the row says nothing is known about this runner's blocks */ }
-    }));
+    // The deny lists are read from each runner, and the remote listener
+    // refuses that read: a paired device asks for nothing and its rows say
+    // nothing is known about the blocks, as a runner that was down does.
+    if (!deviceName) {
+      await Promise.all(views.map(async (v) => {
+        try {
+          const s = await api("GET", "/api/runners/" + encodeURIComponent(v.name) + "/settings");
+          denies.set(v.name, (s.settings && s.settings.toolsDeny) || []);
+        } catch { /* the row says nothing is known about this runner's blocks */ }
+      }));
+    }
     paint();
   };
 

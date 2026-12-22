@@ -404,7 +404,7 @@ function route() {
       : harnessesView({ h, api, set, show, fail, say, deviceName })),
     network: () => (deviceName ? deviceSetupPage("Network", "/api/policies", (x) => ((x.hosts || x.egress || []).map((r) => r.host || String(r)).join(", ")))
       : networkView({ h, api, set, show, fail, say, badge })),
-    tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
+    tools: (t) => toolsView({ h, api, set, show, fail, every, plural, deviceName }, t),
     schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
     devices: (t) => devicesView({ h, api, set, show, fail, say, deviceName }, t),
