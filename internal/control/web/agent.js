@@ -969,7 +969,7 @@ export function agentView(deps, opts) {
               }, UNKNOWN)),
         },
         {
-          key: "results", label: "Results",
+          key: "results", label: "Artifacts",
           render: (j) => (j.results && j.results.files > 0
             ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
             : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
@@ -1261,10 +1261,10 @@ export function agentView(deps, opts) {
     const r = j.results;
     if (!r) {
       return TERMINAL.has(j.state)
-        ? [h("h2", {}, "Results"), h("p", { class: "muted" }, "This run handed nothing back.")]
+        ? [h("h2", {}, "Artifacts"), h("p", { class: "muted" }, "This run handed nothing back.")]
         : [];
     }
-    const out = [h("h2", {}, "Results")];
+    const out = [h("h2", {}, "Artifacts")];
     if (r.files > 0) {
       out.push(h("p", {}, plural(r.files, "file") + ", " + fmtBytes(r.bytes) + ". ",
         h("button", { type: "button", onclick: () => download(j) }, "Download (.tar)")),

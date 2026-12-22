@@ -48,3 +48,40 @@ if (!box2.open) throw new Error("the Technical log closed itself on refresh");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
+
+// TestRecordViewHeadsItsFilesArtifacts pins the wording: what a run hands back
+// is its Artifacts, not "Results" - the same word the rest of the app and the
+// docs use for the files an agent produced.
+func TestRecordViewHeadsItsFilesArtifacts(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const JOB = { runner: "local", id: "job-1", harness: "my agent", state: "succeeded", session: false, model: "m",
+  results: { files: 2, bytes: 100 } };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n + "B",
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+const heads = [];
+(function w(n) { for (const c of n.childNodes || []) { if (c.tagName === "h2") heads.push((c.textContent || "").trim()); if (c.childNodes) w(c); } })(root);
+if (!heads.includes("Artifacts")) throw new Error("the files section is not headed Artifacts: " + JSON.stringify(heads));
+if (heads.includes("Results")) throw new Error("a section is still headed Results: " + JSON.stringify(heads));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
