@@ -1,7 +1,7 @@
 GO       ?= go
 FUZZTIME ?= 30s
 
-.PHONY: all handover build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner ui-snap
+.PHONY: all handover handover-test build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner ui-snap
 
 all: check build
 
@@ -120,3 +120,7 @@ clean:
 # The handover check: drives the real app end to end (config tmp/handover.yaml).
 handover:
 	node hack/handover/handover.mjs
+
+# Prove the handover write guard refuses the dangerous routes (no browser, no app).
+handover-test:
+	node hack/handover/guard_test.mjs

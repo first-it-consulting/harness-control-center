@@ -24,7 +24,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { openChrome, watchPage, makeEval, shot, readConfig, Report, sleep } from "./lib.mjs";
+import {
+  openChrome, watchPage, makeEval, shot, readConfig, Report, sleep,
+  armWriteGuard, setAllow, fingerprintUserRunner, fingerprintDiff, userRunnerBusy,
+} from "./lib.mjs";
+import { buildWrites } from "./rules.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = {};
@@ -71,17 +75,26 @@ const rep = new Report(dir, [loginToken]);
 const b = await openChrome(dir);
 const watch = await watchPage(b);
 const evalJS = makeEval(b);
-b.ws.addEventListener("message", () => {}); // keep the socket shape stable for watchPage
+// The write guard: every browser write is refused unless the current step
+// listed it. The page's fetches AND this script's api() calls both go
+// through it. /api/local/* and runner install/update are on no list, so no
+// click and no api call can reinstall or restart a runner.
+const guard = await armWriteGuard(b);
+const { state: guardState, allows } = guard;
 
 // api runs a fetch inside the page, so it carries the page's own session
-// and nothing about the session leaves the browser.
-const api = (method, p, body) => evalJS(`(async () => {
+// and nothing about the session leaves the browser. A write not on the
+// step's list is refused here before it is even attempted.
+const api = (method, p, body) => {
+  if (!allows(method, p.split("?")[0], body)) throw new Error("write refused by the guard: " + method + " " + p);
+  return evalJS(`(async () => {
   const s = sessionStorage.getItem("hcc-session") || localStorage.getItem("hcc-stay-session") || "";
   const r = await fetch(${JSON.stringify(p)}, { method: ${JSON.stringify(method)},
     headers: { "X-HCC-Session": s, "Content-Type": "application/json" },
     body: ${body === undefined ? "null" : JSON.stringify(JSON.stringify(body))} });
   return { status: r.status, body: await r.text().catch(() => "") };
 })()`, true);
+};
 
 const goto = async (hash, settleMs = 900) => {
   await evalJS(`location.hash = ${JSON.stringify(hash)}; true`);
@@ -97,20 +110,52 @@ const goto = async (hash, settleMs = 900) => {
     await sleep(600);
   }
 };
-// clickAny clicks the first visible button or link whose text matches.
-const clickAny = (re) => evalJS(`(() => {
-  const re = new RegExp(${JSON.stringify(re.source)}, ${JSON.stringify(re.flags.replace("g", ""))});
+// clickAny clicks the first visible button or link whose text is EXACTLY
+// one of the named labels. Only whole, named buttons - never a prefix or a
+// regex - so a page that later wears a "Set up this Mac" or "Install
+// Runner" button cannot be clicked by a broad match. The write guard behind
+// it refuses any write the step did not list, so even an allowed label that
+// turned out to write (a "Add it here" that turned into a setup) is stopped
+// at the request.
+const clickAny = (labels) => {
+  const list = Array.isArray(labels) ? labels : [labels];
+  return evalJS(`(() => {
+  const want = ${JSON.stringify(list)};
   for (const el of document.querySelectorAll("button, a.button, a")) {
     if (el.disabled || el.offsetParent === null) continue;
-    if (re.test((el.textContent || "").trim())) { el.click(); return (el.textContent || "").trim().slice(0, 40); }
+    const t = (el.textContent || "").trim();
+    if (want.includes(t)) { el.click(); return t.slice(0, 40); }
   }
   return null;
 })()`);
+};
+// clickStartsWith clicks the first visible button whose text starts with a
+// prefix. It exists only for the one dynamic label the gated versions step
+// must reach ("Rebuild 2.1.353"); it is never used for a plain page sweep.
+const clickStartsWith = (prefix) => evalJS(`(() => {
+  for (const el of document.querySelectorAll("button, a.button, a")) {
+    if (el.disabled || el.offsetParent === null) continue;
+    const t = (el.textContent || "").trim();
+    if (t.startsWith(${JSON.stringify(prefix)})) { el.click(); return t.slice(0, 40); }
+  }
+  return null;
+})()`);
+// The exact labels a run-now confirm dialog may wear: the runner's own name
+// (the chooser lists it), then the words the confirm card uses. None of
+// these is a setup button; a "Start the runner" is not "Start".
+const RUN_LABELS = [RUNNER, "Run here", "Start", "Confirm", "Continue", "Run", "Yes"];
+// The one safe opener the forms sweep may click to reach a dialog's fields:
+// the Runners page's toolbar "+ Add runner" (a read; opening a dialog writes
+// nothing). Set per page; null means open no dialog there.
+let ADD_OPENER = null;
 const pageText = () => evalJS("document.body.innerText");
 
 // putAgent saves one throwaway harness from the base QA shape. The model
 // block mirrors what the person's working agents use.
 const putAgent = async (name, { spec = [], perms = [], modelLines = [], egress = [], prompt } = {}) => {
+  // Only throwaway agents: the run must never create or overwrite one the
+  // person actually uses.
+  if (!name.startsWith("handover-")) throw new Error("refusing to save a non-throwaway agent: " + name);
   const lines = [
     "apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: " + name,
     "spec:", "  runtime: claude-code", "  prompt: " + JSON.stringify(prompt || "Write a haiku about a quiet machine."),
@@ -152,11 +197,11 @@ async function startAndFinish(agent, { timeoutMs = 420000 } = {}) {
   await goto("#/agent/" + encodeURIComponent(agent));
   const t0 = Date.now();
   const before = new Set(((await api("GET", "/api/jobs")).body.match(/"id":"[^"]+"/g) || []));
-  if (!(await clickAny(/^Run now$/))) throw new Error("no Run now button on the agent page");
+  if (!(await clickAny("Run now"))) throw new Error("no Run now button on the agent page");
   let job = null;
   for (let i = 0; i < 40 && !job; i++) {
     await sleep(500);
-    await clickAny(new RegExp("^(" + RUNNER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "|Run here|Start|Confirm|Continue|Run|Yes)$"));
+    await clickAny(RUN_LABELS);
     const jd = await api("GET", "/api/jobs");
     const ids = [...(jd.body.match(/"id":"[^"]+"/g) || [])].filter((x) => !before.has(x));
     for (const raw of ids) {
@@ -180,7 +225,63 @@ async function startAndFinish(agent, { timeoutMs = 420000 } = {}) {
 }
 
 const steps = [];
-const step = (name, fn) => steps.push({ name, fn });
+// step(name, writes, fn): writes is the list of "METHOD /path-regex/" the
+// step may make; every other write the browser or the script attempts is
+// refused by the guard and reported. An empty list means a read-only step.
+// The lists live in rules.mjs (importable by guard_test.mjs) so a test can
+// prove every step refuses the dangerous routes; step(name, fn) pulls its
+// list from the map. No step lists /api/local/* or a runner install/update.
+const W = buildWrites({ runner: RUNNER, sshRunner: cfg.sshRunner, sshUpdate: flags.has("ssh-update") });
+const READ_ONLY = W.READ_ONLY;
+const READ_POSTS = W.READ_POSTS;
+const step = (name, fn) => steps.push({ name, writes: W.steps[name] || [], fn });
+
+// version records the CC under test's own version and refuses a build that
+// is not the one this run is checking: a dirty tree or a version that is not
+// git HEAD means the app being clicked is not the code being shipped, so the
+// whole run is not the proof it claims to be.
+step("version", async () => {
+  const r = await api("GET", "/api/runner-version");
+  let v = "";
+  try { v = JSON.parse(r.body).version || ""; } catch { /* none */ }
+  let head = "";
+  try { head = execFileSync("git", ["-C", ROOT, "describe", "--tags", "--always"], { encoding: "utf8" }).trim(); } catch { /* none */ }
+  rep.ccVersion = v;
+  const problems = [];
+  if (!v) problems.push("the CC reported no version");
+  else if (/dirty/.test(v)) problems.push("the CC is built from a dirty tree (" + v + ")");
+  else if (head && v !== head) problems.push("the CC version " + v + " is not this checkout's HEAD " + head);
+  if (problems.length) return { verdict: "FAIL", detail: problems.join("; ") };
+  return { verdict: "PASS", detail: "CC version " + v + " = HEAD" };
+});
+
+// guard-selftest proves the write guard with two forbidden writes, both
+// harmless: (1) api("POST","/api/local/setup") - the exact call that
+// reinstalled the user's runner - refused by the script's own allows() check
+// before it is even attempted; (2) a page-side fetch to a nonexistent
+// /api/ path, which the browser Fetch guard must block (it reaches no
+// server either way, so nothing can be damaged). If either write gets
+// through, this step FAILs and the run is untrustworthy.
+step("guard-selftest", async () => {
+  const findings = [];
+  let refused = false;
+  try {
+    await api("POST", "/api/local/setup");
+  } catch (e) {
+    refused = /write refused by the guard/.test(String(e.message || e));
+  }
+  if (!refused) findings.push("api(POST /api/local/setup) was NOT refused by the guard");
+  const before = guardState.blocked.length;
+  await evalJS(`fetch("/api/handover-selftest-probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(() => "sent").catch(() => "blocked")`, true);
+  await sleep(400);
+  const sawBlocked = guardState.blocked.length > before;
+  // This step's own blocked write is the proof, not a finding: consume it so
+  // the per-step check does not also report it as a failure.
+  guardState.blocked.length = before;
+  if (!sawBlocked) findings.push("a page-side POST to an unlisted /api/ path was NOT blocked by the Fetch guard");
+  if (findings.length) return { verdict: "FAIL", detail: findings.join("\n") };
+  return { verdict: "PASS", detail: "the guard refused POST /api/local/setup and blocked an unlisted write" };
+});
 
 step("pages", async () => {
   const routes = ["#/", "#/agents", "#/runs", "#/schedules", "#/runners",
@@ -229,7 +330,7 @@ step("forms", async () => {
   const openBits = async () => {
     await evalJS(`for (const d of document.querySelectorAll("details")) d.open = true; true`);
     // Forms that hide behind an Add-style button: open the dialog too.
-    await clickAny(/^(Add\b.*|New\b.*)$/);
+    if (ADD_OPENER) await clickAny(ADD_OPENER);
     await sleep(600);
   };
   const numericFields = () => evalJS(`(() => {
@@ -254,6 +355,11 @@ step("forms", async () => {
   })()`);
   for (const pg of pages) {
     await goto(pg, 1000);
+    // Only the Runners page has an opener this sweep is allowed to click
+    // ("+ Add runner", a read). Other pages' add buttons are not swept from
+    // a dialog until each is named and proven safe; the inline fields still
+    // are. A setup button is never an opener.
+    ADD_OPENER = pg === "#/runners" ? "+ Add runner" : null;
     await openBits();
     for (const f of await numericFields()) {
       if (!(await focusField(f.label))) continue;
@@ -338,11 +444,11 @@ step("run-maxturns", async () => {
 step("run-session", async () => {
   await putAgent("handover-session", { spec: ["session:", "  idleTimeout: 10m"] });
   await goto("#/agent/handover-session");
-  if (!(await clickAny(/^Run now$/))) throw new Error("no Run now button");
+  if (!(await clickAny("Run now"))) throw new Error("no Run now button");
   let job = null;
   for (let i = 0; i < 40 && !job; i++) {
     await sleep(500);
-    await clickAny(new RegExp("^(" + RUNNER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "|Run here|Start|Confirm|Continue|Run|Yes)$"));
+    await clickAny(RUN_LABELS);
     const jd = await api("GET", "/api/jobs");
     for (const m of jd.body.match(/\{"id":"[^"]+","harness":"handover-session"[^}]*\}/g) || []) {
       const j = JSON.parse(m);
@@ -374,14 +480,14 @@ step("run-session", async () => {
 step("run-schedule", async () => {
   await putAgent("handover-schedule");
   await goto("#/agent/handover-schedule");
-  if (!(await clickAny(/^\u2026$/))) await clickAny(/^\.\.\.$/);
+  if (!(await clickAny("\u2026"))) await clickAny("...");
   await sleep(400);
-  if (!(await clickAny(/^Start schedule/))) {
+  if (!(await clickAny("Start schedule\u2026"))) {
     const s0 = await shot(b, dir, "run-schedule-menu");
     return { verdict: "FAIL", detail: "no \"Start schedule...\" in the agent page's menu", files: [s0] };
   }
   await sleep(600);
-  await clickAny(/^(Start|Confirm|Yes|Save|Add)$/);
+  await clickAny(["Start schedule", "Start", "Confirm", "Yes"]);
   await goto("#/schedules", 1500);
   const txt = await pageText();
   const s = await shot(b, dir, "run-schedule");
@@ -410,10 +516,10 @@ step("run-mcp", async () => {
 step("versions-rebuild", async () => {
   if (!flags.has("slow")) return { verdict: "SKIPPED", detail: "no --slow (the rebuild takes minutes)" };
   await goto("#/harnesses", 1200);
-  if (!(await clickAny(/^Versions$/))) return { verdict: "FAIL", detail: "no Versions tab on the harnesses page" };
+  if (!(await clickAny("Versions"))) return { verdict: "FAIL", detail: "no Versions tab on the harnesses page" };
   await sleep(800);
-  if (!(await clickAny(/^Rebuild\b/))) return { verdict: "FAIL", detail: "no Rebuild button on the Versions tab" };
-  await clickAny(/^Rebuild|^Yes|^Start|^Confirm/);
+  if (!(await clickStartsWith("Rebuild"))) return { verdict: "FAIL", detail: "no Rebuild button on the Versions tab" };
+  await clickAny(["Rebuild", "Yes", "Start", "Confirm"]); await clickStartsWith("Rebuild");
   let sawBuilding = false;
   let s = "";
   for (let i = 0; i < 400; i++) {
@@ -434,8 +540,11 @@ step("versions-ssh", async () => {
   return { verdict: "FAIL", detail: "the ssh-update check is not wired yet" };
 });
 
-// The run.
+// The run. An abort (a CC that reaches the user's runner, or a step that
+// changed it) is a hard stop, not a silent one: it is recorded as a FAIL and
+// the run exits non-zero, so it can never be mistaken for a clean pass.
 const created = [];
+let aborted = null;
 try {
   watch.setPhase("login");
   await b.call("Page.navigate", { url: loginURL });
@@ -444,9 +553,44 @@ try {
   if (!mounted) throw new Error("the shell never mounted after the login link");
   await evalJS("location.hash = \"#/agents\"; true");
   await sleep(900);
+
+  // Positive check, not a blocklist: every runner the CC under test lists
+  // must be a /tmp/ QA socket or the ssh runner named in the config. Any
+  // other runner - a home socket, an unlisted ssh host, anything - aborts,
+  // so an unexpected runner in the CC cannot be touched.
+  const runnerList = await api("GET", "/api/runners");
+  const rr = JSON.parse(runnerList.body || "[]");
+  const okRunner = (x) => /^\/tmp\//.test(x.socket || "") || (cfg.sshRunner && x.name === cfg.sshRunner && x.ssh);
+  const foreign = (rr || []).filter((x) => !okRunner(x));
+  if (foreign.length) {
+    throw new Error("the CC under test lists a runner this run may not touch: " +
+      foreign.map((x) => x.name + " (" + (x.socket || x.ssh || "?") + ")").join(", ") +
+      "; every runner must be a /tmp/ QA socket or sshRunner=" + (cfg.sshRunner || "unset") + "; refusing to run");
+  }
+  // Stop-all and other broad writes only when every runner is a QA socket.
+  const allQA = (rr || []).every((x) => /^\/tmp\//.test(x.socket || ""));
+
+  // Read-only evidence of who the user's runner is; a step that changes it
+  // reinstalled or restarted it, and the run aborts.
+  let fp = fingerprintUserRunner();
+  if (fp.socketExists && !fp.pid) {
+    throw new Error("the user's runner socket is present but no process owns it; the fingerprint cannot be trusted; refusing to run");
+  }
   for (const s of steps) {
     if (only && !only.includes(s.name)) { continue; }
     watch.setPhase(s.name);
+    // A model run must not overlap one of the user's jobs (one model server).
+    if (/^run-/.test(s.name)) {
+      for (let i = 0; i < 240; i++) {
+        const busy = userRunnerBusy();
+        if (!busy || !busy.length) break;
+        if (i === 0) console.log("waiting: the user's runner has " + busy.length + " live job(s)");
+        await sleep(5000);
+        if (i === 239) throw new Error("the user's runner stayed busy for 20 minutes; refusing to start a model run");
+      }
+    }
+    setAllow(guardState, [...READ_POSTS, ...(s.name === "stop-all" && !allQA ? [] : s.writes)]);
+    const blockedFrom = guardState.blocked.length;
     const t0 = Date.now();
     let out;
     try {
@@ -454,15 +598,38 @@ try {
     } catch (e) {
       out = { verdict: "FAIL", detail: "step threw: " + String(e.message || e).slice(0, 200) };
     }
+    // A write the step was not allowed to make is a finding naming the path.
+    const blocked = guardState.blocked.slice(blockedFrom);
+    if (blocked.length) {
+      out.verdict = "FAIL";
+      out.detail = (out.detail ? out.detail + "\n" : "") + "blocked write: " + blocked.join(", ");
+    }
+    // Did this step touch the user's runner?
+    const now = fingerprintUserRunner();
+    const diff = fingerprintDiff(fp, now);
+    if (diff) throw new Error("step \"" + s.name + "\" changed the user's runner: " + diff + " - aborting");
+    fp = now;
+    // A wrong build or a broken guard invalidates the whole run: abort now
+    // rather than click for 20 minutes against the wrong thing.
+    if (out.verdict === "FAIL" && (s.name === "version" || s.name === "guard-selftest")) {
+      rep.step(s.name, "FAIL", out.detail);
+      throw new Error("the " + s.name + " check failed, so the run cannot prove anything: " + out.detail);
+    }
     out.detail = (out.detail || "") + " [" + Math.round((Date.now() - t0) / 1000) + "s]";
     rep.step(s.name, out.verdict, out.detail, out.files);
   }
+} catch (e) {
+  aborted = String(e && e.message || e);
+  rep.step("ABORT", "FAIL", aborted);
 } finally {
   watch.setPhase("cleanup");
-  for (const n of ["handover-probe", "handover-plain", "handover-tools", "handover-effort", "handover-turns", "handover-session", "handover-schedule", "handover-mcp"]) {
-    await api("DELETE", "/api/harnesses/" + encodeURIComponent(n)).catch(() => {});
-    created.push(n);
-  }
+  setAllow(guardState, [...READ_POSTS, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"]);
+  try {
+    for (const n of ["handover-probe", "handover-plain", "handover-tools", "handover-effort", "handover-turns", "handover-session", "handover-schedule", "handover-mcp"]) {
+      await api("DELETE", "/api/harnesses/" + encodeURIComponent(n)).catch(() => {});
+      created.push(n);
+    }
+  } catch { /* the run aborted before the page was usable; nothing to clean */ }
   const file = await rep.write();
   await b.close();
   console.log("\nreport: " + file);
