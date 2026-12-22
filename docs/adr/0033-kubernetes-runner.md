@@ -157,6 +157,16 @@ ranking to Kubernetes.
   push step.
 - e2e tests need a cluster: a kind cluster with gVisor in CI, and a real
   run on a Kata cluster before a release that changes the provider.
-- Phases: (1) the provider with gVisor and Kata, the handler check, the
-  policies and the probe; (2) the install command and the Runners form;
-  (3) harness updates by digest.
+- The first target cluster is k3s (amd64) with Cilium as its network
+  plugin, which enforces NetworkPolicy, and an in-cluster registry; it has
+  no gVisor or Kata yet. gVisor on k3s means installing `runsc` and its
+  containerd shim on each node and adding a `runsc` runtime to k3s's
+  containerd config template, then a RuntimeClass with handler `runsc`.
+  That is a change to the person's nodes, so `hcc runner install
+  kubernetes` only checks for it and links the steps; it never installs a
+  runtime itself.
+- Phases, gVisor first because it needs no virtualization on the nodes:
+  (1) the provider with gVisor, the handler check, the policies, the probe
+  and the risk reason; (2) the install command and the Runners form;
+  (3) harness updates by digest; (4) Kata, which only adds its handlers to
+  the allowed list and drops the risk reason.
