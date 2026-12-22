@@ -749,6 +749,10 @@ export async function runnersView(ui) {
       // that the remote listener would refuse.
       h("div", { class: "actions" },
         deviceName ? null : h("button", { class: "primary", onclick: openAdd }, "+ Add runner"))),
+    // A paired device reads the fleet and steers it; the box says once that
+    // the changes happen on the computer.
+    deviceName ? h("div", { class: "info-box" },
+      h("span", {}, "Changes are made on the computer the Control Center runs on.")) : null,
     setupSlot,
     stats,
     table.el);
@@ -919,15 +923,19 @@ const stateKind = (s) => (s === "succeeded" ? "ok"
 export async function runnerView(ui, name, tab0) {
   const { h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName } = ui;
   let hosts = [];
-  try {
-    hosts = (await api("GET", "/api/ssh-hosts")).hosts;
-  } catch {
-    hosts = []; // only suggestions
+  // The ssh suggestions and the version an update would put are reads the
+  // remote listener refuses; a paired device asks for neither.
+  if (!deviceName) {
+    try {
+      hosts = (await api("GET", "/api/ssh-hosts")).hosts;
+    } catch {
+      hosts = []; // only suggestions
+    }
+    // The version an update would put on a runner: the header's update pill
+    // and its button read it, as the list's menu does. A deep link must not
+    // need a visit to the list first to know an update waits.
+    installable = await api("GET", "/api/runner-version").catch(() => null);
   }
-  // The version an update would put on a runner: the header's update pill
-  // and its button read it, as the list's menu does. A deep link must not
-  // need a visit to the list first to know an update waits.
-  installable = await api("GET", "/api/runner-version").catch(() => null);
   const path = "/api/runners/" + encodeURIComponent(name);
   let r;
   try {

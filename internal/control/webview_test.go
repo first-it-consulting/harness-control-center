@@ -51,6 +51,43 @@ func runViewTest(t *testing.T, body string, files map[string]string) {
 	}
 }
 
+// TestWebModulesParse checks every embedded module parses. The view tests
+// below load the modules they exercise, so a syntax error in a file no view
+// test imports - or in one they import only as text - reaches a browser and
+// blanks the whole app: the module never runs, the page stays empty, and
+// nothing in the console says why. node is the browser's own parser here;
+// without it the test skips, as the rest of this file does.
+func TestWebModulesParse(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed; the web views are only checked in the browser")
+	}
+	dir := t.TempDir()
+	files, err := filepath.Glob(filepath.Join("web", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no web modules found")
+	}
+	for _, f := range files {
+		base := strings.TrimSuffix(filepath.Base(f), ".js")
+		// node decides the module kind from the extension, and a bare
+		// ".js" is read as CommonJS, where import is a syntax error.
+		mjs := filepath.Join(dir, base+".mjs")
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mjs, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(node, "--check", mjs).CombinedOutput(); err != nil {
+			t.Errorf("%s does not parse: %v\n%s", f, err, out)
+		}
+	}
+}
+
 // TestShellSidebar checks the shell: the four places, the agents area, the
 // kill switch in the sidebar and - because a control hidden behind a menu
 // is not an emergency control - another one outside the menu on a narrow

@@ -103,7 +103,7 @@ function thinkingText(harness) {
 // version its runners report, the thinking default and how many agents use
 // it. Clicking a row opens that harness.
 export async function harnessesView(ui) {
-  const { h, api, show } = ui;
+  const { h, api, show, deviceName } = ui;
   const page = { harnesses: [] };
 
   const head = pageHeader(h, "Harnesses", LEAD);
@@ -148,7 +148,12 @@ export async function harnessesView(ui) {
     empty: "No harnesses yet.",
   });
 
-  show(h("section", { class: "harnesses-root" }, head, table.el,
+  show(h("section", { class: "harnesses-root" }, head,
+    // A paired device reads the library and steers its runs; the box says
+    // once that the changes happen on the computer.
+    deviceName ? h("div", { class: "info-box" },
+      h("span", {}, "Changes are made on the computer the Control Center runs on.")) : null,
+    table.el,
     h("p", { class: "muted" }, FOOTER)));
 
   page.reload = async () => {

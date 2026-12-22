@@ -159,32 +159,55 @@ func remoteRefused(w http.ResponseWriter, _ *http.Request) {
 // 403 - a stolen phone or token can stop and steer, but cannot widen
 // what an agent may do or add access. The desktop handlers are reused
 // unchanged; the four remote wrappers below narrow what a device may ask.
-func (s *Server) remoteAPI() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
-		name, _ := r.Context().Value(remoteDeviceKey{}).(string)
-		writeJSON(w, http.StatusOK, map[string]string{"name": name})
-	})
-	// Reads.
-	mux.HandleFunc("GET /api/session", s.session)
-	mux.HandleFunc("GET /api/agents", s.agents)
-	mux.HandleFunc("GET /api/version", s.version)
-	mux.HandleFunc("GET /api/jobs", s.jobs)
-	mux.HandleFunc("GET /api/runners", s.runners)
-	mux.HandleFunc("GET /api/runners/{runner}", s.oneRunner)
-	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}", s.job)
-	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/console", s.console)
-	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/session", s.sessionEvents)
-	mux.HandleFunc("GET /api/schedules", s.schedules)
-	mux.HandleFunc("GET /api/approvals", s.approvals)
-	mux.HandleFunc("GET /api/approvals/decisions", s.decisions)
-	mux.HandleFunc("GET /api/harnesses", s.harnesses)
-	mux.HandleFunc("GET /api/harnesses/{name}", s.remoteHarnessGet)
-	mux.HandleFunc("GET /api/local", s.localState)
+// remoteGets are the GET routes the listener allows, in one table the mux
+// registers from and the tests walk: a route added here is covered by the
+// no-secret test without a second list to keep in step with it.
+var remoteGets = []struct {
+	pattern string
+	handle  func(*Server) http.HandlerFunc
+}{
+	{"/api/me", func(s *Server) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			name, _ := r.Context().Value(remoteDeviceKey{}).(string)
+			writeJSON(w, http.StatusOK, map[string]string{"name": name})
+		}
+	}},
+	{"/api/session", func(s *Server) http.HandlerFunc { return s.session }},
+	{"/api/agents", func(s *Server) http.HandlerFunc { return s.agents }},
+	{"/api/version", func(s *Server) http.HandlerFunc { return s.version }},
+	{"/api/jobs", func(s *Server) http.HandlerFunc { return s.jobs }},
+	{"/api/runners", func(s *Server) http.HandlerFunc { return s.runners }},
+	{"/api/runners/{runner}", func(s *Server) http.HandlerFunc { return s.oneRunner }},
+	{"/api/runners/{runner}/jobs/{id}", func(s *Server) http.HandlerFunc { return s.job }},
+	{"/api/runners/{runner}/jobs/{id}/console", func(s *Server) http.HandlerFunc { return s.console }},
+	{"/api/runners/{runner}/jobs/{id}/session", func(s *Server) http.HandlerFunc { return s.sessionEvents }},
+	{"/api/schedules", func(s *Server) http.HandlerFunc { return s.schedules }},
+	{"/api/approvals", func(s *Server) http.HandlerFunc { return s.approvals }},
+	{"/api/approvals/decisions", func(s *Server) http.HandlerFunc { return s.decisions }},
+	{"/api/harnesses", func(s *Server) http.HandlerFunc { return s.harnesses }},
+	{"/api/harnesses/{name}", func(s *Server) http.HandlerFunc { return s.remoteHarnessGet }},
+	{"/api/local", func(s *Server) http.HandlerFunc { return s.localState }},
+	// The reads the read-only Setup pages show on a paired device: names
+	// and addresses, never a secret (credentialsList answers without them)
+	// and never a document a device could write.
+	{"/api/providers", func(s *Server) http.HandlerFunc { return s.providersGet }},
+	{"/api/credentials", func(s *Server) http.HandlerFunc { return s.credentialsList }},
+	{"/api/policies", func(s *Server) http.HandlerFunc { return s.policiesGet }},
+	{"/api/mcp-servers", func(s *Server) http.HandlerFunc { return s.mcpServersList }},
+	// The catalogue is the read-only list of the library: names, versions
+	// and which runners carry them. A device reads it; it never writes it.
+	{"/api/harness-catalog", func(s *Server) http.HandlerFunc { return s.harnessCatalogGet }},
 	// The display preferences are read here so the phone wears the same
 	// settings as the computer. Changing them is the computer's job: the
 	// catch-all below refuses the write, and a phone that tries is told so.
-	mux.HandleFunc("GET /api/preferences", s.preferencesGet)
+	{"/api/preferences", func(s *Server) http.HandlerFunc { return s.preferencesGet }},
+}
+
+func (s *Server) remoteAPI() http.Handler {
+	mux := http.NewServeMux()
+	for _, g := range remoteGets {
+		mux.HandleFunc("GET "+g.pattern, g.handle(s))
+	}
 	// Steering: messages, endings, cancels, approvals, schedules, kill,
 	// resume. A device may stop and start what is stopped: Resume-all is
 	// the exact inverse of kill-all, and resumes nothing a hand pause left

@@ -391,15 +391,19 @@ function route() {
     harness: (n) => harnessView(n),
     runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName }),
     runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName }, n, t),
-    credentials: (n) => (deviceName ? deviceWritePage("Secrets & variables")
+    credentials: (n) => (deviceName ? deviceSetupPage("Secrets & variables", "/api/credentials", (x) => x.scheme ? x.scheme + (x.hosts && x.hosts.length ? " · " + x.hosts.join(", ") : "") : "held on the runners")
       : credentialsView({ h, api, set, show, fail, say, badge }, n)),
-    models: () => (deviceName ? deviceWritePage("Models") : modelsView({ h, api, set, show, fail, say, badge })),
-    mcpServers: () => (deviceName ? deviceWritePage("MCP servers") : mcpServersView({ h, api, set, show, fail, say })),
-    mcpServer: (n, t) => (deviceName ? deviceWritePage("MCP servers") : mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t)),
+    models: () => (deviceName ? deviceSetupPage("Models", "/api/providers", (x) => x.url || "")
+      : modelsView({ h, api, set, show, fail, say, badge })),
+    mcpServers: () => (deviceName ? deviceSetupPage("MCP servers", "/api/mcp-servers", (x) => x.url || x.command || x.plugin || "")
+      : mcpServersView({ h, api, set, show, fail, say })),
+    mcpServer: (n, t) => (deviceName ? deviceSetupPage("MCP servers", "/api/mcp-servers", (x) => x.url || x.command || x.plugin || "")
+      : mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t)),
     harnesses: (n, t) => (n
       ? harnessPage({ h, api, set, show, fail, say, deviceName, crumb: (label) => shell.setBreadcrumb([{ label: "Setup" }, { label: "Harnesses", href: "#/harnesses" }, { label }]) }, n, t)
       : harnessesView({ h, api, set, show, fail, say, deviceName })),
-    network: () => (deviceName ? deviceWritePage("Network") : networkView({ h, api, set, show, fail, say, badge })),
+    network: () => (deviceName ? deviceSetupPage("Network", "/api/policies", (x) => ((x.hosts || x.egress || []).map((r) => r.host || String(r)).join(", ")))
+      : networkView({ h, api, set, show, fail, say, badge })),
     tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
     schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
@@ -951,17 +955,34 @@ const SETTINGS_PAGE = [
   ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
 ];
 
-// deviceWritePage is a Setup page whose whole content is a write the remote
-// listener refuses: on a paired device the page wears the one blue box that
-// says where the change happens, and no button that would fail. The pages
-// that only read (Tools, Runs, Schedules, the Harnesses list) stay as they
-// are; the runner's own page keeps its runs and loses its Settings tab.
-function deviceWritePage(title) {
-  return h("div", { class: "empty" },
+// deviceSetupPage is a Setup page on a paired device: the list it holds,
+// read-only (names and addresses, never a secret), under the one blue box
+// that says where the change happens. The remote listener answers these
+// reads and refuses every write, so the page wears no button that would
+// fail and no dashed refusal of its own.
+async function deviceSetupPage(title, path, extra) {
+  const root = h("div", {});
+  show(root);
+  let rows = [];
+  let failed = false;
+  try {
+    const d = await api("GET", path);
+    const list = Array.isArray(d) ? d : (d && (d.providers || d.policies || d.credentials || d.servers)) || [];
+    rows = list.map((x) => (typeof x === "string" ? { name: x } : x));
+  } catch {
+    failed = true;
+  }
+  set(root,
     h("h1", {}, title),
     h("div", { class: "info-box" },
       h("span", {}, "Changes are made on the computer the Control Center runs on.")),
-    h("a", { class: "button primary", href: "#/agents" }, "All agents"));
+    failed
+      ? h("p", { class: "muted" }, "The list could not be read.")
+      : rows.length === 0
+        ? h("p", { class: "muted" }, "Nothing is set up yet.")
+        : h("div", { class: "card" }, ...rows.map((x) => h("div", { class: "home-runner-row" },
+          h("span", { class: "home-runner-name" }, x.name || String(x)),
+          h("span", { class: "muted" }, extra(x))))));
 }
 
 function settingsView() {
