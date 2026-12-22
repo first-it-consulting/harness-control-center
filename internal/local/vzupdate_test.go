@@ -251,7 +251,12 @@ func TestBuildEnvReachesDockerOffTheRunnerPath(t *testing.T) {
 	if err := os.MkdirAll(fake, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fake, "docker"), []byte("#!/bin/sh\necho fake\n"), 0o700); err != nil {
+	docker := filepath.Join(fake, "docker")
+	if err := os.WriteFile(docker, []byte("#!/bin/sh\necho fake\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G302 -- the fake docker must be executable for the test to find it
+	if err := os.Chmod(docker, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	old := dockerPathDirs
