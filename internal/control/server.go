@@ -1436,7 +1436,7 @@ func (s *Server) checkDoc(yamlDoc string) Check {
 	}
 	if h.Spec.Supervise != nil {
 		c.Supervising = true
-		es, _ := s.supervisees(h) // a library that will not read says nothing here; run refuses it
+		es, _ := s.supervisorMembers(h, "") // a library that will not read says nothing here; run refuses it
 		for _, e := range es {
 			c.Supervises = append(c.Supervises, e.name)
 		}
@@ -1512,16 +1512,31 @@ type supervisee struct {
 	h    *spec.Harness
 }
 
-// supervisees collects the agents of a supervisor from the library: the
-// harnesses that name it, are not it, and carry its target, by name. The
-// runner re-checks every one of them at submit; the Control Center only
+// supervisorMembers collects the agents of a supervisor from the library:
+// the harnesses that name it and can run where it runs. runner is the local
+// runner the supervisor runs on - at run, the one asked; at save and in the
+// check behind the confirm dialog, "" while it is not known, and then the
+// supervisor's own pin is all there is to go by.
+//
+// A member pinned to the supervisor's own runner belongs to it, and so does
+// one that is not pinned at all: it runs wherever its supervisor runs. A
+// member pinned to ANOTHER local runner is refused with the plain words,
+// because leaving it out of the bundle would start a different run than the
+// one a person confirmed. A member meant for another kind of runner (a
+// server target) is left out: it is another runner's agent.
+//
+// A library entry that stopped being valid on disk is left out too: the
+// runner would refuse it, and a stale file must not block a supervisor's
+// run. The runner re-checks every member at submit; the Control Center only
 // collects what a person can see in the confirm dialog before approving.
-// A library entry that stopped being valid on disk is left out: the runner
-// would refuse it, and a stale file must not block a supervisor's run.
-func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
+func (s *Server) supervisorMembers(sup *spec.Harness, runner string) ([]supervisee, error) {
 	list, err := s.lib.List()
 	if err != nil {
 		return nil, err
+	}
+	supPin, supPinned := strings.CutPrefix(sup.Spec.Target, "local:")
+	if !supPinned {
+		supPin = runner
 	}
 	var out []supervisee
 	for _, e := range list {
@@ -1532,55 +1547,57 @@ func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
 		if err != nil {
 			continue // it went away between the list and the read
 		}
+		// The pin is read from the document as it is on disk, before any
+		// unwinding: the check has to see what the member says, not what
+		// the runner is about to be handed.
+		a, err := spec.Parse(data)
+		if err != nil || a.Spec.Supervisor != sup.Metadata.Name {
+			continue
+		}
+		if !memberRunsWhere(a.Spec.Target, sup.Spec.Target, supPin) {
+			if name, pinned := strings.CutPrefix(a.Spec.Target, "local:"); pinned && name != supPin {
+				return nil, fmt.Errorf("member %s is pinned to %s, but this supervisor runs on %s", e.Name, name, supPin)
+			}
+			continue
+		}
 		// The bundle the runner gets is resolved like any run's: a member
 		// that does not resolve is left out, as one that does not parse is.
 		resolved, err := s.resolveMCP(data)
 		if err != nil {
 			continue
 		}
-		a, err := spec.Parse(resolved)
-		if err != nil || a.Spec.Supervisor != sup.Metadata.Name || a.Spec.Target != sup.Spec.Target {
+		m, err := spec.Parse(resolved)
+		if err != nil {
 			continue
 		}
-		out = append(out, supervisee{name: a.Metadata.Name, doc: string(resolved), h: a})
+		out = append(out, supervisee{name: m.Metadata.Name, doc: string(resolved), h: m})
 	}
 	return out, nil
 }
 
-// checkMemberPins refuses a supervisor whose member is pinned to another
-// local runner than the supervisor itself, with the plain words: runner is
-// the runner the supervisor runs on (at run, the one asked; at save, the
-// supervisor's own pin, or "" while it is not pinned, and then an unpinned
-// supervisor with a pinned member is refused too, because no runner can
-// satisfy both). A member that is not pinned runs wherever its supervisor
-// runs and is never refused here.
-func (s *Server) checkMemberPins(sup *spec.Harness, runner string) error {
-	list, err := s.lib.List()
-	if err != nil {
-		return err
+// memberRunsWhere says whether a member's target and its supervisor's name
+// the same runner, where supPin is the local runner the supervisor runs on
+// ("" while it is not known). A target that pins a local runner and the
+// plain "local" are that runner there, so a pinned member and an unpinned
+// one both belong to a supervisor pinned to it; two server targets have to
+// be the same server.
+func memberRunsWhere(member, sup, supPin string) bool {
+	mPin, mPinned := strings.CutPrefix(member, "local:")
+	sPin, sPinned := strings.CutPrefix(sup, "local:")
+	if !mPinned && !sPinned {
+		return member == sup
 	}
-	supPin, supPinned := strings.CutPrefix(sup.Spec.Target, "local:")
-	if !supPinned {
-		supPin = runner
+	if strings.HasPrefix(member, "server:") || strings.HasPrefix(sup, "server:") {
+		return false
 	}
-	for _, e := range list {
-		data, err := s.lib.Get(e.Name)
-		if err != nil {
-			continue // it went away between the list and the read
-		}
-		m, err := spec.Parse(data)
-		if err != nil || m.Spec.Supervisor != sup.Metadata.Name {
-			continue
-		}
-		name, pinned := strings.CutPrefix(m.Spec.Target, "local:")
-		if !pinned {
-			continue
-		}
-		if name != supPin {
-			return fmt.Errorf("member %s is pinned to %s, but this supervisor runs on %s", e.Name, name, supPin)
-		}
+	m, s := supPin, supPin
+	if mPinned {
+		m = mPin
 	}
-	return nil
+	if sPinned {
+		s = sPin
+	}
+	return m == s
 }
 
 type runRequest struct {
@@ -1701,21 +1718,18 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	// A supervisor travels with the agents it was given: the exact
 	// documents the confirm dialog showed, collected from the library.
 	doc := string(resolved)
-	// The pinned target is unwound here: the name was settled above and
-	// the runner compares against its own target alone.
+	// The pinned target is unwound here, on a copy: the name was settled
+	// above and the runner compares against its own target alone, while the
+	// member checks below still read the pin from the parsed harness.
 	if pinned, ok := s.pinLocalDoc(h); ok {
 		doc = string(pinned)
 	}
 	if h.Spec.Supervise != nil {
-		agents, err := s.supervisees(h)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
 		// A member pinned to another local runner is refused here, before
 		// the bundle is built: the supervisor would run without it, and a
 		// silent omission is not a decision a person made.
-		if err := s.checkMemberPins(h, req.Runner); err != nil {
+		agents, err := s.supervisorMembers(h, req.Runner)
+		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -1820,7 +1834,7 @@ func (s *Server) saveHarness(w http.ResponseWriter, r *http.Request) {
 	// A supervisor whose member is pinned elsewhere is refused at save too:
 	// the person should hear it now, not at the first run.
 	if h, err := spec.Parse([]byte(b.YAML)); err == nil && h.Spec.Supervise != nil {
-		if err := s.checkMemberPins(h, ""); err != nil {
+		if _, err := s.supervisorMembers(h, ""); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}

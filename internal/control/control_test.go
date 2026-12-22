@@ -782,6 +782,24 @@ func TestPinnedLocalTargetReachesItsRunner(t *testing.T) {
 	}
 }
 
+// pinnedMember is a library agent under the supervisor "boss", on the target
+// it is given ("" leaves the target at its default).
+func pinnedMember(target string) string {
+	line := ""
+	if target != "" {
+		line = "  target: " + target + "\n"
+	}
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: mem, description: a member}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  supervisor: boss\n" + line
+}
+
+// pinnedBoss is a supervisor "boss" that watches its members, on the target
+// it is given.
+func pinnedBoss(target string) string {
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss, description: the boss}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: " + target + "\n  supervise: {maxStarts: 2}\n"
+}
+
 // A supervisor whose member is pinned to another local runner is refused at
 // save and at run with the plain words; a member pinned to the supervisor's
 // own runner carries the plain "local" in the bundle.
@@ -796,18 +814,7 @@ func TestSupervisorPins(t *testing.T) {
 	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p2", Socket: p2}, &ref); code != http.StatusCreated {
 		t.Fatalf("add p2: %d", code)
 	}
-	member := func(target string) string {
-		line := ""
-		if target != "" {
-			line = "  target: " + target + "\n"
-		}
-		return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: mem, description: a member}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
-			"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  supervisor: boss\n" + line
-	}
-	boss := func(target string) string {
-		return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss, description: the boss}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
-			"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: " + target + "\n  supervise: {maxStarts: 2}\n"
-	}
+	member, boss := pinnedMember, pinnedBoss
 	put := func(yaml string) (int, map[string]any) {
 		var out map[string]any
 		code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": yaml}, &out)
@@ -845,6 +852,34 @@ func TestSupervisorPins(t *testing.T) {
 	if c := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: boss("local:p1"), Confirmed: true}, &refused); c != http.StatusBadRequest ||
 		!strings.Contains(fmt.Sprint(refused["error"]), "member mem is pinned to p2, but this supervisor runs on p1") {
 		t.Errorf("run did not refuse the re-pinned member: %d %v", c, refused)
+	}
+}
+
+// A supervisor pinned to a local runner travels with the agents pinned to the
+// same one. The pin is settled where the runner is known and the document the
+// runner receives carries the plain "local", so the member selection has to
+// see the pin and not the unwound target: dropping the member would start a
+// different run than the one the person confirmed.
+func TestPinnedSupervisorKeepsItsPinnedMember(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	for _, doc := range []string{pinnedMember("local:p1"), pinnedBoss("local:p1")} {
+		if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: doc}, &ref); code != http.StatusOK {
+			t.Fatalf("save: %d %v", code, ref)
+		}
+	}
+	shown := []string{"mem"}
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs",
+		runRequest{Runner: "p1", YAML: pinnedBoss("local:p1"), Confirmed: true, Supervises: &shown}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	if got := strings.Join(r.Supervised(started["id"]), ","); got != "mem" {
+		t.Errorf("the supervisor job holds %q, want the member pinned to the same runner", got)
 	}
 }
 

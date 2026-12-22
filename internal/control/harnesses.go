@@ -276,12 +276,16 @@ func (s *Server) applyHarnessDefaults(doc []byte) []byte {
 // keeps one comparison against its own target, and the name was already
 // settled where the runner is known. It answers false, and the document
 // as it is, when the target pins nothing or the document will not write.
+// The harness it is given is not changed: the caller still reads the pin
+// from it (the member checks, the explanation), so the unwinding happens on
+// a copy.
 func (s *Server) pinLocalDoc(h *spec.Harness) ([]byte, bool) {
 	if _, ok := strings.CutPrefix(h.Spec.Target, "local:"); !ok {
 		return nil, false
 	}
-	h.Spec.Target = "local"
-	out, err := yaml.Marshal(h)
+	c := *h
+	c.Spec.Target = "local"
+	out, err := yaml.Marshal(&c)
 	if err != nil {
 		s.log.Warn("the pinned agent could not be written; running it as it is", "error", safetext.Line(err.Error()))
 		return nil, false
