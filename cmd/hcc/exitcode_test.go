@@ -1,11 +1,18 @@
 package main
 
 import (
+	"errors"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+// failingStdout refuses every write, so the console's output cannot land
+// and the run's own failure path is the only thing left to report.
+type failingStdout struct{}
+
+func (failingStdout) Write([]byte) (int, error) { return 0, errors.New("stdout is closed") }
 
 // Every early return of run, validate and explain that turns on a bad
 // input returns a non-zero code and puts the plain message on stderr: a
@@ -104,5 +111,23 @@ func TestRunJobNotSucceededExitsExitJob(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("run did not return after the cancel")
+	}
+}
+
+// A console that cannot be printed after the job succeeded is not a
+// failed run: the exit stays 0, but the stderr line says so.
+func TestRunConsoleFailureSaysTheJobSucceeded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	sock := startTestRunner(t)
+	var errOut strings.Builder
+	code := run([]string{"run", "--yes", "--console", "--socket", sock, "../../examples/hello-offline.yaml"},
+		strings.NewReader(""), failingStdout{}, &errOut)
+	if code != exitOK {
+		t.Fatalf("exit %d, want %d\n%s", code, exitOK, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "the job succeeded; its console could not be fetched") {
+		t.Errorf("stderr does not say the job succeeded:\n%s", errOut.String())
 	}
 }
