@@ -99,6 +99,12 @@ func TestHarnessUpdateState(t *testing.T) {
 // failed line is where that decision is made.
 func TestHarnessUpdateFailedKeepsCacheCount(t *testing.T) {
 	gate := make(chan updateResult, 4)
+	// phase is the cache line a build records, and the test decides when:
+	// a build that records on arrival writes its line before the test has
+	// read the state the update it just started wears, and then the new
+	// build's own count is indistinguishable from the old one's and the
+	// test races itself.
+	phase := make(chan string, 4)
 	events := make(chan HarnessUpdate, 8)
 	var r *Runner
 	var err error
@@ -107,7 +113,7 @@ func TestHarnessUpdateFailedKeepsCacheCount(t *testing.T) {
 		Provider:            &fakeProvider{},
 		Images:              []string{"claude-code"},
 		HarnessBuilder: func(image, _, _ string, _ bool) ([]HarnessVersion, string, error) {
-			r.RecordUpdatePhase(image, "cache: 6 of 9 packages already downloaded")
+			r.RecordUpdatePhase(image, <-phase)
 			res := <-gate
 			return res.entries, "staging", res.err
 		},
@@ -125,6 +131,7 @@ func TestHarnessUpdateFailedKeepsCacheCount(t *testing.T) {
 	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, "", false); err != nil {
 		t.Fatalf("starting the update: %v", err)
 	}
+	phase <- "cache: 6 of 9 packages already downloaded"
 	gate <- updateResult{err: errors.New("docker is not running; start Docker Desktop and try again")}
 	readState(t, events, "failed")
 	st := r.Status().HarnessUpdates["claude-code"]
@@ -136,13 +143,16 @@ func TestHarnessUpdateFailedKeepsCacheCount(t *testing.T) {
 	}
 
 	// The next update starts clean: a count from a build that is over is
-	// not this build's progress.
+	// not this build's progress. Its build is still waiting for the cache
+	// line, so what the runner reports now is the state the update began
+	// with, and a count here can only be one carried over.
 	if err := r.StartHarnessUpdate("claude-code", "2.1.354", sum354, "", false); err != nil {
 		t.Fatalf("starting the next update: %v", err)
 	}
 	if st := r.Status().HarnessUpdates["claude-code"]; st.Cached != "" {
 		t.Fatalf("a new update inherits the old cache count %q", st.Cached)
 	}
+	phase <- "cache: 2 of 9 packages already downloaded"
 	gate <- updateResult{entries: []HarnessVersion{{Name: "claude-code", Version: "2.1.354"}}}
 	readState(t, events, "ready")
 }

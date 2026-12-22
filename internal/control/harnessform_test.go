@@ -462,6 +462,7 @@ spec:
 // never its value. A credential stored under that name stays out of the
 // stored YAML - the download's source - and out of the defaults view.
 func TestHarnessDefaultsCarryNoSecretValues(t *testing.T) {
+	requireCredentialStore(t)
 	ts := newTestServer(t)
 	const value = "fake-value-the-test-looks-for"
 	body := map[string]any{"kind": "secret", "secret": value, "hosts": []string{}}

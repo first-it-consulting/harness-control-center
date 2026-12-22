@@ -51,6 +51,23 @@ func (p *scriptProvider) spec(id string) sandbox.Spec {
 	return p.specs[id]
 }
 
+// waitSpec is spec, waited for: a job turns running before its spec reaches
+// the provider, so a test that reads the spec the moment the job runs races
+// that hand-off and is handed the zero spec. See waitSpecs, which is the
+// same wait for the fakeProvider.
+func (p *scriptProvider) waitSpec(t *testing.T, id string) sandbox.Spec {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if s := p.spec(id); s.ID != "" {
+			return s
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("the provider never saw a spec for %s", id)
+	return sandbox.Spec{}
+}
+
 type treeEnv struct {
 	r  *Runner
 	p  *scriptProvider
@@ -179,7 +196,7 @@ func TestSubagentInheritsAndShares(t *testing.T) {
 	if ce.Local != nil {
 		t.Error("a subagent without subagents.max got the subagent API")
 	}
-	if s := e.p.spec(j.ID); s.Timeout != 5*time.Minute || s.CPUs != 1 {
+	if s := e.p.waitSpec(t, j.ID); s.Timeout != 5*time.Minute || s.CPUs != 1 {
 		t.Errorf("sandbox spec = %+v", s)
 	}
 

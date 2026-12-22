@@ -530,6 +530,7 @@ func dirHashes(t *testing.T, dir string) map[string]string {
 // walks remoteGets - the table the mux registers from - so a route added
 // there is covered here without a second list to keep in step.
 func TestRemoteReadsNeverCarryASecret(t *testing.T) {
+	requireCredentialStore(t)
 	ts := newTestServer(t)
 	saveHarness(t, ts, savedHarness)
 	addRunner(t, ts, "local", filepath.Join(t.TempDir(), "hcc.sock"))
@@ -614,6 +615,7 @@ func TestRemoteProviderURLKeepsNoUserinfo(t *testing.T) {
 // The five reads a device may make are reads only: every other method on
 // them is refused, and the refusal writes nothing anywhere.
 func TestRemoteNewReadsRefuseEveryWrite(t *testing.T) {
+	requireCredentialStore(t)
 	ts := newTestServer(t)
 	saveHarness(t, ts, savedHarness)
 	remoteSeedSetup(t, ts, remoteValidModels)

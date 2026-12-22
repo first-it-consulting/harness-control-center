@@ -124,10 +124,7 @@ func findEvent(evs []SessionEvent, kind, author, text string) bool {
 func TestSessionTaskTellsTheGuest(t *testing.T) {
 	r, _, p := sessionRunner(t, 0)
 	startSession(t, r)
-	specs := p.startedSpecs()
-	if len(specs) == 0 {
-		t.Fatal("the provider never saw a spec")
-	}
+	specs := waitSpecs(t, p, 1)
 	var task struct {
 		Session bool `json:"session"`
 	}
