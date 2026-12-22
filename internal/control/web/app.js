@@ -376,6 +376,9 @@ function route() {
     return;
   }
   say("");
+  // A dialog belongs to the page that opened it: walking back with one open
+  // left it standing over the next page.
+  if (dialog.open) dialog.close();
   const parts = hashParts(location.hash);
   shell.setActiveNav(parts[0]);
   shell.setOpen(false);
