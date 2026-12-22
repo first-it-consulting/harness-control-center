@@ -127,6 +127,16 @@ ranking to Kubernetes.
   apply and applies them only after confirmation. The Runners page has an
   "Add a Kubernetes runner" form that shows the same checks and the
   command.
+- **GitOps clusters are never changed behind their back.** Many clusters
+  are run by Flux or Argo CD, where Git is the only source of truth and a
+  manual `kubectl apply` is either reverted or drifts silently. The install
+  command detects Flux (`kustomizations.kustomize.toolkit.fluxcd.io`) and
+  Argo CD (`applications.argoproj.io`) and then applies nothing: it writes
+  the manifests to a directory (`--out <dir>`) for the person to commit to
+  their repository, and checks the result once their tool has rolled it
+  out. The runner itself only creates and deletes its own short-lived job
+  pods and NetworkPolicies in its namespace, which the person's GitOps
+  tool must be told to ignore (a label selector the command prints).
 
 ## Alternatives considered
 
