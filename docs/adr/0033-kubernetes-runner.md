@@ -169,12 +169,15 @@ ranking to Kubernetes.
   run on a Kata cluster before a release that changes the provider.
 - The first target cluster is k3s (amd64) with Cilium as its network
   plugin, which enforces NetworkPolicy, and an in-cluster registry; it has
-  no gVisor or Kata yet. gVisor on k3s means installing `runsc` and its
-  containerd shim on each node and adding a `runsc` runtime to k3s's
-  containerd config template, then a RuntimeClass with handler `runsc`.
-  That is a change to the person's nodes, so `hcc runner install
-  kubernetes` only checks for it and links the steps; it never installs a
-  runtime itself.
+  no gVisor or Kata yet, and everything on it is installed through Flux.
+  gVisor on k3s means `runsc` and its containerd shim on each node, a
+  `runsc` runtime in k3s's containerd config template, and a RuntimeClass
+  with handler `runsc`. On a Flux cluster that arrives as manifests in the
+  person's repository (a node-installer DaemonSet that places the binaries
+  and the config, plus the RuntimeClass), reviewed and rolled out by Flux
+  like any other change. `hcc runner install kubernetes` only checks for
+  the runtime and can write those manifests with `--out`; it never
+  installs a runtime on a node itself.
 - Phases, gVisor first because it needs no virtualization on the nodes:
   (1) the provider with gVisor, the handler check, the policies, the probe
   and the risk reason; (2) the install command and the Runners form;
