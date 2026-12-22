@@ -51,6 +51,8 @@ func init() {
 //	PUT    /api/runners/{runner}                 change how a runner is reached, or rename it
 //	DELETE /api/runners/{runner}                 remove a runner (from this list only)
 //	POST   /api/runners/{runner}/kill            kill switch on one runner
+//	GET    /api/runners/{runner}/images/{image}/kept  the images the runner keeps for one harness
+//	DELETE /api/runners/{runner}/images/{image}/kept/{version}  free one kept image
 //	POST   /api/runners/{runner}/resume
 //	GET    /api/runners/{runner}/install         installation progress
 //	POST   /api/runners/{runner}/install         install or update the runner over ssh
@@ -296,6 +298,8 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/harness-catalog", s.harnessCatalogGet)
 	mux.HandleFunc("PUT /api/harness-catalog/{name}", s.harnessCatalogPut)
 	mux.HandleFunc("POST /api/harness-catalog/{name}/update", s.harnessCatalogUpdate)
+	mux.HandleFunc("GET /api/runners/{runner}/images/{image}/kept", s.runnerKeptImages)
+	mux.HandleFunc("DELETE /api/runners/{runner}/images/{image}/kept/{version}", s.runnerDeleteKeptImage)
 	mux.HandleFunc("GET /api/runners/{runner}/credentials", s.credentialList)
 	mux.HandleFunc("GET /api/runners/{runner}/tools/available", s.toolsAvailable)
 	mux.HandleFunc("PUT /api/runners/{runner}/credentials/{name}", s.credentialSet)

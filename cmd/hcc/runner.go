@@ -173,6 +173,14 @@ func serve(configPath string, log *slog.Logger) error {
 	prev := func(image string) (string, bool) {
 		return local.PreviousHarnessVersion(cfg.ImageRoot(), image)
 	}
+	// Every runner that keeps images on disk also answers what it keeps
+	// and frees one: the Versions page's older versions and their delete.
+	kept := func(image string) ([]runner.KeptImage, error) {
+		return local.KeptHarnessImages(cfg.ImageRoot(), image)
+	}
+	deleteKept := func(image, version string) (int64, error) {
+		return local.DeleteKeptHarnessImage(cfg.ImageRoot(), image, version)
+	}
 	rcfg := runner.Config{
 		Provider:            provider,
 		Target:              cfg.Target,
@@ -182,6 +190,8 @@ func serve(configPath string, log *slog.Logger) error {
 		HarnessBuilder:      builder,
 		HarnessSwap:         swapper,
 		HarnessPrev:         prev,
+		HarnessKept:         kept,
+		HarnessDeleteKept:   deleteKept,
 		UpdateEventsFile:    filepath.Join(cfg.StateDir, "update-events.jsonl"),
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,

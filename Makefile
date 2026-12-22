@@ -31,6 +31,7 @@ fuzz:
 	$(GO) test ./internal/policy -run='^$$' -fuzz='^FuzzModelLocalNeverChangesDecisions$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/results -run='^$$' -fuzz='^FuzzSanitize$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzHarnessUpdateRequest$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/local -run='^$$' -fuzz='^FuzzKeptHarnessDir$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/cron -run='^$$' -fuzz='^FuzzNext$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzParse$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEffectiveLines$$' -fuzztime=$(FUZZTIME)

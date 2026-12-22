@@ -76,7 +76,7 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	data, e, err := load(pos[0])
 	if err != nil {
-		printInvalid(stderr, pos[0], err)
+		loadInvalid(stderr, "run", pos[0], err)
 		return exitInvalid
 	}
 	c, err := conn.client()
@@ -156,7 +156,9 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *console {
 		fmt.Fprintln(stdout, "\n--- console ---")
 		if err := printConsole(ctx, c, id, *raw, stdout); err != nil {
-			fmt.Fprintln(stderr, "hcc run: console:", err)
+			// The job did succeed; only its console is missing. Saying
+			// so keeps a script's exit 0 from reading as a failed run.
+			fmt.Fprintf(stderr, "hcc run: the job succeeded; its console could not be fetched: %v\n", err)
 		}
 	}
 	if j, err := c.Get(ctx, id); err == nil && j.Results != nil {

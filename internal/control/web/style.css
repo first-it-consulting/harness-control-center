@@ -451,6 +451,10 @@ button:hover:not(:disabled), .button:hover { border-color: var(--muted); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .danger { background: var(--danger); color: var(--danger-text); border-color: var(--danger); font-weight: 600; }
+/* A red outline: a delete that sits beside a roll back in an expanded row
+   must not outweigh it. The filled red is the dialog's confirm alone. */
+.button.danger-outline { background: none; color: var(--danger); border-color: var(--danger); font-weight: 600; }
+.button.danger-outline:hover { background: var(--badge-bg); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
@@ -649,6 +653,15 @@ tbody tr.row-sub td { padding-top: 0; padding-bottom: 11px; border-bottom: 1px s
 tbody tr.row:has(+ tr.row-sub):hover td,
 tbody tr.row-sub:hover td,
 tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hover); }
+/* The older versions under a runner row: one line per kept image, its
+   version and its date on the left and the roll back and the red delete
+   at the right end, so a delete reads against its version. */
+/* The Versions table's update button wears the runner page's own button on
+   one line: the user's point was that the update must look clickable. */
+.versions-update { white-space: nowrap; }
+.kept-stack { display: flex; flex-direction: column; gap: 6px; }
+.kept-line { display: flex; align-items: center; gap: 10px; }
+.kept-line .small { margin: 0; }
 /* The runs table carries eight columns at a laptop width, so its first
    column - a state, not a name - does not wear the 190px a name column
    gets, and its cells breathe a little less than the schedules table's:
