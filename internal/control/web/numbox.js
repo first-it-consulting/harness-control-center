@@ -27,3 +27,27 @@ export function numBox(h, rule, value, attrs = {}, onCheck) {
     value: value === undefined || value === null ? "" : String(value), oninput: ok });
   return box;
 }
+
+// liveText watches a text field a form already has: while the text is wrong,
+// what is wrong stands under it. rule answers "" or a sentence; when says
+// whether the field counts right now (one that is hidden does not). It answers
+// ok(), for the form to ask before it saves.
+export function liveText(h, el, rule, { when, onCheck } = {}) {
+  const err = h("p", { class: "field-error", hidden: true });
+  const problem = () => (when && !when() ? "" : rule(el.value) || "");
+  const ok = () => {
+    const why = problem();
+    err.textContent = why;
+    err.hidden = !why;
+    if (why && !err.parentElement) ((el.closest && el.closest("label, .field")) || el.parentElement).append(err);
+    el.classList.toggle("invalid", Boolean(why));
+    el.setAttribute("aria-invalid", why ? "true" : "false");
+    if (onCheck) onCheck(!why);
+    return !why;
+  };
+  el.addEventListener("input", ok);
+  return { problem, ok, err };
+}
+
+// allOk asks every field, so each one that is wrong says so.
+export const allOk = (fields) => !fields.map((f) => f.ok()).includes(false);

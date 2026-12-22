@@ -12,7 +12,8 @@
 
 import { addPicker, grantedRow } from "./pickers.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
-import { numBox } from "./numbox.js";
+import { allOk, liveText, numBox } from "./numbox.js";
+import { envNameProblem, headerProblem, hostListProblem, nameProblem } from "./textrules.js";
 
 const LEAD = "Reusable configuration your agents pick up by name: a secret is write-only and a runner gets one only when an agent that uses it starts there; a variable is plain text, for data that is not sensitive.";
 
@@ -248,6 +249,9 @@ function editSecret(page, existing, onAdded) {
     h("label", {}, "Only to these hosts", hosts, help(h, "Exact host names, separated by commas. It is never sent anywhere else.")),
     h("div", { class: "row" }, h("label", {}, "Connection", scheme), h("label", {}, "Port", port, portBox.err)),
     h("div", { class: "row" }, h("label", {}, "Header", header), h("label", {}, "Before the value", prefix)));
+  const toWeb = () => requests.checked;
+  const checks = [liveText(h, name, nameProblem), liveText(h, hosts, hostListProblem, { when: toWeb }),
+    liveText(h, header, headerProblem, { when: toWeb })];
   const warn = h("div", { class: "warn-box" }, "The agent can read this secret, and a misled agent could send it to any host its agent may reach. Prefer a token that can do little.");
   const fill = (p) => {
     hosts.value = p.hosts;
@@ -291,7 +295,8 @@ function editSecret(page, existing, onAdded) {
   ], async () => {
     const kindChanged = existing && (existing.kind === "secret") !== reads.checked;
     if (kindChanged && value.value === "") throw new Error("Changing how it is used needs the secret again: enter it above.");
-    if (!reads.checked && !portBox.ok()) throw new Error("The port: " + portBox.problem() + ".");
+    // Every field says why under itself; the dialog stays open.
+    if ([allOk(checks), reads.checked || portBox.ok()].includes(false)) return false;
     const body = reads.checked
       ? { kind: "secret", hosts: [], scheme: "", port: 0, header: "" }
       : { hosts: hosts.value.split(/[\s,]+/).filter(Boolean), scheme: scheme.value, port: portBox.value(), header: header.value.trim(), prefix: prefix.value };
@@ -451,10 +456,12 @@ function editVariable(page, existing) {
     name.disabled = true;
     value.value = existing.value;
   }
+  const check = liveText(h, name, envNameProblem);
   dialogForm(ui, existing ? "Update variable " + existing.name : "New variable", [
     h("label", {}, "Name", name, help(h, "As the agent sees it: letters, digits and _, e.g. DB_HOST.")),
     h("label", {}, "Value", value, help(h, "Not secret: shown here and in every agent that uses it. Use a secret for passwords and tokens.")),
   ], async () => {
+    if (!existing && !check.ok()) return false;
     await api("PUT", "/api/variables/" + encodeURIComponent(name.value), { value: value.value });
     say((existing ? "Updated " : "Added ") + name.value + ".");
     page.reload();
@@ -490,7 +497,7 @@ export function editSet(page, existing) {
   const { h, api, say } = ui;
   const name = h("input", {
     required: true,
-    pattern: "[a-z0-9]([a-z0-9\\-]{0,61})?",
+    pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?",
     placeholder: "homelab",
     autocomplete: "off",
     // Password managers offer to fill a set name; it is not a password.

@@ -4709,7 +4709,7 @@ if (byTag(dialog, "details").some((d) => d.contains(localBox))) throw new Error(
 const hint = byTag(dialog, "p").filter((p) => hasText(p, "Is this machine in your own network"))[0];
 if (!hint) throw new Error("the dialog has no own-network hint");
 const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
-const urlBox = byTag(dialog, "input").filter((i) => i.type === "url")[0];
+const urlBox = byTag(dialog, "input").filter((i) => i.getAttribute("inputmode") === "url")[0];
 if (!hint.hidden) throw new Error("the hint shows while the box is ticked");
 localBox.checked = false; fire(localBox, "change");
 if (hint.hidden) throw new Error("the hint does not show for http with the box unticked");

@@ -11,7 +11,8 @@
 // sticky save bar under the cards, the way the agent's form saves.
 
 import { card, saveBar } from "./components.js";
-import { numBox } from "./numbox.js";
+import { liveText, numBox } from "./numbox.js";
+import { durationProblem } from "./textrules.js";
 
 // deniedToolRe is the shape of a package name, as the runner checks it.
 const deniedToolRe = /^[a-z0-9][a-z0-9._+-]{0,63}$/;
@@ -130,21 +131,29 @@ export function settingsCards(ui, r, v, done) {
     const b = v.bounds;
     // A value above its bound may stay as it is, but not grow.
     const boxes = [];
+    const follow = () => bar.setBlocked(boxes.some((y) => y.problem()));
     const num = (value, min, max) => {
-      const x = numBox(h, { min, max: Math.max(max, value) }, value, {}, () => bar.setBlocked(boxes.some((y) => y.problem())));
+      const x = numBox(h, { min, max: Math.max(max, value) }, value, {}, follow);
       boxes.push(x);
       return x;
     };
-    const dur = (value, placeholder) => h("input", { required: true, value: short(value), placeholder, autocomplete: "off", pattern: "off|([0-9]+(\\.[0-9]+)?(h|m|s))+" });
+    // The save bar saves past the browser's own form checks, so a time is
+    // checked here, against the runner's own bounds (runnerd's Config).
+    const dur = (value, placeholder, bounds) => {
+      const el = h("input", { value: short(value), placeholder, autocomplete: "off" });
+      const x = liveText(h, el, (v) => (v.trim() === "" ? "enter a time, e.g. " + placeholder : durationProblem(v, bounds)), { onCheck: follow });
+      boxes.push(x);
+      return { el, err: x.err, value: () => el.value.trim() };
+    };
     const f = {
       maxConcurrent: num(s.maxConcurrent, 1, b.maxConcurrent),
       maxPluginVMs: num(s.maxPluginVMs, 0, b.maxPluginVMs),
       maxDiskMiB: num(s.maxDiskMiB, 1, b.maxDiskMiB),
       retentionJobs: num(s.retentionJobs, 1, 1000000),
-      retentionAge: dur(s.retentionAge, "720h"),
-      approvalTimeout: dur(s.approvalTimeout, "30m"),
-      minScheduleInterval: dur(s.minScheduleInterval, "15m"),
-      contactTimeout: dur(s.contactTimeout, "72h"),
+      retentionAge: dur(s.retentionAge, "720h", { min: "1h", max: "87600h" }),
+      approvalTimeout: dur(s.approvalTimeout, "30m", { min: "1m", max: "24h" }),
+      minScheduleInterval: dur(s.minScheduleInterval, "15m", { min: "1m", max: "24h" }),
+      contactTimeout: dur(s.contactTimeout, "72h", { min: "1h", max: "8760h", off: true }),
     };
     // The prices are not edited here any more (ADR-0030): the Models page
     // owns them and pushes the resolved table to the runner. The settings

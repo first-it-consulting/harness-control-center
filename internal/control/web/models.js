@@ -1,7 +1,8 @@
 import { ask } from "./ask.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
 import { icon } from "./icons.js";
-import { numBox } from "./numbox.js";
+import { allOk, liveText, numBox } from "./numbox.js";
+import { headerProblem, nameProblem, urlProblem } from "./textrules.js";
 import { NO_AGE, money } from "./format.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
@@ -712,7 +713,7 @@ function editConnection(page, index) {
   const existing = index >= 0 ? page.providers[index] : null;
   const cred = existing && page.credentials.find((c) => c.name === existing.credential);
   const type = h("select", {}, TYPES.map((t) => h("option", { value: t.id }, t.label)));
-  const url = h("input", { required: true, type: "url", autocomplete: "off" });
+  const url = h("input", { required: true, inputmode: "url", autocomplete: "off", spellcheck: "false" });
   const enabled = toggle(page.ui, !existing || !existing.disabled, () => {}, "Enabled");
   // The verify line wears no space until there is something in it: an
   // empty grid item would open a hole between the declaration and Auth.
@@ -727,6 +728,8 @@ function editConnection(page, index) {
   // newcomer typing http://mac-studio.fritz.box meets it where the clear
   // text is typed. The hint asks the question only while the answer is
   // missing: an http URL and the box unticked.
+  const checks = [liveText(h, url, (v) => urlProblem(v)), liveText(h, name, nameProblem),
+    liveText(h, customHeader, headerProblem, { when: () => auth.value === "custom" })];
   const localHint = h("p", { class: "muted note", hidden: true },
     "Is this machine in your own network? Tick 'Runs in my own network' below.");
   const syncLocalHint = () => {
@@ -810,6 +813,7 @@ function editConnection(page, index) {
   const form = h("form", { method: "dialog", onsubmit: async (ev) => {
     ev.preventDefault();
     set(problem);
+    if (!allOk(checks)) return; // each field says why
     const c = current();
     const next = page.providers.map(plain);
     const p = { ...c.provider, credential: undefined, disabled: !enabled.checked || undefined };

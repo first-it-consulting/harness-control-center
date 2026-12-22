@@ -1,7 +1,8 @@
 import { ask } from "./ask.js";
 import { card, listTable, pageHeader, tabs } from "./components.js";
 import { fmtWhen } from "./format.js";
-import { numBox } from "./numbox.js";
+import { liveText, numBox } from "./numbox.js";
+import { listenNamesProblem } from "./textrules.js";
 // "Reach from other devices" (ADR-0024): the remote listener switch,
 // the pairing code with its QR, and the list of paired devices. Only
 // the loopback page ever shows this; the phone reaches the pairing page
@@ -224,7 +225,11 @@ function render(ui, root, head, st, active) {
     names = names.filter((x) => x !== n);
     paintChips();
   })));
+  // A name that is none stays in the field with its reason; it becomes no
+  // chip, and Save does not go past it.
+  const namesOk = liveText(h, namesInput, listenNamesProblem);
   const commitNames = () => {
+    if (!namesOk.ok()) return;
     for (const n of parseNames(namesInput.value)) if (!names.includes(n)) names.push(n);
     namesInput.value = "";
     paintChips();
@@ -250,7 +255,9 @@ function render(ui, root, head, st, active) {
   // One PUT, one notice, one redraw: Save and the switch both go through
   // it, so neither can forget the word that says what happened.
   const put = async (body) => {
-    if (!port.ok()) throw new Error("The port " + port.problem() + ".");
+    if (!port.ok()) throw new Error("The port: " + port.problem() + ".");
+    if (!namesOk.ok()) throw new Error("The other names: " + namesOk.problem() + ".");
+    if ((cert.value.trim() === "") !== (key.value.trim() === "")) throw new Error("Your own certificate needs both files: the certificate and its key.");
     const next = await api("PUT", "/api/remote", body);
     say(next.running ? "The remote listener is up." : "Remote access is off.");
     render(ui, root, head, next, active);
