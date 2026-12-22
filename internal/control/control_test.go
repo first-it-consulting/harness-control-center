@@ -41,7 +41,7 @@ spec:
 
 // requireCredentialStore skips a test that stores a credential. The store is
 // unix-only by design: internal/credentials/private_other.go answers every
-// non-unix platform with "credentials are only supported on Linux", so the
+// non-unix platform with "credentials are only supported on Linux and macOS", so the
 // PUT answers 400 on Windows and a test that seeds one cannot run there.
 func requireCredentialStore(t *testing.T) {
 	t.Helper()
