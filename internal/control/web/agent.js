@@ -595,12 +595,15 @@ export function agentView(deps, opts) {
     const pick = await askChoice("Start which version of this agent?", opts, note);
     if (!pick || pick === "Cancel") return false;
     if (pick === "Run the saved version") return true;
-    const ok = await settingsEd.save();
-    if (!ok) {
-      say("The changes could not be saved, so nothing was started.", true);
+    const saved = await settingsEd.save();
+    if (!saved) return false; // save said why; nothing was started
+    dirtySettings = false;
+    // A new name made a copy, and this page still stands for the old agent:
+    // starting that one would run what the person did not mean.
+    if (saved !== harness) {
+      say("Saved as " + saved + ". Start it from its own page.");
       return false;
     }
-    dirtySettings = false;
     return true;
   }
 

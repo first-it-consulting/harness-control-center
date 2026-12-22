@@ -164,7 +164,7 @@ export async function harnessEditor(ui, name, template, opts) {
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
   // Let the embedding page save and check the blocked state itself (the agent
   // page's "Run now" offers "Save and run" without a round trip through a
-  // button click). save returns whether it stored the agent.
+  // button click). save answers the name it stored the agent under, or "".
   ed.save = () => save(ed);
   ed.isBlocked = () => !!(ed.blockers && ed.blockers.size);
   const tabForm = h("button", { type: "button", class: embed ? undefined : "tab active", "aria-pressed": "true", onclick: () => switchMode(ed, "form") }, "Form");
@@ -214,6 +214,7 @@ export async function harnessEditor(ui, name, template, opts) {
   render(ed);
   validateName(ed);
   await encode(ed);
+  return ed; // the agent page saves through it before a run
 }
 
 function schedule(ed, fn) {
@@ -508,7 +509,7 @@ async function save(ed) {
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: ed.name || "" });
     } catch (err) {
       if (err.status !== 409 || !err.data || !err.data.exists) throw err;
-      if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return;
+      if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return "";
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
     if (ed.bar) ed.bar.setSaved();
@@ -521,8 +522,10 @@ async function save(ed) {
         ? "#/agent/" + encodeURIComponent(r.name) + "/settings"
         : "#/harness/" + encodeURIComponent(r.name);
     }
+    return r.name;
   } catch (err) {
     fail(err);
+    return "";
   }
 }
 
