@@ -451,6 +451,10 @@ button:hover:not(:disabled), .button:hover { border-color: var(--muted); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .danger { background: var(--danger); color: var(--danger-text); border-color: var(--danger); font-weight: 600; }
+/* A red outline: a delete that sits beside a roll back in an expanded row
+   must not outweigh it. The filled red is the dialog's confirm alone. */
+.button.danger-outline { background: none; color: var(--danger); border-color: var(--danger); font-weight: 600; }
+.button.danger-outline:hover { background: var(--badge-bg); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }

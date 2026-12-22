@@ -5913,11 +5913,12 @@ await settle();
 const versPanel = panel(2);
 if (!byTag(settings, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the settings card's newest wears no green text: " + settings.textContent);
 if (byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the settings card's newest still wears a pill");
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no pill: " + versPanel.textContent);
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "update ready")) throw new Error("the versions tab's behind row wears no update-ready pill");
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no muted newest: " + versPanel.textContent);
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "ready")) throw new Error("the versions tab's healthy row wears no ready pill: " + versPanel.textContent);
+if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && (x.textContent === "update ready" || x.textContent === "newest"))) throw new Error("the State column repeats the Update column: " + versPanel.textContent);
 const updMenus = byTag(versPanel, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
-const upd = byTag(versPanel, "button").find((b) => (b.textContent || "").includes("update"));
+const upd = byTag(versPanel, "button").find((b) => /update/i.test(b.textContent || ""));
 if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
 if (upd.getAttribute("disabled") !== null) throw new Error("the Update button is not live");
 console.log("OK");
@@ -6028,8 +6029,9 @@ if (!hasText(versions, "Checks start in a later release.")) throw new Error("the
 if (!hasText(versions, "This Mac")) throw new Error("the local row does not wear its kind");
 if (!hasText(versions, "Linux")) throw new Error("the ssh row does not wear its kind");
 const pills = byTag(versions, "span").filter((x) => cls(x).includes("pill"));
-if (!pills.some((x) => x.textContent === "newest")) throw new Error("the newest row wears no newest pill");
-if (!pills.some((x) => x.textContent === "update ready")) throw new Error("the runner behind wears no update-ready pill");
+if (!byTag(versions, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row wears no muted newest: " + versions.textContent);
+if (!pills.some((x) => x.textContent === "ready")) throw new Error("the healthy rows wear no ready pill: " + versions.textContent);
+if (pills.some((x) => x.textContent === "update ready" || x.textContent === "newest")) throw new Error("the State column repeats the Update column: " + versions.textContent);
 // The ⋯ menu: a bordered square button per row; the newest row offers no
 // update, the row behind offers it disabled until phase 3, and the image
 // details are live on both.
@@ -6045,7 +6047,7 @@ if (!hasText(versions, "2.1.353 → 2.1.352")) throw new Error("the update log d
 if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
 // The update is a button in the row: the newest row wears none, the two
 // rows behind wear one each.
-const updateBtns = byTag(versions, "button").filter((b) => (b.textContent || "").includes("update"));
+const updateBtns = byTag(versions, "button").filter((b) => /update/i.test(b.textContent || ""));
 if (updateBtns.length !== 1) throw new Error("the rows wear " + updateBtns.length + " update buttons, not 1: the newest and the building rows wear none");
 menus[0].click();
 const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
@@ -6184,7 +6186,7 @@ if (!hasText(versions, "Newest release: not reachable")) {
 if (byTag(versions, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) {
   throw new Error("the legacy row claims to be the newest: " + versions.textContent);
 }
-const upd = byTag(versions, "button").find((b) => (b.textContent || "").includes("update"));
+const upd = byTag(versions, "button").find((b) => /update/i.test(b.textContent || ""));
 if (!upd) throw new Error("the legacy row offers no update: " + versions.textContent);
 if (upd.getAttribute("disabled") !== null) throw new Error("the update is not live");
 upd.click();
@@ -6297,7 +6299,7 @@ const wait = async (want, re) => {
 await wait((t) => t.includes("failed") && t.includes("docker was not found on the runner's PATH"), "failed");
 // Then the other build ends and the runner reports ready; the page must
 // follow it without a reload, and no row may still wear building.
-await wait((t) => t.includes("update ready") && !t.includes("building"), "ready");
+await wait((t) => t.includes("ready") && !t.includes("building"), "ready");
 console.log("OK");
 `
 

@@ -580,8 +580,8 @@ export async function harnessPage(ui, name, tab0) {
         h("div", { class: "form-stack" },
           h("h2", {}, olds.length === 1 ? "Delete " + (olds[0].version || "the older image") + "?" : "Delete the older versions?"),
           h("p", {}, olds.map((x) => (x.version || "(no version)") + " (" + humanSize(x.size) + ")").join(", ") +
-            " - the runner frees " + humanSize(freed) + ". The image in use stays; the roll back to " +
-            (olds.length === 1 ? "it" : "them") + " is gone."),
+            " - the runner frees " + humanSize(freed) + ". The image in use stays. You can no longer roll back to " +
+            (olds.length === 1 ? olds[0].version || "it" : "any of them") + "."),
           h("div", { class: "actions" },
             h("button", {
               type: "button", class: "button danger",
@@ -617,7 +617,7 @@ export async function harnessPage(ui, name, tab0) {
         h("b", {}, x.version || "(no version)"),
         h("span", { class: "muted small" }, fmtAt(x.builtAt) + " · " + humanSize(x.size)),
         h("button", { type: "button", class: "button small", onclick: () => startUpdate(v.runner, "rollback") }, "Roll back"),
-        h("button", { type: "button", class: "button small danger", onclick: () => confirmDelete(v, [x]) }, "Delete"))));
+        h("button", { type: "button", class: "button small danger-outline", onclick: () => confirmDelete(v, [x]) }, "Delete"))));
     };
 
     const table = listTable(h, {
@@ -658,7 +658,7 @@ export async function harnessPage(ui, name, tab0) {
               type: "button", class: "risk medium update-pill pill-hit",
               title: "Update to " + (newest || "the newest release"),
               onclick: () => startUpdate(v.runner),
-            }, u.state === "failed" ? " retry update" : "↑ update");
+            }, u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update");
           },
         },
         {
@@ -687,10 +687,9 @@ export async function harnessPage(ui, name, tab0) {
                   [u.detail, u.state === "failed" && u.cached ? u.cached.replace(/^cache: /, "") : ""]
                     .filter(Boolean).join(" · ")));
             }
-            // A row with no version of its own is never the newest: an
-            // update is what gives it one.
-            return v.version && v.version === newest ? pill(h, "newest", "ok")
-              : pill(h, "update ready", "warn");
+            // The State column is the image's health and nothing of the
+            // update: the Update column says whether one is on offer.
+            return pill(h, "ready", "ok");
           },
         },
         {
@@ -752,7 +751,7 @@ export async function harnessPage(ui, name, tab0) {
         h("b", {}, "What an update does"),
         h("span", {}, "The runner fetches the new version, checks its checksum and builds a fresh sandbox image next to the old one."),
         h("span", {}, "Running jobs finish on the old version; the next run starts on the new one. The old image stays for one rollback."),
-        h("span", {}, "Deleting the older image frees its space and ends the roll back to it: a row offers one only while the image is kept."),
+        h("span", {}, "Deleting the older image frees its space; after that there is no roll back to it."),
         h("span", {}, "Each run records the harness version it used, so you see it on the run page.")));
     // A build wears its state until the runner reports otherwise. The page
     // re-reads the runners while any update is in flight, so a build that
