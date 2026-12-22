@@ -657,9 +657,32 @@ function text(ed, path, attrs, transform = (v) => v) {
 // so what the field checked is exactly what the file carries.
 function number(ed, path, attrs) {
   const { h } = ed.ui;
-  const el = h("input", { autocomplete: "off", name: path, type: "text", inputmode: "numeric", ...attrs, value: get(ed.doc, path) ?? "" });
+  // softHint is an optional (parsedNumber) => string | null. Its message is a
+  // gentle note under the field that never blocks saving (unlike formCheck's
+  // error) - e.g. a max-turns value a task will almost surely blow past.
+  const { softHint, ...inputAttrs } = attrs;
+  const el = h("input", { autocomplete: "off", name: path, type: "text", inputmode: "numeric", ...inputAttrs, value: get(ed.doc, path) ?? "" });
   const errId = path.replace(/[^a-z0-9]+/gi, "-") + "-err";
   let err = null;
+  if (softHint) {
+    let soft = null;
+    const showSoft = () => {
+      const msg = softHint(parseNumber(path, trim(el.value)));
+      if (msg) {
+        if (!soft) {
+          soft = h("p", { class: "field-hint" });
+          const lab = el.closest && el.closest("label");
+          if (lab) lab.appendChild(soft);
+        }
+        soft.hidden = false;
+        soft.textContent = msg;
+      } else if (soft) {
+        soft.hidden = true;
+      }
+    };
+    el.addEventListener("input", showSoft);
+    showSoft(); // a value already in the field shows its note at once
+  }
   el.addEventListener("input", () => {
     const t = trim(el.value);
     if (t !== el.value) el.value = t; // trim a pasted " 8000 " where it is shown
@@ -853,8 +876,9 @@ function fromHarnessBox(ed) {
           number(ed, "spec.budget.maxTurns", {
             min: "0", max: "1000", step: "1",
             placeholder: turns ? "use harness (" + turns + ")" : "no limit",
+            softHint: (n) => (n === 1 || n === 2 ? "Few tasks finish in so few turns." : null),
           }),
-          help(h, "The run stops after this many agent turns; 0 means no limit.")))));
+          help(h, "Each tool call takes a turn, and so does the final answer: a task with two tool calls needs at least 3. 0 means no limit.")))));
   disclosure.open = hasOverride;
   return h("div", { class: "info-box" },
     h("div", { class: "info-head" },

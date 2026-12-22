@@ -5889,7 +5889,7 @@ const effortSel = fieldOf("Effort");
 const turnsInput = fieldOf("Max turns");
 if (!effortSel || effortSel.value !== "high") throw new Error("the effort choice does not wear the saved level: " + (effortSel && effortSel.value));
 if (!turnsInput || turnsInput.value !== "25") throw new Error("the turn limit is not prefilled with 25: " + (turnsInput && turnsInput.value));
-if (!hasText(settings, "The run stops after this many agent turns")) throw new Error("the turn limit does not say what it stops");
+if (!hasText(settings, "Each tool call takes a turn")) throw new Error("the turn limit does not say what a turn is");
 budgetInput().value = "6000";
 budgetInput().fire("input");
 outInput.value = "16000";

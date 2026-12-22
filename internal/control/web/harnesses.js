@@ -336,16 +336,25 @@ export async function harnessPage(ui, name, tab0) {
     const effortSel = h("select", {},
       [["", "the runtime decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
         .map(([v, l]) => h("option", { value: v, selected: v === (hs.effort || "") }, l)));
+    // A gentle, non-blocking note when the limit is so low almost nothing
+    // finishes in time. It never blocks saving.
+    const turnsHint = h("span", { class: "field-hint", hidden: true }, "Few tasks finish in so few turns.");
     const turnsInput = h("input", {
       type: "number", min: "0", max: String(MAX_TURNS), step: "1",
       value: String(hs.maxTurns || 0),
       oninput: () => {
         bar.setDirty(true);
+        const v = Number(String(turnsInput.value).trim());
+        turnsHint.hidden = !(v === 1 || v === 2);
         const t = readTurns();
         if (t.error) set(problem, h("div", { class: "error-box" }, t.error));
         else set(problem);
       },
     });
+    {
+      const v = Number(String(hs.maxTurns || 0));
+      turnsHint.hidden = !(v === 1 || v === 2);
+    }
     const outInput = h("input", {
       type: "text", inputmode: "numeric",
       value: savedOut ? fmtNumber(savedOut) : "",
@@ -368,6 +377,7 @@ export async function harnessPage(ui, name, tab0) {
         outInput.value = savedOut ? fmtNumber(savedOut) : "";
         effortSel.value = savedEffort;
         turnsInput.value = String(savedTurns);
+        turnsHint.hidden = !(savedTurns === 1 || savedTurns === 2);
         bar.setDirty(false);
         set(problem);
       },
@@ -489,9 +499,9 @@ export async function harnessPage(ui, name, tab0) {
               h("span", { class: "muted small" }, "defaults for every agent")),
             h("div", { class: "form-stack" },
               h("div", { class: "row" },
-                h("label", {}, "Max turns", turnsInput,
+                h("label", {}, "Max turns", turnsInput, turnsHint,
                   h("span", { class: "note" },
-                    "The run stops after this many agent turns; 0 means no limit.")),
+                    "Each tool call takes a turn, and so does the final answer: a task with two tool calls needs at least 3. 0 means no limit.")),
                 h("label", {}, "Output per answer (tokens)", outInput,
                   h("span", { class: "note" },
                     "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),

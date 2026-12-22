@@ -104,6 +104,57 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestTurnLimitRunDoesNotAnswerWithItsError pins that a run stopped at the turn
+// limit does not show Claude Code's "Error: Reached max turns (2)" as its
+// answer; it says the run was stopped before it answered. A run that stopped
+// some other way still shows whatever it printed.
+func TestTurnLimitRunDoesNotAnswerWithItsError(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const byClass = (r, c) => { const o = []; (function w(n){ if (String(n.className||"").split(" ").includes(c)) o.push(n); for (const x of n.childNodes||[]) w(x); })(r); return o; };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const CONSOLE = "Error: Reached max turns (2)\n";
+const mkJob = (limit) => ({ runner: "local", id: "job-1", harness: "my agent", state: "over_budget",
+  session: false, model: "m", limit, error: "stopped after 2 agent turns", prompt: "do a thing" });
+const apiFor = (JOB) => async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false } }];
+  if (path === "/api/schedules" || path === "/api/approvals" || path === "/api/approvals/decisions" || path === "/api/agents") return [];
+  if (path.endsWith("/console")) return { text: CONSOLE };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+
+async function convText(job) {
+  deps.api = apiFor(job);
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", root, tab: "conversation" });
+  await view.load();
+  const panel = byClass(root, "agent-tabpanel")[0];
+  return panel ? panel.textContent : "";
+}
+
+// A turn-limit stop: the sentence, not the raw Error, is the answer.
+const stopped = await convText(mkJob("turns"));
+if (!stopped.includes("stopped before it gave an answer")) {
+  throw new Error("a turn-limit run does not say it was stopped before answering: " + stopped);
+}
+
+// A run that stopped for another reason still shows what it printed.
+const other = await convText(mkJob("budget"));
+if (other.includes("stopped before it gave an answer")) {
+  throw new Error("a non-turn stop should not wear the turn-limit sentence: " + other);
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestRunNowAsksBeforeReading pins the Run-now guard hook: makeAgentRunner
 // calls beforeRun before it reads the stored agent, and starts nothing when the
 // guard declines (so an unsaved-Settings prompt can persist or cancel before

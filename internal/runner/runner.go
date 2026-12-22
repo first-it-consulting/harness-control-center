@@ -996,7 +996,7 @@ func (r *Runner) execute(j *job) {
 			}
 			r.setLimit(j, "turns")
 			r.transition(j, StateOverBudget, "stopped after "+turns+
-				", the limit this agent has. Raise Max turns in Settings if it needs more.")
+				", the limit this agent has (each tool call is a turn). Raise Max turns in Settings if it needs more.")
 			return
 		}
 		// The agent's stdout is the answer; when it printed nothing and

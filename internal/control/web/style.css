@@ -1166,6 +1166,9 @@ dialog .actions.sticky-foot { position: sticky; bottom: 0; background: var(--sur
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 /* A field the server would refuse says so under the field, at once. */
 .field-error { color: var(--danger); font-size: 0.85rem; margin: 0.1rem 0 0; }
+/* A soft, non-blocking caution under a field (it never disables Save), unlike the
+   red field-error which does. */
+.field-hint { color: var(--warn); font-size: 0.85rem; margin: 0.1rem 0 0; }
 
 /* --- dashboard --- */
 /* The range buttons and the runner choice ride in one row under the head. */

@@ -42,6 +42,22 @@ await wait(400);
 const el = byName(globalThis.__page, "spec.model.contextWindow");
 if (!el) throw new Error("no context window field on the form");
 
+// The Max turns field shows a soft, non-blocking note at 1 or 2 and none at 5.
+const turns = byName(globalThis.__page, "spec.budget.maxTurns");
+if (!turns) throw new Error("no max turns field on the form");
+const hints = () => byTag(globalThis.__page, "p").filter((p) => hasClass(p, "field-hint") && !p.hidden);
+turns.value = "2";
+fire(turns);
+if (!hints().some((p) => (p.textContent || "").includes("Few tasks finish"))) {
+  throw new Error("max turns 2 did not show the soft hint");
+}
+if (hasClass(turns, "invalid")) throw new Error("the soft hint must not mark the field invalid");
+turns.value = "5";
+fire(turns);
+if (hints().some((p) => (p.textContent || "").includes("Few tasks finish"))) {
+  throw new Error("max turns 5 should not show the soft hint");
+}
+
 // A letter is kept, not swallowed, and refused in place.
 el.value = "12e";
 fire(el);

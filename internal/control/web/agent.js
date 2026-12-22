@@ -1267,12 +1267,20 @@ export function agentView(deps, opts) {
     sessionMounted = null;
     const kids = [];
     if (j && j.error) kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
+    // A run stopped at the turn limit never gave an answer; Claude Code's
+    // "Error: Reached max turns" line is the stop, not a reply, so it is not
+    // shown as the answer. (A session run still shows its trail below.)
+    const stoppedEarly = Boolean(j) && j.limit === "turns";
     const answer = j && TERMINAL.has(j.state) ? agentAnswer(consoleText.textContent) : null;
     // A session run's console is Claude Code's stream-json. Read it the way
     // the live conversation reads it - the agent's words and its tool rows -
     // instead of showing a wall of JSON; the raw lines stay in the technical
     // log below.
     const stream = streamEvents(consoleText.textContent);
+    // Whether the agent itself said anything (before the prompt is added
+    // below): a one-shot run's stream is empty, a session's carries its
+    // trail. This is what "gave an answer" turns on, not the stream length.
+    const agentSpoke = stream.length > 0;
     // The console never carries the prompt, and the harness may have been
     // edited since the run: the run's own prompt, stored on the job at
     // submit, is the first message the record view shows, the way the live
@@ -1286,10 +1294,11 @@ export function agentView(deps, opts) {
       // What the agent said, then what it made, then the machine noise - in
       // that order, because that is the order a person wants it in.
       kids.push(h("h2", {}, "Answer"),
-        stream.length
+        agentSpoke
           ? h("div", { class: "agent-answer" }, ...streamRows(h, stream))
-          : answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
-            : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
+          : stoppedEarly ? h("p", { class: "muted" }, "The run was stopped before it gave an answer.")
+            : answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
+              : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
         ...results(j),
         logBox);
     } else if (j) {

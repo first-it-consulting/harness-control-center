@@ -1743,7 +1743,7 @@ func TestTurnLimitStopsReadAsALimit(t *testing.T) {
 			t.Fatal(err)
 		}
 		j := waitState(t, r, id, StateOverBudget)
-		want := "stopped after " + tt.turns + ", the limit this agent has. Raise Max turns in Settings if it needs more."
+		want := "stopped after " + tt.turns + ", the limit this agent has (each tool call is a turn). Raise Max turns in Settings if it needs more."
 		if j.Error != want {
 			t.Errorf("maxTurns %s: error = %q, want %q", tt.n, j.Error, want)
 		}
