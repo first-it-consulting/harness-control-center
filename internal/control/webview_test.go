@@ -18441,7 +18441,6 @@ func TestWebSaysArtifactsNotResults(t *testing.T) {
 	// A token that is allowed to carry the word: a lowercase identifier or a
 	// property path (results, results.files), or anything with a path slash.
 	keyish := regexp.MustCompile(`^[a-z][A-Za-z0-9_.]*$`)
-	//nolint:gosec // web/*.js is checked into the repo, not attacker input.
 	for _, name := range files {
 		src, err := os.ReadFile(name)
 		if err != nil {

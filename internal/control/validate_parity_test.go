@@ -134,13 +134,14 @@ func hasAnyFieldError(err error) bool {
 	if _, ok := errors.AsType[*spec.FieldError](err); ok {
 		return true
 	}
-	switch u := err.(type) {
-	case interface{ Unwrap() error }:
-		if inner := u.Unwrap(); inner != nil && inner != err {
-			return hasAnyFieldError(inner)
-		}
-	case interface{ Unwrap() []error }:
-		return slices.ContainsFunc(u.Unwrap(), hasAnyFieldError)
+	// A joined error's branches are not reached by errors.AsType (it follows
+	// only single wraps), so descend them by hand, then step down one single
+	// wrap. Recursion covers a joined error reached through any number of wraps.
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return slices.ContainsFunc(joined.Unwrap(), hasAnyFieldError)
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return hasAnyFieldError(inner)
 	}
 	return false
 }
@@ -154,13 +155,11 @@ func fieldErrorNamesPath(err error, path string) bool {
 	if fe, ok := errors.AsType[*spec.FieldError](err); ok && fe.Path == path {
 		return true
 	}
-	switch u := err.(type) {
-	case interface{ Unwrap() error }:
-		if inner := u.Unwrap(); inner != nil && inner != err {
-			return fieldErrorNamesPath(inner, path)
-		}
-	case interface{ Unwrap() []error }:
-		return slices.ContainsFunc(u.Unwrap(), func(e error) bool { return fieldErrorNamesPath(e, path) })
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return slices.ContainsFunc(joined.Unwrap(), func(e error) bool { return fieldErrorNamesPath(e, path) })
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return fieldErrorNamesPath(inner, path)
 	}
 	return false
 }

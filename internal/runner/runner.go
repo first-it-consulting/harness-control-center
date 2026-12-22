@@ -1066,7 +1066,7 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 		// gone. An empty streak saves nothing.
 		if j.reporter != nil {
 			if he := j.reporter.HostErrors(); len(he) > 0 {
-				j.Job.HostErrors = he
+				j.HostErrors = he
 			}
 		}
 		// A session that ended has nothing left to wait for: its idle
@@ -1331,7 +1331,7 @@ func (j *job) snapshot() Job {
 		s.Usage = &u
 	}
 	// While the job runs, read the live host streaks from its proxy; once
-	// it is terminal the streak was frozen onto j.Job.HostErrors at the
+	// it is terminal the streak was frozen onto j.HostErrors at the
 	// transition and persists, so the record keeps showing it.
 	if j.reporter != nil && !j.State.Terminal() {
 		s.HostErrors = j.reporter.HostErrors()

@@ -13,14 +13,13 @@ func hostN(i int) string { return fmt.Sprintf("h%d.example", i) }
 // counting rules that care which host answered.
 func newErrProxy() *Proxy { return &Proxy{ModelHost: "api.model", ModelPort: 443} }
 
-func counts(p *Proxy, host string) (HostError, int, bool) {
-	all := p.HostErrors()
-	for i, e := range all {
+func counts(p *Proxy, host string) (HostError, bool) {
+	for _, e := range p.HostErrors() {
 		if e.Host == host {
-			return e, i, true
+			return e, true
 		}
 	}
-	return HostError{}, -1, false
+	return HostError{}, false
 }
 
 func TestHostErrorServerAndRateLimitCountForAnyHost(t *testing.T) {
@@ -28,7 +27,7 @@ func TestHostErrorServerAndRateLimitCountForAnyHost(t *testing.T) {
 	p.noteStatus("api.other", 503)
 	p.noteStatus("api.other", 503)
 	p.noteStatus("api.other", 429)
-	e, _, ok := counts(p, "api.other")
+	e, ok := counts(p, "api.other")
 	if !ok || e.Count != 3 {
 		t.Fatalf("a non-model host's 5xx/429 did not count: %+v", p.HostErrors())
 	}
@@ -42,11 +41,11 @@ func TestHostErrorAuthOnlyCountsForTheModelHost(t *testing.T) {
 	p := newErrProxy()
 	p.noteStatus("api.model", 401)
 	p.noteStatus("api.model", 403)
-	if _, _, ok := counts(p, "api.model"); !ok {
+	if _, ok := counts(p, "api.model"); !ok {
 		t.Fatalf("the model host's 401/403 did not count: %+v", p.HostErrors())
 	}
 	p.noteStatus("some.random", 401)
-	if _, _, ok := counts(p, "some.random"); ok {
+	if _, ok := counts(p, "some.random"); ok {
 		t.Errorf("a 401 from a non-model host must not count: %+v", p.HostErrors())
 	}
 }
@@ -66,7 +65,7 @@ func TestHostErrorClearedOnNextOK(t *testing.T) {
 	// The lead's case: a fake upstream that answers 503 twice, then 200.
 	p.noteStatus("api.model", 503)
 	p.noteStatus("api.model", 503)
-	if _, _, ok := counts(p, "api.model"); !ok {
+	if _, ok := counts(p, "api.model"); !ok {
 		t.Fatal("the 503 streak was not recorded")
 	}
 	p.noteStatus("api.model", 200)
@@ -79,7 +78,7 @@ func TestHostErrorConnectAndTLSCountAndClear(t *testing.T) {
 	p := newErrProxy()
 	p.noteFailure(context.Background(), "api.any", "connect")
 	p.noteFailure(context.Background(), "api.any", "tls")
-	e, _, ok := counts(p, "api.any")
+	e, ok := counts(p, "api.any")
 	if !ok || e.Count != 2 || e.Code != 0 || e.Kind != "tls" {
 		t.Fatalf("connect/TLS failures did not fold into one streak: %+v", p.HostErrors())
 	}
