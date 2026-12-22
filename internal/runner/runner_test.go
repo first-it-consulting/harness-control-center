@@ -1047,6 +1047,11 @@ func TestBudgetStopsTheJob(t *testing.T) {
 	if !strings.Contains(j.Error, "budget exceeded: used 1000 of 1000 tokens") {
 		t.Errorf("error = %q", j.Error)
 	}
+	// The money and token stop says which kind of limit it hit, so the pill
+	// and the turn limit's do not have to share a word.
+	if j.Limit != "budget" {
+		t.Errorf("limit = %q, want budget", j.Limit)
+	}
 	if j.Usage == nil || j.Usage.CostUSD <= 0 {
 		t.Errorf("final usage = %+v", j.Usage)
 	}
@@ -1430,6 +1435,48 @@ func TestTaskCarriesEnv(t *testing.T) {
 	}
 }
 
+// The turn limit is the agent's, so it rides at the top of the task beside
+// the prompt and the runtime, not under the model: a harness with no model
+// still carries it. A harness that set no limit carries no key at all.
+func TestTaskCarriesMaxTurns(t *testing.T) {
+	task, err := taskFor(harness(t, "  budget: {maxTurns: 7}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Task
+	if err := json.Unmarshal(task, &got); err != nil || got.MaxTurns != 7 {
+		t.Errorf("task = %s (%v)", task, err)
+	}
+	task, err = taskFor(harness(t, ""), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(task), "maxTurns") {
+		t.Errorf("a harness with no limit grew a maxTurns key: %s", task)
+	}
+}
+
+// The effort level rides under the model, where the runtime reads it: it
+// says how the model works, so a harness with no model has no effort. A
+// harness that set none carries no key at all.
+func TestTaskCarriesModelEffort(t *testing.T) {
+	task, err := taskFor(harness(t, "  model: {name: m, endpoint: 'https://api.example', effort: xhigh}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Task
+	if err := json.Unmarshal(task, &got); err != nil || got.Model == nil || got.Model.Effort != "xhigh" {
+		t.Errorf("task = %s (%v)", task, err)
+	}
+	task, err = taskFor(harness(t, "  model: {name: m, endpoint: 'https://api.example'}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(task, &got); err != nil || strings.Contains(string(task), "effort") {
+		t.Errorf("a harness with no effort grew an effort key: %s (%v)", task, err)
+	}
+}
+
 func TestForwardsForExactHosts(t *testing.T) {
 	h := harness(t, `  permissions:
     network:
@@ -1669,5 +1716,58 @@ func TestTaskForRefusesToolsWithoutBothHalves(t *testing.T) {
 	}
 	if _, err := taskFor(h, nil, &TaskTools{Packages: []string{"jq@1.8.2-r0"}, Files: []string{"jq-1.8.2-r0.apk"}}, nil, nil); err != nil {
 		t.Fatalf("taskFor with both halves: %v", err)
+	}
+}
+
+// TestTurnLimitStopsReadAsALimit: Claude Code stops at --max-turns by
+// printing "Error: Reached max turns (N)" on its stdout, between the
+// markers and after its HCC-STDERR lines - the real 2.1.353 stream, kept
+// whole here. That is a limit the agent reached, not a crash, so the job
+// ends the way a budget stop does and the reason names the limit and where
+// to raise it. A harness that set no limit has no such limit to speak of
+// and keeps the plain failure.
+func TestTurnLimitStopsReadAsALimit(t *testing.T) {
+	console := "HCC-RESULT-BEGIN\n" +
+		"HCC-STDERR Claude Code doesn't recognize the model \"m\", so it assumes a context window of 1m tokens.\n" +
+		"HCC-STDERR [claude-code:unrecognized_model] {\"model\":\"m\"}\n" +
+		"Error: Reached max turns (%s)\n" +
+		"HCC-RESULTS saved\nHCC-RESULT-END exit=1\n"
+	for _, tt := range []struct{ n, turns string }{{"1", "1 agent turn"}, {"7", "7 agent turns"}} {
+		r, err := New(Config{Provider: consoleProvider{out: fmt.Sprintf(console, tt.n)},
+			Images: []string{"base", "claude-code"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := r.Submit(harness(t, "  budget: {maxTurns: "+tt.n+"}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := waitState(t, r, id, StateOverBudget)
+		want := "stopped after " + tt.turns + ", the limit this agent has. Raise Max turns in Settings if it needs more."
+		if j.Error != want {
+			t.Errorf("maxTurns %s: error = %q, want %q", tt.n, j.Error, want)
+		}
+		// The pill reads the kind of limit off the job, never the reason's
+		// words: a turn limit must not wear "ran out of budget".
+		if j.Limit != "turns" {
+			t.Errorf("maxTurns %s: limit = %q, want turns", tt.n, j.Limit)
+		}
+		_ = r.Shutdown(context.Background())
+	}
+
+	// No limit: the line is not this agent's limit, and the run fails as
+	// any agent failure does.
+	r, err := New(Config{Provider: consoleProvider{out: fmt.Sprintf(console, "1")},
+		Images: []string{"base", "claude-code"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Shutdown(context.Background()) }()
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitState(t, r, id, StateFailed); j.Error != "agent exited with status 1" {
+		t.Errorf("a harness with no turn limit: error = %q, want the plain failure", j.Error)
 	}
 }

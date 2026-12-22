@@ -52,9 +52,16 @@ type Job struct {
 	ID      string `json:"id"`
 	Harness string `json:"harness"`
 	// Model is the model the job's agent uses, if any.
-	Model    string    `json:"model,omitempty"`
-	State    State     `json:"state"`
-	Error    string    `json:"error,omitempty"`
+	Model string `json:"model,omitempty"`
+	State State  `json:"state"`
+	Error string `json:"error,omitempty"`
+	// Limit is the kind of limit a job that stopped at one hit: "turns"
+	// for spec.budget.maxTurns, "budget" for the money and token caps. The
+	// UI says which from this and never from the reason's words, so the
+	// two stops do not have to share a sentence. A job that stopped
+	// another way, and one from a runner that has no such field, carry
+	// none.
+	Limit    string    `json:"limit,omitempty"`
 	Created  time.Time `json:"created"`
 	Started  time.Time `json:"started,omitzero"`  // zero until running
 	Finished time.Time `json:"finished,omitzero"` // zero until terminal

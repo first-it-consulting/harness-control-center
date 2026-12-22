@@ -22,6 +22,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -922,6 +923,22 @@ func (r *Runner) execute(j *job) {
 	case err != nil:
 		r.transition(j, StateFailed, err.Error())
 	case res.Outcome == sandbox.OutcomeExited && result.exitCode() > 0:
+		// A turn limit the agent reached is a budget it ran out of, not a
+		// crash, so it ends the job the way a budget stop does. Claude
+		// Code prints the line on its own stdout between the markers, so
+		// it is read from the console rather than guessed - and only when
+		// the harness set a limit, because then it is this agent's limit
+		// to speak of.
+		if n, ok := maxTurnsReached(result.agentOutput()); ok && j.harness != nil && j.harness.Spec.Budget.MaxTurns > 0 {
+			turns := fmt.Sprintf("%d agent turns", n)
+			if n == 1 {
+				turns = "1 agent turn"
+			}
+			r.setLimit(j, "turns")
+			r.transition(j, StateOverBudget, "stopped after "+turns+
+				", the limit this agent has. Raise Max turns in Settings if it needs more.")
+			return
+		}
 		// The agent's stdout is the answer; when it printed nothing and
 		// the run failed, the error (the agent's stderr, kept out of the
 		// answer) is what the person needs, so it goes into the message.
@@ -941,6 +958,7 @@ func (r *Runner) execute(j *job) {
 	case res.Outcome == sandbox.OutcomeTimedOut:
 		r.transition(j, StateTimedOut, fmt.Sprintf("stopped after %s", j.spec.Timeout))
 	case res.Outcome == sandbox.OutcomeKilled && r.overBudgetReason(j) != "":
+		r.setLimit(j, "budget")
 		r.transition(j, StateOverBudget, "budget exceeded: "+r.overBudgetReason(j))
 	case res.Outcome == sandbox.OutcomeKilled && parentEnded(j):
 		r.transition(j, StateCancelled, "stopped: its parent agent ended")
@@ -949,6 +967,14 @@ func (r *Runner) execute(j *job) {
 	default:
 		r.transition(j, StateFailed, "sandbox reported "+res.Outcome.String())
 	}
+}
+
+// setLimit says which kind of limit a job hit, before it moves to the state
+// that says it stopped. Under the lock, like every other write to a job.
+func (r *Runner) setLimit(j *job, limit string) {
+	r.mu.Lock()
+	j.Limit = limit
+	r.mu.Unlock()
 }
 
 func (r *Runner) transition(j *job, to State, msg string) {
@@ -1556,6 +1582,10 @@ type Task struct {
 	// the section - it is a supervisor that watches nobody, not a job that
 	// supervises nothing.
 	Supervise *TaskSupervise `json:"supervise,omitempty"`
+	// MaxTurns caps how many agent turns the job may take (spec.budget.
+	// maxTurns). It caps the agent, not the model, so it is not under the
+	// model; 0 is no limit and the guest adds no flag for it.
+	MaxTurns int `json:"maxTurns,omitempty"`
 }
 
 // TaskSupervise is the supervisor's view of its bundle: the catalog names,
@@ -1663,6 +1693,9 @@ type TaskModel struct {
 	SmallModel      string `json:"smallModel,omitempty"`
 	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
 	ThinkingTokens  int    `json:"thinkingTokens,omitempty"`
+	// Effort: see spec.Model. It says how the model works, so it sits
+	// under the model; empty means the runtime decides.
+	Effort string `json:"effort,omitempty"`
 }
 
 // modelName is the model a harness uses, "" for none.
@@ -1705,7 +1738,7 @@ func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSe
 		return nil, errors.New("runner: tools granted without both package names and package files")
 	}
 	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env,
-		Session: h.Spec.Session != nil}
+		Session: h.Spec.Session != nil, MaxTurns: h.Spec.Budget.MaxTurns}
 	if h.Spec.Supervise != nil {
 		names := make([]string, 0, len(catalog))
 		for name := range catalog {
@@ -1728,7 +1761,8 @@ func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSe
 	}
 	if m := h.Spec.Model; m != nil {
 		t.Model = &TaskModel{Name: m.Name, Endpoint: m.Endpoint, ContextWindow: m.ContextWindow,
-			SmallModel: m.SmallModel, MaxOutputTokens: m.MaxOutputTokens, ThinkingTokens: m.ThinkingTokens}
+			SmallModel: m.SmallModel, MaxOutputTokens: m.MaxOutputTokens, ThinkingTokens: m.ThinkingTokens,
+			Effort: m.Effort}
 	}
 	b, err := json.Marshal(t)
 	if err != nil {
@@ -1738,6 +1772,26 @@ func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSe
 		return nil, fmt.Errorf("runner: task is %d bytes; the limit is %d", len(b), sandbox.MaxTaskBytes)
 	}
 	return b, nil
+}
+
+// maxTurnsRe is what Claude Code prints on its stdout when it stops at the
+// --max-turns limit: "Error: Reached max turns (1)" in 2.1.353. The number
+// is the agent's own text, so only up to nine digits are kept and the rest
+// of the line is not taken from it.
+var maxTurnsRe = regexp.MustCompile(`(?m)^\s*Error: Reached max turns \(([0-9]{1,9})\)\s*$`)
+
+// maxTurnsReached is the limit Claude Code says it stopped at, from the
+// agent's own output.
+func maxTurnsReached(output string) (int, bool) {
+	m := maxTurnsRe.FindStringSubmatch(output)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 func randomID() string {

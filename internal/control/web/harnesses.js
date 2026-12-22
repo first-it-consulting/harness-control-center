@@ -15,6 +15,13 @@ import { fmtNumber, numEngine, plural } from "./format.js";
 const MIN_THINKING = 1024;
 const MAX_THINKING = 262144;
 
+// EFFORT_LEVELS are the levels Claude Code names (spec.EffortLevels), in
+// the order it lists them; MAX_TURNS is spec.MaxTurns. Repeated here for
+// the same reason as the thinking bounds: the page refuses what the server
+// would refuse, and says the bound in the person's words.
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+const MAX_TURNS = 1000;
+
 // PUBLISHER names who makes each harness, for the quiet line under its
 // name. The catalogue does not carry it, and only the harnesses that run
 // have a row, so this stays a one-line table.
@@ -114,12 +121,16 @@ function publisherOf(name) {
   return p ? "by " + p : "";
 }
 
-// thinkingText is the Defaults column: the budget a harness gives every
-// agent, or that it decides for itself when the budget is 0.
+// thinkingText is the Defaults column: what a harness gives every agent -
+// the effort level and the thinking budget, either of which it may leave to
+// the runtime.
 function thinkingText(harness) {
-  return harness.thinkingTokens > 0
+  const parts = [];
+  if (harness.effort) parts.push("Effort " + harness.effort);
+  parts.push(harness.thinkingTokens > 0
     ? "Thinking max " + numEngine(harness.thinkingTokens)
-    : "Thinking: no cap";
+    : "Thinking: no cap");
+  return parts.join(" · ");
 }
 
 // harnessesView is the list: one row per harness a runner carries, with the
@@ -304,10 +315,14 @@ export async function harnessPage(ui, name, tab0) {
     const hs = page.harness;
     let saved = hs.thinkingTokens || 0;
     let savedOut = hs.maxOutputTokens || 0;
+    let savedEffort = hs.effort || "";
+    let savedTurns = hs.maxTurns || 0;
     const problem = h("div", {});
     const input = h("input", {
-      type: "number", min: "0", max: String(MAX_THINKING), step: "1",
-      value: String(saved),
+      // A grouped number needs a text field: <input type="number"> rejects
+      // "8,000" and shows nothing at all.
+      type: "text", inputmode: "numeric",
+      value: saved ? fmtNumber(saved) : "",
       // The bound is checked as it is typed, not only on Save: a value the
       // server would refuse says so on the spot, in the person's words.
       oninput: () => {
@@ -318,9 +333,22 @@ export async function harnessPage(ui, name, tab0) {
         else set(problem);
       },
     });
+    const effortSel = h("select", {},
+      [["", "the runtime decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
+        .map(([v, l]) => h("option", { value: v, selected: v === (hs.effort || "") }, l)));
+    const turnsInput = h("input", {
+      type: "number", min: "0", max: String(MAX_TURNS), step: "1",
+      value: String(hs.maxTurns || 0),
+      oninput: () => {
+        bar.setDirty(true);
+        const t = readTurns();
+        if (t.error) set(problem, h("div", { class: "error-box" }, t.error));
+        else set(problem);
+      },
+    });
     const outInput = h("input", {
-      type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
-      value: savedOut ? String(savedOut) : "",
+      type: "text", inputmode: "numeric",
+      value: savedOut ? fmtNumber(savedOut) : "",
       placeholder: fmtNumber(32000),
       oninput: () => {
         bar.setDirty(true);
@@ -336,8 +364,10 @@ export async function harnessPage(ui, name, tab0) {
         + ". Schedules pick it up when re-saved.",
       onSave: () => save(),
       onDiscard: () => {
-        input.value = String(saved);
-        outInput.value = savedOut ? String(savedOut) : "";
+        input.value = saved ? fmtNumber(saved) : "";
+        outInput.value = savedOut ? fmtNumber(savedOut) : "";
+        effortSel.value = savedEffort;
+        turnsInput.value = String(savedTurns);
         bar.setDirty(false);
         set(problem);
       },
@@ -346,8 +376,10 @@ export async function harnessPage(ui, name, tab0) {
     // readBudget and readOutput answer { value } or { error }: a lever is a
     // whole number of tokens, 0 for the model's own decision, or inside the
     // bounds the server holds.
+    // A grouped number ("8,000") reads back as the number it shows.
+    const plain = (v) => String(v).replace(/,/g, "").trim();
     function readBudget() {
-      const raw = String(input.value).trim();
+      const raw = plain(input.value);
       if (raw === "") return { error: "Enter a thinking budget, or 0 for no cap." };
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 0) {
@@ -361,8 +393,24 @@ export async function harnessPage(ui, name, tab0) {
       }
       return { value: n };
     }
+    function readEffort() {
+      // An empty choice is the runtime's own decision, stored as "".
+      return EFFORT_LEVELS.includes(effortSel.value) ? { value: effortSel.value } : { value: "" };
+    }
+    function readTurns() {
+      const raw = String(turnsInput.value).trim();
+      if (raw === "") return { error: "Enter a turn limit, or 0 for no limit." };
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0) {
+        return { error: "The turn limit is a whole number of agent turns, or 0 for no limit." };
+      }
+      if (n !== 0 && (n < 1 || n > MAX_TURNS)) {
+        return { error: "The turn limit is 0 (no limit) or between 1 and " + fmtNumber(MAX_TURNS) + "." };
+      }
+      return { value: n };
+    }
     function readOutput() {
-      const raw = String(outInput.value).trim();
+      const raw = plain(outInput.value);
       // An empty field is the default, as the placeholder says: it stores 0.
       if (raw === "") return { value: 0 };
       const n = Number(raw);
@@ -382,13 +430,15 @@ export async function harnessPage(ui, name, tab0) {
       set(problem);
       const r = readBudget();
       const o = readOutput();
-      if (r.error || o.error) {
-        set(problem, h("div", { class: "error-box" }, r.error || o.error));
+      const e = readEffort();
+      const t = readTurns();
+      if (r.error || o.error || t.error) {
+        set(problem, h("div", { class: "error-box" }, r.error || o.error || t.error));
         return;
       }
       try {
         await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name),
-          { thinkingTokens: r.value, maxOutputTokens: o.value });
+          { thinkingTokens: r.value, maxOutputTokens: o.value, maxTurns: t.value, effort: e.value });
       } catch (err) {
         const errs = (err.data && err.data.errors) || [err.message];
         set(problem, h("div", { class: "error-box" }, errs.join("; ")));
@@ -396,9 +446,13 @@ export async function harnessPage(ui, name, tab0) {
       }
       saved = r.value;
       savedOut = o.value;
+      savedEffort = e.value;
+      savedTurns = t.value;
       page.harness.thinkingTokens = r.value;
       page.harness.maxOutputTokens = o.value;
-      outInput.value = savedOut ? String(savedOut) : "";
+      page.harness.effort = e.value;
+      page.harness.maxTurns = t.value;
+      outInput.value = savedOut ? fmtNumber(savedOut) : "";
       bar.setSaved();
       say("Saved " + (page.harness.displayName || page.name) + ".");
     }
@@ -419,24 +473,33 @@ export async function harnessPage(ui, name, tab0) {
         h("div", { class: "stack" },
           h("div", { class: "card" },
             h("div", { class: "card-head" },
-              h("h2", {}, "Thinking"),
-              h("span", { class: "muted small" }, "how long the model may think")),
+              h("h2", {}, "Thinking and effort"),
+              h("span", { class: "muted small" }, "how hard and how long the model works")),
             h("div", { class: "form-stack" },
               h("div", { class: "row" },
+                h("label", {}, "Effort", effortSel,
+                  h("span", { class: "note" },
+                    "Set as CLAUDE_CODE_EFFORT_LEVEL for Claude Code; whether a local model uses it depends on the model.")),
                 h("label", {}, "Thinking budget (tokens)", input,
                   h("span", { class: "note" },
-                    "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap."))))),
+                    "Hard cap per answer. 0 = no cap. (At Anthropic's API Claude Code decides.)"))))),
           h("div", { class: "card" },
             h("div", { class: "card-head" },
               h("h2", {}, "Run limits"),
               h("span", { class: "muted small" }, "defaults for every agent")),
             h("div", { class: "form-stack" },
               h("div", { class: "row" },
+                h("label", {}, "Max turns", turnsInput,
+                  h("span", { class: "note" },
+                    "The run stops after this many agent turns; 0 means no limit.")),
                 h("label", {}, "Output per answer (tokens)", outInput,
                   h("span", { class: "note" },
                     "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),
-          versionsCard(),
-          problem),
+          // The refusal sits under the fields it came from, not below the
+          // versions table: a person who typed a bad turn limit reads it
+          // where they typed it.
+          problem,
+          versionsCard()),
         h("aside", { class: "card" },
           h("h2", {}, "What it may do"),
           h("p", { class: "risk-line" }, "Risk: ", riskPill),

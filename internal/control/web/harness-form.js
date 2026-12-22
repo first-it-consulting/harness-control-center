@@ -753,29 +753,47 @@ function fromHarnessBox(ed) {
   const cat = (ed.ctx.harnessCatalog || []).find((x) => x.name === name) || null;
   const display = (cat && cat.displayName) || harnessLabel(name);
   const budget = cat && cat.thinkingTokens > 0 ? numEngine(cat.thinkingTokens) : null;
+  const effort = (cat && cat.effort) || "";
+  const turns = cat && cat.maxTurns > 0 ? cat.maxTurns : 0;
   const m = get(ed.doc, "spec.model") || {};
   const prov = (ed.ctx.providers || []).find((p) => sameURL(p.url, m.endpoint));
   const anthropic = Boolean(prov && prov.type === "anthropic") || /^claude/i.test(m.name || "");
   // The override hides behind a disclosure: closed while the agent takes
-  // the harness's budget, open once it overrides it, so the box reads as
-  // what the agent gets and only opens on what it changes.
-  const ov = get(ed.doc, "spec.model.thinkingTokens");
-  const hasOverride = ov !== undefined && ov !== null && String(ov) !== "";
+  // the harness's settings, open once it overrides one of them, so the box
+  // reads as what the agent gets and only opens on what it changes.
+  const set = (v) => v !== undefined && v !== null && String(v) !== "";
+  const hasOverride = set(get(ed.doc, "spec.model.thinkingTokens"))
+    || set(get(ed.doc, "spec.model.effort"))
+    || set(get(ed.doc, "spec.budget.maxTurns"));
   const disclosure = h("details", { class: "override-disclosure" },
     h("summary", {}, "Override for this agent only"),
     h("div", { class: "form-stack" },
       h("div", { class: "row" },
+        h("label", {}, "Effort",
+          select(ed, "spec.model.effort",
+            [[effort || "", effort ? "use harness (" + effort + ")" : "the runtime decides"]],
+            { name: "spec.model.effort" }),
+          help(h, "How hard the model works per answer.")),
         h("label", {}, "Thinking budget",
           number(ed, "spec.model.thinkingTokens", {
             min: "1024", max: "262144", step: "1",
             placeholder: budget ? "use harness (" + budget + ")" : "use the harness's default",
-          })))));
+          }))),
+      h("div", { class: "row" },
+        h("label", {}, "Max turns",
+          number(ed, "spec.budget.maxTurns", {
+            min: "0", max: "1000", step: "1",
+            placeholder: turns ? "use harness (" + turns + ")" : "no limit",
+          }),
+          help(h, "The run stops after this many agent turns; 0 means no limit.")))));
   disclosure.open = hasOverride;
   return h("div", { class: "info-box" },
     h("div", { class: "info-head" },
       h("b", {}, "From the harness"),
       h("a", { href: "#/harnesses/" + encodeURIComponent(name) }, "Edit " + display + " settings")),
+    h("span", {}, effort ? "Effort " + effort : "Effort: the runtime decides"),
     h("span", {}, budget ? "Thinking budget " + budget : "Thinking budget: the harness decides"),
+    h("span", {}, turns ? "Max turns " + turns : "Max turns: no limit"),
     disclosure,
     anthropic
       ? h("span", { class: "muted" }, "Anthropic's API decides how long Claude Code thinks; this cap does not force a fixed budget there (adaptive stays).")

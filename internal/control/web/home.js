@@ -185,7 +185,7 @@ export function deviceHomeView(deps, opts) {
       dot(h, jobDot(j.state)),
       h("div", { class: "home-wait-text" },
         h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(j.harness) }, j.harness),
-        h("p", { class: "muted" }, plainState(j.state) + " since " + fmtWhen(j.started || j.created))),
+        h("p", { class: "muted" }, plainState(j.state, j.limit) + " since " + fmtWhen(j.started || j.created))),
       h("div", { class: "home-decide" },
         h("button", { class: "home-end", type: "button", onclick: () => endJob(j) }, "End")));
   }
@@ -213,7 +213,7 @@ export function deviceHomeView(deps, opts) {
           h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },
             j.harness || j.id),
           h("span", { class: "muted home-recent-detail" },
-            [j.runner, plainState(j.state)].filter(Boolean).join(" · ")),
+            [j.runner, plainState(j.state, j.limit)].filter(Boolean).join(" · ")),
           h("span", { class: "muted home-recent-time" }, fmtWhen(j.started || j.created))))));
   }
 
@@ -816,7 +816,7 @@ export function homeView(deps, opts) {
   // it ended, or the error that ended it.
   function recentDetail(j) {
     if (j.error) return j.error;
-    const bits = [j.runner, plainState(j.state)].filter(Boolean);
+    const bits = [j.runner, plainState(j.state, j.limit)].filter(Boolean);
     if (j.usage && j.usage.tokens > 0) bits.push(j.usage.tokens >= 1000
       ? Math.round(j.usage.tokens / 1000) + "k tokens"
       : j.usage.tokens + " tokens");

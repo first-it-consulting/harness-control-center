@@ -94,14 +94,14 @@ export function runsURL(state, runner) {
 // title carries the plain sentence.
 function stateCell(h, j, reason) {
   const kind = pillKind(j.state);
-  const word = plainState(j.state);
+  const word = plainState(j.state, j.limit);
   // The line under the pill says why the run ended. A stop by a person
   // stores the transition's own word as the job's error, so the line
   // would repeat the pill ("stopped" under "stopped") and say nothing:
   // the row wears the pill alone. A stop with a reason keeps its line.
   const said = j.error && j.error.trim().toLowerCase() !== word.toLowerCase() ? j.error : "";
   const cell = h("div", { class: "runs-state" },
-    h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + said : "") + (reason ? " " + reason : "") },
+    h("span", { class: "pill " + kind, title: why(j.state, j.limit) + (said ? " " + said : "") + (reason ? " " + reason : "") },
       dot(h, DOT_KIND[kind] || "n"), " " + word));
   if (said) cell.append(h("div", { class: "runs-msg" }, h("span", { class: "runs-msg-text" }, said)));
   return cell;

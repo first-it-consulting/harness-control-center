@@ -319,7 +319,16 @@ type Model struct {
 	// answer; zero leaves it to the runtime (Claude Code: no thinking
 	// unless asked). It must be below MaxOutputTokens when both are set.
 	ThinkingTokens int `yaml:"thinkingTokens,omitempty"`
+	// Effort is how hard the model works per answer, one of EffortLevels;
+	// empty leaves it to the runtime. The set is Claude Code's own and is
+	// checked here, so a level it does not know is refused before a run
+	// rather than left to whatever the agent does with it.
+	Effort string `yaml:"effort,omitempty"`
 }
+
+// EffortLevels are the effort levels a harness may ask for, as Claude Code
+// names them.
+var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // EndpointHostPort returns the endpoint's host and port (default 443 for
 // https, 80 for http). The endpoint must have been validated.
@@ -417,6 +426,10 @@ type Subagents struct {
 type Budget struct {
 	MaxCostUSD float64 `yaml:"maxCostUSD,omitempty"`
 	MaxTokens  int64   `yaml:"maxTokens,omitempty"`
+	// MaxTurns caps how many agent turns one job may take. It caps the
+	// agent, not the model, so it sits with the other caps; zero leaves
+	// the agent unlimited, as it is today.
+	MaxTurns int `yaml:"maxTurns,omitempty"`
 }
 
 // Approvals lists actions that pause the agent until a human approves.

@@ -59,6 +59,14 @@ type HarnessDefaults struct {
 	// means the model decides. It is not tied to the thinking budget: a
 	// harness may cap answers without capping thinking.
 	MaxOutputTokens *int `yaml:"maxOutputTokens,omitempty" json:"maxOutputTokens,omitempty"`
+	// MaxTurns is how many agent turns a harness's jobs may take by
+	// default. Nil or 0 means no limit. It caps the agent, not the model,
+	// so it reaches a harness with no model too.
+	MaxTurns *int `yaml:"maxTurns,omitempty" json:"maxTurns,omitempty"`
+	// Effort is how hard a harness's models work by default, one of
+	// spec.EffortLevels. Empty means the runtime decides. It is the
+	// model's, so it reaches a harness with no model nowhere.
+	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
 }
 
 // HarnessCatalog is harnesses.yaml: the per-harness defaults.
@@ -95,6 +103,12 @@ func (c HarnessCatalog) Validate() error {
 		}
 		if n := d.MaxOutputTokens; n != nil && *n != 0 && (*n < spec.MinOutputTokens || *n > spec.MaxOutputTokens) {
 			add("%s: maxOutputTokens must be 0 (the model decides) or between %d and %d", what, spec.MinOutputTokens, spec.MaxOutputTokens)
+		}
+		if n := d.MaxTurns; n != nil && *n != 0 && (*n < 1 || *n > spec.MaxTurns) {
+			add("%s: maxTurns must be 0 (no limit) or between 1 and %d", what, spec.MaxTurns)
+		}
+		if e := d.Effort; e != "" && !slices.Contains(spec.EffortLevels, e) {
+			add("%s: effort must be one of %s", what, strings.Join(spec.EffortLevels, ", "))
 		}
 	}
 	return errors.Join(errs...)
@@ -164,21 +178,31 @@ func (s *Server) readHarnessFile() HarnessCatalog {
 	return file
 }
 
-// resolveHarnessDefaults applies the catalogue's thinking budget to a
-// harness that asked for none, and reports whether it set one. A harness
-// with no model, an agent that set its own budget, a harness the catalogue
-// does not name, a zero (no-cap) default, or a default the spec would
-// reject - out of bounds, or reaching maxOutputTokens - is left alone.
+// resolveHarnessDefaults applies the catalogue's defaults - the turn limit,
+// the thinking budget, the output cap and the effort level - to a harness
+// that asked for none of them, and reports whether it set one. A harness
+// with no model keeps its turn limit and takes nothing else, an agent that
+// set its own value keeps it, a harness the catalogue does not name is left
+// alone, and a default the spec would reject - out of bounds, reaching
+// maxOutputTokens, or a level outside spec.EffortLevels - is not applied.
 func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
-	m := h.Spec.Model
-	if m == nil {
-		return false
-	}
 	d, ok := cat.Defaults(h.Spec.Runtime)
 	if !ok {
 		return false
 	}
 	set := false
+	// The turn limit caps the agent, not the model, so it reaches a harness
+	// with no model too - unlike the two below, which are the model's.
+	if h.Spec.Budget.MaxTurns == 0 {
+		if n := capFrom(d.MaxTurns, 1, spec.MaxTurns); n > 0 {
+			h.Spec.Budget.MaxTurns = n
+			set = true
+		}
+	}
+	m := h.Spec.Model
+	if m == nil {
+		return set
+	}
 	if m.ThinkingTokens == 0 {
 		// The default is for models outside Anthropic's API. At it - or with no
 		// endpoint, which is the runtime's own Anthropic default - Claude Code
@@ -199,6 +223,13 @@ func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
 			m.MaxOutputTokens = n
 			set = true
 		}
+	}
+	// Effort says how the model works, so like the output cap it is not
+	// tied to the endpoint. A default the spec would refuse is left alone,
+	// as capFrom leaves such a budget.
+	if m.Effort == "" && slices.Contains(spec.EffortLevels, d.Effort) {
+		m.Effort = d.Effort
+		set = true
 	}
 	return set
 }
@@ -296,6 +327,8 @@ type harnessCatalogView struct {
 	DisplayName     string               `json:"displayName"`
 	ThinkingTokens  int                  `json:"thinkingTokens"`
 	MaxOutputTokens int                  `json:"maxOutputTokens"`
+	MaxTurns        int                  `json:"maxTurns"`
+	Effort          string               `json:"effort"`
 	AgentList       []harnessAgentView   `json:"agents"`
 	Versions        []harnessVersionView `json:"versions"`
 }
@@ -405,11 +438,17 @@ func (s *Server) harnessCatalogViews(ctx context.Context, cat HarnessCatalog) []
 		if alist == nil {
 			alist = []harnessAgentView{}
 		}
+		turns := 0
+		if d.MaxTurns != nil {
+			turns = *d.MaxTurns
+		}
 		out[i] = harnessCatalogView{
 			Name:            d.Name,
 			DisplayName:     policy.HarnessDisplayName(d.Name),
 			ThinkingTokens:  tokens,
 			MaxOutputTokens: outCap,
+			MaxTurns:        turns,
+			Effort:          d.Effort,
 			AgentList:       alist,
 			Versions:        vs,
 		}

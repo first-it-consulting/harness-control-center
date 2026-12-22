@@ -353,6 +353,15 @@ func (e *Engine) Explain() []string {
 		fmt.Sprintf("Stops after %s per run, or once its model has used %s tokens (or cost $%.2f, for models the runner has a price for).",
 			shortDur(s.Sandbox.Timeout.Duration), groupDigits(s.Budget.MaxTokens), s.Budget.MaxCostUSD),
 	}
+	// A turn limit is a cap on the agent, so it belongs with the other
+	// things that end the run; no limit means no words about turns.
+	if n := s.Budget.MaxTurns; n > 0 {
+		turns := fmt.Sprintf("%s agent turns", groupDigits(int64(n)))
+		if n == 1 {
+			turns = "one agent turn"
+		}
+		lines = append(lines, "Stops after "+turns+", whatever it has done by then.")
+	}
 	lines = append(lines, fmt.Sprintf("When it finishes, it can hand back up to %s MiB of files (plain files and folders only; nothing else is kept).",
 		groupDigits(int64(s.Sandbox.DiskMiB))))
 
@@ -376,6 +385,9 @@ func (e *Engine) Explain() []string {
 			line += " It may think for up to " + groupDigits(int64(m.ThinkingTokens)) + " tokens per answer, a limit " + HarnessDisplayName(s.Runtime) + " applies (they count toward the budget)."
 		default:
 			line += " It may think as much as " + HarnessDisplayName(s.Runtime) + " decides (they count toward the budget)."
+		}
+		if m.Effort != "" {
+			line += " It works at " + m.Effort + " effort: how hard it reasons per answer, which costs more the higher the level."
 		}
 		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
 			line += " UNENCRYPTED: prompts, code and the credential cross the network in clear text."

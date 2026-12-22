@@ -3377,7 +3377,12 @@ class El {
   get value() {
     if (this._value !== undefined) return this._value;
     if (this.tagName === "select") {
-      const o = (this.childNodes || []).find((c) => c.tagName === "option" && c.getAttribute("disabled") === null);
+      // A browser answers with the option marked selected, and falls back
+      // to the first usable one; h() writes the attribute, so read it.
+      const opts = this.childNodes || [];
+      const on = opts.find((c) => c.tagName === "option" && c.getAttribute("selected") !== null);
+      if (on) return on.getAttribute("value");
+      const o = opts.find((c) => c.tagName === "option" && c.getAttribute("disabled") === null);
       return o ? o.getAttribute("value") : "";
     }
     return "";
@@ -5775,6 +5780,7 @@ const cat = {
   harnesses: [
     {
       name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, maxOutputTokens: 32000,
+      effort: "high", maxTurns: 25,
       agents: [{ name: "worker-a", target: "local", thinkingTokens: 0 },
         { name: "worker-b", target: "qa-p2", thinkingTokens: 2048 }],
       versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
@@ -5793,6 +5799,8 @@ const api = async (method, path, body) => {
     const h = cat.harnesses.find((x) => x.name === mPut[1]);
     if (h && body && typeof body.thinkingTokens === "number") h.thinkingTokens = body.thinkingTokens;
     if (h && body && typeof body.maxOutputTokens === "number") h.maxOutputTokens = body.maxOutputTokens;
+    if (h && body && typeof body.maxTurns === "number") h.maxTurns = body.maxTurns;
+    if (h && body && typeof body.effort === "string") h.effort = body.effort;
     return JSON.parse(JSON.stringify(cat));
   }
   if (method === "POST" && path === "/api/check") return { valid: true, risk: "safe", errors: [], explain: [] };
@@ -5815,10 +5823,15 @@ await settle();
 const root = globalThis.__page;
 if (!root) throw new Error("the view never showed its page");
 const panel = (i) => root.childNodes[i];
-const budgetInput = () => {
-  const s = panel(1);
-  return byTag(s, "input").find((i) => i.getAttribute("type") === "number") || byTag(s, "input")[0];
+// A field is found by the label it sits under, not by its place among the
+// inputs: the Settings tab grew an effort choice and a turn limit, and a
+// positional lookup would silently read the wrong one.
+const fieldOf = (name) => {
+  const l = byTag(panel(1), "label").find((x) =>
+    String((x.childNodes[0] && x.childNodes[0].textContent) || "").trim() === name);
+  return l ? (byTag(l, "input")[0] || byTag(l, "select")[0] || null) : null;
 };
+const budgetInput = () => fieldOf("Thinking budget (tokens)");
 const saveBtn = () => byTag(panel(1), "button").find((b) => b.textContent === "Save");
 
 const headEl = root.childNodes[0].childNodes[0];
@@ -5829,12 +5842,12 @@ const settings = panel(1);
 if (!hasText(settings, "What it may do")) throw new Error("the settings tab has no 'What it may do' card");
 if (!hasText(settings, "not rights")) throw new Error("the card does not say the budget changes no rights");
 if (!hasText(settings, "Schedules")) throw new Error("the save bar does not say schedules pick the change up");
-if (!hasText(settings, "outside Anthropic")) throw new Error("the hint does not say the cap is for models outside Anthropic's API");
+if (!hasText(settings, "Hard cap per answer. 0 = no cap.")) throw new Error("the hint does not lead with what the cap does");
 if (hasText(settings, "Local models honour it")) throw new Error("the vague 'Local models honour it' hint is still there");
 if (!crumbs.some((c) => c === "Claude Code")) throw new Error("the crumb does not wear the display name: " + crumbs.join(" | "));
 
 const input = budgetInput();
-if (!input || input.value !== "8000") throw new Error("the budget field is not prefilled with 8000: " + (input && input.value));
+if (!input || input.value !== "8,000") throw new Error("the budget field is not prefilled with 8,000: " + (input && input.value));
 
 saveBtn().click();
 await settle();
@@ -5869,15 +5882,22 @@ if (!tabBtns[2].textContent.startsWith("Used by (2)")) throw new Error("the thir
 // the thinking budget in one PUT.
 if (!hasText(settings, "Run limits")) throw new Error("the settings tab has no Run limits card");
 if (!hasText(settings, "defaults for every agent")) throw new Error("the Run limits card does not say it is a default");
-const outInput = byTag(settings, "input").filter((i) => i.getAttribute("type") === "number")[1];
-if (!outInput || outInput.value !== "32000") throw new Error("the output field is not prefilled with 32000: " + (outInput && outInput.value));
+const outInput = fieldOf("Output per answer (tokens)");
+if (!outInput || outInput.value !== "32,000") throw new Error("the output field is not prefilled with 32,000: " + (outInput && outInput.value));
+// Effort and the turn limit sit in the same form and ride the same PUT.
+const effortSel = fieldOf("Effort");
+const turnsInput = fieldOf("Max turns");
+if (!effortSel || effortSel.value !== "high") throw new Error("the effort choice does not wear the saved level: " + (effortSel && effortSel.value));
+if (!turnsInput || turnsInput.value !== "25") throw new Error("the turn limit is not prefilled with 25: " + (turnsInput && turnsInput.value));
+if (!hasText(settings, "The run stops after this many agent turns")) throw new Error("the turn limit does not say what it stops");
 budgetInput().value = "6000";
 budgetInput().fire("input");
 outInput.value = "16000";
 outInput.fire("input");
 saveBtn().click();
 await settle();
-if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTokens !== 6000) {
+if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTokens !== 6000
+  || puts[1].effort !== "high" || puts[1].maxTurns !== 25) {
   throw new Error("the save did not write both levers: " + JSON.stringify(puts[puts.length - 1]));
 }
 
@@ -18360,3 +18380,20 @@ if (!root.textContent.includes("Nothing is running right now.")) throw new Error
 if (!root.textContent.includes("finished-one")) throw new Error("the recent list lost the finished run");
 console.log("OK");
 `
+
+// TestPlainStateNamesTheLimit: a run that stopped at a limit says which one.
+// The kind of limit rides on the job, so the words never come from parsing
+// the reason, and a job from a runner that carries no kind keeps the word
+// it has always had.
+func TestPlainStateNamesTheLimit(t *testing.T) {
+	runViewTest(t, `
+import { plainState, why } from "__states__";
+if (plainState("over_budget", "turns") !== "reached its turn limit") throw new Error("turns: " + plainState("over_budget", "turns"));
+if (plainState("over_budget", "budget") !== "ran out of budget") throw new Error("budget: " + plainState("over_budget", "budget"));
+if (plainState("over_budget") !== "ran out of budget") throw new Error("an older runner lost its word: " + plainState("over_budget"));
+if (plainState("timed_out", "turns") !== "ran out of time") throw new Error("the kind leaked into another state: " + plainState("timed_out", "turns"));
+if (why("over_budget", "turns") !== "It reached the number of agent turns its harness allows.") throw new Error("the tooltip still talks about money: " + why("over_budget", "turns"));
+if (why("over_budget") !== "It reached the money or tokens its agent allows.") throw new Error("the budget tooltip changed: " + why("over_budget"));
+console.log("OK");
+`, map[string]string{"states": "states.js"})
+}

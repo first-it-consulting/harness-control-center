@@ -331,6 +331,9 @@ func validateModel(m *Model, p *Permissions, add addFunc) {
 	if m.SmallModel != "" && !modelNameRe.MatchString(m.SmallModel) {
 		add("spec.model.smallModel", "invalid model name %q", m.SmallModel)
 	}
+	if m.Effort != "" && !slices.Contains(EffortLevels, m.Effort) {
+		add("spec.model.effort", "must be one of %s", strings.Join(EffortLevels, ", "))
+	}
 	if n := m.MaxOutputTokens; n != 0 && (n < MinOutputTokens || n > MaxOutputTokens) {
 		add("spec.model.maxOutputTokens", "must be between %d and %d tokens", MinOutputTokens, MaxOutputTokens)
 	}
@@ -583,6 +586,11 @@ func validateBudget(b *Budget, add addFunc) {
 	}
 	if b.MaxTokens <= 0 || b.MaxTokens > MaxTokens {
 		add("spec.budget.maxTokens", "must be greater than 0 and at most %d", MaxTokens)
+	}
+	// Zero is no limit and stays one; anything else is a limit and is
+	// refused outside 1..MaxTurns rather than clamped into one.
+	if n := b.MaxTurns; n != 0 && (n < 1 || n > MaxTurns) {
+		add("spec.budget.maxTurns", "must be 0 (no limit) or between 1 and %d", MaxTurns)
 	}
 }
 

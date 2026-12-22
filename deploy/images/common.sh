@@ -215,6 +215,36 @@ hcc_thinking_env() {
 	fi
 }
 
+# The agent flag for a turn limit (spec.budget.maxTurns), as Claude Code
+# takes it. Nothing, or 0, means no limit and adds no flag. A value that is
+# not a limit is refused rather than dropped: an agent that quietly runs
+# unbounded is worse than one that fails, and the runner only ever sends a
+# number between 1 and spec.MaxTurns, so anything else is a task this guest
+# was not meant to run. $1 is the task's value ("" when it carries none);
+# the flag alone goes to stdout, and a refusal writes nothing.
+hcc_max_turns() {
+	case "$1" in
+		"" | 0) return 0 ;;
+		-*) return 1 ;;
+		*[!0-9]*) return 1 ;;
+		*) printf '%s %s' '--max-turns' "$1" ;;
+	esac
+}
+
+# The effort level for the agent (spec.model.effort), as Claude Code takes
+# it. Nothing means the model decides and exports nothing. A level outside
+# the set Claude Code names is refused rather than dropped: an agent that
+# quietly works at another effort than the harness asked for is worse than
+# one that fails, and the runner only ever sends one of the five. $1 is the
+# task's value ("" when it carries none).
+hcc_effort_env() {
+	case "$1" in
+		"") return 0 ;;
+		low | medium | high | xhigh | max) export CLAUDE_CODE_EFFORT_LEVEL="$1" ;;
+		*) return 1 ;;
+	esac
+}
+
 # The writable disk (spec.sandbox.diskMiB), if the runner attached one:
 # the only virtio disk that is not read-only.
 hcc_disk() {

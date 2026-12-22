@@ -86,9 +86,9 @@ const DOT_KIND = { ok: "g", warn: "y", bad: "r", info: "n", mute: "n" };
 
 // statePill is the state as the mockup writes it: the dot and the words in
 // one pill.
-function statePill(h, state) {
+function statePill(h, state, limit) {
   const kind = pillKind(state);
-  return pill(h, [dot(h, DOT_KIND[kind] || "n"), " " + plainState(state)], kind);
+  return pill(h, [dot(h, DOT_KIND[kind] || "n"), " " + plainState(state, limit)], kind);
 }
 
 // liveStateWord is a live run's state in the words the page wears: a turn
@@ -168,7 +168,7 @@ export function makeAgentRunner(deps) {
     const at = j.started || j.created;
     const word = j.state === "running" ? "working…"
       : j.state === "awaiting_approval" ? "waits for your approval"
-      : plainState(j.state);
+      : plainState(j.state, j.limit);
     return "(started " + (at ? fmtWhen(at) : "?") + ", " + word + ")";
   }
 
@@ -845,7 +845,7 @@ export function agentView(deps, opts) {
     // A never-run agent on a reachable runner wears no state pill: there is
     // no run to describe, and "unknown" would claim no runner answered when
     // one did. With no runner reachable the pill keeps saying unknown.
-    pageHead(h, head, harness, j || up.length === 0 ? [statePill(h, state)] : [], acts);
+    pageHead(h, head, harness, j || up.length === 0 ? [statePill(h, state, j && j.limit)] : [], acts);
     // Said out loud under the actions, where a phone reads it too.
     // A disabled button's tooltip is shown by no browser and read by no
     // phone - the sentence lives in this box, next to the button.
@@ -947,7 +947,7 @@ export function agentView(deps, opts) {
   function drawRuns(mine) {
     const table = listTable(h, {
       columns: [
-        { key: "state", label: "State", render: (j) => statePill(h, j.state) },
+        { key: "state", label: "State", render: (j) => statePill(h, j.state, j.limit) },
         { key: "started", label: "Started", render: (j) => h("span", { class: "nowrap" }, fmtWhen(j.started || j.created)) },
         { key: "duration", label: "Duration", render: (j) => h("span", { class: "nowrap" }, fmtDuration(j.started, j.finished)) },
         {
@@ -1067,7 +1067,7 @@ export function agentView(deps, opts) {
     side.replaceChildren(
       card(h, "This session",
         h("div", { class: "agent-kv" },
-          h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state) : statePill(h, "not_run")),
+          h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state, j.limit) : statePill(h, "not_run")),
           h("span", {}, "Runner"), h("span", {}, (j && j.runner) || specTarget || "unknown"),
           // The harness this run recorded, beside the runner: the run keeps
           // what it ran with, even after an update.
