@@ -4,6 +4,7 @@ import { filterChip, pill, saveBar } from "./components.js";
 import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
 import { fmtNumber, numEngine } from "./format.js";
+import { EFFORT_LEVELS } from "./levels.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -771,13 +772,19 @@ function fromHarnessBox(ed) {
       h("div", { class: "row" },
         h("label", {}, "Effort",
           select(ed, "spec.model.effort",
-            [[effort || "", effort ? "use harness (" + effort + ")" : "the runtime decides"]],
+            // The first option is inherit - its value is empty, never a
+            // copy of the harness's level, so choosing it takes the field
+            // out of the agent. Then every level the runtime names. When
+            // the harness sets no level, the first option says who decides
+            // instead: the agent program, with no number invented.
+            [[ "", effort ? "use harness (" + effort + ")" : "not set – " + display + " decides" ],
+              ...EFFORT_LEVELS.map((l) => [l, l])],
             { name: "spec.model.effort" }),
           help(h, "How hard the model works per answer.")),
         h("label", {}, "Thinking budget",
           number(ed, "spec.model.thinkingTokens", {
             min: "1024", max: "262144", step: "1",
-            placeholder: budget ? "use harness (" + budget + ")" : "use the harness's default",
+            placeholder: budget ? "use harness (" + budget + ")" : "no cap set – " + display + " decides",
           }))),
       h("div", { class: "row" },
         h("label", {}, "Max turns",
@@ -791,8 +798,8 @@ function fromHarnessBox(ed) {
     h("div", { class: "info-head" },
       h("b", {}, "From the harness"),
       h("a", { href: "#/harnesses/" + encodeURIComponent(name) }, "Edit " + display + " settings")),
-    h("span", {}, effort ? "Effort " + effort : "Effort: the runtime decides"),
-    h("span", {}, budget ? "Thinking budget " + budget : "Thinking budget: the harness decides"),
+    h("span", {}, effort ? "Effort " + effort : "Effort: not set – " + display + " decides"),
+    h("span", {}, budget ? "Thinking budget " + budget : "Thinking budget: no cap set – " + display + " decides"),
     h("span", {}, turns ? "Max turns " + turns : "Max turns: no limit"),
     disclosure,
     anthropic

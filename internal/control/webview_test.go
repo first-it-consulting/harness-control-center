@@ -7613,7 +7613,8 @@ const doc = {
   spec: {
     prompt: "hi",
     model: { name: MODEL, endpoint: "http://mac-studio.fritz.box:11234",
-      ...(globalThis.__OVERRIDE ? { thinkingTokens: globalThis.__OVERRIDE } : {}) },
+      ...(globalThis.__OVERRIDE ? { thinkingTokens: globalThis.__OVERRIDE } : {}),
+      ...(globalThis.__EFFORT ? { effort: globalThis.__EFFORT } : {}) },
     permissions: { network: { egress: [{ host: "mac-studio.fritz.box", ports: [11234] }] } },
   },
 };
@@ -7624,7 +7625,10 @@ const api = async (method, path, body) => {
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
   if (path === "/api/harness/decode") return { doc };
-  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [], versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code",
+    ...(globalThis.__CAT_NO_BUDGET ? {} : { thinkingTokens: 8000 }),
+    ...(globalThis.__CAT_EFFORT ? { effort: globalThis.__CAT_EFFORT } : {}),
+    agents: [], versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/variables") return { variables: [] };
   if (path === "/api/sets") return { sets: [] };
@@ -7779,6 +7783,90 @@ if (disc.open !== true) throw new Error("an agent with an override keeps the dis
 if (!has(box, "Thinking budget 8,000")) throw new Error("the summary line does not wear the engine's numbers: " + box.textContent);
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormEffortOverrideOffersTheLevels pins the effort override: the
+// picker offers the runtime's first option plus every level Claude Code
+// names, the first option's value is empty (inherit, never a copy of the
+// harness's level), picking a level saves it, and picking the first option
+// again takes the field out of the document.
+func TestAgentFormEffortOverrideOffersTheLevels(t *testing.T) {
+	runViewTest(t, `globalThis.__CAT_EFFORT = "high";
+`+agentFormMount+`
+const sel = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.model.effort");
+if (!sel) throw new Error("the override has no effort picker");
+const opts = byTag(sel, "option");
+const vals = opts.map((o) => o.getAttribute("value"));
+if (vals.join(",") !== ",low,medium,high,xhigh,max") throw new Error("the effort picker does not offer the levels: " + vals.join(","));
+if ((opts[0].textContent || "").trim() !== "use harness (high)") throw new Error("the inherit option does not name the harness's level: " + opts[0].textContent);
+if (opts[0].getAttribute("value") !== "") throw new Error("the inherit option copies the harness level: " + opts[0].getAttribute("value"));
+const save = byTag(embedded, "button").find((b) => b.textContent === "Save");
+if (!save) throw new Error("no Save button");
+const last = () => encodies[encodies.length - 1];
+sel.value = "high";
+fire(sel, "change");
+await settle();
+save.click();
+await settle();
+await settle();
+if (!last() || !last().spec.model || last().spec.model.effort !== "high") throw new Error("picking high did not save it: " + JSON.stringify(last()));
+sel.value = "";
+fire(sel, "change");
+await settle();
+save.click();
+await settle();
+await settle();
+if (last().spec.model && ("effort" in last().spec.model)) throw new Error("the inherit option did not remove the field: " + JSON.stringify(last()));
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormEffortOverrideShowsWhatSaved pins the reload: an agent that
+// saved "high" opens with high selected, not with the harness's own level,
+// and its disclosure is already open.
+func TestAgentFormEffortOverrideShowsWhatSaved(t *testing.T) {
+	runViewTest(t, `globalThis.__CAT_EFFORT = "max"; globalThis.__EFFORT = "high";
+`+agentFormMount+`
+const sel = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.model.effort");
+if (!sel) throw new Error("the override has no effort picker");
+const chosen = byTag(sel, "option").filter((o) => o.getAttribute("selected") !== null);
+if (chosen.length !== 1 || chosen[0].getAttribute("value") !== "high") {
+  throw new Error("the saved level is not the one shown: " + chosen.map((o) => o.getAttribute("value")).join(","));
+}
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+const disc = byTag(box, "details").find((d) => (d.className || "").includes("override-disclosure"));
+if (disc.open !== true) throw new Error("an agent overriding effort keeps the disclosure closed");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormOverrideWordsSayWhoDecides pins what every override field
+// says about the value the agent actually gets: the harness's value when it
+// sets one, and who decides when it sets none - named after the harness,
+// with no invented number. Both states, with and without a harness budget.
+func TestAgentFormOverrideWordsSayWhoDecides(t *testing.T) {
+	t.Run("the harness sets values", func(t *testing.T) {
+		runViewTest(t, agentFormMount+`
+const budget = byTag(embedded, "input").find((i) => i.getAttribute("name") === "spec.model.thinkingTokens");
+if ((budget.getAttribute("placeholder") || "") !== "use harness (8,000)") throw new Error("the budget override does not name the harness's number: " + budget.getAttribute("placeholder"));
+const effort = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.model.effort");
+const first = byTag(effort, "option")[0];
+if ((first.textContent || "").trim() !== "not set – Claude Code decides") throw new Error("the effort override does not say who decides: " + first.textContent);
+if (!has(embedded, "Thinking budget 8,000")) throw new Error("the summary does not wear the harness budget");
+if (!has(embedded, "Effort: not set – Claude Code decides")) throw new Error("the summary does not say effort is unset: " + embedded.textContent);
+if (!has(embedded, "Max turns: no limit")) throw new Error("the summary does not say max turns is open");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+	})
+	t.Run("the harness sets no budget", func(t *testing.T) {
+		runViewTest(t, `globalThis.__CAT_NO_BUDGET = true;
+`+agentFormMount+`
+const budget = byTag(embedded, "input").find((i) => i.getAttribute("name") === "spec.model.thinkingTokens");
+if ((budget.getAttribute("placeholder") || "") !== "no cap set – Claude Code decides") throw new Error("the budget override hides who decides: " + budget.getAttribute("placeholder"));
+if (!has(embedded, "Thinking budget: no cap set – Claude Code decides")) throw new Error("the summary still says the harness decides while it sets nothing: " + embedded.textContent);
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+	})
 }
 
 // TestAgentFormAnthropicModelNote pins the Anthropic case: the box says the

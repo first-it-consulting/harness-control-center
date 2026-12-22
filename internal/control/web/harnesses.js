@@ -7,6 +7,7 @@
 // joins the live rows once a runner carries it.
 import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar, rowMenu } from "./components.js";
 import { fmtNumber, numEngine, plural } from "./format.js";
+import { EFFORT_LEVELS } from "./levels.js";
 
 // MIN_THINKING and MAX_THINKING are the bounds the Control Center holds a
 // budget to (spec.MinThinkingTokens .. spec.MaxThinkingTokens). 0 means no
@@ -15,11 +16,10 @@ import { fmtNumber, numEngine, plural } from "./format.js";
 const MIN_THINKING = 1024;
 const MAX_THINKING = 262144;
 
-// EFFORT_LEVELS are the levels Claude Code names (spec.EffortLevels), in
-// the order it lists them; MAX_TURNS is spec.MaxTurns. Repeated here for
-// the same reason as the thinking bounds: the page refuses what the server
-// would refuse, and says the bound in the person's words.
-const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+// MAX_TURNS is spec.MaxTurns, repeated here for the same reason as the
+// thinking bounds: the page refuses what the server would refuse, and says
+// the bound in the person's words. The effort levels live in levels.js,
+// shared with the agent's override.
 const MAX_TURNS = 1000;
 
 // PUBLISHER names who makes each harness, for the quiet line under its
