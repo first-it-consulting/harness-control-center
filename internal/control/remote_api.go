@@ -166,7 +166,7 @@ var remoteGets = []struct {
 	pattern string
 	handle  func(*Server) http.HandlerFunc
 }{
-	{"/api/me", func(s *Server) http.HandlerFunc {
+	{"/api/me", func(_ *Server) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			name, _ := r.Context().Value(remoteDeviceKey{}).(string)
 			writeJSON(w, http.StatusOK, map[string]string{"name": name})

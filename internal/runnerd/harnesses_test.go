@@ -73,7 +73,7 @@ func TestReadHarnessManifestIgnoresItsOwnFlag(t *testing.T) {
 func TestConfigHarnessesReportsUnmanifestedImages(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "old", "rootfs.ext4")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(old), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(old, []byte{}, 0o600); err != nil {

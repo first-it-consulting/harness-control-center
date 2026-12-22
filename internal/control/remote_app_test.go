@@ -9,7 +9,6 @@ package control
 import (
 	"encoding/json"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -441,10 +440,10 @@ func quoteJSON(s string) string {
 // never real secrets, and each is distinct enough that a hit names the
 // place it leaked from.
 const (
-	remoteCredValue = "test-cred-value-7f3a91"
+	remoteCredValue = "test-cred-value-7f3a91" //nolint:gosec // a test value, never a secret
 	remoteMCPValue  = "test-mcp-value-3c02be"
 	remoteURLUser   = "qauser"
-	remoteURLPass   = "test-url-pass-d41f77"
+	remoteURLPass   = "test-url-pass-d41f77" //nolint:gosec // a test value, never a secret
 )
 
 // remoteSeedSetup writes the three places a secret can live: the
@@ -503,27 +502,26 @@ func remoteSecrets() []string {
 func dirHashes(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	var walk func(rel string)
+	walk = func(rel string) {
+		entries, err := os.ReadDir(filepath.Join(dir, rel))
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		if d.IsDir() {
-			return nil
+		for _, e := range entries {
+			sub := filepath.Join(rel, e.Name())
+			if e.IsDir() {
+				walk(sub)
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, sub))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[filepath.ToSlash(sub)] = string(b)
 		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		rel, rerr := filepath.Rel(dir, p)
-		if rerr != nil {
-			return rerr
-		}
-		out[rel] = string(b)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+	walk("")
 	return out
 }
 
