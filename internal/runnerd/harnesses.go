@@ -98,21 +98,13 @@ func ReadHarnessManifest(rootfs string) ([]runner.HarnessVersion, error) {
 // installed reports nothing at all.
 func (c *Config) Harnesses(log *slog.Logger) map[string][]runner.HarnessVersion {
 	var out map[string][]runner.HarnessVersion
-	for name, img := range c.Images {
-		entries, err := ReadHarnessManifest(img.RootFS)
+	for name := range c.Images {
+		entries, err := c.imageHarnesses(name)
 		if err != nil {
 			log.Warn("an image's harness manifest could not be read; the image reports no harness version",
 				"image", name, "err", err)
-			entries = nil
 		}
 		if len(entries) == 0 {
-			if !imageInstalled(img.RootFS) {
-				continue
-			}
-			if out == nil {
-				out = map[string][]runner.HarnessVersion{}
-			}
-			out[name] = []runner.HarnessVersion{{Name: name}}
 			continue
 		}
 		if out == nil {
@@ -121,6 +113,40 @@ func (c *Config) Harnesses(log *slog.Logger) map[string][]runner.HarnessVersion 
 		out[name] = entries
 	}
 	return out
+}
+
+// imageHarnesses is one image's entries: its manifest's, or the versionless
+// row of an image that has none (or a bad one, which is the error), or
+// nothing for an image that is not installed.
+func (c *Config) imageHarnesses(name string) ([]runner.HarnessVersion, error) {
+	rootfs := c.Images[name].RootFS
+	entries, err := ReadHarnessManifest(rootfs)
+	if err == nil && len(entries) > 0 {
+		return entries, nil
+	}
+	if !imageInstalled(rootfs) {
+		return nil, err
+	}
+	return []runner.HarnessVersion{{Name: name}}, err
+}
+
+// ReadHarnesses reads one image's entries again (runner.Config.HarnessRead).
+// The stamp is the manifest file's time and size: a swap moves the image's
+// directory, so the file at the path is another one afterwards. It answers
+// false while the image is not there, as in the middle of a swap.
+func (c *Config) ReadHarnesses(name string) ([]runner.HarnessVersion, string, bool) {
+	img, ok := c.Images[name]
+	if !ok {
+		return nil, "", false
+	}
+	// A manifest that is missing or bad is not an error here: the image
+	// then reports no version, as it does at start.
+	stamp := "none"
+	if fi, err := os.Stat(filepath.Join(filepath.Dir(img.RootFS), "harnesses.json")); err == nil {
+		stamp = fmt.Sprintf("%d %d", fi.ModTime().UnixNano(), fi.Size())
+	}
+	entries, _ := c.imageHarnesses(name) //nolint:errcheck // see above
+	return entries, stamp, len(entries) > 0
 }
 
 // imageInstalled says whether the image's rootfs is on disk.

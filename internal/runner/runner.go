@@ -71,6 +71,13 @@ type Config struct {
 	// read from the image's harnesses.json manifest at start (catalogue
 	// phase 1). An image without a manifest has no entry.
 	Harnesses map[string][]HarnessVersion
+	// HarnessRead reads one image's manifest from disk again, with a stamp
+	// that changes when the file is another one. An update over ssh swaps
+	// the image's directory without telling the runner, so what was read at
+	// start goes stale; the runner asks before it reports or records a
+	// version. It answers false for an image that is not there (the middle
+	// of a swap). nil means the start's reading stands.
+	HarnessRead func(image string) (entries []HarnessVersion, stamp string, ok bool)
 	// HarnessBuilder builds an image at a version into a staging
 	// directory; HarnessSwap puts the staged image in place. Both are
 	// wired only on runners that can update over their API (vz today);
@@ -271,6 +278,9 @@ type Runner struct {
 	updateMu     sync.RWMutex
 	updates      map[string]HarnessUpdate
 	updateEvents []HarnessUpdateEvent
+	// harnessStamps is the manifest file each image's version was read
+	// from (HarnessRead); updateMu guards it.
+	harnessStamps map[string]string
 	// deleting names the images a kept-image delete is removing right now,
 	// so an update cannot start under it: a build rotates the previous image
 	// while the delete removes the directory. updateMu guards it, like the
@@ -376,6 +386,7 @@ func New(cfg Config) (*Runner, error) {
 	if cfg.UpdateEventsFile != "" {
 		r.updateEvents = loadUpdateEvents(cfg.UpdateEventsFile)
 	}
+	r.readHarnessStamps()
 	go r.scheduler()
 	return r, nil
 }
@@ -944,6 +955,7 @@ func (r *Runner) execute(j *job) {
 	// The version is read when the VM boots, not when the job was
 	// submitted: a job held across a swap starts on the version the swap
 	// left, and so does one the queue held for concurrency.
+	r.refreshHarness(j.spec.Image)
 	r.mu.Lock()
 	j.RuntimeVersion = r.runtimeVersion(j.harness)
 	r.mu.Unlock()
@@ -1225,6 +1237,9 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 
 // Status reports the runner's configuration and load.
 func (r *Runner) Status() Status {
+	for _, image := range r.cfg.Images {
+		r.refreshHarness(image)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	images := slices.Clone(r.cfg.Images)

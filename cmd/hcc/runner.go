@@ -187,6 +187,7 @@ func serve(configPath string, log *slog.Logger) error {
 		Images:              images,
 		Tools:               catalogs,
 		Harnesses:           cfg.Harnesses(log),
+		HarnessRead:         cfg.ReadHarnesses,
 		HarnessBuilder:      builder,
 		HarnessSwap:         swapper,
 		HarnessPrev:         prev,

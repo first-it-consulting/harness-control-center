@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -315,6 +316,12 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		}
 		r.cfg.Harnesses[image] = entries
 		r.harnessMu.Unlock()
+		// This update wrote its own event: the new file is not news.
+		if r.cfg.HarnessRead != nil {
+			if _, stamp, ok := r.cfg.HarnessRead(image); ok {
+				r.harnessStamps[image] = stamp
+			}
+		}
 		r.updateMu.Unlock()
 		r.notify(st)
 		r.dispatch() // the jobs held across the swap may start now
@@ -418,6 +425,9 @@ func (r *Runner) HoldImage(image string, ttl time.Duration) error {
 
 // ReleaseImage lets the jobs held for an image start again.
 func (r *Runner) ReleaseImage(image string) {
+	// The hold of an update over ssh comes off right after its swap: the
+	// version is read again before the held jobs start on it.
+	r.refreshHarness(image)
 	r.swapMu.Lock()
 	delete(r.holds, image)
 	r.swapMu.Unlock()
@@ -498,6 +508,70 @@ func (r *Runner) imageVersion(image string) string {
 		return vs[0].Version
 	}
 	return ""
+}
+
+// UpdateBySSH is who the update log names for an image that was replaced
+// from outside the runner: install-runner.sh swaps it over ssh.
+const UpdateBySSH = "ssh update"
+
+// readHarnessStamps remembers which manifest files the versions read at
+// start came from.
+func (r *Runner) readHarnessStamps() {
+	r.harnessStamps = map[string]string{}
+	if r.cfg.HarnessRead == nil {
+		return
+	}
+	for _, image := range r.cfg.Images {
+		if _, stamp, ok := r.cfg.HarnessRead(image); ok {
+			r.harnessStamps[image] = stamp
+		}
+	}
+}
+
+// refreshHarness reads an image's version again when its manifest file is
+// another one than the version was read from, and writes the change to the
+// update log: an update over ssh replaces the image without a word to the
+// runner, and a job must not be recorded with the version before it. The
+// runner's own update is left alone while it runs: it records itself.
+func (r *Runner) refreshHarness(image string) {
+	if r.cfg.HarnessRead == nil || !slices.Contains(r.cfg.Images, image) {
+		return
+	}
+	r.updateMu.Lock()
+	defer r.updateMu.Unlock()
+	if st := r.updates[image].State; st == HarnessUpdateBuilding || st == HarnessUpdateWaiting {
+		return
+	}
+	entries, stamp, ok := r.cfg.HarnessRead(image)
+	if !ok || stamp == r.harnessStamps[image] {
+		return
+	}
+	r.harnessStamps[image] = stamp
+	version := func(vs []HarnessVersion) string {
+		if len(vs) > 0 && vs[0].Version != "" {
+			return vs[0].Version
+		}
+		return "unknown"
+	}
+	// The table is replaced, never written into: New got it from its caller.
+	r.harnessMu.Lock()
+	from := version(r.cfg.Harnesses[image])
+	next := maps.Clone(r.cfg.Harnesses)
+	if next == nil {
+		next = map[string][]HarnessVersion{}
+	}
+	next[image] = entries
+	r.cfg.Harnesses = next
+	r.harnessMu.Unlock()
+	to := version(entries)
+	// An older result ("failed", or "ready" at another version) is about
+	// the image that was replaced.
+	delete(r.updates, image)
+	r.recordUpdateLocked(HarnessUpdateEvent{
+		At: r.cfg.Now(), By: UpdateBySSH, Image: image, From: from, To: to, State: HarnessUpdateReady,
+	})
+	r.cfg.Log.Info("an image was replaced from outside the runner",
+		"image", safetext.LogField(image), "from", safetext.LogField(from), "to", safetext.LogField(to))
 }
 
 // recordUpdateLocked writes one finished update to the event log, oldest
