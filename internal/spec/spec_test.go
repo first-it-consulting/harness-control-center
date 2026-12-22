@@ -24,6 +24,33 @@ spec:
   prompt: Say hello.
 `
 
+// A turn limit caps the agent, not the model: 0 leaves it unlimited, and a
+// limit outside 1..MaxTurns is refused rather than clamped, so a typo is a
+// refusal and not a silently different run.
+func TestParseBudgetMaxTurns(t *testing.T) {
+	h, err := Parse([]byte(minimal + "  budget: {maxTurns: 12}\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Budget.MaxTurns != 12 {
+		t.Errorf("MaxTurns = %d, want 12", h.Spec.Budget.MaxTurns)
+	}
+	// Nothing written means no limit, not a default the harness never asked for.
+	h, err = Parse([]byte(minimal))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Budget.MaxTurns != 0 {
+		t.Errorf("MaxTurns = %d, want 0 (no limit)", h.Spec.Budget.MaxTurns)
+	}
+	for _, bad := range []string{"-1", "1001"} {
+		if _, err := Parse([]byte(minimal + "  budget: {maxTurns: " + bad + "}\n")); err == nil ||
+			!strings.Contains(err.Error(), "spec.budget.maxTurns") {
+			t.Errorf("maxTurns %s: error = %v, want one naming spec.budget.maxTurns", bad, err)
+		}
+	}
+}
+
 func TestParseMinimalAppliesSafeDefaults(t *testing.T) {
 	h, err := Parse([]byte(minimal))
 	if err != nil {

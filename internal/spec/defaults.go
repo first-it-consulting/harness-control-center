@@ -28,6 +28,7 @@ const (
 	MaxTimeout       = 24 * time.Hour
 	MaxCostUSD       = 1000.0
 	MaxTokens        = 1_000_000_000
+	MaxTurns         = 1000
 	MaxSubagents     = 16
 	MaxLoopIteration = 1000
 	MaxLoopInterval  = 7 * 24 * time.Hour

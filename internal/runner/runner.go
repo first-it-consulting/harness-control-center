@@ -1556,6 +1556,10 @@ type Task struct {
 	// the section - it is a supervisor that watches nobody, not a job that
 	// supervises nothing.
 	Supervise *TaskSupervise `json:"supervise,omitempty"`
+	// MaxTurns caps how many agent turns the job may take (spec.budget.
+	// maxTurns). It caps the agent, not the model, so it is not under the
+	// model; 0 is no limit and the guest adds no flag for it.
+	MaxTurns int `json:"maxTurns,omitempty"`
 }
 
 // TaskSupervise is the supervisor's view of its bundle: the catalog names,
@@ -1705,7 +1709,7 @@ func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSe
 		return nil, errors.New("runner: tools granted without both package names and package files")
 	}
 	t := Task{Runtime: h.Spec.Runtime, Prompt: h.Spec.Prompt, Loop: loop, Tools: tools, Secrets: secrets, Forward: forwardsFor(h), Env: h.Spec.Env,
-		Session: h.Spec.Session != nil}
+		Session: h.Spec.Session != nil, MaxTurns: h.Spec.Budget.MaxTurns}
 	if h.Spec.Supervise != nil {
 		names := make([]string, 0, len(catalog))
 		for name := range catalog {

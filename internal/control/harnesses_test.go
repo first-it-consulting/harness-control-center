@@ -61,6 +61,8 @@ func TestHarnessCatalogRejects(t *testing.T) {
 		{"unknown harness name", "harnesses:\n  - name: codex\n    thinkingTokens: 8000\n"},
 		{"output below the minimum", "harnesses:\n  - name: claude-code\n    maxOutputTokens: 500\n"},
 		{"output above the maximum", "harnesses:\n  - name: claude-code\n    maxOutputTokens: 300000\n"},
+		{"turns below the minimum", "harnesses:\n  - name: claude-code\n    maxTurns: -1\n"},
+		{"turns above the maximum", "harnesses:\n  - name: claude-code\n    maxTurns: 1001\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -334,6 +336,60 @@ func TestSupervisorBundleMemberGetsDefault(t *testing.T) {
 // levers, so a test can set the output cap alone.
 func catalogWithOut(tokens, out *int) HarnessCatalog {
 	return HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode, ThinkingTokens: tokens, MaxOutputTokens: out}}}
+}
+
+func catalogWithTurns(turns *int) HarnessCatalog {
+	return HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode, MaxTurns: turns}}}
+}
+
+// TestResolveAppliesTurnDefault: the catalogue's turn limit reaches a
+// harness that set none. It caps the agent, not the model, so it applies
+// with no model at all - the model-less early return must not skip it.
+func TestResolveAppliesTurnDefault(t *testing.T) {
+	h := resolveHarness(t)
+	if applied := resolveHarnessDefaults(h, catalogWithTurns(iptr(40))); !applied {
+		t.Error("the turn limit was not applied to a harness with none")
+	}
+	if h.Spec.Budget.MaxTurns != 40 {
+		t.Errorf("maxTurns = %d, want 40", h.Spec.Budget.MaxTurns)
+	}
+
+	// An agent's own limit wins, as every other default yields.
+	h = resolveHarness(t)
+	h.Spec.Budget.MaxTurns = 5
+	if applied := resolveHarnessDefaults(h, catalogWithTurns(iptr(40))); applied {
+		t.Error("the catalogue overrode the agent's own turn limit")
+	}
+	if h.Spec.Budget.MaxTurns != 5 {
+		t.Errorf("maxTurns = %d, want the agent's 5", h.Spec.Budget.MaxTurns)
+	}
+
+	// A zero default is no limit and sets nothing.
+	h = resolveHarness(t)
+	if applied := resolveHarnessDefaults(h, catalogWithTurns(iptr(0))); applied {
+		t.Error("a zero turn default was applied as a limit")
+	}
+	if h.Spec.Budget.MaxTurns != 0 {
+		t.Errorf("maxTurns = %d, want 0", h.Spec.Budget.MaxTurns)
+	}
+
+	// No model: the limit is still the agent's.
+	noModel, err := spec.Parse([]byte(`apiVersion: hcc/v1alpha1
+kind: Harness
+metadata: {name: worker}
+spec:
+  runtime: claude-code
+  prompt: hi
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied := resolveHarnessDefaults(noModel, catalogWithTurns(iptr(40))); !applied {
+		t.Error("a harness with no model got no turn limit")
+	}
+	if noModel.Spec.Budget.MaxTurns != 40 {
+		t.Errorf("maxTurns = %d, want 40", noModel.Spec.Budget.MaxTurns)
+	}
 }
 
 // TestResolveAppliesOutputDefault: the catalogue's output cap reaches an

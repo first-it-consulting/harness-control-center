@@ -59,6 +59,10 @@ type HarnessDefaults struct {
 	// means the model decides. It is not tied to the thinking budget: a
 	// harness may cap answers without capping thinking.
 	MaxOutputTokens *int `yaml:"maxOutputTokens,omitempty" json:"maxOutputTokens,omitempty"`
+	// MaxTurns is how many agent turns a harness's jobs may take by
+	// default. Nil or 0 means no limit. It caps the agent, not the model,
+	// so it reaches a harness with no model too.
+	MaxTurns *int `yaml:"maxTurns,omitempty" json:"maxTurns,omitempty"`
 }
 
 // HarnessCatalog is harnesses.yaml: the per-harness defaults.
@@ -95,6 +99,9 @@ func (c HarnessCatalog) Validate() error {
 		}
 		if n := d.MaxOutputTokens; n != nil && *n != 0 && (*n < spec.MinOutputTokens || *n > spec.MaxOutputTokens) {
 			add("%s: maxOutputTokens must be 0 (the model decides) or between %d and %d", what, spec.MinOutputTokens, spec.MaxOutputTokens)
+		}
+		if n := d.MaxTurns; n != nil && *n != 0 && (*n < 1 || *n > spec.MaxTurns) {
+			add("%s: maxTurns must be 0 (no limit) or between 1 and %d", what, spec.MaxTurns)
 		}
 	}
 	return errors.Join(errs...)
@@ -170,15 +177,23 @@ func (s *Server) readHarnessFile() HarnessCatalog {
 // does not name, a zero (no-cap) default, or a default the spec would
 // reject - out of bounds, or reaching maxOutputTokens - is left alone.
 func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
-	m := h.Spec.Model
-	if m == nil {
-		return false
-	}
 	d, ok := cat.Defaults(h.Spec.Runtime)
 	if !ok {
 		return false
 	}
 	set := false
+	// The turn limit caps the agent, not the model, so it reaches a harness
+	// with no model too - unlike the two below, which are the model's.
+	if h.Spec.Budget.MaxTurns == 0 {
+		if n := capFrom(d.MaxTurns, 1, spec.MaxTurns); n > 0 {
+			h.Spec.Budget.MaxTurns = n
+			set = true
+		}
+	}
+	m := h.Spec.Model
+	if m == nil {
+		return set
+	}
 	if m.ThinkingTokens == 0 {
 		// The default is for models outside Anthropic's API. At it - or with no
 		// endpoint, which is the runtime's own Anthropic default - Claude Code

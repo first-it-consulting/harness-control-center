@@ -190,6 +190,15 @@ MAXOUT=$(echo "$TASK" | jq -r '.model.maxOutputTokens // empty | numbers | floor
 THINK=$(echo "$TASK" | jq -r '.model.thinkingTokens // empty | numbers | floor')
 # A model name (checked by the runner): only its characters, else dropped.
 SMALL=$(echo "$TASK" | jq -r '.model.smallModel // empty | select(test("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"))')
+# How many agent turns the job may take (spec.budget.maxTurns). The flag is
+# built before the agent boots, and a value that is not a limit ends the
+# job rather than being dropped: an agent that quietly runs unbounded is
+# worse than one that fails.
+if ! TURN_FLAG=$(hcc_max_turns "$(echo "$TASK" | jq -r '.maxTurns // empty | numbers | floor')"); then
+	echo "HCC-STDERR the task's maxTurns is not a limit this guest can apply"
+	echo "HCC-RESULT-END exit=1"
+	hcc_shutdown
+fi
 
 # Writable home and workspace in memory, owned by the agent. The
 # workspace is handed back as the job's results.
@@ -267,6 +276,9 @@ if [ "$(echo "$TASK" | jq -r '.session // empty')" = "true" ] && [ -n "$HCC_PROX
 	export HCC_SESSION_API="$HCC_PROXY"
 	export NO_PROXY="${HCC_PROXY%:*}" no_proxy="${HCC_PROXY%:*}"
 fi
+# The turn limit last, after every other agent flag, in both forms: it is
+# the agent's own limit, not the session's.
+[ -n "$TURN_FLAG" ] && AGENT_CMD="$AGENT_CMD $TURN_FLAG"
 echo "HCC-RESULT-BEGIN"
 # The agent's stdout is the answer and streams live between the markers.
 # Its stderr is the machine's noise (Claude Code's "unrecognized model"

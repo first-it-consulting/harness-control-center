@@ -417,6 +417,10 @@ type Subagents struct {
 type Budget struct {
 	MaxCostUSD float64 `yaml:"maxCostUSD,omitempty"`
 	MaxTokens  int64   `yaml:"maxTokens,omitempty"`
+	// MaxTurns caps how many agent turns one job may take. It caps the
+	// agent, not the model, so it sits with the other caps; zero leaves
+	// the agent unlimited, as it is today.
+	MaxTurns int `yaml:"maxTurns,omitempty"`
 }
 
 // Approvals lists actions that pause the agent until a human approves.

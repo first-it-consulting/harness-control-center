@@ -1430,6 +1430,27 @@ func TestTaskCarriesEnv(t *testing.T) {
 	}
 }
 
+// The turn limit is the agent's, so it rides at the top of the task beside
+// the prompt and the runtime, not under the model: a harness with no model
+// still carries it. A harness that set no limit carries no key at all.
+func TestTaskCarriesMaxTurns(t *testing.T) {
+	task, err := taskFor(harness(t, "  budget: {maxTurns: 7}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Task
+	if err := json.Unmarshal(task, &got); err != nil || got.MaxTurns != 7 {
+		t.Errorf("task = %s (%v)", task, err)
+	}
+	task, err = taskFor(harness(t, ""), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(task), "maxTurns") {
+		t.Errorf("a harness with no limit grew a maxTurns key: %s", task)
+	}
+}
+
 func TestForwardsForExactHosts(t *testing.T) {
 	h := harness(t, `  permissions:
     network:

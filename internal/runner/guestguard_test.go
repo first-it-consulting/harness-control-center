@@ -97,3 +97,39 @@ func TestGuestRefusesATaskItCannotRun(t *testing.T) {
 		}
 	}
 }
+
+// TestGuestTurnLimitFlag pins the guest's half of spec.budget.maxTurns: the
+// flag Claude Code takes, and nothing else. A limit the guest cannot apply
+// is refused rather than dropped - an agent that quietly runs unbounded is
+// worse than one that fails - and no limit adds no flag at all.
+func TestGuestTurnLimitFlag(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the guest's shell does not run on Windows")
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"", ""},
+		{"0", ""},
+		{"7", "--max-turns 7"},
+		{"1000", "--max-turns 1000"},
+	} {
+		cmd := exec.Command(bash, "-c", `. "$1"; hcc_max_turns "$2"`, "bash", guestCommon, tc.in)
+		out, err := cmd.CombinedOutput()
+		if err != nil || string(out) != tc.want {
+			t.Errorf("hcc_max_turns %q = %q (%v), want %q", tc.in, out, err, tc.want)
+		}
+	}
+	for _, in := range []string{"-1", "abc", "7 turns"} {
+		cmd := exec.Command(bash, "-c", `. "$1"; hcc_max_turns "$2"`, "bash", guestCommon, in)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("hcc_max_turns %q succeeded with %q, want the refusal", in, out)
+		}
+		if string(out) != "" {
+			t.Errorf("hcc_max_turns %q wrote %q, want nothing on the refusal", in, out)
+		}
+	}
+}

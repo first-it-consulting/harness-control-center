@@ -584,6 +584,11 @@ func validateBudget(b *Budget, add addFunc) {
 	if b.MaxTokens <= 0 || b.MaxTokens > MaxTokens {
 		add("spec.budget.maxTokens", "must be greater than 0 and at most %d", MaxTokens)
 	}
+	// Zero is no limit and stays one; anything else is a limit and is
+	// refused outside 1..MaxTurns rather than clamped into one.
+	if n := b.MaxTurns; n != 0 && (n < 1 || n > MaxTurns) {
+		add("spec.budget.maxTurns", "must be 0 (no limit) or between 1 and %d", MaxTurns)
+	}
 }
 
 func checkRange(add addFunc, path string, v, lo, hi int) {
