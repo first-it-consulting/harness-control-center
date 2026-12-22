@@ -231,6 +231,20 @@ hcc_max_turns() {
 	esac
 }
 
+# The effort level for the agent (spec.model.effort), as Claude Code takes
+# it. Nothing means the model decides and exports nothing. A level outside
+# the set Claude Code names is refused rather than dropped: an agent that
+# quietly works at another effort than the harness asked for is worse than
+# one that fails, and the runner only ever sends one of the five. $1 is the
+# task's value ("" when it carries none).
+hcc_effort_env() {
+	case "$1" in
+		"") return 0 ;;
+		low | medium | high | xhigh | max) export CLAUDE_CODE_EFFORT_LEVEL="$1" ;;
+		*) return 1 ;;
+	esac
+}
+
 # The writable disk (spec.sandbox.diskMiB), if the runner attached one:
 # the only virtio disk that is not read-only.
 hcc_disk() {

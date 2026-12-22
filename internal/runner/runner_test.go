@@ -1456,6 +1456,27 @@ func TestTaskCarriesMaxTurns(t *testing.T) {
 	}
 }
 
+// The effort level rides under the model, where the runtime reads it: it
+// says how the model works, so a harness with no model has no effort. A
+// harness that set none carries no key at all.
+func TestTaskCarriesModelEffort(t *testing.T) {
+	task, err := taskFor(harness(t, "  model: {name: m, endpoint: 'https://api.example', effort: xhigh}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Task
+	if err := json.Unmarshal(task, &got); err != nil || got.Model == nil || got.Model.Effort != "xhigh" {
+		t.Errorf("task = %s (%v)", task, err)
+	}
+	task, err = taskFor(harness(t, "  model: {name: m, endpoint: 'https://api.example'}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(task, &got); err != nil || strings.Contains(string(task), "effort") {
+		t.Errorf("a harness with no effort grew an effort key: %s (%v)", task, err)
+	}
+}
+
 func TestForwardsForExactHosts(t *testing.T) {
 	h := harness(t, `  permissions:
     network:

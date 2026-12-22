@@ -1693,6 +1693,9 @@ type TaskModel struct {
 	SmallModel      string `json:"smallModel,omitempty"`
 	MaxOutputTokens int    `json:"maxOutputTokens,omitempty"`
 	ThinkingTokens  int    `json:"thinkingTokens,omitempty"`
+	// Effort: see spec.Model. It says how the model works, so it sits
+	// under the model; empty means the runtime decides.
+	Effort string `json:"effort,omitempty"`
 }
 
 // modelName is the model a harness uses, "" for none.
@@ -1758,7 +1761,8 @@ func taskFor(h *spec.Harness, loop *TaskLoop, tools *TaskTools, secrets []TaskSe
 	}
 	if m := h.Spec.Model; m != nil {
 		t.Model = &TaskModel{Name: m.Name, Endpoint: m.Endpoint, ContextWindow: m.ContextWindow,
-			SmallModel: m.SmallModel, MaxOutputTokens: m.MaxOutputTokens, ThinkingTokens: m.ThinkingTokens}
+			SmallModel: m.SmallModel, MaxOutputTokens: m.MaxOutputTokens, ThinkingTokens: m.ThinkingTokens,
+			Effort: m.Effort}
 	}
 	b, err := json.Marshal(t)
 	if err != nil {

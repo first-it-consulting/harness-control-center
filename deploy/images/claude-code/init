@@ -199,6 +199,14 @@ if ! TURN_FLAG=$(hcc_max_turns "$(echo "$TASK" | jq -r '.maxTurns // empty | num
 	echo "HCC-RESULT-END exit=1"
 	hcc_shutdown
 fi
+# How hard the model works (spec.model.effort). Exported here, before the
+# agent's own variables, and a level outside the set Claude Code names ends
+# the job rather than being dropped, for the reason above.
+if ! hcc_effort_env "$(echo "$TASK" | jq -r '.model.effort // empty')"; then
+	echo "HCC-STDERR the task's model.effort is not a level this guest can apply"
+	echo "HCC-RESULT-END exit=1"
+	hcc_shutdown
+fi
 
 # Writable home and workspace in memory, owned by the agent. The
 # workspace is handed back as the job's results.
