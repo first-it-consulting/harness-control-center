@@ -8418,6 +8418,7 @@ const api = async (method, path, body) => {
   }
   if (path === "/api/harnesses") {
     if (method !== "PUT") throw new Error("the library is saved with PUT, not " + method);
+    if (body.replaces !== "") throw new Error("a new agent could be written over one of the same name made meanwhile");
     return {};
   }
   if (path === "/api/runs") {
@@ -8740,7 +8741,8 @@ if (!said.some((t) => t.toLowerCase().includes("saved") && t.includes("did not s
 }
 mode = "ok";
 
-// A name that is already taken is not written over.
+// A name that is already taken is not written over: the next free one is
+// offered, and the question names it before anything is saved.
 agentsPayload = {
   agents: [
     { name: "check-the-nightly-backups", status: "idle" },
@@ -8761,11 +8763,11 @@ calls.length = 0;
 confirmed = null;
 all(root3, "home-create")[0].click();
 await new Promise((r) => setTimeout(r, 0));
-if (confirmed) throw new Error("an existing agent was about to be overwritten");
-if (!said.some((t) => t.includes("check-the-nightly-backups"))) {
-  throw new Error("the taken name is not named: " + said.join(" | "));
+if (!confirmed) throw new Error("a taken name stops the person instead of getting a free one: " + said.join(" | "));
+if (confirmed.handlers.name !== "check-the-nightly-backups-2") {
+  throw new Error("the question does not name a free agent: " + confirmed.handlers.name);
 }
-if (calls.includes("POST /api/harness/encode")) throw new Error("it wrote a file over an existing agent");
+if (calls.some((c) => c.startsWith("PUT "))) throw new Error("something was saved before the person said yes");
 
 // A page with no model connection says so, and shows the way out, instead of
 // offering a button that cannot do anything.

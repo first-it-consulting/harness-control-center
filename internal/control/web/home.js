@@ -302,6 +302,13 @@ export function confirmBody(deps, o) {
       h("button", { type: "button", onclick: o.onBack }, "Back")));
 }
 
+// freeName is name, or the first name-2, name-3, … nobody has.
+export function freeName(name, taken) {
+  let free = name;
+  for (let i = 2; taken.has(free); i++) free = name.slice(0, 63 - String(i).length - 1).replace(/-+$/, "") + "-" + i;
+  return free;
+}
+
 // NOT_CHAT are the words in the names of models that do something else than
 // talk: a server at home lists its speech, picture and search models beside
 // the one an agent can work with.
@@ -905,12 +912,12 @@ export function homeView(deps, opts) {
     }
     const picked = byName[runnerSel.value];
     if (!picked) {
-      say("No runner answers, so nothing can start. Add one under Settings.", true);
+      say("No runner answers, so nothing can start. Add one on the Runners page.", true);
       return;
     }
     const provider = chosenProvider();
     if (!provider) {
-      say("Add a model connection under Settings first, then come back here.", true);
+      say("Add a model connection on the Models page first, then come back here.", true);
       return;
     }
     const model = modelValue.name.trim();
@@ -927,12 +934,10 @@ export function homeView(deps, opts) {
       cron: cronBox.value,
     });
     // The name comes from the first words, so two similar sentences collide.
-    // Overwriting an agent nobody is looking at is not a fair trade.
-    if (names.has(doc.metadata.name)) {
-      say("An agent called " + doc.metadata.name + " already exists. Change the first words " +
-        "of the sentence, or open the form and name it yourself.", true);
-      return;
-    }
+    // Overwriting an agent nobody is looking at is not a fair trade, and
+    // sending the person back to reword the sentence is none either: the next
+    // free number does, and the question below shows the name.
+    doc.metadata.name = freeName(doc.metadata.name, names);
     busy = true;
     let enc;
     try {
@@ -964,8 +969,10 @@ export function homeView(deps, opts) {
   }
 
   // The library is saved with PUT: the harness names itself in its metadata.
+  // replaces "" says it is a new one: an agent of that name made meanwhile,
+  // in another tab or by the CLI, is refused instead of written over.
   async function save(yaml) {
-    await api("PUT", "/api/harnesses", { yaml });
+    await api("PUT", "/api/harnesses", { yaml, replaces: "" });
   }
 
   async function saveAndRun(yaml, c, picked) {

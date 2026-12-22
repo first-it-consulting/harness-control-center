@@ -478,7 +478,7 @@ func brokerModel(byHost map[string]credentials.Credential, m *spec.Model) error 
 	case m.Credential != "":
 		return fmt.Errorf("credential %q is not for the model endpoint %s", m.Credential, host)
 	case scheme == "http":
-		return fmt.Errorf("plain-http model endpoint %s needs a credential configured with scheme http on the runner", host)
+		return fmt.Errorf("the model server %s is reached over http, and that needs a key the runner adds: give its connection a key on the Models page (any word will do if the server asks for none)", host)
 	}
 	byHost[host] = credentials.Credential{Name: "model", Hosts: []string{host}, Scheme: scheme, Port: port}
 	return nil

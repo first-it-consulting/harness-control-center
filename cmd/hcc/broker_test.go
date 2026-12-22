@@ -19,7 +19,7 @@ func TestBrokerModel(t *testing.T) {
 	}{
 		"https without credential is metered": {map[string]credentials.Credential{}, spec.Model{Name: "m", Endpoint: "https://open.example"}, "", true},
 		"matching credential":                 {map[string]credentials.Credential{"llm.example": llm}, spec.Model{Name: "m", Endpoint: "http://llm.example:4000", Credential: "llm"}, "", false},
-		"http needs a credential":             {map[string]credentials.Credential{}, spec.Model{Name: "m", Endpoint: "http://llm.example:4000"}, "needs a credential", false},
+		"http needs a credential":             {map[string]credentials.Credential{}, spec.Model{Name: "m", Endpoint: "http://llm.example:4000"}, "give its connection a key on the Models page", false},
 		"port mismatch":                       {map[string]credentials.Credential{"llm.example": llm}, spec.Model{Name: "m", Endpoint: "http://llm.example:5000", Credential: "llm"}, "does not match", false},
 		"scheme mismatch":                     {map[string]credentials.Credential{"api.example": api}, spec.Model{Name: "m", Endpoint: "http://api.example:443", Credential: "api"}, "does not match", false},
 		"credential for another host":         {map[string]credentials.Credential{"api.example": api}, spec.Model{Name: "m", Endpoint: "https://open.example", Credential: "api"}, "is not for the model endpoint", false},
