@@ -735,9 +735,13 @@ export async function harnessPage(ui, name, tab0) {
       ? h("div", { class: "card" },
         h("h2", {}, "Update log"),
         events.map((e) => h("p", { class: "muted small" },
-          fmtAt(e.at) + " · " + whoOf(e.by) +
-          " · " + e.image + " " + e.from + " → " + e.to + " · " + e.state +
-          (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : ""))))
+          fmtAt(e.at) + " · " + whoOf(e.by) + " · " +
+          // A delete is not a move: the line names the version it freed
+          // and the space, as the runner wrote it.
+          (e.state === "deleted"
+            ? "deleted " + e.to + ", " + e.reason
+            : e.image + " " + e.from + " → " + e.to + " · " + e.state +
+              (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : "")))))
       : null;
 
     set(panels.versions,
