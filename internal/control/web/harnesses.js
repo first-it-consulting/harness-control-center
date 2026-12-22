@@ -319,7 +319,9 @@ export async function harnessPage(ui, name, tab0) {
     let savedTurns = hs.maxTurns || 0;
     const problem = h("div", {});
     const input = h("input", {
-      type: "number", min: "0", max: String(MAX_THINKING), step: "1",
+      // A grouped number needs a text field: <input type="number"> rejects
+      // "8,000" and shows nothing at all.
+      type: "text", inputmode: "numeric",
       value: saved ? fmtNumber(saved) : "",
       // The bound is checked as it is typed, not only on Save: a value the
       // server would refuse says so on the spot, in the person's words.
@@ -345,7 +347,7 @@ export async function harnessPage(ui, name, tab0) {
       },
     });
     const outInput = h("input", {
-      type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
+      type: "text", inputmode: "numeric",
       value: savedOut ? fmtNumber(savedOut) : "",
       placeholder: fmtNumber(32000),
       oninput: () => {
