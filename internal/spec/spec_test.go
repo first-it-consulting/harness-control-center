@@ -514,3 +514,34 @@ func TestDurationJSON(t *testing.T) {
 		t.Error("an invalid string was accepted; want an error")
 	}
 }
+
+// TestParseModelEffort: the effort levels are the fixed set Claude Code
+// names (low, medium, high, xhigh, max), and a value outside it is refused
+// here rather than left to whatever the agent does with a level it does not
+// know.
+func TestParseModelEffort(t *testing.T) {
+	for _, level := range EffortLevels {
+		doc := minimal + "  model: {name: m, endpoint: 'https://api.example', effort: " + level + "}\n"
+		h, err := Parse([]byte(doc))
+		if err != nil {
+			t.Fatalf("Parse(%s): %v", level, err)
+		}
+		if h.Spec.Model.Effort != level {
+			t.Errorf("effort = %q, want %q", h.Spec.Model.Effort, level)
+		}
+	}
+	// Nothing written means the model decides.
+	h, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'https://api.example'}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Spec.Model.Effort != "" {
+		t.Errorf("effort = %q, want none", h.Spec.Model.Effort)
+	}
+	for _, bad := range []string{"x-high", "HIGH", "ultra", "none", "high "} {
+		if _, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'https://api.example', effort: '" + bad + "'}\n")); err == nil ||
+			!strings.Contains(err.Error(), "spec.model.effort") {
+			t.Errorf("effort %q: error = %v, want one naming spec.model.effort", bad, err)
+		}
+	}
+}

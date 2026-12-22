@@ -331,6 +331,9 @@ func validateModel(m *Model, p *Permissions, add addFunc) {
 	if m.SmallModel != "" && !modelNameRe.MatchString(m.SmallModel) {
 		add("spec.model.smallModel", "invalid model name %q", m.SmallModel)
 	}
+	if m.Effort != "" && !slices.Contains(EffortLevels, m.Effort) {
+		add("spec.model.effort", "must be one of %s", strings.Join(EffortLevels, ", "))
+	}
 	if n := m.MaxOutputTokens; n != 0 && (n < MinOutputTokens || n > MaxOutputTokens) {
 		add("spec.model.maxOutputTokens", "must be between %d and %d tokens", MinOutputTokens, MaxOutputTokens)
 	}
