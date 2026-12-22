@@ -39,26 +39,43 @@ function imageList(st) {
 // a function that reads them back. The page passes its h() and the ssh
 // aliases it knows: the fields are built outside a view, so they cannot
 // close over one, and the runner's own page loads the aliases itself.
+// RUNNER_NAME_RE mirrors the runner-name rule the server accepts: lowercase
+// letters, digits and inner hyphens, like a host label.
+const RUNNER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
 export function runnerFields(h, ref, hosts) {
-  const name = h("input", { required: true, placeholder: "build-box", pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?" });
+  const name = h("input", { required: true, placeholder: "build-box", autocomplete: "off" });
+  const nameErr = h("p", { class: "field-error", hidden: true });
   const kind = h("select", {}, h("option", { value: "ssh" }, "over ssh"), h("option", { value: "socket" }, "on this computer"));
   // Over ssh, a host from your ssh configuration, or any other you type.
   const other = ""; // no ssh alias is empty
   const host = h("select", {}, ...(hosts || []).map((v) => h("option", { value: v }, v)), h("option", { value: other }, "Other host…"));
   const where = h("input", { autocomplete: "off" });
+  const whereErr = h("p", { class: "field-error", hidden: true });
   const sync = () => {
     const ssh = kind.value === "ssh";
     host.hidden = !ssh || (hosts || []).length === 0;
     where.hidden = ssh && !host.hidden && host.value !== other;
-    where.required = !where.hidden;
     where.placeholder = ssh ? "ssh host, e.g. user@10.0.0.5" : "/run/hcc/runner.sock";
   };
+  // A hidden field must not hold the form hostage: the address only counts
+  // while it is shown (a chosen ssh alias fills it in invisibly).
+  const nameMsg = () => (name.value.trim() === "" ? "Enter a name."
+    : RUNNER_NAME_RE.test(name.value) ? null : "Use lowercase letters, digits and hyphens (not at the ends).");
+  const whereMsg = () => (!where.hidden && where.value.trim() === "" ? "Say where to reach it." : null);
+  const show = (el, err, msg) => {
+    if (msg) { err.hidden = false; err.textContent = msg; el.classList.add("invalid"); }
+    else { err.hidden = true; el.classList.remove("invalid"); }
+  };
+  const checkAll = () => { show(name, nameErr, nameMsg()); show(where, whereErr, whereMsg()); return !nameMsg() && !whereMsg(); };
+  name.addEventListener("input", checkAll);
+  where.addEventListener("input", checkAll);
   kind.addEventListener("change", () => {
     where.value = kind.value === "socket" ? "/run/hcc/runner.sock" : "";
-    sync();
+    sync(); checkAll();
   });
   host.addEventListener("change", () => {
-    sync();
+    sync(); checkAll();
     if (!where.hidden) where.focus();
   });
   if (ref) {
@@ -77,7 +94,12 @@ export function runnerFields(h, ref, hosts) {
     if (kind.value === "ssh" && ref && ref.remoteSocket) out.remoteSocket = ref.remoteSocket;
     return out;
   };
-  return { labels: [h("label", {}, "Name", name), h("label", {}, "Reached", kind), h("label", {}, "Address", host, where)], read };
+  return {
+    labels: [h("label", {}, "Name", name, nameErr), h("label", {}, "Reached", kind),
+      h("label", {}, "Address", host, where, whereErr)],
+    read,
+    ok: checkAll,
+  };
 }
 
 // Host aliases from ~/.ssh/config, loaded with the runners page.
@@ -835,8 +857,10 @@ export async function runnersView(ui) {
 function openAddDialog(ui, after) {
   const { h, api, say, fail, set } = ui;
   const fields = runnerFields(h, null, sshHosts);
+  const submit = h("button", { class: "primary" }, "Add runner");
   const form = h("form", { class: "form-stack", onsubmit: async (ev) => {
     ev.preventDefault();
+    if (!fields.ok()) return; // a bad name or address never reaches the server
     const ref = fields.read();
     try {
       await api("POST", "/api/runners", ref);
@@ -850,9 +874,12 @@ function openAddDialog(ui, after) {
     h("h2", {}, "Add a runner"),
     h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its row can install the runner for you, and when a newer version is available, update it."),
     ...fields.labels,
-    h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner"),
+    h("div", { class: "actions" }, submit,
       h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
+  // Save is dead while a field is bad, and wakes the moment it is fixed.
+  form.addEventListener("input", () => { submit.disabled = !fields.ok(); });
   set(dialog, form);
+  submit.disabled = !fields.ok();
   dialog.showModal();
 }
 
@@ -1016,9 +1043,11 @@ export async function runnerView(ui, name, tab0) {
   // typed. The actions and the plugins follow the runner.
   const fields = runnerFields(h, r, hosts);
   const connProblem = h("div", {});
+  const saveBtn = h("button", { class: "primary" }, "Save");
   const connection = card(h, "Connection",
     h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
+      if (!fields.ok()) return; // a bad name or address never reaches the server
       set(connProblem);
       const ref = fields.read();
       try {
@@ -1029,12 +1058,12 @@ export async function runnerView(ui, name, tab0) {
       } catch (err) {
         set(connProblem, h("div", { class: "error-box" }, err.message));
       }
-    } },
+    }, oninput: () => { saveBtn.disabled = !fields.ok(); } },
       h("p", { class: "muted" }, "How this Control Center reaches the runner. Agents address a runner by its target (" +
         (r.status ? r.status.target : "set when it was installed") + "), which stays the same."),
       h("div", { class: "form-stack" }, ...fields.labels),
       connProblem,
-      h("div", { class: "actions" }, h("button", { class: "primary" }, "Save"))));
+      h("div", { class: "actions" }, saveBtn)));
   const pluginsSlot = h("div", {});
   panels.overview.replaceChildren(connection, pluginsSlot);
   panels.images.replaceChildren(h("div", {}));

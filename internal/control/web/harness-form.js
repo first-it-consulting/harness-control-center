@@ -5,7 +5,7 @@ import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
 import { fmtNumber, numEngine } from "./format.js";
 import { EFFORT_LEVELS } from "./levels.js";
-import { formCheck, parseNumber, trim } from "./validate.js";
+import { formCheck, parseNumber, trim, check, checkEgressHost } from "./validate.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -713,6 +713,48 @@ function number(ed, path, attrs) {
   return el;
 }
 
+// textChecked is text() for a field the server constrains by pattern (a cron,
+// a duration): a plain text box that keeps what is typed, shows the server's
+// own words under it, and holds Save until it is fixed - the same contract as
+// number(), for text. `rule` is (value) => null | message; empty passes unless
+// the field is required.
+function textChecked(ed, path, rule, attrs = {}, transform = (v) => v) {
+  const { h } = ed.ui;
+  const el = h("input", { autocomplete: "off", name: path, ...attrs, value: get(ed.doc, path) ?? "" });
+  const errId = path.replace(/[^a-z0-9]+/gi, "-") + "-err";
+  let err = null;
+  const run = () => {
+    const raw = el.value;
+    const msg = attrs.required && raw.trim() === "" ? "Enter a value." : rule(raw);
+    if (msg) {
+      if (!err) {
+        err = h("p", { class: "field-error", id: errId });
+        const lab = el.closest && el.closest("label");
+        if (lab) lab.appendChild(err);
+      }
+      err.hidden = false;
+      err.textContent = msg;
+      el.classList.add("invalid");
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", errId);
+      setBlock(ed, "text:" + path, true);
+      put(ed.doc, path, undefined);
+    } else {
+      if (err) err.hidden = true;
+      el.classList.remove("invalid");
+      el.setAttribute("aria-invalid", "false");
+      setBlock(ed, "text:" + path, false);
+      put(ed.doc, path, raw.trim() === "" ? undefined : transform(raw));
+    }
+    changed(ed);
+  };
+  // Exposed so a caller that sets the value another way (a preset select) can
+  // re-run the same check and clear a stale block.
+  el.__validate = run;
+  el.addEventListener("input", run);
+  return el;
+}
+
 function select(ed, path, options, attrs = {}, rerender = false) {
   const { h } = ed.ui;
   const current = get(ed.doc, path) ?? "";
@@ -1126,14 +1168,16 @@ function trigger(ed) {
   if (kind === "schedule") {
     const preset = h("select", {}, [...SCHEDULES.map(([v, l]) => h("option", { value: v, selected: v === t.schedule }, l)),
       h("option", { value: "custom", selected: !SCHEDULES.some(([v]) => v === t.schedule) }, "Something else…")]);
-    const cron = text(ed, "spec.trigger.schedule", { placeholder: "minute hour day month weekday", required: true });
+    const cron = textChecked(ed, "spec.trigger.schedule", (v) => check("spec.trigger.schedule", v),
+      { placeholder: "minute hour day month weekday", required: true });
     cron.hidden = preset.value !== "custom";
     preset.addEventListener("change", () => {
       cron.hidden = preset.value !== "custom";
       if (preset.value !== "custom") {
         put(ed.doc, "spec.trigger.schedule", preset.value);
         cron.value = preset.value;
-        changed(ed);
+        // A preset is a valid cron, so clear any block a bad custom value left.
+        if (cron.__validate) cron.__validate(); else changed(ed);
       }
     });
     out.push(h("label", {}, "How often", preset, cron, help(h, "Times are UTC. A schedule pauses itself when nobody looks after the runner for a while.")));
@@ -1141,7 +1185,8 @@ function trigger(ed) {
   if (kind === "loop") {
     out.push(h("div", { class: "row" },
       h("label", {}, "At most this many runs", number(ed, "spec.trigger.loop.maxIterations", { min: "1", max: String(ed.ctx.limits.maxIterations), required: true })),
-      h("label", {}, "Pause between runs", text(ed, "spec.trigger.loop.interval", { placeholder: "none, e.g. 10m" }))),
+      h("label", {}, "Pause between runs", textChecked(ed, "spec.trigger.loop.interval",
+        (v) => check("spec.trigger.loop.interval", v), { placeholder: "none, e.g. 10m" }))),
     help(h, "Each run starts fresh and stops when the agent says the task is done."));
   }
   return out;
@@ -1405,10 +1450,23 @@ function network(ed) {
   // "Add a host" reveals the input with its Add and Cancel: one way to
   // add, not two.
   const hostInput = h("input", { placeholder: "github.com", autocomplete: "off", "aria-label": "Host to add" });
+  const hostErr = h("p", { class: "field-error", hidden: true });
   hostInput.addEventListener("change", () => askPrivate(hostInput.value));
   const addHost = () => {
     const host = hostInput.value.trim().toLowerCase();
     if (!host) return;
+    // Format only, allowing a private name through so the home-network prompt
+    // below can ask about it; a bad name (an IP, a stray space, no dot) is
+    // refused here and never added to the list.
+    const bad = checkEgressHost(host, true);
+    if (bad) {
+      hostErr.hidden = false;
+      hostErr.textContent = bad;
+      hostInput.classList.add("invalid");
+      return;
+    }
+    hostErr.hidden = true;
+    hostInput.classList.remove("invalid");
     askPrivate(host);
     const rules = get(ed.doc, "spec.permissions.network.egress") || [];
     put(ed.doc, "spec.permissions.network.egress", [...rules, { host }]);
@@ -1428,7 +1486,8 @@ function network(ed) {
     h("div", { class: "actions connect-actions" },
       hostInput,
       h("button", { type: "button", onclick: addHost }, "Add a host"),
-      h("button", { type: "button", onclick: openPolicies }, "Add a saved policy")),
+      h("button", { type: "button", onclick: openPolicies }, "Add a saved policy"),
+      hostErr),
     policyHost,
     // The reach rules are the one thing to read before adding a host, so
     // they wear the blue info box, always shown: a disclosure hides them
