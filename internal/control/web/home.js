@@ -302,6 +302,20 @@ export function confirmBody(deps, o) {
       h("button", { type: "button", onclick: o.onBack }, "Back")));
 }
 
+// NOT_CHAT are the words in the names of models that do something else than
+// talk: a server at home lists its speech, picture and search models beside
+// the one an agent can work with.
+const NOT_CHAT = /(audio|tts|asr|whisper|speech|diari[sz]|aligner|embed|bge-|rerank|flux|image|video|diffusion|ocr|music|sfx|3d\b)/i;
+
+// firstModel is the model the box offers before anybody chose one: the one
+// the newest run used, or else the first that sounds like it can talk. The
+// first of the list alone once offered a newcomer a speech model.
+export function firstModel(models, jobs) {
+  const used = (jobs || []).slice().sort((a, b) => String(b.created).localeCompare(String(a.created)))
+    .map((j) => j.model).find((m) => models.includes(m));
+  return used || models.find((m) => !NOT_CHAT.test(m)) || models[0] || "";
+}
+
 export function homeView(deps, opts) {
   const { h, api, plural, openConfirm, go, say, fail } = deps;
   const root = opts.root;
@@ -543,7 +557,7 @@ export function homeView(deps, opts) {
         // This one did not answer; the next may.
       }
     }
-    if (!models.includes(modelValue.name)) modelValue.name = models[0] || "";
+    if (!models.includes(modelValue.name)) modelValue.name = firstModel(models, jobs);
     drawModelList();
     drawChoices();
   }
