@@ -1277,10 +1277,6 @@ export function agentView(deps, opts) {
     // instead of showing a wall of JSON; the raw lines stay in the technical
     // log below.
     const stream = streamEvents(consoleText.textContent);
-    // Whether the agent itself said anything (before the prompt is added
-    // below): a one-shot run's stream is empty, a session's carries its
-    // trail. This is what "gave an answer" turns on, not the stream length.
-    const agentSpoke = stream.length > 0;
     // The console never carries the prompt, and the harness may have been
     // edited since the run: the run's own prompt, stored on the job at
     // submit, is the first message the record view shows, the way the live
@@ -1289,16 +1285,25 @@ export function agentView(deps, opts) {
     // invents words that were not sent. An agent that never ran has no run
     // to open with: the record view stays shut for it.
     const prompt = j ? (j.prompt || "") : "";
+    // Whether the agent's own words came as stream-json is asked before the
+    // prompt joins them: a one-shot run prints plain text, and the prompt
+    // alone once passed for its conversation - the page showed the question
+    // and never the answer.
+    const streamed = stream.length > 0;
     if (prompt) stream.unshift({ kind: "text", author: "user", text: prompt });
     if (stream.length || answer !== null) {
       // What the agent said, then what it made, then the machine noise - in
       // that order, because that is the order a person wants it in.
-      kids.push(h("h2", {}, "Answer"),
-        agentSpoke
-          ? h("div", { class: "agent-answer" }, ...streamRows(h, stream))
-          : stoppedEarly ? h("p", { class: "muted" }, "The run was stopped before it gave an answer.")
-            : answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
-              : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
+      kids.push(h("h2", {}, "Answer"));
+      if (stream.length) kids.push(h("div", { class: "agent-answer" }, ...streamRows(h, stream)));
+      if (!streamed) {
+        kids.push(stoppedEarly ? h("p", { class: "muted agent-noanswer" }, "The run was stopped before it gave an answer.")
+          : answer ? h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer))
+          : h("p", { class: "muted agent-noanswer" }, answer === "" ? "The agent printed nothing."
+            : j && j.state === "queued" ? "Waiting for a free slot. The answer appears here when the run ends."
+              : "Working… The answer appears here when the run ends."));
+      }
+      kids.push(
         ...results(j),
         logBox);
     } else if (j) {
