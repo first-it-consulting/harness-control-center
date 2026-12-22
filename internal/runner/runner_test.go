@@ -1692,3 +1692,51 @@ func TestTaskForRefusesToolsWithoutBothHalves(t *testing.T) {
 		t.Fatalf("taskFor with both halves: %v", err)
 	}
 }
+
+// TestTurnLimitStopsReadAsALimit: Claude Code stops at --max-turns by
+// printing "Error: Reached max turns (N)" on its stdout, between the
+// markers and after its HCC-STDERR lines - the real 2.1.353 stream, kept
+// whole here. That is a limit the agent reached, not a crash, so the job
+// ends the way a budget stop does and the reason names the limit and where
+// to raise it. A harness that set no limit has no such limit to speak of
+// and keeps the plain failure.
+func TestTurnLimitStopsReadAsALimit(t *testing.T) {
+	console := "HCC-RESULT-BEGIN\n" +
+		"HCC-STDERR Claude Code doesn't recognize the model \"m\", so it assumes a context window of 1m tokens.\n" +
+		"HCC-STDERR [claude-code:unrecognized_model] {\"model\":\"m\"}\n" +
+		"Error: Reached max turns (%s)\n" +
+		"HCC-RESULTS saved\nHCC-RESULT-END exit=1\n"
+	for _, tt := range []struct{ n, turns string }{{"1", "1 agent turn"}, {"7", "7 agent turns"}} {
+		r, err := New(Config{Provider: consoleProvider{out: fmt.Sprintf(console, tt.n)},
+			Images: []string{"base", "claude-code"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := r.Submit(harness(t, "  budget: {maxTurns: "+tt.n+"}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := waitState(t, r, id, StateOverBudget)
+		want := "stopped after " + tt.turns + ", the limit this agent has. Raise Max turns in Settings if it needs more."
+		if j.Error != want {
+			t.Errorf("maxTurns %s: error = %q, want %q", tt.n, j.Error, want)
+		}
+		_ = r.Shutdown(context.Background())
+	}
+
+	// No limit: the line is not this agent's limit, and the run fails as
+	// any agent failure does.
+	r, err := New(Config{Provider: consoleProvider{out: fmt.Sprintf(console, "1")},
+		Images: []string{"base", "claude-code"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Shutdown(context.Background()) }()
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitState(t, r, id, StateFailed); j.Error != "agent exited with status 1" {
+		t.Errorf("a harness with no turn limit: error = %q, want the plain failure", j.Error)
+	}
+}
