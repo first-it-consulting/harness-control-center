@@ -61,14 +61,15 @@ func (s *Server) deleteKeptImage(w http.ResponseWriter, req *http.Request) {
 
 // writeKeptError wears the runner's refusal as it came: 501 when the runner
 // keeps no images over its API, 404 for an image it does not carry, 409
-// while a build is in flight, and 400 for a name or a version it refuses.
+// while a build is in flight, while a delete is removing the image or while a
+// job still uses it, and 400 for a name or a version it refuses.
 func writeKeptError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, runner.ErrNoHarnessBuilder):
 		writeError(w, http.StatusNotImplemented, err)
 	case errors.Is(err, runner.ErrUnknownImage):
 		writeError(w, http.StatusNotFound, err)
-	case errors.Is(err, runner.ErrAlreadyBuilding):
+	case errors.Is(err, runner.ErrAlreadyBuilding), errors.Is(err, runner.ErrAlreadyDeleting), errors.Is(err, runner.ErrImageInUse):
 		writeError(w, http.StatusConflict, err)
 	default:
 		writeError(w, http.StatusBadRequest, err)

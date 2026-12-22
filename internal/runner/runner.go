@@ -265,8 +265,13 @@ type Runner struct {
 	updateMu     sync.RWMutex
 	updates      map[string]HarnessUpdate
 	updateEvents []HarnessUpdateEvent
-	swapMu       sync.Mutex
-	holds        map[string]holdLease
+	// deleting names the images a kept-image delete is removing right now,
+	// so an update cannot start under it: a build rotates the previous image
+	// while the delete removes the directory. updateMu guards it, like the
+	// states above.
+	deleting map[string]bool
+	swapMu   sync.Mutex
+	holds    map[string]holdLease
 
 	mu      sync.Mutex
 	jobs    map[string]*job
@@ -338,6 +343,7 @@ func New(cfg Config) (*Runner, error) {
 	r := &Runner{cfg: cfg, jobs: map[string]*job{}, subs: map[chan Event]struct{}{},
 		schedules: map[string]*schedule{}, wake: make(chan struct{}, 1), approvals: map[string]*pendingApproval{},
 		updates:       map[string]HarnessUpdate{},
+		deleting:      map[string]bool{},
 		holds:         map[string]holdLease{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
 	r.pricing = maps.Clone(cfg.Pricing)

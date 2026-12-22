@@ -14,7 +14,8 @@ import (
 )
 
 // The errors the update door answers with: a runner without a builder,
-// an image it does not carry, a second update while one is building, and
+// an image it does not carry, a second update while one is building, a
+// delete that is removing the image, an image a job still boots from, and
 // the two values that never reach a shell unvalidated.
 var (
 	// ErrNoHarnessBuilder is what a runner that cannot update over its
@@ -22,8 +23,16 @@ var (
 	ErrNoHarnessBuilder = errors.New("runner: this runner does not update over its API")
 	ErrUnknownImage     = errors.New("runner: unknown image")
 	ErrAlreadyBuilding  = errors.New("runner: an update is already building")
-	ErrBadVersion       = errors.New("runner: not a version")
-	ErrBadIntegrity     = errors.New("runner: not an integrity")
+	// ErrAlreadyDeleting is what an update answers while a delete is
+	// removing the image, and a second delete while the first runs: the two
+	// touch the same directory.
+	ErrAlreadyDeleting = errors.New("runner: a delete is removing this image")
+	// ErrImageInUse is what a delete answers while a job boots the image or
+	// its lease is still running: the delete would pull the directory out
+	// from under the VM.
+	ErrImageInUse   = errors.New("runner: a job is still using this image")
+	ErrBadVersion   = errors.New("runner: not a version")
+	ErrBadIntegrity = errors.New("runner: not an integrity")
 )
 
 // UpdateBuildError is a build failure whose raw output the runner keeps:
@@ -204,6 +213,10 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		}
 	}
 	r.updateMu.Lock()
+	if r.deleting[image] {
+		r.updateMu.Unlock()
+		return fmt.Errorf("%w for %q", ErrAlreadyDeleting, image)
+	}
 	if st, ok := r.updates[image]; ok && (st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting) {
 		r.updateMu.Unlock()
 		return fmt.Errorf("%w for %q", ErrAlreadyBuilding, image)
@@ -582,7 +595,13 @@ func (r *Runner) KeptImages(image string) ([]KeptImage, error) {
 // DeleteKeptImage removes one kept image and writes it to the update log:
 // the log says which version went and how much space the delete freed. A
 // build in flight for the image is refused - a build rotates the previous
-// image, so deleting under one pulls the directory out from under the swap.
+// image, so deleting under one pulls the directory out from under the swap -
+// and so is a delete that is already removing it. The delete reserves the
+// image for as long as it runs, so an update asked for meanwhile is refused
+// too: the two touch the same directory and must not overlap.
+//
+// An image a job still boots from, or whose lease is still running, is
+// refused as well: the delete would pull the directory out from under the VM.
 func (r *Runner) DeleteKeptImage(image, version, by string) (int64, error) {
 	if r.cfg.HarnessDeleteKept == nil {
 		return 0, ErrNoHarnessBuilder
@@ -590,12 +609,25 @@ func (r *Runner) DeleteKeptImage(image, version, by string) (int64, error) {
 	if !slices.Contains(r.cfg.Images, image) {
 		return 0, ErrUnknownImage
 	}
-	r.updateMu.RLock()
-	st := r.updates[image]
-	r.updateMu.RUnlock()
-	if st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting {
+	if r.imageHeld(image) || r.jobsUsingImage(image) > 0 {
+		return 0, ErrImageInUse
+	}
+	r.updateMu.Lock()
+	if r.deleting[image] {
+		r.updateMu.Unlock()
+		return 0, ErrAlreadyDeleting
+	}
+	if st, ok := r.updates[image]; ok && (st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting) {
+		r.updateMu.Unlock()
 		return 0, ErrAlreadyBuilding
 	}
+	r.deleting[image] = true
+	r.updateMu.Unlock()
+	defer func() {
+		r.updateMu.Lock()
+		delete(r.deleting, image)
+		r.updateMu.Unlock()
+	}()
 	freed, err := r.cfg.HarnessDeleteKept(image, version)
 	if err != nil {
 		return 0, err

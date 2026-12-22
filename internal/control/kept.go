@@ -81,8 +81,9 @@ func (s *Server) runnerDeleteKeptImage(w http.ResponseWriter, r *http.Request) {
 
 // writeRunnerCallError wears the runner's refusal as it came: a 4xx the
 // runner chose (501 with no kept door, 404 for an image it does not carry,
-// 409 while a build runs) is the page's to show; anything else is a runner
-// the Control Center could not reach.
+// 409 while a build runs, while a delete removes the image or while a job
+// still uses it) is the page's to show; anything else is a runner the Control
+// Center could not reach.
 func writeRunnerCallError(w http.ResponseWriter, err error) {
 	var api *runnerd.APIError
 	if errors.As(err, &api) && api.Status >= 400 && api.Status < 500 {
