@@ -29,3 +29,18 @@ sshRunner: ""
 mcpServer: ""
 mcpPlugin: ""
 mcpUrl: ""
+# The runner's credential for that server, what to ask it (a read, please),
+# and a pattern of the answer that the question does not contain.
+mcpCredential: ""
+mcpPrompt: ""
+mcpExpect: ""
+
+# Optional. A second local runner (a /tmp socket) for the question "which
+# runner?"; nothing is started on it.
+secondRunner: ""
+# Optional. The remote listener's address for the paired-device step.
+remoteUrl: ""
+# Optional. A free port on this machine for the check's own model server,
+# which refuses and then answers (the step about a model in trouble). The
+# sandbox reaches it as modelHost, so modelHost must be this machine.
+fakePort: ""

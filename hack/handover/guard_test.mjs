@@ -24,7 +24,8 @@ const W = buildWrites({ runner: "p2", sshRunner: "ssh-runner-1", sshUpdate: fals
 const stepNames = Object.keys(W.steps);
 for (const name of stepNames) {
   const allow = compilesFor(W, name);
-  const leaked = DANGEROUS.filter(([m, p]) => allowsWrite(allow, m, p, {}));
+  const own = name === "stop-all" ? ["/api/kill", "/api/resume"] : [];
+  const leaked = DANGEROUS.filter(([m, p]) => !own.includes(p) && allowsWrite(allow, m, p, {}));
   if (leaked.length) fail(name + " allows a dangerous route: " + leaked.map(([m, p]) => m + " " + p).join(", "));
 }
 if (!failures) ok("all " + stepNames.length + " step lists refuse all " + DANGEROUS.length + " dangerous routes");
@@ -43,6 +44,15 @@ if (!allowsWrite(forms, "PUT", "/api/harnesses", goodSave)) fail("forms refused 
 if (allowsWrite(forms, "PUT", "/api/harnesses", badSaveName)) fail("forms allowed a save of a non-handover agent");
 if (allowsWrite(forms, "PUT", "/api/harnesses", badSaveReplace)) fail("forms allowed replaces of a non-handover agent");
 if (allowsWrite(forms, "PUT", "/api/harnesses", noBody)) fail("forms allowed a save with no body");
+
+for (const [what, yaml, want] of [
+  ["a description first", "metadata:\n  description: hi\n  name: handover-x\nspec: {}\n", true],
+  ["a name in the description", "metadata:\n  description: \"name: handover-x\"\n  name: user-agent\n", false],
+  ["a folded description that ends in a name", "metadata:\n  description: >\n    name: handover-x\n  name: user-agent\n", false],
+  ["a flow mapping", "metadata: {name: handover-x}\n", false],
+  ["two metadata blocks", "metadata:\n  name: handover-x\nmetadata:\n  name: user-agent\n", false],
+  ["the prompt names one", "metadata:\n  name: user-agent\nspec:\n  prompt: |\n    metadata:\n      name: handover-x\n", false],
+]) if (allowsWrite(forms, "PUT", "/api/harnesses", { yaml, replaces: "" }) !== want) fail(what + ": want " + want);
 
 const goodRun = { runner: "p2", yaml: "metadata:\n  name: handover-plain\n" };
 const badRunRunner = { runner: "ssh-runner-1", yaml: "metadata:\n  name: handover-plain\n" };

@@ -6,8 +6,18 @@
 // The agent name lives in the YAML's metadata.name (desktop save/run) or in
 // body.name (the phone's run-by-name). Both must name a throwaway.
 export function handoverNameInYaml(yaml) {
-  const m = typeof yaml === "string" && yaml.match(/metadata:\s+name:\s*([^\s]+)/);
-  return !!(m && /^handover-[a-z0-9-]+$/.test(m[1]));
+  if (typeof yaml !== "string") return false;
+  // The one metadata block, read line by line: its own name is the line at the
+  // block's first indentation. Anything else - no block, two of them, a flow
+  // mapping, a name twice - is no answer, and no answer is a no.
+  const lines = yaml.split("\n");
+  const at = lines.flatMap((l, i) => (/^metadata:/.test(l) ? [i] : []));
+  if (at.length !== 1 || lines[at[0]].trim() !== "metadata:") return false;
+  const block = [];
+  for (const l of lines.slice(at[0] + 1)) { if (/^\S/.test(l)) break; if (l.trim()) block.push(l); }
+  const indent = ((block[0] || "").match(/^ +/) || [""])[0];
+  const names = block.filter((l) => l.startsWith(indent + "name:"));
+  return indent !== "" && names.length === 1 && /^handover-[a-z0-9-]+$/.test(names[0].slice(indent.length + 5).trim());
 }
 
 // buildWrites returns the per-step write allowlists for a given config, plus
@@ -31,7 +41,9 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
     "DELETE ^/api/harnesses/handover-[a-z0-9-]+$",
     START_RUN,
     "POST ^/api/runners/" + runner + "/jobs/[a-z0-9-]+/(cancel|end|messages)$",
+    "DELETE ^/api/runners/" + runner + "/schedules/[a-z0-9-]+$",
   ];
+  const STOP_ALL = ["POST ^/api/kill$", "POST ^/api/resume$"];
   const READ_ONLY = [];
   // POSTs that persist nothing - decode/encode/check a harness, list a
   // provider's models. Reads wearing a POST; every step may make them.
@@ -46,9 +58,13 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
     steps: {
       version: READ_ONLY,
       "guard-selftest": READ_ONLY,
-      pages: READ_ONLY,
+      pages: [SAVE_AGENT],
+      "agent-crud": [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
+      cli: [SAVE_AGENT],
       "list-lines": READ_ONLY,
       forms: [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
+      "forms-text": [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
+      "home-start": [...RUN_WRITES, "PUT ^/api/credentials/handover-fake$", "DELETE ^/api/credentials/handover-fake$", "DELETE ^/api/runners/" + runner + "/credentials/handover-fake$"],
       "run-plain": RUN_WRITES,
       "run-tools": RUN_WRITES,
       "run-effort": RUN_WRITES,
@@ -57,7 +73,16 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
       "run-schedule": RUN_WRITES,
       "run-mcp": RUN_WRITES,
       "versions-rebuild": [CATALOG_UPDATE],
-      "versions-ssh": READ_ONLY,
+      // Only a runner named as sshRunner, and only with --ssh-update.
+      "versions-ssh": [CATALOG_UPDATE],
+      "model-trouble": [...RUN_WRITES, "PUT ^/api/runners/" + runner + "/credentials/handover-fake$", "DELETE ^/api/runners/" + runner + "/credentials/handover-fake$"],
+      artifacts: [...RUN_WRITES, "POST ^/api/runners/" + runner + "/jobs/[a-z0-9-]+/download$"],
+      // The one step that may stop and resume everything; the run empties its
+      // list unless every listed runner is a QA socket.
+      "two-runners": [SAVE_AGENT],
+      "unsaved-run": [SAVE_AGENT],
+      device: [SAVE_AGENT, "POST ^/api/remote/paircode$", "POST ^/api/pair$", "DELETE ^/api/devices/handover-phone$"],
+      "stop-all": [...RUN_WRITES, ...STOP_ALL],
     },
   };
 }
