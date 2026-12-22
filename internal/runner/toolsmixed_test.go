@@ -129,7 +129,7 @@ func TestPinnedToolVersionTheMirrorDoesNotOfferIsRefused(t *testing.T) {
 // the agent never started.
 func TestToolsErrorFromTheConsoleNamesTheFailure(t *testing.T) {
 	var w resultWatcher
-	w.Write([]byte("HCC-TOOLS-ERROR apk failed: zlib-1.4-r0.apk (no such package): required by: world[/tmp/hcc-tools/libssl3-3.5.10-r0.apk]\n" +
+	_, _ = w.Write([]byte("HCC-TOOLS-ERROR apk failed: zlib-1.4-r0.apk (no such package): required by: world[/tmp/hcc-tools/libssl3-3.5.10-r0.apk]\n" +
 		resultMarker + "1\n"))
 	te := strings.TrimSpace(w.toolsError())
 	if !strings.Contains(te, "zlib-1.4-r0.apk") {
