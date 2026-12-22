@@ -325,20 +325,65 @@ func TestHarnessUpdateWaitsAndHolds(t *testing.T) {
 
 // logBuffer is a slog sink a test reads while the runner writes to it.
 type logBuffer struct {
-	mu sync.Mutex
-	b  strings.Builder
+	mu       sync.Mutex
+	b        strings.Builder
+	watchers map[chan string]struct{}
 }
 
 func (l *logBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.b.Write(p)
+	n, err := l.b.Write(p)
+	for ch := range l.watchers {
+		select {
+		case ch <- string(p):
+		default: // a watcher that is not reading has fallen behind
+		}
+	}
+	return n, err
 }
 
 func (l *logBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// watch subscribes to the lines written from now on and hands back the
+// channel and the function that unsubscribes. A test waiting for a line has
+// to subscribe before the event, or the line goes by unread.
+func (l *logBuffer) watch() (<-chan string, func()) {
+	ch := make(chan string, 64)
+	l.mu.Lock()
+	if l.watchers == nil {
+		l.watchers = make(map[chan string]struct{})
+	}
+	l.watchers[ch] = struct{}{}
+	l.mu.Unlock()
+	return ch, func() {
+		l.mu.Lock()
+		delete(l.watchers, ch)
+		l.mu.Unlock()
+	}
+}
+
+// awaitLine reads the watched lines until one carries want, or the deadline
+// passes. Waiting for the line itself is what keeps a test from racing the
+// goroutine that writes it: a hold, say, reads as gone the instant its lease
+// runs out, which is before the scheduler has woken to say so.
+func awaitLine(t *testing.T, l *logBuffer, watch <-chan string, want string, within time.Duration) {
+	t.Helper()
+	deadline := time.After(within)
+	for {
+		select {
+		case line := <-watch:
+			if strings.Contains(line, want) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("the runner never said %q; the log holds:\n%s", want, l.String())
+		}
+	}
 }
 
 // Every finished update leaves an entry in the runner's event log: who
@@ -573,6 +618,10 @@ func TestImageHoldLeaseExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Subscribed before the hold goes on: the lease is short, and a line
+	// written before the subscription is a line never read.
+	watch, unwatch := log.watch()
+	defer unwatch()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -607,18 +656,12 @@ func TestImageHoldLeaseExpires(t *testing.T) {
 	r.queue = nil
 	r.mu.Unlock()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if h := r.ImageHoldState("claude-code"); !h.Held {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	// The scheduler wakes at the lease's end and says so; the test waits for
+	// that line rather than for the hold to read as gone, which happens a
+	// moment earlier and says nothing about the sweeper.
+	awaitLine(t, log, watch, "image hold on claude-code expired; jobs start again", 5*time.Second)
 	if h := r.ImageHoldState("claude-code"); h.Held {
 		t.Fatalf("the lease did not end itself: %+v", h)
-	}
-	if !strings.Contains(log.String(), "image hold on claude-code expired; jobs start again") {
-		t.Fatalf("the runner never said the hold expired: %q", log.String())
 	}
 }
 
