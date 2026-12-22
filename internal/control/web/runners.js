@@ -409,10 +409,15 @@ function pathForInstall(r) {
 export async function runnersView(ui) {
   const { h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName } = ui;
   runnerFields.h = h;
-  try {
-    sshHosts = (await api("GET", "/api/ssh-hosts")).hosts;
-  } catch {
-    sshHosts = []; // only suggestions
+  // The ssh suggestions are only ever typed into the Add dialog, which a
+  // paired device does not have; the listener refuses the read, so it does
+  // not ask.
+  if (!deviceName) {
+    try {
+      sshHosts = (await api("GET", "/api/ssh-hosts")).hosts;
+    } catch {
+      sshHosts = []; // only suggestions
+    }
   }
   const statuses = new Map(); // runner name → what /api/runners/<name> last said
   const setupSlot = h("div", { hidden: true });
@@ -798,7 +803,9 @@ export async function runnersView(ui) {
   const load = async () => {
     let runners;
     try {
-      installable = await api("GET", "/api/runner-version").catch(() => null);
+      // The version an update would put on a runner is read only where an
+      // update can be offered; a paired device has no update button.
+      if (!deviceName) installable = await api("GET", "/api/runner-version").catch(() => null);
       runners = await api("GET", "/api/runners?status=false");
       const l = await api("GET", "/api/local").catch(() => null);
       local = l && !l.supported ? l : null;
@@ -1034,6 +1041,9 @@ export async function runnerView(ui, name, tab0) {
 
   const loadSettings = () => {
     if (settingsAsked) return;
+    // A paired device has no Settings tab and the listener refuses the
+    // read, so it never asks for it.
+    if (deviceName) return;
     if (!r.status) {
       const quiet = h("p", { class: "muted" }, "Settings can be changed while the runner answers.");
       set(panels.settings, quiet);

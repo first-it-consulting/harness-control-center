@@ -204,13 +204,16 @@ export function mountShell(deps, mount) {
   function startFoot() {
     // The owner's name is one setting the Password & sessions page holds;
     // reading it here keeps the foot in step with it without every page
-    // asking again.
-    api("GET", "/api/account").then((d) => {
-      if (d && d.name) {
-        ownerName = d.name;
-        paintAccount();
-      }
-    }).catch(() => {});
+    // asking again. A paired device wears its own name and the listener
+    // refuses the read, so it never asks.
+    if (!deps.deviceName) {
+      api("GET", "/api/account").then((d) => {
+        if (d && d.name) {
+          ownerName = d.name;
+          paintAccount();
+        }
+      }).catch(() => {});
+    }
     api("GET", "/api/version").then((d) => {
       const v = String((d && d.version) || "");
       if (!v) return;
