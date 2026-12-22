@@ -12,7 +12,7 @@
 import { ask, askChoice } from "./ask.js";
 import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
 import { fmtTime, harnessLabel, listTime, listTimeTip, relTime } from "./format.js";
-import { arrangeRunners, localParts } from "./local.js";
+import { arrangeRunners, localParts, setupLocal } from "./local.js";
 import { settingsCards } from "./settings.js";
 import { plainState } from "./states.js";
 import { mirrorText, toolCacheCard } from "./toolcache.js";
@@ -331,8 +331,7 @@ async function updateLocal(ui, r, after) {
   }
   if (!(await ask("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay."))) return;
   try {
-    await api("POST", "/api/local/setup");
-    say("Updating the runner on this Mac…");
+    if (await setupLocal(api, true)) say("Updating the runner on this Mac…");
   } catch (err) {
     fail(err);
   }
@@ -569,7 +568,9 @@ export async function runnersView(ui) {
     paint();
     let err = null;
     try {
-      if (local) await api("POST", "/api/local/setup");
+      if (local) {
+        if (!(await setupLocal(api, true))) { upd.delete(name); paint(); return; }
+      }
       else await api("POST", pathForInstall(r), { target: st ? st.target : "server:" + name, confirmed: true });
     } catch (e) {
       err = e;

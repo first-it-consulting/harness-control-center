@@ -11910,7 +11910,10 @@ func TestSaveActionsSay(t *testing.T) {
 		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/defaults", "/api/sessions",
 		// prefs.js is the store, not a page: the pages that save through it
 		// say what happened.
-		"/preferences"}
+		"/preferences",
+		// setupLocal (local.js) is asked by three pages, and each says what
+		// happened: it answers whether the setup started.
+		"/api/local/setup"}
 	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
 	entries, err := os.ReadDir("web")
 	if err != nil {

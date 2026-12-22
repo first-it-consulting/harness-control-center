@@ -11,6 +11,31 @@ const STATES = {
   failed: ["failed", "failed"],
 };
 
+// replaceQuestion says what a setup would take away, as the server found it:
+// the runner that is there now and the one that would be. Versions alone do
+// not tell two programs apart, so each is named with its path.
+export function replaceQuestion(x) {
+  const now = (x.nowVersion || "not running") + (x.nowProgram ? "\n" + x.nowProgram : "");
+  return "Replace the runner on this Mac? It restarts and runs this Control Center's hcc from then on."
+    + "\n\nNow: " + now + "\n\nAfter: " + x.version + "\n" + x.program;
+}
+
+// setupLocal starts the setup of this Mac's runner. update says the person
+// asked for its update; whatever else would be replaced, the server names
+// and this asks. It answers false when the person said no.
+export async function setupLocal(api, update) {
+  try {
+    await api("POST", "/api/local/setup", { update: Boolean(update) });
+    return true;
+  } catch (err) {
+    const x = err && err.data && err.data.replace;
+    if (!x) throw err;
+    if (!(await ask(replaceQuestion(x), "Replace and restart"))) return false;
+    await api("POST", "/api/local/setup", { update: Boolean(update), replace: true });
+    return true;
+  }
+}
+
 // localParts is what the local runner's state says, as parts both the
 // dashboard panel and the runners page use: ready (agents can run here),
 // body (the setup's text, steps and buttons while it is not ready), and
@@ -32,7 +57,18 @@ export function localParts(ui, v, reload) {
 
   const setup = async () => {
     try {
-      await api("POST", "/api/local/setup");
+      if (await setupLocal(api)) say("Setting up the runner on this Mac…");
+    } catch (err) {
+      fail(err);
+    }
+    reload();
+  };
+
+  // Listing a runner that runs already touches nothing of it.
+  const add = async () => {
+    try {
+      await api("POST", "/api/local/register");
+      say("The runner on this Mac is listed here now.");
     } catch (err) {
       fail(err);
     }
@@ -67,7 +103,7 @@ export function localParts(ui, v, reload) {
       ? [h("p", {}, "The runner on this Mac is running, but this Control Center does not list it yet; listing it is done on your computer.")]
       : [
         h("p", {}, "The runner on this Mac is running, but this Control Center does not list it yet."),
-        h("div", { class: "actions" }, h("button", { class: "primary", onclick: setup }, "Add it here")),
+        h("div", { class: "actions" }, h("button", { class: "primary", onclick: add }, "Add it here")),
       ];
   } else {
     const again = v.images && v.config;

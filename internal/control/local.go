@@ -30,6 +30,10 @@ type localRunner struct {
 	// Center's: the runner it starts runs the same hcc, so a runner on
 	// that socket with another version is out of date.
 	socket, version string
+	// program is the hcc the runner's service starts now ("" without a
+	// service), exe the one a setup would make it start: this one.
+	program func() string
+	exe     string
 
 	mu       sync.Mutex
 	started  time.Time
@@ -58,6 +62,10 @@ func newLocalRunner() *localRunner {
 	l.restart = svc.Restart
 	l.config = layout.Config()
 	l.socket, l.version = layout.Socket(), version.Version
+	l.program = svc.Program
+	if exe, err := local.Executable(); err == nil {
+		l.exe = exe
+	}
 	return l
 }
 
@@ -100,24 +108,80 @@ func (s *Server) localState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// localRegister adds the runner that answers on this Mac to this Control
+// Center's list, and does nothing else: the runner, its service and its jobs
+// stay as they are.
+func (s *Server) localRegister(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), runnerTimeout)
+	defer cancel()
+	st := s.local.status(ctx)
+	if !st.Answering {
+		writeError(w, http.StatusConflict, errors.New("the runner on this Mac does not answer; start it first"))
+		return
+	}
+	if err := s.registerLocal(st.Socket); err != nil {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	s.log.Info("local runner listed")
+	writeJSON(w, http.StatusOK, map[string]bool{"registered": true})
+}
+
+// localSetupRequest is POST /api/local/setup's body; none is the plain
+// setup, which changes no runner that is there already.
+type localSetupRequest struct {
+	// Update: the person asked for the runner's update, so it may restart
+	// with this Control Center's version.
+	Update bool `json:"update"`
+	// Replace: the person saw what is replaced (localReplace) and agreed.
+	Replace bool `json:"replace"`
+}
+
+// localReplace is what a setup would take away: the runner on this Mac as
+// it is now, and as it would be. Two hcc on one Mac - a release and a
+// checkout, say - share one runner, and the second one's setup points the
+// service at itself.
+type localReplace struct {
+	NowVersion string `json:"nowVersion,omitempty"`
+	NowProgram string `json:"nowProgram,omitempty"`
+	Version    string `json:"version"`
+	Program    string `json:"program"`
+}
+
 // localSetup starts the setup in the background; GET /api/local follows
 // it. When it succeeds, the runner is added to this Control Center.
 //
 // If the runner answering there runs another version than this Control
 // Center (an older bin/hcc, since replaced), the setup also restarts it:
 // that is how the Mac's runner is updated. A restart would end its jobs,
-// so it is refused while jobs run or wait.
+// so it is refused while jobs run or wait. A setup that would replace the
+// runner nobody asked to replace answers 409 with what it would replace.
 func (s *Server) localSetup(w http.ResponseWriter, r *http.Request) {
 	l := s.local
-	restart, busy, err := s.localOutdated(r.Context())
-	switch {
-	case err != nil:
-		writeError(w, http.StatusBadGateway, err)
-		return
-	case restart && busy > 0:
-		writeError(w, http.StatusConflict, fmt.Errorf("the runner on this Mac has %d jobs running or queued: updating restarts it and would end them. Wait until they finish, or stop them first", busy))
+	var req localSetupRequest
+	if r.ContentLength != 0 && !readJSON(w, r, &req) {
 		return
 	}
+	now, jobs := s.localRunning(r.Context())
+	outdated := now != "" && versioned(l.version) && now != l.version
+	program := ""
+	if l.program != nil {
+		program = l.program()
+	}
+	moved := program != "" && l.exe != "" && program != l.exe
+	// Another program restarts the runner as another version does.
+	if now != "" && (outdated || moved) && jobs > 0 {
+		writeError(w, http.StatusConflict, fmt.Errorf("the runner on this Mac has %d jobs running or queued: updating restarts it and would end them. Wait until they finish, or stop them first", jobs))
+		return
+	}
+	if !req.Replace && (moved || (outdated && !req.Update)) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":   "this replaces the runner on this Mac; confirm it first",
+			"replace": localReplace{NowVersion: now, NowProgram: program, Version: l.version, Program: l.exe},
+		})
+		return
+	}
+	restart := outdated
 	l.mu.Lock()
 	if l.running {
 		l.mu.Unlock()
@@ -165,22 +229,20 @@ func (s *Server) registerLocal(socket string) error {
 	return nil
 }
 
-// localOutdated reports whether the runner answering on the local
-// runner's socket runs another version than this Control Center, and how
-// many jobs it has. A runner that does not answer is not outdated (the
-// setup starts it with this version anyway).
-func (s *Server) localOutdated(ctx context.Context) (outdated bool, jobs int, err error) {
-	l := s.local
-	if l.socket == "" || !versioned(l.version) {
-		return false, 0, nil
+// localRunning is the version of the runner answering on the local runner's
+// socket and how many jobs it has; "" when none answers (the setup starts it
+// with this version anyway).
+func (s *Server) localRunning(ctx context.Context) (ver string, jobs int) {
+	if s.local.socket == "" {
+		return "", 0
 	}
 	ctx, cancel := context.WithTimeout(ctx, runnerTimeout)
 	defer cancel()
-	st, err := runnerd.NewUnixClient(l.socket).Info(ctx)
+	st, err := runnerd.NewUnixClient(s.local.socket).Info(ctx)
 	if err != nil {
-		return false, 0, nil //nolint:nilerr // not answering: nothing to restart
+		return "", 0
 	}
-	return st.Version != l.version, st.Running + st.Queued, nil
+	return st.Version, st.Running + st.Queued
 }
 
 // versioned reports whether v is a release or git-described build, not a

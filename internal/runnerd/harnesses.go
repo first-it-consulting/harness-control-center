@@ -145,7 +145,7 @@ func (c *Config) ReadHarnesses(name string) ([]runner.HarnessVersion, string, bo
 	if fi, err := os.Stat(filepath.Join(filepath.Dir(img.RootFS), "harnesses.json")); err == nil {
 		stamp = fmt.Sprintf("%d %d", fi.ModTime().UnixNano(), fi.Size())
 	}
-	entries, _ := c.imageHarnesses(name) //nolint:errcheck // see above
+	entries, _ := c.imageHarnesses(name)
 	return entries, stamp, len(entries) > 0
 }
 

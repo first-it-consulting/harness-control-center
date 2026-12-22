@@ -103,6 +103,7 @@ func init() {
 //	GET    /api/runners/{runner}/settings        its settings and the bounds the UI may set them within
 //	PUT    /api/runners/{runner}/settings        change them (written as the file's owner) and restart it
 //	GET    /api/local                            the runner on this Mac: what is set up, and the setup's progress
+//	POST   /api/local/register                   list the runner that answers on this Mac here, and change nothing else
 //	POST   /api/local/setup                      set it up (in the background) and add it here
 //	POST   /api/local/stop                       stop its background service
 //	GET    /api/preferences                      the owner's display preferences, every field filled, with their rev
@@ -341,6 +342,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/remote/ca.pem", s.remoteCA)
 	mux.HandleFunc("GET /api/devices", s.devicesGet)
 	mux.HandleFunc("DELETE /api/devices/{name}", s.deviceDelete)
+	mux.HandleFunc("POST /api/local/register", s.localRegister)
 	mux.HandleFunc("POST /api/local/setup", s.localSetup)
 	mux.HandleFunc("POST /api/local/stop", s.localStop)
 	// The sign-in page's two routes live outside the guard; everything
