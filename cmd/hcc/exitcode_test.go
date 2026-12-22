@@ -44,7 +44,11 @@ func TestMissingFileSaysCannotRead(t *testing.T) {
 		if code != exitInvalid {
 			t.Fatalf("%s: exit %d, want %d", cmd, code, exitInvalid)
 		}
-		if !strings.Contains(stderr, "cannot read "+missing) || !strings.Contains(stderr, "no such file or directory") {
+		// Only the plain line the command owns is asserted: the OS's own
+		// words for a missing path differ by platform ("no such file or
+		// directory" on unix, "The system cannot find the path specified"
+		// on Windows).
+		if !strings.Contains(stderr, "cannot read "+missing) {
 			t.Errorf("%s: stderr lacks the cannot-read line:\n%s", cmd, stderr)
 		}
 		if strings.Contains(stderr, "is not valid:") {
