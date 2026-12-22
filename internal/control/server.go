@@ -692,6 +692,22 @@ func runnerStatus(ctx context.Context, c *runnerd.Client) (RunnerView, error) {
 	return RunnerView{Status: &st, Plugins: pl}, nil
 }
 
+// runnerConfig is the config a runner change writes: the runners it was
+// given, and everything else exactly as the file holds it. The remote
+// listener's address and the device list live in this same file, and the
+// device list is written by the hub behind this server's back, so the file
+// - not the copy in memory - is what a runner save must keep. A runner
+// joining, changing or leaving must not take a paired phone with it.
+func (s *Server) runnerConfig(runners []RunnerRef) *Config {
+	next := &Config{Runners: runners}
+	if onDisk, err := LoadConfig(s.cfgPath); err == nil {
+		next.Remote = onDisk.Remote
+	} else {
+		next.Remote = s.cfg.Remote
+	}
+	return next
+}
+
 func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 	var ref RunnerRef
 	if !readJSON(w, r, &ref) {
@@ -703,7 +719,7 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Errorf("a runner called %s exists already", ref.Name))
 		return
 	}
-	next := &Config{Runners: append(append([]RunnerRef(nil), s.cfg.Runners...), ref)}
+	next := s.runnerConfig(append(append([]RunnerRef(nil), s.cfg.Runners...), ref))
 	if err := SaveConfig(s.cfgPath, next); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -744,7 +760,7 @@ func (s *Server) updateRunner(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Errorf("a runner called %s exists already", ref.Name))
 		return
 	}
-	next := &Config{Runners: append([]RunnerRef(nil), s.cfg.Runners...)}
+	next := s.runnerConfig(append([]RunnerRef(nil), s.cfg.Runners...))
 	next.Runners[i] = ref
 	if err := SaveConfig(s.cfgPath, next); err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -759,12 +775,13 @@ func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("runner")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := &Config{}
+	var kept []RunnerRef
 	for _, ref := range s.cfg.Runners {
 		if ref.Name != name {
-			next.Runners = append(next.Runners, ref)
+			kept = append(kept, ref)
 		}
 	}
+	next := s.runnerConfig(kept)
 	if len(next.Runners) == len(s.cfg.Runners) {
 		writeError(w, http.StatusNotFound, errNotFound("no runner called "+name))
 		return

@@ -155,6 +155,9 @@ func (s *Server) registerLocal(socket string) error {
 	if err != nil || !added {
 		return err
 	}
+	// What the file holds rides along: the remote listener and its device
+	// list live in this same file.
+	next = s.runnerConfig(next.Runners)
 	if err := SaveConfig(s.cfgPath, next); err != nil {
 		return err
 	}

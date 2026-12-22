@@ -1829,3 +1829,29 @@ func TestRunRefusesWhenTheSupervisorsAgentsChanged(t *testing.T) {
 		t.Errorf("the refusal does not say what it would take now: %v", fail["supervises"])
 	}
 }
+
+// A runner joining, changing or leaving writes the same file the remote
+// listener's address and the device list live in, so it must keep them: a
+// phone that stops working because someone added a runner is a bug nobody
+// would guess, and the listener is simply off after the next start.
+func TestRunnerSavesKeepTheRemoteSettings(t *testing.T) {
+	ts := newTestServer(t)
+	if code := ts.do(http.MethodPut, "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"hcc.test"}}, nil); code != http.StatusOK {
+		t.Fatalf("remote: %d", code)
+	}
+	// A paired device, so the device list is in the file too: the hub
+	// writes it through the server's own save.
+	hubPairDevice(t, ts, "Pixel")
+	addRunner(t, ts, "local", filepath.Join(t.TempDir(), "hcc.sock"))
+	ts.do(http.MethodPut, "/api/runners/local", RunnerRef{Name: "local", Socket: "/tmp/other.sock"}, nil)
+	ts.do(http.MethodDelete, "/api/runners/local", nil, nil)
+	data, err := os.ReadFile(filepath.Join(ts.dir, "control.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"listen:", "hcc.test", "Pixel"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("control.yaml lost %q once the runner was saved:\n%s", want, data)
+		}
+	}
+}
