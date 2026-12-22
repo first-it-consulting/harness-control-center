@@ -40,17 +40,11 @@ How hard the program reasons per answer. Three ways in, one on the wire:
   default", and that a per-model `maxEffort` clamps anything above it, "on
   every provider including Bedrock, Vertex and Foundry". A model may cap the
   level hcc asks for; hcc cannot see that cap.
-- **A thinking budget is a per-model question, not an effort-level one.** The
-  docs page treats the two as independent: "Effort works with or without
-  thinking", and on Claude Opus 4.5 - "the only extended-thinking-only model
-  that supports effort" - effort "works alongside `budget_tokens`". The
-  program's embedded API notes say the newer models refuse a budget outright:
-  "`budget_tokens` is removed on Fable / Mythos 5/5.1/5.2, Opus 4.7+, and
-  Sonnet 5+ (400 if sent); deprecated on Opus 4.6 and Sonnet 4.6", and
-  `{ type: "disabled" }` "returns a 400 at every effort, as does a thinking
-  budget". Both can be true: the removal is per model, at every effort level.
-  **No source ties a refusal to `xhigh` or `max`**, so hcc refuses nothing on
-  that pairing.
+- **A thinking budget is a per-model question, not an effort-level one.**
+  Anthropic's docs treat the two as independent; the program's own embedded
+  notes say the newer models refuse a budget outright, at every effort.
+  Neither ties a refusal to `xhigh` or `max`, so hcc refuses nothing on that
+  pairing.
 
 ## Turns
 
@@ -86,12 +80,8 @@ default* budget only to endpoints that are not Anthropic's
 
 ## Not verified
 
-- **Anthropic's API.** No test credential exists and the user's must not be
-  used. Everything above about Anthropic's models comes from the program's own
-  embedded notes and from its docs, not from a call.
-- **What the program does with `MAX_THINKING_TOKENS` at Anthropic's API on an
-  adaptive-only model.** If it turns the cap into a `budget_tokens` field, the
-  request would 400 on the models the notes list as removed. Unverified, and
-  it is a property of the thinking budget, not of effort: hcc has exported the
-  variable wherever a budget exists since before effort was a setting.
-- Whether a local model honours `output_config.effort` at all.
+- **Anthropic's API.** Nothing about it here was checked against a call: no
+  test credential exists and the user's must not be used. hcc runs local
+  models.
+- Whether a local model honours `output_config.effort` at all, and what
+  Claude Code does with `MAX_THINKING_TOKENS` on one.

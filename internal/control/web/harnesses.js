@@ -15,6 +15,13 @@ import { fmtNumber, numEngine, plural } from "./format.js";
 const MIN_THINKING = 1024;
 const MAX_THINKING = 262144;
 
+// EFFORT_LEVELS are the levels Claude Code names (spec.EffortLevels), in
+// the order it lists them; MAX_TURNS is spec.MaxTurns. Repeated here for
+// the same reason as the thinking bounds: the page refuses what the server
+// would refuse, and says the bound in the person's words.
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+const MAX_TURNS = 1000;
+
 // PUBLISHER names who makes each harness, for the quiet line under its
 // name. The catalogue does not carry it, and only the harnesses that run
 // have a row, so this stays a one-line table.
@@ -304,6 +311,8 @@ export async function harnessPage(ui, name, tab0) {
     const hs = page.harness;
     let saved = hs.thinkingTokens || 0;
     let savedOut = hs.maxOutputTokens || 0;
+    let savedEffort = hs.effort || "";
+    let savedTurns = hs.maxTurns || 0;
     const problem = h("div", {});
     const input = h("input", {
       type: "number", min: "0", max: String(MAX_THINKING), step: "1",
@@ -315,6 +324,19 @@ export async function harnessPage(ui, name, tab0) {
         const r = readBudget();
         const o = readOutput();
         if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
+        else set(problem);
+      },
+    });
+    const effortSel = h("select", {},
+      [["", "The runtime decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
+        .map(([v, l]) => h("option", { value: v, selected: v === (hs.effort || "") }, l)));
+    const turnsInput = h("input", {
+      type: "number", min: "0", max: String(MAX_TURNS), step: "1",
+      value: String(hs.maxTurns || 0),
+      oninput: () => {
+        bar.setDirty(true);
+        const t = readTurns();
+        if (t.error) set(problem, h("div", { class: "error-box" }, t.error));
         else set(problem);
       },
     });
@@ -338,6 +360,8 @@ export async function harnessPage(ui, name, tab0) {
       onDiscard: () => {
         input.value = String(saved);
         outInput.value = savedOut ? String(savedOut) : "";
+        effortSel.value = savedEffort;
+        turnsInput.value = String(savedTurns);
         bar.setDirty(false);
         set(problem);
       },
@@ -358,6 +382,22 @@ export async function harnessPage(ui, name, tab0) {
           error: "The thinking budget is 0 (no cap) or between "
             + fmtNumber(MIN_THINKING) + " and " + fmtNumber(MAX_THINKING) + " tokens.",
         };
+      }
+      return { value: n };
+    }
+    function readEffort() {
+      // An empty choice is the runtime's own decision, stored as "".
+      return EFFORT_LEVELS.includes(effortSel.value) ? { value: effortSel.value } : { value: "" };
+    }
+    function readTurns() {
+      const raw = String(turnsInput.value).trim();
+      if (raw === "") return { error: "Enter a turn limit, or 0 for no limit." };
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0) {
+        return { error: "The turn limit is a whole number of agent turns, or 0 for no limit." };
+      }
+      if (n !== 0 && (n < 1 || n > MAX_TURNS)) {
+        return { error: "The turn limit is 0 (no limit) or between 1 and " + fmtNumber(MAX_TURNS) + "." };
       }
       return { value: n };
     }
@@ -382,13 +422,15 @@ export async function harnessPage(ui, name, tab0) {
       set(problem);
       const r = readBudget();
       const o = readOutput();
-      if (r.error || o.error) {
-        set(problem, h("div", { class: "error-box" }, r.error || o.error));
+      const e = readEffort();
+      const t = readTurns();
+      if (r.error || o.error || t.error) {
+        set(problem, h("div", { class: "error-box" }, r.error || o.error || t.error));
         return;
       }
       try {
         await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name),
-          { thinkingTokens: r.value, maxOutputTokens: o.value });
+          { thinkingTokens: r.value, maxOutputTokens: o.value, maxTurns: t.value, effort: e.value });
       } catch (err) {
         const errs = (err.data && err.data.errors) || [err.message];
         set(problem, h("div", { class: "error-box" }, errs.join("; ")));
@@ -396,8 +438,12 @@ export async function harnessPage(ui, name, tab0) {
       }
       saved = r.value;
       savedOut = o.value;
+      savedEffort = e.value;
+      savedTurns = t.value;
       page.harness.thinkingTokens = r.value;
       page.harness.maxOutputTokens = o.value;
+      page.harness.effort = e.value;
+      page.harness.maxTurns = t.value;
       outInput.value = savedOut ? String(savedOut) : "";
       bar.setSaved();
       say("Saved " + (page.harness.displayName || page.name) + ".");
@@ -419,9 +465,13 @@ export async function harnessPage(ui, name, tab0) {
         h("div", { class: "stack" },
           h("div", { class: "card" },
             h("div", { class: "card-head" },
-              h("h2", {}, "Thinking"),
-              h("span", { class: "muted small" }, "how long the model may think")),
+              h("h2", {}, "Thinking and effort"),
+              h("span", { class: "muted small" }, "how hard and how long the model works")),
             h("div", { class: "form-stack" },
+              h("div", { class: "row" },
+                h("label", {}, "Effort", effortSel,
+                  h("span", { class: "note" },
+                    "How hard the model works per answer. The runtime decides when this is left alone."))),
               h("div", { class: "row" },
                 h("label", {}, "Thinking budget (tokens)", input,
                   h("span", { class: "note" },
@@ -431,6 +481,10 @@ export async function harnessPage(ui, name, tab0) {
               h("h2", {}, "Run limits"),
               h("span", { class: "muted small" }, "defaults for every agent")),
             h("div", { class: "form-stack" },
+              h("div", { class: "row" },
+                h("label", {}, "Max turns", turnsInput,
+                  h("span", { class: "note" },
+                    "The run stops after this many agent turns; 0 means no limit."))),
               h("div", { class: "row" },
                 h("label", {}, "Output per answer (tokens)", outInput,
                   h("span", { class: "note" },

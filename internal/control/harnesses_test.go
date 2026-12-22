@@ -63,6 +63,8 @@ func TestHarnessCatalogRejects(t *testing.T) {
 		{"output above the maximum", "harnesses:\n  - name: claude-code\n    maxOutputTokens: 300000\n"},
 		{"turns below the minimum", "harnesses:\n  - name: claude-code\n    maxTurns: -1\n"},
 		{"turns above the maximum", "harnesses:\n  - name: claude-code\n    maxTurns: 1001\n"},
+		{"effort outside the set", "harnesses:\n  - name: claude-code\n    effort: ultra\n"},
+		{"effort in the wrong case", "harnesses:\n  - name: claude-code\n    effort: High\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -466,5 +468,63 @@ func TestHarnessCatalogCarriesAgentNames(t *testing.T) {
 	}
 	if a := out.Harnesses[0].Agents[0]; a.Name != "worker-a" || a.Target == "" || a.ThinkingTokens != 0 {
 		t.Errorf("the agent row is wrong: %+v", a)
+	}
+}
+
+// The Harnesses page offers effort and a turn limit beside the budget, so
+// the catalogue answers with them: an empty effort and 0 turns mean the
+// harness sets neither.
+func TestHarnessCatalogCarriesEffortAndTurns(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct {
+		Harnesses []struct {
+			Name     string `json:"name"`
+			Effort   string `json:"effort"`
+			MaxTurns int    `json:"maxTurns"`
+		} `json:"harnesses"`
+	}
+	if code := ts.do(http.MethodPut, "/api/harness-catalog/claude-code",
+		map[string]any{"effort": "high", "maxTurns": 25}, &out); code != http.StatusOK {
+		t.Fatalf("PUT = %d: %v", code, out)
+	}
+	if len(out.Harnesses) != 1 || out.Harnesses[0].Effort != "high" || out.Harnesses[0].MaxTurns != 25 {
+		t.Fatalf("the saved entry did not come back: %+v", out.Harnesses)
+	}
+	cat, err := ts.s.loadHarnessCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := cat.Defaults("claude-code")
+	if d.Effort != "high" || d.MaxTurns == nil || *d.MaxTurns != 25 {
+		t.Errorf("the file holds %+v", d)
+	}
+	// A level the spec would refuse never reaches the file.
+	if code := ts.do(http.MethodPut, "/api/harness-catalog/claude-code",
+		map[string]any{"effort": "ultra"}, &out); code != http.StatusBadRequest {
+		t.Errorf("PUT with an unknown effort = %d, want 400", code)
+	}
+}
+
+// TestResolveAppliesEffortDefault: the catalogue's effort reaches an agent
+// that named none, and an agent's own level wins. Effort is not tied to an
+// endpoint the way a thinking budget is: it says how the model works
+// wherever it runs.
+func TestResolveAppliesEffortDefault(t *testing.T) {
+	cat := HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode, Effort: "xhigh"}}}
+	h := resolveHarness(t)
+	if !resolveHarnessDefaults(h, cat) || h.Spec.Model.Effort != "xhigh" {
+		t.Errorf("effort = %q, want the catalogue's xhigh", h.Spec.Model.Effort)
+	}
+	h = resolveHarness(t)
+	h.Spec.Model.Effort = "low"
+	resolveHarnessDefaults(h, cat)
+	if h.Spec.Model.Effort != "low" {
+		t.Errorf("effort = %q, want the agent's own low", h.Spec.Model.Effort)
+	}
+	// An empty default sets nothing, as a zero budget does.
+	h = resolveHarness(t)
+	resolveHarnessDefaults(h, HarnessCatalog{Harnesses: []HarnessDefaults{{Name: spec.RuntimeClaudeCode}}})
+	if h.Spec.Model.Effort != "" {
+		t.Errorf("effort = %q, want none", h.Spec.Model.Effort)
 	}
 }
