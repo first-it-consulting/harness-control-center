@@ -248,7 +248,21 @@ func TestBuildEnvReachesDockerOffTheRunnerPath(t *testing.T) {
 	requireSh(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("PATH", "/usr/bin:/bin")
+	// The runner's own PATH holds only this dir, with just the sh the probe
+	// runs: a host that keeps a real docker in /usr/bin must not answer the
+	// probe, or the test proves nothing on that host.
+	shPath, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skipf("no sh to probe with: %v", err)
+	}
+	base := filepath.Join(home, "basebin")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shPath, filepath.Join(base, "sh")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", base)
 	fake := filepath.Join(home, "fakebin")
 	if err := os.MkdirAll(fake, 0o700); err != nil {
 		t.Fatal(err)
@@ -275,7 +289,7 @@ func TestBuildEnvReachesDockerOffTheRunnerPath(t *testing.T) {
 	if len(lines) != 2 || lines[0] != filepath.Join(fake, "docker") {
 		t.Fatalf("the child found docker at %q, want the appended home:\n%s", lines[0], out)
 	}
-	if !strings.Contains(lines[1], "/usr/bin") {
+	if !strings.Contains(lines[1], base) {
 		t.Fatalf("the runner's own PATH did not survive:\n%s", out)
 	}
 }
