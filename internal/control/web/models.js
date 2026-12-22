@@ -1,6 +1,7 @@
 import { ask } from "./ask.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
 import { icon } from "./icons.js";
+import { numBox } from "./numbox.js";
 import { NO_AGE, money } from "./format.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
@@ -402,6 +403,7 @@ async function reloadOne(page, name, btn) {
 // a finite number of dollars per million tokens, at or above zero and
 // below a thousand. A provider answer or a typed number outside it is not
 // a price and is never shown as one.
+const PRICE = { min: 0, max: 999.99, float: true };
 const sanePrice = (n) => typeof n === "number" && isFinite(n) && n >= 0 && n < 1000;
 
 // priceOf is one model's price as the page shows it, first hit wins: the
@@ -468,22 +470,23 @@ function priceCell(h, page, r) {
   };
   const open = () => {
     closePriceEditor();
-    const inBox = h("input", { type: "number", class: "price-in", min: "0", max: "1000", step: "any",
-      value: cell && cell.kind !== "none" && cell.kind !== "free" ? String(cell.input) : "",
-      "aria-label": "Input price per million tokens for " + r.id });
-    const outBox = h("input", { type: "number", class: "price-out", min: "0", max: "1000", step: "any",
-      value: cell && cell.kind !== "none" && cell.kind !== "free" ? String(cell.output) : "",
-      "aria-label": "Output price per million tokens for " + r.id });
+    const priced = cell && cell.kind !== "none" && cell.kind !== "free";
+    const both = () => { saveBtn.disabled = Boolean(inBox.problem() || outBox.problem()); };
+    const inBox = numBox(h, PRICE, priced ? cell.input : "", { class: "price-in",
+      "aria-label": "Input price per million tokens for " + r.id }, both);
+    const outBox = numBox(h, PRICE, priced ? cell.output : "", { class: "price-out",
+      "aria-label": "Output price per million tokens for " + r.id }, both);
+    const saveBtn = h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); savePrice(page, r, inBox, outBox); } }, "Save");
     pop = h("span", { class: "price-pop" },
       h("span", { class: "muted small" }, "USD per 1M tokens"),
       h("span", { class: "price-fields" },
-        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "In"), inBox),
-        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "Out"), outBox)),
+        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "In"), inBox.el, inBox.err),
+        h("label", { class: "price-field" }, h("span", { class: "muted small" }, "Out"), outBox.el, outBox.err)),
       // The editor's own buttons answer for themselves: a press on them
       // must not bubble to the cell, whose handler would read the closed
       // editor as "nothing open" and open it again.
       h("span", { class: "row tight" },
-        h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); savePrice(page, r, inBox, outBox); } }, "Save"),
+        saveBtn,
         h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); close(); } }, "Cancel"),
         cell && cell.kind === "you"
           ? h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); clearPrice(page, r); } }, "Clear")
@@ -508,7 +511,7 @@ function priceCell(h, page, r) {
     window.addEventListener("scroll", onMove);
     window.addEventListener("resize", onMove);
     openPrice = { close };
-    inBox.focus();
+    inBox.el.focus();
   };
   wrap.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -523,12 +526,9 @@ function priceCell(h, page, r) {
 // connection, and says so; a number outside the bound is refused here, as
 // the Control Center refuses it too.
 async function savePrice(page, r, inBox, outBox) {
-  const input = Number(inBox.value);
-  const output = Number(outBox.value);
-  if (inBox.value.trim() === "" || outBox.value.trim() === "" || !sanePrice(input) || !sanePrice(output)) {
-    page.ui.fail(new Error("the price of " + r.id + " must be two numbers between 0 and 1000 dollars per million tokens"));
-    return;
-  }
+  if ([inBox.ok(), outBox.ok()].includes(false)) return; // each box says why
+  const input = inBox.value();
+  const output = outBox.value();
   const next = page.providers.map(plain);
   const target = next.find((x) => x.name === r.pname);
   if (!target) {

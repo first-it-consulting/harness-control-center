@@ -63,8 +63,11 @@ export const NUM = {
 
 // parseNumber turns a field's text into the number the form should save, or
 // NaN when it is not a plain number. It strips the grouping the UI shows.
-export function parseNumber(path, raw) {
-  const rule = NUM[path];
+export function parseNumber(path, raw) { return parseRule(NUM[path], raw); }
+
+// parseRule and ruleProblem do the same for a rule that is not in the table:
+// a bound the server sends with the page, a port, a price.
+export function parseRule(rule, raw) {
   const s = String(trim(raw) ?? "").trim();
   if (s === "") return NaN;
   const grouped = GROUPED.test(s);
@@ -75,8 +78,9 @@ export function parseNumber(path, raw) {
 // checkNumber answers null when the SERVER would accept the value, or a
 // plain-words message when it would not. It judges only the number and its
 // range; an empty value passes (inherit or required is the form's question).
-export function checkNumber(path, raw) {
-  const rule = NUM[path];
+export function checkNumber(path, raw) { return ruleProblem(NUM[path], raw); }
+
+export function ruleProblem(rule, raw) {
   if (!rule) return null;
   const s = String(trim(raw) ?? "").trim();
   if (s === "") return null;

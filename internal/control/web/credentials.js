@@ -12,6 +12,7 @@
 
 import { addPicker, grantedRow } from "./pickers.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
+import { numBox } from "./numbox.js";
 
 const LEAD = "Reusable configuration your agents pick up by name: a secret is write-only and a runner gets one only when an agent that uses it starts there; a variable is plain text, for data that is not sensitive.";
 
@@ -238,13 +239,14 @@ function editSecret(page, existing, onAdded) {
   const preset = h("select", {}, PRESETS.map((p) => h("option", { value: p.id }, p.label)));
   const hosts = h("input", { placeholder: "api.anthropic.com", autocomplete: "off" });
   const scheme = h("select", {}, h("option", { value: "https" }, "https (encrypted)"), h("option", { value: "http" }, "http (unencrypted)"));
-  const port = h("input", { type: "number", min: "1", max: "65535" });
+  const portBox = numBox(h, { min: 1, max: 65535 }, "");
+  const port = portBox.el;
   const header = h("input", { placeholder: "x-api-key", autocomplete: "off" });
   const prefix = h("input", { placeholder: "e.g. Bearer (with the space)", autocomplete: "off" });
   const web = h("div", { class: "form-stack nested" },
     h("label", {}, "Kind of key", preset),
     h("label", {}, "Only to these hosts", hosts, help(h, "Exact host names, separated by commas. It is never sent anywhere else.")),
-    h("div", { class: "row" }, h("label", {}, "Connection", scheme), h("label", {}, "Port", port)),
+    h("div", { class: "row" }, h("label", {}, "Connection", scheme), h("label", {}, "Port", port, portBox.err)),
     h("div", { class: "row" }, h("label", {}, "Header", header), h("label", {}, "Before the value", prefix)));
   const warn = h("div", { class: "warn-box" }, "The agent can read this secret, and a misled agent could send it to any host its agent may reach. Prefer a token that can do little.");
   const fill = (p) => {
@@ -289,9 +291,10 @@ function editSecret(page, existing, onAdded) {
   ], async () => {
     const kindChanged = existing && (existing.kind === "secret") !== reads.checked;
     if (kindChanged && value.value === "") throw new Error("Changing how it is used needs the secret again: enter it above.");
+    if (!reads.checked && !portBox.ok()) throw new Error("The port: " + portBox.problem() + ".");
     const body = reads.checked
       ? { kind: "secret", hosts: [], scheme: "", port: 0, header: "" }
-      : { hosts: hosts.value.split(/[\s,]+/).filter(Boolean), scheme: scheme.value, port: Number(port.value), header: header.value.trim(), prefix: prefix.value };
+      : { hosts: hosts.value.split(/[\s,]+/).filter(Boolean), scheme: scheme.value, port: portBox.value(), header: header.value.trim(), prefix: prefix.value };
     if (value.value !== "") body.secret = value.value;
     try {
       await api("PUT", "/api/credentials/" + encodeURIComponent(name.value), body);

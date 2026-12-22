@@ -4576,10 +4576,14 @@ const outBox = byTag(pricePop, "input").filter((i) => cls(i).split(" ").includes
 if (inBox.value !== "3" || outBox.value !== "15") throw new Error("the editor does not wear the price: " + inBox.value + " / " + outBox.value);
 inBox.value = "-1";
 byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
-if (failed.length !== 1) throw new Error("a negative price was not refused");
+await settle();
+if (putBody) throw new Error("a negative price was saved: " + JSON.stringify(putBody));
+if (!hasText(pricePop, "must be a number")) throw new Error("a negative price is refused without a word: " + pricePop.textContent);
 if (popOf(sonnetCell) !== pricePop) throw new Error("a refused save closed the editor");
 inBox.value = "4";
+inBox.fire("input");
 outBox.value = "20";
+outBox.fire("input");
 byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
 await settle();
 await settle();
@@ -11192,7 +11196,19 @@ if (!page.includes("reserved for each job") || !page.includes("MiB")) {
   throw new Error("the disk field lost its unit or its short hint: " + page.slice(0, 400));
 }
 const disk = byTag(panel("settings"), "input").find((i) => i.getAttribute("value") === "4096");
-if (!disk || disk.getAttribute("max") !== "8192") throw new Error("the disk field lost its bound");
+if (!disk) throw new Error("the disk field is gone");
+// What is not a number within the runner's bound says so under the box, and
+// keeps Save dead: the bar saves past the browser's own form checks.
+const barSave = byTag(root, "button").find((b) => b.textContent === "Save and restart");
+for (const v of ["8193", "e", "1e3", "-1", "", "4,0"]) {
+  disk.value = v;
+  disk.fire("input");
+  if (!byTag(panel("settings"), "p").some((p) => (p.className || "").includes("field-error") && !p.hidden && p.textContent)) throw new Error("the disk field takes " + JSON.stringify(v));
+  if (barSave && !barSave.disabled) throw new Error("Save stays open with " + JSON.stringify(v) + " in the disk field");
+}
+disk.value = "4096";
+disk.fire("input");
+if (byTag(panel("settings"), "p").some((p) => (p.className || "").includes("field-error") && !p.hidden)) throw new Error("the error stays on a good value");
 // The prices are not edited here any more (ADR-0030): the card wears no
 // rows and no table, and points at the Models page instead.
 if (byTag(panel("settings"), "table").length !== 0) throw new Error("the prices are still a table");

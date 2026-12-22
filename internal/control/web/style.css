@@ -2790,3 +2790,8 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .update-bar > span { display: block; height: 100%; width: 40%; border-radius: 2px;
   background: var(--pill-warn-ink); animation: update-slide 1.3s ease-in-out infinite; }
 @keyframes update-slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+/* A number box with its error line under it, in a settings row: the row
+   keeps its two columns, the message sits under the value it is about. */
+.field-side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.field-side .field-error { max-width: 260px; }
+input.invalid { border-color: var(--danger); }

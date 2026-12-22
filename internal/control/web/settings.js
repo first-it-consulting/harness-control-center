@@ -11,6 +11,7 @@
 // sticky save bar under the cards, the way the agent's form saves.
 
 import { card, saveBar } from "./components.js";
+import { numBox } from "./numbox.js";
 
 // deniedToolRe is the shape of a package name, as the runner checks it.
 const deniedToolRe = /^[a-z0-9][a-z0-9._+-]{0,63}$/;
@@ -24,9 +25,13 @@ function short(d) {
 // the left, the value a column over, and the unit it is measured in beside
 // the value when it has one.
 function field(h, label, why, input, unit) {
+  // A number box brings its own error line, which stands under it.
+  const err = input.err || null;
+  const el = input.el || input;
+  const val = unit ? h("div", { class: "field-val" }, el, h("span", { class: "muted" }, unit)) : el;
   return h("div", { class: "field" },
     h("label", {}, label, why && h("small", {}, why)),
-    unit ? h("div", { class: "field-val" }, input, h("span", { class: "muted" }, unit)) : input);
+    err ? h("div", { class: "field-side" }, val, err) : val);
 }
 
 // settingsPanel shows a runner's settings as a form in the page (the
@@ -88,7 +93,7 @@ export function settingsCards(ui, r, v, done) {
   async function save() {
     set(problem);
     const settings = cur.read();
-    if (settings === null) return; // the deny box shows why
+    if (settings === null) return; // the field or the deny box shows why
     const req = { settings };
     if (!pwBox.hidden && pw.value !== "") req.sudoPassword = pw.value;
     pw.value = "";
@@ -113,6 +118,7 @@ export function settingsCards(ui, r, v, done) {
     api("GET", path).then((v2) => {
       cur = build(v2);
       paint();
+      bar.setBlocked(false);
       bar.setDirty(false);
     }, () => {}); // the next save asks again
   }
@@ -123,7 +129,12 @@ export function settingsCards(ui, r, v, done) {
     const s = v.settings;
     const b = v.bounds;
     // A value above its bound may stay as it is, but not grow.
-    const num = (value, min, max) => h("input", { type: "number", required: true, min: String(min), max: String(Math.max(max, value)), value: String(value) });
+    const boxes = [];
+    const num = (value, min, max) => {
+      const x = numBox(h, { min, max: Math.max(max, value) }, value, {}, () => bar.setBlocked(boxes.some((y) => y.problem())));
+      boxes.push(x);
+      return x;
+    };
     const dur = (value, placeholder) => h("input", { required: true, value: short(value), placeholder, autocomplete: "off", pattern: "off|([0-9]+(\\.[0-9]+)?(h|m|s))+" });
     const f = {
       maxConcurrent: num(s.maxConcurrent, 1, b.maxConcurrent),
@@ -189,6 +200,7 @@ export function settingsCards(ui, r, v, done) {
     renderDeny();
 
     const read = () => {
+      if (boxes.map((x) => x.ok()).includes(false)) return null; // each box says why
       // A name typed but not added is added now: pressing "Save and restart"
       // with a name in the box means the person wants it refused (hcc-0mox).
       // A name that is not a tool name stops the save instead, with its
@@ -199,7 +211,7 @@ export function settingsCards(ui, r, v, done) {
       }
       const out = {};
       for (const [k, input] of Object.entries(f)) {
-        out[k] = input.type === "number" ? Number(input.value) : input.value.trim();
+        out[k] = input.el ? input.value() : input.value.trim();
       }
       out.pricing = s.pricing || {};
       out.toolsDeny = [...deny.names];
