@@ -6073,6 +6073,101 @@ if (deep.childNodes[2].hidden !== false) throw new Error("a Versions deep link d
 console.log("OK");
 `
 
+// TestHarnessVersionsLegacyImageOffersUpdate checks the row of an image
+// built before versions were recorded: the plain line that says why it has
+// no version, and an Update in its ⋯ menu. The image has no version to
+// compare against, so an update is always available for it - even when the
+// registry cannot be reached to name the version - and the row must not
+// claim to be the newest.
+func TestHarnessVersionsLegacyImageOffersUpdate(t *testing.T) {
+	runViewTest(t, harnessLegacyVersionsBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessLegacyVersionsBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: [{ runner: "local", image: "claude-code", version: "", manifest: false }],
+    },
+  ],
+};
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/harness-registry/claude-code") throw new Error("registry unreachable");
+  if (path === "/api/harness-catalog/claude-code/update" && method === "POST") { globalThis.__upd = body; return {}; }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (!hasText(versions, "unknown (built before versions were recorded)")) {
+  throw new Error("the legacy row does not say why it has no version: " + versions.textContent);
+}
+if (!hasText(versions, "Newest release: not reachable")) {
+  throw new Error("the unreachable registry is not said: " + versions.textContent);
+}
+if (byTag(versions, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) {
+  throw new Error("the legacy row claims to be the newest: " + versions.textContent);
+}
+const menu = byTag(versions, "button").find((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
+if (!menu) throw new Error("the legacy row wears no menu");
+menu.click();
+const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+const upd = items.find((b) => (b.textContent || "").startsWith("↑ Update"));
+if (!upd) throw new Error("the legacy row offers no update: " + items.map((b) => b.textContent).join(" | "));
+if (upd.getAttribute("disabled") !== null) throw new Error("the update item is not live");
+upd.click();
+await settle();
+if (!globalThis.__upd || globalThis.__upd.runner !== "local") {
+  throw new Error("the update asked for " + JSON.stringify(globalThis.__upd));
+}
+console.log("OK");
+`
+
 // TestNetworkPageLists checks the Network page as the system's list wears
 // it: the head with its add button, the strip of numbers (policies, the
 // host names they cover, the ones in the person's own network), and the

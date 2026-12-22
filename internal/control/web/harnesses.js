@@ -543,7 +543,9 @@ export async function harnessPage(ui, name, tab0) {
                   ? h("span", { class: "muted small" }, " · " + u.cached.replace(/^cache: /, ""))
                   : null);
             }
-            return v.version === newest ? pill(h, "newest", "ok")
+            // A row with no version of its own is never the newest: an
+            // update is what gives it one.
+            return v.version && v.version === newest ? pill(h, "newest", "ok")
               : pill(h, "update ready", "warn");
           },
         },
@@ -556,9 +558,14 @@ export async function harnessPage(ui, name, tab0) {
             // registry's, so the retry asks for the release it still names.
             ...((updateOf(v) || {}).state === "failed"
               ? [{ label: "Retry update", fn: () => startUpdate(v.runner) }]
-              // No update to offer on a runner that already has the newest,
-              // and none to name when no version is known at all.
-              : !newest || v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
+              // No update to offer on a runner that already has the newest.
+              // A row with no version of its own (an image built before
+              // versions were recorded) is never the newest, so it always
+              // offers one: named with the registry's newest when the
+              // registry answered, unnamed when it did not.
+              : !v.version
+                ? [{ label: newest ? "↑ Update to " + newest : "↑ Update", fn: () => startUpdate(v.runner) }]
+                : v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
             // A roll back only where the runner keeps a previous image,
             // and it names the version that one carries.
             ...(v.prev ? [{ label: "Roll back to " + v.prev, fn: () => startUpdate(v.runner, "rollback") }] : []),
