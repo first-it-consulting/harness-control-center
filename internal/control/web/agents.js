@@ -121,7 +121,7 @@ export function agentsView(deps, opts) {
         }).runNow(),
       },
       { label: "Edit", icon: "pencil", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name) + "/settings"; } },
-      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, fail }, a.name) },
+      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, a.name) },
     ]);
   }
 

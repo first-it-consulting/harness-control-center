@@ -205,3 +205,12 @@ export function problemItems(h, errors) {
     return h("li", {}, labelProblem(lines[0].trim()), ...rest.map((l) => h("div", { class: "muted" }, l)));
   });
 }
+
+// fitsRunner says whether an agent with target may run on the runner r (GET
+// /api/runners' entry): a pin ("local:<name>") means that one runner, a plain
+// target every runner of its kind. A runner that does not answer fits none.
+export function fitsRunner(target, r) {
+  if (!r || !r.status) return false;
+  if (String(target || "").startsWith("local:")) return r.status.target === "local" && r.name === target.slice("local:".length);
+  return r.status.target === target;
+}

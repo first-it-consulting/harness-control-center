@@ -909,7 +909,7 @@ export function agentView(deps, opts) {
     const items = [];
     if (!done && j) items.push({ label: "Cancel run", fn: () => stop(j) });
     if (remote && j && j.session && !TERMINAL.has(j.state)) items.push({ label: "End session", fn: () => endFromSheet(j) });
-    items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail }, harness) });
+    items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, harness) });
     acts.push(rowMenu(h, harness, items, { bordered: true }));
     acts.push(runAct);
     // A never-run agent on a reachable runner wears no state pill: there is

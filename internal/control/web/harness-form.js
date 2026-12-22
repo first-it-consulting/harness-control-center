@@ -555,14 +555,31 @@ async function discard(ed) {
 // deleteAgent removes one agent, asking by name first: the form's Delete
 // button and the All agents list's row menu share this, so both ask the
 // same question and both land on the list afterwards.
+//
+// Its schedules go with it: a runner keeps its own copy of what it starts, so
+// a schedule left behind would go on starting an agent the library no longer
+// has. They go first - an agent whose schedule could not be stopped stays,
+// where a person can still find it.
 export async function deleteAgent(ui, name) {
-  if (!(await ask("Delete the agent " + name + "? Jobs that already ran are kept."))) return;
+  const { api, say, fail, refreshSidebar } = ui;
+  const got = await api("GET", "/api/schedules").catch((err) => ({ schedules: [], errors: { "The Control Center": err.message } }));
+  const mine = (got.schedules || []).filter((s) => s.harness === name);
+  const down = Object.keys(got.errors || {});
+  const n = mine.length;
+  if (!(await ask("Delete the agent " + name + "?"
+    + (n ? " Its " + (n === 1 ? "schedule is" : n + " schedules are") + " deleted with it, so nothing starts it again." : "")
+    + " Jobs that already ran are kept."
+    + (down.length ? "\n\n" + down.join(", ") + (down.length === 1 ? " does" : " do") + " not answer: a schedule there would keep starting it. Look at the Schedules page when it answers again." : ""),
+  "Delete"))) return;
   try {
-    await ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(name));
-    ui.say("Deleted " + name + ".");
+    for (const s of mine) await api("DELETE", "/api/runners/" + encodeURIComponent(s.runner) + "/schedules/" + encodeURIComponent(s.id));
+    await api("DELETE", "/api/harnesses/" + encodeURIComponent(name));
+    say("Deleted " + name + (n ? " and its " + (n === 1 ? "schedule" : n + " schedules") : "") + ".");
     location.hash = "#/agents";
+    // The sidebar and the list drop the row now, not on the next poll.
+    if (refreshSidebar) refreshSidebar();
   } catch (err) {
-    ui.fail(err);
+    fail(err);
   }
 }
 

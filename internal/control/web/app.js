@@ -23,9 +23,9 @@ import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
 import { signinPage, choosePassword, signinState, signinSettingsView } from "./signin.js";
 import { agentView, agentHash, deadLink, TAB_IDS } from "./agent.js";
-import { TERMINAL, hashParts, why } from "./states.js";
+import { TERMINAL, fitsRunner, hashParts, why } from "./states.js";
 import { resolveRoute, crumbFor } from "./router.js";
-import { ask, approvalQuestion, resumeAllBody } from "./ask.js";
+import { ask, askChoice, approvalQuestion, resumeAllBody } from "./ask.js";
 import { createNotifier } from "./notice.js";
 import { approvalKey, claim, deliverNotice, jobNews, noticeWanted, seedSeen, unseenApprovals } from "./notify.js";
 //
@@ -663,12 +663,20 @@ async function runDialog(doc) {
     say("Fix the agent first.", true);
     return;
   }
-  const usable = runners.filter((r) => r.status);
   // The form's "Runs on" already says where this goes: the dialog names
   // that runner instead of asking again, and when no reachable runner is
   // the one the form names, it says so and points back at the form instead
-  // of offering a picker.
-  const matched = usable.find((r) => r.status.target === c.target);
+  // of offering a picker. Where two fit, which one is the person's to say:
+  // taking the first would be a guess nobody sees.
+  const fits = runners.filter((r) => fitsRunner(c.target, r) && !r.status.killed);
+  let matched = fits[0];
+  if (fits.length > 1) {
+    const pick = await askChoice("Which runner should run " + c.name + "?",
+      [...fits.map((r, i) => ({ label: r.name, primary: i === 0 })), { label: "Cancel" }],
+      "Each of these can run it; it goes on the one you pick.");
+    matched = fits.find((r) => r.name === pick);
+    if (!matched) return;
+  }
   // Copying the harness's credentials to a server may need sudo there.
   const pw = h("input", { type: "password", autocomplete: "off" });
   const pwBox = h("div", { class: "notice-box", hidden: true }, h("p", {}, ""), h("label", {}, "Your password on the runner's server", pw));
@@ -711,7 +719,9 @@ async function runDialog(doc) {
     // is checked and started, saved or not.
     note: "Runs the version in this form, saved or not.",
     noRunner: matched ? null : {
-      text: "No reachable runner is the one this agent names (\"" + c.target + "\").",
+      text: runners.some((r) => fitsRunner(c.target, r))
+        ? "The runner this agent names (\"" + c.target + "\") refuses new jobs after Stop all."
+        : "No reachable runner is the one this agent names (\"" + c.target + "\").",
       linkText: "Fix it in the form",
       href: "#/harness/" + encodeURIComponent(c.name),
     },
