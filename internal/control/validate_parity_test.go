@@ -95,7 +95,11 @@ func goAcceptsPath(t *testing.T, path string, value json.RawMessage) bool {
 		"metadata":   map[string]any{"name": "parity"},
 		"spec":       map[string]any{"runtime": "claude-code", "prompt": "hi"},
 	}
-	setPath(base, strings.Split(path, "."), jsonNumber(t, value))
+	// A "[]" on any segment means "a one-element list here, judge its single
+	// element" (a host, a secret env name, a tool to install). The server
+	// addresses that element at "[0]", so the marker becomes "[0]" for matching.
+	matchPath := strings.ReplaceAll(path, "[]", "[0]")
+	setPath(base, strings.Split(path, "."), jsonValue(t, value))
 	doc, err := yaml.Marshal(base)
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +112,7 @@ func goAcceptsPath(t *testing.T, path string, value json.RawMessage) bool {
 	if perr == nil && verr == nil {
 		return true
 	}
-	if fieldErrorNamesPath(perr, path) || fieldErrorNamesPath(verr, path) {
+	if fieldErrorNamesPath(perr, matchPath) || fieldErrorNamesPath(verr, matchPath) {
 		return false
 	}
 	// An error exists but does not name this path. If the harness was judged
@@ -161,6 +165,34 @@ func fieldErrorNamesPath(err error, path string) bool {
 	return false
 }
 
+// jsonValue turns a fixture literal into a Go value that keeps its JSON type:
+// a quoted string stays a string (host names, env names, cron, durations), true
+// /false stay a bool, and anything else is a number handled by jsonNumber so it
+// marshals back as a YAML number rather than a string or "8192.0".
+func jsonValue(t *testing.T, raw json.RawMessage) any {
+	t.Helper()
+	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return nil
+	}
+	switch s[0] {
+	case '"':
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			t.Fatal(err)
+		}
+		return str
+	case 't', 'f':
+		var b bool
+		if err := json.Unmarshal(raw, &b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	default:
+		return jsonNumber(t, raw)
+	}
+}
+
 // jsonNumber turns a JSON literal into an int64 or float64 so it marshals back
 // as a YAML number, not a string.
 func jsonNumber(t *testing.T, raw json.RawMessage) any {
@@ -180,10 +212,25 @@ func jsonNumber(t *testing.T, raw json.RawMessage) any {
 	return n
 }
 
-// setPath writes a value into a nested map, creating the maps along the way.
+// setPath writes a value into a nested map, creating the maps along the way. A
+// key ending in "[]" is a one-element list at that level: "…egress[].host"
+// builds egress: [ { host: value } ], and a trailing "…install[]" with a string
+// value builds install: [ value ] (the value is the list element itself).
 func setPath(m map[string]any, keys []string, value any) {
 	for i, k := range keys {
-		if i == len(keys)-1 {
+		last := i == len(keys)-1
+		if list := strings.HasSuffix(k, "[]"); list {
+			name := strings.TrimSuffix(k, "[]")
+			if last {
+				m[name] = []any{value}
+				return
+			}
+			elem := map[string]any{}
+			m[name] = []any{elem}
+			m = elem
+			continue
+		}
+		if last {
 			m[k] = value
 			return
 		}
@@ -207,9 +254,9 @@ func jsCheckNumbers(t *testing.T, node string, casesJSON []byte) []bool {
 	url := "file:///" + strings.TrimPrefix(filepath.ToSlash(abs), "/")
 	dir := t.TempDir()
 	src := fmt.Sprintf(`
-import { checkNumber } from %q;
+import { check } from %q;
 const cases = %s;
-console.log(JSON.stringify(cases.map((c) => checkNumber(c.path, c.value) === null)));
+console.log(JSON.stringify(cases.map((c) => check(c.path, c.value) === null)));
 `, url, string(casesJSON))
 	file := filepath.Join(dir, "check.mjs")
 	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
