@@ -479,7 +479,7 @@ export async function harnessPage(ui, name, tab0) {
               h("div", { class: "row" },
                 h("label", {}, "Effort", effortSel,
                   h("span", { class: "note" },
-                    "How hard the model works per answer. The runtime decides when this is left alone.")),
+                    "Set as CLAUDE_CODE_EFFORT_LEVEL for Claude Code; whether a local model uses it depends on the model.")),
                 h("label", {}, "Thinking budget (tokens)", input,
                   h("span", { class: "note" },
                     "Hard cap per answer. 0 = no cap. (At Anthropic's API Claude Code decides.)"))))),

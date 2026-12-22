@@ -85,3 +85,8 @@ default* budget only to endpoints that are not Anthropic's
   models.
 - Whether a local model honours `output_config.effort` at all, and what
   Claude Code does with `MAX_THINKING_TOKENS` on one.
+- Whether Claude Code puts the level on the wire at all for an endpoint that
+  is not Anthropic's. The guest sets `CLAUDE_CODE_EFFORT_LEVEL` and the agent
+  prints it back, which is verified; what the program then sends in the
+  messages body was not observed, because the egress proxy logs no request
+  bodies. The UI hint therefore states only the verified half.
