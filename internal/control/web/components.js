@@ -191,6 +191,9 @@ export function rowMenu(h, name, items, opts) {
       kids.push(h("button", {
         class: "row-menu-item" + (it.danger ? " danger" : ""), type: "button", role: "menuitem",
         ...(it.disabled ? { disabled: "" } : {}),
+        // A disabled item wears the reason on its face: the shape of the
+        // future action without the reason is a dead end.
+        ...(it.title ? { title: it.title } : {}),
         onclick: () => { if (it.disabled) return; close(); it.fn(); },
       }, it.icon ? icon(it.icon, "row-menu-ico") : null, h("span", {}, it.label)));
     }

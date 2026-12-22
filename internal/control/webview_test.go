@@ -5944,15 +5944,14 @@ await settle();
 const versPanel = panel(2);
 if (!byTag(settings, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the settings card's newest wears no green text: " + settings.textContent);
 if (byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the settings card's newest still wears a pill");
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no pill: " + versPanel.textContent);
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "update ready")) throw new Error("the versions tab's behind row wears no update-ready pill");
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no muted newest: " + versPanel.textContent);
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "ready")) throw new Error("the versions tab's healthy row wears no ready pill: " + versPanel.textContent);
+if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && (x.textContent === "update ready" || x.textContent === "newest"))) throw new Error("the State column repeats the Update column: " + versPanel.textContent);
 const updMenus = byTag(versPanel, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
-updMenus[1].click();
-const updItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-const upd = updItems.find((b) => (b.textContent || "").startsWith("↑ Update to"));
-if (!upd) throw new Error("the runner behind the newest wears no Update item: " + versPanel.textContent);
-if (upd.getAttribute("disabled") !== null) throw new Error("the Update item is not live");
+const upd = byTag(versPanel, "button").find((b) => /update/i.test(b.textContent || ""));
+if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
+if (upd.getAttribute("disabled") !== null) throw new Error("the Update button is not live");
 console.log("OK");
 `
 
@@ -5986,6 +5985,10 @@ const append = (el, kids) => {
     el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
   }
 };
+// The dialog the delete asks through: the stub's default answers null, and
+// a page that asks must be given one to ask into.
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
 const cat = {
   harnesses: [
     {
@@ -6008,8 +6011,14 @@ const api = async (method, path, body) => {
   ];
   if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
   if (path === "/api/harness-catalog/claude-code/update" && method === "POST") { globalThis.__upd = body; return {}; }
+  if (/^\/api\/runners\/[^/]+\/images\/[^/]+\/kept$/.test(path)) return [
+    { version: "2.1.309", size: 1200000000, builtAt: "2026-12-20T10:00:00Z" },
+    { version: "2.1.310", current: true, size: 1300000000 },
+  ];
+  if (method === "DELETE" && /\/kept\//.test(path)) { globalThis.__del = path; return { freed: 1200000000 }; }
   throw new Error("unexpected call " + method + " " + path);
 };
+globalThis.onShowModal = (d) => { globalThis.__dialog = d; };
 const ui = {
   h, api,
   set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
@@ -6051,8 +6060,9 @@ if (!hasText(versions, "Checks start in a later release.")) throw new Error("the
 if (!hasText(versions, "This Mac")) throw new Error("the local row does not wear its kind");
 if (!hasText(versions, "Linux")) throw new Error("the ssh row does not wear its kind");
 const pills = byTag(versions, "span").filter((x) => cls(x).includes("pill"));
-if (!pills.some((x) => x.textContent === "newest")) throw new Error("the newest row wears no newest pill");
-if (!pills.some((x) => x.textContent === "update ready")) throw new Error("the runner behind wears no update-ready pill");
+if (!byTag(versions, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row wears no muted newest: " + versions.textContent);
+if (!pills.some((x) => x.textContent === "ready")) throw new Error("the healthy rows wear no ready pill: " + versions.textContent);
+if (pills.some((x) => x.textContent === "update ready" || x.textContent === "newest")) throw new Error("the State column repeats the Update column: " + versions.textContent);
 // The ⋯ menu: a bordered square button per row; the newest row offers no
 // update, the row behind offers it disabled until phase 3, and the image
 // details are live on both.
@@ -6060,34 +6070,57 @@ const menus = byTag(versions, "button").filter((b) => (b.getAttribute("aria-labe
 if (menus.length !== 3) throw new Error("the rows wear " + menus.length + " menus, not 3");
 // The row with a build in flight wears the phase and the minutes.
 if (!pills.some((x) => x.textContent === "building")) throw new Error("the updating row wears no building pill");
-if (!hasText(versions, "building · fetching packages · 5 min")) throw new Error("the building row does not wear phase and minutes: " + versions.textContent);
+if (!hasText(versions, "fetching packages · 5 min")) throw new Error("the building row does not wear phase and minutes: " + versions.textContent);
 // The update log names who moved the image, when, from which to which.
 if (!hasText(versions, "Update log")) throw new Error("the tab has no update log");
 if (!hasText(versions, "codex")) throw new Error("the update log does not name who: " + versions.textContent);
 if (!hasText(versions, "2.1.353 → 2.1.352")) throw new Error("the update log does not name the move: " + versions.textContent);
 if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
+// The update is a button in the row: the newest row wears none, the two
+// rows behind wear one each.
+const updateBtns = byTag(versions, "button").filter((b) => /update/i.test(b.textContent || ""));
+if (updateBtns.length !== 1) throw new Error("the rows wear " + updateBtns.length + " update buttons, not 1: the newest and the building rows wear none");
 menus[0].click();
 const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (newestItems.length !== 2) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 2");
-if (newestItems.some((b) => (b.textContent || "").startsWith("↑ Update to"))) throw new Error("the newest row still offers an update");
+if (newestItems.length !== 3) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 3");
+if (!newestItems[2].textContent.includes("Delete old versions…")) throw new Error("the menu has no delete: " + newestItems[2].textContent);
+if (newestItems[2].getAttribute("disabled") === null) throw new Error("the delete of a row with nothing kept is not disabled");
+// The row behind keeps an older image: its delete is live, and asking
+// names the version and the space the delete frees.
 menus[1].click();
 const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (items.length !== 4) throw new Error("the menu wears " + items.length + " items, not 4");
-if (!items[0].textContent.includes("Update to 2.1.353")) throw new Error("the menu does not offer the update: " + items[0].textContent);
-if (items[0].getAttribute("disabled") !== null) throw new Error("the update item is not live");
-if (!items[1].textContent.includes("Roll back to 2.1.309")) throw new Error("the menu does not name the roll back: " + items[1].textContent);
-if (items[1].getAttribute("disabled") !== null) throw new Error("the roll back is not live");
-if (!items[3].textContent.includes("Show image details")) throw new Error("the menu has no image details");
-if (items[3].getAttribute("disabled") !== null) throw new Error("the image details are disabled");
-items[1].click();
+if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");
+if (items[2].getAttribute("disabled") !== null) throw new Error("the delete is not live on a row that keeps an older image");
+items[2].click();
+await settle();
+const dlg = globalThis.__dialog;
+if (!dlg || !dlg.textContent.includes("2.1.309")) throw new Error("the delete does not name the version: " + (dlg && dlg.textContent));
+if (!dlg.textContent.includes("1.2 GB")) throw new Error("the delete does not name the space: " + (dlg && dlg.textContent));
+const keep = byTag(dlg, "button").find((b) => (b.textContent || "") === "Keep");
+if (!keep) throw new Error("the delete dialog has no way to keep");
+keep.click();
+// The roll back lives under the row, behind the toggle.
+const toggle = byTag(versions, "button").find((b) => (b.textContent || "").startsWith("▸"));
+if (!toggle) throw new Error("the row with an older image wears no toggle");
+toggle.click();
+await settle();
+const back = byTag(versions, "button").find((b) => (b.textContent || "") === "Roll back");
+if (!back) throw new Error("the expanded row has no roll back: " + versions.textContent);
+back.click();
 await settle();
 if (!globalThis.__upd || globalThis.__upd.action !== "rollback" || globalThis.__upd.runner !== "hcc-dev") {
   throw new Error("the roll back asked for " + JSON.stringify(globalThis.__upd));
 }
-menus[2].click();
+// The updating row wears no update button, and its delete waits on the
+// build and says so.
+const menus2 = byTag(versions, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
+if (updateBtns.length !== 1) throw new Error("the updating row grew an update button");
+menus2[2].click();
 const p2items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (p2items.length !== 4) throw new Error("the updating row's menu wears " + p2items.length + " items, not 4");
-if (!p2items[1].textContent.includes("Roll back to 2.1.353")) throw new Error("the updating row does not name its roll back: " + p2items[1].textContent);
+if (p2items[2].getAttribute("disabled") === null) throw new Error("the updating row's delete is not disabled");
+if ((p2items[2].getAttribute("title") || "").indexOf("building") < 0) {
+  throw new Error("the updating row's delete does not say why: " + p2items[2].getAttribute("title"));
+}
 // The what-an-update-does box at the bottom, and the old one gone.
 if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");
 if (hasText(versions, "Updating a harness")) throw new Error("the old update box is still there");
@@ -6101,6 +6134,282 @@ const deep = globalThis.__page;
 if (!deep) throw new Error("the deep link showed no page");
 if (deep.childNodes[1].hidden !== true) throw new Error("the Settings panel is showing on a Versions deep link");
 if (deep.childNodes[2].hidden !== false) throw new Error("a Versions deep link did not open Versions");
+console.log("OK");
+`
+
+// TestHarnessVersionsLegacyImageOffersUpdate checks the row of an image
+// built before versions were recorded: the plain line that says why it has
+// no version, and an Update in its ⋯ menu. The image has no version to
+// compare against, so an update is always available for it - even when the
+// registry cannot be reached to name the version - and the row must not
+// claim to be the newest.
+func TestHarnessVersionsLegacyImageOffersUpdate(t *testing.T) {
+	runViewTest(t, harnessLegacyVersionsBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessLegacyVersionsBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: [{ runner: "local", image: "claude-code", version: "", manifest: false }],
+    },
+  ],
+};
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local" } }];
+  if (path === "/api/harness-registry/claude-code") throw new Error("registry unreachable");
+  if (path === "/api/harness-catalog/claude-code/update" && method === "POST") { globalThis.__upd = body; return {}; }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (!hasText(versions, "unknown (built before versions were recorded)")) {
+  throw new Error("the legacy row does not say why it has no version: " + versions.textContent);
+}
+if (!hasText(versions, "Newest release: not reachable")) {
+  throw new Error("the unreachable registry is not said: " + versions.textContent);
+}
+if (byTag(versions, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) {
+  throw new Error("the legacy row claims to be the newest: " + versions.textContent);
+}
+const upd = byTag(versions, "button").find((b) => /update/i.test(b.textContent || ""));
+if (!upd) throw new Error("the legacy row offers no update: " + versions.textContent);
+if (upd.getAttribute("disabled") !== null) throw new Error("the update is not live");
+upd.click();
+await settle();
+if (!globalThis.__upd || globalThis.__upd.runner !== "local") {
+  throw new Error("the update asked for " + JSON.stringify(globalThis.__upd));
+}
+console.log("OK");
+`
+
+// TestHarnessVersionsLeavesBuildingWhenTheRunnerFails checks the Versions
+// page follows the runner while an update is in flight, without a reload:
+// building gives way to failed and its reason, and then to the state the
+// runner reports when the build ends. The page re-reads the runners every
+// couple of seconds while any row builds, and stops when nothing builds.
+func TestHarnessVersionsLeavesBuildingWhenTheRunnerFails(t *testing.T) {
+	runViewTest(t, harnessVersionsFailBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessVersionsFailBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: [{ runner: "doomed", image: "claude-code", version: "2.1.352" },
+        { runner: "happy", image: "claude-code", version: "2.1.352" }],
+    },
+  ],
+};
+// Each runner builds once: "doomed" fails, "happy" ends ready. The page
+// must follow both without a reload.
+const reads = { doomed: 0, happy: 0 };
+const upd = (state) => state === "building"
+  ? { state: "building", phase: "fetching packages", at: new Date().toISOString() }
+  : state === "failed"
+    ? { state: "failed", detail: "docker was not found on the runner's PATH", at: new Date().toISOString() }
+    : { state: "ready", at: new Date().toISOString() };
+const stateOf = (name) => {
+  reads[name]++;
+  if (name === "doomed") return reads[name] === 1 ? "building" : "failed";
+  return reads[name] === 1 ? "building" : "ready";
+};
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") {
+    return ["doomed", "happy"].map((name) => ({
+      name, status: { target: "local", harnessUpdates: { "claude-code": upd(stateOf(name)) } },
+    }));
+  }
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (!hasText(versions, "building")) throw new Error("the row does not wear building: " + versions.textContent);
+if (!hasText(versions, "fetching packages")) throw new Error("the building row wears no phase: " + versions.textContent);
+if (!/fetching packages · \d+ s/.test(versions.textContent)) throw new Error("the first minute does not count in seconds: " + versions.textContent);
+// The runner reports failed on the next read; the page must follow.
+const wait = async (want, re) => {
+  for (let i = 0; i < 80; i++) {
+    const text = versions.textContent;
+    if (want(text)) return text;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("the page never reached " + re + ": " + versions.textContent);
+};
+await wait((t) => t.includes("failed") && t.includes("docker was not found on the runner's PATH"), "failed");
+// Then the other build ends and the runner reports ready; the page must
+// follow it without a reload, and no row may still wear building.
+await wait((t) => t.includes("ready") && !t.includes("building"), "ready");
+console.log("OK");
+`
+
+// TestHarnessVersionsPollStopsWithThePage checks the poll does not outlive
+// the view that armed it: once the page is off the document, no further
+// read of the runners happens.
+func TestHarnessVersionsPollStopsWithThePage(t *testing.T) {
+	runViewTest(t, harnessVersionsDetachBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessVersionsDetachBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.352" }],
+    },
+  ],
+};
+let reads = 0;
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") {
+    reads++;
+    return [{ name: "local", status: { target: "local", harnessUpdates: { "claude-code": {
+      state: "building", phase: "fetching packages", at: new Date().toISOString() } } } }];
+  }
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (!hasText(versions, "building")) throw new Error("the row does not wear building: " + versions.textContent);
+// The page leaves the document: the poll must stop with it.
+Object.defineProperty(versions, "isConnected", { value: false, configurable: true });
+await new Promise((r) => setTimeout(r, 3000));
+if (reads !== 1) throw new Error("the poll outlived the page: " + reads + " reads");
 console.log("OK");
 `
 
@@ -17982,9 +18291,10 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		`if (by === "owner") return "you";`,
 		`return by || "runner API";`,
 		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
-		// A failed update offers its retry, and wears the cache count.
-		`(updateOf(v) || {}).state === "failed"`,
-		`{ label: "Retry update", fn: () => startUpdate(v.runner) }`,
+		// A failed update offers its retry in the row's button, and the
+		// state wears the cache count.
+		`u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update"`,
+		`class: "button primary versions-update"`,
 		`u.cached.replace(/^cache: /, "")`,
 		// An image built before versions were recorded wears "unknown" and
 		// says why, instead of an empty cell.
