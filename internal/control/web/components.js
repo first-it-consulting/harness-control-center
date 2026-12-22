@@ -295,7 +295,7 @@ export function saveBar(h, opts) {
   function paint() {
     save.disabled = state !== "dirty" || blocked;
     discard.hidden = state !== "dirty";
-    note.textContent = state === "dirty" ? "Unsaved changes"
+    note.textContent = state === "dirty" ? (blocked ? "Fix the marked fields to save" : "Unsaved changes")
       : state === "saved" ? "✓ Saved"
         : (opts.cleanNote || "Nothing to save yet.");
     note.className = "save-note" + (state === "dirty" ? " warn" : state === "saved" ? " ok" : "");

@@ -8,19 +8,7 @@
 import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar, rowMenu } from "./components.js";
 import { fmtNumber, numEngine, plural } from "./format.js";
 import { EFFORT_LEVELS } from "./levels.js";
-
-// MIN_THINKING and MAX_THINKING are the bounds the Control Center holds a
-// budget to (spec.MinThinkingTokens .. spec.MaxThinkingTokens). 0 means no
-// cap. They are repeated here so the page can refuse a value the server
-// would refuse before it sends it, and say the bound in the person's words.
-const MIN_THINKING = 1024;
-const MAX_THINKING = 262144;
-
-// MAX_TURNS is spec.MaxTurns, repeated here for the same reason as the
-// thinking bounds: the page refuses what the server would refuse, and says
-// the bound in the person's words. The effort levels live in levels.js,
-// shared with the agent's override.
-const MAX_TURNS = 1000;
+import { formCheck, parseNumber } from "./validate.js";
 
 // PUBLISHER names who makes each harness, for the quiet line under its
 // name. The catalogue does not carry it, and only the harnesses that run
@@ -256,13 +244,6 @@ export async function harnessesView(ui) {
   await page.reload();
 }
 
-// MIN_OUTPUT and MAX_OUTPUT are the bounds the Control Center holds an
-// output cap to (spec.MinOutputTokens .. spec.MaxOutputTokens). 0 means the
-// model decides. They are repeated here so the page can refuse a value the
-// server would refuse before it sends it.
-const MIN_OUTPUT = 1024;
-const MAX_OUTPUT = 262144;
-
 // harnessPage is one harness's page: the Settings tab (the thinking budget
 // and the output cap every agent starts from, and what changing them does
 // and does not do), the Versions tab (the version each runner carries,
@@ -363,151 +344,86 @@ export async function harnessPage(ui, name, tab0) {
     let savedEffort = hs.effort || "";
     let savedTurns = hs.maxTurns || 0;
     const problem = h("div", {});
-    const input = h("input", {
-      // A grouped number needs a text field: <input type="number"> rejects
-      // "8,000" and shows nothing at all.
-      type: "text", inputmode: "numeric",
-      value: saved ? fmtNumber(saved) : "",
-      // The bound is checked as it is typed, not only on Save: a value the
-      // server would refuse says so on the spot, in the person's words.
-      oninput: () => {
-        bar.setDirty(true);
-        const r = readBudget();
-        const o = readOutput();
-        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
-        else set(problem);
-      },
-    });
-    const effortSel = h("select", {},
-      [["", "the runtime decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
+    // numField is one number of the form: a text box, because a number box
+    // keeps "" for a letter while it shows the letter; its own error line
+    // under it, read as it is typed; and what it would save. empty is what a
+    // blank field means: a number, or the sentence that asks for one.
+    const fields = [];
+    // Said, never enforced: so low a limit stops almost every task.
+    const turnsHint = h("span", { class: "field-hint", hidden: !(savedTurns === 1 || savedTurns === 2) }, "Few tasks finish in so few turns.");
+    const numField = (path, value, empty, attrs) => {
+      const err = h("p", { class: "field-error", hidden: true });
+      const f = {
+        err,
+        el: h("input", { type: "text", inputmode: "numeric", autocomplete: "off", ...attrs, oninput: () => { bar.setDirty(true); check(); } }),
+        problem: () => (f.el.value.trim() === "" ? (typeof empty === "string" ? empty : null) : formCheck(path, f.el.value)),
+        value: () => (f.el.value.trim() === "" ? empty : parseNumber(path, f.el.value)),
+        show: (n) => { f.el.value = n || typeof empty === "string" ? fmtNumber(n) : ""; },
+      };
+      f.show(value);
+      fields.push(f);
+      return f;
+    };
+    const check = () => {
+      let bad = 0;
+      for (const f of fields) {
+        const why = f.problem();
+        f.err.textContent = why || "";
+        f.err.hidden = !why;
+        f.el.classList.toggle("invalid", Boolean(why));
+        f.el.setAttribute("aria-invalid", why ? "true" : "false");
+        if (why) bad++;
+      }
+      turnsHint.hidden = !(turnsF.value() === 1 || turnsF.value() === 2);
+      bar.setBlocked(bad > 0);
+      return bad === 0;
+    };
+    const budgetF = numField("spec.model.thinkingTokens", saved, "enter a number, or 0 for no cap");
+    const turnsF = numField("spec.budget.maxTurns", savedTurns, "enter a number, or 0 for no limit");
+    const outF = numField("spec.model.maxOutputTokens", savedOut, 0, { placeholder: fmtNumber(32000) });
+    const effortSel = h("select", { onchange: () => bar.setDirty(true) },
+      [["", "not set – " + (hs.displayName || hs.name) + " decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
         .map(([v, l]) => h("option", { value: v, selected: v === (hs.effort || "") }, l)));
-    // A gentle, non-blocking note when the limit is so low almost nothing
-    // finishes in time. It never blocks saving.
-    const turnsHint = h("span", { class: "field-hint", hidden: true }, "Few tasks finish in so few turns.");
-    const turnsInput = h("input", {
-      type: "number", min: "0", max: String(MAX_TURNS), step: "1",
-      value: String(hs.maxTurns || 0),
-      oninput: () => {
-        bar.setDirty(true);
-        const v = Number(String(turnsInput.value).trim());
-        turnsHint.hidden = !(v === 1 || v === 2);
-        const t = readTurns();
-        if (t.error) set(problem, h("div", { class: "error-box" }, t.error));
-        else set(problem);
-      },
-    });
-    {
-      const v = Number(String(hs.maxTurns || 0));
-      turnsHint.hidden = !(v === 1 || v === 2);
-    }
-    const outInput = h("input", {
-      type: "text", inputmode: "numeric",
-      value: savedOut ? fmtNumber(savedOut) : "",
-      placeholder: fmtNumber(32000),
-      oninput: () => {
-        bar.setDirty(true);
-        const r = readBudget();
-        const o = readOutput();
-        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
-        else set(problem);
-      },
-    });
     const bar = saveBar(h, {
       saveLabel: "Save",
       cleanNote: "Changes apply to the next run of " + plural((hs.agents || []).length, "agent")
         + ". Schedules pick it up when re-saved.",
       onSave: () => save(),
       onDiscard: () => {
-        input.value = saved ? fmtNumber(saved) : "";
-        outInput.value = savedOut ? fmtNumber(savedOut) : "";
+        budgetF.show(saved);
+        outF.show(savedOut);
+        turnsF.show(savedTurns);
         effortSel.value = savedEffort;
-        turnsInput.value = String(savedTurns);
-        turnsHint.hidden = !(savedTurns === 1 || savedTurns === 2);
+        check();
         bar.setDirty(false);
         set(problem);
       },
     });
 
-    // readBudget and readOutput answer { value } or { error }: a lever is a
-    // whole number of tokens, 0 for the model's own decision, or inside the
-    // bounds the server holds.
-    // A grouped number ("8,000") reads back as the number it shows.
-    const plain = (v) => String(v).replace(/,/g, "").trim();
-    function readBudget() {
-      const raw = plain(input.value);
-      if (raw === "") return { error: "Enter a thinking budget, or 0 for no cap." };
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) {
-        return { error: "The thinking budget is a whole number of tokens, or 0 for no cap." };
-      }
-      if (n !== 0 && (n < MIN_THINKING || n > MAX_THINKING)) {
-        return {
-          error: "The thinking budget is 0 (no cap) or between "
-            + fmtNumber(MIN_THINKING) + " and " + fmtNumber(MAX_THINKING) + " tokens.",
-        };
-      }
-      return { value: n };
-    }
-    function readEffort() {
-      // An empty choice is the runtime's own decision, stored as "".
-      return EFFORT_LEVELS.includes(effortSel.value) ? { value: effortSel.value } : { value: "" };
-    }
-    function readTurns() {
-      const raw = String(turnsInput.value).trim();
-      if (raw === "") return { error: "Enter a turn limit, or 0 for no limit." };
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) {
-        return { error: "The turn limit is a whole number of agent turns, or 0 for no limit." };
-      }
-      if (n !== 0 && (n < 1 || n > MAX_TURNS)) {
-        return { error: "The turn limit is 0 (no limit) or between 1 and " + fmtNumber(MAX_TURNS) + "." };
-      }
-      return { value: n };
-    }
-    function readOutput() {
-      const raw = plain(outInput.value);
-      // An empty field is the default, as the placeholder says: it stores 0.
-      if (raw === "") return { value: 0 };
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) {
-        return { error: "The output cap is a whole number of tokens, or 0 for the model's own." };
-      }
-      if (n !== 0 && (n < MIN_OUTPUT || n > MAX_OUTPUT)) {
-        return {
-          error: "The output cap is 0 (the model decides) or between "
-            + fmtNumber(MIN_OUTPUT) + " and " + fmtNumber(MAX_OUTPUT) + " tokens.",
-        };
-      }
-      return { value: n };
-    }
-
     async function save() {
       set(problem);
-      const r = readBudget();
-      const o = readOutput();
-      const e = readEffort();
-      const t = readTurns();
-      if (r.error || o.error || t.error) {
-        set(problem, h("div", { class: "error-box" }, r.error || o.error || t.error));
-        return;
-      }
+      if (!check()) return;
+      // An empty choice is the runtime's own decision, stored as "".
+      const next = {
+        thinkingTokens: budgetF.value(), maxOutputTokens: outF.value(), maxTurns: turnsF.value(),
+        effort: EFFORT_LEVELS.includes(effortSel.value) ? effortSel.value : "",
+      };
       try {
-        await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name),
-          { thinkingTokens: r.value, maxOutputTokens: o.value, maxTurns: t.value, effort: e.value });
+        await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name), next);
       } catch (err) {
         const errs = (err.data && err.data.errors) || [err.message];
         set(problem, h("div", { class: "error-box" }, errs.join("; ")));
         return;
       }
-      saved = r.value;
-      savedOut = o.value;
-      savedEffort = e.value;
-      savedTurns = t.value;
-      page.harness.thinkingTokens = r.value;
-      page.harness.maxOutputTokens = o.value;
-      page.harness.effort = e.value;
-      page.harness.maxTurns = t.value;
-      outInput.value = savedOut ? fmtNumber(savedOut) : "";
+      saved = next.thinkingTokens;
+      savedOut = next.maxOutputTokens;
+      savedEffort = next.effort;
+      savedTurns = next.maxTurns;
+      Object.assign(page.harness, next);
+      // The fields show what was saved, grouped.
+      budgetF.show(saved);
+      outF.show(savedOut);
+      turnsF.show(savedTurns);
       bar.setSaved();
       say("Saved " + (page.harness.displayName || page.name) + ".");
     }
@@ -535,7 +451,7 @@ export async function harnessPage(ui, name, tab0) {
                 h("label", {}, "Effort", effortSel,
                   h("span", { class: "note" },
                     "Set as CLAUDE_CODE_EFFORT_LEVEL for Claude Code; whether a local model uses it depends on the model.")),
-                h("label", {}, "Thinking budget (tokens)", input,
+                h("label", {}, "Thinking budget (tokens)", budgetF.el, budgetF.err,
                   h("span", { class: "note" },
                     "Hard cap per answer. 0 = no cap. (At Anthropic's API Claude Code decides.)"))))),
           h("div", { class: "card" },
@@ -544,10 +460,10 @@ export async function harnessPage(ui, name, tab0) {
               h("span", { class: "muted small" }, "defaults for every agent")),
             h("div", { class: "form-stack" },
               h("div", { class: "row" },
-                h("label", {}, "Max turns", turnsInput, turnsHint,
+                h("label", {}, "Max turns", turnsF.el, turnsF.err, turnsHint,
                   h("span", { class: "note" },
                     "Each tool call takes a turn, and so does the final answer: a task with two tool calls needs at least 3. 0 means no limit.")),
-                h("label", {}, "Output per answer (tokens)", outInput,
+                h("label", {}, "Output per answer (tokens)", outF.el, outF.err,
                   h("span", { class: "note" },
                     "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),
           // The refusal sits under the fields it came from, not below the

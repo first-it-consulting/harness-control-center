@@ -5862,12 +5862,35 @@ if (!said.some((t) => t.indexOf("Claude Code") >= 0)) throw new Error("the save 
 budgetInput().value = "500";
 budgetInput().fire("input");
 await settle();
-const liveErr = byTag(panel(1), "div").find((d) => cls(d).includes("error-box"));
-if (!liveErr) throw new Error("typing an out-of-bound budget shows no error until Save");
-if (!hasText(liveErr, "1,024")) throw new Error("the live error does not name the bound: " + liveErr.textContent);
+// Every number field refuses what is not a plain number in range, under the
+// field itself, and nothing is saved while it does.
+const errOf = (name) => {
+  const l = byTag(panel(1), "label").find((x) => String((x.childNodes[0] && x.childNodes[0].textContent) || "").trim() === name);
+  const e = byTag(l, "p").find((p) => cls(p).includes("field-error"));
+  return e && !e.hidden ? e.textContent : "";
+};
+if (!errOf("Thinking budget (tokens)").includes("1,024")) throw new Error("the live error does not name the bound: " + errOf("Thinking budget (tokens)"));
 saveBtn().click();
 await settle();
 if (puts.length !== 1) throw new Error("the out-of-bound budget saved");
+budgetInput().value = "6000";
+budgetInput().fire("input");
+for (const name of ["Thinking budget (tokens)", "Max turns", "Output per answer (tokens)"]) {
+  const f = fieldOf(name);
+  const was = f.value;
+  if (f.getAttribute("type") === "number") throw new Error(name + " is a number box: it hides a letter from the form");
+  for (const v of ["e", "1e3", "1.5", "-1", "abc", "0x10", "8,00", "999999999"]) {
+    f.value = v;
+    f.fire("input");
+    if (!errOf(name)) throw new Error(name + " takes " + v);
+    saveBtn().click();
+    await settle();
+    if (puts.length !== 1) throw new Error(name + " saved with " + v + " in it: " + JSON.stringify(puts[puts.length - 1]));
+  }
+  f.value = was;
+  f.fire("input");
+  if (errOf(name)) throw new Error(name + " keeps its error on " + was + ": " + errOf(name));
+}
 
 // The tabs: Settings, Versions with its amber update count, Used by (N).
 const tabBtns = byTag(root, "button").filter((b) => cls(b).includes("tab"));
@@ -5898,6 +5921,14 @@ if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTo
   || puts[1].effort !== "high" || puts[1].maxTurns !== 25) {
   throw new Error("the save did not write both levers: " + JSON.stringify(puts[puts.length - 1]));
 }
+
+// Effort alone is a change: a choice that did not arm Save could not be kept.
+effortSel.value = "low";
+effortSel.fire("change");
+saveBtn().click();
+await settle();
+if (puts.length !== 3 || puts[2].effort !== "low") throw new Error("changing only the effort does not save: " + JSON.stringify(puts[puts.length - 1]));
+puts.length = 2;
 
 // An empty output field is the default: it saves as 0, and the field wears
 // the placeholder again after the save.
