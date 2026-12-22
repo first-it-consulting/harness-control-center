@@ -247,7 +247,7 @@ func TestResultsCommand(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("run: exit %d\n%s\n%s", code, out, errOut)
 	}
-	if !strings.Contains(out, "Results: 1 files, 3 bytes.") || !strings.Contains(out, "hcc results job-") {
+	if !strings.Contains(out, "Artifacts: 1 files, 3 bytes.") || !strings.Contains(out, "hcc results job-") {
 		t.Errorf("run output lacks the results:\n%s", out)
 	}
 	if strings.Contains(out, "\x1b") {

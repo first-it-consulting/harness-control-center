@@ -226,7 +226,7 @@ export function settingsCards(ui, r, v, done) {
           field(h, "Plugin VMs at once", "plugins run in VMs of their own", f.maxPluginVMs),
           field(h, "Largest disk per agent", "reserved for each job", f.maxDiskMiB, "MiB")),
         card(h, title("Finished jobs", "how long its history stays"),
-          field(h, "Keep at most", "jobs, with their logs and results", f.retentionJobs),
+          field(h, "Keep at most", "jobs, with their logs and artifacts", f.retentionJobs),
           field(h, "Keep for", "e.g. 720h (30 days), at least 1h", f.retentionAge)),
         card(h, title("Waiting for people", "what happens when nobody answers"),
           field(h, "An approval waits for", "then the request is denied (1m to 24h)", f.approvalTimeout),

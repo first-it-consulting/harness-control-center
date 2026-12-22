@@ -165,7 +165,7 @@ export async function jobsView(ui, filter, runnerParam) {
   // the same call the agent page asks, so the act means the same from here
   // as from there, and the list repaints from the runner's answer.
   async function endSession(j) {
-    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
+    if (!(await ask("End this session? The agent is closed and the job finishes with its artifacts."))) return;
     try {
       await api("POST", apiPath(j) + "/end");
       say("The session is ending.");
@@ -233,7 +233,7 @@ export async function jobsView(ui, filter, runnerParam) {
             }, fmtUsage(j.usage))),
       },
       {
-        key: "results", label: "Results", sortable: true,
+        key: "results", label: "Artifacts", sortable: true,
         sortValue: (j) => (j.results ? j.results.files : 0),
         render: (j) => (j.results && j.results.files > 0
           ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))

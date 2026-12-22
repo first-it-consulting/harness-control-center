@@ -159,7 +159,7 @@ export function sessionView(deps, jobPath, job, opts) {
     if (state === "running") {
       pick = await endTurnChoice();
     } else {
-      pick = (await ask("End this session? The agent is closed and the job finishes with its results.")) ? "end" : "Cancel";
+      pick = (await ask("End this session? The agent is closed and the job finishes with its artifacts.")) ? "end" : "Cancel";
     }
     if (pick === null || pick === "Cancel") return;
     try {

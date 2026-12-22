@@ -1141,7 +1141,7 @@ function limits(ed) {
           help(h, "How many processor cores the sandbox gets. A runner with fewer cores than this cannot take the job.")),
         h("label", {}, "Memory", select(ed, "spec.sandbox.memoryMiB", [["", "Default (" + l.defaults.memoryMiB + " MiB)"], ...MEMORY.map((m) => [m, m >= 1024 ? m / 1024 + " GiB" : m + " MiB"])]),
           help(h, "How much memory the sandbox has. A job that needs more than this fails.")),
-        h("label", {}, "Results it can hand back (MiB)", number(ed, "spec.sandbox.diskMiB", { min: "256", max: String(l.maxDiskMiB), step: "1", placeholder: String(l.defaults.diskMiB) }),
+        h("label", {}, "Artifacts it can hand back (MiB)", number(ed, "spec.sandbox.diskMiB", { min: "256", max: String(l.maxDiskMiB), step: "1", placeholder: String(l.defaults.diskMiB) }),
           help(h, "Files the agent leaves in its work folder are returned when it finishes, up to this size.")))),
   ];
 }

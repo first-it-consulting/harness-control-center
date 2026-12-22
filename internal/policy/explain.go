@@ -362,7 +362,7 @@ func (e *Engine) Explain() []string {
 		}
 		lines = append(lines, "Stops after "+turns+", whatever it has done by then.")
 	}
-	lines = append(lines, fmt.Sprintf("When it finishes, it can hand back up to %s MiB of files (plain files and folders only; nothing else is kept).",
+	lines = append(lines, fmt.Sprintf("When it finishes, it can hand back up to %s MiB of artifacts (plain files and folders only; nothing else is kept).",
 		groupDigits(int64(s.Sandbox.DiskMiB))))
 
 	if m := s.Model; m != nil {

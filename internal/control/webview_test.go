@@ -3640,7 +3640,7 @@ for (const [k, word] of Object.entries(SAID)) {
 // tip hands the sentence to all three: title for the mouse, a described-by
 // tooltip for the reader, and a bubble for the keyboard.
 const host = document.createElement("span");
-tip(host, "It finished and its results were kept.");
+tip(host, "It finished and its artifacts were kept.");
 if (!host.getAttribute("title")) throw new Error("tip set no title");
 const described = host.getAttribute("aria-describedby");
 if (!described) throw new Error("tip tied no tooltip to the element");
@@ -13409,7 +13409,7 @@ const r1 = kept[1];
 const pill1 = byTag(r1, "span").find((s) => cls(s).includes("pill"));
 if (!pill1 || !hasText(pill1, "finished")) throw new Error("the state pill is missing: " + (pill1 ? pill1.textContent : "none"));
 if (!cls(pill1).includes("ok")) throw new Error("a finished run is not green");
-if (!String(pill1.getAttribute("title") || "").includes("results were kept")) {
+if (!String(pill1.getAttribute("title") || "").includes("artifacts were kept")) {
   throw new Error("the state pill does not explain itself: " + pill1.getAttribute("title"));
 }
 if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
@@ -13637,7 +13637,7 @@ eq(unkRows.length, 2, "an unknown runner shows every run");
 const table = byTag(one, "table")[0];
 if (!cls(table).includes("stack-table")) throw new Error("the runs table does not stack on a narrow screen: " + cls(table));
 eq(rows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
-  "State,Agent,Runner,Started,Duration,Usage,Results,", "a run row's column names");
+  "State,Agent,Runner,Started,Duration,Usage,Artifacts,", "a run row's column names");
 console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
@@ -18425,6 +18425,47 @@ console.log("OK");
 // The update log's words and the pills' comparison live in the web source;
 // assert them there, so a regression is caught without a browser. The lead
 // checks the rendered page in the real app on top of these.
+// TestWebSaysArtifactsNotResults keeps the handed-back files called
+// "artifacts" in everything a person reads. Internally the word stays
+// "results": the side label's key, the API field and paths, and code like
+// j.results all keep it. Only a user-visible string may not say it. The test
+// reads every web script, drops // comments, and looks at quoted string
+// literals: a literal may contain "results" only when it is a bare key, an
+// identifier/property path, or a URL - never prose a person sees.
+func TestWebSaysArtifactsNotResults(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("web", "*.js"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no web scripts to check: %v", err)
+	}
+	quoted := regexp.MustCompile(`"([^"\n]*)"`)
+	// A token that is allowed to carry the word: a lowercase identifier or a
+	// property path (results, results.files), or anything with a path slash.
+	keyish := regexp.MustCompile(`^[a-z][A-Za-z0-9_.]*$`)
+	//nolint:gosec // web/*.js is checked into the repo, not attacker input.
+	for _, name := range files {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			if c := strings.Index(line, "//"); c >= 0 {
+				line = line[:c]
+			}
+			for _, m := range quoted.FindAllStringSubmatch(line, -1) {
+				v := m[1]
+				if !strings.Contains(strings.ToLower(v), "results") {
+					continue
+				}
+				if v == "results" || keyish.MatchString(v) || strings.Contains(v, "/") {
+					continue
+				}
+				t.Errorf("%s:%d shows %q to a person; say \"artifacts\" (the word results stays for keys, fields and paths)",
+					filepath.Base(name), i+1, v)
+			}
+		}
+	}
+}
+
 func TestHarnessesWebSourceWords(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("web", "harnesses.js"))
 	if err != nil {
