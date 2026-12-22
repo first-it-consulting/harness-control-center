@@ -131,7 +131,7 @@ func TestSupervisorJobTaskReachesTheGuestWithItsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, r, id, StateRunning)
-	specs := p.startedSpecs()
+	specs := waitSpecs(t, p, 1)
 	if len(specs) != 1 {
 		t.Fatalf("%d specs, want the supervisor's own", len(specs))
 	}

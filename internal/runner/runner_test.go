@@ -136,6 +136,25 @@ func waitState(t *testing.T, r *Runner, id string, want State) Job {
 	return j
 }
 
+// waitSpecs polls until the provider has been handed n specs, and fails the
+// test. A job turns running before its spec reaches the provider: the
+// transition to StateRunning happens first and Provider.Run, where the
+// fake records the spec, happens after. A test that reads the specs the
+// moment the job runs therefore races that hand-off and can see none, so
+// the specs are waited for on their own.
+func waitSpecs(t *testing.T, p *fakeProvider, n int) []sandbox.Spec {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if s := p.startedSpecs(); len(s) >= n {
+			return s
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("the provider was handed %d specs, want %d", len(p.startedSpecs()), n)
+	return nil
+}
+
 func TestSubmitRunsToSuccessWithFullEventTrail(t *testing.T) {
 	p := newFakeProvider()
 	r := newRunner(t, p, 1)
