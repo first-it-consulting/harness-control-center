@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
+	"github.com/first-it-consulting/harness-control-center/internal/egress"
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/results"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
@@ -201,6 +202,11 @@ type job struct {
 	spec    sandbox.Spec
 	history []Event // every event of this job, oldest first (at most one per state)
 	meter   *budget.Meter
+	// reporter reads the job's egress proxy for its host trouble streaks
+	// (a model server answering 503, or rejecting the key) while the run
+	// works. nil for a job with no network, or a runner with no reporter
+	// proxy. Read under r.mu; the proxy keeps its own lock.
+	reporter egress.HostErrorReporter
 	// overBudget is why the meter stopped the job, if it did.
 	overBudget string
 	// watch reads the guest console (exit status, loop marker, output).
@@ -781,6 +787,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	}
 	var (
 		network *sandbox.Network
+		hostRep egress.HostErrorReporter
 		meter   *budget.Meter
 		j       *job
 		api     *agentAPI
@@ -825,6 +832,9 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			return "", fmt.Errorf("runner: egress proxy: %w", err)
 		}
 		network = &sandbox.Network{Proxy: proxy}
+		if rep, ok := proxy.(egress.HostErrorReporter); ok {
+			hostRep = rep
+		}
 	}
 	// A subagent ends with its parent: its context is the parent's.
 	base := r.root
@@ -854,8 +864,9 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			DiskMiB:      diskMiB,
 			Tools:        taskTools != nil,
 		},
-		meter:  meter,
-		masked: masked,
+		meter:    meter,
+		masked:   masked,
+		reporter: hostRep,
 	}
 	if h.Spec.Session != nil {
 		// The session masks exactly what the console masks (ADR-0020).
@@ -1048,6 +1059,15 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 		j.Finished = now
 		if to != StateSucceeded {
 			j.Error = msg
+		}
+		// Freeze the last host streak onto the job before it is saved, so
+		// the finished record still shows what the model server was doing
+		// (a 503 that never cleared, or a rejected key) after the proxy is
+		// gone. An empty streak saves nothing.
+		if j.reporter != nil {
+			if he := j.reporter.HostErrors(); len(he) > 0 {
+				j.Job.HostErrors = he
+			}
 		}
 		// A session that ended has nothing left to wait for: its idle
 		// timer must not fire afterwards.
@@ -1309,6 +1329,12 @@ func (j *job) snapshot() Job {
 	if j.meter != nil {
 		u := j.meter.Usage()
 		s.Usage = &u
+	}
+	// While the job runs, read the live host streaks from its proxy; once
+	// it is terminal the streak was frozen onto j.Job.HostErrors at the
+	// transition and persists, so the record keeps showing it.
+	if j.reporter != nil && !j.State.Terminal() {
+		s.HostErrors = j.reporter.HostErrors()
 	}
 	return s
 }

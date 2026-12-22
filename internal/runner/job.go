@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
+	"github.com/first-it-consulting/harness-control-center/internal/egress"
 	"github.com/first-it-consulting/harness-control-center/internal/results"
 )
 
@@ -72,6 +73,13 @@ type Job struct {
 	// moved. A turn that only thinks wears it, so a person sees a busy model
 	// and not a dead conversation. Absent until the runtime reports reasoning.
 	Thinking *Thinking `json:"thinking,omitempty"`
+	// HostErrors are the hosts the run's egress is having trouble with right
+	// now: a model server answering 503, or rejecting the key, while the
+	// agent retries. Live while the job runs (read from the proxy), and
+	// frozen to the last streak when the job ends, so the finished record
+	// shows what was wrong. Absent when nothing is. The UI says which host
+	// and how many times from this, never from the console's words.
+	HostErrors []egress.HostError `json:"hostErrors,omitempty"`
 	// Results is what the job handed back, once collected.
 	Results *Results `json:"results,omitempty"`
 	// Schedule is the schedule that started this job, if any.
