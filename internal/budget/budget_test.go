@@ -31,6 +31,27 @@ func TestTokenLimit(t *testing.T) {
 	}
 }
 
+// A stream cut short is charged its request's maximum: the budget counts it
+// with the measured tokens (the conservative charge stands and still limits),
+// but Usage keeps it apart so a page can say what was measured and what was
+// only charged for.
+func TestRecordUnmeasuredKeepsTheChargeApart(t *testing.T) {
+	m := New(Limits{}, nil, nil)
+	m.Record(10970, 1)
+	m.RecordUnmeasured(32000)
+	u := m.Usage()
+	if u.InputTokens != 10970 || u.OutputTokens != 32001 || u.Unmeasured != 32000 {
+		t.Errorf("usage = %+v, want 10970 in, 32001 out, 32000 of them unmeasured", u)
+	}
+
+	// The charge still counts against the limit.
+	limited := New(Limits{MaxTokens: 100}, nil, nil)
+	limited.RecordUnmeasured(150)
+	if err := limited.Allow(); !errors.Is(err, ErrExhausted) {
+		t.Errorf("Allow after an unmeasured charge over the limit = %v, want exhausted", err)
+	}
+}
+
 func TestCostLimitOnlyWithAPrice(t *testing.T) {
 	unpriced := New(Limits{MaxCostUSD: 0.01}, nil, nil)
 	unpriced.Record(1_000_000, 1_000_000)

@@ -357,6 +357,52 @@ func TestSessionEventsTooLarge(t *testing.T) {
 	}
 }
 
+// A turn the runtime reports as thinking carries the estimate on the job, so
+// the page's working row can show a busy model instead of a silent one. The
+// estimate is a figure on the job, never a conversation event; a later
+// estimate moves the figure but keeps the turn's clock; the turn end clears
+// it so the next turn starts fresh.
+func TestSessionThinkingRidesOnTheJob(t *testing.T) {
+	r, eg, _ := sessionRunner(t, 0)
+	id := startSession(t, r)
+	h := eg.handler(t)
+
+	postEvents(t, h, `{"type":"system","subtype":"thinking_tokens","estimated_tokens":42}`+"\n")
+	snap, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job is gone")
+	}
+	if snap.Thinking == nil || snap.Thinking.Tokens != 42 {
+		t.Fatalf("thinking = %+v, want tokens 42", snap.Thinking)
+	}
+	if snap.Thinking.Since.IsZero() || snap.Thinking.At.IsZero() {
+		t.Errorf("thinking has no clock: %+v", snap.Thinking)
+	}
+	// It is not a conversation event and not counted unread.
+	evs, err := r.SessionEvents(id, 0)
+	if err != nil {
+		t.Fatalf("SessionEvents: %v", err)
+	}
+	for _, e := range evs {
+		if strings.Contains(e.Text, "unread") || e.Text == "42" {
+			t.Errorf("a thinking line leaked into the conversation: %+v", e)
+		}
+	}
+
+	since := snap.Thinking.Since
+	postEvents(t, h, `{"type":"system","subtype":"thinking_tokens","estimated_tokens":99}`+"\n")
+	snap, _ = r.Get(id)
+	if snap.Thinking.Tokens != 99 || !snap.Thinking.Since.Equal(since) {
+		t.Errorf("thinking after a second estimate = %+v, want 99 and the same since", snap.Thinking)
+	}
+
+	postEvents(t, h, resultLine)
+	waitState(t, r, id, StateWaiting)
+	if snap, _ = r.Get(id); snap.Thinking != nil {
+		t.Errorf("thinking survived the turn end: %+v", snap.Thinking)
+	}
+}
+
 // A harness that did not opt in gets no session API at all.
 func TestNoSessionNoAPI(t *testing.T) {
 	p := newFakeProvider()

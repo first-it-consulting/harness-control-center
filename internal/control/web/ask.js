@@ -22,6 +22,27 @@ export function approvalQuestion(a, approve) {
 // once, so the tap deserves a word first.
 export const cancelQuestion = "Cancel this run? The agent stops at once; the job keeps what it has.";
 
+// endNowLabel is the button that stops a turn in flight where it is. It is
+// a constant because askChoice resolves to the label of the button pressed,
+// and the callers act on that word: ending now cancels the job, the only
+// way that reaches a turn already running.
+export const endNowLabel = "End now (stops it at once, keeps what it has)";
+
+// endTurnChoice is the question a run in flight asks before it is ended:
+// the end flag reaches the guest between turns, so ending a working
+// session quietly does nothing until the turn ends - the lead's case ran
+// four minutes of thinking on an End that never arrived. Ending now stops
+// the turn where it is and keeps what it has; ending after this turn
+// closes the session when the turn ends. The calm way wears the accent.
+export function endTurnChoice() {
+  return askChoice(
+    "The agent is in the middle of a turn.",
+    [{ label: "End after this turn", primary: true },
+      { label: endNowLabel },
+      { label: "Cancel" }],
+    "Ending after this turn closes the session when the turn ends; ending now stops the turn where it is and keeps what it has.");
+}
+
 // ask shows the question and resolves to true for yes, false otherwise
 // (No, Escape, or another question taking its place).
 export function ask(question, yes = "Yes", no = "Cancel") {
@@ -126,4 +147,48 @@ export function askChoice(question, buttons, note) {
     dlg.showModal();
     if (first) first.focus();
   });
+}
+
+// resumeAllBody is Resume all's one question: which runners come back, the
+// schedules Stop all paused behind a single checkbox that is on by default,
+// and the runners not answering named as "they accept jobs again when they
+// answer" (the Control Center retries them on their next contact). Built
+// from text only - names are chosen by agents and people.
+// deps: { h }; o: { killed: [names], down: [names],
+// marked: [{ harness, runner }], onYes, onNo }. onYes receives the
+// checkbox's state (true: resume the schedules too); onNo is Cancel.
+// The caller mounts the body in its dialog and closes it from the
+// callbacks.
+export function resumeAllBody(deps, o) {
+  const { h } = deps;
+  const killed = o.killed || [];
+  const down = o.down || [];
+  const marked = o.marked || [];
+  const list = (names, n) =>
+    names.slice(0, n).join(", ") + (names.length > n ? " +" + (names.length - n) + " more" : "");
+  const schedNames = marked.map((s) => s.harness + " (" + s.runner + ")");
+  const box = h("input", { type: "checkbox", checked: true, id: "resume-schedules" });
+  // The heading is the question; the body carries what the answer brings
+  // back. The rare race: the fleet moved between the press and this read,
+  // and no runner is killed any more - only the down ones remain, and the
+  // note below says they come back when they answer, so no empty list
+  // wears a sentence about runners that are not there.
+  return h("div", { class: "form-stack" },
+    h("h1", {}, "Resume all?"),
+    killed.length > 0 && h("p", {},
+      (killed.length === 1 ? "1 runner accepts" : killed.length + " runners accept") +
+        " jobs again: " + list(killed, 8) + "."),
+    down.length > 0 && h("p", { class: "muted" },
+      list(down, 8) + " do" + (down.length === 1 ? "es" : "") + " not answer: " +
+        (down.length === 1 ? "it accepts" : "they accept") + " jobs again when " +
+        (down.length === 1 ? "it answers." : "they answer.")),
+    marked.length > 0 && h("label", { class: "check-row", for: "resume-schedules" },
+      box,
+      h("span", {}, "Also resume the " + marked.length + (marked.length === 1 ? " schedule" : " schedules") +
+        " that Stop all paused",
+        h("span", { class: "muted check-list", title: schedNames.join(", ") },
+          ": " + list(schedNames, 6)))),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", type: "button", onclick: () => o.onYes(box.checked) }, "Resume all"),
+      h("button", { type: "button", onclick: () => o.onNo() }, "Cancel")));
 }

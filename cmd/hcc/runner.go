@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"os/user"
@@ -143,11 +144,45 @@ func serve(configPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The update builder exists only where an update can run: a vz runner
+	// with the repository's build script configured. Linux runners update
+	// over ssh (the Control Center's install path), never over their API.
+	var builder runner.HarnessBuilder
+	var swapper runner.HarnessSwap
+	// The builder reports its phases to the runner that exists a moment
+	// later: updates start only once the daemon serves, so the pointer is
+	// set before any build can run.
+	var running *runner.Runner
+	if cfg.IsVZ() && cfg.VZ.BuildScript != "" {
+		builder = func(image, version, integrity string, rollback bool) ([]runner.HarnessVersion, string, error) {
+			staging, entries, err := local.BuildHarnessImage(cfg.VZ.ImageRoot, cfg.VZ.BuildScript, image, version, integrity, rollback,
+				func(phase string) {
+					if running != nil {
+						running.RecordUpdatePhase(image, phase)
+					}
+				})
+			return entries, staging, err
+		}
+		swapper = func(staging, image string) error {
+			return local.SwapHarnessImage(cfg.VZ.ImageRoot, image, staging)
+		}
+	}
+	// Every runner that keeps images on disk answers which ones have a
+	// previous image to roll back to: vz and Firecracker alike, both keep
+	// <image>.prev beside the live one.
+	prev := func(image string) (string, bool) {
+		return local.PreviousHarnessVersion(cfg.ImageRoot(), image)
+	}
 	rcfg := runner.Config{
 		Provider:            provider,
 		Target:              cfg.Target,
 		Images:              images,
 		Tools:               catalogs,
+		Harnesses:           cfg.Harnesses(log),
+		HarnessBuilder:      builder,
+		HarnessSwap:         swapper,
+		HarnessPrev:         prev,
+		UpdateEventsFile:    filepath.Join(cfg.StateDir, "update-events.jsonl"),
 		ToolSources:         cfg.ToolSources(),
 		ToolCache:           toolCache,
 		ToolsDenyFile:       cfg.ToolsDenyFile,
@@ -203,6 +238,7 @@ func serve(configPath string, log *slog.Logger) error {
 		rcfg.MCP = mgr
 	}
 	r, err := runner.New(rcfg)
+	running = r
 	if err != nil {
 		return err
 	}
@@ -339,19 +375,36 @@ func egressFactory(blocked []netip.Prefix, credsPath string, log *slog.Logger) f
 			p.A2A = append(p.A2A, egress.Endpoint{Name: a.Name, Host: host, Port: port, Path: path})
 		}
 		byHost := map[string]credentials.Credential{}
-		if len(h.Spec.Permissions.Credentials) > 0 {
+		allowed := func(host string, port int) bool { return engine.CheckEgress(host, port).Allowed }
+		// The store is read when the harness grants credentials or a remote
+		// MCP server names one: the Control Center copies a server's
+		// credential with the harness (it is a grant like any other), so it
+		// is on the runner and the broker must add it to the server's
+		// requests - which nothing did until now.
+		needStore := len(h.Spec.Permissions.Credentials) > 0
+		for _, s := range h.Spec.MCP.Servers {
+			if s.URL != "" && s.Credential != "" {
+				needStore = true
+			}
+		}
+		var store map[string]credentials.Credential
+		if needStore {
 			if credsPath == "" {
 				return nil, errors.New("this runner has no credentials configured")
 			}
-			store, err := credentials.Load(credsPath)
+			var err error
+			store, err = credentials.Load(credsPath)
 			if err != nil {
 				return nil, err
 			}
-			if byHost, err = credentials.ForHarness(store, h, func(host string, port int) bool {
-				return engine.CheckEgress(host, port).Allowed
-			}); err != nil {
-				return nil, err
+			if len(h.Spec.Permissions.Credentials) > 0 {
+				if byHost, err = credentials.ForHarness(store, h, allowed); err != nil {
+					return nil, err
+				}
 			}
+		}
+		if err := brokerMCPCreds(byHost, store, h.Spec.MCP.Servers, allowed); err != nil {
+			return nil, err
 		}
 		if m := h.Spec.Model; m != nil {
 			if err := brokerModel(byHost, m); err != nil {
@@ -418,6 +471,58 @@ func brokerModel(byHost map[string]credentials.Credential, m *spec.Model) error 
 	}
 	byHost[host] = credentials.Credential{Name: "model", Hosts: []string{host}, Scheme: scheme, Port: port}
 	return nil
+}
+
+// brokerMCPCreds makes sure each remote MCP server's named credential is
+// brokered for exactly that server's host and port. The Control Center
+// copies a server's credential with the harness, so it is on the runner, but
+// the egress proxy's list was built only from permissions.credentials: the
+// server's requests went out unauthenticated. A credential that is a secret,
+// that is not for this endpoint, or whose host the harness may not reach is
+// a refusal, never a silent skip. An https host joins the CA's list with the
+// rest, so its certificate is the broker's and the request is seen.
+func brokerMCPCreds(byHost map[string]credentials.Credential, store map[string]credentials.Credential, servers []spec.MCPServer, allowed func(host string, port int) bool) error {
+	var errs []error
+	for _, s := range servers {
+		if s.URL == "" || s.Credential == "" {
+			continue
+		}
+		u, err := url.Parse(s.URL)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("MCP server %q has an unreadable url", s.Name))
+			continue
+		}
+		scheme := u.Scheme
+		host, port, _ := s.EndpointHostPort()
+		c, ok := store[s.Credential]
+		switch {
+		case !ok:
+			errs = append(errs, fmt.Errorf("credential %q named by MCP server %q does not exist on this runner", s.Credential, s.Name))
+			continue
+		case c.Kind == credentials.KindSecret:
+			errs = append(errs, fmt.Errorf("%q named by MCP server %q is a secret for the agent: the broker never adds it", s.Credential, s.Name))
+			continue
+		}
+		if prev, dup := byHost[host]; dup {
+			// Already brokered: fine when it is this very credential for
+			// this very endpoint, a refusal when it is another one.
+			if prev.Name == s.Credential && prev.Scheme == scheme && prev.Port == port {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("MCP server %q is for %s://%s:%d, but that host is already covered by credential %q", s.Name, scheme, host, port, prev.Name))
+			continue
+		}
+		if !allowed(host, port) {
+			errs = append(errs, fmt.Errorf("MCP server %q is for %s, which the harness may not reach on port %d", s.Name, host, port))
+			continue
+		}
+		if !slices.Contains(c.Hosts, host) || c.Scheme != scheme || c.Port != port {
+			errs = append(errs, fmt.Errorf("credential %q named by MCP server %q is not for %s://%s:%d", s.Credential, s.Name, scheme, host, port))
+			continue
+		}
+		byHost[host] = c
+	}
+	return errors.Join(errs...)
 }
 
 func cmdStdio(args []string, stdin io.Reader, stdout, stderr io.Writer) int {

@@ -1,5 +1,5 @@
 import { ask } from "./ask.js";
-import { card, listTable, pageHeader } from "./components.js";
+import { card, listTable, pageHeader, tabs } from "./components.js";
 import { fmtWhen } from "./format.js";
 // "Reach from other devices" (ADR-0024): the remote listener switch,
 // the pairing code with its QR, and the list of paired devices. Only
@@ -9,7 +9,16 @@ import { fmtWhen } from "./format.js";
 const LEAD = "Reach this Control Center from your own phone or laptop, on your own network or VPN — never port-forward it to the internet. Nothing is reachable from outside this Mac until you turn this on.";
 const UNKNOWN = "—";
 
-export async function devicesView(ui) {
+// The Devices page's two tabs: reaching the Control Center from other
+// devices, and the devices that have paired. The tab rides in the address
+// as #/devices/<id>, as the Tools page's does; the second tab's id is
+// "paired", so the address reads #/devices/paired.
+const TABS = [
+  { id: "remote", label: "Remote access" },
+  { id: "paired", label: "Paired devices" },
+];
+
+export async function devicesView(ui, tab) {
   if (ui.deviceName) {
     await phoneDevices(ui);
     return;
@@ -28,7 +37,14 @@ export async function devicesView(ui) {
     fail(err);
     return;
   }
-  render(ui, root, head, st);
+  // The tab rides in the address (#/devices/<id>), so a reload or the back
+  // button lands on the tab the person left on. A bare #/devices - or a tab
+  // the page does not know - opens Remote access, and the address is
+  // rewritten to the tab that actually opened, so it never lies about the
+  // tab it is showing.
+  const active = TABS.some((t) => t.id === tab) ? tab : "remote";
+  if (tab !== active) history.replaceState(null, "", "#/devices/" + active);
+  render(ui, root, head, st, active);
 }
 
 // From a phone this page is the list itself: names and times, this
@@ -36,7 +52,12 @@ export async function devicesView(ui) {
 // switch, the certificate and the pairing live on the computer.
 async function phoneDevices(ui) {
   const { h, api, set, show, fail } = ui;
-  const head = pageHeader(h, "Devices", "Pairing new devices and changing remote access is done on your computer.");
+  // The one act a device may take is on itself; the box says so in the
+  // same words and the same blue as the device's Home.
+  const head = h("div", { class: "page-head" },
+    h("h1", {}, "Devices"),
+    h("div", { class: "info-box" },
+      h("span", {}, "This device can remove only itself. To pair a device or remove another one, use the computer the Control Center runs on.")));
   const root = h("section", { class: "devices-root" });
   show(root);
   set(root, head, h("div", { class: "muted" }, "Loading…"));
@@ -112,44 +133,175 @@ function deviceTable(ui, devs, phone, reload) {
   }).el;
 }
 
-function render(ui, root, head, st) {
+// splitListen pulls the host and the port out of a saved listen address
+// ("192.168.1.10:7443", "[fd00::1]:7443"), so the form can wear them as
+// two fields. An address with no port keeps its host and leaves the port
+// empty; the form then offers its default.
+function splitListen(listen) {
+  const s = String(listen || "").trim();
+  if (!s) return { host: "", port: "" };
+  let m = s.match(/^\[(.+)\]:(\d+)$/);
+  if (m) return { host: m[1], port: m[2] };
+  m = s.match(/^([^:]+):(\d+)$/);
+  if (m) return { host: m[1], port: m[2] };
+  return { host: s, port: "" };
+}
+
+// parseNames is the comma (or space, or semicolon, or newline) list of
+// extra names, lower-cased, without the empty words and without repeats.
+function parseNames(text) {
+  const out = [];
+  for (const part of String(text || "").split(/[\n,;\s]+/)) {
+    const n = part.trim().toLowerCase();
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+// uniq keeps the first of each repeated word, in order.
+function uniq(list) {
+  const out = [];
+  for (const x of list) if (!out.includes(x)) out.push(x);
+  return out;
+}
+
+// buildListen joins the chosen host and port back into the address the
+// listener binds. An IPv6 literal wears brackets, the way the config does.
+function buildListen(host, port) {
+  const hh = String(host || "").trim();
+  if (!hh) return "";
+  const p = String(port || "").trim() || "7443";
+  if (hh.includes(":") && !hh.startsWith("[")) return "[" + hh + "]:" + p;
+  return hh + ":" + p;
+}
+
+// nameChip is one typed name as a pill with its own remove.
+function nameChip(h, name, onRemove) {
+  return h("span", { class: "name-chip" },
+    h("span", { class: "name-chip-text" }, name),
+    h("button", {
+      type: "button", class: "name-chip-x", "aria-label": "Remove " + name,
+      onclick: onRemove,
+    }, "×"));
+}
+
+function render(ui, root, head, st, active) {
   const { h, api, set, fail, say } = ui;
-  const listen = h("input", { value: st.listen || "", placeholder: "192.168.1.10:7443", size: 24 });
-  const hosts = h("input", { value: (st.hosts || []).join(", "), placeholder: "hcc.fritz.box (optional)", size: 32 });
-  const cert = h("input", { value: st.certFile || "", placeholder: "/path/to/fullchain.pem (optional)", size: 32 });
-  const key = h("input", { value: st.keyFile || "", placeholder: "/path/to/privkey.pem (optional)", size: 32 });
-  const save = async () => {
-    const split = (t) => t.split(/[\n,;\s]+/).filter(Boolean);
+  const split = splitListen(st.listen);
+  const ownIP = st.localIP || "";
+
+  // The Host picker: this Mac's own address first (the one a phone reaches
+  // it on), then every address, and - so editing never silently moves a
+  // listener that already runs on another address - the saved host when it
+  // is neither.
+  const hostChoices = [];
+  if (ownIP) hostChoices.push({ value: ownIP, label: ownIP + " (this Mac)" });
+  hostChoices.push({ value: "0.0.0.0", label: "0.0.0.0 (every address)" });
+  if (split.host && split.host !== ownIP && split.host !== "0.0.0.0") {
+    hostChoices.push({ value: split.host, label: split.host });
+  }
+  const hostSel = h("select", { "aria-label": "Host" },
+    hostChoices.map((c) => h("option", { value: c.value }, c.label)));
+  hostSel.value = split.host && hostChoices.some((c) => c.value === split.host)
+    ? split.host : (ownIP || hostChoices[0].value);
+
+  const port = h("input", {
+    type: "number", min: "1", max: "65535", step: "1",
+    value: split.port || "7443", "aria-label": "Port", size: 6,
+  });
+
+  // Other names: the chips ARE the list. The field is only for adding - a
+  // name lands in a chip on a comma, Enter or blur and the field empties,
+  // so a name is never shown twice. The listen address and this Mac's own
+  // names answer and are named on the certificate without being typed, so
+  // this is only for the extra names a person reaches the Mac by.
+  let names = parseNames(st.hosts);
+  const namesInput = h("input", {
+    value: "", placeholder: "Type a name and press Enter or a comma", "aria-label": "Other names",
+  });
+  const chips = h("div", { class: "name-chips" });
+  const paintChips = () => chips.replaceChildren(...names.map((n) => nameChip(h, n, () => {
+    names = names.filter((x) => x !== n);
+    paintChips();
+  })));
+  const commitNames = () => {
+    for (const n of parseNames(namesInput.value)) if (!names.includes(n)) names.push(n);
+    namesInput.value = "";
+    paintChips();
+  };
+  namesInput.addEventListener("input", () => { if (namesInput.value.includes(",")) commitNames(); });
+  namesInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); commitNames(); } });
+  namesInput.addEventListener("blur", commitNames);
+  paintChips();
+
+  const cert = h("input", { value: st.certFile || "", placeholder: "/path/to/fullchain.pem (optional)", "aria-label": "Certificate" });
+  const key = h("input", { value: st.keyFile || "", placeholder: "/path/to/privkey.pem (optional)", "aria-label": "Key" });
+
+  // wantOff is the switch's other half: off keeps the address in the
+  // config and only stops the listener, so turning it back on comes up on
+  // the same address and port instead of the defaults.
+  const payload = (wantOff) => ({
+    listen: buildListen(hostSel.value, port.value),
+    hosts: uniq(names.concat(parseNames(namesInput.value))),
+    certFile: cert.value.trim(),
+    keyFile: key.value.trim(),
+    off: Boolean(wantOff),
+  });
+  // One PUT, one notice, one redraw: Save and the switch both go through
+  // it, so neither can forget the word that says what happened.
+  const put = async (body) => {
+    const next = await api("PUT", "/api/remote", body);
+    say(next.running ? "The remote listener is up." : "Remote access is off.");
+    render(ui, root, head, next, active);
+    return next;
+  };
+  // Save applies the form. While the listener runs that re-binds it, so the
+  // button says "and restart"; while it is off, Save is what turns it on.
+  const save = () => put(payload(false)).catch((err) => fail(err));
+
+  // The on/off switch. On reads the form and binds it; off stops the
+  // listener but keeps the address, so turning it back on is one press on
+  // the same address. A refused change puts the switch back where it was.
+  const box = h("input", { type: "checkbox", class: "switch", "aria-label": "Remote access" });
+  box.checked = Boolean(st.running);
+  box.addEventListener("change", async () => {
+    const on = box.checked;
     try {
-      const next = await api("PUT", "/api/remote", {
-        listen: listen.value.trim(),
-        hosts: split(hosts.value).map((x) => x.toLowerCase()),
-        certFile: cert.value.trim(),
-        keyFile: key.value.trim(),
-      });
-      say(next.running ? "The remote listener is up." : "Remote access is off.");
-      render(ui, root, head, next);
+      await put(payload(!on));
     } catch (err) {
+      box.checked = !on;
       fail(err);
     }
-  };
+  });
+
   // The cards that only exist while the listener runs are collected and
   // filtered, so the stack never wears a hole.
   const cards = [
-    card(h, st.running ? "Remote access (on)" : "Remote access (off)",
+    card(h, "Remote access",
+      h("div", { class: "remote-toggle" },
+        h("div", {},
+          h("b", {}, st.running ? "On" : "Off"),
+          h("div", { class: "muted" }, st.running
+            ? "Your paired devices can reach this Control Center."
+            : "Nothing is reachable from other devices yet.")),
+        box),
       h("div", { class: "form-stack" },
-        h("label", {}, "Address to serve https on ", listen),
-        // The listen address and this Mac's <hostname>.local answer and are
-        // named on the certificate without being typed, so this field is
-        // only for extra names.
-        h("label", { title: "Extra names you use to reach this Mac, e.g. a FritzBox or WireGuard name. Its address and <hostname>.local are always included." },
-          "Other names (optional) ", hosts),
-        h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
-        h("label", {}, "Its key ", key)),
+        // Row 1: Host | Port | Names. Row 2: cert | key.
+        h("div", { class: "remote-row r3" },
+          h("label", {}, "Host ", hostSel),
+          h("label", {}, "Port ", port),
+          h("div", { class: "remote-names" },
+            // The listen address and this Mac's <hostname>.local answer and
+            // are named on the certificate without being typed, so the hover
+            // says what is included anyway.
+            h("label", { title: "Extra names you use to reach this Mac, e.g. a FritzBox or WireGuard name. Its address and <hostname>.local are always included." },
+              "Other names ", namesInput),
+            chips)),
+        h("div", { class: "remote-row r2" },
+          h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
+          h("label", {}, "Its key ", key))),
       h("div", { class: "actions" },
-        h("button", { class: "primary", onclick: save }, "Save"),
-        st.listen ? h("button", { onclick: async () => { listen.value = ""; await save(); } }, "Turn off") : null)),
-    keepUpCard(ui),
+        h("button", { class: "primary", onclick: save }, st.running ? "Save and restart" : "Save"))),
     st.running && st.ownCA ? card(h, "The certificate a phone must trust",
       h("p", {}, "Fingerprint: ", h("code", {}, st.fingerprint)),
       h("p", { class: "muted" }, "The pairing page offers the certificate for download. Check the fingerprint against this screen on the phone before trusting it."),
@@ -162,48 +314,17 @@ function render(ui, root, head, st) {
     st.running && (st.effectiveHosts || []).length > 0 ? card(h, "This address answers to",
       h("p", {}, (st.effectiveHosts || []).flatMap((x, i) => (i ? [", ", h("code", {}, x)] : [h("code", {}, x)]))),
       h("p", { class: "muted" }, "Your names, the address itself, and this Mac's own name — the same list the certificate names.")) : null,
-    devicesCard(ui),
   ].filter((x) => x);
-  set(root, head, ...cards);
-}
-
-// The phone only finds the Control Center if it is running. On a Mac hcc
-// can install a login agent for that; elsewhere the switch says how that
-// system does it instead of pretending.
-function keepUpCard(ui) {
-  const { h, api, set, fail, say } = ui;
-  const body = h("p", { class: "muted" }, "Loading…");
-  const load = async () => {
-    let st;
-    try {
-      st = await api("GET", "/api/service");
-    } catch (err) {
-      fail(err);
-      return;
-    }
-    if (!st.supported) {
-      set(body, h("p", { class: "muted" }, "This system keeps services differently. Run \"hcc control install\" to see how."));
-      return;
-    }
-    const box = h("input", { type: "checkbox" });
-    box.checked = st.installed;
-    box.addEventListener("change", async () => {
-      try {
-        const next = await api("POST", "/api/service", { on: box.checked });
-        say(next.installed
-          ? "The Control Center now starts with this Mac."
-          : "It will no longer start by itself.");
-      } catch (err) {
-        box.checked = !box.checked;
-        fail(err);
-      }
-    });
-    set(body,
-      h("label", { class: "check" }, box, "Start the Control Center with this Mac"),
-      h("p", { class: "muted" }, "Starts it at login and brings it back when it crashes, so your phone finds it after a reboot. Keep the Mac awake too."));
-  };
-  load();
-  return card(h, "Always within reach", body);
+  // The paired devices wear their own tab: how the Control Center is
+  // reached and the devices that paired are two jobs, and stacking them
+  // made one long page. The tab is in the address, so a reload keeps it;
+  // replaceState, not a new history entry, so the back button does not walk
+  // tab by tab.
+  const tabbar = tabs(h, TABS, active, (id) => {
+    history.replaceState(null, "", "#/devices/" + id);
+    render(ui, root, head, st, id);
+  });
+  set(root, head, tabbar, ...(active === "paired" ? [devicesCard(ui)] : cards));
 }
 
 // isAddr says whether a host is an address rather than a name (the
@@ -215,12 +336,13 @@ function isAddr(host) {
 }
 
 function pairCard(ui, st) {
-  const { h, api, fail } = ui;
+  const { h, api, fail, say } = ui;
   const out = h("div", {});
   let timer = null;
   const make = async () => {
     try {
       const pc = await api("POST", "/api/remote/paircode");
+      say("A pairing code is on the screen; it works once, for five minutes.");
       if (timer) clearInterval(timer);
       btn.textContent = "New code";
       // The code the way a person reads it off the screen: large and in
@@ -303,5 +425,7 @@ function devicesCard(ui) {
     set(list, deviceTable(ui, devs, false, load));
   };
   load();
-  return card(h, "Paired devices", list);
+  // No card heading: the tab above already says "Paired devices", and a
+  // second of them over the table only repeats it.
+  return card(h, null, list);
 }

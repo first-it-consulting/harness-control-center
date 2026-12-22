@@ -22,6 +22,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ import (
 
 // Errors returned by the runner.
 var (
-	ErrKilled   = errors.New("runner: kill switch is engaged; call Resume to accept jobs again")
+	ErrKilled   = errors.New("runner: kill switch is engaged; resume the runner to accept jobs again")
 	ErrClosed   = errors.New("runner: shut down")
 	ErrNotFound = errors.New("runner: no such job")
 	// ErrTriggered: a harness with a schedule or loop is added as a
@@ -54,12 +55,38 @@ type Config struct {
 	// "local" (default) or "server:<name>". Harnesses addressed to any
 	// other target are rejected.
 	Target string
+	// Arch is the architecture the runner runs on; the Control Center
+	// fetches the platform package the images build from, and the platform
+	// package follows the architecture. Empty means the host's.
+	Arch string
 	// Images are the spec.sandbox.image names the provider can boot.
 	// Unknown names are rejected.
 	Images []string
 	// Tools are the tool catalogs by image name (ADR-0010). A harness may
 	// only install tools its image's catalog offers.
 	Tools map[string]*tools.Catalog
+	// Harnesses are the harnesses (name + version) each image carries,
+	// read from the image's harnesses.json manifest at start (catalogue
+	// phase 1). An image without a manifest has no entry.
+	Harnesses map[string][]HarnessVersion
+	// HarnessBuilder builds an image at a version into a staging
+	// directory; HarnessSwap puts the staged image in place. Both are
+	// wired only on runners that can update over their API (vz today);
+	// without them the update door answers 501.
+	HarnessBuilder HarnessBuilder
+	HarnessSwap    HarnessSwap
+	// HarnessPrev reports, for one image, the version the previous image
+	// kept beside it carries, and whether there is one. Every runner that
+	// keeps images on disk answers it, vz and Firecracker alike: both keep
+	// <image>.prev after a swap.
+	HarnessPrev func(image string) (string, bool)
+	// HarnessUpdateEvents receives every state change of every update:
+	// tests read the states off it instead of polling the status.
+	HarnessUpdateEvents chan HarnessUpdate
+	// UpdateEventsFile is where the finished updates are kept between
+	// restarts: append-only JSON lines, the last maxUpdateEvents of them.
+	// Empty keeps the log in memory alone.
+	UpdateEventsFile string
 	// ToolSources are the on-demand sources by image name (ADR-0026):
 	// the https mirror and the pinned keys a package not in the catalog
 	// is fetched and verified from. ToolCache is where fetched packages
@@ -220,6 +247,18 @@ type Runner struct {
 	// indexes holds the mirror indexes this runner has verified, so a job
 	// and a search do not each pull the mirror's whole package list.
 	indexes *toolIndexes
+	// harnessMu guards the manifest table an update swaps in whole; the
+	// jobs already running keep the version they were submitted with.
+	harnessMu sync.RWMutex
+	// updateMu guards the update states, the updates map and the event log
+	// of finished updates; swapMu the images' hold leases, which hold new
+	// jobs. Both are in memory: a restart clears the holds with everything
+	// else, and an update that was mid-flight is gone with the process.
+	updateMu     sync.RWMutex
+	updates      map[string]HarnessUpdate
+	updateEvents []HarnessUpdateEvent
+	swapMu       sync.Mutex
+	holds        map[string]holdLease
 
 	mu      sync.Mutex
 	jobs    map[string]*job
@@ -258,6 +297,9 @@ func New(cfg Config) (*Runner, error) {
 	if cfg.Target == "" {
 		cfg.Target = spec.DefaultTarget
 	}
+	if cfg.Arch == "" {
+		cfg.Arch = runtime.GOARCH
+	}
 	if cfg.MaxConcurrent <= 0 {
 		cfg.MaxConcurrent = 1
 	}
@@ -287,6 +329,8 @@ func New(cfg Config) (*Runner, error) {
 	}
 	r := &Runner{cfg: cfg, jobs: map[string]*job{}, subs: map[chan Event]struct{}{},
 		schedules: map[string]*schedule{}, wake: make(chan struct{}, 1), approvals: map[string]*pendingApproval{},
+		updates:       map[string]HarnessUpdate{},
+		holds:         map[string]holdLease{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
 	r.pricing = maps.Clone(cfg.Pricing)
 	if r.pricing == nil {
@@ -308,6 +352,9 @@ func New(cfg Config) (*Runner, error) {
 		if err := r.loadSchedules(); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.UpdateEventsFile != "" {
+		r.updateEvents = loadUpdateEvents(cfg.UpdateEventsFile)
 	}
 	go r.scheduler()
 	return r, nil
@@ -333,6 +380,12 @@ func (r *Runner) load() error {
 			sj.Finished = r.cfg.Now()
 			r.save(sj)
 		}
+		// A restored job's conversation is not kept: the session log lives in
+		// memory and died with the previous process. The job is therefore no
+		// longer a session anyone can read or write, and the wire must not
+		// advertise one - or the page would open a session view and fetch a
+		// conversation that answers 404.
+		sj.Session = false
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		j := &job{Job: sj, ctx: ctx, cancel: cancel}
@@ -571,6 +624,23 @@ type enqueueOpts struct {
 	catalog map[string]*spec.Harness
 }
 
+// runtimeVersion returns the version the image carries for h's runtime, as
+// the image's harnesses.json manifest reported it at start (catalogue phase
+// 1), or nil: an image without a manifest, or one that does not list h's
+// runtime, records no version. Nothing is ever guessed, and the returned
+// entry is a copy: the job keeps the version it was submitted with even
+// after an update replaces what the images carry.
+func (r *Runner) runtimeVersion(h *spec.Harness) *HarnessVersion {
+	r.harnessMu.RLock()
+	defer r.harnessMu.RUnlock()
+	for _, e := range r.cfg.Harnesses[h.Spec.Sandbox.Image] {
+		if e.Name == h.Spec.Runtime {
+			return &e
+		}
+	}
+	return nil
+}
+
 // enqueue queues a checked harness as a job.
 func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	needsNet := needsNetwork(h)
@@ -709,7 +779,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		Job: Job{ID: id, Harness: h.Metadata.Name, Model: modelName(h), State: StateQueued,
 			Created: r.cfg.Now(), Schedule: o.scheduleID, Session: h.Spec.Session != nil,
 			Supervisor: h.Spec.Supervisor, Supervise: initialSupervise(h, o.catalog),
-			Tools: resolved},
+			Tools: resolved, Prompt: h.Spec.Prompt},
 		ctx:     ctx,
 		cancel:  cancel,
 		harness: h,
@@ -779,6 +849,9 @@ func (r *Runner) dispatch() {
 	var start []*job
 	for r.running < r.cfg.MaxConcurrent && len(r.queue) > 0 {
 		j := r.queue[0]
+		if r.imageHeld(j.spec.Image) {
+			break // held for an update: it starts the moment the hold is off
+		}
 		r.queue = r.queue[1:]
 		r.running++
 		start = append(start, j)
@@ -800,6 +873,12 @@ func (r *Runner) execute(j *job) {
 	}()
 
 	r.transition(j, StateProvisioning, "")
+	// The version is read when the VM boots, not when the job was
+	// submitted: a job held across a swap starts on the version the swap
+	// left, and so does one the queue held for concurrency.
+	r.mu.Lock()
+	j.RuntimeVersion = r.runtimeVersion(j.harness)
+	r.mu.Unlock()
 	if j.ctx.Err() != nil {
 		msg := "cancelled before start"
 		if parentEnded(j) {
@@ -992,7 +1071,7 @@ func (r *Runner) Cancel(id string) error {
 func (r *Runner) KillAll() {
 	r.mu.Lock()
 	r.killed = true
-	r.pauseAllLocked("paused by the kill switch")
+	r.pauseAllLocked("paused by the kill switch", PausedByStopAll)
 	r.cancelQueuedLocked(func(*job) bool { return true }, "cancelled by kill switch")
 	cancel := r.cancelRoot
 	r.root, r.cancelRoot = context.WithCancel(context.Background())
@@ -1061,6 +1140,22 @@ func (r *Runner) Status() Status {
 			offered[name] = cat.Packages()
 		}
 	}
+	// The harness manifests are copied, never aliased: Status is a snapshot
+	// the caller may keep while the runner goes on.
+	var harnesses map[string][]HarnessVersion
+	r.harnessMu.RLock()
+	for name, entries := range r.cfg.Harnesses {
+		if len(entries) == 0 {
+			continue
+		}
+		if harnesses == nil {
+			harnesses = map[string][]HarnessVersion{}
+		}
+		cp := make([]HarnessVersion, len(entries))
+		copy(cp, entries)
+		harnesses[name] = cp
+	}
+	r.harnessMu.RUnlock()
 	// A waiting session is inside Running already; counting it apart is
 	// what lets the UI say "2 of 2 · 2 sessions waiting for you" instead
 	// of a full runner with no explanation.
@@ -1070,17 +1165,54 @@ func (r *Runner) Status() Status {
 			waiting++
 		}
 	}
+	// The previous images are the runner's own files; asking is a stat and
+	// a read of one small file, and the menu offers a roll back only where
+	// there is something to roll back to.
+	var prev map[string]string
+	if r.cfg.HarnessPrev != nil {
+		for _, image := range images {
+			if v, ok := r.cfg.HarnessPrev(image); ok {
+				if prev == nil {
+					prev = map[string]string{}
+				}
+				prev[image] = v
+			}
+		}
+	}
 	st := Status{
-		Target: r.cfg.Target, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
+		Target: r.cfg.Target, Arch: r.cfg.Arch, Images: images, MaxConcurrent: r.cfg.MaxConcurrent, MaxDiskMiB: r.cfg.MaxDiskMiB,
 		Running: r.running, Queued: len(r.queue), Waiting: waiting,
-		Killed: r.killed, Schedules: len(r.schedules), Tools: offered,
-		LastContact: r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
+		Killed: r.killed, Schedules: len(r.schedules), Tools: offered, Harnesses: harnesses,
+		HarnessUpdates:      r.harnessUpdates(),
+		HarnessUpdateEvents: r.harnessUpdateEvents(),
+		ImageHolds:          r.imageHolds(),
+		HarnessPrev:         prev,
+		LastContact:         r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {
 		tc := r.toolCacheStatus()
 		st.ToolCache = &tc
 	}
 	return st
+}
+
+// RecordUpdatePhase wears the phase a running build reports, so the state
+// says where the build is while it runs. A phase for an update that is not
+// building is dropped: the log and the readers wear the states, not phases.
+func (r *Runner) RecordUpdatePhase(image, phase string) {
+	r.updateMu.Lock()
+	defer r.updateMu.Unlock()
+	st, ok := r.updates[image]
+	if !ok || st.State != HarnessUpdateBuilding || st.Phase == phase {
+		return
+	}
+	st.Phase = phase
+	// The cache line is kept past the build: a failed update wears it, so
+	// the page says how much a retry would skip.
+	if strings.HasPrefix(phase, cachePhasePrefix) {
+		st.Cached = phase
+	}
+	r.updates[image] = st
 }
 
 // Get returns a snapshot of one job.

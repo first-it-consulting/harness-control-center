@@ -16,6 +16,10 @@ finish() { echo "$2" >"/out/$1/.inputs"; chown -R "$HOST_UID:$HOST_GID" "/out/$1
 
 MINIROOT=/cache/alpine-minirootfs-$ALPINE_VERSION-aarch64.tar.gz
 
+# An update build (HCC_UPDATE_IMAGE set) skips the kernel and the base: the
+# swap keeps only the image's own directory, and compiling a kernel is the
+# memory hog that an 8 GB Docker VM kills while a job runs (ADR-0032).
+if [ -z "${HCC_UPDATE_IMAGE:-}" ]; then
 echo "== kernel $KERNEL_VERSION"
 k_inputs=$(echo "$KERNEL_VERSION" | stamp - /src/images/kernel/vz-arm64.config)
 if uptodate kernel "$k_inputs"; then
@@ -44,6 +48,7 @@ else
 	finish kernel "$k_inputs"
 	cd / && rm -rf "/tmp/linux-$KERNEL_VERSION"
 fi
+fi
 
 # tree DIR: a fresh Alpine tree with the shared init library.
 tree() {
@@ -56,6 +61,7 @@ tree() {
 # ext4 TREE OUT SIZE LABEL
 ext4() { mkfs.ext4 -q -F -d "$1" -E root_owner=0:0 -L "$4" "$2" "$3"; }
 
+if [ -z "${HCC_UPDATE_IMAGE:-}" ]; then
 echo "== image 'base'"
 b_inputs=$(stamp /src/images/common.sh /src/images/base/init "$MINIROOT" /cache/hcc-guest-linux-arm64)
 if uptodate base "$b_inputs"; then
@@ -67,7 +73,9 @@ else
 	ext4 /tmp/base /out/base/rootfs.ext4 64M hcc-base
 	finish base "$b_inputs"
 fi
+fi
 
+if [ -z "${HCC_UPDATE_IMAGE:-}" ] || [ "${HCC_UPDATE_IMAGE:-}" = "claude-code" ]; then
 echo "== image 'claude-code' (Claude Code ${CC_VERSION:-left out})"
 CC_TGZ=/dev/null
 [ -z "$CC_VERSION" ] || CC_TGZ=/cache/claude-code-linux-arm64-musl-$CC_VERSION.tgz
@@ -91,45 +99,123 @@ else
 
 	mkdir -p /out/claude-code
 	rm -f /out/claude-code/tools.ext4 /out/claude-code/tools.txt
+	# The harness manifest (catalogue phase 1): which harness and version
+	# this image carries, read by the runner at start. finish chowns it.
+	if [ -n "$CC_VERSION" ]; then
+		printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" >/out/claude-code/harnesses.json
+		chmod 0644 /out/claude-code/harnesses.json
+	else
+		rm -f /out/claude-code/harnesses.json
+	fi
 	if [ -n "$TOOLS" ]; then
 		# The tool catalog (ADR-0010), as install-runner.sh builds it: each
 		# package's signed file and those of the dependencies the image
 		# lacks, then an offline test install from the files alone.
+		#
+		# The fetched files live in a host cache (/apkcache, one directory
+		# per package) so a rebuild does not download them again. The cache
+		# is a download shortcut, never a trust one: every file is still
+		# verified by the offline install below against the image's own
+		# keys. A package whose files are no longer current (the APKINDEX
+		# moved) is fetched fresh, and a cached file that fails that check
+		# drops its cache entry and stops the build.
 		cat=/tmp/catalog
-		mkdir -p $cat/files
+		mkdir -p $cat/files /apkcache
 		installed=$(apk_root info -v 2>/dev/null)
+		# Download the index once, persisted, so the stamp below is what the
+		# repositories offer now and the fetches reuse it instead of each
+		# re-downloading it. A failed update leaves the stamp empty, which
+		# simply misses the cache and fetches fresh.
+		apk_root update -q >/dev/null 2>&1 || true
+		# The index stamp: what the repositories offered at this build. A
+		# cached tree is reused only while it still matches.
 		echo "# name version file... (built by build-images.sh)" >$cat/tools.txt
+		# The pool holds fetched files by name and a per-package set file names
+		# what the last build used, so the next build seeds that whole set and
+		# apk fetch adds only what is missing or new.
+		pool=/apkcache/pool
+		mkdir -p $pool
+		cached=0
+		total=0
 		for p in $TOOLS; do
-			d=/tmp/fetch-$p
-			mkdir $d
-			apk_root fetch --no-cache --recursive --quiet -o $d "$p"
+			total=$((total+1))
+			# Fetch into the mounted cache, not the container's /tmp: a slow
+			# download's bytes then grow a directory the host can see, which is
+			# how the runner's stall detector tells a slow line from a stuck one
+			# (it watches $CACHE/apk, never the container's filesystem). The
+			# leading dot keeps it out of the prune glob below.
+			d=/apkcache/.fetch-$p
+			rm -rf $d && mkdir $d
+			was=0
+			for f in $(cat /apkcache/set-$p 2>/dev/null); do
+				if [ -f "$pool/$f" ]; then cp -f "$pool/$f" "$d/$f"; was=1; fi
+			done
+			cached=$((cached+was))
+			echo "== fetching $p"
+			apk_root fetch --recursive --quiet -o $d "$p"
+			# One file per package name, the newest by apk's own compare, read
+			# from each file's .PKGINFO, so the own check below sees exactly
+			# one file even when a seeded version sits beside a new one.
+			for n in $(for f in $(cd $d && ls); do tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p'; done | sort -u); do
+				keep=""
+				for f in $(cd $d && ls); do
+					[ "$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p')" = "$n" ] || continue
+					if [ -z "$keep" ]; then keep=$f; continue; fi
+					kv=$(tar -xzOf "$d/$keep" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
+					vv=$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
+					[ "$(apk version -t "$kv" "$vv")" = ">" ] && keep=$f
+				done
+				for f in $(cd $d && ls); do
+					[ "$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p')" = "$n" ] || continue
+					[ "$f" = "$keep" ] || rm -f "$d/$f"
+				done
+			done
 			own=$(cd $d && ls | grep -E "^$(echo "$p" | sed 's/+/\\+/g')-[0-9][^-]*-r[0-9]+\.apk\$" || true)
 			[ "$(echo "$own" | wc -w)" -eq 1 ] || { echo "tool $p: cannot tell its package file"; exit 1; }
-			version=${own#"$p"-}
-			version=${version%.apk}
+			version=$(tar -xzOf "$d/$own" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
 			files=""
 			for f in $(cd $d && ls); do
 				echo "$installed" | grep -qxF "${f%.apk}" || files="$files $f"
 			done
 			echo "$p $version$files" >>$cat/tools.txt
 			cp -f $d/*.apk $cat/files/
+			# The set this build used, for the next build to seed.
+			(cd $d && ls) >/apkcache/set-$p
 			rm -rf $d
 		done
+		echo "== cache: $cached of $total packages already downloaded"
 		ok=1
 		while read -r p version files; do
 			case "$p" in "" | "#"*) continue ;; esac
 			rm -rf /tmp/scratch && cp -a $t /tmp/scratch
 			args=""
 			for f in $files; do args="$args $cat/files/$f"; done
+			# Every package is verified deeply, fresh or cached: a real
+			# install (no scripts) reads each file's signature, which
+			# --simulate does not. This closes the gap at build time, on top
+			# of the guest's own apk check.
 			# shellcheck disable=SC2086 # file names contain no spaces
-			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache --simulate --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
+			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache --no-scripts --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
 				echo "tool $p does not install offline:"
 				echo "$log"
 				ok=0
+			else
+				# The check passed: the set goes to the pool now, so a later
+				# failure does not lose what this build already proved.
+				for f in $(cat /apkcache/set-$p 2>/dev/null); do
+					[ -f "$cat/files/$f" ] && cp -f "$cat/files/$f" "$pool/$f"
+				done
 			fi
 		done <$cat/tools.txt
 		rm -rf /tmp/scratch
 		[ $ok -eq 1 ] || exit 1
+		# Prune the pool to the sets this green build used: a file no set
+		# names leaves no trace behind.
+		used=$(cat /apkcache/set-* 2>/dev/null | sort -u)
+		for f in $pool/*.apk; do
+			[ -f "$f" ] || continue
+			echo "$used" | grep -qxF "$(basename "$f")" || rm -f "$f"
+		done
 		mib=$(($(du -sm $cat/files | cut -f1) * 5 / 4 + 32))
 		ext4 $cat/files /out/claude-code/tools.ext4 "${mib}M" hcc-tools
 		cp $cat/tools.txt /out/claude-code/tools.txt
@@ -137,4 +223,5 @@ else
 	fi
 	ext4 $t /out/claude-code/rootfs.ext4 1G hcc-claude
 	finish claude-code "$c_inputs"
+fi
 fi

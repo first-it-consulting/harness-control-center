@@ -117,6 +117,26 @@ func TestControlServeStandsDownWhenThePortIsTaken(t *testing.T) {
 	}
 }
 
+// A relative --dir used to stay relative all the way down, and the credential
+// store refuses a secretFile that is not a clean absolute path, so every new
+// secret was rejected. resolveDir makes it absolute at startup.
+func TestResolveDirMakesARelativeDirAbsolute(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveDir("rel-cc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(got) {
+		t.Fatalf("resolveDir(%q) = %q, want an absolute path", "rel-cc", got)
+	}
+	if want := filepath.Join(cwd, "rel-cc"); got != want {
+		t.Errorf("resolveDir(%q) = %q, want %q", "rel-cc", got, want)
+	}
+}
+
 // hcc control open reads the running Control Center's link and opens it;
 // when nothing runs there it says so plainly.
 func TestControlOpenNotRunning(t *testing.T) {

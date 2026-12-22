@@ -30,8 +30,11 @@ fuzz:
 	$(GO) test ./internal/policy -run='^$$' -fuzz='^FuzzCheckEgress$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/policy -run='^$$' -fuzz='^FuzzModelLocalNeverChangesDecisions$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/results -run='^$$' -fuzz='^FuzzSanitize$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzHarnessUpdateRequest$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/cron -run='^$$' -fuzz='^FuzzNext$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzParse$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEffectiveLines$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzRegistryPackument$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzSplitMembers$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzParseIndex$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzSignMember$$' -fuzztime=$(FUZZTIME)
@@ -45,7 +48,9 @@ fuzz:
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzFilterToolsList$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runner -run='^$$' -fuzz='^FuzzParseClaudeLine$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzWithSettings$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzReadHarnessManifest$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEncodeForm$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzPreferences$$' -fuzztime=$(FUZZTIME)
 
 lint:
 	golangci-lint run

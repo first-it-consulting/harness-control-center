@@ -6,11 +6,11 @@
 // WHEN are the ways an agent can be started: the choice, the cron behind it,
 // and the words that say it in the confirmation. "Every morning" is not a
 // contract; "07:00 UTC on the runner" is.
-import { problemItems, plainState, TERMINAL, why } from "./states.js";
+import { jobDot, problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
-import { NO_AGE } from "./format.js";
-import { openSessions } from "./slots.js";
+import { NO_AGE, fmtCompact, fmtNumber, money } from "./format.js";
+import { HOLDING, openSessions } from "./slots.js";
 
 const WHEN = [
   ["once", "Once now", "", "Once now"],
@@ -72,6 +72,7 @@ function hostOf(url) {
     return "";
   }
 }
+
 
 // buildDoc is the harness the box describes, as the form document the
 // Control Center's own encoder turns into YAML. Building a document instead
@@ -146,6 +147,96 @@ export function computerActCard(deps) {
     h("a", { class: "button primary", href: "#/agents" }, "All agents"));
 }
 
+// deviceHomeView is the paired device's Home. The create form is a computer
+// act, so the device's front page is what the device CAN do: the runs that
+// wait for a person or run now, each with the way in (its name) and the way
+// out (End), and the recent runs below - the same rows and the same words
+// the owner Home wears, minus the box. The blue box at the top says where
+// the changes happen, so the page never reads as an empty computer page.
+export function deviceHomeView(deps, opts) {
+  const { h, api, say, fail } = deps;
+  const root = opts.root;
+  let jobs = [];
+  let agents = [];
+  const fmtWhen = deps.fmtWhen || ((s) => String(s || "").slice(0, 16));
+  const box = h("div", { class: "info-box" },
+    h("span", {}, "This device watches and steers agents. To create or change agents, use the computer the Control Center runs on."));
+  const live = h("div", { class: "card" });
+  const recent = h("div", { class: "card home-recent" });
+  root.className = (root.className ? root.className + " " : "") + "home-root";
+  root.replaceChildren(box, live, recent);
+
+  // endJob is the same call the agent page's End button makes: the remote
+  // listener allows steering, so a device may end a run from here.
+  async function endJob(j) {
+    try {
+      await api("POST", "/api/runners/" + encodeURIComponent(j.runner)
+        + "/jobs/" + encodeURIComponent(j.id) + "/end");
+      say("Ended the run.");
+    } catch (err) {
+      fail(err);
+      return;
+    }
+    await load();
+  }
+
+  function rowFor(j) {
+    return h("div", { class: "home-wait-row" },
+      dot(h, jobDot(j.state)),
+      h("div", { class: "home-wait-text" },
+        h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(j.harness) }, j.harness),
+        h("p", { class: "muted" }, plainState(j.state) + " since " + fmtWhen(j.started || j.created))),
+      h("div", { class: "home-decide" },
+        h("button", { class: "home-end", type: "button", onclick: () => endJob(j) }, "End")));
+  }
+
+  function draw() {
+    // The rows are the runs that hold a slot: the ones running now and the
+    // ones waiting for a person. A finished run is news for the list
+    // below, not a row here.
+    const rows = jobs.filter((j) => HOLDING.has(j.state)).map(rowFor);
+    live.replaceChildren(
+      h("div", { class: "card-head" }, h("h2", {}, "Waiting or running")),
+      rows.length === 0
+        ? h("p", { class: "muted" }, "Nothing is running right now.")
+        : h("div", { class: "home-wait-list" }, ...rows));
+    const runs = jobs.slice()
+      .sort((x, y) => String(y.started || y.created || "").localeCompare(String(x.started || x.created || "")))
+      .slice(0, 6);
+    recent.replaceChildren(
+      h("div", { class: "card-head" }, h("h2", {}, "Recent activity"),
+        h("a", { class: "card-link", href: "#/runs" }, "All runs →")),
+      runs.length === 0
+        ? h("p", { class: "muted" }, "No runs yet: the first one you start lands here.")
+        : h("ul", { class: "home-recent-list" }, ...runs.map((j) => h("li", {},
+          h("span", { class: "dot " + jobDot(j.state), "aria-hidden": "true" }),
+          h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },
+            j.harness || j.id),
+          h("span", { class: "muted home-recent-detail" },
+            [j.runner, plainState(j.state)].filter(Boolean).join(" · ")),
+          h("span", { class: "muted home-recent-time" }, fmtWhen(j.started || j.created))))));
+  }
+
+  async function load() {
+    const [a, jb] = await Promise.allSettled([
+      api("GET", "/api/agents"),
+      api("GET", "/api/jobs").catch(() => ({ jobs: [] })),
+    ]);
+    agents = (a.status === "fulfilled" && a.value && a.value.agents) || [];
+    jobs = (jb.status === "fulfilled" && jb.value && jb.value.jobs) || [];
+    draw();
+  }
+
+  // set takes the answer the shell polls, so the rows stay true while the
+  // page stands open, as the owner Home's cards do.
+  function set(payload) {
+    agents = ((payload && payload.agents) || []);
+    draw();
+  }
+
+  return { root, load, set };
+}
+
 // confirmActions wires the confirmation dialog's three buttons. Start and
 // Edit leave the dialog behind - the page navigates to the agent or
 // harness page - so the dialog closes before the callback runs: a dialog
@@ -180,7 +271,7 @@ export function confirmBody(deps, o) {
     h("li", {}, "Model ", h("strong", {}, f.model + " (" + f.connection + ")")),
     h("li", {}, "It may reach ", h("strong", {}, reachText)),
     h("li", {}, "Budget ", h("strong", {},
-      Number(c.maxTokens || 0).toLocaleString() + " tokens, up to $" + Number(c.maxCostUSD || 0).toFixed(2))),
+      fmtNumber(Number(c.maxTokens || 0)) + " tokens, up to " + money(Number(c.maxCostUSD || 0)))),
     h("li", {}, "When ", h("strong", {}, f.whenText)),
   ];
   if (f.sessionText) facts.push(h("li", {}, f.sessionText));
@@ -414,7 +505,7 @@ export function homeView(deps, opts) {
     const pay = agentsFailed ? null : a.value;
     const agents = ((pay && pay.agents) || []);
     names = new Set(agents.map((x) => x.name));
-    drawCards(agents, (pay && pay.today) || null, (pay && pay.errors) || {}, agentsFailed);
+    draw(agents, (pay && pay.today) || null, (pay && pay.errors) || {}, agentsFailed);
     drawRecent();
     await fillModels();
   }
@@ -498,6 +589,15 @@ export function homeView(deps, opts) {
       h("a", { class: "card-link", href: href }, link));
   }
 
+  // The last draw's inputs, so a repaint that changes only one card's data
+  // (the fleet answer repainting the RUNNERS card) does not lose what the
+  // other cards were told.
+  let lastDraw = null;
+  function draw(agents, today, errors, unreadable) {
+    lastDraw = { agents: agents, today: today, errors: errors, unreadable: unreadable };
+    drawCards(agents, today, errors, unreadable);
+  }
+
   function drawCards(agents, today, errors, unreadable) {
     if (unreadable) {
       cards.replaceChildren(
@@ -560,10 +660,8 @@ export function homeView(deps, opts) {
       });
     const owed = open.length || waiting.length;
     const silent = Object.keys(errors || {}).length > 0;
-    const spendNum = today && today.known ? "$" + today.costUSD.toFixed(2) : NO_AGE;
-    const tokens = today && today.tokens > 0
-      ? (today.tokens >= 1000 ? Math.round(today.tokens / 1000) + "k" : String(today.tokens)) + " tokens"
-      : "";
+    const spendNum = today && today.known ? money(today.costUSD) : NO_AGE;
+    const tokens = today && today.tokens > 0 ? fmtCompact(today.tokens) + " tokens" : "";
     const spendSub = !today || !today.known
       ? "a model has no price" + (tokens ? " · " + tokens : "")
       : (tokens || "no tokens counted");
@@ -599,11 +697,15 @@ export function homeView(deps, opts) {
           ? h("p", { class: "muted" }, "The runners could not be read.")
           : h("div", { class: "home-runner-list" }, ...runners.map((x) => {
             const live = Boolean(x.status);
+            // A stopped runner is a decision still in force: the red dot
+            // and the word "stopped". A green "busy" here would read as
+            // health while the kill switch holds its jobs.
+            const stopped = live && Boolean(x.status.killed);
             return h("div", { class: "home-runner-row" },
-              dot(h, live ? "g" : "r"),
+              dot(h, !live || stopped ? "r" : "g"),
               h("span", { class: "home-runner-name" }, x.name),
               h("span", { class: "muted home-runner-state" },
-                !live ? "not answering" : busyRunners.has(x.name) ? "busy" : "idle"));
+                !live ? "not answering" : stopped ? "stopped" : busyRunners.has(x.name) ? "busy" : "idle"));
           }))));
   }
 
@@ -690,16 +792,6 @@ export function homeView(deps, opts) {
       : day.map((c, i) => (i * (w / (n - 1))).toFixed(1) + "," + y(c).toFixed(1)).join(" "));
     svg.append(line);
     return svg;
-  }
-
-  // jobDot is the colour of a run's state, in the sidebar's own mapping:
-  // yellow is "needs you" and nothing else - a run that is merely running is
-  // green, like every other run that is well.
-  function jobDot(state) {
-    if (state === "succeeded" || state === "running") return "g";
-    if (["failed", "timed_out", "over_budget", "cancelled"].includes(state)) return "r";
-    if (state === "awaiting_approval" || state === "needs_you") return "y";
-    return "n";
   }
 
   // drawRecent is the last few runs, newest first: the page's answer to
@@ -894,8 +986,17 @@ export function homeView(deps, opts) {
   function set(payload) {
     const agents = ((payload && payload.agents) || []);
     names = new Set(agents.map((x) => x.name));
-    drawCards(agents, (payload && payload.today) || null, (payload && payload.errors) || {}, false);
+    draw(agents, (payload && payload.today) || null, (payload && payload.errors) || {}, false);
   }
 
-  return { root, load, set };
+  // setRunners takes the fleet answer the shell polls too: the RUNNERS card
+  // follows the kill switch while the page stands open, instead of wearing
+  // the state the page was opened with until it is opened again.
+  function setRunners(list) {
+    if (!Array.isArray(list)) return;
+    runners = list.slice();
+    if (lastDraw) drawCards(lastDraw.agents, lastDraw.today, lastDraw.errors, lastDraw.unreadable);
+  }
+
+  return { root, load, set, setRunners };
 }

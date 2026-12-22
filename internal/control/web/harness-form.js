@@ -1,8 +1,9 @@
 import { ask } from "./ask.js";
 import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.js";
-import { pill, saveBar } from "./components.js";
+import { filterChip, pill, saveBar } from "./components.js";
 import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
+import { fmtNumber, numEngine } from "./format.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -80,7 +81,7 @@ export async function harnessEditor(ui, name, template, opts) {
   let doc;
   let localAdded = false;
   try {
-    const [runners, providers, policies, limits, decoded, mcpCatalog] = await Promise.all([
+    const [runners, providers, policies, limits, decoded, mcpCatalog, harnessCatalog] = await Promise.all([
       api("GET", "/api/runners"),
       api("GET", "/api/providers").then((r) => r.providers).catch(() => []),
       api("GET", "/api/policies").then((r) => r.policies).catch(() => []),
@@ -89,13 +90,17 @@ export async function harnessEditor(ui, name, template, opts) {
       // The catalogue the picker offers; a Control Center without one
       // (or without the file) simply offers nothing.
       api("GET", "/api/mcp-servers").then((r) => r.servers || []).catch(() => []),
+      // The harness catalogue: what each harness gives every agent, so the
+      // Basics card can show the effective thinking budget and the box can
+      // say what an override falls back to.
+      api("GET", "/api/harness-catalog").then((r) => r.harnesses || []).catch(() => []),
     ]);
     const store = await api("GET", "/api/credentials").then((r) => r.credentials).catch(() => []);
     const variables = await api("GET", "/api/variables").then((r) => r.variables).catch(() => []);
     const sets = await api("GET", "/api/sets").then((r) => r.sets).catch(() => []);
     const harnessList = await api("GET", "/api/harnesses").catch(() => []);
     const harnesses = Array.isArray(harnessList) ? harnessList : [];
-    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses, mcpServers: mcpCatalog };
+    ctx = { runners, providers, policies, limits, store, variables, sets, credentials: new Map(), models: new Map(), harnesses, mcpServers: mcpCatalog, harnessCatalog };
     doc = decoded.doc;
     // An agent saved before the form carried the connection's declaration
     // keeps a rating that no longer matches its connection: the form adds
@@ -109,6 +114,10 @@ export async function harnessEditor(ui, name, template, opts) {
 
   const ed = { ui, name, ctx, doc, yaml: yamlText, mode: "form", check: null, seq: 0, timer: null,
     pickerOpen: false, pickerHost: null, template, embed,
+    // The YAML view's defaults switch: on, the read-only view shows the
+    // server's effective spec; defSeq keeps late answers from an earlier
+    // YAML from painting over a newer one.
+    showDefaults: false, defSeq: 0,
     // The page that embeds the editor hears about every change of its own,
     // and the save bar wears the same word.
     onDirty: (opts && opts.onDirty) || null, bar: null,
@@ -126,6 +135,29 @@ export async function harnessEditor(ui, name, template, opts) {
   ed.panel = h("div", { class: "card" });
   ed.formBox = h("div", { class: "agent-form" });
   ed.text = h("textarea", { class: "yaml", spellcheck: "false", "aria-label": "Agent (YAML)", hidden: true });
+  // The YAML view's own tools, above the text area: the defaults switch,
+  // the download and the import. The switch shows the effective spec -
+  // the server's, defaults and all - and marks the lines a default
+  // filled in; the text area underneath keeps exactly what was written.
+  ed.fileInput = h("input", { type: "file", accept: ".yaml,.yml", hidden: true, "aria-label": "Import agent YAML" });
+  ed.fileInput.addEventListener("change", () => importFile(ed));
+  ed.defBox = h("input", { type: "checkbox", class: "switch", "aria-label": "Show defaults" });
+  ed.defBox.addEventListener("change", () => setDefaults(ed, ed.defBox.checked));
+  ed.tools = h("div", { class: "yaml-tools", hidden: true },
+    h("label", { class: "yaml-def-toggle" }, ed.defBox, h("span", {}, "Show defaults")),
+    h("button", { type: "button", onclick: () => downloadYAML(ed) }, "Download"),
+    h("button", { type: "button", onclick: () => ed.fileInput.click() }, "Import"),
+    ed.fileInput);
+  ed.importErr = h("p", { class: "error-text yaml-import-err", hidden: true });
+  // The legend above the defaults view answers the question the view
+  // raises: "do I see all settings?". Its "off" half takes its words from
+  // what the policy engine says of an empty harness - no network access at
+  // all, no credentials, nothing installed, no other agents started - so
+  // the line stays true as the engine's own wording moves.
+  ed.legend = h("p", { class: "muted yaml-legend", hidden: true },
+    "Grey lines are defaults. What is not listed is off: no network access at all, " +
+    "no credentials or secrets, no tools installed, no other agents started.");
+  ed.pre = h("pre", { class: "yaml-defaults", hidden: true, "aria-label": "Agent (YAML with defaults)" });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
   const tabForm = h("button", { type: "button", class: embed ? undefined : "tab active", "aria-pressed": "true", onclick: () => switchMode(ed, "form") }, "Form");
@@ -149,7 +181,7 @@ export async function harnessEditor(ui, name, template, opts) {
     opts.embed(h("div", { class: "settings-editor" },
       h("div", { class: "editor-switch" },
         h("div", { class: "segmented" }, tabForm, tabYAML)),
-      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel),
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.legend, ed.pre), ed.panel),
       ed.bar.el), ed);
   } else {
     show(
@@ -160,10 +192,17 @@ export async function harnessEditor(ui, name, template, opts) {
           name && h("button", { onclick: () => remove(ed) }, "Delete"),
           h("a", { class: "button", href: "#/agents" }, "Back"))),
       h("div", { class: "tabs", role: "tablist" }, tabForm, tabYAML),
-      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.text), ed.panel));
+      h("div", { class: "editor" }, h("div", {}, ed.formBox, ed.tools, ed.importErr, ed.text, ed.legend, ed.pre), ed.panel));
   }
 
-  if (localAdded) changed(ed);
+  // The declaration the form added on load is the form's own, not the
+  // person's: the save bar wears it so one Save puts the file in line, but
+  // the page's leave guard stays quiet - leaving with no change of the
+  // person's own is not losing work, and must not ask.
+  if (localAdded) {
+    if (ed.bar) ed.bar.setDirty(true);
+    schedule(ed, () => encode(ed));
+  }
   await loadCredentials(ed);
   render(ed);
   validateName(ed);
@@ -209,6 +248,9 @@ async function encode(ed) {
     if (mine !== ed.seq) return;
     ed.yaml = r.yaml;
     showCheck(ed, r.check);
+    // The defaults view shows the YAML as it is: when the form changed
+    // it under the switch, the view follows.
+    if (ed.showDefaults) refreshDefaults(ed);
   } catch (err) {
     ed.ui.fail(err);
   }
@@ -232,6 +274,144 @@ function showCheck(ed, c) {
   ed.saveBtn.disabled = !c.valid;
 }
 
+// --- the YAML view's tools ---
+
+// MAX_IMPORT_BYTES is the import's ceiling: a harness's prompt alone may
+// be 256 KiB, and a file over that is not one.
+const MAX_IMPORT_BYTES = 256 * 1024;
+
+// syncYamlViews shows what the YAML mode wears: the tools, the text area
+// or - with the switch on - the read-only defaults view, and never a
+// stale import error.
+function syncYamlViews(ed) {
+  const yamlMode = ed.mode === "yaml";
+  ed.tools.hidden = !yamlMode;
+  ed.text.hidden = !yamlMode || ed.showDefaults;
+  ed.pre.hidden = !yamlMode || !ed.showDefaults;
+  ed.legend.hidden = ed.pre.hidden;
+  if (!yamlMode) ed.importErr.hidden = true;
+}
+
+// setDefaults turns the switch: on, the page shows the server's effective
+// spec; off, the text area comes back exactly as it was.
+async function setDefaults(ed, on) {
+  ed.showDefaults = Boolean(on);
+  syncYamlViews(ed);
+  if (ed.showDefaults) await refreshDefaults(ed);
+}
+
+// refreshDefaults asks the server for the effective spec and paints it:
+// one line per row, the default-only ones muted. The server applies the
+// defaults; the page never guesses what a default is.
+async function refreshDefaults(ed) {
+  const { h } = ed.ui;
+  const mine = ++ed.defSeq;
+  ed.importErr.hidden = true;
+  try {
+    const r = await ed.ui.api("POST", "/api/harness/defaults", { yaml: ed.yaml });
+    if (mine !== ed.defSeq) return;
+    // The lines are the server's verbatim: every line but the last wears
+    // the newline that ends it, so the view spells the document out.
+    const lines = r.lines || [];
+    ed.ui.set(ed.pre, ...lines.map((l, i) =>
+      h("span", l.def ? { class: "yaml-def" } : undefined,
+        l.text + (i < lines.length - 1 ? "\n" : ""))));
+  } catch (err) {
+    if (mine !== ed.defSeq) return;
+    ed.ui.set(ed.pre, h("span", { class: "error-text" },
+      "The defaults view needs YAML the parser accepts: " + err.message));
+  }
+}
+
+// downloadYAML saves the agent as YAML: the stored document for a saved
+// agent - not the defaults view, and not unsaved edits - and the editor's
+// text for a new one. The spec holds secret names, never values, so the
+// file carries no secret.
+async function downloadYAML(ed) {
+  const { api, fail, h } = ed.ui;
+  let yaml = ed.yaml;
+  if (ed.name) {
+    try {
+      yaml = (await api("GET", "/api/harnesses/" + encodeURIComponent(ed.name))).yaml;
+    } catch (err) {
+      fail(err);
+      return;
+    }
+  }
+  const name = String(ed.name || get(ed.doc, "metadata.name") || "agent").replace(/[^\w.-]+/g, "-");
+  const url = URL.createObjectURL(new Blob([yaml], { type: "text/yaml" }));
+  const a = h("a", { href: url, download: name + ".yaml" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// importFile reads a picked file and hands it to importYAML: a file over
+// the ceiling is refused before it is read.
+async function importFile(ed) {
+  const f = ed.fileInput.files && ed.fileInput.files[0];
+  ed.fileInput.value = "";
+  if (!f) return;
+  if (f.size > MAX_IMPORT_BYTES) {
+    importFail(ed, "That file is too big: an agent is at most 256 KiB.");
+    return;
+  }
+  let text;
+  try {
+    text = await f.text();
+  } catch {
+    importFail(ed, "The file cannot be read.");
+    return;
+  }
+  await importYAML(ed, text);
+}
+
+// importYAML checks a file with the strict decoder and, when it is this
+// agent, puts it in the editor: nothing is stored until Save. A file for
+// another agent, or one that is not a valid agent, says why and changes
+// nothing.
+async function importYAML(ed, text) {
+  const { api, say } = ed.ui;
+  let c;
+  try {
+    c = await api("POST", "/api/check", { yaml: text });
+  } catch (err) {
+    importFail(ed, "The file cannot be checked: " + err.message);
+    return;
+  }
+  if (!c.valid) {
+    importFail(ed, "That is not a valid agent: " + (c.errors || []).join("; "));
+    return;
+  }
+  if (ed.name && c.name !== ed.name) {
+    importFail(ed, "That file is the agent \"" + c.name + "\", not \"" + ed.name +
+      "\". Open the agent it names, or save it under its own name.");
+    return;
+  }
+  ed.importErr.hidden = true;
+  ed.yaml = text;
+  ed.text.value = text;
+  try {
+    // The form's data follows the text, so the Form tab shows the file
+    // too; the check passed on the same text, so this cannot fail.
+    ed.doc = (await api("POST", "/api/harness/decode", { yaml: text })).doc;
+  } catch {
+    // Unreachable in practice: the check parsed this very text.
+  }
+  if (ed.bar) ed.bar.setDirty(true);
+  if (ed.onDirty) ed.onDirty(true);
+  showCheck(ed, c);
+  validateName(ed);
+  if (ed.showDefaults) refreshDefaults(ed);
+  say("Imported. Nothing is stored until you Save.");
+}
+
+function importFail(ed, msg) {
+  ed.importErr.textContent = msg;
+  ed.importErr.hidden = false;
+}
+
 // defaultCheckBlock is the plain-words summary under the form for pages
 // that bring no checkBlock of their own: what the harness may do, or why
 // it is not valid yet. A page with a badge (the app shell) passes one and
@@ -251,9 +431,10 @@ function defaultCheckBlock(ui, c) {
     (c.reasons || []).length > 0 && h("h3", { class: "check-why" },
       "Why " + (c.risk === "high" ? "high risk" : "this risk")),
     (c.reasons || []).length > 0 && h("ul", { class: "explain" }, c.reasons.map((r) => h("li", {}, "Because it " + r))),
-    (c.explain || []).length > 0 && h("details", { class: "check-details" },
-      h("summary", {}, "Details"),
-      h("ul", { class: "explain" }, (c.explain || []).map((l) => h("li", {}, l)))),
+    // The explanation is help text, not a setting: it wears the info box,
+    // shown, instead of hiding behind a disclosure.
+    (c.explain || []).length > 0 && h("div", { class: "info-box" },
+      c.explain.map((l) => h("span", {}, l))),
     (c.supervises || []).length > 0 && h("p", {}, "It will supervise: ", h("strong", {}, c.supervises.join(", "))),
   ];
 }
@@ -277,7 +458,7 @@ async function switchMode(ed, mode) {
   }
   ed.mode = mode;
   ed.formBox.hidden = mode !== "form";
-  ed.text.hidden = mode !== "yaml";
+  syncYamlViews(ed);
   ed.tabs.form.classList.toggle("active", mode === "form");
   ed.tabs.yaml.classList.toggle("active", mode === "yaml");
   // The segmented switch wears its choice in the attribute, the way every
@@ -330,7 +511,7 @@ async function discard(ed) {
     ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml })).doc;
     ed.mode = "form";
     ed.formBox.hidden = false;
-    ed.text.hidden = true;
+    syncYamlViews(ed);
     ed.tabs.form.classList.add("active");
     ed.tabs.yaml.classList.remove("active");
     ed.tabs.form.setAttribute("aria-pressed", "true");
@@ -386,7 +567,7 @@ async function loadCredentials(ed) {
 function render(ed) {
   const { h, set } = ed.ui;
   set(ed.formBox,
-    section(ed, "Basics", basics(ed), "name, where it runs"),
+    section(ed, "Basics", basics(ed), "name, where it runs, which harness"),
     section(ed, "Task", task(ed), "what the agent should do"),
     section(ed, "Model", model(ed), "which model it thinks with"),
     section(ed, "When it runs", trigger(ed), "now, on a schedule, or on a loop"),
@@ -464,7 +645,17 @@ function basics(ed) {
   const { h } = ed.ui;
   const targets = [...new Set(ed.ctx.runners.map((r) => r.status && r.status.target).filter(Boolean))].sort();
   if (!targets.includes("local")) targets.unshift("local");
-  const target = select(ed, "spec.target", targets.map((t) => [t, t === "local" ? "This Mac (local)" : t + runnerNames(ed, t)]), {}, true);
+  // Name first: the option wears the runner's own name from the runner
+  // list and, after it, where the runner sits - "this Mac" or the ssh
+  // host. The raw target is the option's value and its title, never its
+  // face: a target is an address, and an address cut short in the closed
+  // face tells the owner nothing about the machine they are picking.
+  const target = select(ed, "spec.target", targets.map((t) => {
+    const names = runnersFor(ed, t).map((r) => r.name);
+    const where = t === "local" ? "this Mac"
+      : t.startsWith("server:") ? "ssh " + t.slice("server:".length) : t;
+    return [t, (names.length > 0 ? names.join(", ") : t) + " · " + where, { title: t }];
+  }), {}, true);
   target.addEventListener("change", async () => {
     await loadCredentials(ed);
     render(ed);
@@ -484,7 +675,24 @@ function basics(ed) {
   // screen - greyed out, not selectable - until the person picks the agent
   // image; the stored file is not rewritten behind their back.
   const savedImage = get(ed.doc, "spec.sandbox.image") || "";
-  const imageOpts = images.filter((i) => i !== "base").map((i) => [i, IMAGE_LABELS[i] || i]);
+  // The harnesses this runner's images carry, with the version each carries:
+  // the picker's face is the harness's words plus that version, and its value
+  // stays the image name the spec stores. A runner that reports no harnesses
+  // still offers the images it holds.
+  const imageOpts = [];
+  for (const r of runnersFor(ed, targetOf(ed.doc))) {
+    for (const list of Object.values((r.status && r.status.harnesses) || {})) {
+      for (const hv of list || []) {
+        if (!imageOpts.some(([v]) => v === hv.name)) imageOpts.push([hv.name, harnessLabel(hv.name, hv.version)]);
+      }
+    }
+  }
+  if (imageOpts.length === 0) {
+    // No runner reported a version for these images (an old image, or a
+    // runner that reads no manifest): the option says so, and never
+    // invents a version or a "(with the agent)" gloss.
+    for (const i of images.filter((i) => i !== "base")) imageOpts.push([i, harnessLabel(i) + " (version not reported)"]);
+  }
   if (savedImage === "base") {
     imageOpts.unshift(["base", IMAGE_LABELS.base, { disabled: true }]);
   }
@@ -498,8 +706,9 @@ function basics(ed) {
     h("div", { class: "row" },
       h("label", {}, "Runs on", target,
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
-      h("label", {}, "Sandbox image", select(ed, "spec.sandbox.image", imageOpts, {}, true),
-        help(h, "The VM image the agent runs in. claude-code carries the agent."))),
+      h("label", {}, "Harness", select(ed, "spec.sandbox.image", imageOpts, {}, true),
+        help(h, "The agent program that runs in the sandbox. Only the harnesses this runner's images carry are offered."))),
+    fromHarnessBox(ed),
     imageWarning(ed),
   ];
 }
@@ -510,6 +719,52 @@ const IMAGE_LABELS = {
   "claude-code": "claude-code (with the agent)",
   base: "base (empty Linux, no agent)",
 };
+
+// harnessLabel is a harness option's face: the harness's words and the
+// version the runner reports, e.g. "Claude Code 2.1.353".
+function harnessLabel(name, version) {
+  const words = String(name || "").split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w));
+  return words.join(" ") + (version ? " " + version : "");
+}
+
+// fromHarnessBox is the blue box under Basics: what the harness gives this
+// agent and the one setting an agent may override. The thinking budget left
+// the Model card - thinking belongs to the harness, so the box shows what the
+// harness gives and lets an agent override it for itself alone.
+function fromHarnessBox(ed) {
+  const { h } = ed.ui;
+  const name = get(ed.doc, "spec.sandbox.image") || "";
+  const cat = (ed.ctx.harnessCatalog || []).find((x) => x.name === name) || null;
+  const display = (cat && cat.displayName) || harnessLabel(name);
+  const budget = cat && cat.thinkingTokens > 0 ? numEngine(cat.thinkingTokens) : null;
+  const m = get(ed.doc, "spec.model") || {};
+  const prov = (ed.ctx.providers || []).find((p) => sameURL(p.url, m.endpoint));
+  const anthropic = Boolean(prov && prov.type === "anthropic") || /^claude/i.test(m.name || "");
+  // The override hides behind a disclosure: closed while the agent takes
+  // the harness's budget, open once it overrides it, so the box reads as
+  // what the agent gets and only opens on what it changes.
+  const ov = get(ed.doc, "spec.model.thinkingTokens");
+  const hasOverride = ov !== undefined && ov !== null && String(ov) !== "";
+  const disclosure = h("details", { class: "override-disclosure" },
+    h("summary", {}, "Override for this agent only"),
+    h("div", { class: "form-stack" },
+      h("div", { class: "row" },
+        h("label", {}, "Thinking budget",
+          number(ed, "spec.model.thinkingTokens", {
+            min: "1024", max: "262144", step: "1",
+            placeholder: budget ? "use harness (" + budget + ")" : "use the harness's default",
+          })))));
+  disclosure.open = hasOverride;
+  return h("div", { class: "info-box" },
+    h("div", { class: "info-head" },
+      h("b", {}, "From the harness"),
+      h("a", { href: "#/harnesses/" + encodeURIComponent(name) }, "Edit " + display + " settings")),
+    h("span", {}, budget ? "Thinking budget " + budget : "Thinking budget: the harness decides"),
+    disclosure,
+    anthropic
+      ? h("span", { class: "muted" }, "Anthropic's API decides how long Claude Code thinks; this cap does not force a fixed budget there (adaptive stays).")
+      : null);
+}
 
 // imageWarning speaks when a stored agent still names the empty image:
 // the dropdown no longer offers base, so the file has to move to the
@@ -522,10 +777,6 @@ function imageWarning(ed) {
   return h("div", { class: "muted" }, "This agent needs the claude-code image.");
 }
 
-function runnerNames(ed, target) {
-  const names = runnersFor(ed, target).map((r) => r.name);
-  return names.length > 0 ? " (" + names.join(", ") + ")" : "";
-}
 
 function task(ed) {
   const { h } = ed.ui;
@@ -601,8 +852,9 @@ function model(ed) {
       modelPicker(ed, "spec.model.smallModel", current, { label: "Model for quick side tasks", empty: "The same model",
         hint: "A faster model at the same connection for summaries and titles." }),
       h("div", { class: "row" },
-        h("label", {}, "Longest answer (tokens)", number(ed, "spec.model.maxOutputTokens", { min: "1024", max: "262144", step: "1", placeholder: "runtime default" })),
-        h("label", {}, "Thinking per answer (tokens)", number(ed, "spec.model.thinkingTokens", { min: "1024", max: "262144", step: "1", placeholder: "no extended thinking" }))))));
+        // The thinking budget is not here: it belongs to the harness, and the
+        // Basics card's "From the harness" box shows it and its override.
+        h("label", {}, "Longest answer (tokens)", number(ed, "spec.model.maxOutputTokens", { min: "1024", max: "262144", step: "1", placeholder: "runtime default" }))))));
   return out;
 }
 
@@ -778,10 +1030,13 @@ function limits(ed) {
     h("div", { class: "row" },
       h("label", {}, "Longest run time", select(ed, "spec.sandbox.timeout", [["", "Default (" + short(l.defaults.timeout) + ")"], ...TIMEOUTS.map((t) => [t, t])]),
         help(h, "The sandbox is switched off after this.")),
+      // The pair that reads together first: how long and how much text. The
+      // money limit follows, alone on the second row, and the sandbox
+      // disclosure starts below at the full width.
+      h("label", {}, "Most tokens", number(ed, "spec.budget.maxTokens", { min: "1", max: String(l.maxTokens), step: "1", placeholder: fmtNumber(l.defaults.maxTokens) }),
+        help(h, "Text the model reads and writes, in tokens (about ¾ of a word each). Counted for every model.")),
       h("label", {}, "Most money (USD)", number(ed, "spec.budget.maxCostUSD", { min: "0.01", max: String(l.maxCostUSD), placeholder: String(l.defaults.maxCostUSD) }),
-        help(h, "What the model's use may cost. Counted for models the runner has a price for (runner settings).")),
-      h("label", {}, "Most tokens", number(ed, "spec.budget.maxTokens", { min: "1", max: String(l.maxTokens), step: "1", placeholder: l.defaults.maxTokens.toLocaleString("en-US") }),
-        help(h, "Text the model reads and writes, in tokens (about ¾ of a word each). Counted for every model."))),
+        help(h, "What the model's use may cost. Counted for models the runner has a price for (runner settings)."))),
     h("details", {}, h("summary", {}, "Size of the sandbox"),
       h("div", { class: "row" },
         h("label", {}, "CPUs", number(ed, "spec.sandbox.cpus", { min: "1", max: String(l.maxCPUs), step: "1", placeholder: String(l.defaults.cpus) }),
@@ -1048,10 +1303,12 @@ function network(ed) {
       h("button", { type: "button", onclick: addHost }, "Add a host"),
       h("button", { type: "button", onclick: openPolicies }, "Add a saved policy")),
     policyHost,
-    help(h, "Nothing else. Host names only, no IPs; *.example.com = all subdomains (web tools only)."),
-    h("details", { class: "more" },
-      h("summary", {}, "More"),
-      help(h, "Only these hosts, on these ports (443, the usual one for https, if none). Database clients and ssh reach the exact hosts listed, on their ports. A host in your own network needs the home-network permission, asked for when you add it.")),
+    // The reach rules are the one thing to read before adding a host, so
+    // they wear the blue info box, always shown: a disclosure hides them
+    // behind a click and wears a full-width ring on the way.
+    h("div", { class: "info-box" },
+      h("span", {}, "Only these hosts, on these ports (443, the usual one for https, if none). Host names only, no IPs; *.example.com means all subdomains (web tools only)."),
+      h("span", {}, "Database clients and ssh reach the exact hosts listed, on their ports. A host in your own network needs the home-network permission, asked for when you add it.")),
   ];
 }
 
@@ -1740,41 +1997,6 @@ function reachOf(entry) {
   return "runs in its own sandbox" + (from && args ? " · fetches " + args + " from " + from : "");
 }
 
-// filterChip is the list's filter button: the chosen words on a chip, the
-// small triangle after them, and the open list of choices - the same
-// controls the catalogue page wears, so a picker feels like the page it
-// picks from.
-function filterChip(h, label, options, value, onPick) {
-  let cur = value;
-  const btn = h("button", {
-    type: "button", class: "chip-value",
-    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": label,
-  });
-  const pop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-  const draw = () => {
-    btn.textContent = cur;
-    pop.replaceChildren(...options.map((o) => h("button", {
-      type: "button", class: "pop-item" + (o === cur ? " on" : ""),
-      role: "option", "aria-selected": o === cur ? "true" : "false",
-      onclick: () => {
-        pop.hidden = true;
-        btn.setAttribute("aria-expanded", "false");
-        cur = o;
-        draw();
-        onPick(o);
-      },
-    }, o)));
-  };
-  btn.addEventListener("click", () => {
-    pop.hidden = !pop.hidden;
-    btn.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
-  });
-  draw();
-  return h("span", { class: "chip table-filter-wrap" },
-    h("span", { class: "chip-label" }, label), btn,
-    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), pop);
-}
-
 // mcpPickerDialog offers the catalogue: a search over names and tools, the
 // kind and risk filters, and a checkbox per server. A server the harness
 // already names is marked and cannot be picked twice; a plugin no runner
@@ -1862,10 +2084,16 @@ function mcpPickerDialog(ed) {
   // The filters wear the list's chip buttons, not native selects: a
   // select is as wide as its longest choice, and the person filtering a
   // catalogue expects the same controls as on the catalogue's page.
-  const kindChip = filterChip(h, "Kind:", ["all", "Remote", "Package", "Local", "Plugin"], "all",
-    (v) => { kind = v; paint(); });
-  const riskChip = filterChip(h, "Risk:", ["all", "safe", "low", "medium", "high"], "all",
-    (v) => { risk = v; paint(); });
+  const kindChip = filterChip(h, {
+    label: "Kind:", value: "all",
+    options: ["all", "Remote", "Package", "Local", "Plugin"].map((s) => ({ id: s, label: s })),
+    onPick: (v) => { kind = v; paint(); },
+  }).el;
+  const riskChip = filterChip(h, {
+    label: "Risk:", value: "all",
+    options: ["all", "safe", "low", "medium", "high"].map((s) => ({ id: s, label: s })),
+    onPick: (v) => { risk = v; paint(); },
+  }).el;
   set(dlg,
     h("h2", {}, "Add an MCP server"),
     h("p", { class: "muted" }, "Pick the servers this agent may use. Picking a remote server also lets the agent reach its host."),

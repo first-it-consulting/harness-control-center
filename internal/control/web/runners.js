@@ -11,13 +11,28 @@
 
 import { ask, askChoice } from "./ask.js";
 import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
-import { fmtTime, relTime } from "./format.js";
+import { fmtTime, harnessLabel, listTime, listTimeTip, relTime } from "./format.js";
 import { arrangeRunners, localParts } from "./local.js";
 import { settingsCards } from "./settings.js";
 import { plainState } from "./states.js";
 import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
+
+// imageList names each image the runner carries, with the harness its
+// manifest reports beside it ("claude-code (Claude Code 2.1.353)"). An
+// image with no recorded version - one built before manifests existed, or
+// one whose manifest reports more than one harness - is listed as it is:
+// no version is ever guessed, and the versions page is where an unknown
+// one is explained and updated from.
+function imageList(st) {
+  return (st.images || []).map((img) => {
+    const entries = st.harnesses && st.harnesses[img];
+    const label = entries && entries.length === 1 && entries[0].version
+      ? harnessLabel(entries[0].name, entries[0].version) : "";
+    return label ? img + " (" + label + ")" : img;
+  }).join(", ");
+}
 
 
 // runnerFields returns the inputs for a runner entry, filled from ref, and
@@ -80,7 +95,11 @@ function problemOf(s) {
   if (!s.v) return ["checking…", "mute"];
   if (s.ref.installing) return ["installing…", "mute"];
   if (!s.st) return ["not answering", "bad"];
-  if (s.st.killed) return ["stopped", "mute"];
+  // A stopped runner wears the red, not the mute grey: it was stopped by
+  // a decision, and the decision is still in force until someone undoes
+  // it. The words name the decision ("stopped by Stop all"), so the pill
+  // says what happened and not just that something did.
+  if (s.st.killed) return ["stopped by Stop all", "bad"];
   // Queued says its own word now: "waiting" belongs to the sessions that
   // wait for a person, and a pill must not wear two meanings. Full says
   // only what is true: every slot taken. A queue behind free slots is a
@@ -96,7 +115,7 @@ const dotOf = (s) => {
   const p = problemOf(s);
   if (!s.v || s.ref.installing) return "n";
   if (!s.st) return "r";
-  if (s.st.killed) return "n";
+  if (s.st.killed) return "r";
   if (p) return "y";
   return "g";
 };
@@ -149,9 +168,11 @@ export function runnerActionItems(ui, r, pending, after) {
   // belongs above that line, not under it with the things that end jobs.
   const items = [];
   if (st && st.killed) items.push({ label: "Accept jobs again", icon: "play", fn: act("resume", r.name + " accepts jobs again. Its schedules stay paused until you resume them.") });
-  if (r.installing && r.ssh) items.push({ label: "Show progress", icon: "external", primary: true, fn: () => installRunner(ui, r, update || (st && st.version), after) });
-  if (!r.installing && r.ssh && !pending && !st) items.push({ label: "Install Runner", icon: "plus", primary: true, fn: () => installRunner(ui, r, undefined, after) });
-  if (hasUpdateButton(r)) items.push({ label: "Update runner", icon: "up", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
+  // Installing and updating write to the machine: the remote listener
+  // refuses them, so a paired device's menu wears neither.
+  if (!ui.deviceName && r.installing && r.ssh) items.push({ label: "Show progress", icon: "external", primary: true, fn: () => installRunner(ui, r, update || (st && st.version), after) });
+  if (!ui.deviceName && !r.installing && r.ssh && !pending && !st) items.push({ label: "Install Runner", icon: "plus", primary: true, fn: () => installRunner(ui, r, undefined, after) });
+  if (!ui.deviceName && hasUpdateButton(r)) items.push({ label: "Update runner", icon: "up", primary: true, fn: () => r.localUpdate ? updateLocal(ui, r, after) : installRunner(ui, r, update, after) });
   // Stopping is only an offer while there is something to stop: an idle
   // runner's menu wears the other rows and not this one.
   if (st && !st.killed && st.running + st.queued > 0) items.push({ label: "Stop all jobs", icon: "stop", danger: true, fn: act("kill", "Stopping every job on " + r.name + ".") });
@@ -170,35 +191,77 @@ export function runnerActions(ui, r, pending, after) {
 }
 
 // jobCounts is what a restart would end on a runner: the jobs running and
-// the jobs queued behind them, as the runner itself counts them.
+// the jobs queued behind them, as the runner itself counts them. The waiting
+// count rides along: the runner puts a session that waits for a person
+// inside its running count, and the words here must tell the two apart.
 function jobCounts(st) {
-  return st && !st.killed ? { running: st.running || 0, queued: st.queued || 0 } : { running: 0, queued: 0 };
+  return st && !st.killed
+    ? { running: st.running || 0, queued: st.queued || 0, waiting: st.waiting || 0 }
+    : { running: 0, queued: 0, waiting: 0 };
 }
 
-// jobCountsText is that count in words, both numbers: "2 running, 1 queued",
-// or "2 running" when nothing waits behind. The pill's tooltip and the
-// question wear it, so the numbers on a row never disagree.
+// jobCountsText is that count in words, the numbers apart: "2 running, 1
+// queued", or "1 running and 1 session waiting for you". A session that
+// waits waits on the person, not on the work, so it wears its own word and
+// the pill and the question never call it running.
 function jobCountsText(c) {
-  return c.running + " running" + (c.queued ? ", " + c.queued + " queued" : "");
+  const working = Math.max(0, c.running - c.waiting);
+  const parts = [];
+  if (working) parts.push(working + " running");
+  if (c.queued) parts.push(c.queued + " queued");
+  if (!c.waiting) return parts.length ? parts.join(", ") : "0 running";
+  const wait = c.waiting + (c.waiting === 1 ? " session waiting for you" : " sessions waiting for you");
+  return parts.length ? parts.join(", ") + " and " + wait : wait;
+}
+
+// jobsLine is the status card's Jobs row: only the counts that are not
+// zero, joined with "+", so a card never wears a "0 running" beside a
+// waiting session.
+export function jobsLine(st) {
+  const c = jobCounts(st);
+  const working = Math.max(0, c.running - c.waiting);
+  const parts = [];
+  if (working) parts.push(working + " running");
+  if (c.waiting) parts.push(c.waiting + " waiting for you");
+  if (c.queued) parts.push(c.queued + " queued");
+  return parts.join(" + ") || "0 running";
 }
 
 // waitingPill is the pill's own words: the total a restart would end, with
 // the breakdown in parentheses - "3 jobs (2 running, 1 queued)". The pill
 // owns its count, so a reader cannot take it for the runner's load beside
-// it, and the total is the number the restart actually ends.
-function waitingPill(c) {
+// it, and the total is the number the restart actually ends. A session that
+// waits for a person wears its own word in the breakdown too.
+export function waitingPill(c) {
   const total = c.running + c.queued;
-  if (!c.queued) return total + (total === 1 ? " job" : " jobs") + " running";
-  return total + " jobs (" + c.running + " running, " + c.queued + " queued)";
+  const working = Math.max(0, c.running - c.waiting);
+  // When every job waits for a person, one phrase says it; a breakdown of a
+  // single number would read clumsily.
+  if (working === 0 && !c.queued && c.waiting) {
+    return c.waiting + (c.waiting === 1 ? " session waits for you" : " sessions wait for you");
+  }
+  const parts = [];
+  if (working) parts.push(working + " running");
+  if (c.waiting) parts.push(c.waiting + " waiting");
+  if (c.queued) parts.push(c.queued + " queued");
+  if (!c.waiting && !c.queued) return total + (total === 1 ? " job" : " jobs") + " running";
+  return total + (total === 1 ? " job" : " jobs") + (parts.length ? " (" + parts.join(", ") + ")" : "");
 }
 
 // updateWaitingQuestion is the sentence the update waits behind: what a
-// restart would end, and the two ways out of waiting. The list and the
-// runner's own page wear the same words, and the words say both numbers -
-// a pill that said "3 jobs running" hid the one that was queued.
+// restart would end, and the ways out of waiting. The list and the runner's
+// own page wear the same words, and the words say both numbers - a pill that
+// said "3 jobs running" hid the one that was queued. A session that waits
+// for a person does not finish on its own until its idle timeout, so the
+// question names the person's own action first: answer or end it on its
+// page, or stop the jobs on purpose.
 export function updateWaitingQuestion(c) {
+  const one = (c.running + c.queued) === 1;
+  const tail = c.waiting
+    ? " Answer or end a waiting session on its page, or stop " + (one ? "it" : "them") + " and update."
+    : " Wait until they finish, or stop them first.";
   return "This runner has " + jobCountsText(c) +
-    ". Updating restarts it and would end them. Wait until they finish, or stop them first.";
+    ". Updating restarts it and would end " + (one ? "it" : "them") + "." + tail;
 }
 
 // updateWaitingStop is the confirmation before jobs are stopped on
@@ -208,6 +271,12 @@ export function updateWaitingStop(name, up, waiting) {
     " and update it to " + up + "? The jobs end where they are.";
 }
 
+// updateStopLabel is the danger button's word, matching the question's own
+// pronoun: one job is "it", several are "them".
+export function updateStopLabel(c) {
+  return (c.running + c.queued) === 1 ? "Stop it and update" : "Stop them and update";
+}
+
 // needsSudoPassword says whether an install error is the host's sudo
 // asking for a password: the install script's own words, or its exit
 // code. The list has no field for a password, so such an attempt hands
@@ -215,13 +284,28 @@ export function updateWaitingStop(name, up, waiting) {
 const needsSudoPassword = (msg) => /sudo needs your password|exit status 96/.test(String(msg || ""));
 
 // updateLocal restarts the Mac's own runner with this Control Center's
-// version. It asks first: a restart ends every job on the runner.
+// version. It asks first: a restart ends every job on the runner. With jobs
+// on it the question is the pill's own - the same words, the same two ways
+// out - so the local path and the ssh paths offer one rule in one shape;
+// a cancel keeps the jobs and tries nothing.
 async function updateLocal(ui, r, after) {
   const { h: _h, api, say, fail } = ui;
   const st = r.status;
-  if (st && st.running + st.queued > 0) {
-    fail(new Error("Jobs are running or queued on " + r.name + ". Updating restarts it and would end them: wait until they finish, or stop them first."));
-    return;
+  const c = jobCounts(st);
+  const waiting = c.running + c.queued;
+  if (waiting > 0) {
+    const label = updateStopLabel(c);
+    const pick = await askChoice(updateWaitingQuestion(c),
+      [{ label, danger: true }, { label: "Cancel" }]);
+    if (pick !== label) return;
+    if (!(await ask(updateWaitingStop(r.name, r.localUpdate, waiting)))) return;
+    try {
+      await api("POST", "/api/runners/" + encodeURIComponent(r.name) + "/kill");
+      say("Stopping every job on " + r.name + ".");
+    } catch (err) {
+      fail(err);
+      return;
+    }
   }
   if (!(await ask("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay."))) return;
   try {
@@ -325,15 +409,39 @@ function pathForInstall(r) {
 export async function runnersView(ui) {
   const { h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName } = ui;
   runnerFields.h = h;
-  try {
-    sshHosts = (await api("GET", "/api/ssh-hosts")).hosts;
-  } catch {
-    sshHosts = []; // only suggestions
+  // The ssh suggestions are only ever typed into the Add dialog, which a
+  // paired device does not have; the listener refuses the read, so it does
+  // not ask.
+  if (!deviceName) {
+    try {
+      sshHosts = (await api("GET", "/api/ssh-hosts")).hosts;
+    } catch {
+      sshHosts = []; // only suggestions
+    }
   }
   const statuses = new Map(); // runner name → what /api/runners/<name> last said
   const setupSlot = h("div", { hidden: true });
   const stats = h("div", {});
   const openAdd = () => openAddDialog(ui, () => runnersView(ui));
+
+  // resumeButton is the visible way back for one stopped runner: the row
+  // wears it beside the red pill, and the row menu wears the same act with
+  // the same words. Its schedules stay paused until they are resumed on
+  // purpose - Resume all is the one click that brings them back.
+  const resumeButton = (name) => h("button", {
+    class: "button row-resume", type: "button",
+    title: "Accept jobs again on " + name + ". Its schedules stay paused until you resume them.",
+    onclick: async (ev) => {
+      ev.stopPropagation();
+      try {
+        await api("POST", "/api/runners/" + encodeURIComponent(name) + "/resume");
+        say(name + " accepts jobs again. Its schedules stay paused until you resume them.");
+        load();
+      } catch (err) {
+        fail(err);
+      }
+    },
+  }, "Accept jobs again");
 
   // The menu at the end of a row, like the agents' one: Edit first, then
   // whatever the runner itself offers (stopping it, accepting jobs again,
@@ -342,7 +450,9 @@ export async function runnersView(ui) {
   // every runner has an Edit, so every row wears the dots.
   const menu = (s) => {
     const r = s.v || s.ref;
-    const items = [{
+    // Edit and Remove are writes the remote listener refuses, so a paired
+    // device's menu wears only what a device may do: stop, accept again.
+    const items = deviceName ? [] : [{
       label: "Edit", icon: "pencil",
       fn: () => { location.hash = "#/runner/" + encodeURIComponent(r.name) + "/settings"; },
     }];
@@ -355,7 +465,8 @@ export async function runnersView(ui) {
       else if (it.label === "Stop all jobs") items.push({ ...it, danger: false });
       else items.push(it);
     }
-    items.push({
+    if (deviceName && items.length === 0) return null;
+    if (!deviceName) items.push({
       label: "Remove", icon: "trash", danger: true,
       fn: async () => {
         if (!(await ask("Remove " + r.name + " from this list? The runner itself keeps running."))) return;
@@ -425,8 +536,10 @@ export async function runnersView(ui) {
     // elsewhere (a retry after a failure); the waiting pill asks its own
     // question, and stopping the jobs on purpose answers it.
     if (!stopping && st && st.running + st.queued > 0) {
-      const ok = await ask("Jobs are running or queued on " + name + " (" + st.running + " running, "
-        + st.queued + " waiting). Updating restarts the runner and would end them. Update anyway?");
+      // The same words as the pill's: a session that waits for a person is
+      // not a queued job, and the guard must not call it one.
+      const ok = await ask("Jobs are running or queued on " + name + " (" + jobCountsText(jobCounts(st))
+        + "). Updating restarts the runner and would end them. Update anyway?");
       if (!ok) return;
     }
     const local = Boolean(r.localUpdate) || !r.ssh;
@@ -473,9 +586,10 @@ export async function runnersView(ui) {
     const c = jobCounts(s.st);
     const waiting = c.running + c.queued;
     if (!up || !waiting) return;
+    const label = updateStopLabel(c);
     const pick = await askChoice(updateWaitingQuestion(c),
-      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
-    if (pick !== "Stop them and update") return;
+      [{ label, danger: true }, { label: "Cancel" }]);
+    if (pick !== label) return;
     if (!(await ask(updateWaitingStop(name, up, waiting)))) return;
     try {
       await api("POST", "/api/runners/" + encodeURIComponent(name) + "/kill");
@@ -492,6 +606,9 @@ export async function runnersView(ui) {
   // while one does, the red and the reason when one failed - and the row's
   // click leaves it alone, as it leaves every button in a row alone.
   const updatePill = (s, up) => {
+    // Updating writes to the machine, so a paired device wears no pill:
+    // the version cell stays a plain version.
+    if (deviceName) return null;
     const phase = phaseOf(s);
     const name = s.ref.name;
     if (phase === "updating") {
@@ -537,7 +654,6 @@ export async function runnersView(ui) {
     search: "",
     searchPlaceholder: "Search runners…",
     sortSigns: true,
-    trail: h("span", { class: "table-trail" }, "Problems first"),
     filters: [
       {
         id: "status", label: "Status:", value: "all",
@@ -581,9 +697,13 @@ export async function runnersView(ui) {
           // row is one card and a dot column of its own would be a row of
           // its own above the name. The column stays for the wide screen,
           // where the dot keeps its own 45px and the names line up.
+          // A stopped runner wears the way back beside the red pill: the
+          // act is one press from the row that shows it, never a menu
+          // row to discover first.
           return h("span", { class: "cell-dot-name" }, dot(h, dotOf(s)),
             h("span", { class: "nowrap" }, h("b", { class: "row-name" }, s.ref.name),
-              p && h("span", { class: "runner-problem " + p[1] }, p[0])));
+              p && h("span", { class: "runner-problem " + p[1] }, p[0])),
+            s.st && s.st.killed && resumeButton(s.ref.name));
         },
       },
       { key: "kind", label: "Kind", sortable: true, render: (s) => s.ref.ssh ? "Server (ssh)" : "This Mac" },
@@ -613,7 +733,11 @@ export async function runnersView(ui) {
       // never heard from.
       { key: "contact", label: "Last contact", sortable: true, render: (s) => {
           const at = (s.st && s.st.lastContact) || s.lc;
-          return at ? relTime(at, fmtTime, true) : "—";
+          // The list's word for the moment, with the exact one in the
+          // tooltip when the words are the relative ones.
+          return at
+            ? h("span", { class: "nowrap", title: listTimeTip(at) || undefined }, listTime(at))
+            : "—";
         } },
       { key: "menu", label: "", render: menu },
     ],
@@ -626,7 +750,14 @@ export async function runnersView(ui) {
     h("div", { class: "head" },
       h("div", {}, h("h1", {}, "Runners"),
         h("p", { class: "muted" }, "A runner is a machine that starts the sandboxes. Each one has its own limits, images and blocked tools.")),
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: openAdd }, "+ Add runner"))),
+      // Adding a runner is a computer act: a paired device wears no button
+      // that the remote listener would refuse.
+      h("div", { class: "actions" },
+        deviceName ? null : h("button", { class: "primary", onclick: openAdd }, "+ Add runner"))),
+    // A paired device reads the fleet and steers it; the box says once that
+    // the changes happen on the computer.
+    deviceName ? h("div", { class: "info-box" },
+      h("span", {}, "Changes are made on the computer the Control Center runs on.")) : null,
     setupSlot,
     stats,
     table.el);
@@ -672,7 +803,9 @@ export async function runnersView(ui) {
   const load = async () => {
     let runners;
     try {
-      installable = await api("GET", "/api/runner-version").catch(() => null);
+      // The version an update would put on a runner is read only where an
+      // update can be offered; a paired device has no update button.
+      if (!deviceName) installable = await api("GET", "/api/runner-version").catch(() => null);
       runners = await api("GET", "/api/runners?status=false");
       const l = await api("GET", "/api/local").catch(() => null);
       local = l && !l.supported ? l : null;
@@ -773,7 +906,7 @@ function statePill(h, r) {
   let d = "g", text = "answering", kind = "ok";
   if (r.installing) { d = "y"; text = st ? "updating…" : "installing…"; kind = "warn"; }
   else if (!st) { d = "r"; text = "not answering"; kind = "bad"; }
-  else if (st.killed) { d = "n"; text = "stopped"; kind = "mute"; }
+  else if (st.killed) { d = "r"; text = "stopped by Stop all"; kind = "bad"; }
   return h("span", { class: "pill " + kind }, dot(h, d), text);
 }
 
@@ -795,17 +928,21 @@ const stateKind = (s) => (s === "succeeded" ? "ok"
 // link named ("#/runner/<name>/images"); an unknown one falls back to the
 // first tab, as the router's parts are untrusted.
 export async function runnerView(ui, name, tab0) {
-  const { h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration } = ui;
+  const { h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName } = ui;
   let hosts = [];
-  try {
-    hosts = (await api("GET", "/api/ssh-hosts")).hosts;
-  } catch {
-    hosts = []; // only suggestions
+  // The ssh suggestions and the version an update would put are reads the
+  // remote listener refuses; a paired device asks for neither.
+  if (!deviceName) {
+    try {
+      hosts = (await api("GET", "/api/ssh-hosts")).hosts;
+    } catch {
+      hosts = []; // only suggestions
+    }
+    // The version an update would put on a runner: the header's update pill
+    // and its button read it, as the list's menu does. A deep link must not
+    // need a visit to the list first to know an update waits.
+    installable = await api("GET", "/api/runner-version").catch(() => null);
   }
-  // The version an update would put on a runner: the header's update pill
-  // and its button read it, as the list's menu does. A deep link must not
-  // need a visit to the list first to know an update waits.
-  installable = await api("GET", "/api/runner-version").catch(() => null);
   const path = "/api/runners/" + encodeURIComponent(name);
   let r;
   try {
@@ -815,9 +952,13 @@ export async function runnerView(ui, name, tab0) {
     return;
   }
 
+  // The Settings tab is a write (its save bar PUTs the runner's config), so
+  // a paired device wears the four tabs that only read; its runs and its
+  // blocked tools stay, and the blue box on the page says where changes
+  // happen.
   const TABS = [
     { id: "overview", label: "Overview" },
-    { id: "settings", label: "Settings" },
+    ...(deviceName ? [] : [{ id: "settings", label: "Settings" }]),
     { id: "blocked", label: "Blocked tools" },
     { id: "images", label: "Images & tools" },
     { id: "runs", label: "Runs" },
@@ -900,6 +1041,9 @@ export async function runnerView(ui, name, tab0) {
 
   const loadSettings = () => {
     if (settingsAsked) return;
+    // A paired device has no Settings tab and the listener refuses the
+    // read, so it never asks for it.
+    if (deviceName) return;
     if (!r.status) {
       const quiet = h("p", { class: "muted" }, "Settings can be changed while the runner answers.");
       set(panels.settings, quiet);
@@ -932,11 +1076,12 @@ export async function runnerView(ui, name, tab0) {
         h("div", { class: "error-box" }, r.error)),
       st && h("dl", { class: "facts" },
         h("dt", {}, "State"), h("dd", {}, statePill(h, r)),
-        // Both counts, labeled: "2 running + 1 queued" cannot be misread
-        // as one number the way "2 running, 1 queued" can.
-        h("dt", {}, "Jobs"), h("dd", {},
-          st.running + " running" + (st.queued ? " + " + st.queued + " queued" : "")),
-        h("dt", {}, "Images"), h("dd", {}, (st.images || []).join(", ")),
+        // Every count, labeled: "2 running + 1 queued" cannot be misread
+        // as one number the way "2 running, 1 queued" can, and a session
+        // that waits for a person wears its own word here as it wears it on
+        // the pill, so the card and the pill never disagree.
+        h("dt", {}, "Jobs"), h("dd", {}, jobsLine(st)),
+        h("dt", {}, "Images"), h("dd", {}, imageList(st)),
         h("dt", {}, "Tool mirror"), h("dd", {}, mirrorText(st)),
         h("dt", {}, "Version"), h("dd", {}, h("span", { class: "mono" }, st.version || "—")),
         h("dt", {}, "Last contact"), h("dd", {}, st.lastContact ? relTime(st.lastContact, fmtTime, true) : "—")));
@@ -991,9 +1136,14 @@ export async function runnerView(ui, name, tab0) {
     const waiting = c.running + c.queued;
     const up = hasUpdateButton(r) ? (updateTo(r) || r.localUpdate) : "";
     if (!waiting || !up) return;
+    // The Mac's own runner wears the same question inside updateLocal, so
+    // the local path hands itself to it whole: asking here first and then
+    // letting updateLocal ask again would ask the person twice.
+    if (r.localUpdate) { await doUpdate(); return; }
+    const label = updateStopLabel(c);
     const pick = await askChoice(updateWaitingQuestion(c),
-      [{ label: "Stop them and update", danger: true }, { label: "Cancel" }]);
-    if (pick !== "Stop them and update") return;
+      [{ label, danger: true }, { label: "Cancel" }]);
+    if (pick !== label) return;
     if (!(await ask(updateWaitingStop(r.name, up, waiting)))) return;
     try {
       await api("POST", path + "/kill");
@@ -1052,8 +1202,9 @@ export async function runnerView(ui, name, tab0) {
     pageMeta(h, meta, parts);
   };
 
-  // The row's dots: the calm action while jobs run and the destructive one
-  // under the divider, as the lists wear them.
+  // The row's dots: the calm action while jobs run, the way back for a
+  // stopped runner, and the destructive one under the divider, as the
+  // lists wear them.
   const menuItems = (st) => {
     const items = [];
     if (st && !st.killed && st.running + st.queued > 0) {
@@ -1063,6 +1214,20 @@ export async function runnerView(ui, name, tab0) {
           try {
             await api("POST", path + "/kill");
             say("Stopping every job on " + r.name + ".");
+            reload();
+          } catch (err) {
+            fail(err);
+          }
+        },
+      });
+    }
+    if (st && st.killed) {
+      items.push({
+        label: "Accept jobs again", icon: "play",
+        fn: async () => {
+          try {
+            await api("POST", path + "/resume");
+            say(r.name + " accepts jobs again. Its schedules stay paused until you resume them.");
             reload();
           } catch (err) {
             fail(err);

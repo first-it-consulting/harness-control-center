@@ -1,7 +1,7 @@
 import { ask } from "./ask.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
 import { icon } from "./icons.js";
-import { NO_AGE } from "./format.js";
+import { NO_AGE, money } from "./format.js";
 // Connections: the services models run at (Anthropic, Ollama, oMLX,
 // LiteLLM …), laid out like Open WebUI's Connections. A harness picks a
 // connection and then one of its models (harness form); here they are
@@ -58,6 +58,16 @@ function writeFold(m) {
   try { localStorage.setItem(FOLD_KEY, JSON.stringify(m)); } catch { /* private mode */ }
 }
 
+// modelNameParts splits a model name at its first "/": the name may
+// wrap there and nowhere else. A break at a hyphen cuts a name like
+// "Qwen4-35B-A3B-MLX-Serve-8bit" in half and reads as damage; the
+// <wbr> between the two nowrap parts is the only break the name takes.
+function modelNameParts(h, id) {
+  const i = id.indexOf("/");
+  if (i < 0) return [h("span", { class: "np" }, id)];
+  return [h("span", { class: "np" }, id.slice(0, i + 1)), h("wbr"), h("span", { class: "np" }, id.slice(i + 1))];
+}
+
 export async function modelsView(ui) {
   const { h, api, set, show, fail } = ui;
   const page = { ui, providers: [], credentials: [], models: [], today: null, harnesses: [] };
@@ -77,23 +87,36 @@ export async function modelsView(ui) {
       count: (rows) => rows.filter((r) => r.state !== "gone").length,
     },
     columns: [
-      { key: "id", label: "Model", render: (r) => (r.state === "err"
-        ? h("span", { class: "muted" }, "The connection did not answer" + (r.err ? ": " + r.err : ""))
-        : h("span", { class: "model-cell" },
-          r.gone ? h("span", { class: "muted" }, r.id) : h("b", {}, r.id),
-          r.kind ? h("span", { class: "kind-chip" }, r.kind) : null)) },
-      { key: "pname", label: "Connection", render: (r) => h("span", { class: "prov" }, r.pname) },
-      { key: "price", label: "Price per 1M tokens (in / out)", render: (r) => priceCell(h, page, r) },
+      { key: "id", label: "Model", render: (r) => (r.note
+        ? h("span", { class: "muted" }, r.note)
+        : r.state === "err"
+          ? h("span", { class: "muted" }, "The connection did not answer" + (r.err ? ": " + r.err : ""))
+          : h("span", { class: "model-cell" },
+            r.gone ? h("span", { class: "muted model-name", title: r.id }, modelNameParts(h, r.id))
+              : h("b", { class: "model-name", title: r.id }, modelNameParts(h, r.id)),
+            r.kind ? h("span", { class: "kind-chip" }, r.kind) : null)) },
+      // Connection, price and used-by wear one line each (style.css
+      // .col-conn/.col-price/.col-count): at 1280 the chip was broken
+      // mid-name, the price's sentence took three lines and the count
+      // wrapped to two. The model column takes the slack. The count's
+      // nowrap rides on a span: the Credentials page's "Used as" column
+      // owns .col-used, and the cell rule wears break-word. The chip
+      // ellipsizes a name longer than its column and wears the whole
+      // name in its title.
+      { key: "pname", label: "Connection", cls: "col-conn",
+        render: (r) => h("span", { class: "prov", title: r.pname }, h("span", { class: "prov-name" }, r.pname)) },
+      { key: "price", label: "Price per 1M tokens (in / out)", cls: "col-price", render: (r) => priceCell(h, page, r) },
       // A model that is no longer offered has no users to speak of: the
       // cell is a dash unless an agent still uses it, and then the count
       // is what matters.
-      { key: "used", label: "Used by", render: (r) => ((r.state === "err" || (r.state === "gone" && r.used === 0))
-        ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
-      { key: "state", label: "Status", render: (r) => modelPill(h, r) },
-      // The switch column keeps a fixed width (style.css .col-show) so its
-      // header wraps to at most two lines and the table stays as wide as
-      // it was at 1280.
-      { key: "show", label: "Show in model picker", cls: "col-show", render: (r) => showSwitch(page, r) },
+      { key: "used", label: "Used by", cls: "col-count", render: (r) => h("span", { class: "nowrap" },
+        (r.state === "err" || (r.state === "gone" && r.used === 0))
+          ? "—" : r.used + (r.used === 1 ? " agent" : " agents")) },
+      { key: "state", label: "Status", cls: "col-state", render: (r) => modelPill(h, r) },
+      // The switch column keeps a fixed width (style.css .col-show) so
+      // its header wraps to at most two lines and the room the model
+      // name needs stays free.
+      { key: "show", label: "In picker", cls: "col-show", render: (r) => showSwitch(page, r) },
       // No dots here: the rows are the connection's models, and a menu on
       // one of them would read as acting on that model alone. The menu
       // lives on the connection's group row, where its whole reach is
@@ -167,7 +190,7 @@ export async function modelsView(ui) {
       { label: "Unencrypted", value: String(plain), cls: plain > 0 ? "warn" : undefined,
         sub: plain > 0 ? "http in your own network" : "every https" },
       { label: "Spent today",
-        value: page.today && page.today.known ? "$" + page.today.costUSD.toFixed(2) : NO_AGE,
+        value: page.today && page.today.known ? money(page.today.costUSD) : NO_AGE,
         sub: page.today && page.today.known ? "on models with a price" : "a model has no price" },
     ]));
   }
@@ -189,8 +212,11 @@ export async function modelsView(ui) {
   function modelRows() {
     const rows = [];
     for (const p of page.providers) {
-      const small = [typeOf(p.type).label, p.url, p.disabled ? "switched off" : p.private ? "your network" : null]
-        .filter(Boolean).join(" · ");
+      // The address wears its own piece: at narrow widths it is the one
+      // that gives way (it ellipsizes, and its title carries the whole
+      // address), so the chip and the group's reload and dots at the row's
+      // right end never collide with it.
+      const tail = p.disabled ? "switched off" : p.private ? "your network" : null;
       // The connection's own dots live on its group row: every action the
       // menu offers reaches the whole connection and the models under it,
       // and the group row is where that reach is visible.
@@ -199,18 +225,28 @@ export async function modelsView(ui) {
         onclick: () => reloadOne(page, p.name, reload),
       }, icon("refresh", "grp-reload-ico"));
       rows.push({
-        group: p.name, groupSmall: small,
+        group: p.name, groupSmall: typeOf(p.type).label, groupUrl: p.url || null, groupTail: tail,
         // The chip by the group's name: plain http wears the amber
         // "unencrypted", https the green "encrypted" mirror of it; an
         // address with no scheme wears neither.
         groupChip: (p.url || "").startsWith("http://") ? { text: "unencrypted", cls: "warn" }
           : (p.url || "").startsWith("https://") ? { text: "encrypted", cls: "ok" } : null,
         // The group's own reload sits left of its dots: the connection's
-        // list again, without a page reload, spinning while it answers.
-        groupAct: h("span", { class: "grp-acts" }, reload,
+        // list again, without a page reload, spinning while it answers. A
+        // switched-off connection wears no reload: it is never asked, and a
+        // button that only earns an error is a lie.
+        groupAct: h("span", { class: "grp-acts" }, p.disabled ? null : reload,
           rowMenu(h, p.name, connectionMenuItems(page, page.providers.indexOf(p)))),
       });
       const got = page.models.find((m) => m.name === p.name);
+      if (got && got.off) {
+        // A switched-off connection was never asked: one muted line says
+        // so, in place of a red pill and an error the server, being off,
+        // cannot answer.
+        rows.push({ dim: true, id: "", pname: p.name, price: null, used: 0, state: "off",
+          note: "switched off — not asked for its models" });
+        continue;
+      }
       if (!got || !got.ok) {
         rows.push({ dim: Boolean(p.disabled), id: "", pname: p.name, price: null, used: 0, state: "err", err: got && got.err });
         continue;
@@ -270,14 +306,19 @@ export async function modelsView(ui) {
     page.credentials = creds.credentials;
     page.harnesses = Array.isArray(lib) ? lib : [];
     page.today = (ag && ag.today) || null;
-    // Every connection is asked for its whole model list (the manage
-    // view: everything the server answers, so the table can wear a switch
-    // for all of them); one that does not answer wears its error in its
-    // own group and leaves the rest alone.
+    // Every connection that is on is asked for its whole model list (the
+    // manage view: everything the server answers, so the table can wear a
+    // switch for all of them); one that does not answer wears its error in
+    // its own group and leaves the rest alone. A switched-off connection is
+    // not asked at all: its server is off, the ask only earns an error, and
+    // the page is read often enough that the error would be noise - its
+    // group wears one muted line instead.
     page.models = await Promise.all(page.providers.map((p) =>
-      api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models?view=manage")
-        .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
-          (err) => ({ name: p.name, ok: false, err: err.message }))));
+      p.disabled
+        ? Promise.resolve({ name: p.name, ok: false, off: true })
+        : api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models?view=manage")
+            .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
+              (err) => ({ name: p.name, ok: false, err: err.message }))));
     paint();
   };
   await page.reload();
@@ -378,20 +419,6 @@ function priceOf(p, m) {
   return { kind: "none" };
 }
 
-// money is a price in dollars: two decimals under ten dollars ("$2.50"),
-// up to four for the very small ("$0.0375"), plain above ("$15"), and
-// never in scientific notation.
-export const money = (n) => {
-  if (n === 0) return "$0";
-  // Float dust: 0.0000001 * 1e6 is 0.09999999999999999, a hair under the
-  // 0.1 boundary it was meant to sit on, and the four-decimal branch would
-  // then strip "$0.10" down to "$0.1". Round the dust off first.
-  const r = Math.round(n * 1e6) / 1e6;
-  if (r < 0.1) return "$" + r.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
-  if (r < 10) return "$" + r.toFixed(2);
-  return "$" + (Math.round(r * 100) / 100).toFixed(2).replace(/\.?0+$/, "");
-};
-
 // The open price editor, one at a time: the page closes it whenever the
 // table repaints, so a save or a reload never leaves it hanging over a
 // row that is no longer there.
@@ -452,11 +479,14 @@ function priceCell(h, page, r) {
       h("span", { class: "price-fields" },
         h("label", { class: "price-field" }, h("span", { class: "muted small" }, "In"), inBox),
         h("label", { class: "price-field" }, h("span", { class: "muted small" }, "Out"), outBox)),
+      // The editor's own buttons answer for themselves: a press on them
+      // must not bubble to the cell, whose handler would read the closed
+      // editor as "nothing open" and open it again.
       h("span", { class: "row tight" },
-        h("button", { type: "button", class: "button", onclick: () => savePrice(page, r, inBox, outBox) }, "Save"),
-        h("button", { type: "button", class: "button", onclick: () => close() }, "Cancel"),
+        h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); savePrice(page, r, inBox, outBox); } }, "Save"),
+        h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); close(); } }, "Cancel"),
         cell && cell.kind === "you"
-          ? h("button", { type: "button", class: "button", onclick: () => clearPrice(page, r) }, "Clear")
+          ? h("button", { type: "button", class: "button", onclick: (ev) => { ev.stopPropagation(); clearPrice(page, r); } }, "Clear")
           : null));
     set(wrap, pop);
     place();
@@ -617,7 +647,19 @@ export function scheduleNote(sc) {
 async function save(page, next) {
   try {
     const res = await page.ui.api("PUT", "/api/providers", { providers: next });
+    const wasOff = new Set(page.providers.filter((p) => p.disabled).map((p) => p.name));
     page.providers = res.providers;
+    // A connection that was switched off and is switched on now must be
+    // asked for its list: the page never asks one while it is off, so its
+    // group would still wear the muted line until its models arrive.
+    const woke = res.providers.filter((p) => !p.disabled && wasOff.has(p.name));
+    if (woke.length) {
+      const lists = await Promise.all(woke.map((p) =>
+        page.ui.api("POST", "/api/providers/" + encodeURIComponent(p.name) + "/models?view=manage")
+          .then((v) => ({ name: p.name, ok: true, models: v.models || [] }),
+            (err) => ({ name: p.name, ok: false, err: err.message }))));
+      page.models = page.models.map((m) => lists.find((l) => l.name === m.name) || m);
+    }
     // The rows read the connections, so a repaint is all a switch or a
     // save needs; the page refetches its models when it must.
     page.paint();

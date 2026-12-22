@@ -60,6 +60,11 @@ type Job struct {
 	Finished time.Time `json:"finished,omitzero"` // zero until terminal
 	// Usage is the job's metered model usage (jobs with network access).
 	Usage *budget.Usage `json:"usage,omitempty"`
+	// Thinking is what a running turn's model is doing between words: the
+	// latest reasoning-token estimate the runtime reported and when it last
+	// moved. A turn that only thinks wears it, so a person sees a busy model
+	// and not a dead conversation. Absent until the runtime reports reasoning.
+	Thinking *Thinking `json:"thinking,omitempty"`
 	// Results is what the job handed back, once collected.
 	Results *Results `json:"results,omitempty"`
 	// Schedule is the schedule that started this job, if any.
@@ -76,9 +81,22 @@ type Job struct {
 	// started: the UI says "Supervised by" from the job, not from a harness
 	// that may have been edited since.
 	Supervisor string `json:"supervisor,omitempty"`
+	// Prompt is the prompt this job ran with, as the harness held it at
+	// submit: the record view of a finished run shows the words that were
+	// actually sent, not whatever the harness says after an edit. The same
+	// reason Supervisor is here: the record must not lie about history. A
+	// job stored before this field exists has no prompt and shows none.
+	Prompt string `json:"prompt,omitempty"`
 	// Tools are the packages this job's agent installs, as
 	// name@version, resolved when the job was built.
 	Tools []string `json:"tools,omitempty"`
+	// RuntimeVersion is the harness version this job ran with, as its
+	// image's harnesses.json manifest reported it when the job was
+	// submitted (catalogue phase 1). A job whose image has no manifest, or
+	// whose runtime the manifest does not list, has none: no version is
+	// ever guessed. A restored job keeps the version it ran with, not
+	// whatever the images carry after an update.
+	RuntimeVersion *HarnessVersion `json:"runtime,omitempty"`
 	// LastEvent is when a live session last said anything, so a list of
 	// sessions can be ordered and dated without reading every conversation.
 	LastEvent time.Time `json:"lastEvent,omitzero"`
@@ -87,6 +105,21 @@ type Job struct {
 	// restart must not hand a supervisor back approvals it already spent, or
 	// approving a person took away.
 	Supervise *SuperviseState `json:"supervise,omitempty"`
+}
+
+// Thinking is the live reasoning estimate of a running turn, carried on the
+// job from the runtime's system/thinking_tokens lines so the page can show a
+// model that is thinking instead of a conversation that says nothing. It is
+// a figure on the job, never a session event: a turn thinks in thousands of
+// lines and the conversation is not the place they go.
+type Thinking struct {
+	// Tokens is the latest estimated reasoning tokens.
+	Tokens int `json:"tokens"`
+	// At is when that estimate last arrived.
+	At time.Time `json:"at"`
+	// Since is when this turn's reasoning began: a turn that thinks for two
+	// minutes without a word may be stuck in it, and the page says so.
+	Since time.Time `json:"since"`
 }
 
 // SuperviseState is what a supervisor job has to remember about itself.
@@ -111,7 +144,11 @@ type SuperviseState struct {
 
 // Status describes a runner.
 type Status struct {
-	Target        string   `json:"target"`
+	Target string `json:"target"`
+	// Arch is the architecture the runner runs on: the Control Center
+	// fetches the platform package the images build from, and the platform
+	// package follows the architecture.
+	Arch          string   `json:"arch,omitempty"`
 	Images        []string `json:"images"`
 	MaxConcurrent int      `json:"maxConcurrent"`
 	MaxDiskMiB    int      `json:"maxDiskMiB"`
@@ -131,6 +168,24 @@ type Status struct {
 	// Tools are the tools each image offers ("name@version"), for images
 	// with a tool catalog.
 	Tools map[string][]string `json:"tools,omitempty"`
+	// Harnesses are the harnesses (name + version) each image carries, as
+	// its harnesses.json manifest reports them (catalogue phase 1). An
+	// image without a manifest has no entry: no version is ever guessed.
+	Harnesses map[string][]HarnessVersion `json:"harnesses,omitempty"`
+	// HarnessUpdates are the image updates in flight or their last
+	// result, by image: what the versions tab shows while an update runs.
+	HarnessUpdates map[string]HarnessUpdate `json:"harnessUpdates,omitempty"`
+	// HarnessUpdateEvents are the finished updates this runner remembers,
+	// oldest first: who started each, when, from which version to which,
+	// and the result. At most maxUpdateEvents of them.
+	HarnessUpdateEvents []HarnessUpdateEvent `json:"harnessUpdateEvents,omitempty"`
+	// ImageHolds are the images held for an update right now, with their
+	// lease: a job queued behind one can say why it waits.
+	ImageHolds map[string]ImageHold `json:"imageHolds,omitempty"`
+	// HarnessPrev names, by image, the version the previous image carries
+	// when one is kept beside it: the menu offers a roll back only where
+	// there is something to roll back to.
+	HarnessPrev map[string]string `json:"harnessPrev,omitempty"`
 	// ToolCache is what the runner has fetched from its mirror and keeps
 	// between jobs (ADR-0026). Nil when the runner has no cache.
 	ToolCache *ToolCache `json:"toolCache,omitempty"`
@@ -138,6 +193,20 @@ type Status struct {
 	// ContactTimeout ("" if never) without, its schedules are paused.
 	LastContact    time.Time `json:"lastContact"`
 	ContactTimeout string    `json:"contactTimeout,omitempty"`
+}
+
+// HarnessVersion is one harness an image carries: the agent program inside
+// the image (today always Claude Code) and its version, exactly as the
+// image's harnesses.json manifest reports them. No version is ever guessed:
+// an image built before manifests existed is reported with no version and
+// Manifest false, and the UI says so instead of inventing one.
+type HarnessVersion struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// Manifest is false when the entry did not come from a manifest: the
+	// runner knows the image carries this harness by its name alone, which
+	// is how an image built before phase 1 still gets an update offered.
+	Manifest bool `json:"manifest"`
 }
 
 // Store persists jobs. Save is called with the runner's lock held, so it

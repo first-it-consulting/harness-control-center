@@ -40,7 +40,7 @@ func TestLostContactPausesSchedules(t *testing.T) {
 	}
 	e.waitAll()
 	e.at("2026-10-26 11:00") // 24h30m: paused, and this run does not start
-	if s = e.sched(s.ID); s.State != SchedulePaused || !strings.Contains(s.Message, "nobody contacted") {
+	if s = e.sched(s.ID); s.State != SchedulePaused || !strings.Contains(s.Message, "nobody contacted") || s.PausedBy != "contact" {
 		t.Fatalf("schedule = %+v", s)
 	}
 	if n := len(e.r.List()); n != 2 {
@@ -62,7 +62,7 @@ func TestLostContactPausesSchedules(t *testing.T) {
 	}
 	// It lapses again later.
 	e.at("2026-10-27 13:00")
-	if s = e.sched(s.ID); s.State != SchedulePaused {
+	if s = e.sched(s.ID); s.State != SchedulePaused || s.PausedBy != "contact" {
 		t.Errorf("second lapse: %+v", s)
 	}
 }

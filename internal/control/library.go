@@ -38,8 +38,12 @@ type Entry struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Runtime     string `json:"runtime,omitempty"`
-	Target      string `json:"target,omitempty"`
-	Risk        string `json:"risk,omitempty"`
+	// Image is the sandbox image the harness runs (spec.sandbox.image), so
+	// a page can say which harness version an image carries without
+	// reading every file a second time.
+	Image  string `json:"image,omitempty"`
+	Target string `json:"target,omitempty"`
+	Risk   string `json:"risk,omitempty"`
 	// RiskWhy are the reasons behind Risk, in the engine's own words: a
 	// list shows them beside the word so the rating is never bare (ADR-0028).
 	RiskWhy []string `json:"riskWhy,omitempty"`
@@ -89,6 +93,7 @@ func (l *Library) List() ([]Entry, error) {
 		}
 		if err == nil {
 			e.Description, e.Runtime, e.Target = h.Metadata.Description, h.Spec.Runtime, h.Spec.Target
+			e.Image = h.Spec.Sandbox.Image
 			e.Supervisor = h.Spec.Supervisor
 			if h.Spec.Model != nil {
 				e.Model = h.Spec.Model.Name

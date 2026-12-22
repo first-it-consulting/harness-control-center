@@ -161,6 +161,10 @@ func TestRunnerInstallThroughTheUI(t *testing.T) {
 // unreachable is activeJobs for a runner that is not installed yet.
 func unreachable(context.Context, string) (int, error) { return 0, errors.New("connection refused") }
 
+// errUnreachable is what a test's runner answers when it must not be
+// dialed: an update that cannot hold its image does not swap it.
+var errUnreachable = errors.New("connection refused")
+
 func TestRunnerInstallValidationAndFailure(t *testing.T) {
 	ts := newTestServer(t)
 	var out map[string]any

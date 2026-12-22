@@ -1,16 +1,18 @@
 // The Schedules page: the agents with a trigger, when the next run is due
-// and when the last one ran. Times are UTC on the runner; they are shown
-// here in the reader's time.
+// and when the last one ran. The runner keeps its times in UTC; the page
+// says them in the reader's time, and the raw cron line rides in a
+// tooltip for whoever needs the machine's own words.
 //
-// A schedule whose model sits at a switched-off connection will fail when
+// A schedule whose model sits at a switched-off connection cannot run when
 // it fires, so its row says so - but a finished schedule can not fire
 // again, and stays quiet. Those rows come first, as everywhere else.
 
 import { ask } from "./ask.js";
 import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./components.js";
-import { why } from "./states.js";
+import { cronWords, shortDay } from "./format.js";
+import { jobDot, plainState, why } from "./states.js";
 
-const LEAD = "Agents with a trigger run on their own; times are UTC on the runner and shown here in your time.";
+const LEAD = "Agents that start on their own: on a schedule or as a loop. Times are shown in your time.";
 
 // DELETE_QUESTION asks before a schedule goes: the past jobs are kept, and
 // a running one is not stopped by it - both worth saying before the tap.
@@ -68,7 +70,7 @@ function stateCell(h, s) {
     cell.append(h("span", {
       class: "pill bad",
       title: s.offWhy || "Its model sits at a switched-off connection.",
-    }, "will fail"));
+    }, "cannot run: connection off"));
   }
   if (said) {
     cell.append(h("div", { class: "sched-msg" },
@@ -77,37 +79,62 @@ function stateCell(h, s) {
   return cell;
 }
 
-// whenCell is the When column: the cron, or the loop in words. The column
-// says once in its header that the times are UTC; the cell does not repeat
-// it on every row. The cron is data: the table's shared muted mono.
-function whenCell(h, s) {
-  if (s.cron) return h("span", { class: "mono nowrap" }, s.cron);
-  const runs = s.maxRuns === 1 ? "1 run" : s.maxRuns + " runs";
-  // The loop in two even lines rather than three ragged ones: a loop
-  // broken over "min" reads as three loops. The Agent column is the one
-  // that wraps; this column keeps its words whole.
-  const cell = h("div", { class: "sched-loop" }, h("span", {}, "loop · " + runs));
-  if (s.interval) cell.append(h("span", {}, "every " + Math.round(s.interval / 6e10) + " min"));
-  return cell;
+// repeatsCell is the Repeats column: how often the agent starts on its
+// own. A cron line is said in the reader's words and the reader's clock,
+// with the raw line - the machine's own - in the tooltip; a line too fine
+// for plain words stays raw, in the table's shared muted mono. Under
+// either, the muted day the schedule has been running since. A loop says
+// its runs and its pace: "up to 5 runs, one after another", or with an
+// interval "up to 3 runs, every 1 min".
+function repeatsCell(h, s) {
+  const lines = [];
+  if (s.cron) {
+    const words = cronWords(s.cron);
+    lines.push(words
+      ? h("span", { title: s.cron + " (UTC)" }, words)
+      : h("span", { class: "mono nowrap", title: s.cron + " (UTC)" }, s.cron));
+  } else {
+    const runs = s.maxRuns === 1 ? "1 run" : s.maxRuns + " runs";
+    lines.push(h("span", {}, "up to " + runs +
+      (s.interval ? ", every " + Math.round(s.interval / 6e10) + " min" : ", one after another")));
+  }
+  if (s.created) lines.push(quiet(h, "since " + shortDay(s.created)));
+  return h("div", { class: "sched-loop" }, ...lines);
 }
 
-// lastRunCell is the Last run column: when the last run started (in the
-// reader's time) beside the link to the job it made. A schedule saved
-// before the time was kept shows the link alone; one that never ran, a dash.
-function lastRunCell(h, fmtWhen, s) {
+// lastRunCell is the Last run column: the run itself, not a link to it -
+// the state's dot and word beside how long ago it was, the exact moment
+// in the tooltip, and the whole thing linked while the runner still keeps
+// the job. Once the runner has pruned it there is nothing to link to, and
+// the cell says so in muted words; a schedule that never ran wears a dash.
+// Exported for the test.
+export function lastRunCell(h, ui, s) {
   if (!s.lastJob) return quiet(h, UNKNOWN);
-  const link = h("a", {
-    class: "link-button",
+  if (s.lastJobGone) return quiet(h, "no longer kept");
+  const face = [];
+  if (s.lastJobState) face.push(dot(h, jobDot(s.lastJobState)), " " + plainState(s.lastJobState));
+  if (s.lastRunAt) {
+    if (face.length) face.push(" · ");
+    face.push(h("span", { title: ui.listTimeTip(s.lastRunAt) || undefined }, ui.listTime(s.lastRunAt)));
+  }
+  const attrs = {
+    class: "link-button nowrap",
     href: "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob),
-  }, "open");
-  if (!s.lastRunAt) return link;
-  return h("span", { class: "nowrap" }, fmtWhen(s.lastRunAt), " · ", link);
+  };
+  // A run the runner cannot describe (a schedule saved before the state
+  // was kept, on a runner that does not send it) still links to it, but in
+  // plain words rather than a bare "open" - a word with no referent reads
+  // as a glitch beside a column of states and times.
+  const said = [s.lastJobState ? why(s.lastJobState) : "", s.lastRunAt ? ui.fmtWhenSecs(s.lastRunAt) : ""]
+    .filter(Boolean).join(" ");
+  if (said) attrs.title = said;
+  return h("a", attrs, ...(face.length ? face : ["view the run"]));
 }
 
 // schedulesView renders the page (ui.show) and keeps it fresh (ui.every).
 // deps come in as ui: { h, api, set, show, fail, say, every, fmtWhen, plural }.
 export async function schedulesView(ui) {
-  const { h, api, set, show, fail, say, every, fmtWhen, plural } = ui;
+  const { h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, plural } = ui;
   const stats = h("div", {});
   const notice = h("div", { class: "notice-box", hidden: true });
   const emptySlot = h("div", { hidden: true });
@@ -147,7 +174,6 @@ export async function schedulesView(ui) {
     }, "Choose an agent to schedule"),
     searchPlaceholder: "Search schedules…",
     sortSigns: true,
-    trail: h("span", { class: "table-trail" }, "Problems first"),
     filters: [
       {
         id: "state", label: "State:", value: "all",
@@ -171,14 +197,16 @@ export async function schedulesView(ui) {
       },
       // The runner's name is an identifier, not a sentence: it never wraps.
       { key: "runner", label: "Runner", sortable: true, render: (s) => h("span", { class: "nowrap" }, s.runner) },
-      { key: "when", label: "When (UTC)", render: (s) => whenCell(h, s) },
+      { key: "when", label: "Repeats", render: (s) => repeatsCell(h, s) },
       {
         key: "runs", label: "Runs", sortable: true,
         // The sort key is the count, not the cell's words: "3 runs" must
-        // come before "12 runs", which the words would not. The words stay
-        // on one line: a count broken over two lines reads as two counts.
+        // come before "12 runs", which the words would not. A loop wears
+        // its share of its runs: "1 of 5". The words stay on one line: a
+        // count broken over two lines reads as two counts.
         sortValue: (s) => s.runs || 0,
-        render: (s) => h("span", { class: "nowrap" }, plural(s.runs || 0, "run")),
+        render: (s) => h("span", { class: "nowrap" },
+          s.maxRuns ? (s.runs || 0) + " of " + s.maxRuns : plural(s.runs || 0, "run")),
       },
       {
         key: "next", label: "Next run", sortable: true,
@@ -188,13 +216,21 @@ export async function schedulesView(ui) {
           ? h("span", { class: "nowrap" }, fmtWhen(s.nextRun))
           : quiet(h, UNKNOWN)),
       },
-      { key: "last", label: "Last run", render: (s) => lastRunCell(h, fmtWhen, s) },
+      { key: "last", label: "Last run", render: (s) => lastRunCell(h, ui, s) },
       {
         key: "act", label: "", cls: "col-act",
         render: (s) => {
           const items = [];
           if (s.state === "active") items.push({ label: "Pause", icon: "pause", fn: act(s, "pause", "Paused") });
           if (s.state === "paused") items.push({ label: "Resume", icon: "play", fn: act(s, "resume", "Resumed") });
+          // The last run, while the runner still keeps it: the row itself
+          // opens the agent, so the run needs a way of its own.
+          if (s.lastJob && !s.lastJobGone) {
+            items.push({
+              label: "Open last run",
+              fn: () => { location.hash = "#/job/" + encodeURIComponent(s.runner) + "/" + encodeURIComponent(s.lastJob); },
+            });
+          }
           items.push({ label: "Delete", icon: "trash", danger: true, fn: remove(s) });
           return rowMenu(h, s.harness, items);
         },
@@ -202,6 +238,9 @@ export async function schedulesView(ui) {
     ],
     rows: [],
     empty: "No schedule matches this list.",
+    // A row is the agent: a click anywhere on it (not on its own links or
+    // buttons) opens the agent's Runs tab, where the runs live.
+    onRow: (s) => { location.hash = "#/agent/" + encodeURIComponent(s.harness) + "/runs"; },
   });
   // Until the first list has arrived the table says nothing: its empty
   // message reads as "no schedules", which is not yet known to be true.
@@ -223,8 +262,8 @@ export async function schedulesView(ui) {
   let loading = false;    // a list call is in flight; a cycle skips itself
 
   // paintStats is the strip above the list: how many schedules there are,
-  // how many of them will fail (the number that means work, in its warning
-  // colour), and when the next run is due.
+  // how many of them cannot run (the number that means work, in its
+  // warning colour), and when the next run is due.
   const paintStats = () => {
     const active = list.filter((s) => s.state === "active").length;
     const doomed = list.filter(willFail).length;
@@ -237,8 +276,8 @@ export async function schedulesView(ui) {
     set(stats, statRow(h, [
       { label: "Schedules", value: String(list.length), sub: active + " active" },
       {
-        label: "Will fail", value: String(doomed), cls: doomed ? "warn" : "",
-        sub: doomed ? "at a switched-off connection" : "none",
+        label: "Cannot run", value: String(doomed), cls: doomed ? "warn" : "",
+        sub: doomed ? "model connection switched off" : "every schedule can run",
       },
       {
         label: "Next run", value: soonest ? fmtWhen(soonest.s.nextRun) : UNKNOWN,
@@ -261,8 +300,7 @@ export async function schedulesView(ui) {
 
   const paint = () => {
     // The rows that will fail come first, then the soonest due, then the
-    // name: the trail says so, and the order keeps it so without the
-    // reader having to sort.
+    // name, so the worst is on top without the reader having to sort.
     const rows = list.slice();
     rows.sort((a, b) => {
       const p = (willFail(a) ? 0 : 1) - (willFail(b) ? 0 : 1);

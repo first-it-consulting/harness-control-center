@@ -174,6 +174,22 @@ func TestSubmitRunsToSuccessWithFullEventTrail(t *testing.T) {
 	}
 }
 
+// TestSubmitRecordsThePromptItRanWith pins the job's record of the words it
+// was submitted with: the record view of a finished run shows them, so a
+// harness edited since cannot put words in its runs' mouths.
+func TestSubmitRecordsThePromptItRanWith(t *testing.T) {
+	p := newFakeProvider()
+	r := newRunner(t, p, 1)
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := waitState(t, r, id, StateSucceeded)
+	if j.Prompt != "hi" {
+		t.Errorf("job prompt = %q, want %q", j.Prompt, "hi")
+	}
+}
+
 func TestOutcomesMapToStates(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -267,6 +283,104 @@ func TestToolsComeFromTheImageCatalog(t *testing.T) {
 	waitState(t, r, id, StateSucceeded)
 	if s := p.startedSpecs()[1]; s.Tools || strings.Contains(string(s.Task), `"tools"`) {
 		t.Errorf("a harness without tools got them: %s", s.Task)
+	}
+}
+
+// TestStatusReportsHarnesses is the catalogue phase 1: a runner configured
+// with the harnesses its images carry reports them in its status, and an
+// image without an entry simply has none (no version is ever guessed).
+func TestStatusReportsHarnesses(t *testing.T) {
+	r, err := New(Config{
+		Provider: newFakeProvider(),
+		Images:   []string{"base", "claude-code"},
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code", Version: "2.1.353"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	got := r.Status().Harnesses
+	if len(got) != 1 {
+		t.Fatalf("status harnesses = %v, want exactly the claude-code entry", got)
+	}
+	if len(got["claude-code"]) != 1 || got["claude-code"][0].Name != "claude-code" || got["claude-code"][0].Version != "2.1.353" {
+		t.Errorf("status harnesses[claude-code] = %+v, want claude-code 2.1.353", got["claude-code"])
+	}
+}
+
+func TestSubmitRecordsRuntimeVersion(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code", Version: "2.1.353"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The version is read when the VM boots, not at submit, so the job
+	// carries it once it has started.
+	j := waitState(t, r, id, StateSucceeded)
+	if j.RuntimeVersion == nil || *j.RuntimeVersion != (HarnessVersion{Name: "claude-code", Version: "2.1.353"}) {
+		t.Errorf("RuntimeVersion = %+v, want claude-code 2.1.353", j.RuntimeVersion)
+	}
+}
+
+func TestSubmitWithoutManifestRecordsNothing(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job was not queued")
+	}
+	if j.RuntimeVersion != nil {
+		t.Errorf("RuntimeVersion = %+v, want nil for an image without a manifest", *j.RuntimeVersion)
+	}
+}
+
+func TestSubmitRuntimeNotInManifest(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "other", Version: "1.0.0"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job was not queued")
+	}
+	if j.RuntimeVersion != nil {
+		t.Errorf("RuntimeVersion = %+v, want nil for a runtime the manifest does not list", *j.RuntimeVersion)
 	}
 }
 
@@ -1128,6 +1242,37 @@ func TestLoadMarksUnfinishedJobsFailedAndRecovers(t *testing.T) {
 	}
 	if id, err := r.Submit(harness(t, "")); err != nil || id != "job-new" {
 		t.Errorf("Submit = %q, %v", id, err)
+	}
+}
+
+// TestLoadDoesNotAdvertiseARestoredSession checks the wire tells the truth
+// about a session whose conversation died with the previous process: a
+// restored job keeps its state but is no longer a session, so the page does
+// not open a session view and fetch a conversation that answers 404.
+func TestLoadDoesNotAdvertiseARestoredSession(t *testing.T) {
+	created := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	store := newMemStore(
+		Job{ID: "job-sess", Harness: "a", State: StateTimedOut, Created: created, Finished: created.Add(time.Minute), Session: true},
+	)
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Shutdown(context.Background()) }()
+	j, ok := r.Get("job-sess")
+	if !ok {
+		t.Fatal("the stored session job was not loaded")
+	}
+	if j.Session {
+		t.Error("a restored job still advertises a session whose conversation is not kept")
+	}
+	if j.State != StateTimedOut {
+		t.Errorf("State = %q, want the stored timed_out", j.State)
+	}
+	// The conversation is genuinely not served: asking for it says not a
+	// session, which is the 404 the page must not trip over.
+	if _, err := r.SessionEvents("job-sess", 0); err == nil {
+		t.Error("SessionEvents served a conversation for a restored job")
 	}
 }
 

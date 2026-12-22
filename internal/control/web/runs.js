@@ -13,6 +13,7 @@ import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./comp
 import { TERMINAL, plainState, why } from "./states.js";
 import { OPEN, isOpenSession, queuedReason, queuedWhy, startedAt } from "./slots.js";
 import { ask } from "./ask.js";
+import { usageTitle } from "./format.js";
 
 const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
 
@@ -47,6 +48,7 @@ const DOT_KIND = { ok: "g", warn: "y", bad: "r", info: "n", mute: "n" };
 const STATE_OPTIONS = [
   { id: "", label: "all" },
   { id: "failed", label: "failed" },
+  { id: "bad", label: "ended badly" },
   { id: "stopped", label: "stopped" },
   { id: "active", label: "running or waiting" },
   { id: "needs_you", label: "waiting for you" },
@@ -55,6 +57,10 @@ const STATE_OPTIONS = [
 const STATE_MATCH = {
   "": () => true,
   failed: (j) => j.state === "failed",
+  // The states the pills paint red, gathered: the "Ended badly" card above
+  // the list leads here, and a card whose number is the list's length must
+  // land on a view whose length is the same number.
+  bad: (j) => ["failed", "timed_out", "over_budget"].includes(j.state),
   stopped: (j) => ["timed_out", "over_budget", "cancelled"].includes(j.state),
   active: (j) => !TERMINAL.has(j.state),
   needs_you: (j) => OPEN.has(j.state),
@@ -88,10 +94,15 @@ export function runsURL(state, runner) {
 // title carries the plain sentence.
 function stateCell(h, j, reason) {
   const kind = pillKind(j.state);
-  const said = j.error || "";
+  const word = plainState(j.state);
+  // The line under the pill says why the run ended. A stop by a person
+  // stores the transition's own word as the job's error, so the line
+  // would repeat the pill ("stopped" under "stopped") and say nothing:
+  // the row wears the pill alone. A stop with a reason keeps its line.
+  const said = j.error && j.error.trim().toLowerCase() !== word.toLowerCase() ? j.error : "";
   const cell = h("div", { class: "runs-state" },
     h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + said : "") + (reason ? " " + reason : "") },
-      dot(h, DOT_KIND[kind] || "n"), " " + plainState(j.state)));
+      dot(h, DOT_KIND[kind] || "n"), " " + word));
   if (said) cell.append(h("div", { class: "runs-msg" }, h("span", { class: "runs-msg-text" }, said)));
   return cell;
 }
@@ -117,7 +128,7 @@ function durationMs(j) {
 // jobsView renders the runs page. deps come in as ui:
 // { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural }.
 export async function jobsView(ui, filter, runnerParam) {
-  const { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural, say } = ui;
+  const { h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, listTime, listTimeTip, plural, say } = ui;
   const { state, runner } = runsSplit(filter, runnerParam);
   const stats = h("div", {});
   const notice = h("div", { class: "notice-box", hidden: true });
@@ -203,7 +214,8 @@ export async function jobsView(ui, filter, runnerParam) {
         // The date wraps at its spaces when the column is narrow: the
         // table fitting its card beats one line per cell at a laptop
         // width, and at a wide one the column has the room to not wrap.
-        render: (j) => h("span", {}, fmtWhen(j.started || j.created)),
+        render: (j) => h("span", { title: listTimeTip(j.started || j.created) || undefined },
+          listTime(j.started || j.created)),
       },
       {
         key: "duration", label: "Duration", sortable: true, sortValue: durationMs,
@@ -215,7 +227,7 @@ export async function jobsView(ui, filter, runnerParam) {
         // words wrap at their spaces for the same reason the date does.
         sortValue: (j) => (j.usage ? j.usage.inputTokens + j.usage.outputTokens : -1),
         render: (j) => (j.usage
-          ? h("span", {}, fmtUsage(j.usage))
+          ? h("span", { title: usageTitle(j.usage) }, fmtUsage(j.usage))
           : h("span", {
               title: "No usage recorded: the job used no model, or the runner no longer has its details",
             }, fmtUsage(j.usage))),
@@ -285,14 +297,19 @@ export async function jobsView(ui, filter, runnerParam) {
     set(stats, statRow(h, [
       // The count is the runs that have not reached an end: running,
       // waiting, queued and starting up all count, and the words say so.
-      { label: "Runs", value: String(list.length), sub: active + " not finished" },
+      // The card leads to that view, on this runner when one is set: a
+      // number on a card is a question, and the list is the answer.
+      { label: "Runs", value: String(list.length), sub: active + " not finished",
+        href: list.length ? runsURL("active", runner) : "" },
       {
         label: "Ended badly", value: String(bad), cls: bad ? "warn" : "",
         sub: bad ? "look at them" : "none",
+        href: bad ? runsURL("bad", runner) : "",
       },
       {
         label: "Last run", value: last ? fmtWhen(last.j.started || last.j.created) : UNKNOWN,
         sub: last ? "on " + last.j.harness : "nothing has run",
+        href: last ? jobPath(last.j) : "",
       },
     ]));
   };

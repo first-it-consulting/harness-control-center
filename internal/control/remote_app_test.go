@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -189,7 +191,8 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 		{"POST", "/api/harness/encode", `{}`},
 		{"POST", "/api/harness/decode", `{}`},
 		{"GET", "/api/harness/limits", ""},
-		{"GET", "/api/credentials", ""},
+		// GET /api/credentials is one of the reads a device may make; the
+		// writes beside it are not.
 		{"PUT", "/api/credentials/secret", `{"value":"x"}`},
 		{"DELETE", "/api/credentials/secret", ""},
 		{"POST", "/api/credentials/secret/copy", `{}`},
@@ -198,9 +201,7 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 		{"PUT", "/api/sets/homelab", `{"secrets":["a"]}`},
 		{"PUT", "/api/variables/V", `{"value":"x"}`},
 		{"DELETE", "/api/variables/V", ""},
-		{"GET", "/api/policies", ""},
 		{"PUT", "/api/policies", `{"policies":[]}`},
-		{"GET", "/api/providers", ""},
 		{"PUT", "/api/providers", `{"providers":[]}`},
 		{"POST", "/api/providers/test", `{}`},
 		{"POST", "/api/providers/anthropic/models", `{}`},
@@ -243,6 +244,7 @@ func TestRemoteAllowedRoutes(t *testing.T) {
 	// A bad runner is a bad-runner answer, never a 403: the route is open.
 	steer := []struct{ method, path, body string }{
 		{"POST", "/api/kill", `{}`},
+		{"POST", "/api/resume", `{}`},
 		{"POST", "/api/runs", `{"name":"haiku","runner":"gone","confirmed":true}`},
 		{"POST", "/api/runners/gone/jobs/j1/cancel", `{}`},
 		{"POST", "/api/runners/gone/jobs/j1/end", `{}`},
@@ -432,4 +434,215 @@ func hubPairDevice(t *testing.T, ts *testServer, name string) string {
 func quoteJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// The secret values the remote-read tests seed. They are test values,
+// never real secrets, and each is distinct enough that a hit names the
+// place it leaked from.
+const (
+	remoteCredValue = "test-cred-value-7f3a91" //nolint:gosec // a test value, never a secret
+	remoteMCPValue  = "test-mcp-value-3c02be"
+	remoteURLUser   = "qauser"
+	remoteURLPass   = "test-url-pass-d41f77" //nolint:gosec // a test value, never a secret
+)
+
+// remoteSeedSetup writes the three places a secret can live: the
+// credential store (an MCP server's env secret is a reference to one), an
+// MCP catalogue entry, and a connection at url - models.yaml is the
+// person's own file, so it is written here the way a hand-edited catalog
+// would be, past the parser that would otherwise refuse it.
+func remoteSeedSetup(t *testing.T, ts *testServer, url string) {
+	t.Helper()
+	cred := remoteCredValue
+	if code := ts.do(http.MethodPut, "/api/credentials/llm",
+		credentialChange{Hosts: []string{"llm.lan"}, Scheme: "http", Port: 8080, Header: "Authorization", Secret: &cred}, nil); code != http.StatusOK {
+		t.Fatalf("seed credential: %d", code)
+	}
+	mcp := remoteMCPValue
+	if code := ts.do(http.MethodPut, "/api/credentials/notes-token",
+		credentialChange{Kind: "secret", Secret: &mcp}, nil); code != http.StatusOK {
+		t.Fatalf("seed mcp credential: %d", code)
+	}
+	// The PUT is spelled out rather than calling mcpservers_test.go's
+	// mcpPut: that file is unix-only, and this one must build everywhere.
+	entry := "command: notes-server\nenv:\n  TOKEN: {secret: notes-token}\n"
+	if code := ts.do(http.MethodPut, "/api/mcp-servers/notes", map[string]string{"yaml": entry}, nil); code != http.StatusOK {
+		t.Fatalf("seed mcp server: %d", code)
+	}
+	remoteWriteModels(t, ts, url)
+}
+
+// remoteValidModels is a connection with no credentials in its URL: the
+// only shape a catalog may hold.
+const remoteValidModels = "http://llm.lan:8080/v1"
+
+// remoteBadModels is the same connection with credentials in the URL, the
+// shape the parser refuses.
+func remoteBadModels() string {
+	return "http://" + remoteURLUser + ":" + remoteURLPass + "@llm.lan:8080/v1"
+}
+
+// remoteWriteModels puts a connection at url in models.yaml, the file the
+// person owns and the parser never sees.
+func remoteWriteModels(t *testing.T, ts *testServer, url string) {
+	t.Helper()
+	doc := "providers:\n  - name: mlx\n    type: omlx\n    url: " + url + "\n    credential: llm\n"
+	if err := os.WriteFile(filepath.Join(ts.dir, "models.yaml"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// remoteSecrets are the values no answer may carry.
+func remoteSecrets() []string {
+	return []string{remoteCredValue, remoteMCPValue, remoteURLUser, remoteURLPass}
+}
+
+// dirHashes is every file under dir with its contents, so a test can
+// prove a refused request wrote nothing anywhere.
+func dirHashes(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	var walk func(rel string)
+	walk = func(rel string) {
+		entries, err := os.ReadDir(filepath.Join(dir, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			sub := filepath.Join(rel, e.Name())
+			if e.IsDir() {
+				walk(sub)
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, sub))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[filepath.ToSlash(sub)] = string(b)
+		}
+	}
+	walk("")
+	return out
+}
+
+// A paired device reads the Setup pages, so every GET the listener answers
+// is checked for the secret values the Control Center holds. The loop
+// walks remoteGets - the table the mux registers from - so a route added
+// there is covered here without a second list to keep in step.
+func TestRemoteReadsNeverCarryASecret(t *testing.T) {
+	ts := newTestServer(t)
+	saveHarness(t, ts, savedHarness)
+	addRunner(t, ts, "local", filepath.Join(t.TempDir(), "hcc.sock"))
+	remoteSeedSetup(t, ts, remoteValidModels)
+	cli, base, token := remoteOn(t, ts, "Pixel")
+
+	fill := strings.NewReplacer("{runner}", "local", "{name}", "haiku", "{id}", "j1")
+	newReads := map[string]bool{
+		"/api/providers": true, "/api/credentials": true, "/api/policies": true,
+		"/api/mcp-servers": true, "/api/harness-catalog": true,
+	}
+	for _, g := range remoteGets {
+		path := fill.Replace(g.pattern)
+		code, body := remoteCall(t, cli, http.MethodGet, base+path, token, "")
+		if code == http.StatusForbidden {
+			t.Errorf("GET %s: 403, the route must be open", path)
+			continue
+		}
+		if newReads[path] && code != http.StatusOK {
+			t.Errorf("GET %s: %d (%s), want the read to answer", path, code, body)
+		}
+		for _, s := range remoteSecrets() {
+			if strings.Contains(string(body), s) {
+				t.Errorf("GET %s carries a secret value", path)
+			}
+		}
+	}
+	// Each new read answers with what it holds, so an empty or failed body
+	// would not pass for a read that worked - and the absence of the secret
+	// from it means something.
+	for _, want := range []struct{ path, holds string }{
+		{"/api/providers", "mlx"},
+		{"/api/credentials", "llm"},
+		{"/api/mcp-servers", "notes"},
+	} {
+		_, got := remoteCall(t, cli, http.MethodGet, base+want.path, token, "")
+		if !strings.Contains(string(got), want.holds) {
+			t.Errorf("GET %s is missing %q: %s", want.path, want.holds, got)
+		}
+	}
+}
+
+// A connection URL with credentials in it is refused at both ends: saved
+// through the API it is a 400 and nothing is stored, and a hand-edited
+// models.yaml is refused when the catalog is read, so no answer - on the
+// remote listener included - ever carries a key.
+func TestRemoteProviderURLKeepsNoUserinfo(t *testing.T) {
+	ts := newTestServer(t)
+	// Saved through the API: the parser refuses it and nothing is stored.
+	body := map[string]any{"providers": []any{map[string]any{
+		"name": "mlx", "type": "omlx", "credential": "llm",
+		"url": remoteBadModels(),
+	}}}
+	var out struct {
+		Error  string   `json:"error"`
+		Errors []string `json:"errors"`
+	}
+	if code := ts.do(http.MethodPut, "/api/providers", body, &out); code != http.StatusBadRequest {
+		t.Fatalf("PUT /api/providers with credentials in the URL: %d %+v", code, out)
+	}
+	if strings.Contains(out.Error+strings.Join(out.Errors, ";"), remoteURLPass) {
+		t.Error("the refusal echoed the credentials")
+	}
+	if data, err := os.ReadFile(filepath.Join(ts.dir, "models.yaml")); err == nil && strings.Contains(string(data), remoteURLPass) {
+		t.Error("the refused URL was written to models.yaml")
+	}
+	// A hand-edited file: the catalog is refused on read, and whatever the
+	// answer is, it carries no credentials.
+	remoteWriteModels(t, ts, remoteBadModels())
+	cli, base, token := remoteOn(t, ts, "Pixel")
+	code, got := remoteCall(t, cli, http.MethodGet, base+"/api/providers", token, "")
+	for _, s := range remoteSecrets() {
+		if strings.Contains(string(got), s) {
+			t.Errorf("the connection answer carries %q: %s", s, got)
+		}
+	}
+	if code == http.StatusOK {
+		t.Errorf("a catalog with credentials in a URL was served: %s", got)
+	}
+}
+
+// The five reads a device may make are reads only: every other method on
+// them is refused, and the refusal writes nothing anywhere.
+func TestRemoteNewReadsRefuseEveryWrite(t *testing.T) {
+	ts := newTestServer(t)
+	saveHarness(t, ts, savedHarness)
+	remoteSeedSetup(t, ts, remoteValidModels)
+	cli, base, token := remoteOn(t, ts, "Pixel")
+	before := dirHashes(t, ts.dir)
+
+	paths := []string{"/api/providers", "/api/credentials", "/api/policies", "/api/mcp-servers", "/api/harness-catalog"}
+	methods := []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+	for _, p := range paths {
+		for _, m := range methods {
+			code, body := remoteCall(t, cli, m, base+p, token, `{"providers":[],"yaml":"x"}`)
+			if code != http.StatusForbidden && code != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s: %d (%s), want a refusal", m, p, code, body)
+				continue
+			}
+			if code == http.StatusForbidden && !strings.Contains(string(body), "computer") {
+				t.Errorf("%s %s: body %q must say what to do instead", m, p, body)
+			}
+		}
+	}
+	after := dirHashes(t, ts.dir)
+	if len(before) != len(after) {
+		t.Errorf("a refused request wrote a new file: %d -> %d", len(before), len(after))
+	}
+	for name, want := range before {
+		if got, ok := after[name]; !ok {
+			t.Errorf("a refused request removed %s", name)
+		} else if got != want {
+			t.Errorf("a refused request changed %s", name)
+		}
+	}
 }

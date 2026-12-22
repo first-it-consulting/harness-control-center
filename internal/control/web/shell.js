@@ -4,15 +4,17 @@
 // The sidebar groups the places a person goes (AGENTS / SETUP /
 // OBSERVABILITY), folds the agents that matter under "Agents", and ends in
 // the account menu. The top bar carries the breadcrumb, the ⌘K search, the
-// theme switch and Stop all. On a narrow screen the sidebar folds behind a
-// menu button - and the kill switch stays on the bar, outside that menu,
-// because a control you have to open a menu to reach is not an emergency
-// control.
+// theme switch and the kill switch - one button that is "Stop all" while
+// the fleet accepts jobs and "Resume all" while any runner refuses them.
+// On a narrow screen the sidebar folds behind a menu button - and the kill
+// switch stays on the bar, outside that menu, because a control you have
+// to open a menu to reach is not an emergency control.
 
 import { agentState, plainState } from "./states.js";
 import { dot } from "./components.js";
 import { icon, logoMark, setIcon } from "./icons.js";
 import { initTheme } from "./theme.js";
+import { savePrefs, subscribePrefs } from "./prefs.js";
 
 // The sidebar groups, in order. Each item has an icon name (icons.js) and
 // the hash it leads to. "Agents" folds out the live agents.
@@ -25,6 +27,7 @@ const GROUPS = [
   ] },
   { name: "Setup", items: [
     { id: "runners", label: "Runners", href: "#/runners", ico: "runners" },
+    { id: "harnesses", label: "Harnesses", href: "#/harnesses", ico: "harness" },
     { id: "models", label: "Models", href: "#/models", ico: "models" },
     { id: "mcp-servers", label: "MCP servers", href: "#/mcp-servers", ico: "mcp" },
     { id: "network", label: "Network", href: "#/network", ico: "network" },
@@ -40,8 +43,8 @@ const GROUPS = [
 // them.
 const TABS = { runner: "runners", runners: "runners", models: "models", network: "network",
   "mcp-servers": "mcp-servers", "mcp-server": "mcp-servers",
-  credentials: "credentials", tools: "tools", harness: "agents", harnesses: "agents", new: "home", home: "home",
-  agent: "agents", agents: "agents", job: "agents", jobs: "agents", runs: "runs",
+  credentials: "credentials", tools: "tools", harness: "agents", harnesses: "harnesses", new: "agents", home: "home",
+  agent: "agents", agents: "agents", job: "runs", jobs: "agents", runs: "runs", sessions: "runs",
   usage: "dashboard", dashboard: "dashboard", schedules: "schedules", settings: "runners" };
 // Devices and Password & sessions have no sidebar row of their own - they
 // live under the account - so no route name maps them to a nav item; the
@@ -72,7 +75,7 @@ export function tip(el, text) {
 }
 
 export function mountShell(deps, mount) {
-  const { h, api, onKill } = deps;
+  const { h, api, onKill, onResumeAll } = deps;
   const theme = initTheme();
 
   const links = [];
@@ -123,13 +126,16 @@ export function mountShell(deps, mount) {
   const themeRow = h("button", {
     class: "account-menu-item account-theme", type: "button", role: "switch",
     "aria-checked": "true", "aria-label": "Dark mode",
-    onclick: () => { theme.toggle(); paintTheme(); },
+    onclick: () => toggleTheme(),
   }, icon("moon", "account-menu-ico"), h("span", {}, "Dark mode"), h("span", { class: "switch", "aria-hidden": "true" }));
   const accountMenu = h("div", { class: "account-menu", hidden: true },
     accountHead, h("div", { class: "account-menu-div" }),
     h("a", { class: "account-menu-item", href: "#/devices",
       onclick: () => setAccountOpen(false) },
       icon("devices", "account-menu-ico"), h("span", {}, "Devices")),
+    h("a", { class: "account-menu-item", href: "#/account-preferences",
+      onclick: () => setAccountOpen(false) },
+      icon("prefs", "account-menu-ico"), h("span", {}, "Preferences")),
     h("a", { class: "account-menu-item", href: "#/signin-settings",
       onclick: () => setAccountOpen(false) },
       icon("lock", "account-menu-ico"), h("span", {}, "Password & sessions")),
@@ -198,13 +204,16 @@ export function mountShell(deps, mount) {
   function startFoot() {
     // The owner's name is one setting the Password & sessions page holds;
     // reading it here keeps the foot in step with it without every page
-    // asking again.
-    api("GET", "/api/account").then((d) => {
-      if (d && d.name) {
-        ownerName = d.name;
-        paintAccount();
-      }
-    }).catch(() => {});
+    // asking again. A paired device wears its own name and the listener
+    // refuses the read, so it never asks.
+    if (!deps.deviceName) {
+      api("GET", "/api/account").then((d) => {
+        if (d && d.name) {
+          ownerName = d.name;
+          paintAccount();
+        }
+      }).catch(() => {});
+    }
     api("GET", "/api/version").then((d) => {
       const v = String((d && d.version) || "");
       if (!v) return;
@@ -236,19 +245,80 @@ export function mountShell(deps, mount) {
     onclick: () => openPalette(),
   }, icon("search"), h("span", {}, "Search or jump to…"), h("kbd", {}, "⌘K"));
   const themeBtn = h("button", {
-    class: "theme", type: "button", onclick: () => { theme.toggle(); paintTheme(); },
+    class: "theme", type: "button", onclick: () => toggleTheme(),
   });
   // The kill switch lives in the top bar, so it is on screen at every width
   // and never inside the menu.
   // The kill switch reads as a button, not a mystery: icon and words. Only
   // the very narrowest screens drop the words (the CSS hides .stop-label
   // below ~480px); the aria-label and title stay either way.
+  // It is ONE control with two faces: red "Stop all" while the fleet
+  // accepts jobs, and the primary "Resume all" while any runner refuses
+  // them - the way back is where the way out was, never a second button
+  // to go looking for.
+  const stopIco = icon("stop");
+  const stopLabel = h("span", { class: "stop-label" }, "Stop all");
   const stopBar = h("button", {
     class: "danger stop", type: "button", id: "stop-all",
     title: "Kill switch: stop every job on every runner and refuse new ones",
     "aria-label": "Stop all",
-    onclick: () => onKill(),
-  }, icon("stop"), h("span", { class: "stop-label" }, "Stop all"));
+    onclick: () => (stopped ? onResumeAll() : onKill()),
+  }, stopIco, stopLabel);
+
+  // stopped is the shell's one fact about the fleet: whether any runner
+  // refuses new jobs. refreshRunners keeps it in step with the Control
+  // Center; paintStop and paintKillBanner wear it.
+  let stopped = false;
+  function paintStop() {
+    stopBar.className = stopped ? "primary stop" : "danger stop";
+    setIcon(stopIco, stopped ? "play" : "stop");
+    stopLabel.textContent = stopped ? "Resume all" : "Stop all";
+    stopBar.setAttribute("aria-label", stopped ? "Resume all" : "Stop all");
+    stopBar.setAttribute("title", stopped
+      ? "Resume all: every runner accepts jobs again, and the schedules Stop all paused come back"
+      : "Kill switch: stop every job on every runner and refuse new ones");
+  }
+
+  // The banner is the kill switch's other face: while any runner refuses
+  // new jobs, every page says so in words, and the way back is one press
+  // away beside the Runners page that explains it.
+  const killBanner = h("section", { id: "kill-banner", class: "kill-banner", hidden: true });
+  function paintKillBanner(names) {
+    if (!names.length) {
+      killBanner.hidden = true;
+      killBanner.replaceChildren();
+      return;
+    }
+    const n = names.length;
+    killBanner.replaceChildren(
+      h("p", { class: "kill-banner-line", title: names.join(", ") },
+        "Stop all is active: ", n === 1 ? "1 runner refuses" : n + " runners refuse", " new jobs."),
+      // One name for the way back, the same on the banner and the bar: the
+      // dialog it opens is the same dialog. "Accept jobs again" is the
+      // per-runner act's name (the row, the agent's warn box), never this.
+      h("div", { class: "actions" },
+        h("button", { class: "primary", type: "button", onclick: () => onResumeAll() }, "Resume all…"),
+        h("a", { class: "button", href: "#/runners" }, "Runners")));
+    killBanner.hidden = false;
+  }
+
+  // refreshRunners keeps the shell's two faces in step with the fleet:
+  // which runners refuse new jobs. The app runs it on its own beat, and
+  // after every act that changes the answer.
+  let runnersBusy = false;
+  async function refreshRunners() {
+    if (runnersBusy) return;
+    runnersBusy = true;
+    let list = null;
+    try { list = await api("GET", "/api/runners"); } catch { list = null; }
+    runnersBusy = false;
+    if (!Array.isArray(list)) return; // no answer: leave what is painted
+    for (const fn of runnerSubs.slice()) fn(list);
+    const killed = list.filter((r) => r && r.status && r.status.killed).map((r) => r.name);
+    stopped = killed.length > 0;
+    paintStop();
+    paintKillBanner(killed);
+  }
 
   function paintTheme() {
     const dark = theme.get() === "graphite";
@@ -261,10 +331,27 @@ export function mountShell(deps, mount) {
     themeRow.setAttribute("aria-checked", dark ? "true" : "false");
   }
   paintTheme();
+  // A preference change from anywhere - the Preferences page's save,
+  // another face, the start-up load - keeps the button in step.
+  subscribePrefs(paintTheme);
+
+  // The moon button and the menu's Dark mode row are one act: the choice
+  // paints at once and is saved, so every face wears it. The toggle always
+  // writes an explicit choice - a "system" theme leaves via the Preferences
+  // page. A save the server refuses (a phone, an unreachable Control
+  // Center) leaves this page painted as asked; the next read wears what
+  // the server holds.
+  function toggleTheme() {
+    const next = theme.get() === "graphite" ? "light" : "dark";
+    theme.setPref(next);
+    paintTheme();
+    savePrefs((p) => ({ ...p, theme: next }), api).catch(() => {});
+  }
 
   const bar = h("header", { class: "bar" }, menu, crumb, paletteBtn, themeBtn, stopBar);
 
   const notices = h("div", { class: "stack" },
+    killBanner,
     h("section", { id: "approvals", "aria-live": "assertive", hidden: true }),
     h("div", { id: "notice", role: "status", "aria-live": "polite", hidden: true }));
   const view = h("main", { class: "page", id: "view", tabindex: "-1" });
@@ -333,6 +420,7 @@ export function mountShell(deps, mount) {
       { head: "Agents", items: agentsInSidebarOrder((last && last.agents) || []).map((a) => ({ label: a.name, href: "#/agent/" + encodeURIComponent(a.name), dot: agentDot(a) })) },
       { head: "Account", items: [
         { label: "Devices", href: "#/devices", ico: "devices" },
+        { label: "Preferences", href: "#/account-preferences", ico: "prefs" },
         { label: "Password & sessions", href: "#/signin-settings", ico: "lock" },
       ] },
     ];
@@ -392,6 +480,14 @@ export function mountShell(deps, mount) {
   let last = null;
   let lastKey = "";
   let busy = false;
+  // A poke (a run submitted, a turn ended) that arrives while a fetch is in
+  // flight is not dropped: the pass in flight may have started before the
+  // fact the poke carries, so one more pass runs after it. Without this the
+  // poke after "Run now" could be the one that gets swallowed, and the row
+  // would wear "idle" until the next beat. The shell's own beat is not a
+  // poke: its overlapping ticks stay dropped, or a slow runner would be
+  // asked twice in a row forever.
+  let again = false;
   // The agent whose page is open: on that page the mockup lights the
   // agent's own sub-row, not the "Agents" parent above it.
   let activeAgent = null;
@@ -402,8 +498,17 @@ export function mountShell(deps, mount) {
   }
   function agentsNow() { return last; }
 
-  async function refreshAgents() {
-    if (busy) return;
+  // The fleet answer rides the same beat, for pages that show runners of
+  // their own (Home's RUNNERS card): the shell already asks, so a page
+  // never fans the same work out a second time.
+  const runnerSubs = [];
+  function subscribeRunners(fn) {
+    runnerSubs.push(fn);
+    return () => { const i = runnerSubs.indexOf(fn); if (i >= 0) runnerSubs.splice(i, 1); };
+  }
+
+  async function refreshAgents(poke) {
+    if (busy) { if (poke) again = true; return; }
     busy = true;
     let d = null;
     try { d = await api("GET", "/api/agents"); last = d; } catch (err) {
@@ -415,11 +520,13 @@ export function mountShell(deps, mount) {
         : "The Control Center could not read its agent library.";
       foldBox.replaceChildren(h("p", { class: "nav-note" }, why));
       busy = false;
+      if (again) { again = false; refreshAgents(); }
       return;
     }
     busy = false;
     for (const fn of subs) fn(d);
     renderFold((d && d.agents) || [], (d && d.errors) || {});
+    if (again) { again = false; refreshAgents(); }
   }
 
   // renderFold paints the sub-list from the last answer: what waits, what
@@ -430,7 +537,23 @@ export function mountShell(deps, mount) {
   function renderFold(list, errors) {
     allCount.textContent = " (" + list.length + ")";
     const { needs, running, rest } = sidebarOrder(list);
-    const rows = needs.concat(running, rest.slice(0, MAX_RECENT)).map(row);
+    const shown = needs.concat(running, rest.slice(0, MAX_RECENT));
+    // The agent whose page is open wears its own row even when the fold
+    // would leave it out: the Tools page's agent table, the search palette
+    // and a deep link all open agents the five recent rows do not hold.
+    // The pin sits above "All agents (N)" and wears the light, so the
+    // sidebar always says where you are. When the library cannot name the
+    // open agent at all, no row can wear the light, and the "Agents"
+    // parent takes it instead.
+    let pinned = null;
+    if (activeAgent && !shown.some((a) => a.name === activeAgent)) {
+      pinned = list.find((a) => a && a.name === activeAgent) || null;
+    }
+    const rows = shown.concat(pinned ? [pinned] : []).map(row);
+    if (activeAgent) {
+      const parent = links.find((a) => a.getAttribute("data-nav") === "agents");
+      if (parent) parent.classList.toggle("active", !pinned && !rows.some((r) => r.classList.contains("active")));
+    }
     // One runner out of five answering is not a reason to show nothing, and
     // it is not a fact worth hiding either. The line stays short - the full
     // sentence is the tooltip - because the sidebar has to stay scannable.
@@ -445,13 +568,26 @@ export function mountShell(deps, mount) {
       lastKey = "";
       return;
     }
-    const sub = h("div", { class: "nav-sub" }, ...rows, allAgents);
-    const kids = note ? [sub, note] : [sub];
-    const key = (activeAgent || "") + "|" + kids.map((k) => k.textContent + "#" + tips(k) + "#" + dots(k)).join("|");
-    if (key !== lastKey) {
-      foldBox.replaceChildren(...kids);
-      lastKey = key;
-    }
+    // The key is judged before anything is built. The shared "All agents"
+    // link rides inside the fold's sub-list, and building a sub-list moves
+    // the link into it: a pass that turns out to be a no-op would strand
+    // the link in a sub-list nobody wears, and the fold would lose it
+    // until the next change - the link that showed for a few seconds after
+    // a click and then vanished. The link's own visibility is part of the
+    // key too: the sixth agent left out of the fold changes nothing else
+    // about the rows, and the link has to appear with it.
+    const link = rest.length > MAX_RECENT;
+    const parts = rows.map((r) => r.textContent + "#" + tips(r) + "#" + dots(r));
+    if (note) parts.push(note.textContent + "#" + tips(note) + "#" + dots(note));
+    const key = (activeAgent || "") + "|" + (link ? "all" : "-") + "|" + parts.join("|");
+    if (key === lastKey) return;
+    // The link shows only when agents are left out of the fold: when every
+    // agent fits, "All agents (N)" would lead nowhere new.
+    const sub = rows.length === 0 ? null
+      : h("div", { class: "nav-sub" }, ...rows, link ? allAgents : null);
+    const kids = [sub, note].filter(Boolean);
+    foldBox.replaceChildren(...kids);
+    lastKey = key;
   }
 
   function tips(k) {
@@ -470,23 +606,41 @@ export function mountShell(deps, mount) {
   function row(a) {
     // The mockup's count: a small round yellow badge with the number, at the
     // row's right. The words behind it say what the number means. Beside it
-    // at the row's end, the state word for the states whose grey or green
-    // dot can be misread: "idle", "running" and "scheduled". A green dot
-    // that only means "finished" once read as "running", and a grey dot
-    // wears the word that says which grey it is; the words never sit beside
-    // the name, which would squeeze it.
+    // at the row's end, the word for what the agent is doing NOW: "idle",
+    // "running" or "scheduled". The word never sits beside the name, which
+    // would squeeze it.
+    //
+    // The word says the present and the dot's colour says the state: a
+    // green dot that only means "finished" once read as "running", so
+    // running and scheduled wear their word; an agent whose last run failed
+    // and that runs nothing now wears a red dot with the word "idle",
+    // because the word must not claim a failure is still happening - the
+    // list's Last run pill carries the result. A waiting agent wears NO
+    // word: its dot is already yellow and its badge already says the number,
+    // so a word would only crowd the name - the badge's own title keeps the
+    // whole phrase ("waits for you", "N open sessions waiting"). An unknown
+    // state wears nothing rather than a wrong one.
     const st = agentState(a);
-    const stateWord = st === "idle" || st === "running" || st === "scheduled"
-      ? h("span", { class: "muted nav-state" }, st)
+    const NOW = { idle: "idle", running: "running", scheduled: "scheduled", failed: "idle" };
+    const stateWord = NOW[st]
+      ? h("span", { class: "muted nav-state" }, NOW[st])
       : null;
-    const count = a.approvals > 0 ? String(a.approvals) : null;
+    // The badge is the number of things waiting for a person: approvals
+    // first - they are the sharper ask - then the open sessions that wait.
+    // A waiting agent wears its count even for one, as the mockup's row
+    // does ("Job offers 1"): a yellow dot on its own says nothing to a
+    // person who does not know what the dot means.
+    const count = a.approvals > 0 ? String(a.approvals)
+      : a.waiting > 0 ? String(a.waiting) : null;
     const words = a.approvals > 0
       ? a.approvals + (a.approvals === 1 ? " approval" : " approvals") + " waiting"
-      : a.waiting > 0 ? "waits for you" : "";
-    // Several open sessions is more than a dot can say: the count rides in
-    // muted words on the name's own line. One session - or none - wears
-    // nothing, because a single one is the dot's own story.
-    const many = a.waiting > 1
+      : a.waiting > 1 ? a.waiting + " open sessions waiting"
+      : a.waiting === 1 ? "waits for you" : "";
+    // The muted count beside the name only when the badge already wears
+    // the approvals: then the waiting sessions need a word of their own.
+    // When the badge wears the waiting count itself, a second "(N)" would
+    // only repeat it.
+    const many = a.approvals > 0 && a.waiting > 1
       ? h("span", { class: "muted", title: a.waiting + " open sessions" }, " (" + a.waiting + ")")
       : null;
     return h("a", {
@@ -550,8 +704,8 @@ export function mountShell(deps, mount) {
     paintAccount();
   };
 
-  return { view, setActiveNav, refreshAgents, setOpen, sidebar, subscribeAgents, agentsNow,
-    setBare, setAccountLabel, setBreadcrumb, setDeviceMode, startFoot };
+  return { view, setActiveNav, refreshAgents, refreshRunners, setOpen, sidebar, subscribeAgents, subscribeRunners,
+    agentsNow, setBare, setAccountLabel, setBreadcrumb, setDeviceMode, startFoot };
 
   // setActiveNav lights the sidebar's row for a page. On one agent's page
   // the agent's own sub-row is lit and the "Agents" parent stays plain, as
@@ -563,7 +717,7 @@ export function mountShell(deps, mount) {
       const on = a.getAttribute("data-nav") === tab && !(activeAgent && tab === "agents");
       a.className = "nav-item" + (on ? " active" : "");
     }
-    if (route === "devices" || route === "signin-settings") account.classList.add("active");
+    if (route === "devices" || route === "signin-settings" || route === "account-preferences") account.classList.add("active");
     else account.classList.remove("active");
     if (last) renderFold((last && last.agents) || [], (last && last.errors) || {});
   }

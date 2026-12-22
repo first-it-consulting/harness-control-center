@@ -151,6 +151,9 @@ func Up(ctx context.Context, o Options) error {
 	}
 	if err := step("config", "Write the runner's settings", func(func(Step)) (string, error) {
 		created, err := l.writeConfig()
+		if err == nil && !created {
+			err = l.ensureBuildScript()
+		}
 		if err != nil || !created {
 			return "skip", err
 		}

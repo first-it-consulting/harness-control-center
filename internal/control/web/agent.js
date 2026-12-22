@@ -12,12 +12,13 @@
 
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
-import { TERMINAL, plainState } from "./states.js";
-import { fmtUsage, fmtWhenSecs as fmtWhenSecsDefault } from "./format.js";
+import { TERMINAL, jobDot, plainState } from "./states.js";
+import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, usageTitle } from "./format.js";
 import { tip } from "./shell.js";
-import { ask, askChoice, approvalQuestion, cancelQuestion } from "./ask.js";
-import { freeSlots, openSessions, queuedReasonPlain } from "./slots.js";
+import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
+import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
 import { deleteAgent, harnessEditor } from "./harness-form.js";
+import { streamEvents, streamRows } from "./streamrows.js";
 
 const MAX_RUNS = 10;
 
@@ -90,6 +91,14 @@ function statePill(h, state) {
   return pill(h, [dot(h, DOT_KIND[kind] || "n"), " " + plainState(state)], kind);
 }
 
+// liveStateWord is a live run's state in the words the page wears: a turn
+// in flight is "working…" - the page's own word for running, the word the
+// working row and the sidebar wear - and the plain state word for the rest,
+// so a chip and a pill never disagree about the same run.
+function liveStateWord(state) {
+  return state === "running" ? "working…" : plainState(state);
+}
+
 // riskChip is the mockup's risk tag: a small tinted rectangle in the meta
 // line, not the pill the badges wear. The tooltip carries the engine's
 // reasons, so the tag is never a bare coloured word.
@@ -128,6 +137,14 @@ function toolsFromConsole(text) {
   return out;
 }
 
+// manifestHarness is the harness an image's manifest reports: a phase 1
+// manifest carries exactly one, and that one is the answer. Several, or
+// none: nothing - no version is ever guessed.
+function manifestHarness(st, image) {
+  const entries = st && st.harnesses && image ? st.harnesses[image] : null;
+  return entries && entries.length === 1 ? entries[0] : null;
+}
+
 // agentHash is the link to one run of one agent. Names are encoded because a
 // harness is called whatever its author called it.
 export function agentHash(job) {
@@ -141,7 +158,19 @@ export function agentHash(job) {
 // is the run the page would have begun. getKnown answers the job the caller
 // last saw this agent on - the page reads its own, the list reads its row.
 export function makeAgentRunner(deps) {
-  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted } = deps;
+  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen, refreshSidebar } = deps;
+
+  // liveLine is one live run as the Run now dialog lists it: the state in
+  // the words the page wears, and when it began - except a queued run,
+  // which has not begun yet and wears no time.
+  function liveLine(j) {
+    if (j.state === "queued") return "(queued)";
+    const at = j.started || j.created;
+    const word = j.state === "running" ? "working…"
+      : j.state === "awaiting_approval" ? "waits for your approval"
+      : plainState(j.state);
+    return "(started " + (at ? fmtWhen(at) : "?") + ", " + word + ")";
+  }
 
   // get runs one call and answers fallback instead of throwing: one dead
   // runner must not blank the answer.
@@ -163,6 +192,15 @@ export function makeAgentRunner(deps) {
     const all = (await get(() => api("GET", "/api/runners"), [])) || [];
     const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
     if (fit.length === 1) return fit[0].name;
+    // Every runner that fits is stopped by the kill switch: that is not
+    // "no runner fits", and the sentence says the way back instead of
+    // leaving the person to guess why nothing started.
+    const stopped = all.filter((x) => x.status && x.status.killed && (!target || x.status.target === target));
+    if (!fit.length && stopped.length) {
+      say((stopped.length === 1 ? "Its runner " + stopped[0].name + " refuses" : "Runners " + stopped.map((x) => x.name).join(", ") + " refuse") +
+        " new jobs after Stop all: accept jobs again on the Runners page.", true);
+      return null;
+    }
     say(fit.length === 0
       ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
         "), so nothing was started."
@@ -205,25 +243,28 @@ export function makeAgentRunner(deps) {
       say("Supervisors are started from your computer, where the whole agent list can be confirmed.", true);
       return;
     }
-    // An agent that already has a session open is a decision, not a start:
-    // continuing that session is usually what was meant, and a new run
-    // takes another slot. The dialog says which, and the way through a
-    // keyboard takes is the safe one.
+    // A run already going - working, waiting or queued - is a decision, not
+    // a start: opening it is usually what was meant, and a new run takes
+    // another slot beside it. The dialog names each live run and its state,
+    // and the way through a keyboard takes is the safe one. Who began the
+    // run does not matter: a schedule's or a loop's run is live like any.
     const jd = await get(() => api("GET", "/api/jobs"), null);
-    const open = openSessions((jd && jd.jobs) || [], harness);
-    if (open.length) {
+    const live = liveJobs((jd && jd.jobs) || [], harness);
+    if (live.length) {
       const all = await get(() => api("GET", "/api/runners"), []);
       const st = ((Array.isArray(all) ? all : []).find((x) => x.name === where) || {}).status;
       const free = freeSlots(st);
+      const lines = live.map(liveLine);
       const pick = await askChoice(
-        harness + (open.length === 1 ? " already has an open session." : " already has " + open.length + " open sessions."),
-        [{ label: "Continue the open session", primary: true }, { label: "Start a new run anyway" }, { label: "Cancel" }],
+        harness + (live.length === 1 ? " already has a run going. " : " already has " + live.length + " runs going:\n") +
+        lines.join("\n"),
+        [{ label: "Open it", primary: true }, { label: "Start another anyway" }, { label: "Cancel" }],
         "A new run takes another slot: " + (free === null
           ? "how many are free is not known."
           : free + " of " + st.maxConcurrent + " free on " + where) + ".");
       if (pick === null || pick === "Cancel") return;
-      if (pick === "Continue the open session") {
-        const j = open[0];
+      if (pick === "Open it") {
+        const j = live[0];
         location.hash = agentHash({ harness, runner: j.runner, id: j.id });
         return;
       }
@@ -251,6 +292,11 @@ export function makeAgentRunner(deps) {
       }
       say("Started.");
       location.hash = agentHash({ harness, runner: r.runner, id: r.id });
+      // The sidebar follows the start at once, as it follows the turn end:
+      // its agent row wears the running word without waiting for the next
+      // shell poll (the lead's case showed "idle" for two seconds after
+      // Run now while the run was working).
+      if (refreshSidebar) refreshSidebar();
       // The start answer is the page's cue to read again at once: the
       // address follows it, and a page that was settled and stopped its
       // poll must not stay frozen on the run that just ended.
@@ -275,9 +321,11 @@ export function makeAgentRunner(deps) {
 // so everything outside them is the virtual machine starting and stopping.
 // Our own marker lines are dropped from what is shown - including the
 // agent's stderr lines, which init streams between the markers prefixed
-// HCC-STDERR - ; the technical log keeps every line, so nothing is lost -
-// and an agent that prints a marker of ours can only shorten what this
-// block shows, never what the log holds. Exported for the test.
+// HCC-STDERR - and so are the agent's own machine diagnostics (the
+// "[claude-code:" notices), which are noise beside the answer; the
+// technical log keeps every line, so nothing is lost - and an agent that
+// prints a marker of ours can only shorten what this block shows, never
+// what the log holds. Exported for the test.
 export function agentAnswer(text) {
   const lines = String(text || "").split("\n");
   const begin = lines.findIndex((l) => l.includes("HCC-RESULT-BEGIN"));
@@ -285,7 +333,7 @@ export function agentAnswer(text) {
   const rest = lines.slice(begin + 1);
   const end = rest.findIndex((l) => l.includes("HCC-RESULT-END") || l.includes("HCC-RESULT-ERROR"));
   return (end < 0 ? rest : rest.slice(0, end))
-    .filter((l) => !isMarkerLine(l))
+    .filter((l) => !isMarkerLine(l) && !isAgentDiagnostic(l))
     .join("\n").trim();
 }
 
@@ -312,13 +360,50 @@ function isMarkerLine(line) {
   return /^HCC-[A-Z][A-Z-]*(\s|$)/.test(bare);
 }
 
+// isAgentDiagnostic says whether a console line is one of the agent's own
+// machine diagnostics: Claude Code's notices carry a "[claude-code:" tag
+// with a JSON payload beside them. They are noise next to the answer - the
+// technical log keeps every line, the answer keeps the agent's words. The
+// model notice Claude Code prints when it does not know the model (a local
+// model among them) can arrive on stdout with no tag; it always begins with
+// the same words, so the match is anchored to them - an agent writing its
+// own sentence about a model keeps its words. The stderr form of the notice
+// is prefixed HCC-STDERR, which isMarkerLine already drops.
+const MODEL_NOTICE = /^(?:HCC-STDERR\s+)?Claude Code doesn't recognize the model\b/;
+function isAgentDiagnostic(line) {
+  return line.includes("[claude-code:") || MODEL_NOTICE.test(line);
+}
+
+// triggerWords is the button a harness with a trigger wears on its page:
+// starting one adds a schedule or a loop, and the harness page asks the
+// explicit "I want it unattended" confirmation - so the button points
+// there, in words that say what will happen. A loop that has finished its
+// runs offers to run it again; the tooltip carries the loop's own limit.
+// Exported for the test.
+export function triggerWords(trigger, scheds) {
+  if (trigger !== "loop") {
+    return {
+      label: "Start schedule…",
+      title: "This agent runs again and again on its own. Its page asks you to confirm that.",
+    };
+  }
+  const loop = (scheds || []).find((sc) => sc && sc.maxRuns && !sc.cron);
+  const n = loop && loop.maxRuns;
+  return {
+    label: loop && loop.state === "finished" ? "Run the loop again…" : "Start loop…",
+    title: n ? "Runs up to " + n + " times on its own. You confirm that first."
+      : "Runs several times on its own. You confirm that first.",
+  };
+}
+
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake, refreshSidebar } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
   let description = null; // read once: the harness description rarely moves
+  let image = "";         // the sandbox image the agent runs, from the library
 
   const head = h("div", { class: "agent-top" });
   const meta = h("div", { class: "agent-meta" });
@@ -404,6 +489,7 @@ export function agentView(deps, opts) {
   const consoleText = h("pre", { class: "console" }, "Loading...");
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
   let known = null;            // the last job we managed to read
+  let jobGone = false;         // the job at this address is not on the runner (it answered 404)
   let scheds = [];             // this harness's schedules, fetched with the rest
   let doc = null;              // the stored harness: its YAML and its check
 
@@ -433,9 +519,10 @@ export function agentView(deps, opts) {
   // The Run now path, shared with the All agents list's row menu: the page
   // reads its own last job for where the run would go.
   const { runNow } = makeAgentRunner({
-    api, say, fail, harness, remote, confirmRun,
+    api, say, fail, harness, remote, confirmRun, fmtWhen,
     getKnown: () => known,
     onStarted,
+    refreshSidebar,
   });
 
   // load reads the page again. One at a time: a runner that answers slower
@@ -455,7 +542,9 @@ export function agentView(deps, opts) {
   // to watch. app.js stops the poll then - a page left open on last month's
   // run should not keep asking every runner twice a second.
   function settled() {
-    return Boolean(known) && TERMINAL.has(known.state) && !known.session;
+    // A job the runner has cleared has nothing left to watch, so the page
+    // stops asking about it the way it stops for a finished run.
+    return jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
   }
 
   async function loadOnce() {
@@ -471,18 +560,33 @@ export function agentView(deps, opts) {
     }
     scheds = ((await get(() => api("GET", "/api/schedules"), { schedules: [] })).schedules || [])
       .filter((sc) => sc.harness === harness);
-    const job = (runner && id)
-      ? await get(() => api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id)), null)
-      : null;
+    // The job at this address is read on its own so a job the runner has
+    // cleared (a 404) is told apart from a runner merely out of reach: the
+    // first is "no longer on the runner", the second keeps the last job read
+    // instead of blanking the page.
+    let job = null;
+    jobGone = false;
+    if (runner && id) {
+      try {
+        job = await api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id));
+      } catch (err) {
+        if (err && err.status === 404) jobGone = true;
+      }
+    }
     if (job) known = job;
     if (description === null) {
-      // The description lives in the library, not in the check: read it
-      // once, and let a failure leave the meta without it.
+      // The description and the image live in the library, not in the
+      // check: read them once, and let a failure leave the meta without
+      // them.
       const d = await get(() => api("GET", "/api/agents"), null);
       const hit = ((d && d.agents) || []).find((a) => a && a.name === harness);
       description = (hit && hit.description) || "";
+      image = (hit && hit.image) || "";
     }
-    const shown = job || known;
+    // A job the runner has cleared is never shown as the last job read: that
+    // would keep a stale session on the page and fetch its conversation,
+    // which 404s. The conversation says so instead.
+    const shown = jobGone ? null : (job || known);
     // The console is read for every job, sessions included: the tools card
     // reads the HCC-TOOLS line out of it, and a live session installs tools
     // while it runs.
@@ -559,7 +663,12 @@ export function agentView(deps, opts) {
     paintChrome();
     if (tab === "settings") drawSettings();
     paintTabs(lastMine);
-    const want = "#/agent/" + encodeURIComponent(harness) + "/" + tab;
+    // With a conversation mounted the run keeps its address and the tab
+    // rides behind it, so a deep link to one old run survives the switch
+    // instead of the tab taking the run's place in the address.
+    const want = runner && id
+      ? "#/agent/" + encodeURIComponent(harness) + "/" + encodeURIComponent(runner) + "/" + encodeURIComponent(id) + "/" + tab
+      : "#/agent/" + encodeURIComponent(harness) + "/" + tab;
     if (location.hash !== want) {
       // The route answers the hash with a setTab for the tab the page is
       // already on, so nothing remounts; the flag keeps guardLeave quiet
@@ -634,27 +743,51 @@ export function agentView(deps, opts) {
     })).then(showActiveTab, () => {});
   }
 
+  // reachableRunners names the runners that are up, not killed by the kill
+  // switch, and fit this agent's target - the ones Run now could start it
+  // on. Empty is the only case where the page may say no runner is
+  // reachable: an agent that has never run on a reachable runner is "not
+  // run yet", not "no runner".
+  function reachableRunners() {
+    const target = doc && doc.check ? doc.check.target : "";
+    return Object.keys(runnerStatuses).filter((n) => {
+      const st = runnerStatuses[n];
+      return Boolean(st) && !st.killed && (!target || st.target === target);
+    });
+  }
+
   // draw is the header, the meta and everything but the conversation.
   function draw(c, j, mine) {
     const state = j ? j.state : "unknown";
     const done = j ? TERMINAL.has(state) : false;
+    const up = reachableRunners();
     const hasCheck = Boolean(c) && c.valid;
+    // The runner this agent would run on: the current job's, or the one
+    // the page has picked. A stopped one refuses the run, and the page
+    // says so beside the button instead of letting the press fail.
+    const targetRunner = (j && j.runner) || runner;
+    const stoppedRun = Boolean(targetRunner && runnerStatuses[targetRunner] && runnerStatuses[targetRunner].killed);
     let runAct;
     if (c && c.valid && c.trigger) {
       // Starting a harness with a trigger adds a schedule or a loop: the
       // runner runs it again on its own, without asking. That needs the
       // explicit "I want it unattended" confirmation, which the harness page
       // asks for - so this page points there instead of asking a yes/no.
+      const words = triggerWords(c.trigger, scheds);
       runAct = h("a", {
         class: "button primary", href: "#/harness/" + encodeURIComponent(harness),
-        title: c.trigger === "loop"
-          ? "This agent runs several times in a row on its own. Its page asks you to confirm that."
-          : "This agent runs again and again on its own. Its page asks you to confirm that.",
-      }, c.trigger === "loop" ? "Add the loop" : "Add the schedule");
+        title: words.title,
+      }, words.label);
     } else if (c && c.valid && c.offConnection) {
       // Its model's connection is switched off: the run would be
       // refused, so the button is off and the sentence is said out
       // loud below, not hidden in a hover.
+      runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
+    } else if (stoppedRun) {
+      // Its runner refuses new jobs after Stop all: the same shape as
+      // the switched-off connection - the button is off and the way back
+      // is said out loud below, because a disabled button's tooltip is
+      // shown by no browser and read by no phone.
       runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
     } else {
       runAct = h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now");
@@ -676,14 +809,37 @@ export function agentView(deps, opts) {
     items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail }, harness) });
     acts.push(rowMenu(h, harness, items, { bordered: true }));
     acts.push(runAct);
-    pageHead(h, head, harness, [statePill(h, state)], acts);
+    // A never-run agent on a reachable runner wears no state pill: there is
+    // no run to describe, and "unknown" would claim no runner answered when
+    // one did. With no runner reachable the pill keeps saying unknown.
+    pageHead(h, head, harness, j || up.length === 0 ? [statePill(h, state)] : [], acts);
     // Said out loud under the actions, where a phone reads it too.
     // A disabled button's tooltip is shown by no browser and read by no
     // phone - the sentence lives in this box, next to the button.
-    offWarn.replaceChildren(...(c && c.valid && c.offConnection
-      ? [h("div", { class: "warn-box" }, c.offWhy, " ",
-        h("a", { href: "#/models" }, "Switch it on in Settings > Connections"))]
-      : []));
+    const warns = [];
+    if (c && c.valid && c.offConnection) {
+      warns.push(h("div", { class: "warn-box" }, c.offWhy, " ",
+        h("a", { href: "#/models" }, "Switch it on in Settings > Connections")));
+    }
+    if (stoppedRun) {
+      warns.push(h("div", { class: "warn-box" },
+        "Its runner " + targetRunner + " refuses new jobs after Stop all. ",
+        h("button", {
+          class: "button", type: "button",
+          onclick: async () => {
+            try {
+              await api("POST", "/api/runners/" + encodeURIComponent(targetRunner) + "/resume");
+              say(targetRunner + " accepts jobs again.");
+              await loadOnce();
+            } catch (err) {
+              fail(err);
+            }
+          },
+        }, "Accept jobs again on " + targetRunner),
+        " ",
+        h("a", { href: "#/runners" }, "Runners")));
+    }
+    offWarn.replaceChildren(...warns);
     // A queued run wears the reason it is queued under the header: which
     // runner is full and who holds its slots, so the wait is a story and
     // not a word. The short form, as the runs table wears it under its row.
@@ -693,16 +849,44 @@ export function agentView(deps, opts) {
 
     // The one line under the header: what it does, where it runs, when it
     // last ran and for how long, and how much it may touch. The runner's
-    // name is the one word on the line that is not muted. The last run is
-    // the agent's newest finished run, not this one: a run in progress has
-    // not finished, and the mockup's line speaks of the last time it ran.
+    // name is the one word on the line that is not muted. While a run is
+    // going the line speaks of this run - "open since" for a session a
+    // person can still answer, "running since" for a turn in flight - and
+    // "last run …, took …" only once the run has ended: the present must
+    // not read as history, and history must not hide the present.
     const parts = [description || null];
-    parts.push(j || runner ? h("span", {}, "runs on ", h("b", {}, (j && j.runner) || runner)) : null);
-    const lastRun = (mine || []).find((x) => x && x.finished) || (j && j.finished ? j : null);
-    parts.push(lastRun
-      ? h("span", {}, "last run " + fmtWhen(lastRun.finished) +
-        (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
-      : "has not run yet");
+    // Where it runs: the current job's runner, the one the page picked, or -
+    // for an agent that has never run - the single reachable runner, so the
+    // line names a place even before there is a run.
+    const where = (j && j.runner) || runner || (up.length === 1 ? up[0] : null);
+    parts.push(where ? h("span", {}, "runs on ", h("b", {}, where)) : null);
+    // The harness this agent runs and its version: the run's own record
+    // when there is one - what it ran with, kept even after an update -
+    // else the runner's manifest for the agent's image, what it would run
+    // with. No manifest says nothing: no version is ever guessed.
+    const rt = (j && j.runtime) || manifestHarness(runnerStatuses[(j && j.runner) || runner], image);
+    const rtLabel = rt ? harnessLabel(rt.name, rt.version) : "";
+    parts.push(rtLabel ? h("span", {}, rtLabel) : null);
+    // The header speaks about the run the page shows. A deep link to one
+    // old run must not wear the newest run's time as its own: when the
+    // shown run is not the newest, the line says "the run shown finished"
+    // and names its own moment; the newest run's time stays off the page
+    // until the page shows it.
+    const shown = j && j.finished ? j : null;
+    const newest = (mine || [])[0];
+    const lastRun = shown || (mine || []).find((x) => x && x.finished) || null;
+    const live = j && !TERMINAL.has(j.state);
+    const openNow = live && (j.state === "waiting" || j.state === "awaiting_approval");
+    parts.push(live
+      ? h("span", {}, openNow
+        ? "open since " + fmtWhen(j.started || j.created)
+        : j.started ? "running since " + fmtWhen(j.started)
+          : j.state === "queued" ? "queued" : "starting up")
+      : lastRun
+        ? h("span", {}, (shown && newest && shown.id !== newest.id ? "the run shown finished " : "last run ") +
+          fmtWhen(lastRun.finished) +
+          (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
+        : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk, c.reasons));
     pageMeta(h, meta, parts);
 
@@ -736,7 +920,7 @@ export function agentView(deps, opts) {
         {
           key: "usage", label: "Usage",
           render: (j) => (j.usage
-            ? h("span", { class: "nowrap" }, fmtUsage(j.usage))
+            ? h("span", { class: "nowrap", title: usageTitle(j.usage) }, fmtUsageEngine(j.usage))
             : h("span", {
                 class: "muted nowrap",
                 title: "No usage recorded: the job used no model, or the runner no longer has its details",
@@ -748,18 +932,16 @@ export function agentView(deps, opts) {
             ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
             : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
         },
-        {
-          key: "open", label: "", cls: "col-act",
-          render: (j) => h("a", { class: "link-button", href: runHash(j) }, "open"),
-        },
       ],
       rows: mine.slice(0, MAX_RUNS),
       empty: "No runs yet.",
       chrome: false,
       // The agent column is narrower than the runs page: the compact
-      // cells let all six columns fit without a sideways scroll. The
+      // cells let all five columns fit without a sideways scroll. The
       // table wears the runs page's card frame, and its stacked rows and
-      // act row on a phone come with the standard table.
+      // act row on a phone come with the standard table. No "open" column:
+      // the row click opens the run, the way the schedules table does - a
+      // bare "open" beside a row that already opens is a word with no work.
       cls: "runs-compact",
       onRow: (j) => { location.hash = runHash(j); },
     });
@@ -770,9 +952,6 @@ export function agentView(deps, opts) {
     const unknown = h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.");
     const reach = (hasCheck && c.reach) || { hosts: [] };
     const hosts = reach.hosts || [];
-    const budget = [];
-    if (hasCheck && c.maxCostUSD) budget.push("$" + c.maxCostUSD.toFixed(2));
-    if (hasCheck && c.maxTokens) budget.push(plural(c.maxTokens, "token"));
     panels.maydo.replaceChildren(
       // Said once, at the top: the panel describes the harness as it is
       // stored now, which someone may have edited while this run was going.
@@ -789,14 +968,16 @@ export function agentView(deps, opts) {
             (host.ports || [443]).join(", ") + ", and to nothing else it does not name."))),
         hasCheck && reach.private ? h("p", { class: "muted" }, "It may also reach machines on your own network.") : null),
       section("Limits",
+        // Labelled: an unlabelled pair of numbers under "Limits" reads as
+        // what is still allowed, not as what the last run spent. The limits
+        // themselves are not repeated here in a second voice: the engine's
+        // own budget line in the Risk list says them once, the way the
+        // policy says them, and the budget card sets the spent against the
+        // limit in the same numbers.
         h("p", {}, j && j.usage
-          ? j.usage.inputTokens.toLocaleString() + " in / " + j.usage.outputTokens.toLocaleString() + " out" +
-            (j.usage.costKnown ? " ($" + j.usage.costUSD.toFixed(4) + ")" : "")
+          ? "Last run used " + numEngine(j.usage.inputTokens) + " in / " + numEngine(j.usage.outputTokens) + " out" +
+            (j.usage.costKnown ? " (" + moneyEngine(j.usage.costUSD, 4) + ")" : "")
           : "nothing spent yet"),
-        budget.length ? h("p", { class: "muted" }, "Limited to " + budget.join(" and ") +
-          // The cost cap only bites where the runner knows what the model
-          // costs; saying "limited to $2.50" alone would promise more.
-          (hasCheck && c.maxCostUSD ? " (the cost cap applies to models the runner has a price for)" : "") + ".") : null,
         j && j.parent ? h("p", { class: "muted" }, "Shared with the agent that started it.") : null),
       section("Risk",
         hasCheck && c.risk ? h("p", {}, badge(c.risk, c.risk, c.risk)) : unknown,
@@ -818,10 +999,10 @@ export function agentView(deps, opts) {
         : h("ul", {}, scheds.map((sc) => h("li", {},
           h("a", { href: "#/schedules" }, sc.cron || "on a loop"),
           " " + sc.state + (sc.nextRun ? ", next " + fmtWhen(sc.nextRun) : ""),
-          // Same warning as the Schedules page: this one will fail. A
+          // Same warning as the Schedules page: this one cannot run. A
           // finished schedule can not fire again, so it stays quiet.
           sc.offConnection && sc.state !== "finished"
-            ? h("div", { class: "small" }, badge("will fail: connection switched off", "failed", "off"))
+            ? h("div", { class: "small" }, badge("cannot run: connection off", "failed", "off"))
             : null)))));
   }
 
@@ -829,7 +1010,13 @@ export function agentView(deps, opts) {
   function drawSide(c, j, hasCheck) {
     const reach = (hasCheck && c.reach) || { hosts: [] };
     const hosts = reach.hosts || [];
+    // The bar wears the conservative charge (measured plus the bound a cut
+    // stream is charged); the words wear the measured count and say how much
+    // of the charge was never measured, so a stopped run is not shown as
+    // having used tokens it may never have generated.
     const used = j && j.usage ? (j.usage.inputTokens || 0) + (j.usage.outputTokens || 0) : 0;
+    const unmeasured = j && j.usage ? (j.usage.unmeasured || 0) : 0;
+    const measured = used - unmeasured;
     const maxTokens = hasCheck ? c.maxTokens : 0;
     const maxCost = hasCheck ? c.maxCostUSD : 0;
     const width = maxTokens ? Math.min(100, Math.round((used / maxTokens) * 1000) / 10) : 0;
@@ -837,12 +1024,25 @@ export function agentView(deps, opts) {
     // page's CSP takes styles only from its own sheets.
     const fill = h("i");
     fill.style.width = width + "%";
+    // A never-run agent is not "unknown": its own spec already says where it
+    // would run and with which model, so the card names them instead of
+    // claiming nobody can tell. The model wears an ellipsis with the whole
+    // name in the title when it is too long for the card.
+    const specTarget = hasCheck && c ? c.target : "";
+    const specModel = hasCheck && c ? c.model : "";
+    const modelName = (j && j.model) || specModel;
     side.replaceChildren(
       card(h, "This session",
         h("div", { class: "agent-kv" },
-          h("span", {}, "State"), h("span", {}, statePill(h, j ? j.state : "unknown")),
-          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || "unknown"),
-          h("span", {}, "Model"), h("span", { class: "mono" }, (j && j.model) || "not known until a run reports it"),
+          h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state) : statePill(h, "not_run")),
+          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || specTarget || "unknown"),
+          // The harness this run recorded, beside the runner: the run keeps
+          // what it ran with, even after an update.
+          j && j.runtime ? h("span", {}, "Harness") : null,
+          j && j.runtime ? h("span", {}, harnessLabel(j.runtime.name, j.runtime.version)) : null,
+          h("span", {}, "Model"), modelName
+            ? h("span", { class: "mono agent-model", title: modelName }, modelName)
+            : h("span", { class: "mono" }, "not known until a run reports it"),
           h("span", {}, "Started"), h("span", {}, j && j.started ? fmtWhen(j.started) : "-"),
           // The mockup's card has no supervised case; when there is one, the
           // page still says who decides for this agent.
@@ -850,12 +1050,13 @@ export function agentView(deps, opts) {
           j && j.supervisor ? h("span", {}, j.supervisor) : null)),
       card(h, "Budget",
         h("div", { class: "agent-budget-top" },
-          h("b", {}, used.toLocaleString() + " tokens"),
-          h("span", { class: "muted" }, maxTokens ? "of " + maxTokens.toLocaleString() : "no limit written")),
+          h("b", { title: usageTitle(j && j.usage) },
+            numEngine(measured) + " tokens" + (unmeasured > 0 ? " + up to " + numEngine(unmeasured) + " not measured" : "")),
+          h("span", { class: "muted" }, maxTokens ? "of " + numEngine(maxTokens) : "no limit written")),
         h("div", { class: "agent-bar" }, fill),
         h("small", { class: "muted" }, [
           maxCost
-            ? "$" + ((j && j.usage && j.usage.costKnown) ? j.usage.costUSD.toFixed(2) : "0.00") + " of $" + maxCost.toFixed(2)
+            ? moneyFixed((j && j.usage && j.usage.costKnown) ? j.usage.costUSD : 0) + " of " + moneyFixed(maxCost)
             : "no spend limit written in the agent",
           hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
         ].filter(Boolean).join(" · "))),
@@ -875,50 +1076,69 @@ export function agentView(deps, opts) {
           : h("p", { class: "muted" }, "Nothing reported yet.")));
   }
 
-  // drawOpen wears the agent's open sessions as one slim line under the
-  // header meta: each session a chip - its start time linked to the
-  // conversation, the one the conversation shows outlined with the word
-  // "shown" inside - and a small End beside it that asks first, as the
-  // End session button does. A card between the header and the tabs
-  // pushed the tabs down, and two bare links could not be told apart.
+  // drawOpen wears the agent's live runs as one slim line under the header
+  // meta: each run a chip - its start time and the state word in the state's
+  // colour, linked to the conversation, the one the conversation shows
+  // outlined with the word "shown" inside - and a small End beside it that
+  // asks first, as the End session button does. Working runs belong on this
+  // line as much as waiting ones: a run started while another is open must
+  // appear here at once (the user's complaint was that the second run did
+  // not appear at the top), not wait until it asks something. A card between
+  // the header and the tabs pushed the tabs down, and two bare links could
+  // not be told apart.
   function drawOpen(mine) {
-    const open = openSessions(mine, harness);
-    if (!open.length) { openSlot.replaceChildren(); return; }
+    const live = liveJobs(mine, harness);
+    if (!live.length) { openSlot.replaceChildren(); return; }
     const shown = known && known.id ? known.id : "";
-    // Two sessions started in the same minute would wear the same word on
-    // their chips, and a row of identical chips is a row nobody clicks with
-    // intent. When a minute wears two sessions, the chips of that minute
-    // wear seconds too. The shown chip is plain text inside its ring: it is
-    // not a way out, it is where you already are.
-    const minutes = open.map((j) => {
+    // Two runs started in the same minute would wear the same word on their
+    // chips, and a row of identical chips is a row nobody clicks with
+    // intent. When a minute wears two runs, the chips of that minute wear
+    // seconds too. The shown chip is plain text inside its ring: it is not
+    // a way out, it is where you already are.
+    const minutes = live.map((j) => {
       const d = new Date(j.started || j.created || 0);
       return isNaN(d) ? "" : d.toDateString() + " " + d.getHours() + ":" + d.getMinutes();
     });
     const clash = minutes.some((m, i) => m !== "" && minutes.indexOf(m) !== i);
     openSlot.replaceChildren(h("p", { class: "agent-open-line" },
-      h("span", {}, open.length + (open.length === 1 ? " open session:" : " open sessions:")),
-      ...open.map((j) => {
+      h("span", {}, live.length + (live.length === 1 ? " run going:" : " runs going:")),
+      ...live.map((j) => {
         const at = clash ? fmtWhenSecs(j.started || j.created) : fmtWhen(j.started || j.created);
+        const word = liveStateWord(j.state);
         const isShown = j.id === shown;
-        return h("span", { class: "agent-open-chip" + (isShown ? " shown" : "") },
+        return h("span", {
+          class: "agent-open-chip" + (isShown ? " shown" : ""),
+          // The outline marks the shown run; aria-current carries that to a
+          // screen reader, because the words alone cannot say it.
+          ...(isShown ? { "aria-current": "true" } : {}),
+        },
           isShown
             ? h("span", { class: "agent-open-time", title: "This is the conversation shown." },
-              dot(h, "y"), " " + at + " shown")
+              dot(h, jobDot(j.state)), " " + at + " " + word)
             : h("a", {
               class: "agent-open-time",
               href: agentHash({ harness, runner: j.runner, id: j.id }),
-              title: "Show the conversation of the session that started " + at,
-            }, dot(h, "y"), " " + at),
+              title: "Show the conversation of the run (" + word + " since " + at + ")",
+            }, dot(h, jobDot(j.state)), " " + at + " " + word),
           h("button", {
             class: "agent-open-end pill-hit", type: "button",
-            "aria-label": "End the session that started " + at,
-            title: "End the session that started " + at,
+            "aria-label": "End the run (" + word + " since " + at + ")",
+            title: "End the run (" + word + " since " + at + ")",
             onclick: () => endFromSheet(j),
           }, "End"));
       })));
   }
 
   function drawConversation(j) {
+    // The job at this address is not on the runner any more. Say so, and do
+    // not mount a session for it: a cleared job's conversation 404s, and the
+    // last job read must not keep a stale session on the page.
+    if (jobGone) {
+      sessionMounted = null;
+      panels.conversation.replaceChildren(h("p", { class: "muted" },
+        "This run is no longer on the runner - its job was cleared from the list."));
+      return;
+    }
     if (j && j.session) {
       const path = jobPath(j);
       if (sessionMounted !== path) {
@@ -927,7 +1147,16 @@ export function agentView(deps, opts) {
         // inside it, no heading and no facts of its own - the right column
         // carries the facts.
         panels.conversation.replaceChildren(h("div", { class: "card agent-chat" },
-          sessionView({ h, api, fail, badge, fmtTime, remote }, path, j, { bare: true })));
+          sessionView({ h, api, fail, badge, fmtTime, remote }, path, j,
+            // The turn ending is the page's cue to read again at once: the
+            // runner moves the job the moment the turn ends, so the header
+            // pill, the State card and the sidebar's row follow the words
+            // in the same tick instead of a poll later.
+            { bare: true,
+              onTurnEnd: () => { wakePage(); if (refreshSidebar) refreshSidebar(); },
+              // Ending the session is the sidebar's cue too: its row drops
+              // the running word at once instead of on the next poll.
+              onEnded: () => { wakePage(); if (refreshSidebar) refreshSidebar(); } })));
       }
       return;
     }
@@ -935,26 +1164,56 @@ export function agentView(deps, opts) {
     const kids = [];
     if (j && j.error) kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
     const answer = j && TERMINAL.has(j.state) ? agentAnswer(consoleText.textContent) : null;
-    if (answer !== null) {
+    // A session run's console is Claude Code's stream-json. Read it the way
+    // the live conversation reads it - the agent's words and its tool rows -
+    // instead of showing a wall of JSON; the raw lines stay in the technical
+    // log below.
+    const stream = streamEvents(consoleText.textContent);
+    // The console never carries the prompt, and the harness may have been
+    // edited since the run: the run's own prompt, stored on the job at
+    // submit, is the first message the record view shows, the way the live
+    // conversation opens with the person's words. A job stored before the
+    // runner kept the prompt has none, and shows none - the record never
+    // invents words that were not sent. An agent that never ran has no run
+    // to open with: the record view stays shut for it.
+    const prompt = j ? (j.prompt || "") : "";
+    if (prompt) stream.unshift({ kind: "text", author: "user", text: prompt });
+    if (stream.length || answer !== null) {
       // What the agent said, then what it made, then the machine noise - in
       // that order, because that is the order a person wants it in.
       kids.push(h("h2", {}, "Answer"),
-        answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
-          : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
+        stream.length
+          ? h("div", { class: "agent-answer" }, ...streamRows(h, stream))
+          : answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
+            : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
         ...results(j),
         h("details", { class: "agent-log" },
           h("summary", {}, "Technical log (sandbox console)"),
           h("p", { class: "muted" }, "Everything the sandbox printed while it ran, including the virtual machine starting. Control characters are shown visibly."),
           consoleText));
-    } else {
-      kids.push(...(j ? results(j) : []));
+    } else if (j) {
+      kids.push(...results(j));
       kids.push(h("h2", {}, "Console"),
         h("p", { class: "muted" }, "What the sandbox printed while it ran. Control characters are shown visibly."),
         consoleText);
     }
+    // A never-run agent has no console to read: the dark "No run to read."
+    // box and the sentence below it said the same thing twice, so the box is
+    // left out and only the sentence stands.
     if (!j) {
-      kids.push(h("p", { class: "muted" },
-        "No runner reachable, so there is nothing to show about this agent yet."));
+      // Never run is not the same as nowhere to run: with a reachable runner
+      // the page says the run has not happened yet and where it would go,
+      // and only a genuinely unreachable world says no runner.
+      const up = reachableRunners();
+      if (up.length === 0) {
+        kids.push(h("p", { class: "muted" },
+          "No runner reachable, so there is nothing to show about this agent yet."));
+      } else if (up.length === 1) {
+        kids.push(h("p", { class: "muted" }, "Not run yet. Run now starts it on " + up[0] + "."));
+      } else {
+        kids.push(h("p", { class: "muted" },
+          "Not run yet. Run now starts it on one of " + up.join(", ") + "."));
+      }
     }
     panels.conversation.replaceChildren(...kids);
   }
@@ -983,10 +1242,34 @@ export function agentView(deps, opts) {
   }
 
   async function endFromSheet(j) {
-    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
+    // The end flag reaches the guest between turns, so ending a working
+    // session does nothing until the turn ends. While the agent works,
+    // ending is a three-way decision (the lead's case ran four minutes of
+    // thinking on an End that never arrived): end now cancels the job.
+    let pick;
+    if (j.state === "running") {
+      pick = await endTurnChoice();
+    } else {
+      pick = (await ask("End this session? The agent is closed and the job finishes with its results.")) ? "end" : "Cancel";
+    }
+    if (pick === null || pick === "Cancel") return;
     try {
-      await api("POST", jobPath(j) + "/end");
-      say("The session is ending.");
+      if (pick === endNowLabel) {
+        await api("POST", jobPath(j) + "/cancel");
+        say("Stopping...");
+        // The job is over at once, so the conversation must not keep
+        // ticking "working" under a header that says stopped: remount it on
+        // the new job. "End after this turn" leaves the job going, and the
+        // view keeps ticking until the turn ends on its own.
+        sessionMounted = null;
+      } else {
+        await api("POST", jobPath(j) + "/end");
+        say("The session is ending.");
+      }
+      // The sidebar's row drops the running word at once, as it does on a
+      // turn end and on End session.
+      if (refreshSidebar) refreshSidebar();
+      await load();
     } catch (err) {
       fail(err);
     }

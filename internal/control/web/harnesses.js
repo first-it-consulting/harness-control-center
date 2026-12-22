@@ -1,0 +1,661 @@
+// harnesses.js is the Harnesses page: the catalogue of the agent programs
+// the runners carry, and the one setting each of them keeps - the thinking
+// budget every agent using it starts from. A harness is read-only apart
+// from that budget: its version comes from the runner's sandbox image, so
+// the page edits a single number and shows the rest. The planned harnesses
+// are greyed rows that open nothing: they say what they are, and a harness
+// joins the live rows once a runner carries it.
+import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar, rowMenu } from "./components.js";
+import { fmtNumber, numEngine, plural } from "./format.js";
+
+// MIN_THINKING and MAX_THINKING are the bounds the Control Center holds a
+// budget to (spec.MinThinkingTokens .. spec.MaxThinkingTokens). 0 means no
+// cap. They are repeated here so the page can refuse a value the server
+// would refuse before it sends it, and say the bound in the person's words.
+const MIN_THINKING = 1024;
+const MAX_THINKING = 262144;
+
+// PUBLISHER names who makes each harness, for the quiet line under its
+// name. The catalogue does not carry it, and only the harnesses that run
+// have a row, so this stays a one-line table.
+const PUBLISHER = { "claude-code": "Anthropic" };
+
+// PLANNED are the agent programs the catalogue design names but no image
+// carries yet. They wear greyed rows that say so and open nothing: a person
+// sees the shape of the catalogue without a row that leads nowhere.
+const PLANNED = [
+  { name: "codex", displayName: "Codex", by: "by OpenAI" },
+  { name: "pi", displayName: "pi", by: "coding agent" },
+  { name: "opencode", displayName: "OpenCode", by: "open source" },
+];
+
+// versionNewest is the highest version a runner reports for a harness:
+// versions are dotted numbers, compared part by part, so 2.1.353 is newer
+// than 2.1.310 without reading them as one decimal. An image with no
+// recorded version is no candidate: it is the one being updated from.
+function versionNewest(versions) {
+  let best = null;
+  for (const v of versions || []) {
+    if (!v.version) continue;
+    if (!best || newerThan(v.version, best)) best = v.version;
+  }
+  return best;
+}
+
+// versionText is the version a row wears: what the manifest reported, or
+// "unknown" for an image built before versions were recorded.
+function versionText(v) {
+  return v.version || "unknown";
+}
+
+// fmtAt is when an update happened, in the short form the log wears:
+// "21 Dec, 17:09". A value that is not a date falls back to its own text.
+function fmtAt(s) {
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return String(s).slice(0, 16).replace("T", " ");
+  const mo = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getDate() + " " + mo + ", " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
+// regCache remembers what the registry said per harness, so the pills
+// compare against the registry's newest and a re-paint does not fetch again.
+const regCache = {};
+
+// whoOf is who moved the image, in the log's words: the owner the Control
+// Center names reads as "you", a named operator as themselves, and a call
+// that went straight to the runner as "runner API".
+function whoOf(by) {
+  if (by === "owner") return "you";
+  return by || "runner API";
+}
+
+function newerThan(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+const LEAD = "The agent program that runs inside the sandbox. Each harness keeps its own settings; an agent only picks one.";
+const FOOTER = "Versions come from the runners: each runner reports which harnesses its sandbox images carry. A harness appears here as soon as one runner has it.";
+
+// publisherOf is the "by Anthropic" line, or nothing for a harness the page
+// knows no publisher of.
+function publisherOf(name) {
+  const p = PUBLISHER[name];
+  return p ? "by " + p : "";
+}
+
+// thinkingText is the Defaults column: the budget a harness gives every
+// agent, or that it decides for itself when the budget is 0.
+function thinkingText(harness) {
+  return harness.thinkingTokens > 0
+    ? "Thinking max " + numEngine(harness.thinkingTokens)
+    : "Thinking: no cap";
+}
+
+// harnessesView is the list: one row per harness a runner carries, with the
+// version its runners report, the thinking default and how many agents use
+// it. Clicking a row opens that harness.
+export async function harnessesView(ui) {
+  const { h, api, show, deviceName } = ui;
+  const page = { harnesses: [] };
+
+  const head = pageHeader(h, "Harnesses", LEAD);
+
+  const table = listTable(h, {
+    chrome: false,
+    columns: [
+      {
+        key: "name",
+        label: "Harness",
+        // The name is bold text, not a link: the row is the thing you open,
+        // and a link inside it would be a second, smaller way in.
+        render: (r) => h("div", { class: "harnesses-name" },
+          h("b", {}, r.displayName || r.name),
+          (r.by || publisherOf(r.name)) ? h("span", { class: "muted small" }, r.by || publisherOf(r.name)) : null),
+      },
+      {
+        key: "version",
+        label: "Version on runners",
+        render: (r) => {
+          if (r.planned) return h("span", { class: "muted" }, "not in any image yet");
+          const vs = r.versions || [];
+          if (!vs.length) return h("span", { class: "muted" }, "not reported yet");
+          const newest = versionNewest(vs);
+          return h("div", { class: "harnesses-versions" },
+            vs.map((v) => (v.version && v.version === newest
+              ? h("span", {}, v.runner + " · " + versionText(v))
+              : h("span", { class: "harnesses-behind" }, v.runner + " · " + versionText(v) + " – update ready"))));
+        },
+      },
+      { key: "defaults", label: "Defaults", render: (r) => h("span", {}, r.planned ? "–" : thinkingText(r)) },
+      { key: "agents", label: "Agents", render: (r) => String((r.agents || []).length) },
+      {
+        key: "state",
+        label: "State",
+        render: (r) => (r.planned ? pill(h, "planned", "mute")
+          : (r.agents || []).length > 0 ? pill(h, "in use", "ok") : pill(h, "not used", "mute")),
+      },
+    ],
+    rows: [],
+    onRow: (r) => { location.hash = "#/harnesses/" + encodeURIComponent(r.name); },
+    empty: "No harnesses yet.",
+  });
+
+  show(h("section", { class: "harnesses-root" }, head,
+    // A paired device reads the library and steers its runs; the box says
+    // once that the changes happen on the computer.
+    deviceName ? h("div", { class: "info-box" },
+      h("span", {}, "Changes are made on the computer the Control Center runs on.")) : null,
+    table.el,
+    h("p", { class: "muted" }, FOOTER)));
+
+  page.reload = async () => {
+    let list;
+    try {
+      list = await api("GET", "/api/harness-catalog");
+    } catch (err) {
+      // The catalogue cannot be read: the card says so, with the file's path
+      // and the parser's sentence riding in the message.
+      show(h("section", { class: "harnesses-root" }, head,
+        h("div", { class: "empty" }, err.message)));
+      return;
+    }
+    page.harnesses = (list && list.harnesses) || [];
+    table.setRows(page.harnesses.concat(PLANNED.map((p) => ({
+      planned: true, noNav: true, dim: true,
+      name: p.name, displayName: p.displayName, by: p.by,
+      versions: [], thinkingTokens: 0, agents: 0,
+    }))));
+  };
+  await page.reload();
+}
+
+// MIN_OUTPUT and MAX_OUTPUT are the bounds the Control Center holds an
+// output cap to (spec.MinOutputTokens .. spec.MaxOutputTokens). 0 means the
+// model decides. They are repeated here so the page can refuse a value the
+// server would refuse before it sends it.
+const MIN_OUTPUT = 1024;
+const MAX_OUTPUT = 262144;
+
+// harnessPage is one harness's page: the Settings tab (the thinking budget
+// and the output cap every agent starts from, and what changing them does
+// and does not do), the Versions tab (the version each runner carries,
+// read-only until a later release) and the Used by tab (the agents the
+// harness governs). There is no get-by-name endpoint, so the page reads the
+// catalogue and finds its harness; an address nothing answers gets the way
+// back.
+export async function harnessPage(ui, name, tab0) {
+  const { h, api, set, show, say, crumb } = ui;
+  const page = { ui, name, harness: null };
+  // The Versions tab wears an amber count of the runners behind the newest
+  // version and the Used by tab the number of agents, once loaded; before
+  // the catalogue answers, both wear their plain words.
+  const tabItems = () => {
+    const hs = page.harness;
+    const behind = hs ? (hs.versions || []).filter((v) => v.version !== versionNewest(hs.versions)).length : 0;
+    return [
+      { id: "settings", label: "Settings" },
+      { id: "versions", label: behind ? ["Versions", pill(h, behind + (behind === 1 ? " update" : " updates"), "warn")] : "Versions" },
+      { id: "usedby", label: hs ? "Used by (" + (hs.agents || []).length + ")" : "Used by" },
+    ];
+  };
+  // The tab a deep link named, when it names one of the page's tabs; an
+  // unknown one falls back to Settings, as the router's parts are untrusted.
+  let tab = tabItems().some((t) => t.id === tab0) ? tab0 : "settings";
+  const head = h("div", { class: "agent-top" });
+  const meta = h("div", { class: "agent-meta" });
+  const tabBar = h("div", {});
+  // The head block wears one plain div, as the agent's and the runner's do:
+  // the title, the meta and the tabs keep the rhythm their own margins draw.
+  const headBlock = h("div", {}, head, meta, tabBar);
+  const panels = {
+    settings: h("div", { class: "stack" }),
+    versions: h("div", { class: "stack" }),
+    usedby: h("div", { class: "stack" }),
+  };
+  const pick = (id, fromUser) => {
+    tab = id;
+    for (const k of Object.keys(panels)) panels[k].hidden = k !== id;
+    set(tabBar, tabs(h, tabItems(), tab, (t) => pick(t, true)));
+    // The tab wears the address, so a deep link and back and forward all
+    // reach it. Only a click moves it: the first paint reads the address
+    // instead of rewriting it, so mounting does not fight the hash.
+    if (fromUser) {
+      const want = "#/harnesses/" + encodeURIComponent(page.name) + "/" + id;
+      if (location.hash !== want) location.hash = want;
+    }
+  };
+  show(h("section", { class: "harnesses-root" }, headBlock, panels.settings, panels.versions, panels.usedby));
+  pick(tab, false);
+
+  const missing = (why) => show(h("section", { class: "harnesses-root" },
+    h("div", { class: "empty" }, h("h1", {}, name),
+      h("p", { class: "muted" }, why),
+      h("a", { class: "button primary", href: "#/harnesses" }, "All harnesses"))));
+
+  page.load = async () => {
+    let list;
+    try {
+      list = await api("GET", "/api/harness-catalog");
+    } catch (err) {
+      missing(err.message);
+      return;
+    }
+    const harness = ((list && list.harnesses) || []).find((x) => x.name === name);
+    if (!harness) {
+      missing('The catalogue has no harness named "' + name + '".');
+      return;
+    }
+    page.harness = harness;
+    // The runners answer the kind column ("this Mac", "ssh <host>"); a
+    // catalogue that answers without them still paints, kindless.
+    page.runners = await api("GET", "/api/runners").catch(() => []);
+    paintHead();
+    paintSettings();
+    paintVersions();
+    paintUsedBy();
+    // The tab labels wear what the catalogue answered (the update count,
+    // the agent count), so the bar is repainted now that it can.
+    pick(tab, false);
+  };
+
+  function paintHead() {
+    const hs = page.harness;
+    pageHead(h, head, hs.displayName || hs.name, [], []);
+    const n = (hs.agents || []).length;
+    const used = n > 0 ? "used by " + plural(n, "agent") : "not used yet";
+    pageMeta(h, meta, [publisherOf(hs.name) || null, used]);
+    // The crumb the address could not know wears the display name, as the
+    // title does: the address carries the harness's name, not its words.
+    if (crumb) crumb(hs.displayName || hs.name);
+  }
+
+  function paintSettings() {
+    const hs = page.harness;
+    let saved = hs.thinkingTokens || 0;
+    let savedOut = hs.maxOutputTokens || 0;
+    const problem = h("div", {});
+    const input = h("input", {
+      type: "number", min: "0", max: String(MAX_THINKING), step: "1",
+      value: String(saved),
+      // The bound is checked as it is typed, not only on Save: a value the
+      // server would refuse says so on the spot, in the person's words.
+      oninput: () => {
+        bar.setDirty(true);
+        const r = readBudget();
+        const o = readOutput();
+        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
+        else set(problem);
+      },
+    });
+    const outInput = h("input", {
+      type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
+      value: savedOut ? String(savedOut) : "",
+      placeholder: fmtNumber(32000),
+      oninput: () => {
+        bar.setDirty(true);
+        const r = readBudget();
+        const o = readOutput();
+        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
+        else set(problem);
+      },
+    });
+    const bar = saveBar(h, {
+      saveLabel: "Save",
+      cleanNote: "Changes apply to the next run of " + plural((hs.agents || []).length, "agent")
+        + ". Schedules pick it up when re-saved.",
+      onSave: () => save(),
+      onDiscard: () => {
+        input.value = String(saved);
+        outInput.value = savedOut ? String(savedOut) : "";
+        bar.setDirty(false);
+        set(problem);
+      },
+    });
+
+    // readBudget and readOutput answer { value } or { error }: a lever is a
+    // whole number of tokens, 0 for the model's own decision, or inside the
+    // bounds the server holds.
+    function readBudget() {
+      const raw = String(input.value).trim();
+      if (raw === "") return { error: "Enter a thinking budget, or 0 for no cap." };
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0) {
+        return { error: "The thinking budget is a whole number of tokens, or 0 for no cap." };
+      }
+      if (n !== 0 && (n < MIN_THINKING || n > MAX_THINKING)) {
+        return {
+          error: "The thinking budget is 0 (no cap) or between "
+            + fmtNumber(MIN_THINKING) + " and " + fmtNumber(MAX_THINKING) + " tokens.",
+        };
+      }
+      return { value: n };
+    }
+    function readOutput() {
+      const raw = String(outInput.value).trim();
+      // An empty field is the default, as the placeholder says: it stores 0.
+      if (raw === "") return { value: 0 };
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0) {
+        return { error: "The output cap is a whole number of tokens, or 0 for the model's own." };
+      }
+      if (n !== 0 && (n < MIN_OUTPUT || n > MAX_OUTPUT)) {
+        return {
+          error: "The output cap is 0 (the model decides) or between "
+            + fmtNumber(MIN_OUTPUT) + " and " + fmtNumber(MAX_OUTPUT) + " tokens.",
+        };
+      }
+      return { value: n };
+    }
+
+    async function save() {
+      set(problem);
+      const r = readBudget();
+      const o = readOutput();
+      if (r.error || o.error) {
+        set(problem, h("div", { class: "error-box" }, r.error || o.error));
+        return;
+      }
+      try {
+        await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name),
+          { thinkingTokens: r.value, maxOutputTokens: o.value });
+      } catch (err) {
+        const errs = (err.data && err.data.errors) || [err.message];
+        set(problem, h("div", { class: "error-box" }, errs.join("; ")));
+        return;
+      }
+      saved = r.value;
+      savedOut = o.value;
+      page.harness.thinkingTokens = r.value;
+      page.harness.maxOutputTokens = o.value;
+      outInput.value = savedOut ? String(savedOut) : "";
+      bar.setSaved();
+      say("Saved " + (page.harness.displayName || page.name) + ".");
+    }
+
+    // The risk pill is the engine's word on a bare harness of this runtime:
+    // the harness itself asks for nothing, so the rating says what an agent
+    // adding its own permissions would inherit before it adds them.
+    const riskPill = h("span", { class: "pill mute" }, "…");
+    api("POST", "/api/check", {
+      yaml: "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: probe, description: probe}\nspec:\n  runtime: "
+        + page.name + "\n  prompt: hi\n",
+    }).then((chk) => {
+      set(riskPill, pill(h, String((chk && chk.risk) || "unknown"), "ok"));
+    }).catch(() => set(riskPill, pill(h, "unknown", "mute")));
+
+    set(panels.settings,
+      h("div", { class: "harnesses-cols" },
+        h("div", { class: "stack" },
+          h("div", { class: "card" },
+            h("div", { class: "card-head" },
+              h("h2", {}, "Thinking"),
+              h("span", { class: "muted small" }, "how long the model may think")),
+            h("div", { class: "form-stack" },
+              h("div", { class: "row" },
+                h("label", {}, "Thinking budget (tokens)", input,
+                  h("span", { class: "note" },
+                    "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap."))))),
+          h("div", { class: "card" },
+            h("div", { class: "card-head" },
+              h("h2", {}, "Run limits"),
+              h("span", { class: "muted small" }, "defaults for every agent")),
+            h("div", { class: "form-stack" },
+              h("div", { class: "row" },
+                h("label", {}, "Output per answer (tokens)", outInput,
+                  h("span", { class: "note" },
+                    "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),
+          versionsCard(),
+          problem),
+        h("aside", { class: "card" },
+          h("h2", {}, "What it may do"),
+          h("p", { class: "risk-line" }, "Risk: ", riskPill),
+          h("ul", { class: "harnesses-list" },
+            h("li", {}, "Runs unattended inside the sandbox; the sandbox and the agent's permissions set the limits."),
+            h("li", {}, "Settings here change cost and duration, not rights."),
+            h("li", {}, "Every agent may override a setting; the override shows in hcc explain.")))),
+      bar.el);
+  }
+
+  function paintVersions() {
+    const hs = page.harness;
+    const vs = hs.versions || [];
+    const regRel = regCache[page.name] || null;
+    const newest = (regRel && regRel.version) || versionNewest(vs);
+    const runners = page.runners || [];
+    const kindOf = (name) => {
+      const r = runners.find((x) => x.name === name);
+      const t = (r && r.status && r.status.target) || "";
+      if (t === "local") return "This Mac";
+      if (t.startsWith("server:")) return "Linux";
+      return t;
+    };
+    // The update the runner reports for one image, when it reports one.
+    const updateOf = (v) => {
+      const r = runners.find((x) => x.name === v.runner);
+      const st = r && r.status;
+      return (st && st.harnessUpdates && st.harnessUpdates[v.image]) || null;
+    };
+
+    // The registry box: what the npm registry says is newest, and the
+    // update policy that will one day act on it. The policy wears its
+    // disabled face until the one-click update arrives.
+    const policy = h("select", {},
+      ["Ask me", "Always newest, when idle", "Stay on this version"].map((o) => h("option", { selected: o === "Ask me" }, o)));
+    const startUpdate = (runner, action) => {
+      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: action || "update" })
+        .then(async () => {
+          // The runners feed the panel: re-read them so the new state
+          // (building, waiting) shows without a full page reload.
+          page.runners = await api("GET", "/api/runners").catch(() => page.runners);
+          paintVersions();
+        })
+        .catch((err) => say(String((err && err.message) || err)));
+    };
+    const regBox = h("div", { class: "info-box" }, h("span", { class: "muted" }, "Asking the npm registry…"));
+    const renderReg = (rel) => set(regBox,
+      h("div", { class: "info-head" },
+        h("div", { class: "reg-col" },
+          h("b", {}, "Newest release: " + rel.version),
+          h("span", {}, "Released " + String(rel.released).slice(0, 10) + " · checksum ",
+            h("span", { title: rel.checksum }, String(rel.checksum).slice(0, 16) + "…"),
+            " from the npm registry · ",
+            h("a", { href: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md" }, "What's new"))),
+        h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
+          h("span", { class: "muted" }, "Checks start in a later release."))));
+    const renderRegFail = (err) => set(regBox,
+      h("div", { class: "info-head" },
+        h("div", { class: "reg-col" },
+          h("b", {}, "Newest release: not reachable"),
+          h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
+        h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
+          h("span", { class: "muted" }, "Checks start in a later release."))));
+    if (regRel) {
+      renderReg(regRel);
+    } else {
+      api("GET", "/api/harness-registry/" + encodeURIComponent(page.name))
+        .then((rel) => { regCache[page.name] = rel; paintVersions(); })
+        .catch(renderRegFail);
+    }
+
+    const showImageDetails = (v) => {
+      const dialog = typeof document.getElementById === "function" ? document.getElementById("dialog") : null;
+      if (!dialog || typeof dialog.showModal !== "function") return;
+      set(dialog,
+        h("div", { class: "form-stack" },
+          h("h2", {}, v.image + " on " + v.runner),
+          h("p", { class: "muted" }, "Version reported: " + (v.version || "not reported") + " · runs on " + (kindOf(v.runner) || v.runner)),
+          h("p", { class: "muted" }, "The runner's page lists its images and the tools they carry."),
+          h("div", { class: "actions" },
+            h("a", { class: "button", href: "#/runner/" + encodeURIComponent(v.runner) }, "Open the runner"),
+            h("button", { type: "button", onclick: () => dialog.close() }, "Close"))));
+      dialog.showModal();
+    };
+
+    const table = listTable(h, {
+      chrome: false,
+      columns: [
+        {
+          key: "runner",
+          label: "Runner",
+          render: (v) => h("div", {}, h("b", {}, v.runner),
+            kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null),
+        },
+        {
+          key: "version",
+          label: "Installed",
+          // An image built before versions were recorded has no version to
+          // show: the page says so, and the menu offers the update that
+          // gives it one.
+          render: (v) => v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
+        },
+        {
+          key: "state",
+          label: "State",
+          render: (v) => {
+            // An update in flight or its last result wears its own word
+            // and reason; the pills of the installed version come after.
+            const u = updateOf(v);
+            if (u && u.state === "building") {
+              // A build wears its phase and how long it has run: a stalled
+              // build says where it stalled instead of looking broken. A
+              // thin bar slides under it so a long build reads as moving.
+              return h("div", { class: "update-build" },
+                h("div", {}, pill(h, "building", "warn"),
+                  u.phase ? h("span", { class: "muted small" }, " · " + u.phase) : null,
+                  h("span", { class: "muted small" }, " · " +
+                    Math.max(0, Math.round((Date.now() - new Date(u.at).getTime()) / 60000)) + " min")),
+                h("div", { class: "update-bar", "aria-hidden": "true" }, h("span", {})));
+            }
+            if (u && u.state !== "ready") {
+              // A failed update also wears how much the build had already
+              // fetched: that is the number that decides a retry.
+              return h("div", {}, pill(h, u.state, u.state === "failed" ? "bad" : "warn"),
+                u.detail ? h("span", { class: "muted small" }, " " + u.detail) : null,
+                u.state === "failed" && u.cached
+                  ? h("span", { class: "muted small" }, " · " + u.cached.replace(/^cache: /, ""))
+                  : null);
+            }
+            return v.version === newest ? pill(h, "newest", "ok")
+              : pill(h, "update ready", "warn");
+          },
+        },
+        {
+          key: "act",
+          label: "",
+          render: (v) => rowMenu(h, v.runner, [
+            // A failed update is retried with the call that started it, in
+            // place of "Update to": the version and the integrity are the
+            // registry's, so the retry asks for the release it still names.
+            ...((updateOf(v) || {}).state === "failed"
+              ? [{ label: "Retry update", fn: () => startUpdate(v.runner) }]
+              // No update to offer on a runner that already has the newest,
+              // and none to name when no version is known at all.
+              : !newest || v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
+            // A roll back only where the runner keeps a previous image,
+            // and it names the version that one carries.
+            ...(v.prev ? [{ label: "Roll back to " + v.prev, fn: () => startUpdate(v.runner, "rollback") }] : []),
+            { label: "Other version…", disabled: true },
+            { label: "Show image details", fn: () => showImageDetails(v) },
+          ], { bordered: true }),
+        },
+      ],
+      rows: vs,
+      empty: "No runner reports this harness yet.",
+    });
+    // The update log: what the runners remember of the updates they ran,
+    // newest first: who moved the image, when, from which to which, and
+    // the result. A runner that remembers nothing adds no line.
+    const images = new Set(vs.map((v) => v.image));
+    const events = [];
+    for (const r of runners) {
+      const st = r && r.status;
+      for (const e of (st && st.harnessUpdateEvents) || []) {
+        if (images.has(e.image)) events.push(e);
+      }
+    }
+    events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const logCard = events.length
+      ? h("div", { class: "card" },
+        h("h2", {}, "Update log"),
+        events.map((e) => h("p", { class: "muted small" },
+          fmtAt(e.at) + " · " + whoOf(e.by) +
+          " · " + e.image + " " + e.from + " → " + e.to + " · " + e.state +
+          (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : ""))))
+      : null;
+
+    set(panels.versions,
+      regBox,
+      table.el,
+      logCard,
+      h("div", { class: "info-box" },
+        h("b", {}, "What an update does"),
+        h("span", {}, "The runner fetches the new version, checks its checksum and builds a fresh sandbox image next to the old one."),
+        h("span", {}, "Running jobs finish on the old version; the next run starts on the new one. The old image stays for one rollback."),
+        h("span", {}, "Each run records the harness version it used, so you see it on the run page.")));
+  }
+
+  function paintUsedBy() {
+    const hs = page.harness;
+    const rows = hs.agents || [];
+    const table = listTable(h, {
+      chrome: false,
+      columns: [
+        { key: "name", label: "Agent", render: (a) => h("b", {}, a.name) },
+        { key: "target", label: "Runs on", render: (a) => a.target || "–" },
+        {
+          key: "own",
+          label: "Own settings",
+          render: (a) => (a.thinkingTokens > 0 ? "thinking " + numEngine(a.thinkingTokens) : "uses harness"),
+        },
+      ],
+      rows,
+      onRow: (a) => { location.hash = "#/agent/" + encodeURIComponent(a.name); },
+      empty: "No agent uses this harness yet.",
+    });
+    set(panels.usedby, table.el);
+  }
+
+  // versionsCard is the Settings tab's third card: the runners and the
+  // version each carries, the newest in green and the runners behind it a
+  // link into the Versions tab.
+  function versionsCard() {
+    const hs = page.harness;
+    const vs = hs.versions || [];
+    const newest = versionNewest(vs);
+    const table = listTable(h, {
+      chrome: false,
+      bare: true,
+      columns: [
+        { key: "runner", label: "Runner", render: (v) => v.runner },
+        { key: "image", label: "Image", render: (v) => v.image },
+        { key: "version", label: "Version", render: (v) => versionText(v) },
+        {
+          key: "state",
+          label: "State",
+          // Updating writes to the runner, so a paired device wears the
+          // words and not the way to do it.
+          render: (v) => (v.version === newest ? h("span", { class: "ok-text" }, "newest")
+            : ui.deviceName ? h("span", { class: "muted" }, "behind")
+              : h("a", { class: "link-button", href: "#/harnesses/" + encodeURIComponent(page.name) + "/versions" }, "Update…")),
+        },
+      ],
+      rows: vs,
+      empty: "No runner reports this harness yet.",
+    });
+    return h("div", { class: "card" },
+      h("div", { class: "card-head" },
+        h("h2", {}, "Versions on runners"),
+        h("span", { class: "muted small" }, "reported by each runner")),
+      table.el);
+  }
+
+  await page.load();
+}

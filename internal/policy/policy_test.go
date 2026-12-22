@@ -33,6 +33,63 @@ const granted = base + `
     requireFor: [git.push, delete.*]
 `
 
+// The reasons wear the prefix "Because it " wherever they are shown - the run
+// dialog and the risk card - so every one must open with a verb. A reason
+// that opens with "its" or "the" would read "Because it its…" or "Because it
+// the…", which is what this holds the line against. The corpus triggers every
+// reason the rating can say, so a line added later that opens with a
+// pronoun or determiner fails here.
+func TestRiskReasonsReadAfterBecauseIt(t *testing.T) {
+	https := strings.Replace(modelOnHome, "http://mac-studio.fritz.box:8000", "https://mac-studio.fritz.box:8000", 1)
+	docs := []string{
+		base,
+		granted,
+		base + modelOnLan,
+		base + modelOnHome,
+		base + https,
+		base + modelOnPublic,
+		base + mcpStdioPlain,
+		base + mcpStdioPinned,
+		base + mcpStdioUnpinned,
+		base + mcpStdioSecret,
+		base + mcpStdioWildcard,
+		base + mcpSSE,
+		base + "  trigger: {schedule: '0 2 * * *'}\n",
+		base + "  trigger: {loop: {maxIterations: 4, interval: 10m}}\n",
+		base + "  permissions:\n    secrets: [{name: db-password, env: PGPASSWORD}]\n    network: {egress: [{host: api.github.com}]}\n",
+	}
+	// A word "Because it " already supplies, or a subject a sentence of its
+	// own would open with, cannot follow it.
+	bad := map[string]bool{
+		"it": true, "its": true, "it's": true, "the": true, "this": true, "that": true,
+		"these": true, "those": true, "a": true, "an": true, "his": true, "her": true,
+		"their": true, "my": true, "your": true, "agent": true, "model": true,
+		"server": true, "mcp": true, "runner": true, "sandbox": true, "harness": true,
+	}
+	seen := 0
+	for _, doc := range docs {
+		_, why := mustEngine(t, doc).Risk()
+		for _, r := range why {
+			seen++
+			fields := strings.Fields(r)
+			if len(fields) == 0 {
+				t.Error("the rating said an empty reason")
+				continue
+			}
+			first := strings.ToLower(strings.Trim(fields[0], ".,:;()"))
+			if bad[first] {
+				t.Errorf("the reason %q would read \"Because it %s\"", r, r)
+			}
+			if fields[0][0] < 'a' || fields[0][0] > 'z' {
+				t.Errorf("the reason %q does not open with a lowercase verb: %q", r, fields[0])
+			}
+		}
+	}
+	if seen < 20 {
+		t.Errorf("the corpus produced only %d reasons; it does not cover the lines", seen)
+	}
+}
+
 func mustEngine(t *testing.T, doc string) *Engine {
 	t.Helper()
 	h, err := spec.Parse([]byte(doc))
@@ -325,7 +382,7 @@ func TestRiskTiers(t *testing.T) {
 	}{
 		{"nothing at all", base, RiskSafe, nil},
 		{"hello-offline", base + modelOnLan, RiskSafe, []string{
-			"its model is on your own network, unencrypted (http)",
+			"has its model on your own network, unencrypted (http)",
 			"acts with its model's own credential",
 			"reaches its model at nas.lan:11434",
 		}},
@@ -333,7 +390,7 @@ func TestRiskTiers(t *testing.T) {
 		// the rating's words: one own-network line, carrying the clear text
 		// with it, and nothing scores (ADR-0028).
 		{"declared own-network model, unencrypted", base + modelOnHome, RiskSafe, []string{
-			"its model is on your own network, unencrypted (http)",
+			"has its model on your own network, unencrypted (http)",
 			"acts with its model's own credential",
 			"reaches its model at mac-studio.fritz.box:8000",
 		}},
@@ -349,14 +406,14 @@ func TestRiskTiers(t *testing.T) {
 		// clear-text line gone because there is no clear text.
 		{"declared own-network model over https", base + strings.Replace(modelOnHome,
 			"http://mac-studio.fritz.box:8000", "https://mac-studio.fritz.box:8000", 1), RiskSafe, []string{
-			"its model is on your own network",
+			"has its model on your own network",
 		}},
 		// The name itself says home: .fritz.box is reserved for home
 		// routers, so the rating says own-network with no declaration at
 		// all. The declaration still carries names that say nothing
 		// reserved; this one needs it no more.
 		{"home-name model not declared", base + strings.Replace(modelOnHome, ", local: true", "", 1), RiskSafe, []string{
-			"its model is on your own network, unencrypted (http)",
+			"has its model on your own network, unencrypted (http)",
 			"acts with its model's own credential",
 			"reaches its model at mac-studio.fritz.box:8000",
 		}},
@@ -449,10 +506,10 @@ func TestRiskTiers(t *testing.T) {
 	// http line contains the bare one as a prefix, so a substring check
 	// could not tell them apart).
 	once := map[string][]string{
-		"hello-offline": {"its model is on your own network"},
-		"declared own-network model, unencrypted": {"its model is on your own network"},
-		"declared own-network model over https":   {"its model is on your own network, unencrypted (http)"},
-		"home-name model not declared":            {"its model is on your own network"},
+		"hello-offline": {"has its model on your own network"},
+		"declared own-network model, unencrypted": {"has its model on your own network"},
+		"declared own-network model over https":   {"has its model on your own network, unencrypted (http)"},
+		"home-name model not declared":            {"has its model on your own network"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

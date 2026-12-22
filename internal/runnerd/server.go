@@ -105,6 +105,10 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/tools/available", s.toolsAvailable)
 	mux.HandleFunc("POST /v1/mcp/probe", s.mcpProbe)
 	mux.HandleFunc("GET /v1/events", s.events)
+	mux.HandleFunc("POST /v1/harness-update", s.harnessUpdate)
+	mux.HandleFunc("GET /v1/images/{image}/hold", s.imageHold)
+	mux.HandleFunc("POST /v1/images/{image}/hold", s.holdImage)
+	mux.HandleFunc("DELETE /v1/images/{image}/hold", s.releaseImage)
 	mux.HandleFunc("POST /v1/kill", s.kill)
 	mux.HandleFunc("POST /v1/resume", s.resume)
 	s.http = &http.Server{
@@ -225,7 +229,9 @@ func (s *Server) submit(w http.ResponseWriter, req *http.Request) {
 		id, err = s.r.Submit(h)
 	}
 	switch {
-	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
+	case errors.Is(err, runner.ErrKilled):
+		writeKilled(w, err)
+	case errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
@@ -249,7 +255,9 @@ func (s *Server) addSchedule(w http.ResponseWriter, req *http.Request) {
 	}
 	sc, err := s.r.AddSchedule(data)
 	switch {
-	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
+	case errors.Is(err, runner.ErrKilled):
+		writeKilled(w, err)
+	case errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
@@ -297,7 +305,7 @@ func (s *Server) scheduleAction(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, runner.ErrNoSchedule):
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, runner.ErrKilled):
-		writeError(w, http.StatusServiceUnavailable, err)
+		writeKilled(w, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
 	default:
@@ -376,7 +384,17 @@ func (s *Server) decide(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *Server) list(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.r.List())
+	jobs := s.r.List()
+	// The list wears every job but its prompt: a prompt can be 256 KB
+	// (spec.MaxPromptBytes) and every open page polls the job lists every
+	// second, so a list carrying one makes every poll megabytes. The
+	// record view reads the prompt from the single-job GET, where it
+	// belongs; the stored job.json keeps it either way. List answers
+	// snapshots, so clearing the copy touches no live job.
+	for i := range jobs {
+		jobs[i].Prompt = ""
+	}
+	writeJSON(w, http.StatusOK, jobs)
 }
 
 func (s *Server) job(w http.ResponseWriter, req *http.Request) (runner.Job, bool) {
@@ -681,4 +699,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+// writeKilled answers a request the kill switch refuses, with a code the
+// Control Center recognises: the message alone says "resume the runner",
+// which means nothing to a person at the Control Center, and the code is
+// what turns it into "accept jobs again on the Runners page".
+func writeKilled(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": CodeKilled})
 }

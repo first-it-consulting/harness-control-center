@@ -250,6 +250,61 @@ func TestScheduleRecordsLastRunAt(t *testing.T) {
 	}
 }
 
+// TestSchedulesReportTheLastRunsFate checks what the list says about the
+// last run, which the page's Last run cell wears: the job's state while
+// the runner keeps it, and the gone flag once the runner has pruned it.
+// The two are filled from the runner's own job list on every read, never
+// from what the store saved: a stale copy in the store must not reach a
+// page.
+func TestSchedulesReportTheLastRunsFate(t *testing.T) {
+	e := defaultSchedEnv(t)
+	e.p.block = true
+	s, err := e.r.AddSchedule(scheduleDoc("{schedule: '0 * * * *'}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sched(s.ID); got.LastJob != "" || got.LastJobState != "" || got.LastJobGone {
+		t.Errorf("a schedule that never ran wears a fate: %+v", got)
+	}
+	e.at("2026-10-25 11:00") // the run starts and waits for the provider
+	got := e.sched(s.ID)
+	if got.LastJob == "" || got.LastJobState == "" || got.LastJobGone {
+		t.Fatalf("the kept run's fate is wrong: %+v", got)
+	}
+	// The job leaves queued on the runner's own goroutine; the blocked
+	// provider holds it at running. Wait for that state, then read the
+	// fate and the job once: the two reads see one state, not a transition.
+	waitState(t, e.r, got.LastJob, StateRunning)
+	got = e.sched(s.ID)
+	if j, _ := e.r.Get(got.LastJob); string(j.State) != got.LastJobState {
+		t.Errorf("LastJobState = %q, want the job's %q", got.LastJobState, j.State)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"lastJobState":"`) {
+		t.Errorf("the wire lacks lastJobState: %s", data)
+	}
+
+	// The runner prunes the job: the fate becomes "gone", and the state
+	// goes with it - there is no job left to ask.
+	e.r.mu.Lock()
+	delete(e.r.jobs, got.LastJob)
+	e.r.mu.Unlock()
+	got = e.sched(s.ID)
+	if !got.LastJobGone || got.LastJobState != "" || got.LastJob == "" {
+		t.Errorf("the pruned run's fate is wrong: %+v", got)
+	}
+	data, err = json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"lastJobGone":true`) {
+		t.Errorf("the wire lacks lastJobGone: %s", data)
+	}
+}
+
 func TestLoopRunsUntilMaxIterations(t *testing.T) {
 	e := defaultSchedEnv(t)
 	s, err := e.r.AddSchedule(scheduleDoc("{loop: {maxIterations: 3, interval: 10m}}"))
@@ -354,6 +409,55 @@ func TestKillSwitchPausesSchedules(t *testing.T) {
 	}
 	if err := e.r.DeleteSchedule(s.ID); err != nil || len(e.r.Schedules()) != 0 || len(e.scheds.m) != 0 {
 		t.Errorf("delete: %v, %v", err, e.r.Schedules())
+	}
+}
+
+// The kill switch marks the schedules it paused, so a Resume-all brings
+// back exactly those: a hand pause stays a hand pause, and the marker is
+// saved with the schedule so it survives a runner restart.
+func TestKillSwitchMarksTheSchedulesItPaused(t *testing.T) {
+	e := defaultSchedEnv(t)
+	cronS, _ := e.r.AddSchedule(scheduleDoc("{schedule: '0 * * * *'}"))
+	manualS, _ := e.r.AddSchedule(scheduleDoc("{schedule: '0 2 * * *'}"))
+	if err := e.r.PauseSchedule(manualS.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.r.KillAll()
+	if s := e.sched(cronS.ID); s.State != SchedulePaused || s.PausedBy != "stop-all" || s.PausedAt.IsZero() {
+		t.Fatalf("after kill: %+v", s)
+	}
+	if s := e.sched(manualS.ID); s.PausedBy != "" {
+		t.Errorf("a hand pause was marked: %+v", s)
+	}
+	// The marker travels with the schedule into the store.
+	stored := newMemStore()
+	snap := &memSchedules{m: map[string]Schedule{}}
+	for k, v := range e.scheds.m {
+		snap.m[k] = v
+	}
+	clock := &fakeClock{}
+	clock.set("2026-10-25 15:20")
+	e2 := newSchedEnv(t, newFakeProvider(), stored, snap, clock)
+	if s := e2.sched(cronS.ID); s.State != SchedulePaused || s.PausedBy != "stop-all" {
+		t.Errorf("marker after restart: %+v", s)
+	}
+	// Resume lifts the kill switch but leaves schedules alone; resuming a
+	// marked schedule clears the marker, and a hand pause still resumes.
+	e.r.Resume()
+	if s := e.sched(cronS.ID); s.State != SchedulePaused || s.PausedBy != "stop-all" {
+		t.Errorf("Resume touched the schedule: %+v", s)
+	}
+	if err := e.r.ResumeSchedule(cronS.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.sched(cronS.ID); s.State != ScheduleActive || s.PausedBy != "" || !s.PausedAt.IsZero() {
+		t.Errorf("after resume: %+v", s)
+	}
+	if err := e.r.ResumeSchedule(manualS.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.sched(manualS.ID); s.State != ScheduleActive || s.PausedBy != "" {
+		t.Errorf("hand resume: %+v", s)
 	}
 }
 

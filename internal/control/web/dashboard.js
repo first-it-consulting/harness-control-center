@@ -8,7 +8,8 @@
 // the shell's column: the head, the filters, the notice, the strip of
 // numbers, the charts and the summary tables, each a block of its own.
 
-import { card, dot, listTable, pageHeader, pill, statRow } from "./components.js";
+import { card, dot, filterChip, listTable, pageHeader, pill, statRow } from "./components.js";
+import { fmtCompact, fmtDayLabel, fmtHour, fmtNumber, fmtShortDate, fmtWeekday, money } from "./format.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -69,13 +70,6 @@ function svg(tag, attrs, ...children) {
   return el;
 }
 
-function compact(n) {
-  if (n < 1000) return String(Math.round(n));
-  if (n < 1e6) return (n / 1e3).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, "") + "K";
-  if (n < 1e9) return (n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace(/\.0$/, "") + "M";
-  return (n / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
-}
-
 function tokens(j) {
   // A helper shares its parent's meter: count a tree's usage once, at
   // its root.
@@ -117,8 +111,8 @@ function buckets(range, now) {
 // takes its date.
 function bucketLabel(b, range) {
   return range.bucket === "hour"
-    ? b.from.toLocaleTimeString([], { hour: "numeric" })
-    : b.from.toLocaleDateString([], { month: "short", day: "numeric" });
+    ? fmtHour(b.from)
+    : fmtShortDate(b.from);
 }
 
 export async function dashboardView(ui) {
@@ -137,36 +131,26 @@ export async function dashboardView(ui) {
   // The runner filter is the Home chip, not a native select: a select is as
   // wide as its longest name, so the caret sits far from the value it
   // follows. The chip wears the chosen name sized to it, with the mockup's
-  // small triangle after, as every list's filters do.
-  const runnerBtn = h("button", {
-    type: "button", class: "chip-value",
-    "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Runner:",
+  // small triangle after, as every list's filters do - the shared chip, so
+  // the whole chip answers a hand and the list closes like every other's.
+  const runnerChip = filterChip(h, {
+    label: "Runner:", value: runnerFilter,
+    options: [{ id: "", label: "all" }],
+    onPick: (v) => {
+      runnerFilter = v;
+      savePrefs({ range: range.id, runner: runnerFilter });
+      render();
+    },
   });
-  const runnerPop = h("div", { class: "model-pop", role: "listbox", hidden: true });
-  const runnerChip = h("span", { class: "chip table-filter-wrap" },
-    h("span", { class: "chip-label" }, "Runner:"), runnerBtn,
-    h("span", { class: "chip-caret", "aria-hidden": "true" }, "▾"), runnerPop);
+  // The choices arrive with the data. The chip is the filter now: when the
+  // world loses the chosen runner, the chip falls back to "all" and the
+  // page follows it, so the face and the filter never disagree.
   const drawRunnerList = () => {
-    const options = [{ id: "", label: "all" }, ...(data ? data.runners.map((r) => ({ id: r.name, label: r.name })) : [])];
-    const cur = options.find((o) => o.id === runnerFilter);
-    runnerBtn.textContent = cur ? cur.label : runnerFilter;
-    runnerPop.replaceChildren(...options.map((o) => h("button", {
-      type: "button", class: "pop-item" + (o.id === runnerFilter ? " on" : ""),
-      role: "option", "aria-selected": o.id === runnerFilter ? "true" : "false",
-      onclick: () => {
-        runnerPop.hidden = true;
-        runnerBtn.setAttribute("aria-expanded", "false");
-        runnerFilter = o.id;
-        savePrefs({ range: range.id, runner: runnerFilter });
-        drawRunnerList();
-        render();
-      },
-    }, o.label)));
+    if (!data) return;
+    runnerChip.setOptions([{ id: "", label: "all" },
+      ...(data.runners || []).map((r) => ({ id: r.name, label: r.name }))]);
+    runnerFilter = runnerChip.value;
   };
-  runnerBtn.addEventListener("click", () => {
-    runnerPop.hidden = !runnerPop.hidden;
-    runnerBtn.setAttribute("aria-expanded", runnerPop.hidden ? "false" : "true");
-  });
   drawRunnerList();
 
   const notice = h("div", { class: "notice-box", hidden: true });
@@ -183,7 +167,7 @@ export async function dashboardView(ui) {
     localPanel ? localPanel(ui, true) : null,
     h("div", { class: "dash-filters" },
       h("div", { class: "segmented", role: "group", "aria-label": "Time range" }, ...rangeButtons),
-      runnerChip),
+      runnerChip.el),
     notice,
     statsSlot,
     chartsRow,
@@ -279,11 +263,11 @@ export async function dashboardView(ui) {
     const scheduled = jobs.filter((j) => j.schedule).length;
     return [
       { label: "Running now", value: String(active), sub: queued + " queued · " + slots + " slots" },
-      { label: "Jobs", value: jobs.length.toLocaleString(), sub: scheduled + " started by schedules" },
+      { label: "Jobs", value: fmtNumber(jobs.length), sub: scheduled + " started by schedules" },
       { label: "Success rate", value: finished.length ? Math.round((ok / finished.length) * 100) + "%" : UNKNOWN,
         sub: finished.length ? ok + " of " + finished.length + " succeeded · " + failed + " failed" + (stopped ? " · " + stopped + " stopped" : "") : "no finished jobs" },
-      { label: "Tokens", value: compact(t.in + t.out), sub: compact(t.in) + " in · " + compact(t.out) + " out" },
-      { label: "Cost", value: "$" + t.cost.toFixed(2), sub: t.unpriced ? t.unpriced + (t.unpriced === 1 ? " job" : " jobs") + " on models without a price" : "all models priced" },
+      { label: "Tokens", value: fmtCompact(t.in + t.out), sub: fmtCompact(t.in) + " in · " + fmtCompact(t.out) + " out" },
+      { label: "Cost", value: money(t.cost), sub: t.unpriced ? t.unpriced + (t.unpriced === 1 ? " job" : " jobs") + " on models without a price" : "all models priced" },
     ];
   }
 
@@ -384,13 +368,13 @@ export async function dashboardView(ui) {
       for (let i = 0; i < 7; i++) {
         const d = new Date(monday);
         d.setDate(monday.getDate() + i);
-        rows.push({ weekday: d.getDay(), label: d.toLocaleDateString([], { weekday: "short" }), long: d.toLocaleDateString([], { weekday: "long" }) + "s", cells: new Array(24).fill(0) });
+        rows.push({ weekday: d.getDay(), label: fmtWeekday(d, "short"), long: fmtWeekday(d, "long") + "s", cells: new Array(24).fill(0) });
       }
     } else {
       for (let i = days - 1; i >= 0; i--) {
         const d = new Date(today);
         d.setDate(today.getDate() - i);
-        rows.push({ day: d, label: d.toLocaleDateString([], { month: "short", day: "numeric" }), long: d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }), cells: new Array(24).fill(0) });
+        rows.push({ day: d, label: fmtShortDate(d), long: fmtDayLabel(d), cells: new Array(24).fill(0) });
       }
     }
     for (const j of jobs) {
@@ -423,7 +407,7 @@ export async function dashboardView(ui) {
         const c = svg("rect", { x, y, width: cell, height: cell, rx: 3, class: "q" + level(v), tabindex: v ? 0 : -1 });
         const showTip = () => {
           set(tip, h("div", { class: "tip-title" }, r.long + ", " + String(hr).padStart(2, "0") + ":00"),
-            h("div", { class: "tip-row" }, h("strong", {}, v.toLocaleString()), " tokens"));
+            h("div", { class: "tip-row" }, h("strong", {}, fmtNumber(v)), " tokens"));
           tip.hidden = false;
           const box = chart.getBoundingClientRect();
           const px = ((x + cell / 2) / W) * box.width;
@@ -442,7 +426,7 @@ export async function dashboardView(ui) {
     // item so the words never wrap away from their swatches.
     const scale = h("div", { class: "legend" }, h("span", {}, "Fewer",
       ...[1, 2, 3, 4, 5, 6].map((q) => h("span", { class: "swatch q" + q, "aria-hidden": "true" })),
-      "More · busiest hour " + max.toLocaleString() + " tokens"));
+      "More · busiest hour " + fmtNumber(max) + " tokens"));
     return h("div", {}, h("div", { class: "chart-wrap" }, chart, tip), scale,
       h("p", { class: "muted small" }, "A job's tokens count in the hour it started; a helper agent's count with its parent."));
   }
@@ -490,9 +474,9 @@ export async function dashboardView(ui) {
         { key: "ok", label: "Succeeded", sortable: true, sortValue: (s) => s.ok, cls: "num", render: (s) => String(s.ok) },
         { key: "failed", label: "Failed", sortable: true, sortValue: (s) => s.failed, cls: "num", render: (s) => String(s.failed) },
         { key: "stopped", label: "Stopped", sortable: true, sortValue: (s) => s.stopped, cls: "num", render: (s) => String(s.stopped) },
-        { key: "tokens", label: "Tokens", sortable: true, sortValue: (s) => s.in + s.out, cls: "num", render: (s) => compact(s.in + s.out) },
+        { key: "tokens", label: "Tokens", sortable: true, sortValue: (s) => s.in + s.out, cls: "num", render: (s) => fmtCompact(s.in + s.out) },
         { key: "avg", label: "Avg. time", sortable: true, sortValue: (s) => (s.timed ? s.ms / s.timed : -1), cls: "num", render: avg },
-        { key: "cost", label: "Cost", sortable: true, sortValue: (s) => s.cost, cls: "num", render: (s) => (s.priced ? "$" + s.cost.toFixed(2) : "no price") },
+        { key: "cost", label: "Cost", sortable: true, sortValue: (s) => s.cost, cls: "num", render: (s) => (s.priced ? money(s.cost) : "no price") },
       ],
       rows,
       empty: "No jobs in this range.",
@@ -507,10 +491,10 @@ export async function dashboardView(ui) {
       columns: [
         { key: "model", label: "Model", render: (s) => s.name },
         { key: "runs", label: "Runs", sortable: true, sortValue: (s) => s.runs, cls: "num", render: (s) => String(s.runs) },
-        { key: "in", label: "Input tokens", sortable: true, sortValue: (s) => s.in, cls: "num", render: (s) => compact(s.in) },
-        { key: "out", label: "Output tokens", sortable: true, sortValue: (s) => s.out, cls: "num", render: (s) => compact(s.out) },
-        { key: "per", label: "Per run", sortable: true, sortValue: (s) => (s.in + s.out) / s.runs, cls: "num", render: (s) => compact((s.in + s.out) / s.runs) },
-        { key: "cost", label: "Cost", sortable: true, sortValue: (s) => s.cost, cls: "num", render: (s) => (s.priced ? "$" + s.cost.toFixed(2) : "no price") },
+        { key: "in", label: "Input tokens", sortable: true, sortValue: (s) => s.in, cls: "num", render: (s) => fmtCompact(s.in) },
+        { key: "out", label: "Output tokens", sortable: true, sortValue: (s) => s.out, cls: "num", render: (s) => fmtCompact(s.out) },
+        { key: "per", label: "Per run", sortable: true, sortValue: (s) => (s.in + s.out) / s.runs, cls: "num", render: (s) => fmtCompact((s.in + s.out) / s.runs) },
+        { key: "cost", label: "Cost", sortable: true, sortValue: (s) => s.cost, cls: "num", render: (s) => (s.priced ? money(s.cost) : "no price") },
       ],
       rows,
       empty: "No jobs in this range.",

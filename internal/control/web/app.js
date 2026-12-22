@@ -2,17 +2,20 @@
 
 import { dashboardView } from "./dashboard.js";
 import { agentsView, paintThenLoad } from "./agents.js";
-import { homeView, confirmBody, confirmActions, computerActCard } from "./home.js";
+import { homeView, confirmBody, confirmActions, computerActCard, deviceHomeView } from "./home.js";
 import { runConfirmBody } from "./runconfirm.js";
 import { arrangeRunners, localPanel, localParts } from "./local.js";
 import { runnersView, runnerView, runnerFields, updateTo, hasUpdateButton } from "./runners.js";
 import { credentialsView } from "./credentials.js";
-import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, plural } from "./format.js";
+import { fmtBytes, fmtDuration, fmtTime, fmtUsage, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural } from "./format.js";
 import { devicesView, removeOwnDevice } from "./devices.js";
+import { preferencesView } from "./preferences.js";
+import { getPrefs, loadPrefs, readCache } from "./prefs.js";
 import { schedulesView } from "./schedules.js";
 import { jobsView } from "./runs.js";
 import { modelsView } from "./models.js";
 import { mcpServersView, mcpServerPage } from "./mcp-servers.js";
+import { harnessesView, harnessPage } from "./harnesses.js";
 import { networkView } from "./network.js";
 import { toolsView } from "./tools.js";
 import { sessionView } from "./session.js";
@@ -22,8 +25,9 @@ import { signinPage, choosePassword, signinState, signinSettingsView } from "./s
 import { agentView, agentHash, deadLink, TAB_IDS } from "./agent.js";
 import { TERMINAL, hashParts, why } from "./states.js";
 import { resolveRoute, crumbFor } from "./router.js";
-import { ask, approvalQuestion } from "./ask.js";
+import { ask, approvalQuestion, resumeAllBody } from "./ask.js";
 import { createNotifier } from "./notice.js";
+import { approvalKey, claim, deliverNotice, jobNews, noticeWanted, seedSeen, unseenApprovals } from "./notify.js";
 //
 // Everything shown here may come from an agent (job errors, console
 // output, file names), so the DOM is only ever built with textContent and
@@ -47,7 +51,7 @@ let deviceName = null;
 let fieldSeq = 0;
 
 const appRoot = document.getElementById("shell");
-const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(),
+const shell = mountShell({ h, api, fmtTime, onKill: () => killEverything(), onResumeAll: () => resumeAll(),
   onLogout: () => (deviceName !== null ? removeDevice() : logout()),
   homeTitle: () => (deviceName !== null ? "Agents" : "New agent"),
   get deviceName() { return deviceName; } },
@@ -152,12 +156,15 @@ function storeLinkSession(id) {
   }
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, callOpts) {
   const opts = { method, headers: { "X-HCC-Session": session }, credentials: "omit" };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
+  // The live session's polls abort a fetch that stops answering; the signal
+  // rides through so the request is really cancelled, not just abandoned.
+  if (callOpts && callOpts.signal) opts.signal = callOpts.signal;
   const resp = await fetch(path, opts);
   let data = null;
   try {
@@ -377,22 +384,31 @@ function route() {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
     agents: () => agentsPage(),
-    runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, plural, say }, f, r),
+    runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, listTime, listTimeTip, plural, say }, f, r),
     usage: () => dashboardView({ h, api, set, show, every, fail, fmtTime, fmtWhen, fmtDuration, localPanel }),
-    agent: (r, j, s) => agentPage(r, j, s),
+    agent: (r, j, s, t) => agentPage(r, j, s, t),
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
     runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName }),
-    runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration }, n, t),
-    credentials: (n) => credentialsView({ h, api, set, show, fail, say, badge }, n),
-    models: () => modelsView({ h, api, set, show, fail, say, badge }),
-    mcpServers: () => mcpServersView({ h, api, set, show, fail, say }),
-    mcpServer: (n, t) => mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t),
-    network: () => networkView({ h, api, set, show, fail, say, badge }),
-    tools: (t) => toolsView({ h, api, set, show, fail, every, plural }, t),
-    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, plural }),
+    runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName }, n, t),
+    credentials: (n) => (deviceName ? deviceSetupPage("Secrets & variables", "/api/credentials", (x) => x.scheme ? x.scheme + (x.hosts && x.hosts.length ? " · " + x.hosts.join(", ") : "") : "held on the runners")
+      : credentialsView({ h, api, set, show, fail, say, badge }, n)),
+    models: () => (deviceName ? deviceSetupPage("Models", "/api/providers", (x) => x.url || "")
+      : modelsView({ h, api, set, show, fail, say, badge })),
+    mcpServers: () => (deviceName ? deviceSetupPage("MCP servers", "/api/mcp-servers", (x) => x.url || x.command || x.plugin || "")
+      : mcpServersView({ h, api, set, show, fail, say })),
+    mcpServer: (n, t) => (deviceName ? deviceSetupPage("MCP servers", "/api/mcp-servers", (x) => x.url || x.command || x.plugin || "")
+      : mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t)),
+    harnesses: (n, t) => (n
+      ? harnessPage({ h, api, set, show, fail, say, deviceName, crumb: (label) => shell.setBreadcrumb([{ label: "Setup" }, { label: "Harnesses", href: "#/harnesses" }, { label }]) }, n, t)
+      : harnessesView({ h, api, set, show, fail, say, deviceName })),
+    network: () => (deviceName ? deviceSetupPage("Network", "/api/policies", (x) => ((x.hosts || x.egress || []).map((r) => r.host || String(r)).join(", ")))
+      : networkView({ h, api, set, show, fail, say, badge })),
+    tools: (t) => toolsView({ h, api, set, show, fail, every, plural, deviceName }, t),
+    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
-    devices: () => devicesView({ h, api, set, show, fail, say, deviceName }),
+    devices: (t) => devicesView({ h, api, set, show, fail, say, deviceName }, t),
+    preferences: () => preferencesView({ h, api, set, show, fail, say, deviceName }),
     settings: () => settingsView(),
     signinSettings: () => signinSettingsView({
       h, api, set, show, fail, say,
@@ -447,15 +463,23 @@ function confirmRun(check, o) {
   });
 }
 
-// homePage is the front page: one question, one box. A phone does not
-// get the question: creating and editing agents is a computer act.
+// homePage is the front page: one question, one box. A paired device does
+// not get the question: creating and editing agents is a computer act, so
+// its front page is what the device can do - watch and steer - under the
+// blue box that says where the changes happen.
 async function homePage() {
-  if (deviceName) {
-    show(computerActCard({ h }));
-    return;
-  }
   const root = h("div", {});
   show(root);
+  if (deviceName) {
+    const page = deviceHomeView({ h, api, say, fail, fmtWhen }, { root });
+    onPageLeave(shell.subscribeAgents((d) => page.set(d)));
+    try {
+      await page.load();
+    } catch (err) {
+      fail(err);
+    }
+    return;
+  }
   const page = homeView({
     h, api, say, fail, plural, badge, fmtTime, fmtWhen,
     openConfirm: homeConfirm,
@@ -463,8 +487,11 @@ async function homePage() {
     agentsNow: shell.agentsNow,
   }, { root });
   // The two cards live on the same beat as the sidebar, so they do not go
-  // stale while someone is reading them or deciding what to type.
+  // stale while someone is reading them or deciding what to type. The
+  // RUNNERS card rides the fleet's own beat: a runner stopped after Home
+  // was opened wears "stopped" without a reload.
   onPageLeave(shell.subscribeAgents((d) => page.set(d)));
+  onPageLeave(shell.subscribeRunners((list) => page.setRunners(list)));
   try {
     await page.load();
   } catch (err) {
@@ -478,9 +505,13 @@ async function agentsPage() {
   const root = h("div", {});
   show(root);
   const page = agentsView({
-    h, api, fmtTime, say, fail,
+    h, api, fmtTime, fmtWhen, say, fail,
     remote: deviceName !== null, confirmRun,
     crumb: (label) => shell.setBreadcrumb([{ label: "Agents" }, { label }]),
+    // A run begun from the list's row menu is the sidebar's cue too, as it
+    // is from the agent page: the row wears the running word at once. The
+    // poke is guaranteed: a fetch in flight gets one more pass after it.
+    refreshSidebar: () => shell.refreshAgents(true),
   }, { root });
   // One fetch serves the sidebar and this page: the shell polls and hands
   // the same answer here. Two 5s polls of the same document would only
@@ -498,7 +529,7 @@ async function agentsPage() {
 // tab instead of mounting a second page over the first.
 let liveAgent = null;
 
-async function agentPage(harness, runner, id) {
+async function agentPage(harness, runner, id, tabHint) {
   if (!harness) {
     location.replace("#/agents");
     return;
@@ -508,12 +539,23 @@ async function agentPage(harness, runner, id) {
   const tabId = TAB_IDS.includes(runner) ? runner : "";
   const r = tabId ? "" : (runner || "");
   const j = tabId ? "" : (id || "");
-  const tab = tabId || "conversation";
+  // With a conversation mounted the tab rides in the fourth segment, so the
+  // run keeps its address across a tab switch instead of the tab taking the
+  // run's place (the deep link to one old run must survive).
+  const tab = tabId || (TAB_IDS.includes(tabHint) ? tabHint : "conversation");
   if (liveAgent && liveAgent.harness === harness && liveAgent.root.isConnected) {
     // The dispatch above lit the parent row and dropped the agent's own: a
     // tab deep link on the page already mounted puts the light back.
     shell.setActiveNav("agents", harness);
     liveAgent.setTab(tab);
+    // The address moved, and route() stopped the shared poller for every
+    // hashchange before resolving it; this branch answers before the mount
+    // path below starts a poll of its own. Without resuming here the page
+    // on screen freezes on what it read before the address moved - a run
+    // started from the page, an open-session chip clicked, back or forward
+    // would leave the header, the sessions line and the budget stale until
+    // a reload, while only the conversation kept streaming.
+    liveAgent.resume();
     return;
   }
   const root = h("div", {});
@@ -521,13 +563,23 @@ async function agentPage(harness, runner, id) {
   // The sidebar lights this agent's own sub-row, as the mockup has it.
   shell.setActiveNav("agents", harness);
   const page = agentView({ h, api, fail, say, badge, fmtTime, fmtWhen, fmtDuration, fmtBytes, plural, sessionView, remote: deviceName !== null, confirmRun,
+    // The turn ending is the sidebar's cue too: its agent row wears the
+    // waiting word without waiting for the five-second agent poll. The poke
+    // is guaranteed: a fetch in flight gets one more pass after it.
+    refreshSidebar: () => shell.refreshAgents(true),
     // A settled page stops its poll so a finished run is not asked about
     // twice a second; a run begun from the page, or an address walked to,
     // wakes it again through this hook, or the new run is read once and
     // then frozen until a reload.
     wake: () => { if (!refresh && page.root.isConnected) every(2000, tick); } },
     { harness, runner: r, id: j, tab, root });
-  liveAgent = { harness, root, setTab: page.setTab };
+  liveAgent = { harness, root, setTab: page.setTab,
+    // resume restarts the poll the way the wake hook above does, for the
+    // liveAgent branch: the address moved, route() stopped the shared
+    // poller, and that branch answers before the mount path starts a new
+    // one. tick is defined just below and only ever runs after this
+    // closure is called, the same as the wake hook's.
+    resume: () => { if (!refresh && root.isConnected) every(2000, tick); } };
   const tick = async () => {
     await page.load();
     // A run that is over has nothing left to watch: stop asking every runner
@@ -556,9 +608,9 @@ async function redirectToAgent(runner, id) {
     location.replace(agentHash(j));
   } catch (err) {
     // An empty main area is not an explanation: say which run nobody can
-    // answer about, and give a way back.
+    // answer about, and give a way back. The page is the one message - a
+    // toast on top of it would say the same thing twice.
     show(deadLink({ h }, { runner, id, root: h("div", {}) }));
-    fail(err);
   }
 }
 
@@ -677,13 +729,29 @@ async function runDialog(doc) {
 // --- approvals (shown on every page) ---
 
 async function loadApprovals() {
-  if (document.hidden) return;
   let data;
   try {
     data = await api("GET", "/api/approvals");
   } catch {
     return; // the views report connection problems
   }
+  // An approval that waits is news while the page is open, in front or
+  // behind: the diff runs before the hidden gate below, so a notice is
+  // not lost while the tab is in the background. What was already waiting
+  // when the page opened is history, not news.
+  if (!approvalsSeeded) {
+    approvalsSeeded = true;
+    seedSeen((data.approvals || []).map(approvalKey));
+  }
+  for (const a of unseenApprovals(data.approvals)) {
+    if (!noticeWanted("needs_you")) continue;
+    if (!claim(approvalKey(a))) continue;
+    deliverNotice("An agent needs you",
+      a.harness + " asks to: " + (a.actions || []).join(", "),
+      "#/job/" + encodeURIComponent(a.runner) + "/" + encodeURIComponent(a.jobId),
+      say);
+  }
+  if (document.hidden) return;
   const dec = await api("GET", "/api/approvals/decisions").catch(() => ({ decisions: [] }));
   // The three most recent decisions ride along, so "who answered that,
   // and why" reads here too and not only on the agent's own page.
@@ -714,6 +782,9 @@ function currentJob() {
 
 const seenDecisions = new Set();
 let decisionsSeeded = false;
+// The approvals that were already waiting when the page opened are
+// history; the first look seeds them and says nothing.
+let approvalsSeeded = false;
 
 function phoneApprovals(asks, done) {
   const out = [];
@@ -777,21 +848,96 @@ function approvalCard(a) {
 
 // --- kill switch ---
 
-// killEverything is the kill switch: the sidebar's button and the narrow
+// killEverything is the kill switch: the top bar's button and the narrow
 // screen's button both come here.
 async function killEverything() {
-  if (!(await ask("Stop every job on every runner, pause every schedule, and refuse new jobs until you resume each runner?"))) return;
+  if (!(await ask("Stop every job on every runner, pause every schedule, and refuse new jobs? Resume all brings everything back in one step."))) return;
   try {
     const res = await api("POST", "/api/kill");
     const failed = res.filter((r) => r.error);
     if (failed.length) {
       say("Could NOT reach: " + failed.map((r) => r.name + " (" + r.error + ")").join(", ") + ". Jobs there may still run.", true);
     } else {
-      say("Every runner is stopping its jobs and refusing new ones. Schedules are paused; resume them one by one when you are ready.");
+      say("Every runner is stopping its jobs and refusing new ones. Resume all brings everything back in one step.");
     }
   } catch (err) {
     fail(err);
   }
+  shell.refreshRunners();
+}
+
+// resumeAll is the way back: the top bar's Resume all and the banner's
+// Accept jobs again both come here. It reads the fleet fresh, names in one
+// dialog what comes back (runners, and the schedules Stop all paused,
+// behind one checkbox that is on by default), and then resumes everything
+// in parallel. A runner the Control Center could not reach is remembered
+// there and accepts jobs the next time it answers - the dialog says so
+// before the press, not after.
+async function resumeAll() {
+  let runners = [];
+  try {
+    runners = (await api("GET", "/api/runners")) || [];
+  } catch (err) {
+    fail(err);
+    return;
+  }
+  let scheds = [];
+  try {
+    const d = await api("GET", "/api/schedules");
+    scheds = (d && d.schedules) || [];
+  } catch {
+    // The schedules read failed: the checkbox then offers nothing, and
+    // the runners still resume. The next read fills the list in again.
+  }
+  const killed = runners.filter((r) => r && r.status && r.status.killed);
+  const down = runners.filter((r) => r && r.error && !r.status);
+  const marked = scheds.filter((s) => s && s.pausedBy === "stop-all" && s.state === "paused");
+  if (!killed.length && !down.length) {
+    say("No runner is stopped.");
+    shell.refreshRunners();
+    return;
+  }
+  const withSchedules = await resumeDialog(killed, down, marked);
+  if (withSchedules === null) return; // Cancel
+  try {
+    const res = await api("POST", "/api/resume" + (withSchedules ? "" : "?schedules=false"));
+    const list = Array.isArray(res) ? res : [];
+    const okN = list.filter((r) => !r.error).length;
+    const schedN = list.reduce((a, r) => a + (r.schedules || 0), 0);
+    const failed = list.filter((r) => r.error);
+    const parts = [];
+    if (okN) {
+      parts.push(okN + (okN === 1 ? " runner accepts" : " runners accept") + " jobs again" +
+        (schedN ? " · " + schedN + (schedN === 1 ? " schedule resumed" : " schedules resumed") : ""));
+    }
+    if (failed.length) {
+      parts.push("Could NOT reach: " + failed.map((r) => r.runner + " (" + r.error + ")").join(", ") +
+        " — they accept jobs again when they answer");
+    }
+    say(parts.join(". ") + ".", failed.length > 0);
+  } catch (err) {
+    fail(err);
+  }
+  shell.refreshRunners();
+}
+
+// resumeDialog is Resume all's one question: what comes back, the
+// schedules behind a checkbox that is on by default, and the way through
+// a keyboard takes being the way back. The body is ask.js's resumeAllBody
+// (shared look, testable); this only mounts it and resolves. It resolves
+// to true (resume the schedules too), false (runners only) or null for
+// Cancel.
+function resumeDialog(killed, down, marked) {
+  return new Promise((resolve) => {
+    set(dialog, resumeAllBody({ h }, {
+      killed: killed.map((r) => r.name),
+      down: down.map((r) => r.name),
+      marked,
+      onYes: (withSchedules) => { dialog.close(); resolve(withSchedules); },
+      onNo: () => { dialog.close(); resolve(null); },
+    }));
+    dialog.showModal();
+  });
 }
 
 // --- settings ---
@@ -808,6 +954,36 @@ const SETTINGS_PAGE = [
   ["runs", "All runs", "Every run on every runner, newest first — the plain table, for when something is odd."],
   ["devices", "Devices", "Let your phone or another machine reach this Control Center over your own network."],
 ];
+
+// deviceSetupPage is a Setup page on a paired device: the list it holds,
+// read-only (names and addresses, never a secret), under the one blue box
+// that says where the change happens. The remote listener answers these
+// reads and refuses every write, so the page wears no button that would
+// fail and no dashed refusal of its own.
+async function deviceSetupPage(title, path, extra) {
+  const root = h("div", {});
+  show(root);
+  let rows = [];
+  let failed = false;
+  try {
+    const d = await api("GET", path);
+    const list = Array.isArray(d) ? d : (d && (d.providers || d.policies || d.credentials || d.servers)) || [];
+    rows = list.map((x) => (typeof x === "string" ? { name: x } : x));
+  } catch {
+    failed = true;
+  }
+  set(root,
+    h("h1", {}, title),
+    h("div", { class: "info-box" },
+      h("span", {}, "Changes are made on the computer the Control Center runs on.")),
+    failed
+      ? h("p", { class: "muted" }, "The list could not be read.")
+      : rows.length === 0
+        ? h("p", { class: "muted" }, "Nothing is set up yet.")
+        : h("div", { class: "card" }, ...rows.map((x) => h("div", { class: "home-runner-row" },
+          h("span", { class: "home-runner-name" }, x.name || String(x)),
+          h("span", { class: "muted" }, extra(x))))));
+}
 
 function settingsView() {
   if (deviceName) {
@@ -903,23 +1079,76 @@ async function startApp() {
     window.removeEventListener("hashchange", route);
     setBare(false);
   }
+  // The preferences arrive now, once the session is read: every face
+  // wears the owner's document, the phone included. A bare address then
+  // opens where the owner said; an address that names a page is respected.
+  await loadPrefs(api);
+  const startPage = getPrefs().startPage;
+  if (startPage !== "home" && (!location.hash || location.hash === "#" || location.hash === "#/")) {
+    location.replace("#/" + startPage);
+  }
   // The foot's name and version arrive now, once the session is read: at
   // mount the shell does not know whether this face is signed in.
   shell.startFoot();
   window.addEventListener("hashchange", route);
   route();
   loadApprovals();
+  // The approvals beat runs whether the tab is in front or behind: the
+  // page renders only while it is visible, but a notice that waits for a
+  // visible tab is a notice the person never hears.
   setInterval(() => {
-    if (signedOut || document.hidden) return;
+    if (signedOut) return;
     loadApprovals();
   }, 3000);
+  // The runs the owner wants to hear about. /api/jobs fans out to every
+  // runner, so this look is slow, and only while the owner picked the
+  // events; a tab in the background is exactly when the OS notice speaks.
+  const seenJobs = new Map();
+  let jobsSeeded = false;
+  setInterval(async () => {
+    if (signedOut) return;
+    const n = getPrefs().notifications;
+    if (!n || n.enabled !== true) return;
+    if (!(n.events || []).some((e) => e === "run_failed" || e === "run_finished")) return;
+    let data;
+    try {
+      data = await api("GET", "/api/jobs");
+    } catch {
+      return;
+    }
+    if (!jobsSeeded) {
+      // The first look is the world as it stands: history, not news.
+      jobsSeeded = true;
+      for (const j of data.jobs || []) seenJobs.set(j.id, j.state);
+      return;
+    }
+    for (const news of jobNews(seenJobs, data.jobs)) {
+      if (!noticeWanted(news.kind)) continue;
+      if (!claim("run:" + news.job.id)) continue;
+      deliverNotice(news.kind === "run_failed" ? "A run failed" : "A run finished",
+        news.job.harness + (news.job.runner ? " on " + news.job.runner : "") + ".",
+        news.job.runner
+          ? "#/job/" + encodeURIComponent(news.job.runner) + "/" + encodeURIComponent(news.job.id)
+          : "",
+        say);
+    }
+  }, 20000);
   // The sidebar's agents area is the shell's own business: it fills now and
   // refreshes on its own beat, apart from whatever timer the page runs.
+  // The kill switch's two faces ride the same beat: the banner and the top
+  // bar's button follow the fleet without any page having to ask.
   shell.refreshAgents();
+  shell.refreshRunners();
   setInterval(() => {
     if (signedOut || document.hidden) return;
     shell.refreshAgents();
+    shell.refreshRunners();
   }, 5000);
 }
+
+// The last document this browser saw is worn at once, so the first paint
+// is already in the owner's format; startApp's load replaces it with the
+// server's answer when the session is read.
+readCache();
 
 start();

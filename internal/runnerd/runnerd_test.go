@@ -219,6 +219,41 @@ func TestSubmitFollowConsole(t *testing.T) {
 	}
 }
 
+// TestJobListsLeaveThePromptOut pins where the prompt travels: every open
+// page polls the job lists every second and a prompt can be 256 KB, so a
+// list carrying one makes every poll megabytes. The record view reads the
+// prompt from the single-job GET, and that response is the only one that
+// wears it; the stored job.json keeps it either way.
+func TestJobListsLeaveThePromptOut(t *testing.T) {
+	d := startDaemon(t)
+	ctx := context.Background()
+	id, err := d.client.Submit(ctx, []byte(harnessDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := newClient(func(ctx context.Context) (net.Conn, error) {
+		var dd net.Dialer
+		return dd.DialContext(ctx, "unix", d.socket)
+	})
+	var list []map[string]any
+	if err := raw.do(ctx, "GET", "/v1/jobs", nil, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("list = %d jobs", len(list))
+	}
+	if _, ok := list[0]["prompt"]; ok {
+		t.Errorf("the job list wears a prompt: %v", list[0])
+	}
+	var one map[string]any
+	if err := raw.do(ctx, "GET", "/v1/jobs/"+id, nil, &one); err != nil {
+		t.Fatal(err)
+	}
+	if one["prompt"] != "hi" {
+		t.Errorf("the single job wears prompt = %v, want %q", one["prompt"], "hi")
+	}
+}
+
 // supervisorBundleDoc is what the Control Center sends for a supervisor:
 // the supervisor first, then the agents that name it. Both need a model, so
 // this goes to the networked daemon. The point is that a multi-document file
@@ -502,7 +537,8 @@ func TestFileStore(t *testing.T) {
 	dir := t.TempDir()
 	log := slog.New(slog.DiscardHandler)
 	s := NewFileStore(dir, log)
-	j := runner.Job{ID: "job-1", Harness: "h", State: runner.StateSucceeded, Created: time.Unix(1700000000, 0).UTC()}
+	j := runner.Job{ID: "job-1", Harness: "h", State: runner.StateSucceeded, Created: time.Unix(1700000000, 0).UTC(),
+		Prompt: "write me a poem"}
 	if err := s.Save(j); err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +558,8 @@ func TestFileStore(t *testing.T) {
 	}
 	_ = os.MkdirAll(filepath.Join(dir, "jobs", "Not_An_ID"), 0o700)
 	jobs, err := s.Load()
-	if err != nil || len(jobs) != 1 || jobs[0].Error != "updated" || !jobs[0].Created.Equal(j.Created) {
+	if err != nil || len(jobs) != 1 || jobs[0].Error != "updated" || !jobs[0].Created.Equal(j.Created) ||
+		jobs[0].Prompt != "write me a poem" {
 		t.Fatalf("Load = %+v, %v", jobs, err)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "jobs", "job-1")); len(entries) != 1 {
@@ -579,6 +616,29 @@ func TestFileStoreKeepsSuperviseState(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "supervise") {
 		t.Errorf("an ordinary job was stored with a supervise section:\n%s", raw)
+	}
+}
+
+// TestFileStoreKeepsRuntimeVersion: the harness version a job ran with is
+// part of the job's record, written when the job was submitted: a restored
+// job keeps the version it ran with, not whatever the runner's images carry
+// after a restart or an update.
+func TestFileStoreKeepsRuntimeVersion(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStore(dir, slog.New(slog.DiscardHandler))
+	j := runner.Job{ID: "job-11", Harness: "h", State: runner.StateRunning,
+		Created:        time.Unix(1700000000, 0).UTC(),
+		RuntimeVersion: &runner.HarnessVersion{Name: "claude-code", Version: "2.1.310"}}
+	if err := s.Save(j); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Load()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("Load = %d jobs, %v", len(jobs), err)
+	}
+	got := jobs[0].RuntimeVersion
+	if got == nil || *got != (runner.HarnessVersion{Name: "claude-code", Version: "2.1.310"}) {
+		t.Errorf("RuntimeVersion = %+v, want claude-code 2.1.310", got)
 	}
 }
 

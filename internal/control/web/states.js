@@ -19,10 +19,25 @@ const PLAIN = {
   timed_out: "ran out of time",
   over_budget: "ran out of budget",
   cancelled: "stopped",
+  // not_run is not a run's state: it is what an agent that has never run is
+  // called on screen, so the agent's side card says "not run yet" in a
+  // neutral pill instead of "unknown" when there is no run to describe.
+  not_run: "not run yet",
 };
 
 export function plainState(state) {
   return PLAIN[state] || state;
+}
+
+// jobDot is the dot a run's state wears: the colour the runs list's pill
+// and the agent page's pill wear for the same state, so a state looks the
+// same wherever it is read. Green is running and finished, yellow waits
+// for a person, red ended badly, grey is everything else.
+export function jobDot(state) {
+  if (state === "waiting" || state === "needs_you" || state === "awaiting_approval") return "y";
+  if (state === "succeeded" || state === "running" || state === "provisioning" || state === "starting") return "g";
+  if (state === "failed" || state === "timed_out" || state === "over_budget") return "r";
+  return "n";
 }
 
 // AGENT_STATE says what an agent is right now, in the six states an agent

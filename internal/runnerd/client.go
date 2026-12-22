@@ -83,9 +83,16 @@ func newClient(dial func(context.Context) (net.Conn, error)) *Client {
 	}}}
 }
 
-// APIError is an error reported by the daemon.
+// CodeKilled marks the error body of a refusal the kill switch gives:
+// the message is for a person, the code is for the Control Center's
+// mapping to "accept jobs again on the Runners page".
+const CodeKilled = "killed"
+
+// APIError is an error reported by the daemon. Code is the machine-
+// readable marker the daemon sent with it ("" when it sent none).
 type APIError struct {
 	Status  int
+	Code    string
 	Message string
 }
 
@@ -102,12 +109,12 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ou
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		var e struct{ Error string }
+		var e struct{ Error, Code string }
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&e)
 		if e.Error == "" {
 			e.Error = resp.Status
 		}
-		return &APIError{Status: resp.StatusCode, Message: e.Error}
+		return &APIError{Status: resp.StatusCode, Code: e.Code, Message: e.Error}
 	}
 	if out == nil {
 		return nil
@@ -286,6 +293,72 @@ func (c *Client) EndSession(ctx context.Context, id string) error {
 		return err
 	}
 	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/end", nil, nil)
+}
+
+// HarnessUpdate starts an update of one image on the runner, or a rollback
+// to the image it carried before (action "update" or "rollback"). The
+// runner builds it in the background and its status reports the state; the
+// version and the integrity are the registry's, and the runner checks them
+// again before anything runs. There is no URL: the runner builds the fetch
+// URL from the version itself.
+func (c *Client) HarnessUpdate(ctx context.Context, image, version, integrity, action, by string) error {
+	body, err := json.Marshal(struct {
+		Image     string `json:"image"`
+		Version   string `json:"version"`
+		Integrity string `json:"integrity"`
+		Action    string `json:"action"`
+		By        string `json:"by"`
+	}{image, version, integrity, action, by})
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v1/harness-update", bytes.NewReader(body), nil)
+}
+
+// ImageHold holds new jobs for an image on the runner: they queue while the
+// lease runs, as they do across the few ms of a swap. An update driven over
+// ssh holds the image before it waits for the jobs that already boot from
+// it, renews the lease on every poll, and ReleaseImage takes the hold off
+// again. ttl is how long the lease lasts; nothing (0 or less) leaves it to
+// the runner's default.
+func (c *Client) ImageHold(ctx context.Context, image string, ttl time.Duration) error {
+	path, err := imageHoldPath(image)
+	if err != nil {
+		return err
+	}
+	if ttl > 0 {
+		path += "?ttl=" + strconv.FormatInt(int64(ttl/time.Second), 10)
+	}
+	return c.do(ctx, http.MethodPost, path, nil, nil)
+}
+
+// ReleaseImage lets the jobs an image's hold queued start again.
+func (c *Client) ReleaseImage(ctx context.Context, image string) error {
+	path, err := imageHoldPath(image)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// ImageHoldState reports whether an image is held and how many jobs still
+// boot from it: what an update polls while it waits for them.
+func (c *Client) ImageHoldState(ctx context.Context, image string) (runner.ImageHold, error) {
+	path, err := imageHoldPath(image)
+	if err != nil {
+		return runner.ImageHold{}, err
+	}
+	var out runner.ImageHold
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// imageHoldPath is the hold's path for an image, checked as strictly as the
+// daemon checks it: the name goes into a URL path.
+func imageHoldPath(image string) (string, error) {
+	if !runner.ImageRe.MatchString(image) {
+		return "", fmt.Errorf("runnerd: invalid image name %q", image)
+	}
+	return "/v1/images/" + image + "/hold", nil
 }
 
 // KillAll engages the kill switch.

@@ -29,7 +29,7 @@ export function signinPage(deps) {
     return h("div", { class: "card signin-card" },
       h("h1", {}, "Pair this device"),
       h("p", {}, "This address is the phone face of the Control Center: it answers only to paired devices, and there is no password to sign in with here."),
-      h("p", {}, "On your computer, open the Control Center, choose Add a device, and type the code the pairing page asks for."),
+      h("p", {}, "On the computer the Control Center runs on, open Devices and press Show a code, then type the code on the pairing page."),
       h("a", { class: "button primary", href: "/pair" }, "Open the pairing page"));
   }
 

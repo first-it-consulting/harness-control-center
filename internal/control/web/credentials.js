@@ -11,7 +11,7 @@
 // lists the secrets a runner holds but this Control Center does not.
 
 import { addPicker, grantedRow } from "./pickers.js";
-import { listTable, pill, rowMenu, statRow, tabs } from "./components.js";
+import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
 
 const LEAD = "Reusable configuration your agents pick up by name: a secret is write-only and a runner gets one only when an agent that uses it starts there; a variable is plain text, for data that is not sensitive.";
 
@@ -107,7 +107,12 @@ export async function credentialsView(ui, tab) {
     empty: "No set matches.",
   });
   const panels = {
-    secrets: h("div", {}, secretsTable.el, runnerBox),
+    // The legend under the secrets table says what the two chip shapes mean,
+    // so the column needs no second pill to explain itself.
+    secrets: h("div", {}, secretsTable.el,
+      h("p", { class: "muted small" }, dot(h, "g"), " current copy · ",
+        h("span", { class: "text-warn" }, "older version"), " (amber): copy now updates it"),
+      runnerBox),
     variables: h("div", {}, variablesTable.el),
     sets: h("div", {},
       h("p", { class: "muted" }, "Choosing a set in an agent adds each of its secrets and variables to that agent, one by one, as if chosen singly. The agent lists every one of them, and changing a set later does not change agents that already have its members."),
@@ -174,19 +179,26 @@ export async function credentialsView(ui, tab) {
   await page.reload();
 }
 
-// copyCell lists the runner copies of a secret: the name as a chip, its
-// state, and - for a copy an agent has not picked up since - the button
-// that brings it up to date now.
+// copyCell lists the runner copies of a secret as one chip each: the current
+// copy is the runner's name with a green dot in front and its state in the
+// title; an older copy is an amber chip that names the gap, followed by the
+// button that brings it up to date now. A chip never breaks inside, so a
+// wrapped cell keeps each copy whole.
 function copyCell(page, c) {
   const { h } = page.ui;
   const entries = Object.entries(c.runners).sort();
   if (entries.length === 0) return h("span", { class: "muted" }, "none yet");
-  return h("div", { class: "run-copies" }, entries.map(([r, state]) => h("span", { class: "run-copy" },
-    h("span", { class: "prov" }, r),
-    state === "current"
-      ? pill(h, "current", "ok")
-      : h("span", {}, pill(h, "older version", "warn"), " ",
-        h("button", { class: "link-button", onclick: () => copyNow(page, c, r) }, "copy now")))));
+  const box = h("div", { class: "run-copies" });
+  for (const [r, state] of entries) {
+    if (state === "current") {
+      box.append(h("span", { class: "run-copy", title: r + ": current copy", "aria-label": r + ": current copy" },
+        dot(h, "g"), r));
+    } else {
+      box.append(h("span", { class: "run-copy pill warn" }, r + " · older version"));
+      box.append(h("button", { class: "link-button", onclick: () => copyNow(page, c, r) }, "copy now"));
+    }
+  }
+  return box;
 }
 
 // dialogForm is the page's shared form dialog: the fields, the problem

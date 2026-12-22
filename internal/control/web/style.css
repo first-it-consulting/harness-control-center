@@ -174,15 +174,19 @@ code { overflow-wrap: anywhere; }
    10, the .nav-sub's 26 and its 8, and the row's own 8 - 43 in all, so the
    words start under the agent names instead of beside the group labels. */
 .nav-note { margin: 0.4rem 0 0.4rem 43px; font-size: 13px; color: var(--muted); }
-/* A name wraps, never an ellipsis: the sidebar's words are the agent's own
-   words, and they are allowed to take a second line. */
-.nav-name { min-width: 0; overflow-wrap: anywhere; }
-/* The mockup writes the whole link in one accent colour, count included:
-   a grey number inside an accent sentence reads as two different things. */
+/* A long name wears an ellipsis, as the nav labels do: the row keeps one
+   line, and the row's own title carries the full name for the pointer that
+   asks. */
+.nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The count wears the link's own colour: a grey number inside a coloured
+   sentence reads as two different things. */
 .nav-count { color: inherit; font-size: 13px; }
-/* The mockup's "All agents" sits flush under the last agent, like every
-   other row in the fold: no margin of its own. */
-.nav-all { display: block; margin-top: 0; color: var(--accent); font-size: 13px; }
+/* "All agents" is a quiet way out, not a call to action: muted at rest and
+   the accent under the pointer or the keyboard's focus, as the user asked.
+   It sits flush under the last agent, like every other row in the fold,
+   and only shows while agents are left out of the fold. */
+.nav-all { display: block; margin-top: 0; color: var(--muted); font-size: 13px; }
+.nav-all:hover, .nav-all:focus-visible { color: var(--accent); }
 /* inline-block so a dot also works in a running line of text, not only in
    a flex row (components.js puts them in sentences). */
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; vertical-align: middle; background: var(--idle); }
@@ -394,7 +398,15 @@ main:has(.agent-split) { max-width: 1500px; container-type: inline-size; contain
 .agent-log summary { cursor: pointer; color: var(--muted); }
 .agent-log .console { margin-top: 0.5rem; }
 .agent-asks:empty { display: none; }
-@container page (max-width: 60rem) {
+/* The side column stacks under the conversation only where the page is too
+   narrow to hold both: the 1280px window - the width the pages are drawn
+   and measured at - gives the page 953px of content, so a 960px breakpoint
+   would stack the column at exactly that width and the page would read as
+   full width with its facts gone. 56rem is the breakpoint the sessions
+   split wears for the same trade (a list or a column beside the
+   conversation); below it the column stacks, and on a phone the Details
+   button opens it as a sheet. */
+@container page (max-width: 56rem) {
   .agent-split { grid-template-columns: minmax(0, 1fr); }
 }
 /* The settings cards: one sentence each, so an advanced page says what it
@@ -474,14 +486,58 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .harnesses-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
-.agents-root .tabs, .models-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .harnesses-root .page-head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
+.agents-root .tabs, .models-root .tabs, .harnesses-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
 .models-root .table-search { flex: 0 1 300px; }
+/* The Harnesses page: the catalogue list and the harness detail. The detail
+   sets a form beside a "what it may do" card; the blue info box is the hint
+   style the design names. One rule for the whole UI: the dark face keeps the
+   callout blue, the light face gets a pale blue that sits on a white page. */
+.info-box { background: #17203a; border: 1px solid #2c3d6b; border-radius: 12px; padding: 14px 18px; color: #c9cbd1; font-size: 13px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.info-box b { color: #e6e7ea; font-size: 14px; }
+[data-theme="light"] .info-box { background: #eef3ff; border-color: #c7d6fb; color: #1d2b4f; }
+[data-theme="light"] .info-box b { color: #0f1a33; }
+[data-theme="light"] .info-box a { color: #2456d6; }
+.harnesses-name { display: flex; flex-direction: column; gap: 2px; }
+/* The by-line sits right under the name, as the mockup draws it: the .small
+   margin would push it a third of a line lower. */
+.harnesses-name .small { margin: 0; }
+/* The version column wears the table's own weight: the mockup writes it in
+   ordinary words, not in bold. */
+.harnesses-versions { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 400; }
+/* The mockup's rows are tighter than the system table's: 8 px of vertical
+   padding per cell, so a row stands about 59 px tall as the mockup draws it. */
+.harnesses-root .table-wrap table.list-table td { padding-block: 8px; }
+/* A runner behind the newest version: the amber line the mockup draws, so
+   "update ready" reads at a glance and the newest needs no colour. */
+.harnesses-behind { color: #f0b45a; }
+/* The versions card's table runs flush to the card's edges under the head
+   rule: the card is the frame, the table wears none of its own. */
+.harnesses-root .card > .table-wrap { margin: 0 -18px -16px; }
+/* A disabled link-button keeps the link's shape but not the link's colour. */
+.link-button[disabled] { color: var(--muted); cursor: default; }
+/* The mockup's card heads sit flush at the card's top edge with a rule
+   under them, in ordinary words at the body's size, not small caps. */
+.harnesses-root .card > .card-head { margin: -16px -18px 16px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.harnesses-root .card-head h2 { margin: 0; font-size: 16px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.harnesses-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+.harnesses-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+/* The mockup's page title is the page's loudest word: 28 px bold, and the
+   meta line under it carries a tight middle dot, not the wide one the
+   agent pages space their items with. */
+.harnesses-root .agent-head-main h1 { font-size: 28px; font-weight: 700; }
+.harnesses-root .agent-meta { gap: 6px; }
+.harnesses-root .agent-meta .meta-item::before { margin-right: 6px; }
+/* The aside card wears no head rule: its title, then the risk line, then
+   the bullets, as the mockup draws them. */
+.harnesses-root aside.card > h2 { margin: 0 0 8px; font-size: 16px; }
+.harnesses-root .risk-line { margin: 0 0 14px; }
+@media (max-width: 900px) { .harnesses-cols { grid-template-columns: minmax(0, 1fr); } }
 .page-head { margin: 0 0 1rem; }
 .page-head h1 { margin: 0 0 0.25rem; }
 .page-blurb { margin: 0; color: var(--muted); }
@@ -494,6 +550,13 @@ a.card:hover { border-color: var(--muted); }
 .stat small { display: block; color: var(--muted); font-size: 12px; line-height: 20px; }
 .stat b { display: block; margin: 2px 0; font-size: 24px; }
 .stat .stat-sub { text-transform: none; letter-spacing: 0; font-size: 12px; line-height: 20px; }
+/* A stat card that leads somewhere wears the affordance: the hand, the
+   hover tint, and the ring a keyboard gets. The link wears no accent
+   colour and no underline - the card is a card, and the number on it is
+   the thing to read. A card that is only information stays plain. */
+.stat.stat-click { cursor: pointer; color: inherit; text-decoration: none; }
+.stat.stat-click:hover { background: var(--hover); }
+.stat.stat-click:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Tabs are the mockup's underline row; the active tab is the one the page
    picked, and every tab strip in the app wears this (components.js and the
    pages that grew their own before it). */
@@ -531,6 +594,8 @@ a.card:hover { border-color: var(--muted); }
   border: 1px solid var(--border); border-radius: 999px; font-size: 12px; color: var(--muted); }
 .pill.ok { color: var(--good); }
 .pill.warn { color: var(--warning); }
+/* A word in amber inside a sentence: the legend's "older version". */
+.text-warn { color: var(--warning); }
 .pill.bad { color: var(--critical); }
 .pill.info { color: var(--accent); }
 .pill.mute { color: var(--muted); }
@@ -675,12 +740,39 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    Enter and Space and aria-expanded says which way the group is. The rest
    of the row folds it too, for the mouse. */
 .table-wrap table.list-table tr.grp-row .grp-toggle { display: inline-flex; align-items: center; gap: 6px;
-  background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; text-align: left; }
+  background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; text-align: left;
+  max-width: 100%; }
+/* The head is one line: its pieces sit in a row and the address is the one
+   that gives way (it ellipsizes, the whole address in its title), so the
+   name, the chip and the actions never collide with it, however narrow the
+   row is. The pieces keep their spacing from the row's gap, not from a
+   margin each wore as inline text. */
+.table-wrap table.list-table tr.grp-row .grp-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.table-wrap table.list-table tr.grp-row .grp-head > b,
+.table-wrap table.list-table tr.grp-row .grp-head > small:not(.grp-url),
+.table-wrap table.list-table tr.grp-row .grp-head > .grp-lock { flex: none; }
+.table-wrap table.list-table tr.grp-row .grp-head small,
+.table-wrap table.list-table tr.grp-row .grp-head .grp-lock { margin-left: 0; }
+/* The row's own actions sit absolutely at its right end and are wider
+   than the 46px the group cell reserves for them: a head that runs to the
+   content's right edge puts its chip under the reload. Rows with actions
+   reserve the actions' whole width, so the head and the actions never
+   share a pixel. */
+.table-wrap table.list-table tr.grp-row:has(.grp-act) td { padding-right: 72px; }
 .table-wrap table.list-table tr.grp-row .grp-chev { width: 12px; height: 12px; flex: none; color: var(--muted); }
 .table-wrap table.list-table tr.grp-row .grp-count { color: var(--muted); }
 /* The group's own actions sit side by side at its right end. */
 .table-wrap table.list-table tr.grp-row .grp-acts { display: inline-flex; align-items: center; gap: 2px; }
 .table-wrap table.list-table tr.grp-row .grp-reload-ico { width: 15px; height: 15px; }
+/* The group row's address gives way first: it ellipsizes and wears the
+   whole address in its title, so the chip and the reload and dots at the
+   row's right end never collide with it, however narrow the row is. The
+   pieces after the type keep their spacing from their own leading " · ",
+   not from the margin the single small line wore. */
+.table-wrap table.list-table tr.grp-row .grp-url { min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.table-wrap table.list-table tr.grp-row .grp-toggle small + small { margin-left: 0; }
+.table-wrap table.list-table tr.grp-row .grp-lock { flex: none; }
 /* The reload button spins while its connection answers. */
 .spin svg { animation: hcc-spin 0.9s linear infinite; }
 @keyframes hcc-spin { to { transform: rotate(360deg); } }
@@ -690,9 +782,17 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
   background: rgba(234, 179, 8, 0.13); color: var(--warning); }
 .table-wrap table.list-table tbody tr.dim { opacity: 0.55; }
 /* The connection a model sits at, as a small bordered chip: the name is
-   the chip's whole content, and a long name wraps inside it. */
+   the chip's whole content and stays on one line - a name broken
+   mid-word ("mlx-/server") reads as damage, not as a long name. The
+   column's width gives the chip its room; the model column takes the
+   slack. */
 .prov { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--border);
-  border-radius: 6px; padding: 1px 7px; color: var(--muted); overflow-wrap: anywhere; }
+  border-radius: 6px; padding: 1px 7px; color: var(--muted); white-space: nowrap; max-width: 100%; }
+/* A connection name longer than its column ellipsizes inside the chip,
+   and the chip wears the whole name in its title (models.js). The cap
+   is what lets the column shrink: a nowrap name without one keeps the
+   table's whole width to itself and pushes the model name out. */
+.prov .prov-name { min-width: 0; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The price column (ADR-0030): the cell wears a hover hint that it can be
    clicked, and clicking it opens the editor as a card anchored under the
    cell. The card is absolutely placed against the page section (the
@@ -700,7 +800,8 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    its height; the hover hint stops while the editor is open, or the cell
    would sit in a hover band. The number spinners go: the two boxes are
    typed into, not spun. */
-.price-cell { display: inline-block; cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; }
+.price-cell { display: inline-block; cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px;
+  white-space: nowrap; }
 .price-cell:hover:not(:has(.price-pop)) { background: var(--hover); }
 .models-root { position: relative; }
 .price-pop { position: absolute; z-index: 30; display: inline-flex; flex-direction: column; gap: 6px;
@@ -714,17 +815,68 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
 /* The model cell: the name and, beside it, the server's quiet word for
    what the model is (the "capabilities" hint chip). The chip is a label,
    never a control: it hides and switches nothing. */
-.model-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.model-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: normal; }
+/* The model name may wrap only after its "/": the parts wear nowrap and
+   the <wbr> between them is the only break (models.js modelNameParts).
+   A break at a hyphen cuts "Qwen4-35B-A3B-MLX-Serve-8bit" in half and
+   reads as damage. */
+.model-cell .np { white-space: nowrap; }
 /* The capabilities hint as a quiet tag: the lock's own size, shape and
    muted grey, on a subtle ground - never a bordered box that reads as a
    button to press. */
 .kind-chip { color: var(--muted); font-size: 11px; padding: 1px 7px; border-radius: 6px;
   background: var(--badge-bg); border: 0; flex: none; white-space: nowrap; }
-/* The switch column keeps a fixed width so its header wraps to at most
-   two lines and the table stays as wide as it was at 1280; the switch
-   sits centred under it. */
-.list-table th.col-show, .list-table td.col-show { width: 120px; }
+/* The switch column keeps a fixed width so the room the model name
+   needs stays free; its head reads "In picker" and fits on one line at
+   90px, and the switch sits centred under it. */
+.list-table th.col-show, .list-table td.col-show { width: 90px; }
 .list-table td.col-show { text-align: center; }
+/* The connection chip, the price's sentence and the used-by count wear
+   one line each: at 1280 the table has room for them beside the model
+   name, and a chip broken mid-name, a price on three lines or a count
+   on two reads as damage. The model column takes the slack. The count's
+   own nowrap rides on its span (.nowrap): the Credentials page's "Used
+   as" column owns .col-used with a min-width of its own, and the cell
+   rule wears break-word, so a width here would not keep the words. */
+.list-table th.col-conn, .list-table td.col-conn { width: 140px; }
+.list-table th.col-price, .list-table td.col-price { width: 210px; }
+.list-table th.col-count, .list-table td.col-count { width: 80px; }
+.list-table th.col-state, .list-table td.col-state { width: 110px; }
+/* The model name is the most important cell in the row: the column
+   keeps at least 300px at 1280 and takes whatever the other columns
+   leave, so a long name wraps at most after its "/". */
+.models-root .list-table th:first-child, .models-root .list-table td:first-child { min-width: 300px; }
+/* The switch head wears one line: "In picker" at the column's width
+   would otherwise break into two lines and read as a broken head. The
+   other heads fit on one line at their columns' widths without it, and
+   a nowrap there would only push the table past 1280. */
+.models-root .list-table th.col-show { white-space: nowrap; }
+/* The models table wears tighter side padding than the default (the
+   runs and schedules tables do the same): six columns at 1280 need the
+   pixels, and ten a side still reads as air. */
+.models-root .table-wrap table.list-table th,
+.models-root .table-wrap table.list-table td { padding-inline: 10px; }
+/* Below about 1100px the Models table drops its Connection column: the
+   chip repeats the group header the row sits under, so hiding it costs
+   nothing, and the pixels go to the model name and the switch. Measured
+   at 1024 that still leaves the table 783px in a 697px box - the switch
+   column rides off-screen - so the Used-by count goes with it: the count
+   is a convenience beside the names, the switch is how a model is
+   offered, and the offer must stay reachable without scrolling. */
+@media (max-width: 1100px) {
+  .models-root .list-table th.col-conn, .models-root .list-table td.col-conn { display: none; }
+  .models-root .list-table th.col-count, .models-root .list-table td.col-count { display: none; }
+  /* Both columns gone still left 707px in a 697px box at 1024: the side
+     padding tightens to six a side, which is the air, not the content -
+     the model name keeps its column and its break after the "/". Six a
+     side is also the air the model name and the price keep between them,
+     twelve in all, which is as close as they sit. */
+  .models-root .table-wrap table.list-table th,
+  .models-root .table-wrap table.list-table td { padding-inline: 6px; }
+  /* The price's sentence may wrap to two lines below 1100: its column is
+     where the pixels come from, and a wrapped price still reads whole. */
+  .models-root .price-cell { white-space: normal; }
+}
 /* A stat value that warns (an unencrypted connection) wears the warn colour. */
 .stat b.warn { color: var(--warning); }
 .th-sort { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; background: none; border: 0;
@@ -765,7 +917,6 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    mockup does; the agents list keeps the signs for a hovered header. */
 .sorted-heads .th-sign { visibility: visible; opacity: 0.5; }
 .sorted-heads .th-sort:hover .th-sign, .sorted-heads .th-sign.on { opacity: 1; }
-.table-tools .table-trail { margin-left: auto; color: var(--muted); }
 
 /* --- the save bar (components.js): the foot of a long form, pinned to the
    bottom of the window while the form is taller than the screen. It reads
@@ -926,6 +1077,23 @@ textarea.yaml {
   width: 100%; min-height: 32rem; resize: vertical; padding: 0.75rem; border-radius: var(--radius);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); tab-size: 2;
 }
+/* The YAML view's tools above the text area: the defaults switch, the
+   download and the import. The switch's label runs across, not under the
+   global column-stacked label. */
+.yaml-tools { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.5rem; }
+/* The legend above the defaults view: one muted line, the question the
+   view raises answered before the lines are read. */
+.yaml-legend { margin: 0.25rem 0 0.5rem; }
+.yaml-def-toggle { display: inline-flex; flex-direction: row; align-items: center; gap: 0.5rem; color: var(--muted); }
+.yaml-import-err { margin: 0.25rem 0 0.5rem; }
+/* The defaults view: the text area's read-only stand-in. The lines a
+   default filled in wear the muted colour; the rest wear the text's. */
+pre.yaml-defaults {
+  width: 100%; min-height: 32rem; margin: 0; padding: 0.75rem; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  white-space: pre; overflow-x: auto; tab-size: 2;
+}
+pre.yaml-defaults .yaml-def { color: var(--muted); }
 /* The paste box: as tall as its rows, no more, so the preview under it
    stays in the window at a laptop's height. */
 textarea.paste {
@@ -980,6 +1148,11 @@ dialog .actions.sticky-foot { position: sticky; bottom: 0; background: var(--sur
   border-top: 1px solid var(--border); padding: 0.75rem 0; margin-top: 0.75rem; }
 .empty { padding: 2rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
 .warn-box { border-left: 3px solid var(--warn); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
+/* The warn box's links are in-text links, like the cards': the accent
+   colour and no underline until the hover. Without this they wear the
+   browser's own underline and blue, which is no style of this app's. */
+.warn-box a { color: var(--accent); text-decoration: none; }
+.warn-box a:hover, .warn-box a:focus-visible { text-decoration: underline; }
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 /* A field the server would refuse says so under the field, at once. */
 .field-error { color: var(--danger); font-size: 0.85rem; margin: 0.1rem 0 0; }
@@ -1067,6 +1240,25 @@ details .table-wrap { margin-top: 0.5rem; }
 td .badge { margin-left: 0.4rem; }
 @media (max-width: 480px) { .form-stack .row { grid-template-columns: 1fr; } }
 .card td.actions { margin-top: 0; }
+
+/* The remote form (Devices > Remote access): an on/off switch over two
+   rows of fields - Host | Port | Names, then cert | key - and the typed
+   names worn as chips. Each row is a grid that collapses to one column on
+   a narrow screen, the way .form-stack .row does. */
+.remote-toggle { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.9rem; }
+.remote-row { display: grid; gap: 0.75rem; }
+.remote-row.r3 { grid-template-columns: minmax(0, 1fr) minmax(0, 7rem) minmax(0, 1.5fr); }
+.remote-row.r2 { grid-template-columns: 1fr 1fr; }
+.remote-names { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.name-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.name-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%;
+  padding: 2px 4px 2px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: var(--text); font-size: 13px; }
+.name-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name-chip-x { border: 0; background: none; color: var(--muted); cursor: pointer;
+  padding: 0 4px; font-size: 15px; line-height: 1; }
+.name-chip-x:hover { color: var(--text); }
+@media (max-width: 640px) { .remote-row.r3, .remote-row.r2 { grid-template-columns: 1fr; } }
 
 /* Harness editor: Form / YAML tabs (styled with .tabs/.tab above) and form
    sections. */
@@ -1244,6 +1436,49 @@ dialog .form-stack > p.note { margin: 0; }
 @container page (max-width: 75rem) { .session { grid-template-columns: 1fr; } }
 .session-side .facts { margin: 0; }
 .session-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; max-height: 60vh; overflow-y: auto; overflow-x: hidden; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+/* The sign of life while the turn runs and nothing has been said yet: the
+   dots pulse so the row never looks stalled, beside a timer that ticks. */
+.session-working { margin: 0; }
+.working-dots { display: inline-block; animation: hcc-pulse 1.4s ease-in-out infinite; }
+/* A turn stuck in its reasoning: the warning line and its way out, in the
+   waiting colour so it reads as "this needs you", not as a crash. */
+.session-stuck { margin: 0; color: var(--warn); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+/* The box's head wears its two halves at the box's width: the words left,
+   the link to the harness page right, as the mockup draws them. */
+.info-box .info-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+/* The registry box's left column stacks its two lines, as the mockup does. */
+.info-box .reg-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The update policy is one row: the label to the left of the select, as
+   the mockup draws it, not the form's stacked label above the field. */
+.info-box .policy-row { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.info-box .policy-row label { flex-direction: row; align-items: center; gap: 8px; }
+/* A link in the box wears the app's link style: accent coloured, no
+   underline until the hover, the way a link in a card reads. */
+.info-box a { text-decoration: none; }
+.info-box a:hover, .info-box a:focus-visible { text-decoration: underline; }
+/* The disclosure and its grid run the box's full width, so the override
+   field wears half the box and its placeholder reads in full. */
+.info-box .override-disclosure { width: 100%; }
+/* The field's own label wears the form's label colour, not the box's dim
+   text: it names a field, it is not a note. */
+.info-box .override-disclosure label { color: var(--text); }
+/* The override hides behind a disclosure whose face is a blue link, the
+   way every other way-in on the page reads. */
+/* The disclosure hugs its words, so the keyboard's ring wraps the text and
+   not the whole card; a mouse click leaves no ring at all. */
+.override-disclosure > summary { color: var(--accent); cursor: pointer; display: inline-block; max-width: 100%; }
+/* The inline-block face above drops the browser's own triangle, so the
+   disclosure wears the same ▸/▾ the other disclosures draw, and the open
+   one keeps 10px of air before its first field. */
+.override-disclosure > summary::before { content: "▸ "; }
+.override-disclosure[open] > summary::before { content: "▾ "; }
+.override-disclosure[open] > summary { margin-bottom: 10px; }
+.override-disclosure > summary:hover, .override-disclosure > summary:focus-visible { text-decoration: underline; }
+/* A disclosure's ring wraps its words and only for the keyboard: a mouse
+   click leaves no ring, and the ring never spans the whole card. */
+details > summary:focus { outline: none; }
+details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+@keyframes hcc-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 .session-row { border-radius: var(--radius); padding: 0.45rem 0.6rem; background: var(--badge-bg); }
 .session-row.agent { border-left: 3px solid var(--accent); }
 .session-row.message { border-left: 3px solid var(--ok); }
@@ -1331,7 +1566,7 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
    plain rule this outranked the container collapse above at every width,
    so on a phone the editable column shrank to a sliver beside the 320px
    status column. */
-@container page (min-width: 60rem) {
+@container page (min-width: 56rem) {
   .agent-split { grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
 }
 /* A tab panel is a grid item: without min-width 0 the nowrap tool lines
@@ -1349,6 +1584,10 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
 /* The model is a value, not a label: it keeps the text colour even in the
    mono face. */
 .agent-kv .mono { color: var(--text); }
+/* The model name can run long: it wears an ellipsis in the card's column and
+   the whole name in its title. min-width: 0 lets a grid item shrink below
+   its content, which is what lets the ellipsis bite. */
+.agent-kv .agent-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-budget-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .agent-bar { height: 6px; border-radius: 4px; background: var(--border); overflow: hidden;
   margin: 6px 0 4px; }
@@ -1376,6 +1615,9 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
 .chip-cap-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 60vh; overflow-y: auto; }
 .agent-tag, .tool-tag { display: inline-block; font: 12px var(--mono); border: 1px solid var(--border);
   border-radius: 6px; padding: 1px 7px; }
+/* The package list as one plain line: muted monospace that wraps inside the
+   cell. No boxes and no cap: boxes read as tabs, and a cap hides names. */
+.tool-line { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .agent-yaml { margin: 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The conversation card: the mockup's chat and composer inside one card,
    so the card carries no padding of its own - the chat's padding is the
@@ -1399,7 +1641,9 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
 .session-bare .session-meta .session-at { margin-left: 0; }
 /* Your own words in the body face; the agent's keep the mono one. */
 .session-bare .session-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
-.session-bare .session-meta .session-who::after { content: "·"; margin: 0 4px;
+/* The dot separates the name from the clock; a row without a clock (the
+   run's prompt, in both views) wears no dangling separator. */
+.session-bare .session-meta .session-who:not(:last-child)::after { content: "·"; margin: 0 4px;
   font-weight: 400; color: var(--muted); }
 .session-bare .session-text, .session-bare .session-full { font-size: 13px; }
 /* Tool calls are one compact grey line: the glyph the mockup writes, the
@@ -1685,6 +1929,13 @@ a.agents-open {
   cursor: pointer;
   padding: 0;
 }
+/* The filter list is pinned to the window and placed from its chip's
+   rectangle (filterChip in components.js): the table's wrapper scrolls
+   sideways for a wide table, and an overflow box clips an absolutely
+   positioned child - the list wore a scrollbar of its own and the last
+   choice was cut in half. The chip's width rides in as the minimum, so
+   the base rule's viewport-wide minimum does not apply to it. */
+.model-pop.filter-pop { position: fixed; min-width: 0; }
 .model-pop {
   position: absolute;
   top: calc(100% + 0.3rem);
@@ -1766,10 +2017,12 @@ a.agents-open {
 .card-link { font-size: 12px; font-weight: 500; color: var(--accent); text-decoration: none; flex: none; }
 .card-link:hover { text-decoration: underline; }
 
-/* One waiting agent per row: the name, the reason, and the decision at the
-   right, as the mockup has it. */
+/* One waiting agent per row: the dot, then the name and the reason beside
+   it, and the decision at the right, as the mockup has it. The row is not
+   spread apart - a dot alone at the far left with the name floating in the
+   middle reads as two unrelated things. */
 .home-wait-row {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center;
   gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border);
 }
 .home-wait-row:last-child { border-bottom: 0; }
@@ -1777,7 +2030,9 @@ a.agents-open {
    dot already says why it waits. (.card a would otherwise paint it accent.) */
 .home-wait-row .home-wait-name { font-weight: 650; color: var(--text); text-decoration: none; }
 .home-wait-row .home-wait-name:hover { text-decoration: underline; }
-.home-wait-text { min-width: 0; }
+/* The text takes the room between the dot and the decision, so the dot sits
+   right before the name and End stays at the right edge. */
+.home-wait-text { flex: 1; min-width: 0; }
 .home-wait-text p { margin: 0.15rem 0 0; font-size: 0.82rem; }
 
 /* The two numbers of today, side by side, with the curve under them. */
@@ -2262,6 +2517,27 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .runner-problem.bad { color: var(--critical); }
 .runner-problem.warn { color: var(--warning); }
 .runner-problem.mute { color: var(--muted); }
+/* The kill switch's banner: while any runner refuses new jobs, every page
+   says so above its content, and the way back sits beside the words. It
+   wears the danger edge the error boxes wear: a stopped fleet is the one
+   state no page may hide. */
+.kill-banner { display: flex; align-items: center; gap: 0.5rem 0.75rem; flex-wrap: wrap;
+  border: 1px solid var(--danger); border-left-width: 3px; border-radius: var(--radius);
+  background: var(--badge-bg); padding: 0.5rem 0.75rem; }
+.kill-banner-line { margin: 0; font-weight: 600; }
+.kill-banner .actions { display: flex; gap: 0.5rem; margin-left: auto; }
+.kill-banner .actions .button { padding: 4px 12px; }
+/* The stopped runner's way back, worn beside its red words in the row:
+   smaller than a row's own press targets, because the row is a link and
+   the button must not swallow the row's click on the way past. */
+.row-resume { margin-left: 8px; padding: 2px 10px; font-size: 12px; white-space: nowrap; }
+/* The Resume all dialog's checkbox row: the box and its words on one line,
+   the schedule list under the words in the muted face. */
+.check-row { display: flex; flex-direction: row; align-items: baseline; gap: 0.5rem; }
+.check-row input { flex: none; }
+/* The schedule names flow on inside the checkbox's own sentence, so the
+   colon never dangles at the start of a line however long the list is. */
+.check-list { font-size: 0.85rem; }
 /* The Tools list: a mirror that is not answering, or only partly, wears the
    same red a problem wears everywhere else. */
 .mirror-bad { color: var(--critical); }
@@ -2294,6 +2570,33 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 @media (max-width: 700px) {
   .field { grid-template-columns: 1fr; gap: 6px; }
   .field input, .field-val { width: 100%; justify-self: stretch; }
+}
+/* The preferences page: the rows wear the same .field grid, but their
+   controls are not all 120px inputs. A select needs the width of its
+   words (and gives up its own border inside the .field-val box, the way
+   an input does); the time zone is a filter over a list, a column of its
+   own; and the notices switch must not inherit the plain input's 120px -
+   .field input comes later in this file than input.switch and would win
+   the tie. These rules sit after .field's own for the same reason. */
+.prefs-root .field-val { width: auto; min-width: 12rem; max-width: 22rem; }
+.prefs-root .field-val select { border: 0; background: none; padding: 7px 0; width: 100%; min-width: 0; }
+.prefs-root .field input.switch { width: 2.4rem; }
+/* The zone column wears the same width as every other control in the
+   cards (the .field-val box), filter box included: one width across the
+   page, not a narrower column for the one compound control. */
+.prefs-root .zone-pick { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 22rem; justify-self: start; }
+/* The filter box and the list are the zone row's own controls: the plain
+   .field input rule (120px) must not shrink the filter to a stub. */
+.prefs-root .zone-pick input, .prefs-root .zone-pick select { width: 100%; }
+/* The event checkboxes line up under the control column: the .field grid
+   is 220px plus its 16px gap. */
+.prefs-root .pref-notices { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 4px 236px; }
+/* The global label is a column (name over field); a checkbox label is a
+   row, the way label.check wears it. */
+.prefs-root .pref-check { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+.prefs-example { margin: 2px 0 10px; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  .prefs-root .pref-notices { padding-left: 0; }
 }
 .card-title .card-why { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
 /* The runner page's mockup writes its section heads in ordinary words at
@@ -2442,8 +2745,30 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 /* The runner copies of a secret: the name as a chip, its state, and the
    button that brings an older copy up to date - one pair per runner, in a
    wrapping row so a runner with many copies still reads top-down. */
-.run-copies { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
-.run-copy { display: inline-flex; align-items: center; gap: 6px; }
+/* One chip per runner copy, whole at the wrap: a chip never breaks inside,
+   and the chips wrap as units with a 6 px gap between them. */
+.run-copies { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.run-copy { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* The secrets table fits its card at every width: the columns are fixed
+   fractions and the long cells wrap, so at 1024 nothing is cut off and no
+   sideways scroll appears (the Updated column and the dots were). */
+.credentials-root .table-wrap table.list-table { table-layout: fixed; }
+.credentials-root .table-wrap table.list-table th.col-used,
+.credentials-root .table-wrap table.list-table td.col-used { width: 22%; }
+.credentials-root .table-wrap table.list-table th.detail,
+.credentials-root .table-wrap table.list-table td.detail { width: 34%; }
+.credentials-root .table-wrap table.list-table th.nowrap,
+.credentials-root .table-wrap table.list-table td.nowrap { width: 14%; white-space: normal; }
+.credentials-root .table-wrap table.list-table th.cell-act,
+.credentials-root .table-wrap table.list-table td.cell-act { width: 6%; padding-left: 12px; }
 /* The card under the secrets table appears only when a runner holds a
    secret this page does not; the air above it is the column's own. */
 .runner-box:not(:empty) { margin-top: 20px; }
+
+/* The building state's thin indeterminate bar: a long build reads as
+   moving while the phase text says where it is. */
+.update-bar { height: 3px; margin-top: 5px; border-radius: 2px; overflow: hidden;
+  background: color-mix(in srgb, var(--pill-warn-ink) 22%, transparent); }
+.update-bar > span { display: block; height: 100%; width: 40%; border-radius: 2px;
+  background: var(--pill-warn-ink); animation: update-slide 1.3s ease-in-out infinite; }
+@keyframes update-slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }

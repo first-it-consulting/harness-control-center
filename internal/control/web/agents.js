@@ -8,7 +8,7 @@
 
 import { byProblem, dot, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
 import { agentState, why } from "./states.js";
-import { relTime } from "./format.js";
+import { fmtCompact, listTime, listTimeTip, money } from "./format.js";
 import { makeAgentRunner } from "./agent.js";
 import { deleteAgent } from "./harness-form.js";
 import { runsURL } from "./runs.js";
@@ -57,7 +57,7 @@ export function lastRun(a) {
 
 function tokensWord(n) {
   if (!n) return "0";
-  return n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
+  return fmtCompact(n);
 }
 
 // needsYouSubline says what the "Needs you" figure counts, in words: the
@@ -81,7 +81,7 @@ function needsYouSubline(needs, approvals) {
 }
 
 export function agentsView(deps, opts) {
-  const { h, api, fmtTime, say, fail, crumb, remote, confirmRun } = deps;
+  const { h, api, fmtTime, fmtWhen, say, fail, crumb, remote, confirmRun, refreshSidebar } = deps;
   const root = opts.root;
   // The blocks stack with air between them, as Home's do: the page owns
   // that stack inside its wrapper.
@@ -114,7 +114,7 @@ export function agentsView(deps, opts) {
       {
         label: "Run now", icon: "play",
         fn: () => makeAgentRunner({
-          api, say, fail, harness: a.name, remote, confirmRun,
+          api, say, fail, harness: a.name, remote, confirmRun, fmtWhen, refreshSidebar,
           // The runner the list last saw this agent on, if any: the same
           // "where it runs now" the agent page reads from its own job.
           getKnown: () => (a.job && a.runner ? { runner: a.runner } : null),
@@ -185,7 +185,8 @@ export function agentsView(deps, opts) {
       },
       {
         key: "used", label: "Last used",
-        render: (a) => h("span", { class: "nowrap" }, relTime(a.lastEvent || a.finished, fmtTime)),
+        render: (a) => h("span", { class: "nowrap", title: listTimeTip(a.lastEvent || a.finished) || undefined },
+          listTime(a.lastEvent || a.finished)),
       },
       { key: "menu", label: "", cls: "cell-act", render: menu },
     ],
@@ -257,7 +258,7 @@ export function agentsView(deps, opts) {
       {
         label: "Tokens today", value: tokensWord(today && today.tokens),
         sub: today && today.known
-          ? "$" + today.costUSD.toFixed(2) + " spent"
+          ? money(today.costUSD) + " spent"
           : "a model has no price",
       },
     ]));

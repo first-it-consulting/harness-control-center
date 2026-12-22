@@ -172,9 +172,9 @@ func (e *Engine) Risk() (Risk, []string) {
 	// credential cross someone else's network in the open.
 	if modelPrivate {
 		if modelScheme == "http" {
-			say("its model is on your own network, unencrypted (http)")
+			say("has its model on your own network, unencrypted (http)")
 		} else {
-			say("its model is on your own network")
+			say("has its model on your own network")
 		}
 	}
 	if modelScheme == "http" && !modelPrivate {
@@ -226,7 +226,7 @@ func rateMCPServer(srv spec.MCPServer, rate func(Risk, string), say func(string)
 			// gate would promise a filter that does not run (the spec
 			// refuses both): the whole toolset is open. Worth saying; it
 			// adds no score of its own.
-			say("the agent may call every tool it offers (SSE cannot be filtered)")
+			say("may call every tool the server offers (SSE cannot be filtered)")
 		}
 	case "stdio":
 		rateStdioMCPServer(srv, rate, say)
@@ -285,10 +285,10 @@ func rateStdioMCPServer(srv spec.MCPServer, rate func(Risk, string), _ func(stri
 		rate(RiskMedium, fmt.Sprintf("holds your secret %s; it could send it to %s", secret, strings.Join(reach, ", ")))
 	}
 	for _, h := range wildcard {
-		rate(RiskMedium, fmt.Sprintf("the MCP server %s may reach %s", srv.Name, describeEgress(h, nil)))
+		rate(RiskMedium, fmt.Sprintf("can reach %s through the MCP server %s", describeEgress(h, nil), srv.Name))
 	}
 	if len(named) > 0 {
-		rate(RiskLow, fmt.Sprintf("the MCP server %s may reach %s", srv.Name, strings.Join(named, ", ")))
+		rate(RiskLow, fmt.Sprintf("can reach %s through the MCP server %s", strings.Join(named, ", "), srv.Name))
 	}
 	if hasPkg {
 		if pkg.Pinned {
@@ -332,6 +332,16 @@ func isPrivateHost(host string) bool {
 	return spec.IsPrivateName(strings.ToLower(host))
 }
 
+// HarnessDisplayName is a harness's name as a person reads it: the runtime
+// key ("claude-code") becomes the product name ("Claude Code"). An unknown
+// runtime is shown as it is, never guessed.
+func HarnessDisplayName(name string) string {
+	if name == spec.RuntimeClaudeCode {
+		return "Claude Code"
+	}
+	return name
+}
+
 // Explain describes in plain language what the harness can do. It is
 // shown to the user before every start and must stay understandable
 // for someone who has never read the spec.
@@ -361,8 +371,11 @@ func (e *Engine) Explain() []string {
 		if m.MaxOutputTokens > 0 {
 			line += " Each answer is at most " + groupDigits(int64(m.MaxOutputTokens)) + " tokens long."
 		}
-		if m.ThinkingTokens > 0 {
-			line += " It may think for up to " + groupDigits(int64(m.ThinkingTokens)) + " tokens per answer (they count toward the budget)."
+		switch {
+		case m.ThinkingTokens > 0:
+			line += " It may think for up to " + groupDigits(int64(m.ThinkingTokens)) + " tokens per answer, a limit " + HarnessDisplayName(s.Runtime) + " applies (they count toward the budget)."
+		default:
+			line += " It may think as much as " + HarnessDisplayName(s.Runtime) + " decides (they count toward the budget)."
 		}
 		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
 			line += " UNENCRYPTED: prompts, code and the credential cross the network in clear text."

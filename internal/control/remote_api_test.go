@@ -192,6 +192,53 @@ func TestRemoteOnOff(t *testing.T) {
 	}
 }
 
+// TestRemoteOffKeepsTheAddress pins the switch's other half: turning the
+// listener off stops it but keeps the address in the config, so turning it
+// back on comes up on the same address and port instead of a default.
+func TestRemoteOffKeepsTheAddress(t *testing.T) {
+	ts := newTestServer(t)
+	on := map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"hcc.test"}}
+	if code := ts.do("PUT", "/api/remote", on, nil); code != 200 {
+		t.Fatalf("PUT on: %d", code)
+	}
+	var out struct {
+		Listen  string `json:"listen"`
+		Running bool   `json:"running"`
+		Off     bool   `json:"off"`
+	}
+	ts.do("GET", "/api/remote", nil, &out)
+	if !out.Running || out.Off {
+		t.Fatalf("after on: %+v", out)
+	}
+	// Off: the listener stops, the address stays in the file.
+	off := map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"hcc.test"}, "off": true}
+	if code := ts.do("PUT", "/api/remote", off, nil); code != 200 {
+		t.Fatalf("PUT off: %d", code)
+	}
+	ts.do("GET", "/api/remote", nil, &out)
+	if out.Running {
+		t.Error("the listener kept running after off")
+	}
+	if !out.Off || out.Listen != "127.0.0.1:0" {
+		t.Errorf("off did not keep the address: %+v", out)
+	}
+	data, err := os.ReadFile(filepath.Join(ts.dir, "control.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "listen: 127.0.0.1:0") {
+		t.Errorf("control.yaml lost the address while off:\n%s", data)
+	}
+	// On again: the kept address comes back up.
+	if code := ts.do("PUT", "/api/remote", on, nil); code != 200 {
+		t.Fatalf("PUT on again: %d", code)
+	}
+	ts.do("GET", "/api/remote", nil, &out)
+	if !out.Running || out.Off {
+		t.Errorf("on again did not restart on the kept address: %+v", out)
+	}
+}
+
 func TestRemoteBadSettings(t *testing.T) {
 	ts := newTestServer(t)
 	if code := ts.do("PUT", "/api/remote", map[string]any{"listen": "hcc:7443"}, nil); code != 400 {

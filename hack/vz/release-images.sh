@@ -34,7 +34,7 @@ fetch "$ALPINE_URL" "sha256:$ALPINE_SHA256" "$CACHE/alpine-minirootfs-$ALPINE_VE
 echo "== hcc-guest (linux/arm64)"
 (cd "$REPO" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o "$CACHE/hcc-guest-linux-arm64" ./cmd/hcc-guest)
 
-echo "== building in $BUILDER"
+echo "== building in ${BUILDER%@*}"
 docker run --rm --platform linux/arm64 \
 	-v "$REPO/deploy/images:/src/images:ro" \
 	-v "$HERE/build-in-container.sh:/src/build.sh:ro" \

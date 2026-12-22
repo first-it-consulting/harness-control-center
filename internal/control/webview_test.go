@@ -51,6 +51,43 @@ func runViewTest(t *testing.T, body string, files map[string]string) {
 	}
 }
 
+// TestWebModulesParse checks every embedded module parses. The view tests
+// below load the modules they exercise, so a syntax error in a file no view
+// test imports - or in one they import only as text - reaches a browser and
+// blanks the whole app: the module never runs, the page stays empty, and
+// nothing in the console says why. node is the browser's own parser here;
+// without it the test skips, as the rest of this file does.
+func TestWebModulesParse(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed; the web views are only checked in the browser")
+	}
+	dir := t.TempDir()
+	files, err := filepath.Glob(filepath.Join("web", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no web modules found")
+	}
+	for _, f := range files {
+		base := strings.TrimSuffix(filepath.Base(f), ".js")
+		// node decides the module kind from the extension, and a bare
+		// ".js" is read as CommonJS, where import is a syntax error.
+		mjs := filepath.Join(dir, base+".mjs")
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mjs, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(node, "--check", mjs).CombinedOutput(); err != nil {
+			t.Errorf("%s does not parse: %v\n%s", f, err, out)
+		}
+	}
+}
+
 // TestShellSidebar checks the shell: the four places, the agents area, the
 // kill switch in the sidebar and - because a control hidden behind a menu
 // is not an emergency control - another one outside the menu on a narrow
@@ -82,13 +119,16 @@ const views = {
   agent: (r, j, s) => calls.push("agent " + r + " " + j + " " + s),
   job: (r, j) => calls.push("job " + r + " " + j),
   harness: (n) => calls.push("harness " + n),
+  harnesses: (n, t) => calls.push("harnesses " + n + " " + t),
   runner: (n, t) => calls.push("runner " + n + " " + t),
   tools: (t) => calls.push("tools " + t),
+  devices: (t) => calls.push("devices " + t),
   mcpServers: () => calls.push("mcpServers"),
   mcpServer: (n, t) => calls.push("mcpServer " + n + " " + t),
   usage: () => calls.push("usage"),
   sessions: (r, j) => calls.push("sessions " + r + " " + j),
   signinSettings: () => calls.push("signinSettings"),
+  preferences: () => calls.push("preferences"),
   notFound: () => calls.push("notFound"),
 };
 const at = (hash) => { calls.length = 0; resolveRoute(hash, views); return calls.join(";"); };
@@ -108,14 +148,22 @@ eq(at("#/runs"), "runs ", "runs without a filter");
 eq(at("#/runs/failed"), "runs failed", "runs with a filter");
 eq(at("#/new"), "harness ", "a new harness");
 eq(at("#/harness/abc"), "harness abc", "a named harness");
+eq(at("#/harnesses"), "harnesses undefined undefined", "the harnesses list");
+eq(at("#/harnesses/claude-code"), "harnesses claude-code undefined", "a harness's page");
+eq(at("#/harnesses/claude-code/versions"), "harnesses claude-code versions", "a harness tab deep link");
 eq(at("#/runner/local"), "runner local undefined", "a runner");
 eq(at("#/runner/local/images"), "runner local images", "a runner's tab");
 eq(at("#/tools"), "tools undefined", "the tools page");
 eq(at("#/tools/sets"), "tools sets", "the tools sets tab");
+// The Devices page's tab rides in the address too: a bare #/devices carries
+// no tab (the page opens Remote access), and #/devices/paired names it.
+eq(at("#/devices"), "devices undefined", "the devices page");
+eq(at("#/devices/paired"), "devices paired", "the devices paired tab");
 eq(at("#/mcp-servers"), "mcpServers", "the MCP servers list");
 eq(at("#/mcp-server/github"), "mcpServer github undefined", "an MCP server");
 eq(at("#/mcp-server/github/tools"), "mcpServer github tools", "an MCP server's tab");
 eq(at("#/signin-settings"), "signinSettings", "the sign-in settings page");
+eq(at("#/account-preferences"), "preferences", "the preferences page");
 eq(at("#/account-security"), "redirect #/signin-settings", "the account-security alias");
 // The front pages that moved redirect instead of rendering.
 eq(at("#/dashboard"), "usage", "the dashboard route");
@@ -129,22 +177,44 @@ eq(at("#/toString"), "notFound", "a prototype name");
 eq(at("#/hasOwnProperty"), "notFound", "another prototype name");
 eq(at("#/nope/deep/thing"), "notFound", "an unknown page");
 eq(at("#/%%/"), "notFound", "an undecodable part");
-// The breadcrumb names the page, with the sidebar's group in front when the
-// route lives in one. The bare address - and home - is the word Home alone,
-// as the mockup draws it; an unknown address keeps the product's name.
+// The breadcrumb names the page. A page that is itself a sidebar item
+// wears its own name alone - a group in front of it would name the
+// sidebar's header, not a way back. A detail page walks back through its
+// group and its list: Setup › Runners › r1. The bare address - and home -
+// is the word Home alone, as the mockup draws it; an unknown address keeps
+// the product's name.
 const cr = (parts) => crumbFor(parts).map((c) => c.label).join(" › ");
 eq(cr([""]), "Home", "the bare address's crumb");
 eq(cr(["home"]), "Home", "the home address's crumb");
-eq(cr(["runners"]), "Setup › Runners", "a setup page's crumb");
+eq(cr(["agents"]), "Agents", "the agents list wears its own name");
+eq(cr(["schedules"]), "Schedules", "the schedules page wears its own name");
+eq(cr(["runs"]), "Runs", "the runs page wears its own name");
+eq(cr(["dashboard"]), "Dashboard", "the dashboard wears its own name");
+eq(cr(["job", "r1", "job-1"]), "Runs › job-1", "a run's crumb names the run");
+eq(cr(["sessions", "r1", "job-1"]), "Runs › job-1", "the old session address wears the run's crumb");
+eq(cr(["job", "r1"]), "Runs", "a run address without a run wears the list");
+eq(cr(["runners"]), "Runners", "a setup page's crumb");
 eq(cr(["agent", "r1"]), "Agents › r1", "an agent page's crumb names the agent");
 eq(cr(["runner", "r1"]), "Setup › Runners › r1", "a runner page's crumb names the runner");
-eq(cr(["mcp-servers"]), "Setup › MCP servers", "the MCP list's crumb");
+eq(cr(["mcp-servers"]), "MCP servers", "the MCP list wears its own name");
 eq(cr(["mcp-server", "github"]), "Setup › MCP servers › github", "an MCP server's crumb names it");
 eq(cr(["mcp-server", "github", "tools"]), "Setup › MCP servers › github", "the tab stays out of the crumb");
-eq(cr(["agent"]), "Agents › Agent", "an agent address without a name keeps the word");
-eq(cr(["devices"]), "Account › Devices", "the account's crumb");
-eq(cr(["signin-settings"]), "Account › Password & sessions", "the password page's crumb");
-eq(cr(["nope"]), "Harness Control Center", "an unknown address's crumb");
+eq(cr(["agent"]), "Agents", "an agent address without a name wears the list's crumb");
+eq(cr(["devices"]), "Devices", "the account's pages wear their own names");
+eq(cr(["signin-settings"]), "Password & sessions", "the password page's crumb");
+eq(cr(["account-preferences"]), "Preferences", "the preferences page's crumb");
+eq(cr(["harness"]), "Agents › New agent", "the new editor's crumb");
+eq(cr(["new"]), "Agents › New agent", "the other new address wears the same crumb");
+eq(cr(["harness", "web-01"]), "Agents › web-01 › Edit", "the editor's crumb names the agent");
+eq(cr(["jobs"]), "Agents", "the old jobs address wears the list's crumb");
+eq(cr(["harnesses"]), "Setup › Harnesses", "the harnesses list wears its group");
+eq(cr(["harnesses", "claude-code"]), "Setup › Harnesses › claude-code", "a harness's crumb names it");
+eq(cr(["harnesses", "claude-code", "versions"]), "Setup › Harnesses › claude-code", "the tab is not in the crumb");
+eq(cr(["usage"]), "Dashboard", "the old usage address wears the dashboard's crumb");
+eq(cr(["settings"]), "Runners", "the bare settings hub wears the first setup page's crumb");
+eq(cr(["settings", "models"]), "Models", "an old settings bookmark wears its page's crumb");
+eq(cr(["account-security"]), "Password & sessions", "the alias wears the page's crumb");
+eq(cr(["nope"]), "Page not found", "an unknown address's crumb is the page's own words");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
 }
@@ -192,9 +262,10 @@ console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
-// TestShellSidebarSessionCount checks the sidebar's answer to several open
-// sessions: the count rides in muted words on the name's own line, and one
-// session - or none - wears nothing, because a single one is the dot's story.
+// TestShellSidebarSessionCount checks the sidebar's answer to open sessions:
+// the badge wears the number of things waiting for a person - approvals
+// first, then the sessions - even for a single one, because a yellow dot on
+// its own says nothing to a person who does not know what the dot means.
 func TestShellSidebarSessionCount(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
@@ -203,6 +274,7 @@ const api = async (method, path) => {
   return { agents: [
     { name: "write-me-poem", status: "needs_you", waiting: 2, target: "server:h" },
     { name: "lone", status: "needs_you", waiting: 1, target: "server:h" },
+    { name: "asked", status: "needs_you", waiting: 3, approvals: 1, target: "server:h" },
     { name: "quiet", status: "idle", target: "server:h" },
   ], errors: {} };
 };
@@ -210,36 +282,128 @@ const mount = document.createElement("body");
 const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
 await shell.refreshAgents();
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
-const rows = () => walk(mount).filter((c) => c.tagName === "a" && (c.className || "").includes("nav-agent"));
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const rows = () => walk(mount).filter((c) => c.tagName === "a" && hasClass(c, "nav-agent"));
 const row = (name) => rows().find((r) => r.textContent.includes(name));
+const badge = (r) => walk(r).find((c) => hasClass(c, "nav-badge"));
+// Two waiting sessions wear their number in the badge, and the number is
+// not repeated beside the name.
 const many = row("write-me-poem");
-if (!many || !many.textContent.includes("write-me-poem (2)")) {
-  throw new Error("the row does not count the open sessions: " + (many ? many.textContent : "no row"));
+const mb = badge(many);
+if (!mb || mb.textContent !== "2") {
+  throw new Error("two waiting sessions wear no number: " + (mb ? mb.textContent : "no badge"));
 }
-const muted = walk(many).find((c) => (c.className || "").toString().split(" ").includes("muted"));
-if (!muted) throw new Error("the count is not muted");
-if ((muted.getAttribute("title") || "") !== "2 open sessions") {
-  throw new Error("the count's tooltip says: " + muted.getAttribute("title"));
+if ((mb.getAttribute("title") || "") !== "2 open sessions waiting") {
+  throw new Error("the badge's tooltip says: " + mb.getAttribute("title"));
 }
+if (many.textContent.includes("(")) throw new Error("the number is worn twice: " + many.textContent);
+// One waiting session wears its number too: the dot alone is not an answer.
 const lone = row("lone");
-if (!lone || lone.textContent.includes("(")) {
-  throw new Error("one session wears a count: " + (lone ? lone.textContent : "no row"));
+const lb = badge(lone);
+if (!lb || lb.textContent !== "1") {
+  throw new Error("one waiting session wears no number: " + (lb ? lb.textContent : "no badge"));
 }
+if ((lb.getAttribute("title") || "") !== "waits for you") {
+  throw new Error("the single session's words are: " + lb.getAttribute("title"));
+}
+// The waiting row's yellow badge IS its state: the dot is already yellow,
+// so a word beside the badge would only crowd the name. The row wears no
+// state word at all; the phrase lives in the badge's title.
+const loneWord = walk(lone).find((c) => hasClass(c, "nav-state"));
+if (loneWord) throw new Error("a waiting row crowds its name with a word: " + lone.textContent);
+// Approvals take the badge - they are the sharper ask - and the waiting
+// sessions keep a muted number of their own beside the name.
+const asked = row("asked");
+const ab = badge(asked);
+if (!ab || ab.textContent !== "1") {
+  throw new Error("the approvals badge is wrong: " + (ab ? ab.textContent : "no badge"));
+}
+if ((ab.getAttribute("title") || "") !== "1 approval waiting") {
+  throw new Error("the approvals tooltip says: " + ab.getAttribute("title"));
+}
+if (!asked.textContent.includes("asked (3)")) {
+  throw new Error("the waiting sessions lost their number: " + asked.textContent);
+}
+const muted = walk(asked).find((c) => hasClass(c, "muted") && c.textContent.includes("(3)"));
+if (!muted || (muted.getAttribute("title") || "") !== "3 open sessions") {
+  throw new Error("the muted number's tooltip says: " + (muted ? muted.getAttribute("title") : "nothing"));
+}
+// An agent with nothing waiting wears no badge and no waiting word.
 const quiet = row("quiet");
-if (!quiet || quiet.textContent.includes("(")) {
-  throw new Error("no session wears a count: " + (quiet ? quiet.textContent : "no row"));
+if (badge(quiet)) throw new Error("an idle agent wears a badge: " + quiet.textContent);
+if (quiet.textContent.includes("waits")) throw new Error("an idle agent wears the waiting word: " + quiet.textContent);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
 }
+
+// TestShellSidebarPinsTheOpenAgent checks the sidebar always says where you
+// are: the agent whose page is open wears its own lit row even when the
+// fold's five recent rows would leave it out (the Tools page's agent table,
+// the palette and a deep link all open those). The pin sits above the
+// "All agents" link; an agent the library cannot name at all leaves the
+// "Agents" parent wearing the light.
+func TestShellSidebarPinsTheOpenAgent(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const AG = (name, mins) => ({ name, description: "", risk: "low", target: "server:h", status: "idle",
+  lastEvent: "2026-12-02T09:" + String(mins).padStart(2, "0") + ":00Z" });
+// Seven agents: the fold keeps the five newest, and agent-06 is the one
+// it leaves out.
+const names = ["agent-00", "agent-01", "agent-02", "agent-03", "agent-04", "agent-05", "agent-06"];
+const agents = names.map((n, i) => AG(n, 30 - i));
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const rows = () => walk(mount).filter((c) => c.tagName === "a" && hasClass(c, "nav-agent"));
+const link = () => walk(mount).find((c) => hasClass(c, "nav-all"));
+const parent = () => walk(mount).find((c) => c.getAttribute && c.getAttribute("data-nav") === "agents");
+await shell.refreshAgents();
+if (rows().length !== 5) throw new Error("the fold lists " + rows().length + " agents, want five");
+// Open the agent the fold left out: it is pinned as a lit row of its own.
+shell.setActiveNav("agent", "agent-06");
+if (rows().length !== 6) throw new Error("the open agent was not pinned: " + rows().length + " rows");
+const pinned = rows().find((r) => hasClass(r, "active"));
+if (!pinned || !pinned.textContent.includes("agent-06")) {
+  throw new Error("no lit row for the open agent: " + rows().map((r) => r.textContent).join(" / "));
+}
+// The pin sits above the "All agents" link, inside the same sub-list.
+const sub = walk(mount).find((c) => hasClass(c, "nav-sub"));
+const order = sub ? sub.childNodes : [];
+const pi = order.indexOf(pinned);
+const li = order.indexOf(link());
+if (pi < 0 || li < 0 || pi > li) throw new Error("the pin does not sit above the All agents link");
+// An agent the fold already holds wears its own row's light, and no pin
+// appears beside it.
+shell.setActiveNav("agent", "agent-02");
+if (rows().length !== 5) throw new Error("an in-fold agent gained a pin: " + rows().length + " rows");
+const lit = rows().find((r) => hasClass(r, "active"));
+if (!lit || !lit.textContent.includes("agent-02")) throw new Error("the in-fold agent's row is not lit");
+if (hasClass(parent(), "active")) throw new Error("the Agents parent lights while its agent's row does");
+// An agent the library cannot name at all: no row can wear the light, so
+// the "Agents" parent takes it instead of the sidebar saying nothing.
+shell.setActiveNav("agent", "ghost");
+if (rows().length !== 5) throw new Error("a ghost agent was pinned: " + rows().length + " rows");
+if (!hasClass(parent(), "active")) throw new Error("the Agents parent does not say where you are");
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js"})
 }
 
 // TestShellSidebarStateDotsAndWords pins the fix for the green dot that
 // read as "running": the dot is the agent's state - green runs, yellow
-// waits for you, red ended badly, grey is idle - and the states whose grey
-// or green dot can be misread wear their word at the row's end, "idle",
-// "running" and "scheduled". The list's Last run pill asks the same
-// agentState, and this test holds both surfaces to the same dot for every
-// agent.
+// waits for you, red ended badly, grey is idle - and the word at the row's
+// end always says what the agent is doing now: "running", "scheduled" or
+// "idle". An agent whose last run failed and that runs nothing now wears a
+// red dot with the word "idle", because nothing is running; the dot's
+// colour carries the result, the word the present. A waiting agent wears no
+// word at all: its yellow dot and its badge are the whole sentence, and a
+// word beside them would only crowd the name. The list's Last run pill asks
+// the same agentState, and this test holds both surfaces to the same dot
+// for every agent.
 func TestShellSidebarStateDotsAndWords(t *testing.T) {
 	runViewTest(t, `
 const { mountShell } = await import(new URL("__SHELL_JS__"));
@@ -282,14 +446,16 @@ const wordOf = (r) => {
   return null;
 };
 // name: [sidebar dot, sidebar word, list pill's dot, list pill's word]
+// The word says what the agent does now; a failed last run with nothing
+// running wears "idle", not silence.
 const want = {
   go: ["g", "running", "g", "running"],
   wait: ["y", null, "y", "needs you"],
-  bad: ["r", null, "r", "failed"],
+  bad: ["r", "idle", "r", "failed"],
   done: ["n", "idle", "n", "succeeded"],
   fresh: ["n", "idle", "n", "never ran"],
-  slow: ["r", null, "r", "ran out of time"],
-  stopped: ["r", null, "r", "failed"],
+  slow: ["r", "idle", "r", "ran out of time"],
+  stopped: ["r", "idle", "r", "failed"],
   nightly: ["n", "scheduled", "n", "scheduled"],
   lost: ["n", null, "n", "cannot tell"],
 };
@@ -328,6 +494,59 @@ if (!lit || wordOf(lit) !== "idle") {
 }
 console.log("OK");
 `, map[string]string{"SHELL_JS": "shell.js", "AGENTS_JS": "agents.js"})
+}
+
+// TestShellSidebarAllAgentsLink pins the fold's "All agents" link: it is
+// there while agents are left out of the fold, under the last agent listed,
+// and it stays there across a poll that changes nothing and across a route
+// change. It used to vanish on the first such poll: the sub-list was rebuilt
+// before the change was judged, which moved the shared link element into a
+// sub-list that was never put on the page, and the fold lost it until the
+// next change. When every agent fits, the link is not there - it would lead
+// nowhere new.
+func TestShellSidebarAllAgentsLink(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+const AG = (name) => ({ name, description: "", risk: "low", target: "server:h", status: "idle" });
+// Eleven agents: the fold lists the five most recent and the link tells
+// about the rest.
+const many = Array.from({ length: 11 }, (_, i) => AG("agent-" + String(i).padStart(2, "0")));
+let agents = many;
+const api = async (method, path) => {
+  if (path !== "/api/agents") throw new Error("unexpected call " + method + " " + path);
+  return { agents, errors: {} };
+};
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16), onKill: () => {} }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const link = () => walk(mount).find((c) => hasClass(c, "nav-all"));
+const sub = () => walk(mount).find((c) => hasClass(c, "nav-sub"));
+const rows = () => (sub() ? sub().childNodes : []).filter((c) => hasClass(c, "nav-agent"));
+await shell.refreshAgents();
+// The link is there, under the last agent listed, telling the count.
+const l = link();
+if (!l) throw new Error("the fold lists five of eleven agents and wears no All agents link");
+if (!l.textContent.includes("All agents") || !l.textContent.includes("(11)")) {
+  throw new Error("the link does not tell the count: " + JSON.stringify(l.textContent));
+}
+const kids = sub().childNodes;
+if (kids[kids.length - 1] !== l) throw new Error("the link does not sit under the last agent");
+if (rows().length !== 5) throw new Error("the fold lists " + rows().length + " agents, want five");
+// A second poll with the same answer: the fold does not change, and the
+// link must not be dragged out of it with the rebuild.
+await shell.refreshAgents();
+if (!link()) throw new Error("the link vanished on a poll that changed nothing");
+// A route change repaints the fold (the lit row moves); the link stays.
+shell.setActiveNav("agent", "agent-03");
+if (!link()) throw new Error("the link vanished on a route change");
+// When every agent fits, the link is not there.
+agents = many.slice(0, 3);
+await shell.refreshAgents();
+if (link()) throw new Error("the link shows although all three agents fit the fold");
+if (rows().length !== 3) throw new Error("the fold lists " + rows().length + " agents, want three");
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
 }
 
 // TestDrawerCloses checks that a drawer a person opened on a narrow screen
@@ -577,6 +796,520 @@ func TestAgentPage(t *testing.T) {
 	runViewTest(t, agentBody, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
 }
 
+// TestAgentNeverRunSaysWhereItWouldRun pins the never-run page: an agent
+// that has never run on a reachable runner says the run has not happened and
+// where it would go, and the meta names that runner - it does not claim no
+// runner is reachable. Only a world with no reachable runner says "no runner
+// reachable", and then the meta names none and the pill says unknown.
+func TestAgentNeverRunSaysWhereItWouldRun(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+let RUNNERS = [];
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners") return RUNNERS;
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const topOf = (v) => walk(v.root).find((c) => c.className && String(c.className).split(" ").includes("agent-top"));
+const headerPill = (v, word) => walk(topOf(v)).some((c) => c.className && String(c.className).split(" ").includes("pill") && say(c) === word);
+const mount = async () => {
+  const view = agentView(deps, { harness: "my agent", root: document.createElement("div") });
+  await view.load();
+  return view;
+};
+
+// Never run, one reachable runner: not "no runner", and the runner named.
+RUNNERS = [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+let v = await mount();
+let text = say(v.root);
+if (text.includes("No runner reachable")) throw new Error("a reachable runner was called unreachable: " + text);
+if (!text.includes("Not run yet. Run now starts it on local.")) throw new Error("the never-run page does not say where it would run: " + text);
+if (!text.includes("runs on local")) throw new Error("the meta does not name the runner: " + text);
+if (headerPill(v, "unknown")) throw new Error("a reachable never-run agent wears an unknown pill in the header");
+
+// No runner at all: only now may the page say no runner is reachable.
+RUNNERS = [];
+v = await mount();
+text = say(v.root);
+if (!text.includes("No runner reachable")) throw new Error("with no runner the page does not say so: " + text);
+if (text.includes("Not run yet")) throw new Error("with no runner it should not promise a run: " + text);
+if (text.includes("runs on")) throw new Error("with no runner the meta names none: " + text);
+if (!headerPill(v, "unknown")) throw new Error("with no runner the header pill should say unknown");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// A never-run agent's side card is not "unknown": the spec already says where
+// it would run and with which model, so the card names them, the model wears
+// the whole name in its title, and the conversation shows its one sentence
+// instead of an empty console box that said the same thing.
+func TestAgentNeverRunSideCard(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const MODEL = "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit";
+const CHECK = { valid: true, name: "my agent", target: "local", model: MODEL,
+  risk: "medium", reasons: [], explain: [], trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const deps = {
+  h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+
+// The side card's "This session" rows, read as label/value pairs.
+const kv = walk(root).find((c) => c.className && String(c.className).split(" ").includes("agent-kv"));
+if (!kv) throw new Error("the side card has no key-value rows");
+const cells = kv.childNodes;
+const cellAfter = (label) => {
+  for (let i = 0; i < cells.length - 1; i++) if (say(cells[i]) === label) return cells[i + 1];
+  return null;
+};
+const stateCell = cellAfter("State");
+if (!stateCell || say(stateCell) !== "not run yet") throw new Error("the State row is not 'not run yet': " + (stateCell ? say(stateCell) : "missing"));
+if (say(cellAfter("Runner")) !== "local") throw new Error("the Runner row is not the spec target: " + say(cellAfter("Runner")));
+const modelCell = cellAfter("Model");
+if (!modelCell || say(modelCell) !== MODEL) throw new Error("the Model row is not the spec model: " + (modelCell ? say(modelCell) : "missing"));
+if (modelCell.getAttribute("title") !== MODEL) throw new Error("the Model row does not carry the whole name in its title");
+// The never-run conversation shows the one sentence, not the empty console box.
+const text = say(root);
+if (text.includes("No run to read.")) throw new Error("the never-run page still shows the empty console box");
+if (!text.includes("Not run yet. Run now starts it on local.")) throw new Error("the one sentence is missing: " + text);
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// sessionMount is the live session view on a stub runner: the clock is the
+// test's, the timers are the test's to tick, and the job is a mutable object
+// the test shapes before mounting.
+const sessionMount = `
+const REAL_NOW = Date.now();
+let NOW = REAL_NOW;
+globalThis.Date = class extends Date { static now() { return NOW; } };
+const ticks = [];
+globalThis.setInterval = (fn) => { ticks.push(fn); return ticks.length; };
+globalThis.clearInterval = () => {};
+globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
+const JOB = { id: "j1", state: "running", started: iso(30000) };
+const api = async (method, path) => {
+  if (path.startsWith("/api/jobs/j1/session")) return { events: [] };
+  if (path === "/api/jobs/j1") return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), remote: false, pollTimeoutMs: 50 };
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const has = (el, text) => (el.textContent || "").includes(text);
+const withClass = (el, cls) => walk(el).find((c) => String(c.className || "").split(" ").includes(cls));
+const mount = () => sessionView(deps, "/api/jobs/j1", JOB);
+const step = async (i) => { ticks[i](); await new Promise((r) => setTimeout(r, 0)); };
+`
+
+// TestSessionRisingThinkingShowsBlueHint pins the long-thinking case the
+// user met: thinking tokens rising for over two minutes is work, not a hang.
+// The page wears the calm blue hint and no yellow warning.
+func TestSessionRisingThinkingShowsBlueHint(t *testing.T) {
+	runViewTest(t, sessionMount+`
+JOB.thinking = { tokens: 35461, at: iso(5000), since: iso(150000) };
+const root = mount();
+const box = withClass(root, "info-box");
+if (!box) throw new Error("rising thinking for over two minutes shows no blue hint");
+if (!has(box, "Still thinking")) throw new Error("the hint does not say it is thinking: " + box.textContent);
+if (!has(box, "35,461")) throw new Error("the hint does not carry the token count: " + box.textContent);
+if (withClass(root, "session-stuck")) throw new Error("rising thinking wears the yellow warning");
+const end = walk(box).find((b) => b.tagName === "button");
+if (!end || has(end, "End now") === false) throw new Error("the hint offers no End now");
+if (String(end.className || "").includes("pill-hit")) throw new Error("the hint's End now wears the warning style");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestSessionStuckWarningOnNoProgress pins the warning's one case: tokens
+// that stopped moving for a minute. Only then may the page say stuck.
+func TestSessionStuckWarningOnNoProgress(t *testing.T) {
+	runViewTest(t, sessionMount+`
+JOB.thinking = { tokens: 35461, at: iso(70000), since: iso(90000) };
+const root = mount();
+const warn = withClass(root, "session-stuck");
+if (!warn) throw new Error("a minute without progress shows no warning");
+if (!has(warn, "stuck in its reasoning")) throw new Error("the warning is not worded for a stuck turn: " + warn.textContent);
+if (withClass(root, "info-box")) throw new Error("a stalled turn still wears the calm hint");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestSessionThinkingCountWearsOneFormat pins the number: the thinking
+// count and the budget card on the same page wear the engine's format, not
+// the owner's locale, so one page never shows two shapes of a number.
+func TestSessionThinkingCountWearsOneFormat(t *testing.T) {
+	runViewTest(t, sessionMount+`
+applyPrefs({ rev: 0, numberFormat: "de" });
+JOB.thinking = { tokens: 10971, at: iso(1000), since: iso(1000) };
+const root = mount();
+const text = root.textContent || "";
+if (!text.includes("10,971")) throw new Error("the thinking count is not in the engine's format: " + text);
+if (text.includes("10.971")) throw new Error("the thinking count wears the owner's locale: " + text);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestSessionWaitingForFirstToken pins the phase before any token: a local
+// model may still be loading, so the page waits calmly for five minutes and
+// only then warns - worded for loading and an unreachable server, not for a
+// stuck turn.
+func TestSessionWaitingForFirstToken(t *testing.T) {
+	runViewTest(t, sessionMount+`
+const root = mount();
+if (!has(root, "Waiting for the model's first token")) throw new Error("the waiting phase says nothing: " + (root.textContent || ""));
+if (withClass(root, "session-stuck")) throw new Error("the waiting phase warns too early");
+NOW += 310000;
+await step(0);
+const warn = withClass(root, "session-stuck");
+if (!warn) throw new Error("five minutes of nothing shows no warning");
+if (!has(warn, "loading")) throw new Error("the warning is not worded for loading: " + warn.textContent);
+if (has(root, "Waiting for the model's first token")) throw new Error("the calm line stayed under the warning");
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestAgentGoneJobSaysNoLongerOnRunner pins G: a job the runner has cleared
+// must not be shown as the last job read. Falling back to it would mount a
+// stale session and fetch its conversation, which 404s - the lead saw the
+// session endpoint answer 404 twice for a cleared job. The page must say the
+// run is no longer on the runner and never fetch the session. A plain
+// (non-session) run keeps opening as the run/console view.
+func TestAgentGoneJobSaysNoLongerOnRunner(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const SESSION = { runner: "local", id: "job-a", harness: "my agent", state: "running", session: true, model: "m" };
+const PLAIN = { runner: "local", id: "job-b", harness: "my agent", state: "running", session: false, model: "m" };
+let JOB = SESSION;                 // the job the runner still has; null means cleared
+let sessionFetches = 0;
+const sessionMounts = [];
+const sessionView = (_d, path, job) => { sessionMounts.push(path); return h("div", { class: "stub-session" }, "session-view " + job.id); };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: JOB ? [JOB] : [], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: "what the sandbox printed" };
+  if (path.includes("/session")) { sessionFetches++; return { events: [] }; }
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) {
+    if (!JOB) { const e = new Error("job not found"); e.status = 404; throw e; }
+    return JOB;
+  }
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+
+// A live session opens as the session view.
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+if (sessionMounts.length !== 1) throw new Error("a live session did not open the session view: " + sessionMounts.length);
+if (!say(root).includes("session-view job-a")) throw new Error("the session view is not shown: " + say(root).slice(0, 200));
+
+// The job is cleared from the runner. The page must say so and stop asking
+// for the session - not keep the stale session view, not fetch its 404ing
+// conversation.
+JOB = null;
+await view.load();
+const gone = say(root);
+if (!gone.includes("no longer on the runner")) throw new Error("a cleared job does not say it is no longer on the runner: " + gone.slice(0, 200));
+if (sessionMounts.length !== 1) throw new Error("a cleared job mounted the session view again: " + sessionMounts.length);
+if (gone.includes("session-view")) throw new Error("the stale session view is still shown for a cleared job");
+if (sessionFetches !== 0) throw new Error("a cleared job fetched the session: " + sessionFetches);
+
+// A plain (non-session) run opens as the run/console view, never the session.
+JOB = PLAIN;
+sessionMounts.length = 0;
+sessionFetches = 0;
+const root2 = document.createElement("div");
+const view2 = agentView(deps, { harness: "my agent", root: root2 });
+await view2.load();
+if (sessionMounts.length !== 0) throw new Error("a plain run opened the session view");
+if (sessionFetches !== 0) throw new Error("a plain run fetched the session");
+if (!say(root2).includes("Console")) throw new Error("a plain run does not show the run/console view: " + say(root2).slice(0, 200));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestRestoredSessionConsoleReadsAsConversation pins the fix for a restored
+// session run. After a runner restart the job comes back but its in-memory
+// conversation is gone, so the job no longer advertises a session and the
+// page opens the record view - yet the console still holds Claude Code's
+// stream-json. That console must be read the way the live conversation reads
+// it (the agent's words and its tool rows), not shown as a wall of JSON.
+func TestRestoredSessionConsoleReadsAsConversation(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+// A restored session job: the runner kept the job, the conversation died with
+// the previous process, so session is false and the record view opens. The
+// job carries the prompt it was submitted with.
+const JOB = { runner: "local", id: "job-a", harness: "my agent", state: "timed_out", session: false, model: "m",
+  prompt: "Write me poem in german" };
+const ev = (o) => JSON.stringify(o);
+// The console of such a run: Claude Code's stream-json, with the VM's noise
+// around it. The init banner and the result line carry no conversation.
+const CONSOLE = [
+  "the vm is booting",
+  ev({ type: "system", subtype: "init", session_id: "s1" }),
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "I will write the poem." }] } }),
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Write", input: { file_path: "/tmp/poem.txt" } }] } }),
+  ev({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "File created." }] } }),
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "The poem is done." }] } }),
+  ev({ type: "result", subtype: "success", result: "The poem is done.", session_id: "s1" }),
+].join("\n");
+let sessionMounts = 0;
+const sessionView = (_d, path, job) => { sessionMounts++; return h("div", { class: "stub-session" }, "session-view " + job.id); };
+const api = async (method, path) => {
+  // The harness carries no prompt any more: the job does, as submitted.
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: CONSOLE };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView, confirmRun: async () => true };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+
+// A restored session job is not a live session: no session view, the record.
+if (sessionMounts !== 0) throw new Error("a restored session job mounted the session view");
+const whole = say(root);
+if (!whole.includes("Answer")) throw new Error("the restored run shows no Answer section: " + whole.slice(0, 200));
+// The conversation box holds the agent's words and its tool rows, read as a
+// person reads them - not the JSON they arrived in.
+const box = root.querySelector(".agent-answer");
+if (!box) throw new Error("the restored run shows no conversation box");
+const conv = say(box);
+if (!conv.includes("I will write the poem.")) throw new Error("the agent's first words are missing: " + conv.slice(0, 300));
+if (!conv.includes("The poem is done.")) throw new Error("the agent's last words are missing: " + conv.slice(0, 300));
+if (!conv.includes("used")) throw new Error("the tool call is not a row: " + conv.slice(0, 300));
+if (!conv.includes("Write")) throw new Error("the tool's name is missing: " + conv.slice(0, 300));
+if (!conv.includes("File created.")) throw new Error("the tool's result is missing: " + conv.slice(0, 300));
+// The run's own prompt is the first message, ahead of the agent's words,
+// wearing the live view's face for the person's words.
+const pi = conv.indexOf("Write me poem in german");
+const ai = conv.indexOf("I will write the poem.");
+if (pi < 0) throw new Error("the record view misses the run's prompt: " + conv.slice(0, 300));
+if (pi > ai) throw new Error("the prompt is not the first message: " + conv.slice(0, 300));
+const who = root.querySelector(".session-who");
+if (!who || (who.textContent || "").trim() !== "You") {
+  throw new Error("the prompt row wears no You label");
+}
+// No raw stream-json line is shown as the conversation.
+if (conv.includes('{"type"')) throw new Error("a raw stream-json line is shown as the conversation: " + conv.slice(0, 300));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestNeverRunAgentKeepsTheRecordShut pins the denied path of the prompt's
+// first message: an agent that never ran has no job, and with no job there
+// is no prompt and no record - nothing opens for it and nothing crashes on
+// the absent job.
+func TestNeverRunAgentKeepsTheRecordShut(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "safe", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 30));
+if (root.querySelector(".agent-answer")) throw new Error("a never-run agent wears an answer section");
+if ((root.textContent || "").includes("Write me poem in german")) {
+  throw new Error("a never-run agent wears the prompt");
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestOldJobWithoutPromptOpensTheRecordWithoutWords pins the honest path of
+// the prompt's first message: a job stored before the runner kept the
+// prompt has none, so the record view opens with the agent's words and no
+// "You" line - the page never invents words that were not sent.
+func TestOldJobWithoutPromptOpensTheRecordWithoutWords(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+// A job stored before the runner kept the prompt: no prompt field at all.
+const JOB = { runner: "local", id: "job-old", harness: "my agent", state: "succeeded", session: false, model: "m" };
+const ev = (o) => JSON.stringify(o);
+const CONSOLE = [
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "The poem is done." }] } }),
+  ev({ type: "result", subtype: "success", result: "The poem is done.", session_id: "s1" }),
+].join("\n");
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: CONSOLE };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+const box = root.querySelector(".agent-answer");
+if (!box) throw new Error("an old run shows no conversation box");
+const conv = (box.textContent || "").replace(/\s+/g, " ").trim();
+if (!conv.includes("The poem is done.")) throw new Error("the agent's words are missing: " + conv.slice(0, 300));
+if (root.querySelector(".session-who")) throw new Error("an old run wears a You line no run was sent with");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestRunsTabOpensRunsByRowClick pins the Runs tab's one way in: no bare
+// "open" column beside rows that already open - the row click opens the
+// run, the way the schedules table does.
+func TestRunsTabOpensRunsByRowClick(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "safe", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const JOB = { runner: "local", id: "job-1", harness: "my agent", state: "succeeded", model: "m",
+  created: "2026-12-20T00:00:00Z", started: "2026-12-20T00:00:01Z", finished: "2026-12-20T00:00:20Z",
+  usage: { inputTokens: 10, outputTokens: 5, costUSD: 0, costKnown: false } };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 30));
+const table = root.querySelector(".runs-compact");
+if (!table) throw new Error("the runs tab wears no table");
+if (table.querySelector(".link-button")) {
+  throw new Error("the runs tab still wears an open column");
+}
+const row = table.querySelector(".row");
+if (!row) throw new Error("the runs table wears no row");
+row.click();
+if (location.hash !== "#/job/local/job-1") {
+  throw new Error("the row click did not open the run: " + location.hash);
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestSchedulesLastRunFallsBackToWords pins the Last run column's fallback:
+// a run the runner keeps but cannot describe (no state, no time) links to
+// the run in plain words, never a bare "open" - a word with no referent
+// reads as a glitch beside a column of states and times.
+func TestSchedulesLastRunFallsBackToWords(t *testing.T) {
+	runViewTest(t, `
+const { lastRunCell } = await import(new URL("__SCHEDULES_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const ui = { listTime: (t) => String(t), listTimeTip: () => "", fmtWhenSecs: (t) => String(t) };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+
+// A run with neither a state nor a time: the cell is a link, in words.
+const bare = lastRunCell(h, ui, { runner: "local", lastJob: "job-9" });
+if (bare.tagName !== "a") throw new Error("the undescribed run is not a link");
+if (say(bare) !== "view the run") throw new Error("the undescribed run's link says: " + say(bare));
+if (!(bare.getAttribute("href") || "").includes("job-9")) throw new Error("the link does not point at the run");
+
+// A run the runner describes still shows its state and time, not the words.
+const described = lastRunCell(h, ui, { runner: "local", lastJob: "job-8", lastJobState: "succeeded", lastRunAt: 1000 });
+const text = say(described);
+if (!text.includes("finished")) throw new Error("the described run lost its state: " + text);
+if (text.includes("view the run")) throw new Error("the described run wears the fallback words: " + text);
+
+// A schedule that never ran wears the dash; a pruned one says so.
+if (say(lastRunCell(h, ui, { runner: "local" })) !== "—") throw new Error("a never-run schedule wears no dash");
+if (!say(lastRunCell(h, ui, { runner: "local", lastJob: "j", lastJobGone: true })).includes("no longer kept")) throw new Error("a pruned run does not say so");
+console.log("OK");
+`, map[string]string{"SCHEDULES_JS": "schedules.js"})
+}
+
 // TestAgentsListUsesTheTable checks the list of every agent as the mockup
 // draws it: the figures, the tabs, the search and the filters, the table
 // with its pills, risk badges and mono model names, problems first, a row
@@ -776,6 +1509,8 @@ const ui = {
   fail: (err) => { throw err; },
   every: () => {},
   fmtWhen: (s) => (s ? "T" : "—"),
+  listTime: (s) => (s ? "T" : "—"),
+  listTimeTip: (s) => (s ? "tip" : ""),
   fmtDuration: () => "—",
   fmtUsage: () => "—",
   plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
@@ -824,10 +1559,75 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
-// TestAgentPageOpenSessions checks the agent page's open sessions line:
-// every session of the agent that waits for a person is named by its start
-// time, the one the conversation shows is marked, and each wears its own
-// act that ends it.
+// TestRunsStoppedRowDoesNotRepeatItsWord checks the stopped row: a stop
+// by a person stores the transition's word as the job's error, and the
+// row's sub-line would then say "stopped" under the pill that already
+// says it. The row wears the pill alone; a stop with a reason keeps its
+// sub-line.
+func TestRunsStoppedRowDoesNotRepeatItsWord(t *testing.T) {
+	runViewTest(t, `
+const { jobsView } = await import(new URL("__RUNS_JS__"));
+globalThis.location = { hash: "#/runs" };
+const J = (id, harness, state, extra) => Object.assign({
+  id, harness, runner: "local", state,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z",
+}, extra || {});
+const JOBS = [
+  J("c1", "plain-stop", "cancelled", { error: "stopped" }),
+  J("c2", "parent-stop", "cancelled", { error: "stopped: its parent agent ended" }),
+];
+const api = async (method, path) => {
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners?status=false") return [{ name: "local" }];
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", maxConcurrent: 2, running: 0, queued: 0, waiting: 0 } }];
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const root = document.createElement("div");
+const ui = {
+  h, api,
+  set: (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+    }
+  },
+  show: (...kids) => { root.replaceChildren(...kids.flat().filter((k) => k && k.nodeType === 1)); },
+  fail: (err) => { throw err; },
+  every: () => {},
+  fmtWhen: (s) => (s ? "T" : "—"),
+  listTime: (s) => (s ? "T" : "—"),
+  listTimeTip: (s) => "tip",
+  fmtDuration: () => "—",
+  fmtUsage: () => "—",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  say: () => {},
+};
+await jobsView(ui, "", "");
+await new Promise((r) => setTimeout(r, 10));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td"
+  && !(tr.className || "").toString().split(" ").includes("row-sub"));
+if (rows().length !== 2) throw new Error("the list has " + rows().length + " rows");
+const msgs = (tr) => byTag(tr, "div").filter((d) => (d.className || "").toString().split(" ").includes("runs-msg"));
+const r1 = rows().find((tr) => text(tr).includes("plain-stop"));
+const r2 = rows().find((tr) => text(tr).includes("parent-stop"));
+if (!r1 || !r2) throw new Error("the two stopped rows are missing");
+if (!text(r1).includes("stopped")) throw new Error("the plain stop wears no pill word: " + text(r1));
+if (msgs(r1).length !== 0) throw new Error("the plain stop repeats its word: " + text(r1));
+if (msgs(r2).length !== 1 || !text(msgs(r2)[0]).includes("stopped: its parent agent ended")) {
+  throw new Error("the stop with a reason lost its sub-line: " + text(r2));
+}
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
+// TestAgentPageOpenSessions checks the agent page's runs-going line: every
+// live run of the agent is named by its start time and its state word, the
+// one the conversation shows is marked, and each wears its own act that
+// ends it.
 func TestAgentPageOpenSessions(t *testing.T) {
 	runViewTest(t, `
 const { agentView } = await import(new URL("__AGENT_JS__"));
@@ -868,10 +1668,13 @@ const view = agentView(deps, { harness: "my agent", root });
 await view.load();
 await new Promise((r) => setTimeout(r, 10));
 const line = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-open-line"));
-if (!line) throw new Error("no open sessions line: " + root.textContent.slice(0, 300));
-if (!line.textContent.includes("2 open sessions:")) throw new Error("the line does not count the sessions: " + line.textContent);
+if (!line) throw new Error("no runs-going line: " + root.textContent.slice(0, 300));
+if (!line.textContent.includes("2 runs going:")) throw new Error("the line does not count the runs: " + line.textContent);
+// Every chip wears the state word next to its time: a waiting session and
+// an approval both read "waits for you", the word the pills wear.
 const chips = byTag(line, "span").filter((c) => (c.className || "").toString().split(" ").includes("agent-open-chip"));
 if (chips.length !== 2) throw new Error("the line carries " + chips.length + " chips");
+if (!chips.every((c) => (c.textContent || "").includes("waits for you"))) throw new Error("a chip wears no state word: " + line.textContent);
 // The shown session's chip is plain text inside its ring - it is where
 // you already are, not a way out - and the other session is the link.
 const links = byTag(line, "a");
@@ -881,7 +1684,7 @@ if (links[0].textContent.includes("shown")) throw new Error("the other session i
 // The session the conversation below shows is the one marked: its chip
 // wears the outline and the word inside it, and no link.
 const shownChip = chips.find((c) => (c.className || "").toString().split(" ").includes("shown"));
-if (!shownChip || !shownChip.textContent.includes("shown")) throw new Error("the shown session is not marked: " + line.textContent);
+if (!shownChip || shownChip.getAttribute("aria-current") !== "true") throw new Error("the shown session is not marked: " + line.textContent);
 if (walk(shownChip).some((c) => c.tagName === "a")) throw new Error("the shown chip is still a link: " + shownChip.textContent);
 const ends = byTag(line, "button").filter((b) => b.textContent === "End");
 if (ends.length !== 2) throw new Error("the line carries " + ends.length + " End acts");
@@ -977,7 +1780,7 @@ if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length
 if (walk(shown[0]).some((c) => c.tagName === "a")) {
   throw new Error("the shown chip is still a link: " + shown[0].textContent);
 }
-if (!shown[0].textContent.includes("shown")) throw new Error("the shown chip does not say shown");
+if (shown[0].getAttribute("aria-current") !== "true") throw new Error("the shown chip does not wear aria-current");
 const times = byClass(root, "agent-open-chip").map((c) => {
   const t = walk(c).find((x) => (x.className || "").toString().split(" ").includes("agent-open-time"));
   return (t && t.textContent) || "";
@@ -1024,7 +1827,7 @@ console.log("OK");
 
 // TestAgentPageRunNowShowsTheNewRun checks that after Run now the page shows
 // the new run at once: the start answer reads the page again (the new job,
-// the open sessions line, the shown marker) and wakes the poll a settled
+// the runs-going line, the shown marker) and wakes the poll a settled
 // page had stopped, without a reload.
 func TestAgentPageRunNowShowsTheNewRun(t *testing.T) {
 	runViewTest(t, `
@@ -1075,8 +1878,8 @@ if (!posted.includes("GET /api/runners/r/jobs/s3")) {
   throw new Error("the page did not read the new job: " + posted.join(","));
 }
 const line = byClass(root, "agent-open-line")[0];
-if (!line || !line.textContent.includes("1 open session:")) {
-  throw new Error("the new session is not in the open sessions line: " + root.textContent.slice(0, 300));
+if (!line || !line.textContent.includes("1 run going:")) {
+  throw new Error("the new session is not in the runs-going line: " + root.textContent.slice(0, 300));
 }
 const shown = byClass(root, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
 if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
@@ -1085,7 +1888,7 @@ if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length
 if (walk(shown[0]).some((c) => c.tagName === "a")) {
   throw new Error("the shown chip is still a link: " + shown[0].textContent);
 }
-if (!shown[0].textContent.includes("shown")) throw new Error("the shown chip does not say shown");
+if (shown[0].getAttribute("aria-current") !== "true") throw new Error("the shown chip does not wear aria-current");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
@@ -1121,20 +1924,23 @@ globalThis.onShowModal = (d) => {
 const runner = makeAgentRunner({
   h, api, say: () => {}, fail: (e) => { throw e; }, harness: "my agent", remote: false,
   confirmRun: async () => true, getKnown: () => ({ runner: "r" }),
+  fmtWhen: (s) => String(s).slice(11, 16),
 });
-// The dialog says which, and the safe way through is the first button.
-globalThis.__answer = "Continue the open session";
+// The dialog names the live run and its state, and the safe way through is
+// the first button.
+globalThis.__answer = "Open it";
 await runner.runNow();
-if (!seen || seen.labels.join("|") !== "Continue the open session|Start a new run anyway|Cancel") {
+if (!seen || seen.labels.join("|") !== "Open it|Start another anyway|Cancel") {
   throw new Error("the dialog wears: " + JSON.stringify(seen));
 }
 if (seen.primary !== "primary") throw new Error("the first button is not the primary: " + seen.primary);
+if (!seen.note.includes("(started 10:00, waits for you)")) throw new Error("the question does not name the state: " + seen.note);
 if (!seen.note.includes("1 of 2 free on r")) throw new Error("the note says: " + seen.note);
-if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("continue jumped to " + location.hash);
-if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("continue started a run");
+if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("open jumped to " + location.hash);
+if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("open started a run");
 // Starting anyway starts the run, through the ordinary confirmation.
 posted.length = 0; seen = null; location.hash = "#/agents";
-globalThis.__answer = "Start a new run anyway";
+globalThis.__answer = "Start another anyway";
 await runner.runNow();
 if (!posted.includes("POST /api/runs")) throw new Error("start anyway posted nothing: " + posted.join(","));
 // Cancel starts nothing and moves nowhere.
@@ -1145,6 +1951,853 @@ if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("cancel 
 if (location.hash !== "#/agents") throw new Error("cancel moved: " + location.hash);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentPageLiveStateRepaints checks that a run the page watches keeps
+// its face current: when the turn ends and the job waits for a person, the
+// header pill, the runs-going line, the This session card and the Budget
+// card all say the new state - and the conversation is not remounted, so
+// what was typed and what was said stay where they are. This is the page
+// half of the live update; that the poll keeps asking after the address
+// moved is app.js's half, and the real-app smoke is where it is pinned.
+func TestAgentPageLiveStateRepaints(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+// One job whose state and usage move under the page, the way a turn ending
+// moves them on the runner.
+let job = { id: "s1", harness: "my agent", runner: "r", state: "running", session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z" };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+// The conversation is a mock that counts its mounts: the repaint must not
+// touch it, so the count stays one and the element stays the same one.
+let mounts = 0;
+let conv = null;
+const sessionView = (d, path) => {
+  mounts++;
+  conv = h("div", { class: "mock-session" }, "conversation of " + path);
+  return conv;
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {},
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The run is going: the three state pills - the header's, the Runs row's
+// and the This session card's - all say running, the line under the header
+// wears the working run too, and the budget is empty.
+let pills = byClass(root, "pill");
+if (pills.length < 3) throw new Error("the page wears " + pills.length + " state pills");
+if (!pills[0].textContent.includes("running")) throw new Error("the header pill says: " + pills[0].textContent);
+if (!pills[1].textContent.includes("running")) throw new Error("the Runs row's pill says: " + pills[1].textContent);
+if (!pills[2].textContent.includes("running")) throw new Error("the This session pill says: " + pills[2].textContent);
+const runLine = byClass(root, "agent-open-line")[0];
+if (!runLine || !runLine.textContent.includes("1 run going:")) {
+  throw new Error("a working run wears no runs-going line: " + root.textContent.slice(0, 300));
+}
+if (!runLine.textContent.includes("working…")) throw new Error("the working chip wears no working word: " + runLine.textContent);
+if (!hasText(root, "0 tokens")) throw new Error("the budget does not start at 0 tokens: " + root.textContent.slice(0, 300));
+// The turn ends: the job waits for a person and has spent its tokens. The
+// page reads again - this is what the poll's tick does - and every face
+// must turn with it, without the conversation being remounted.
+job = Object.assign({}, job, { state: "waiting", usage: { inputTokens: 5000, outputTokens: 6122, costKnown: false } });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+pills = byClass(root, "pill");
+if (pills.length < 3) throw new Error("the page wears " + pills.length + " state pills");
+if (!pills[0].textContent.includes("waits for you")) throw new Error("the header pill still says: " + pills[0].textContent);
+if (!pills[1].textContent.includes("waits for you")) throw new Error("the Runs row's pill still says: " + pills[1].textContent);
+if (!pills[2].textContent.includes("waits for you")) throw new Error("the This session pill still says: " + pills[2].textContent);
+const line = byClass(root, "agent-open-line")[0];
+if (!line || !line.textContent.includes("1 run going:")) {
+  throw new Error("the waiting session wears no runs-going line: " + root.textContent.slice(0, 300));
+}
+if (!line.textContent.includes("waits for you")) throw new Error("the waiting chip wears no waiting word: " + line.textContent);
+const shown = byClass(line, "agent-open-chip").filter((c) => (c.className || "").toString().split(" ").includes("shown"));
+if (shown.length !== 1) throw new Error("the shown marker is on " + shown.length + " chips");
+if (!/11,?122 tokens/.test(root.textContent)) {
+  throw new Error("the budget did not follow the usage: " + root.textContent.slice(0, 400));
+}
+if (mounts !== 1) throw new Error("the conversation was remounted " + mounts + " times");
+const still = byClass(root, "mock-session");
+if (still.length !== 1 || still[0] !== conv) throw new Error("the conversation element changed under the page");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentMoneyOneFormat pins the agent page's money: the engine's
+// budget line rides along in the engine's own voice, the UI does not
+// repeat the limits in a sentence of its own, the usage line says what it
+// is ("Last run used"), and every number the page wears - the usage line,
+// the runs cell, the budget card's pair - wears the engine's number
+// format, so the page and `hcc explain` tell one story in one voice.
+func TestAgentMoneyOneFormat(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [],
+  explain: ["It may reach nothing.", "Stops after 30m0s per run, or once its model has used 1,000,000 tokens (or cost $1.00, for models the runner has a price for)."],
+  maxCostUSD: 1, maxTokens: 1000000, trigger: "" };
+const job = { id: "s1", harness: "my agent", runner: "r", state: "waiting", session: true,
+  created: "2026-12-17T10:00:00Z", started: "2026-12-17T10:00:00Z", lastEvent: "2026-12-17T23:37:00Z",
+  usage: { inputTokens: 35220, outputTokens: 1185, costKnown: true, costUSD: 0.0375 } };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 0, waiting: 1 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const sessionView = () => h("div", {}, "conversation");
+const root = document.createElement("div");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {},
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const text = root.textContent;
+// The engine's budget line rides along in the engine's own voice: the page
+// tells the policy story the way the policy tells it.
+if (!text.includes("Stops after")) throw new Error("the engine's budget line is missing: " + text.slice(0, 300));
+if (!text.includes("cost $1.00")) throw new Error("the engine's money is missing: " + text.slice(0, 300));
+// The UI does not repeat the limits in a sentence of its own.
+if (text.includes("Limited to")) throw new Error("the UI repeats the limits: " + text.slice(0, 300));
+// The usage line says what it is, in the engine's number format.
+if (!text.includes("Last run used 35,220 in / 1,185 out")) throw new Error("the usage line wears no label or no engine format: " + text.slice(0, 300));
+if (!text.includes("$0.0375")) throw new Error("the usage cost is not in the engine's format: " + text.slice(0, 300));
+// The runs tab's usage cell wears the same format as the card and the engine.
+if (!text.includes("36,405 tokens")) throw new Error("the runs cell is not in the engine's format: " + text.slice(0, 400));
+// The budget card's pair wears the engine's decimal mark, two on both sides.
+if (!text.includes("$0.04 of $1.00")) throw new Error("the budget card's pair is not one format: " + text.slice(0, 400));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentPageHeaderSpeaksAboutTheRunShown pins the header's time line:
+// a deep link to one old run wears that run's own moment ("the run shown
+// finished ..."), never the newest run's time as its own; a page that
+// shows the newest run still says "last run".
+func TestAgentPageHeaderSpeaksAboutTheRunShown(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "#/agent/my agent/r/old-1" };
+const J = (id, fin) => ({ id, harness: "my agent", runner: "r", state: "succeeded", session: false,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z", finished: fin, lastEvent: fin,
+  usage: { inputTokens: 10, outputTokens: 10, costKnown: false } });
+const oldJob = J("old-1", "2026-12-02T01:00:00Z");
+const newJob = J("new-1", "2026-12-02T02:00:00Z");
+const CHECK = { valid: true, name: "my agent", target: "r", risk: "low", reasons: [], explain: [], trigger: "" };
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [newJob, oldJob], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "r", maxConcurrent: 2, running: 0, waiting: 0 } }];
+  // Copies, the way the real Control Center answers: the single-job GET
+  // and the list never hand out the same object, so a comparison of
+  // objects, not of ids, would pass here and fail on the real page.
+  if (path === "/api/runners/r/jobs/old-1") return Object.assign({}, oldJob);
+  if (path === "/api/runners/r/jobs/new-1") return Object.assign({}, newJob);
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const sessionView = () => h("div", {}, "conversation");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "59 min",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {},
+};
+// The deep link to the old run: the header names the old run's moment.
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", runner: "r", id: "old-1", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const text = root.textContent;
+if (!text.includes("the run shown finished 2026-12-02T01:00, took 59 min")) {
+  throw new Error("the deep-linked page does not speak about the run shown: " + text.slice(0, 300));
+}
+if (text.includes("last run ")) throw new Error("the deep-linked page wears the newest run's time: " + text.slice(0, 300));
+// The page that shows the newest run still says "last run".
+const root2 = document.createElement("div");
+const view2 = agentView(deps, { harness: "my agent", root: root2 });
+await view2.load();
+await new Promise((r) => setTimeout(r, 10));
+const text2 = root2.textContent;
+if (!text2.includes("last run 2026-12-02T02:00")) {
+  throw new Error("the newest page does not say last run: " + text2.slice(0, 300));
+}
+if (text2.includes("the run shown")) throw new Error("the newest page speaks about a shown run: " + text2.slice(0, 300));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentPageEndThenRunNowStreamsTheNewSession checks the face a person
+// meets after ending a session and starting the agent again: the page
+// follows the new run at once, the conversation is the new session's - the
+// old one's words gone, the sign of life ("The agent is working") until the
+// new agent speaks - and the new session's turns stream into the panel
+// without a reload.
+func TestAgentPageEndThenRunNowStreamsTheNewSession(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+let s3 = { id: "s3", harness: "my agent", runner: "r", state: "waiting", session: true, created: AT, started: AT, lastEvent: AT };
+const s3events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the first session's words" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+let s4 = null;
+let s4events = [];
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: s4 ? [s4, s3] : [s3], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 1 } }];
+  if (path === "/api/runners/r/jobs/s3") return s3;
+  if (method === "POST" && path === "/api/runners/r/jobs/s3/end") { s3 = Object.assign({}, s3, { state: "succeeded" }); return {}; }
+  if (path === "/api/runners/r/jobs/s4") return s4;
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    const evs = path.includes("/s4") ? s4events : s3events;
+    return { events: evs.filter((e) => e.seq > after) };
+  }
+  if (method === "POST" && path === "/api/runs") {
+    s4 = { id: "s4", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT };
+    return { runner: "r", id: "s4" };
+  }
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+let wakes = 0;
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => { wakes++; },
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The page opened on the session that waits, and its words come with the
+// view's first poll - the two poll loops are the first two intervals.
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(root, "the first session's words")) {
+  throw new Error("the open session's words are not shown: " + root.textContent.slice(0, 300));
+}
+if (byClass(root, "session-bare").length !== 1) throw new Error("the conversation is not one bare session view");
+// Ending the session ends it on the runner too.
+const endBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+if (!endBtn) throw new Error("no End session button");
+endBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/r/jobs/s3/end")) throw new Error("End session posted nothing: " + posted.join(","));
+if (s3.state !== "succeeded") throw new Error("the ended session still says " + s3.state);
+// Run now starts the agent again: the page follows the new run at once.
+// The count starts at the click: the first session's own turn_end already
+// woke the page once when its view mounted, and that wake is not the start
+// answer's.
+const runBtn = walk(root).find((c) => c.tagName === "button" && c.textContent === "Run now");
+if (!runBtn) throw new Error("no Run now button");
+wakes = 0;
+runBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (wakes !== 1) throw new Error("the start answer woke the poll " + wakes + " times");
+if (!posted.includes("GET /api/runners/r/jobs/s4")) throw new Error("the page did not read the new job: " + posted.join(","));
+if (location.hash !== "#/agent/my%20agent/r/s4") throw new Error("the address does not name the new run: " + location.hash);
+// The conversation is the new session's now: the old words are gone and
+// the new one wears the sign of life while its first turn runs.
+if (hasText(root, "the first session's words")) throw new Error("the ended session's words are still on the page");
+if (byClass(root, "session-bare").length !== 1) throw new Error("the conversation did not remount for the new session");
+if (!hasText(root, "The agent is working")) throw new Error("the new conversation does not wear the sign of life: " + root.textContent.slice(0, 300));
+if (hasText(root, "Nothing said yet.")) throw new Error("the working row must replace the plain line: " + root.textContent.slice(0, 300));
+// The new agent speaks: its turn streams into the panel, without a reload.
+// The new view's loops are the intervals after the first session's two.
+s4events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the new session's words" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[2]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(root, "the new session's words")) {
+  throw new Error("the new session's words did not stream in: " + root.textContent.slice(0, 400));
+}
+if (!hasText(root, "End of turn")) throw new Error("the new session's end of turn is not shown");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestAgentPageEndWorkingAsksThreeWays pins the lead's case: the end flag
+// reaches the guest between turns, so ending a WORKING session with the
+// plain question did nothing while the turn ran - the job kept running and
+// the page kept saying "working…". While the turn is in flight, End session
+// (the button and the chip's End alike) asks the three-way question: end
+// after this turn, end now - which cancels, the only way that stops a turn
+// in flight - or cancel. A waiting session keeps the plain question.
+func TestAgentPageEndWorkingAsksThreeWays(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+let job = { id: "s1", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT, lastEvent: AT };
+const posted = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.includes("/session")) return { events: [] };
+  return {};
+};
+let seen = null;
+globalThis.onShowModal = (d) => {
+  if (d.id !== "ask") return;
+  const btns = [...d.childNodes[d.childNodes.length - 1].childNodes];
+  seen = { labels: btns.map((b) => b.textContent), primary: btns[0].className, note: d.childNodes[0].textContent || "" };
+  const want = globalThis.__answer;
+  (btns.find((b) => b.textContent === want) || btns[0]).click();
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+// A fresh page per answer: the End button follows its own click, so one
+// page cannot answer the question twice.
+const openPage = async () => {
+  const root = document.createElement("div");
+  const deps = {
+    h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+    fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+    fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+    plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+    confirmRun: async () => true, wake: () => {},
+  };
+  const view = agentView(deps, { harness: "my agent", root });
+  await view.load();
+  await new Promise((r) => setTimeout(r, 10));
+  return root;
+};
+const endBtnOf = (root) => walk(root).find((c) => c.tagName === "button" && c.textContent === "End session");
+const NOW = "End now (stops it at once, keeps what it has)";
+// A working session asks the three-way question, and the calm way is first.
+posted.length = 0; seen = null; delete globalThis.__answer;
+let root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (!seen || seen.labels.join("|") !== "End after this turn|" + NOW + "|Cancel") {
+  throw new Error("a working session wears: " + JSON.stringify(seen));
+}
+if (seen.primary !== "primary") throw new Error("the calm way is not the primary: " + seen.primary);
+if (!seen.note.includes("Ending after this turn closes the session when the turn ends")) throw new Error("the note says: " + seen.note);
+// The keyboard way - the first button - ends after this turn: the plain /end.
+if (!posted.includes("POST /api/runners/r/jobs/s1/end")) throw new Error("ending after the turn posted nothing: " + posted.join(","));
+// "End now" cancels - the only way that stops a turn in flight - and does
+// not also end.
+posted.length = 0; seen = null; globalThis.__answer = NOW;
+root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runners/r/jobs/s1/cancel")) throw new Error("ending now did not cancel: " + posted.join(","));
+if (posted.includes("POST /api/runners/r/jobs/s1/end")) throw new Error("ending now also ended: " + posted.join(","));
+// Cancel posts nothing.
+posted.length = 0; seen = null; globalThis.__answer = "Cancel";
+root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (posted.some((p) => p.startsWith("POST"))) throw new Error("cancel posted: " + posted.join(","));
+// A waiting session keeps the plain question: yes ends it, no three ways.
+posted.length = 0; seen = null; delete globalThis.__answer;
+job = Object.assign({}, job, { state: "waiting" });
+root = await openPage();
+endBtnOf(root).click();
+await new Promise((r) => setTimeout(r, 10));
+if (!seen || seen.labels.join("|") !== "Yes|Cancel") throw new Error("a waiting session wears: " + JSON.stringify(seen));
+if (!posted.includes("POST /api/runners/r/jobs/s1/end")) throw new Error("the plain question ended nothing: " + posted.join(","));
+// The chip's End on a working run asks the same question and cancels the
+// same way: the line and the button are the same act.
+posted.length = 0; seen = null; globalThis.__answer = NOW;
+job = Object.assign({}, job, { state: "running" });
+root = await openPage();
+const chipEnd = walk(root).find((c) => c.tagName === "button" && c.textContent === "End" && (c.className || "").toString().includes("agent-open-end"));
+if (!chipEnd) throw new Error("the working run wears no chip End");
+chipEnd.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!seen || seen.labels.join("|") !== "End after this turn|" + NOW + "|Cancel") {
+  throw new Error("the chip End wears: " + JSON.stringify(seen));
+}
+if (!posted.includes("POST /api/runners/r/jobs/s1/cancel")) throw new Error("the chip End did not cancel: " + posted.join(","));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestAgentPageReloadShowsTheConversation checks the reload: a page opened
+// fresh on a session must show what the agent said - while the session
+// runs and after it ended. The runner keeps an ended session's
+// conversation for people to come back to read, so the view asks for it at
+// once, however the job's state reads at mount; a view that only ever asks
+// for what is new would sit on "Nothing said yet." for good.
+func TestAgentPageReloadShowsTheConversation(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+// One session with words on the runner, in either state.
+const events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "words the agent said" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+let state = "running";
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [{ id: "s1", harness: "my agent", runner: "r", state, session: true, created: AT, started: AT, lastEvent: AT }], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return { id: "s1", harness: "my agent", runner: "r", state, session: true, created: AT, started: AT, lastEvent: AT };
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+// A page as a reload leaves it: fresh, on the session the runner knows.
+const openPage = async () => {
+  const t0 = timers.length;
+  const root = document.createElement("div");
+  const deps = {
+    h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+    fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(0, 16),
+    fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+    plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+    confirmRun: async () => true, wake: () => {},
+  };
+  const view = agentView(deps, { harness: "my agent", root });
+  await view.load();
+  await new Promise((r) => setTimeout(r, 10));
+  // The view's first poll, as the second second on the page would bring it.
+  await timers[t0]();
+  await new Promise((r) => setTimeout(r, 10));
+  return root;
+};
+// A running session: the words are there, as they always were.
+if (!hasText(await openPage(), "words the agent said")) {
+  throw new Error("a reload on a running session shows no conversation");
+}
+// An ended session: the runner still has the words, and a reload must show
+// them too - not "Nothing said yet." for good.
+state = "succeeded";
+if (!hasText(await openPage(), "words the agent said")) {
+  throw new Error("a reload on an ended session shows no conversation: the view never asks for the history the runner keeps");
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestSessionViewWorkingRowIsTheSignOfLife pins A1: while the turn runs and
+// the runner has recorded no words yet, the conversation wears the sign of
+// life - "The agent is working" with a ticking timer and the tokens read so
+// far - instead of "Nothing said yet.", which is true but reads as broken
+// (the user took it for one and ended the session). It also keeps the
+// no-hole property of the blank-session hunt: the words of a turn land in
+// the next tick after the runner records them, and a turn that ends without
+// words retires the working row at once.
+func TestSessionViewWorkingRowIsTheSignOfLife(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const AT = "2026-12-20T02:00:00Z";
+let state = "running";
+let events = []; // the runner has recorded nothing yet
+const api = async (method, path) => {
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  return { state: state, usage: { inputTokens: 10970, outputTokens: 1, costKnown: false } };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: { inputTokens: 0, outputTokens: 0, costKnown: false } });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+// The turn is running with no words: the sign of life, not the plain line.
+if (!hasText(log, "The agent is working")) throw new Error("a running turn with no words should show the sign of life: " + log.textContent);
+if (!hasText(log, "tokens")) throw new Error("the sign of life counts the tokens read so far: " + log.textContent);
+if (hasText(log, "Nothing said yet.")) throw new Error("the working row must replace the plain line: " + log.textContent);
+// The tick keeps it alive while the turn runs.
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "The agent is working")) throw new Error("the tick dropped the sign of life: " + log.textContent);
+// The turn ends without words: the row gives way to the plain line at once,
+// through the job refresh, so the State card and the conversation agree.
+state = "waiting";
+await timers[1]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "Nothing said yet.")) throw new Error("a turn that ended without words should say so: " + log.textContent);
+if (hasText(log, "The agent is working")) throw new Error("the sign of life outstayed the turn: " + log.textContent);
+// The words of a new turn land one tick later - the way the runner writes
+// them (the text and the turn_end share one instant, the next poll comes
+// after it).
+state = "running";
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem the agent wrote" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "the poem the agent wrote")) throw new Error("the words one tick after they were recorded never arrived: " + log.textContent);
+if (!hasText(log, "End of turn")) throw new Error("the end of turn is not shown: " + log.textContent);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
+// TestSessionViewThinkingRowAndStuckHint pins the sign of life for a turn the
+// runtime reports as thinking: the working row wears the reasoning estimate
+// instead of the metered tokens, and two minutes of thinking whose tokens
+// still move wears the calm blue hint - not a warning - whose End now asks
+// the same three-way question as End session on a running turn.
+func TestSessionViewThinkingRowAndStuckHint(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+let state = "running";
+let thinking = { tokens: 2300, at: new Date().toISOString(), since: new Date().toISOString() };
+let asked = null;
+globalThis.onShowModal = (d) => { asked = d; };
+const api = async (method, path) => {
+  if (path.includes("/session")) return { events: [] };
+  return { state: state, usage: { inputTokens: 10970, outputTokens: 1, costKnown: false }, thinking: thinking };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: {}, thinking: thinking });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+// A turn the runtime reports as thinking wears the estimate, not the meter.
+if (!hasText(log, "thinking (≈2,300 tokens)")) throw new Error("a thinking turn should wear the estimate: " + log.textContent);
+if (hasText(log, "10,971 tokens")) throw new Error("the metered count must give way to the estimate: " + log.textContent);
+if (hasText(log, "No answer for 2 minutes")) throw new Error("a fresh turn is not stuck: " + log.textContent);
+// Two minutes of thinking whose tokens still move: the calm hint, not a
+// warning, and its End now still asks the three-way.
+thinking = { tokens: 4571, at: new Date().toISOString(), since: new Date(Date.now() - 3 * 60 * 1000).toISOString() };
+await timers[1]();
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (hasText(log, "No answer for 2 minutes")) throw new Error("a turn whose thinking still moves is not stuck: " + log.textContent);
+const box = [...log.querySelectorAll(".info-box")][0];
+if (!box || !hasText(box, "Still thinking")) throw new Error("two minutes of moving thinking should wear the calm hint: " + log.textContent);
+const btn = [...box.querySelectorAll(".button")].find((b) => b.textContent.trim() === "End now");
+if (!btn) throw new Error("the hint has no End now button: " + log.textContent);
+btn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!asked || !asked.textContent.includes("The agent is in the middle of a turn.")) {
+  throw new Error("End now on a stuck turn must ask the three-way: " + (asked ? asked.textContent : "no dialog"));
+}
+const cancel = [...asked.childNodes[1].childNodes].find((b) => b.textContent.trim() === "Cancel");
+if (!cancel) throw new Error("the three-way has no Cancel");
+cancel.click();
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
+// TestSessionViewStalledFetchDoesNotFreezeThePoll pins the client-side poll
+// timeout: a fetch that stops answering is aborted after pollTimeoutMs, the
+// poll guard is released, and the next tick asks again - the words still
+// arrive. Without the abort, one hung request holds the guard for good and
+// the conversation freezes on whatever it showed last (the plausible hole
+// behind the 11-second blank session).
+func TestSessionViewStalledFetchDoesNotFreezeThePoll(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const AT = "2026-12-20T02:00:00Z";
+let stalled = false;
+let events = [];
+const api = async (method, path, body, callOpts) => {
+  if (path.includes("/session")) {
+    if (stalled) {
+      // The fetch stops answering: it settles only when the view aborts it.
+      return await new Promise((resolve, reject) => {
+        const onAbort = () => reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+        if (callOpts && callOpts.signal) {
+          if (callOpts.signal.aborted) return onAbort();
+          callOpts.signal.addEventListener("abort", onAbort);
+        }
+      });
+    }
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  return { state: "running", usage: { inputTokens: 10970, outputTokens: 1, costKnown: false } };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s, pollTimeoutMs: 30 },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "running", usage: null });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "The agent is working")) throw new Error("the mount should show the sign of life: " + log.textContent);
+// The next fetch stalls: the abort timer (30 ms) fires and releases the guard.
+stalled = true;
+await timers[0]();
+await new Promise((r) => setTimeout(r, 60));
+// The view survived the stall: the sign of life is still there, not frozen
+// on an error or a blank log.
+if (!hasText(log, "The agent is working")) throw new Error("the stalled fetch broke the view: " + log.textContent);
+// The runner answers again and the words are recorded: the next tick brings
+// them - the guard was released, not held for good.
+stalled = false;
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem after the stall" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "the poem after the stall")) throw new Error("a stalled fetch froze the poll for good: " + log.textContent);
+if (!hasText(log, "End of turn")) throw new Error("the end of turn is not shown: " + log.textContent);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
+// TestRunNowAsksBeforeASecondRun pins A2: a run already going - working,
+// waiting or queued - makes Run now a decision, not a start, whoever began
+// the run. The dialog names the run and its state ("(started 10:00,
+// working…)"), "Open it" walks to the live run, "Start another anyway"
+// starts the second run, and with several live runs each wears its own
+// line, newest first.
+func TestRunNowAsksBeforeASecondRun(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+const AT2 = "2026-12-17T10:01:00Z";
+const s0 = { id: "s0", harness: "my agent", runner: "r", state: "succeeded", session: true, created: AT, started: AT, finished: AT };
+let live = [{ id: "s1", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT }];
+const posted = [];
+let asked = null;
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: live.concat([s0]), errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 1 } }];
+  if (path === "/api/runners/r/jobs/s1") return live.find((j) => j.id === "s1") || s0;
+  if (method === "POST" && path === "/api/runs") return { runner: "r", id: "s2" };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+// The dialog is answered by hand here: the stub's default would press the
+// first button, and this test walks to the live run and starts another.
+globalThis.onShowModal = (d) => { asked = d; };
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const root = document.createElement("div");
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(11, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {}, refreshSidebar: () => {},
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+const runBtn = walk(root).find((c) => c.tagName === "button" && c.textContent.trim() === "Run now" && !c.disabled);
+if (!runBtn) throw new Error("no Run now button");
+// One live run: the dialog names it and its state.
+asked = null;
+runBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!asked) throw new Error("Run now did not ask with a run going");
+const q = asked.textContent;
+if (!q.includes("already has a run going.")) throw new Error("the question does not say a run is going: " + q);
+if (!q.includes("(started 10:00, working…)")) throw new Error("the question does not name the state: " + q);
+const btns = walk(asked).filter((c) => c.tagName === "button").map((c) => c.textContent.trim());
+if (btns.join("|") !== "Open it|Start another anyway|Cancel") throw new Error("the buttons are: " + btns.join("|"));
+// "Open it" walks to the live run.
+asked.childNodes[1].childNodes[0].click();
+await new Promise((r) => setTimeout(r, 10));
+if (location.hash !== "#/agent/my%20agent/r/s1") throw new Error("Open it did not walk to the live run: " + location.hash);
+// Two live runs: one line each, newest first; "Start another anyway" starts.
+live = [
+  { id: "s2", harness: "my agent", runner: "r", state: "running", session: true, created: AT2, started: AT2 },
+  { id: "s1", harness: "my agent", runner: "r", state: "waiting", session: true, created: AT, started: AT },
+];
+asked = null;
+runBtn.click();
+await new Promise((r) => setTimeout(r, 10));
+if (!asked) throw new Error("Run now did not ask with two runs going");
+const q2 = asked.textContent;
+if (!q2.includes("already has 2 runs going:")) throw new Error("the question does not count: " + q2);
+if (q2.indexOf("10:01") > q2.indexOf("10:00")) throw new Error("the lines are not newest first: " + q2);
+if (!q2.includes("(started 10:01, working…)")) throw new Error("the working line is missing: " + q2);
+if (!q2.includes("(started 10:00, waits for you)")) throw new Error("the waiting line is missing: " + q2);
+posted.length = 0;
+asked.childNodes[1].childNodes[1].click();
+await new Promise((r) => setTimeout(r, 10));
+if (!posted.includes("POST /api/runs")) throw new Error("Start another anyway posted nothing: " + posted.join(","));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestAgentPageTurnEndFlipsThePageAtOnce pins the cycle-2 finding: at the
+// turn's end the conversation shows the words, and in the same tick the
+// header pill, the meta line and the sidebar's cue follow - the runner moves
+// the job the moment the turn ends, so the page reads again at once instead
+// of a poll later. Once the run has ended the meta line speaks of history
+// again ("last run …, took …") instead of "open since".
+func TestAgentPageTurnEndFlipsThePageAtOnce(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "#/agent/my agent" };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
+const AT = "2026-12-17T10:00:00Z";
+let job = { id: "s1", harness: "my agent", runner: "r", state: "running", session: true, created: AT, started: AT };
+let events = [];
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { check: CHECK, yaml: "name: my agent" };
+  if (path === "/api/jobs") return { jobs: [job], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { target: "server:r", maxConcurrent: 2, running: 1, waiting: 0 } }];
+  if (path === "/api/runners/r/jobs/s1") return job;
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/schedules") return { schedules: [] };
+  if (path.endsWith("/console")) return { text: "" };
+  return {};
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byClass = (el, name) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(name));
+const root = document.createElement("div");
+let sidebar = 0;
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+  fmtTime: (s) => String(s).slice(11, 19), fmtWhen: (s) => String(s).slice(11, 16),
+  fmtWhenSecs: (s) => String(s).slice(0, 19), fmtBytes: (n) => n + " B", fmtDuration: () => "5m",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView, remote: false,
+  confirmRun: async () => true, wake: () => {}, refreshSidebar: () => { sidebar++; },
+};
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+// The turn runs: the conversation wears the sign of life and the header
+// says the run is going, not that it finished before.
+if (!hasText(root, "The agent is working")) throw new Error("no sign of life while the turn runs: " + root.textContent.slice(0, 300));
+if (!root.textContent.includes("running since 10:00")) throw new Error("the header does not say the run is going: " + root.textContent.slice(0, 300));
+// The turn ends: the words land, and in the same tick the page follows.
+job = Object.assign({}, job, { state: "waiting" });
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem the agent wrote" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(root, "the poem the agent wrote")) throw new Error("the words did not arrive: " + root.textContent.slice(0, 300));
+const pills = byClass(root, "pill");
+if (!pills[0] || !pills[0].textContent.includes("waits for you")) throw new Error("the header pill still says: " + (pills[0] || {}).textContent);
+if (!root.textContent.includes("open since 10:00")) throw new Error("the header does not say the session is open: " + root.textContent.slice(0, 300));
+if (sidebar < 1) throw new Error("the sidebar was not told the turn ended");
+// The run ends: the meta line speaks of history again.
+job = Object.assign({}, job, { state: "succeeded", finished: AT });
+await view.load();
+await new Promise((r) => setTimeout(r, 10));
+if (!root.textContent.includes("last run 10:00")) throw new Error("the header does not speak of history once ended: " + root.textContent.slice(0, 300));
+if (root.textContent.includes("open since")) throw new Error("an ended session still wears open since: " + root.textContent.slice(0, 300));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestSessionViewHiddenTabCatchesUpOnItsWords pins the other half of the
+// hunt: a background tab. The conversation's own poll is not gated on
+// document.hidden (the shell's sidebar is), and the runner's events are
+// cumulative (after=last), so ticks missed while the tab is hidden lose
+// nothing - the first tick after the words are recorded brings every one of
+// them. This is the tab the user came back to and still saw "Nothing said
+// yet."
+func TestSessionViewHiddenTabCatchesUpOnItsWords(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+const AT = "2026-12-20T02:00:00Z";
+globalThis.document.hidden = true; // the tab is in the background
+let events = [];
+const api = async (method, path) => {
+  if (path.includes("/session")) {
+    const after = Number((path.match(/after=(\\d+)/) || [0, 0])[1]);
+    return { events: events.filter((e) => e.seq > after) };
+  }
+  return { state: "waiting", usage: null };
+};
+const root = sessionView({ h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s },
+  "/api/runners/r/jobs/j1", { runner: "r", model: "m", state: "waiting", usage: null });
+const log = root.childNodes[0].childNodes[1];
+await new Promise((r) => setTimeout(r, 10));
+// The tab is hidden while the turn runs: ticks come and go with no words.
+await timers[0](); await new Promise((r) => setTimeout(r, 10));
+await timers[0](); await new Promise((r) => setTimeout(r, 10));
+await timers[0](); await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "Nothing said yet.")) throw new Error("a hidden tab with no words: " + log.textContent);
+// The poem is recorded while the tab is still hidden.
+events = [
+  { seq: 1, at: AT, kind: "text", author: "agent", text: "the poem written while hidden" },
+  { seq: 2, at: AT, kind: "turn_end", author: "system", text: "success" },
+];
+// The user comes back: one tick brings every word the hidden tab missed.
+await timers[0]();
+await new Promise((r) => setTimeout(r, 10));
+if (!hasText(log, "the poem written while hidden")) throw new Error("the hidden tab lost the words: " + log.textContent);
+if (!hasText(log, "End of turn")) throw new Error("the end of turn is not shown: " + log.textContent);
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
 }
 
 // TestHomeCountsOpenSessions checks Home's waiting card counts the
@@ -1227,6 +2880,115 @@ console.log("OK");
 
 func TestHomeShowsTheNewLayout(t *testing.T) {
 	runViewTest(t, homeNewBody, map[string]string{"HOME_JS": "home.js"})
+}
+
+// TestHomeRunnerCardStopped pins the Home RUNNERS card's answer to the kill
+// switch: a stopped runner wears the red dot and the word "stopped" - a
+// green "busy" there would read as health while the kill switch holds its
+// jobs. A healthy runner keeps its word.
+func TestHomeRunnerCardStopped(t *testing.T) {
+	runViewTest(t, `
+const { homeView } = await import(new URL("__HOME_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [
+    { name: "held", status: { target: "server:h", killed: true } },
+    { name: "quiet", status: { target: "server:h" } },
+  ];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/agents") return { agents: [], errors: {}, today: { costUSD: 0, tokens: 0, known: true } };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/jobs") return { jobs: [
+    { id: "j1", harness: "ask", runner: "held", state: "running", started: new Date().toISOString() },
+  ] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const deps = {
+  h, api,
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+  plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
+  openConfirm: () => {}, go: () => {}, say: () => {}, fail: () => {},
+  fmtTime: (s) => String(s).slice(11, 16),
+};
+const root = document.createElement("div");
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const rows = () => walk(root).filter((c) => (c.className || "").split(" ").includes("home-runner-row"));
+const held = rows().find((r) => r.textContent.includes("held"));
+if (!held) throw new Error("the card does not list the runner: " + root.textContent.slice(0, 300));
+const dot = walk(held).find((c) => (c.className || "").split(" ").includes("dot"));
+if (!dot || !String(dot.className).split(" ").includes("r")) {
+  throw new Error("a stopped runner's dot is not red: " + (dot ? dot.className : "none"));
+}
+if (!held.textContent.includes("stopped")) throw new Error("the card does not say stopped: " + held.textContent);
+if (held.textContent.includes("busy")) throw new Error("a stopped runner still reads as busy");
+const quiet = rows().find((r) => r.textContent.includes("quiet"));
+if (!quiet || !quiet.textContent.includes("idle")) throw new Error("the healthy runner's word: " + (quiet ? quiet.textContent : "none"));
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+}
+
+// TestHomeRunnerCardFollowsTheKillSwitch pins the card's freshness: the
+// fleet answer the shell already polls repaints the RUNNERS card while the
+// page stands open - a runner stopped after Home was opened wears "stopped"
+// without a reload, and resumed again wears the job's own state back. The
+// page never asks the runners a second time.
+func TestHomeRunnerCardFollowsTheKillSwitch(t *testing.T) {
+	runViewTest(t, `
+const { homeView } = await import(new URL("__HOME_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/runners") return [{ name: "held", status: { target: "server:h" } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/agents") return { agents: [], errors: {}, today: { costUSD: 0, tokens: 0, known: true } };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/jobs") return { jobs: [
+    { id: "j1", harness: "ask", runner: "held", state: "running", started: new Date().toISOString() },
+  ] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const deps = {
+  h, api,
+  badge: (t) => h("span", { class: "badge" }, String(t)),
+  plural: (n, w) => n + " " + (n === 1 ? w : w + "s"),
+  openConfirm: () => {}, go: () => {}, say: () => {}, fail: () => {},
+  fmtTime: (s) => String(s).slice(11, 16),
+};
+const root = document.createElement("div");
+const view = homeView(deps, { root });
+await view.load();
+await new Promise((r) => setTimeout(r, 0));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const row = () => walk(root).find((c) => (c.className || "").split(" ").includes("home-runner-row"));
+// The page opened while the fleet accepted jobs and a run is going: busy.
+if (!row() || !row().textContent.includes("busy")) {
+  throw new Error("the opened card does not show busy: " + (row() ? row().textContent : "none"));
+}
+// The fleet answer (the shell's beat, or the act itself) says stopped now.
+view.setRunners([{ name: "held", status: { target: "server:h", killed: true } }]);
+const stopped = row();
+if (!stopped.textContent.includes("stopped")) throw new Error("the card did not follow the stop: " + stopped.textContent);
+if (stopped.textContent.includes("busy")) throw new Error("a stopped runner still reads as busy");
+const dot = walk(stopped).find((c) => (c.className || "").split(" ").includes("dot"));
+if (!dot || !String(dot.className).split(" ").includes("r")) {
+  throw new Error("the dot after the beat is not red: " + (dot ? dot.className : "none"));
+}
+// Resumed: the card wears the job's own state back, not a stale word.
+view.setRunners([{ name: "held", status: { target: "server:h" } }]);
+if (row().textContent.includes("stopped")) throw new Error("the card did not follow the resume");
+if (!row().textContent.includes("busy")) throw new Error("the resumed card lost the job's state: " + row().textContent);
+console.log("OK");
+`, map[string]string{"HOME_JS": "home.js"})
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The wiring is app.js's half: without it the card goes stale again.
+	for _, want := range []string{"subscribeRunners", "page.setRunners"} {
+		if !strings.Contains(string(app), want) {
+			t.Fatalf("app.js no longer wires %s, so Home's RUNNERS card would go stale", want)
+		}
+	}
 }
 
 // TestHomeStacksItsBlocksWithAir checks the stylesheet spaces the hero, the
@@ -1444,6 +3206,71 @@ func TestSessionViewRendersRows(t *testing.T) {
 	runViewTest(t, sessionBody, map[string]string{"SESSION_JS": "session.js"})
 }
 
+// TestSessionViewOpensWithThePrompt pins the first message of the live view:
+// the run's prompt, from the job the single-job GET carries, opens the
+// conversation the way the record view opens - the person's words, the "You"
+// label, no clock. The sign of life still rides under it while the agent
+// works, and a job stored before the runner kept the prompt shows no first
+// message: the record never invents words that were not sent.
+func TestSessionViewOpensWithThePrompt(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+
+let events = [];
+let jobState = "running";
+const api = async (method, path) => {
+  if (path.includes("/session")) return { events: events.slice() };
+  return { state: jobState, usage: null };
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => s };
+const root = sessionView(deps, "/api/runners/r/jobs/j1",
+  { runner: "r", model: "m", state: "running", usage: null, prompt: "write me a poem" });
+// The view asks for what is there at mount; that poll holds the guard until
+// the microtasks run, so the first tick below only releases it.
+await timers[0]();
+const log = root.childNodes[0].childNodes[1];
+let rows = log.childNodes;
+if (rows.length !== 3) throw new Error("want the prompt row, the working row and the waiting line, got " + rows.length);
+const first = rows[0];
+if (!String(first.className).split(" ").includes("user")) {
+  throw new Error("the prompt row does not wear the person's face: " + first.className);
+}
+if (!first.textContent.startsWith("You")) throw new Error("the prompt row is not labelled You: " + first.textContent);
+if (!first.textContent.includes("write me a poem")) throw new Error("the prompt is not shown: " + first.textContent);
+// No clock on it: the prompt has no moment of its own, and the record view
+// shows none either.
+if (first.childNodes[0].childNodes.length !== 1) {
+  throw new Error("the prompt row wears a clock: " + first.childNodes[0].childNodes.length);
+}
+// The sign of life still rides under the prompt while the agent works, and
+// under it the calm line for a turn whose first token has not arrived.
+if (!String(rows[1].className).includes("session-working")) {
+  throw new Error("the working row is gone: " + rows[1].className);
+}
+if (!hasText(rows[2], "Waiting for the model's first token")) {
+  throw new Error("the waiting line is gone: " + rows[2].textContent);
+}
+// The agent's words arrive under the prompt, and the prompt stays first.
+events = [{ seq: 1, at: "2026-12-02T00:00:00Z", kind: "text", author: "agent", text: "hello" }];
+jobState = "waiting";
+await timers[0]();
+rows = log.childNodes;
+if (rows.length !== 2) throw new Error("want the prompt and the agent's word, got " + rows.length);
+if (!rows[0].textContent.includes("write me a poem")) throw new Error("the prompt moved: " + rows[0].textContent);
+if (!rows[1].textContent.includes("hello")) throw new Error("the agent's word is missing: " + rows[1].textContent);
+// A job stored before the runner kept the prompt shows no first message.
+events = [];
+jobState = "succeeded";
+const bare = sessionView(deps, "/api/runners/r/jobs/j2",
+  { runner: "r", model: "m", state: "succeeded", usage: null });
+const bareLog = bare.childNodes[0].childNodes[1];
+if (bareLog.childNodes.length !== 1 || !bareLog.childNodes[0].textContent.includes("Nothing said yet.")) {
+  throw new Error("a job without a prompt changed the empty state");
+}
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js"})
+}
+
 // domStub is a DOM small enough to hold these views and strict enough to
 // catch the mistakes that matter: nodes only, and text only.
 const domStub = `
@@ -1593,7 +3420,18 @@ class El {
   // A browser fires nothing on a disabled control, and a click event
   // carries the methods a view may call on it (the row menu's trigger
   // stops its click from reaching the row underneath).
-  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({ preventDefault() {}, stopPropagation() {} }); }
+  // click() presses the way a hand does: the event starts on this element
+  // and bubbles to its parents, carrying the target and a stopPropagation
+  // that actually stops. A stub that did not bubble would hide the whole
+  // class of handlers that ride a wrap or a row instead of the button.
+  click() {
+    if (this.disabled) return;
+    let stopped = false;
+    const ev = { target: this, preventDefault() {}, stopPropagation() { stopped = true; } };
+    for (let el = this; el && !stopped; el = el.parent) {
+      for (const fn of (el.listeners.click || []).slice()) fn(ev);
+    }
+  }
   removeChild(c) {
     const i = this.childNodes.indexOf(c);
     if (i < 0) return c;
@@ -1930,13 +3768,13 @@ if (!accName || accName.textContent !== "HW") {
   throw new Error("the foot does not wear the owner's name: " + (accName && accName.textContent));
 }
 // The nav items are the destinations, each with an icon in front.
-for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Models", "MCP servers", "Network",
+for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Harnesses", "Models", "MCP servers", "Network",
   "Secrets & variables", "Tools", "Dashboard"]) {
   if (!hasText(sidebar, label)) throw new Error("the sidebar has no " + label);
 }
 const navItems = walk(sidebar).filter((c) => hasClass(c, "nav-item") && !hasClass(c, "nav-agent")
   && !hasClass(c, "nav-all") && !hasClass(c, "nav-more"));
-if (navItems.length !== 11) throw new Error("the sidebar has " + navItems.length + " nav items, want 11");
+if (navItems.length !== 12) throw new Error("the sidebar has " + navItems.length + " nav items, want 12");
 if (!navItems.every((a) => walk(a).some((c) => hasClass(c, "nav-ico")))) {
   throw new Error("a nav item has no icon");
 }
@@ -2109,6 +3947,28 @@ const shell6 = mountShell({
 await Promise.all([shell6.refreshAgents(), shell6.refreshAgents(), shell6.refreshAgents()]);
 if (slow !== 1) throw new Error("three refreshes at once made " + slow + " calls");
 
+// A poke that arrives while a fetch is in flight is not dropped: the pass in
+// flight may have started before the fact the poke carries (a run submitted
+// between the request and its answer), so one more pass runs after it - the
+// row after "Run now" must not wait for the next beat.
+let poked = 0;
+let gate = null;
+const shell8 = mountShell({
+  ...deps,
+  api: async (method, path) => {
+    if (path !== "/api/agents") return { agents: [], errors: {} };
+    poked++;
+    if (poked === 1) await new Promise((r) => { gate = r; });
+    return { agents, errors: {} };
+  },
+}, document.createElement("body"));
+const firstPass = shell8.refreshAgents();
+const thePoke = shell8.refreshAgents(true);
+gate();
+await Promise.all([firstPass, thePoke]);
+for (let i = 0; i < 20 && poked < 2; i++) await new Promise((r) => setTimeout(r, 25));
+if (poked !== 2) throw new Error("a poke during a fetch made " + poked + " calls");
+
 // A wall of agents that all wait shows every one of them: what waits is
 // what a person came here to see, and nothing is cut behind a count.
 const many = [];
@@ -2251,7 +4111,7 @@ if (!hasText(root, "Each agent runs in its own sandbox")) throw new Error("the s
 for (const label of ["Running now", "Needs you", "Runs today", "Tokens today"]) {
   if (!hasText(root, label)) throw new Error("no figure for " + label);
 }
-if (!hasText(root, "182k")) throw new Error("the token figure is not there");
+if (!hasText(root, "182K")) throw new Error("the token figure is not there");
 
 // The tabs, in the mockup's order and words.
 const tabEls = all(root, "tab");
@@ -2424,7 +4284,9 @@ const MODELS = {
   "omlx": [{ id: "qwen3:8b" }],
 };
 let failed = [];
+const calls = [];
 const api = async (method, path, body) => {
+  calls.push(method + " " + path);
   if (path === "/api/providers" && method === "GET") return { providers: PROVIDERS.map((p) => ({ ...p })) };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/harnesses") return [
@@ -2492,11 +4354,12 @@ if (!byTag(head, "button").some((b) => b.textContent === "+ Add connection")) th
 // colour, and today's spend.
 const stats = root.childNodes[1];
 const vals = byTag(stats, "b").map((b) => b.textContent);
-// The Models figure counts what the connections list, hidden ones
-// included; the sub says how many of them the pickers carry.
-if (vals.join("/") !== "4/6/2/$0.41") throw new Error("the stats read " + vals.join("/"));
+// The Models figure counts what the connections that are on list, hidden
+// ones included - a switched-off connection is never asked, so nothing of
+// its is counted; the sub says how many of them the pickers carry.
+if (vals.join("/") !== "4/5/2/$0.41") throw new Error("the stats read " + vals.join("/"));
 if (cls(byTag(stats, "b")[2]) !== "warn") throw new Error("the unencrypted stat does not warn");
-for (const sub of ["3 on, 1 switched off", "5 in the picker · used by 3 agents", "http in your own network", "on models with a price"]) {
+for (const sub of ["3 on, 1 switched off", "4 in the picker · used by 3 agents", "http in your own network", "on models with a price"]) {
   if (!hasText(stats, sub)) throw new Error("the stats miss " + sub);
 }
 
@@ -2521,6 +4384,13 @@ if (grp.length !== 4) throw new Error("there are " + grp.length + " group rows, 
 if (!hasText(grp[0], "mlx-server") || !hasText(grp[0], "LiteLLM · http://mac.home:11234 · your network")) {
   throw new Error("the first group row does not say what it is");
 }
+// The address wears its own piece with the whole address in its title: at
+// narrow widths it is the piece that gives way (it ellipsizes), so the
+// chip and the group's reload and dots never collide with it.
+const urlPiece = byTag(grp[0], "small").filter((s) => cls(s).includes("grp-url"))[0];
+if (!urlPiece || urlPiece.getAttribute("title") !== "http://mac.home:11234") {
+  throw new Error("the group address wears no whole title: " + (urlPiece ? String(urlPiece.getAttribute("title")) : "missing"));
+}
 if (!byTag(grp[0], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the http connection has no lock");
 if (byTag(grp[1], "span").some((s) => s.textContent === "unencrypted")) throw new Error("the https connection wears a lock");
 // The green mirror: an https group wears an "encrypted" chip in the ok
@@ -2536,15 +4406,23 @@ if (!hasText(grp0f, "· 3 models")) throw new Error("the folded row counts wrong
 byTag(grp0f, "button").filter((b) => cls(b).includes("grp-toggle"))[0].click();
 await settle();
 if (!hasText(grp[2], "switched off")) throw new Error("the switched-off group does not say so");
+// The switched-off connection is never asked for its models: the page
+// wears one muted line in its place, not a red pill and an error the
+// server, being off, cannot answer.
+if (calls.some((c) => c.includes("/api/providers/omlx/models"))) {
+  throw new Error("a switched-off connection was asked for its models");
+}
 const rows = trs.filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
 if (rows.length !== 8) throw new Error("there are " + rows.length + " model rows, not 8");
 if (rows.filter((t) => cls(t).includes("dim")).length !== 1) throw new Error("the switched-off connection's row is not dimmed");
+if (!hasText(rows[6], "switched off — not asked for its models")) {
+  throw new Error("the switched-off connection wears no muted line: " + rows[6].textContent);
+}
 if (!hasText(rows[7], "The connection did not answer: connection refused")) throw new Error("the unanswered row says nothing");
 // The price column, first hit wins: the provider's report, the person's
 // override, a free connection, and no price at all.
 if (!hasText(modelsPanel, "$5.00 / $25 · from LiteLLM")) throw new Error("the reported price is not worn");
 if (!hasText(modelsPanel, "$3.00 / $15 · set by you")) throw new Error("the person's price is not worn");
-if (!hasText(modelsPanel, "free")) throw new Error("the free connection's model does not say free");
 if (!hasText(modelsPanel, "no price · token budget only")) throw new Error("the unpriced model has no word");
 if (!hasText(modelsPanel, "2 agents") || !hasText(modelsPanel, "1 agent")) throw new Error("the used-by column does not count");
 if (!hasText(modelsPanel, "answering") || !hasText(modelsPanel, "not answering")) throw new Error("the status column does not say");
@@ -2558,13 +4436,53 @@ for (const t of rows) {
   if (!(cell.textContent || "").trim()) throw new Error("a model row wears no name: " + t.textContent);
 }
 
-// The "Show in model picker" column: a switch on every model row, none
+// The "In picker" column: a switch on every model row, none
 // on the unanswered one; the hidden model's switch is off; the gone
 // model wears a quiet "no longer offered" row with its switch (off, so
 // it can be cleaned up); the server's word rides beside the name as a
 // quiet chip; a switched-off connection's switch is disabled.
 const ths = byTag(modelsPanel, "th").map((t) => (t.textContent || ""));
-if (!ths.includes("Show in model picker")) throw new Error("the table has no show-in-picker column");
+if (!ths.includes("In picker")) throw new Error("the table has no in-picker column");
+// The chip, the price sentence and the count wear one line each at 1280:
+// their columns carry the width classes (style.css .col-conn/.col-price/
+// .col-count) on head and cell alike, the connection cell wears the
+// nowrap .prov chip, and the count rides on a .nowrap span (the cell
+// rule wears break-word, and .col-used belongs to the Credentials page).
+const thEls = byTag(modelsPanel, "th");
+const thWith = (label, want) => {
+  const t = thEls.find((x) => (x.textContent || "") === label);
+  if (!t) throw new Error("the table has no " + label + " column");
+  if (!cls(t).split(" ").includes(want)) throw new Error("the " + label + " head wears no " + want);
+};
+thWith("Connection", "col-conn");
+thWith("Price per 1M tokens (in / out)", "col-price");
+thWith("Used by", "col-count");
+const cells0 = byTag(rows[0], "td");
+for (const [i, want] of [[1, "col-conn"], [2, "col-price"], [3, "col-count"]]) {
+  if (!cls(cells0[i]).split(" ").includes(want)) throw new Error("cell " + i + " wears no " + want);
+}
+if (!byTag(cells0[1], "span").some((s) => cls(s).split(" ").includes("prov"))) {
+  throw new Error("the connection cell wears no chip");
+}
+if (!byTag(cells0[3], "span").some((s) => cls(s).split(" ").includes("nowrap"))) {
+  throw new Error("the used-by count wears no nowrap span");
+}
+// The model name may wrap only after its "/": the name wears nowrap
+// parts around a <wbr> and the whole name in its title. The chip wears
+// the full name in its title and an inner span the column ellipsizes.
+// The status column wears its width class.
+const nameB = byTag(rows[0], "b").find((x) => cls(x).split(" ").includes("model-name"));
+if (!nameB) throw new Error("the model name wears no model-name");
+if (nameB.getAttribute("title") !== "Runpod/FLUX.2-klein-4B-mflux-4bit") throw new Error("the model name wears no title");
+const nparts = byTag(nameB, "span").filter((s) => cls(s).split(" ").includes("np"));
+if (nparts.length !== 2 || nparts[0].textContent !== "Runpod/" || nparts[1].textContent !== "FLUX.2-klein-4B-mflux-4bit") {
+  throw new Error("the model name is not split at its slash: " + nameB.textContent);
+}
+if (byTag(nameB, "wbr").length !== 1) throw new Error("the model name has no break after its slash");
+const prov0 = byTag(cells0[1], "span").find((s) => cls(s).split(" ").includes("prov"));
+if (prov0.getAttribute("title") !== "mlx-server") throw new Error("the chip wears no title");
+if (!byTag(prov0, "span").some((s) => cls(s).split(" ").includes("prov-name"))) throw new Error("the chip has no name span");
+thWith("Status", "col-state");
 const switches = byTag(modelsPanel, "input").filter((i) => cls(i) === "switch");
 if (switches.length !== 7) throw new Error("there are " + switches.length + " switches, not 7");
 if (byTag(rows[7], "input").length !== 0) throw new Error("the unanswered row wears a switch");
@@ -2575,7 +4493,7 @@ if (rowSwitch(gemmaRow).checked !== false) throw new Error("the hidden model's s
 const goneRow = rows.find((t) => hasText(t, "gone-model"));
 if (!goneRow) throw new Error("the gone model has no row");
 if (!hasText(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
-if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+if (!byTag(goneRow, "span").some((s) => cls(s).split(" ").includes("muted") && s.textContent === "gone-model")) {
   throw new Error("the gone row's name is not quiet");
 }
 if (rowSwitch(goneRow).checked !== false) throw new Error("the gone model's switch is on");
@@ -2662,6 +4580,24 @@ opusCell.click();
 for (const fn of document.listeners.click || []) fn({ target: document.body });
 if (popOf(opusCell)) throw new Error("a click outside did not close the editor");
 
+// A switch on the Connections tab saves and repaints: the connection
+// comes on, its models answer again, and the stats follow. While the free
+// mark stands, its model wears "free".
+byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
+const sw = byTag(connPanel, "input").filter((i) => cls(i) === "switch")[2];
+sw.checked = true;
+sw.fire("change");
+await settle();
+await settle();
+await settle();
+if (!putBody) throw new Error("the switch did not save");
+if (!hasText(stats, "4 on")) throw new Error("the stats did not follow the switch");
+byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
+if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
+const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
+if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
+if (!hasText(modelsPanel, "free")) throw new Error("the free connection's model does not say free");
+
 // The dialog wears the free switch, and the connection's free mark
 // round-trips through it: switched off, the connection's models wear no
 // price any more.
@@ -2679,20 +4615,6 @@ await settle();
 byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
 const qwenCell = cellOf(rowOf("qwen3:8b"));
 if (!hasText(qwenCell, "no price · token budget only")) throw new Error("the freed connection's model still says free: " + qwenCell.textContent);
-
-// A switch on the Connections tab saves and repaints: the connection
-// comes on, its models answer again, and the stats follow.
-byTag(tabBar, "button").find((b) => b.textContent === "Connections").click();
-const sw = byTag(connPanel, "input").filter((i) => cls(i) === "switch")[2];
-sw.checked = true;
-sw.fire("change");
-await settle();
-if (!putBody) throw new Error("the switch did not save");
-if (!hasText(stats, "4 on")) throw new Error("the stats did not follow the switch");
-byTag(tabBar, "button").find((b) => b.textContent === "Models").click();
-if (hasText(modelsPanel, "switched off")) throw new Error("the switched-on connection still says off");
-const lit = byTag(modelsPanel, "tr").filter((t) => cls(t).includes("row") && !cls(t).includes("grp-row"));
-if (lit.filter((t) => cls(t).includes("dim")).length !== 0) throw new Error("the switched-on rows are still dimmed");
 
 // Back on Models, the menu lives on the connection's group row: the rows
 // below it are models, and a menu on one of them would read as acting on
@@ -3678,6 +5600,479 @@ if (!byTag(gone, "a").some((a) => a.getAttribute("href") === "#/mcp-servers")) t
 console.log("OK");
 `
 
+// TestHarnessesListShowsClaudeCode checks the Harnesses list as the mockup
+// draws it: the name is bold text and the row opens the harness, the version
+// column names each runner and ambers the ones behind the newest, the
+// defaults wear the engine's number format, and the planned harnesses are
+// greyed rows that open nothing.
+func TestHarnessesListShowsClaudeCode(t *testing.T) {
+	runViewTest(t, harnessesListBody, map[string]string{"HARNESSES_JS": "harnesses.js", "PREFS_JS": "prefs.js"})
+}
+
+const harnessesListBody = `
+const { harnessesView } = await import(new URL("__HARNESSES_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+applyPrefs({ rev: 0, numberFormat: "de" });
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const CATALOG = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000,
+      agents: [{ name: "worker-a" }, { name: "worker-b" }, { name: "worker-c" }, { name: "worker-d" }],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.310" },
+                 { runner: "qa-p2", image: "claude-code", version: "2.1.353" }],
+    },
+  ],
+};
+const api = async (method, path) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(CATALOG));
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+const head = root.childNodes[0];
+const h1 = byTag(head, "h1")[0];
+if (!h1 || h1.textContent !== "Harnesses") throw new Error("the head is not titled Harnesses: " + (h1 && h1.textContent));
+
+const table = byTag(root, "table")[0];
+if (!table) throw new Error("the list has no table");
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("navrow"));
+if (rows().length !== 1) throw new Error("there are " + rows().length + " rows, not 1");
+const row = rows()[0];
+// The name is bold text, not a link: the row is the thing you open.
+if (byTag(row, "a").some((a) => hasText(a, "Claude Code"))) throw new Error("the harness name is still a link");
+row.click();
+if (globalThis.location.hash !== "#/harnesses/claude-code") throw new Error("the row does not open the harness: " + globalThis.location.hash);
+if (!hasText(row, "Claude Code")) throw new Error("the row does not name Claude Code");
+// The version column: the newest plain, the runners behind it amber.
+if (!hasText(row, "qa-p2 · 2.1.353")) throw new Error("the row does not show the version its runners carry");
+const behind = byTag(row, "span").find((s) => cls(s).includes("harnesses-behind"));
+if (!behind || !hasText(behind, "local · 2.1.310 – update ready")) {
+  throw new Error("the runner behind the newest wears no amber update line: " + row.textContent);
+}
+// The newest version wears a plain span of its own, at the table's weight:
+// with two runners on two versions the column must not bold the whole cell.
+const newest = byTag(row, "span").find((s) => hasText(s, "qa-p2 · 2.1.353") && !cls(s).includes("harnesses-behind"));
+if (!newest) throw new Error("the newest version wears no plain span: " + row.textContent);
+// The defaults wear the engine's format under a de locale.
+if (!hasText(row, "Thinking max 8,000")) throw new Error("the row does not show the thinking default: " + row.textContent);
+if (hasText(row, "Thinking max 8.000")) throw new Error("the defaults wear the owner's locale: " + row.textContent);
+if (!hasText(row, "in use")) throw new Error("the row does not show the harness is in use");
+const cells = byTag(row, "td");
+if (cells[3].textContent.trim() !== "4") throw new Error("the agents cell does not read 4: " + cells[3].textContent);
+// The planned harnesses: greyed rows that say so and open nothing.
+const planned = byTag(table, "tr").filter((t) => cls(t).includes("dim"));
+if (planned.length !== 3) throw new Error("there are " + planned.length + " planned rows, not 3");
+for (const p of planned) {
+  if (!hasText(p, "not in any image yet")) throw new Error("a planned row does not say so: " + p.textContent);
+  if (!hasText(p, "planned")) throw new Error("a planned row wears no planned pill: " + p.textContent);
+  if (cls(p).includes("navrow")) throw new Error("a planned row opens like a row: " + cls(p));
+}
+const pcells = byTag(planned[0], "td");
+if (pcells[3].textContent.trim() !== "0") throw new Error("a planned row's agents cell does not read 0: " + pcells[3].textContent);
+planned[0].click();
+if (globalThis.location.hash !== "#/harnesses/claude-code") throw new Error("a planned row opened a harness: " + globalThis.location.hash);
+console.log("OK");
+`
+
+// TestHarnessDetailSavesBudget checks the Claude Code detail's Settings
+// tab: the thinking budget form wears the saved value, a clean form does
+// not save, 6000 writes the budget, and a value under the bound shows the
+// bound and writes nothing.
+func TestHarnessDetailSavesBudget(t *testing.T) {
+	runViewTest(t, harnessDetailSaveBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessDetailSaveBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, maxOutputTokens: 32000,
+      agents: [{ name: "worker-a", target: "local", thinkingTokens: 0 },
+        { name: "worker-b", target: "qa-p2", thinkingTokens: 2048 }],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
+        { runner: "qa-p2", image: "claude-code", version: "2.1.310" }],
+    },
+  ],
+};
+const puts = [];
+const said = [];
+const crumbs = [];
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  const mPut = /^\/api\/harness-catalog\/([^/]+)$/.exec(path);
+  if (method === "PUT" && mPut) {
+    puts.push(body);
+    const h = cat.harnesses.find((x) => x.name === mPut[1]);
+    if (h && body && typeof body.thinkingTokens === "number") h.thinkingTokens = body.thinkingTokens;
+    if (h && body && typeof body.maxOutputTokens === "number") h.maxOutputTokens = body.maxOutputTokens;
+    return JSON.parse(JSON.stringify(cat));
+  }
+  if (method === "POST" && path === "/api/check") return { valid: true, risk: "safe", errors: [], explain: [] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: (m) => said.push(m),
+  crumb: (label) => crumbs.push(label),
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+const panel = (i) => root.childNodes[i];
+const budgetInput = () => {
+  const s = panel(1);
+  return byTag(s, "input").find((i) => i.getAttribute("type") === "number") || byTag(s, "input")[0];
+};
+const saveBtn = () => byTag(panel(1), "button").find((b) => b.textContent === "Save");
+
+const headEl = root.childNodes[0].childNodes[0];
+const h1 = byTag(headEl, "h1")[0];
+if (!h1 || h1.textContent !== "Claude Code") throw new Error("the head is not titled Claude Code: " + (h1 && h1.textContent));
+
+const settings = panel(1);
+if (!hasText(settings, "What it may do")) throw new Error("the settings tab has no 'What it may do' card");
+if (!hasText(settings, "not rights")) throw new Error("the card does not say the budget changes no rights");
+if (!hasText(settings, "Schedules")) throw new Error("the save bar does not say schedules pick the change up");
+if (!hasText(settings, "outside Anthropic")) throw new Error("the hint does not say the cap is for models outside Anthropic's API");
+if (hasText(settings, "Local models honour it")) throw new Error("the vague 'Local models honour it' hint is still there");
+if (!crumbs.some((c) => c === "Claude Code")) throw new Error("the crumb does not wear the display name: " + crumbs.join(" | "));
+
+const input = budgetInput();
+if (!input || input.value !== "8000") throw new Error("the budget field is not prefilled with 8000: " + (input && input.value));
+
+saveBtn().click();
+await settle();
+if (puts.length !== 0) throw new Error("a clean form saved");
+
+input.value = "6000";
+input.fire("input");
+saveBtn().click();
+await settle();
+if (puts.length !== 1) throw new Error("the save did not write: " + puts.length);
+if (puts[0].thinkingTokens !== 6000) throw new Error("the PUT body is wrong: " + JSON.stringify(puts[0]));
+if (!said.some((t) => t.indexOf("Claude Code") >= 0)) throw new Error("the save says nothing: " + said.join(" | "));
+
+budgetInput().value = "500";
+budgetInput().fire("input");
+await settle();
+const liveErr = byTag(panel(1), "div").find((d) => cls(d).includes("error-box"));
+if (!liveErr) throw new Error("typing an out-of-bound budget shows no error until Save");
+if (!hasText(liveErr, "1,024")) throw new Error("the live error does not name the bound: " + liveErr.textContent);
+saveBtn().click();
+await settle();
+if (puts.length !== 1) throw new Error("the out-of-bound budget saved");
+
+// The tabs: Settings, Versions with its amber update count, Used by (N).
+const tabBtns = byTag(root, "button").filter((b) => cls(b).includes("tab"));
+if (tabBtns.length !== 3) throw new Error("there are " + tabBtns.length + " tabs, not 3");
+if (!tabBtns[1].textContent.startsWith("Versions")) throw new Error("the second tab is not Versions: " + tabBtns[1].textContent);
+if (!byTag(tabBtns[1], "span").some((x) => cls(x).includes("pill") && x.textContent === "1 update")) throw new Error("the Versions tab wears no amber update count: " + tabBtns[1].textContent);
+if (!tabBtns[2].textContent.startsWith("Used by (2)")) throw new Error("the third tab does not count the agents: " + tabBtns[2].textContent);
+
+// The Run limits card: the output cap wears the saved value and saves with
+// the thinking budget in one PUT.
+if (!hasText(settings, "Run limits")) throw new Error("the settings tab has no Run limits card");
+if (!hasText(settings, "defaults for every agent")) throw new Error("the Run limits card does not say it is a default");
+const outInput = byTag(settings, "input").filter((i) => i.getAttribute("type") === "number")[1];
+if (!outInput || outInput.value !== "32000") throw new Error("the output field is not prefilled with 32000: " + (outInput && outInput.value));
+budgetInput().value = "6000";
+budgetInput().fire("input");
+outInput.value = "16000";
+outInput.fire("input");
+saveBtn().click();
+await settle();
+if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTokens !== 6000) {
+  throw new Error("the save did not write both levers: " + JSON.stringify(puts[puts.length - 1]));
+}
+
+// An empty output field is the default: it saves as 0, and the field wears
+// the placeholder again after the save.
+outInput.value = "";
+outInput.fire("input");
+saveBtn().click();
+await settle();
+if (puts.length !== 3 || puts[2].maxOutputTokens !== 0) {
+  throw new Error("an empty output field did not save 0: " + JSON.stringify(puts[puts.length - 1]));
+}
+if (outInput.value !== "") throw new Error("the output field did not go back to its placeholder: " + outInput.value);
+
+// The aside wears the engine's word on a bare harness: a Risk line under
+// the title, and no head rule around it.
+const aside = byTag(settings, "aside")[0];
+if (!aside) throw new Error("the settings tab has no aside card");
+if (!byTag(aside, "span").some((x) => cls(x).includes("pill") && x.textContent === "safe")) throw new Error("the aside wears no risk pill");
+if (!hasText(aside, "Risk:")) throw new Error("the aside does not label the risk: " + aside.textContent);
+if (byTag(aside, "div").some((d) => cls(d).includes("card-head"))) throw new Error("the aside wears a head rule");
+
+// The Settings tab's third card: the versions on the runners, the newest
+// in green and the runner behind it a link into the Versions tab.
+if (!hasText(settings, "Versions on runners")) throw new Error("the settings tab has no Versions on runners card");
+const vLink = byTag(settings, "a").find((a) => (a.textContent || "").startsWith("Update"));
+if (!vLink) throw new Error("the runner behind the newest wears no Update link in the settings card");
+if (vLink.getAttribute("href") !== "#/harnesses/claude-code/versions") throw new Error("the Update link does not open the Versions tab: " + vLink.getAttribute("href"));
+
+// The output field shows the effective default while it is empty.
+if (outInput.getAttribute("placeholder") !== "32,000") {
+  throw new Error("the output field does not show the effective default: " + outInput.getAttribute("placeholder"));
+}
+if (!hasText(settings, "Claude Code's default is 32,000. The most one answer may reach.")) {
+  throw new Error("the output hint does not say the default: " + settings.textContent);
+}
+
+// Both fields sit in a two-column grid, half width, not full width alone.
+for (const f of [budgetInput(), outInput]) {
+  const rowDiv = f.parent && f.parent.parent;
+  if (!rowDiv || !cls(rowDiv).includes("row")) throw new Error("a field does not sit in a two-column row: " + (rowDiv && cls(rowDiv)));
+  if (!cls(rowDiv.parent).includes("form-stack")) throw new Error("the row is not inside the card's form");
+}
+
+// The Used by tab is a table: the agent, where it runs, and its own
+// settings; a row opens the agent.
+tabBtns[2].click();
+await settle();
+const usedBy = panel(3);
+if (usedBy.hidden) throw new Error("the Used by tab did not open");
+if (!byTag(usedBy, "table")) throw new Error("the Used by tab has no table: " + usedBy.textContent);
+if (!hasText(usedBy, "worker-a") || !hasText(usedBy, "worker-b")) throw new Error("the Used by tab does not name its agents: " + usedBy.textContent);
+if (!hasText(usedBy, "uses harness")) throw new Error("an agent without its own budget does not say it uses the harness: " + usedBy.textContent);
+if (!hasText(usedBy, "thinking 2,048")) throw new Error("an agent with its own budget does not show it: " + usedBy.textContent);
+const usedRows = byTag(usedBy, "tr").filter((t) => cls(t).includes("navrow"));
+if (usedRows.length !== 2) throw new Error("the Used by tab has " + usedRows.length + " rows, not 2");
+usedRows[0].click();
+if (globalThis.location.hash !== "#/agent/worker-a") throw new Error("a Used by row does not open its agent: " + globalThis.location.hash);
+
+// The Versions tab: the newest wears a green pill, the runner behind it an
+// Update button that phase 3 will wake - disabled until then.
+tabBtns[1].click();
+await settle();
+const versPanel = panel(2);
+if (!byTag(settings, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the settings card's newest wears no green text: " + settings.textContent);
+if (byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the settings card's newest still wears a pill");
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no pill: " + versPanel.textContent);
+if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "update ready")) throw new Error("the versions tab's behind row wears no update-ready pill");
+const updMenus = byTag(versPanel, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
+if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
+updMenus[1].click();
+const updItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+const upd = updItems.find((b) => (b.textContent || "").startsWith("↑ Update to"));
+if (!upd) throw new Error("the runner behind the newest wears no Update item: " + versPanel.textContent);
+if (upd.getAttribute("disabled") !== null) throw new Error("the Update item is not live");
+console.log("OK");
+`
+
+// TestHarnessDetailVersionsReadOnly checks the Versions tab is read-only
+// in phase 2: it lists the runner, image and version each runner carries,
+// offers no update action, and a blue box says how to update today.
+func TestHarnessDetailVersionsReadOnly(t *testing.T) {
+	runViewTest(t, harnessDetailVersionsBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessDetailVersionsBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
+        { runner: "hcc-dev", image: "claude-code", version: "2.1.310", prev: "2.1.309" },
+        { runner: "qa-p2", image: "claude-code", version: "2.1.352", prev: "2.1.353" }],
+    },
+  ],
+};
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") return [
+    { name: "local", status: { target: "local" } },
+    { name: "hcc-dev", status: { target: "server:hcc-dev" } },
+    { name: "qa-p2", status: { target: "local",
+      harnessUpdates: { "claude-code": { state: "building", phase: "fetching packages",
+        at: new Date(Date.now() - 5 * 60 * 1000).toISOString() } },
+      harnessUpdateEvents: [{ at: "2026-12-21T15:03:30", by: "codex", image: "claude-code", from: "2.1.353", to: "2.1.352", state: "ready" }] } },
+  ];
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  if (path === "/api/harness-catalog/claude-code/update" && method === "POST") { globalThis.__upd = body; return {}; }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (globalThis.location.hash !== "#/harnesses/claude-code/versions") throw new Error("clicking Versions did not put the tab in the address: " + globalThis.location.hash);
+// The registry box: the newest release the npm registry names, and the
+// update policy wearing its disabled face until phase 3.
+if (!hasText(versions, "Newest release: 2.1.353")) throw new Error("the registry box does not name the newest release: " + versions.textContent);
+if (!hasText(versions, "Released 2026-12-19")) throw new Error("the registry box does not say when it landed");
+if (!hasText(versions, "Update policy")) throw new Error("the box has no update policy");
+if (!byTag(versions, "span").some((x) => (x.getAttribute("title") || "") === "sha512-abcdef0123456789")) {
+  throw new Error("the short checksum wears no full-hash title");
+}
+const policy = byTag(versions, "select")[0];
+if (!policy || policy.getAttribute("disabled") !== null) throw new Error("the update policy is disabled");
+if (![...policy.childNodes].map((o) => o.textContent).join("|").includes("Always newest, when idle")) throw new Error("the policy options are not the mockup's");
+if (![...policy.childNodes].map((o) => o.textContent).join("|").includes("Stay on this version")) throw new Error("the policy options are not the mockup's");
+if (!hasText(versions, "Checks start in a later release.")) throw new Error("the box does not say when the checks start");
+// The rows: the runner with its kind, the version, the state pill.
+if (!hasText(versions, "This Mac")) throw new Error("the local row does not wear its kind");
+if (!hasText(versions, "Linux")) throw new Error("the ssh row does not wear its kind");
+const pills = byTag(versions, "span").filter((x) => cls(x).includes("pill"));
+if (!pills.some((x) => x.textContent === "newest")) throw new Error("the newest row wears no newest pill");
+if (!pills.some((x) => x.textContent === "update ready")) throw new Error("the runner behind wears no update-ready pill");
+// The ⋯ menu: a bordered square button per row; the newest row offers no
+// update, the row behind offers it disabled until phase 3, and the image
+// details are live on both.
+const menus = byTag(versions, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
+if (menus.length !== 3) throw new Error("the rows wear " + menus.length + " menus, not 3");
+// The row with a build in flight wears the phase and the minutes.
+if (!pills.some((x) => x.textContent === "building")) throw new Error("the updating row wears no building pill");
+if (!hasText(versions, "building · fetching packages · 5 min")) throw new Error("the building row does not wear phase and minutes: " + versions.textContent);
+// The update log names who moved the image, when, from which to which.
+if (!hasText(versions, "Update log")) throw new Error("the tab has no update log");
+if (!hasText(versions, "codex")) throw new Error("the update log does not name who: " + versions.textContent);
+if (!hasText(versions, "2.1.353 → 2.1.352")) throw new Error("the update log does not name the move: " + versions.textContent);
+if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
+menus[0].click();
+const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (newestItems.length !== 2) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 2");
+if (newestItems.some((b) => (b.textContent || "").startsWith("↑ Update to"))) throw new Error("the newest row still offers an update");
+menus[1].click();
+const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (items.length !== 4) throw new Error("the menu wears " + items.length + " items, not 4");
+if (!items[0].textContent.includes("Update to 2.1.353")) throw new Error("the menu does not offer the update: " + items[0].textContent);
+if (items[0].getAttribute("disabled") !== null) throw new Error("the update item is not live");
+if (!items[1].textContent.includes("Roll back to 2.1.309")) throw new Error("the menu does not name the roll back: " + items[1].textContent);
+if (items[1].getAttribute("disabled") !== null) throw new Error("the roll back is not live");
+if (!items[3].textContent.includes("Show image details")) throw new Error("the menu has no image details");
+if (items[3].getAttribute("disabled") !== null) throw new Error("the image details are disabled");
+items[1].click();
+await settle();
+if (!globalThis.__upd || globalThis.__upd.action !== "rollback" || globalThis.__upd.runner !== "hcc-dev") {
+  throw new Error("the roll back asked for " + JSON.stringify(globalThis.__upd));
+}
+menus[2].click();
+const p2items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (p2items.length !== 4) throw new Error("the updating row's menu wears " + p2items.length + " items, not 4");
+if (!p2items[1].textContent.includes("Roll back to 2.1.353")) throw new Error("the updating row does not name its roll back: " + p2items[1].textContent);
+// The what-an-update-does box at the bottom, and the old one gone.
+if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");
+if (hasText(versions, "Updating a harness")) throw new Error("the old update box is still there");
+
+// A deep link to the tab opens it without a click, so back and forward can
+// walk to it: the page reads the tab the address names.
+globalThis.__page = null;
+await harnessPage(ui, "claude-code", "versions");
+await settle();
+const deep = globalThis.__page;
+if (!deep) throw new Error("the deep link showed no page");
+if (deep.childNodes[1].hidden !== true) throw new Error("the Settings panel is showing on a Versions deep link");
+if (deep.childNodes[2].hidden !== false) throw new Error("a Versions deep link did not open Versions");
+console.log("OK");
+`
+
 // TestNetworkPageLists checks the Network page as the system's list wears
 // it: the head with its add button, the strip of numbers (policies, the
 // host names they cover, the ones in the person's own network), and the
@@ -4163,13 +6558,30 @@ const secretsPanel = root.childNodes[3];
 const variablesPanel = root.childNodes[4];
 const setsPanel = root.childNodes[5];
 const table = secretsPanel.childNodes[0];
-const runnerBox = secretsPanel.childNodes[1];
+const legend = secretsPanel.childNodes[1];
+const runnerBox = secretsPanel.childNodes[2];
 const rows = byTag(table, "tr").filter((t) => cls(t).includes("row"));
 if (rows.length !== 2) throw new Error("there are " + rows.length + " secret rows, not 2");
 const db = rows[0];
 if (!hasText(db, "The agent reads it")) throw new Error("the read secret does not say so");
-if (!hasText(db, "hcc-dev") || !hasText(db, "current") || !hasText(db, "older version")) throw new Error("the copies are not listed");
+// One chip per copy: the current one is the runner's name with a green dot
+// in front and its state in the title; an older one is an amber chip that
+// names the version gap, followed by the button that closes it.
+const chips = byTag(db, "span").filter((s) => cls(s).includes("run-copy"));
+if (chips.length !== 2) throw new Error("there are " + chips.length + " copy chips, not 2");
+if (chips[0].textContent !== "hcc-dev") throw new Error("the current chip is not the runner's name: " + chips[0].textContent);
+if (chips[0].getAttribute("title") !== "hcc-dev: current copy" || chips[0].getAttribute("aria-label") !== "hcc-dev: current copy") {
+  throw new Error("the current chip does not say its state: " + chips[0].getAttribute("title"));
+}
+if (!byTag(chips[0], "span").some((s) => cls(s).includes("dot") && cls(s).includes("g"))) throw new Error("the current chip wears no green dot");
+if (byTag(db, "span").some((s) => cls(s).includes("pill") && s.textContent === "current")) throw new Error("the current copy still wears a second pill");
+if (chips[1].textContent !== "hcc-dev2 · older version") throw new Error("the older chip does not name the gap: " + chips[1].textContent);
 if (!byTag(db, "button").some((b) => b.textContent === "copy now")) throw new Error("an older copy has no copy now");
+// The legend explains the two chip shapes: its dot is the same green as the
+// chips' dot and the older-version word wears the same amber.
+if (!hasText(legend, "current copy · older version (amber): copy now updates it")) throw new Error("the legend is missing: " + legend.textContent);
+if (!byTag(legend, "span").some((s) => cls(s).includes("dot") && cls(s).includes("g"))) throw new Error("the legend dot is not the chips' green");
+if (!byTag(legend, "span").some((s) => cls(s).includes("text-warn"))) throw new Error("the legend's older version is not amber");
 if (!hasText(db, "1 hour ago")) throw new Error("the row does not say when it changed");
 const gh = rows[1];
 if (!hasText(gh, "Added to requests to api.github.com")) throw new Error("the web secret does not name its hosts");
@@ -4540,9 +6952,11 @@ if (!byTag(py, "a").some((a) => a.textContent === "py-work" && a.getAttribute("h
 }
 if (cls(py).includes("navrow")) throw new Error("a set row navigates");
 const cc = srows().find((t) => hasText(t, "C toolchain"));
-if (byTag(cc, "span").filter((x) => cls(x) === "tool-tag").length !== 3) throw new Error("the four-tool set wears more than three chips");
-const ccMore = byTag(cc, "button").find((b) => cls(b).includes("chip-more"));
-if (!ccMore || ccMore.textContent !== "+1 more") throw new Error("the four-tool set has no +1 more");
+const ccLine = byTag(cc, "span").find((x) => cls(x) === "tool-line");
+if (!ccLine || ccLine.textContent !== "gcc · g++ · make · musl-dev") {
+  throw new Error("the set's packages are not one plain line: " + (ccLine ? ccLine.textContent : "no line"));
+}
+if (byTag(cc, "button").some((b) => cls(b).includes("chip-more"))) throw new Error("the plain line still wears a cap");
 // A set no agent uses says the dash, not an empty cell.
 const node = srows().find((t) => hasText(t, "Node"));
 if (!byTag(node, "span").some((s) => cls(s) === "muted" && s.textContent === "—")) throw new Error("an unused set does not say the dash");
@@ -4559,10 +6973,11 @@ if (arows().length !== 4) throw new Error("there are " + arows().length + " agen
 if (!hasText(arows()[0], "blocked-work")) throw new Error("the problems are not first: " + arows()[0].textContent);
 if (!byTag(arows()[0], "span").some((s) => cls(s) === "pill bad" && s.textContent === "blocked")) throw new Error("the blocked tool is not red");
 if (!hasText(arows()[0], "jq, nc are blocked on hcc-dev")) throw new Error("the blocked reason is missing: " + arows()[0].textContent);
-// The set blocked-work installed whole wears its name; nc, which is not in
-// a whole set, wears its own.
-if (!hasText(arows()[0], "HTTP and JSON") || !byTag(arows()[0], "span").some((s) => cls(s) === "tool-tag" && s.textContent === "nc")) {
-  throw new Error("the asked tools are not folded: " + arows()[0].textContent);
+// The asked tools wear as one plain line, every name: a set is a way to
+// type several names at once, not a thing the list folds away.
+const aLine = byTag(arows()[0], "span").find((s) => cls(s) === "tool-line");
+if (!aLine || aLine.textContent !== "curl · jq · nc") {
+  throw new Error("the asked tools are not one plain line: " + (aLine ? aLine.textContent : "no line"));
 }
 if (!byTag(arows()[1], "span").some((s) => cls(s) === "pill warn" && s.textContent === "unknown")) throw new Error("the down runner is not yellow");
 if (!hasText(arows()[1], "mac-mini is not answering")) throw new Error("the unknown reason is missing");
@@ -4573,14 +6988,11 @@ if (!byTag(arows()[0], "a").some((a) => a.getAttribute("href") === "#/runner/hcc
 }
 if (!byTag(arows()[2], "span").some((s) => cls(s) === "muted" && s.textContent === "nothing to install")) throw new Error("the tool-less agent does not say nothing to install");
 if (byTag(arows()[2], "span").some((s) => (cls(s) || "").split(" ").includes("pill"))) throw new Error("the tool-less agent wears a pill");
-// The whole set folded to its name: py-work installed Python whole.
-if (!hasText(arows()[3], "Python") || !hasText(arows()[3], "py-work")) throw new Error("the set is not folded: " + arows()[3].textContent);
+// The whole set wears as its packages on one plain line: py-work installed
+// Python whole, and the line says so name by name.
+if (!hasText(arows()[3], "python3 · py3-pip") || !hasText(arows()[3], "py-work")) throw new Error("the set's packages are not one plain line: " + arows()[3].textContent);
 // The agent that asks for tools its runner answers about wears the green ok.
 if (!byTag(arows()[3], "span").some((s) => cls(s) === "pill ok" && s.textContent === "ok")) throw new Error("the allowed-tools agent is not green");
-// The folded set wears its own chip, not the mono package one.
-if (!byTag(arows()[3], "span").some((x) => cls(x).includes("chip-set") && x.textContent === "Python")) {
-  throw new Error("the set name does not wear its own chip");
-}
 // A row click opens the agent's Settings, where the tools are chosen.
 arows()[0].click();
 if (globalThis.location.hash !== "#/agent/blocked-work/settings") throw new Error("the row did not open Settings: " + globalThis.location.hash);
@@ -4687,6 +7099,341 @@ console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
 
+// The declaration the form adds on load is the form's own, not the
+// person's: the save bar wears it, but the page's leave guard stays quiet.
+func TestHarnessFormLoadDeclarationDoesNotTripTheLeaveGuard(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const has = (el, text) => (el.textContent || "").includes(text);
+const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const CHECK = {
+  valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [],
+  reach: { hosts: [] }, maxTokens: 100000, maxCostUSD: 1,
+};
+// An agent saved before the form carried the connection's declaration: the
+// model endpoint names a local connection, and the spec does not say local.
+const doc = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
+  spec: {
+    prompt: "hi",
+    model: { name: "m", endpoint: "http://mac-studio.fritz.box:11234" },
+    permissions: { network: { egress: [{ host: "mac-studio.fritz.box", ports: [11234] }] } },
+  },
+};
+let dirtyCalls = 0;
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
+  if (path === "/api/providers") return { providers: [{ name: "mac-studio", type: "litellm", url: "http://mac-studio.fritz.box:11234", local: true, private: true, usedBy: ["h"] }] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harness/decode") return { doc };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/runners/local/credentials") return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: () => {},
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+
+let embedded = null;
+await harnessEditor(ui, null, "", {
+  embed: (el) => { embedded = el; },
+  onDirty: (d) => { if (d) dirtyCalls += 1; },
+});
+await settle();
+await settle();
+
+if (!embedded) throw new Error("the editor did not embed");
+// The save bar wears the declaration the form added on load.
+if (!has(embedded, "Unsaved changes")) throw new Error("the save bar does not wear the declaration: " + embedded.textContent);
+// But the page's leave guard stays quiet: no change of the person's own.
+if (dirtyCalls !== 0) throw new Error("the leave guard fired for the form's own declaration: " + dirtyCalls + " times");
+
+// A change of the person's own still trips the guard.
+const ta = byTag(embedded, "textarea")[0];
+ta.value = "prompt: changed";
+fire(ta, "input");
+if (dirtyCalls !== 1) throw new Error("a real change did not trip the guard: " + dirtyCalls + " times");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// agentFormMount is the editor mounted on a stub Control Center that carries
+// one harness the runner has (claude-code 2.1.353, thinking budget 8,000).
+// The model and the connection's type come from globals so one mount serves
+// both the ordinary and the Anthropic cases.
+const agentFormMount = `
+globalThis.location = { hash: "" };
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const has = (el, text) => (el.textContent || "").includes(text);
+const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const CHECK = {
+  valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [],
+  reach: { hosts: [] }, maxTokens: 100000, maxCostUSD: 1,
+};
+const MODEL = globalThis.__MODEL || "m";
+const PROVIDER_TYPE = globalThis.__PROVTYPE || "litellm";
+const doc = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
+  spec: {
+    prompt: "hi",
+    model: { name: MODEL, endpoint: "http://mac-studio.fritz.box:11234",
+      ...(globalThis.__OVERRIDE ? { thinkingTokens: globalThis.__OVERRIDE } : {}) },
+    permissions: { network: { egress: [{ host: "mac-studio.fritz.box", ports: [11234] }] } },
+  },
+};
+const encodies = [];
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], harnesses: { "claude-code": [{ name: "claude-code", version: "2.1.353" }] }, tools: {} } }];
+  if (path === "/api/providers") return { providers: [{ name: "mac-studio", type: PROVIDER_TYPE, url: "http://mac-studio.fritz.box:11234", local: true, private: true, usedBy: ["h"] }] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harness/decode") return { doc };
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [], versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses" && method === "PUT") return {};
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/runners/local/credentials") return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") { encodies.push(body && body.doc ? JSON.parse(JSON.stringify(body.doc)) : undefined); return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK }; }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: () => {},
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+let embedded = null;
+await harnessEditor(ui, null, "", { embed: (el) => { embedded = el; } });
+await settle();
+await settle();
+if (!embedded) throw new Error("the editor did not embed");
+`
+
+// TestAgentFormHarnessPicker pins the Basics card's harness picker: the label
+// is "Harness", the options carry the version the runner reports, and the old
+// "Sandbox image" label is gone.
+func TestAgentFormHarnessPicker(t *testing.T) {
+	runViewTest(t, agentFormMount+`
+const labels = byTag(embedded, "label");
+if (!labels.some((l) => (l.textContent || "").trim().indexOf("Harness") === 0)) throw new Error("Basics has no Harness label");
+if (has(embedded, "Sandbox image")) throw new Error("the Sandbox image label is still there");
+const opts = byTag(embedded, "option").map((o) => o.textContent);
+if (!opts.some((t) => t.indexOf("Claude Code") === 0 && t.indexOf("2.1.353") >= 0)) throw new Error("no harness option carries its version: " + opts.join(" | "));
+if (opts.some((t) => t.includes("(with the agent)"))) throw new Error("an option still wears the old gloss: " + opts.join(" | "));
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormFromTheHarnessBox pins the blue box under Basics: it shows the
+// harness's thinking budget, links to the harness page, and its override
+// writes spec.model.thinkingTokens - and clearing it removes the field.
+func TestAgentFormFromTheHarnessBox(t *testing.T) {
+	runViewTest(t, agentFormMount+`
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+if (!box) throw new Error("there is no From the harness box");
+if (!has(box, "Thinking budget 8,000")) throw new Error("the box does not show the harness budget: " + box.textContent);
+if (!byTag(box, "a").some((a) => (a.getAttribute("href") || "") === "#/harnesses/claude-code")) throw new Error("the box does not link to the harness page");
+const disc = byTag(box, "details").find((d) => (d.className || "").includes("override-disclosure"));
+if (!disc) throw new Error("the box has no override disclosure");
+if (!has(disc, "Override for this agent only")) throw new Error("the disclosure does not say what it overrides: " + disc.textContent);
+if (disc.open !== false) throw new Error("the disclosure is open without an override");
+const ov = byTag(box, "input").find((i) => i.getAttribute("type") === "number");
+if (!ov) throw new Error("the box has no override input");
+let inDisc = false;
+for (let n = ov; n && n !== box; n = n.parent) if (n === disc) inDisc = true;
+if (!inDisc) throw new Error("the override input does not sit in the disclosure");
+const gridRow = ov.parent.parent;
+if (!gridRow || !(gridRow.className || "").includes("row")) throw new Error("the override does not sit in a two-column row");
+if ((ov.getAttribute("placeholder") || "").indexOf("use harness") < 0) throw new Error("the override does not say it falls back to the harness: " + ov.getAttribute("placeholder"));
+ov.value = "2048";
+fire(ov, "input");
+await settle();
+const save = byTag(embedded, "button").find((b) => b.textContent === "Save");
+if (!save) throw new Error("no Save button");
+const last = () => encodies[encodies.length - 1];
+save.click();
+await settle();
+await settle();
+if (!encodies.length) throw new Error("saving did not encode");
+if (last().spec.model.thinkingTokens !== 2048) throw new Error("the override did not save 2048: " + JSON.stringify(last()));
+const before = encodies.length;
+ov.value = "";
+fire(ov, "input");
+await settle();
+save.click();
+await settle();
+await settle();
+if (encodies.length <= before) throw new Error("the second save did not encode");
+if (last().spec.model && ("thinkingTokens" in last().spec.model)) throw new Error("clearing the override did not remove the field: " + JSON.stringify(last()));
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormOverrideDisclosureOpen pins the other half of the
+// disclosure: an agent that already overrides the budget opens it, so the
+// field it changed is not hidden behind a word.
+func TestAgentFormOverrideDisclosureOpen(t *testing.T) {
+	runViewTest(t, `globalThis.__OVERRIDE = 2048;
+`+agentFormMount+`
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+if (!box) throw new Error("there is no From the harness box");
+const disc = byTag(box, "details").find((d) => (d.className || "").includes("override-disclosure"));
+if (!disc) throw new Error("the box has no override disclosure");
+if (disc.open !== true) throw new Error("an agent with an override keeps the disclosure closed");
+if (!has(box, "Thinking budget 8,000")) throw new Error("the summary line does not wear the engine's numbers: " + box.textContent);
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormAnthropicModelNote pins the Anthropic case: the box says the
+// cap does not force a fixed budget on Anthropic's API, where Claude Code
+// decides (adaptive stays).
+func TestAgentFormAnthropicModelNote(t *testing.T) {
+	runViewTest(t, `globalThis.__MODEL = "claude-sonnet-5-5"; globalThis.__PROVTYPE = "anthropic";
+`+agentFormMount+`
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+if (!box) throw new Error("there is no From the harness box");
+if (!has(box, "Anthropic")) throw new Error("the box does not name Anthropic: " + box.textContent);
+if (!has(box, "adaptive")) throw new Error("the box does not say adaptive stays: " + box.textContent);
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestHarnessFormRunsOnNamesTheRunner pins the "Runs on" select: its
+// options name the runner from the runner list first and say where it
+// sits after it ("· this Mac", "· ssh <host>"), and the raw target lives
+// only in the option's title - never on the face, where a cut-short
+// address tells the owner nothing about the machine they are picking.
+func TestHarnessFormRunsOnNamesTheRunner(t *testing.T) {
+	runViewTest(t, `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+const CHECK = { valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [], reach: { hosts: [] }, maxTokens: 100000, maxCostUSD: 1 };
+const doc = {
+  apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" },
+  spec: { prompt: "hi", target: "local", model: { provider: "anthropic", name: "claude-opus-5-5", endpoint: "https://api.anthropic.com" }, sandbox: { image: "claude-code" } },
+};
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [
+    { name: "local", status: { target: "local", images: ["claude-code"], tools: {} } },
+    { name: "hcc-dev", status: { target: "server:hcc-dev", images: ["claude-code"], tools: {} } },
+  ];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: [] };
+  if (path === "/api/harness/decode") return { doc };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/harnesses") return [];
+  if (path.indexOf("/credentials") >= 0) return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") return { yaml: "apiVersion: hcc/v1alpha1\n", check: CHECK };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: () => {},
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+let embedded = null;
+await harnessEditor(ui, null, "", { embed: (el) => { embedded = el; } });
+await settle();
+await settle();
+if (!embedded) throw new Error("the editor did not embed");
+const sel = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.target");
+if (!sel) throw new Error("the form wears no Runs on select");
+const opts = (sel.childNodes || []).filter((c) => c.tagName === "option");
+const labels = opts.map((o) => (o.textContent || "").trim());
+const titles = opts.map((o) => o.getAttribute("title"));
+if (!labels.includes("local · this Mac")) throw new Error("the local option does not name the runner: " + labels.join(" | "));
+if (!labels.includes("hcc-dev · ssh hcc-dev")) throw new Error("the remote option does not name the runner: " + labels.join(" | "));
+if (!titles.includes("server:hcc-dev") || !titles.includes("local")) throw new Error("the raw target is not in the option's title: " + titles.join(" | "));
+for (const l of labels) {
+  if (l.indexOf("server:") === 0) throw new Error("the option's face wears the raw target: " + l);
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
 const modelsBody = `
 const { modelsView } = await import(new URL("__MODELS_JS__"));
 
@@ -4789,7 +7536,7 @@ if (!byTag(rowNamed("chat-b"), "span").some((s) => cls(s).includes("kind-chip") 
 // turning it on cleans the list up.
 const goneRow = rowNamed("gone-model");
 if (!has(goneRow, "no longer offered")) throw new Error("the gone row does not say so");
-if (!byTag(goneRow, "span").some((s) => cls(s) === "muted" && s.textContent === "gone-model")) {
+if (!byTag(goneRow, "span").some((s) => cls(s).split(" ").includes("muted") && s.textContent === "gone-model")) {
   throw new Error("the gone row's name is not quiet");
 }
 if (switchOf(goneRow).checked !== false) throw new Error("the gone model's switch is on");
@@ -5753,10 +8500,16 @@ if (!say(view.root).includes("your own network")) throw new Error("private-netwo
 if (!say(view.root).includes("$2.50")) throw new Error("the spend limit is not shown: " + say(view.root).slice(0, 90));
 if (!say(view.root).includes("0 7 * * *")) throw new Error("the schedule of this agent is not shown: " + say(view.root).slice(0, 120));
 // The runs tab is the Runs page's table: its rows are the table's rows,
-// and the "open" link wears the Runs page's own hash.
+// and a row click opens the run the way the schedules table does - no
+// bare "open" column beside a row that already opens.
 const runRows = walk(view.root).filter((c) => c.tagName === "tr" && walk(c).some((x) => x.tagName === "td"));
 if (runRows.length !== 10) throw new Error("Runs shows " + runRows.length + " rows, want the last 10");
-if (!linkTo(runRows[0], "#/job/r/")) throw new Error("a run in the panel is not a link to that run");
+if (linkTo(runRows[0], "#/job/")) throw new Error("the runs panel still wears an open link");
+globalThis.location.hash = "";
+runRows[0].click();
+if (!location.hash.startsWith("#/job/r/")) {
+  throw new Error("a run in the panel does not open on row click: " + location.hash);
+}
 
 // An approval of THIS run is decided here, not in a banner elsewhere.
 const cards = byClass(view.root, "approval");
@@ -6005,12 +8758,12 @@ if (!byClass(view.root, "warn-box").some((b) => say(b).includes("uses the connec
 offBtn.click();
 await new Promise((r) => setTimeout(r, 0));
 if (posted.some((p) => p.startsWith("POST /api/runs"))) throw new Error("a switched-off connection was started anyway");
-// And a schedule that will fail says so on this page too.
+// And a schedule that cannot run says so on this page too.
 scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
   nextRun: "2026-12-03T07:00:00Z", runs: 3, offConnection: "lab", offWhy: OFF_WHY }];
 view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
 await view.load();
-if (!byClass(view.root, "badge").some((b) => say(b).includes("will fail: connection switched off"))) {
+if (!byClass(view.root, "badge").some((b) => say(b).includes("cannot run: connection off"))) {
   throw new Error("the schedule row does not warn about the off connection");
 }
 scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
@@ -6124,7 +8877,13 @@ const CHECK = {
   valid: true, name: "my agent", target: "server:hcc-dev", risk: "high",
   // The real reasons start with the verb (internal/policy/explain.go): the
   // panel prefixes "Because it ".
-  reasons: ["can connect to 2 named hosts"], explain: ["It may reach 2 addresses."], trigger: "",
+  reasons: ["can connect to 2 named hosts"],
+  // The policy engine writes its budget line whenever a budget is set, and
+  // the defaults set one: the page says the spend limit through this line,
+  // in the engine's own voice, not in a sentence of the UI's.
+  explain: ["It may reach 2 addresses.",
+    "Stops after 30m per run, or once its model has used 1,000,000 tokens (or cost $1.00, for models the runner has a price for)."],
+  trigger: "",
   reach: { hosts: [{ host: "api.example.com", ports: [443] }, { host: "*.files.example.com", ports: [443] }], private: true },
   maxCostUSD: 1.0, maxTokens: 1000000,
 };
@@ -6347,7 +9106,14 @@ if (panels[1].hidden !== false) throw new Error("Runs did not switch");
 if (sideEl.hidden !== false) throw new Error("the session column does not come back");
 if (detailsEl.hidden !== false) throw new Error("the details button does not come back");
 if (split.classList.contains("solo")) throw new Error("the split keeps its solo column off the Settings tab");
-if (!linkTo(panels[1], "#/job/r/job-13")) throw new Error("Runs does not link the runs");
+if (linkTo(panels[1], "#/job/")) throw new Error("the Runs tab still wears an open link");
+globalThis.location.hash = "";
+const runRow = byClass(panels[1], "row")[0];
+if (!runRow) throw new Error("the Runs tab wears no row");
+runRow.click();
+if (location.hash !== "#/job/r/job-13") {
+  throw new Error("a run in the Runs tab does not open on row click: " + location.hash);
+}
 
 // What it may do holds the reach and the limits.
 tabEls[2].click();
@@ -6370,10 +9136,10 @@ console.log("OK");
 // A job cleared from the runner's list answers 404 for good. The view
 // must say so once, keep what it has, and stop asking - not freeze in
 // silence on a swallowed error.
-// TestComputerActCard checks the card the phone face shows instead of
-// the editor: it says the act happens on the computer and points back
-// at the agents, with no form in it - and both gates (the home page and
-// the harness editor) show it on the phone face.
+// TestComputerActCard checks the card the harness editor shows on a paired
+// device: it says the act happens on the computer and points back at the
+// agents, with no form in it - and the two gates (the home page and the
+// harness editor) both turn the device face away from the create form.
 func TestComputerActCard(t *testing.T) {
 	runViewTest(t, `
 const { computerActCard } = await import(new URL("__HOME_JS__"));
@@ -6394,14 +9160,20 @@ console.log("OK");
 		t.Fatal(err)
 	}
 	src := string(app)
-	for _, fn := range []string{"async function homePage()", "async function harnessView(name)"} {
-		i := strings.Index(src, fn)
+	// The home page greets a paired device with its own view (what the
+	// device can do), the harness editor with the card: both gate on the
+	// device face, neither offers the create form there.
+	for _, gate := range []struct{ fn, wants string }{
+		{"async function homePage()", "deviceHomeView"},
+		{"async function harnessView(name)", "computerActCard"},
+	} {
+		i := strings.Index(src, gate.fn)
 		if i < 0 {
-			t.Fatalf("app.js no longer has %s", fn)
+			t.Fatalf("app.js no longer has %s", gate.fn)
 		}
 		body := src[i : i+500]
-		if !strings.Contains(body, "deviceName") || !strings.Contains(body, "computerActCard") {
-			t.Errorf("%s does not gate on the phone face through computerActCard", fn)
+		if !strings.Contains(body, "deviceName") || !strings.Contains(body, gate.wants) {
+			t.Errorf("%s does not gate on the device face through %s", gate.fn, gate.wants)
 		}
 	}
 }
@@ -6411,6 +9183,29 @@ console.log("OK");
 // mirror states it is in, lists the packages built into an image, and - the
 // part that keeps it a report and not a control - offers no way to delete
 // or prune anything.
+// fmtUsage must not claim a cut-short charge was used: the measured count
+// goes first and the bound a stream cut short is charged rides behind as
+// "up to ... not measured", with a title that says why.
+func TestFmtUsageKeepsTheCutShortChargeApart(t *testing.T) {
+	runViewTest(t, `
+const { fmtUsage, usageTitle, fmtNumber } = await import(new URL("__FORMAT_JS__"));
+const cut = { inputTokens: 10970, outputTokens: 32001, costUSD: 0, costKnown: false, unmeasured: 32000 };
+const got = fmtUsage(cut);
+if (!got.includes(fmtNumber(10971) + " tokens")) throw new Error("the measured count is not shown: " + got);
+if (!got.includes("+ up to " + fmtNumber(32000) + " not measured")) throw new Error("the charge is not kept apart: " + got);
+if (got.includes(fmtNumber(42971))) throw new Error("the charge must not be shown as used: " + got);
+const title = usageTitle(cut);
+if (!title.includes("stopped mid-answer")) throw new Error("the title must explain the charge: " + title);
+if (usageTitle(null) !== "" || usageTitle({ inputTokens: 1, outputTokens: 2 }) !== "") {
+  throw new Error("a usage with nothing cut short has no title");
+}
+if (fmtUsage({ inputTokens: 5, outputTokens: 7, costKnown: false }) !== "12 tokens") {
+  throw new Error("a clean usage reads plainly: " + fmtUsage({ inputTokens: 5, outputTokens: 7, costKnown: false }));
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
 func TestToolCacheCard(t *testing.T) {
 	runViewTest(t, `
 const { toolCacheCard } = await import(new URL("__TOOLCACHE_JS__"));
@@ -6588,6 +9383,226 @@ if (fmtTime("") !== NO_AGE || fmtTime("not a time", "en-US") !== NO_AGE) {
 }
 console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js"})
+}
+
+// TestFormattersFollowPreferences is the root fix checked: every clock,
+// date and number on every page wears the owner's preferences, because
+// they all come through format.js and through nothing else. The locale is
+// pinned where the answer must not move with the machine, and the zone is
+// chosen so an instant has one hour and one day on every machine.
+func TestFormattersFollowPreferences(t *testing.T) {
+	runViewTest(t, `
+globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+const { fmtTime, fmtTimeSecs, fmtHour, fmtDate, fmtShortDate, fmtWeekday, fmtDayLabel,
+  fmtNumber, fmtBytes, money, fmtWhen, listTime, listTimeTip } = await import(new URL("__FORMAT_JS__"));
+const eq = (got, want, what) => {
+  if (got !== want) throw new Error(what + ": " + JSON.stringify(got) + " != " + JSON.stringify(want));
+};
+const evening = "2026-12-19T19:23:00Z";
+
+// The browser's own shapes: de-DE reads the 24-hour clock and the dotted
+// date, en-US the other way round.
+applyPrefs({ rev: 0, timeZone: "UTC" });
+eq(fmtTime(evening, "de-DE"), "19:23", "de-DE clock");
+eq(fmtTime(evening, "en-US"), "7:23 PM", "en-US clock");
+eq(fmtDate("2026-12-19T12:00:00Z", "de-DE"), "19.12.2026", "de-DE date");
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "12/19/2026", "en-US date");
+eq(fmtShortDate("2026-12-11T12:00:00Z", "en-US"), "Dec 11", "en-US compact date");
+
+// The chosen hour, forced over the locale's own.
+applyPrefs({ rev: 0, timeZone: "UTC", timeFormat: "24h" });
+eq(fmtTime(evening, "en-US"), "19:23", "24h forced on en-US");
+eq(fmtTimeSecs("2026-12-19T19:23:05Z", "de-DE"), "19:23:05", "24h with seconds");
+eq(fmtHour(evening, "en-US"), "19", "the hour alone, 24h");
+applyPrefs({ rev: 0, timeZone: "UTC", timeFormat: "12h" });
+eq(fmtTime(evening, "de-DE"), "7:23 PM", "12h forced on de-DE");
+eq(fmtHour(evening, "en-US"), "7 PM", "the hour alone, 12h");
+
+// The chosen zone moves the hour and the day with it.
+applyPrefs({ rev: 0, timeZone: "America/New_York", timeFormat: "auto" });
+eq(fmtTime(evening, "en-US"), "2:23 PM", "New York in December");
+applyPrefs({ rev: 0, timeZone: "Asia/Tokyo" });
+eq(fmtTime(evening, "en-US"), "4:23 AM", "Tokyo in December");
+eq(fmtDate("2026-12-19T23:30:00Z", "en-US"), "12/20/2026", "the day the zone wears");
+
+// The chosen date formats are renderings of their own, whatever the locale.
+applyPrefs({ rev: 0, timeZone: "UTC", dateFormat: "dmy" });
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "19.12.2026", "dmy");
+applyPrefs({ rev: 0, timeZone: "UTC", dateFormat: "iso" });
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "2026-12-19", "iso");
+eq(fmtShortDate("2026-12-11T12:00:00Z", "en-US"), "2026-12-11", "iso in a compact slot");
+applyPrefs({ rev: 0, timeZone: "UTC", dateFormat: "mdy" });
+eq(fmtDate("2026-12-19T12:00:00Z", "en-US"), "Dec 19, 2026", "mdy");
+eq(fmtWhen("2026-12-27T09:00:00Z", "2026-12-17T12:00:00Z", "en-US"), "Dec 27, 2026, 9:00 AM", "mdy in fmtWhen");
+
+// The chosen number format groups the way it promises.
+applyPrefs({ rev: 0, numberFormat: "de" });
+eq(fmtNumber(1000), "1.000", "de grouping");
+eq(fmtNumber(1234567.891), "1.234.567,891", "de grouping and decimals");
+eq(fmtBytes(48 * 1024 * 1024), "48,0 MiB", "de bytes");
+eq(money(2.5), "$2,50", "de money");
+applyPrefs({ rev: 0, numberFormat: "en" });
+eq(fmtNumber(1000), "1,000", "en grouping");
+eq(fmtBytes(48 * 1024 * 1024), "48.0 MiB", "en bytes");
+eq(money(2.5), "$2.50", "en money");
+
+// The weekday words wear the locale too.
+applyPrefs({ rev: 0, timeZone: "UTC" });
+eq(fmtWeekday("2026-12-20T12:00:00Z", "short", "en-US"), "Sun", "weekday short");
+eq(fmtWeekday("2026-12-20T12:00:00Z", "long", "de-DE"), "Sonntag", "weekday long");
+eq(fmtDayLabel("2026-12-20T12:00:00Z", "en-US"), "Sun, Dec 20", "weekday with its date");
+
+// The lists' times follow the preference: the relative words with the
+// exact moment in the tooltip, or the exact moment with nothing behind it.
+const at = "2026-12-19T10:00:00Z";
+const now = "2026-12-19T12:00:00Z";
+applyPrefs({ rev: 0, timeZone: "UTC", timesInLists: "relative" });
+eq(listTime(at, now), "2 h ago", "the list's relative word");
+eq(listTimeTip(at, now), fmtWhen(at, now), "the tooltip carries the exact moment");
+applyPrefs({ rev: 0, timeZone: "UTC", timesInLists: "exact" });
+eq(listTime(at, now), fmtWhen(at, now), "the list's exact moment");
+eq(listTimeTip(at, now), "", "the exact moment needs no tooltip");
+eq(listTimeTip(null, now), "", "nothing to say about nothing");
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestListTableWearsTheRowsPerPage pins the rows-per-page preference into
+// the shared list: the table opens at the owner's count, the footer chip
+// wears the chosen count and offers the four, a pick is the list's own
+// override and redraws at that count, and a list that names its own count
+// keeps it over the preference.
+func TestListTableWearsTheRowsPerPage(t *testing.T) {
+	runViewTest(t, `
+const { listTable } = await import(new URL("__COMPONENTS_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const rows = Array.from({ length: 60 }, (_, i) => ({ name: "row-" + i }));
+const cols = [{ key: "name", label: "Name" }];
+
+applyPrefs({ rowsPerPage: 50 });
+const table = listTable(h, { columns: cols, rows });
+const shown = (t) => byTag(t.el, "tbody")[0].childNodes.length;
+if (shown(table) !== 50) throw new Error("the table opens at " + shown(table) + " rows, not the owner's 50");
+
+// The chip wears the chosen count and offers the four.
+const chip = byTag(table.el, "span").find((c) => cls(c).includes("table-filter-wrap")
+  && (c.textContent || "").includes("Rows per page:"));
+if (!chip) throw new Error("there is no rows-per-page chip");
+const chipBtn = byTag(chip, "button").find((b) => cls(b).includes("chip-value"));
+if (chipBtn.textContent !== "50") throw new Error("the chip wears " + chipBtn.textContent);
+chipBtn.click();
+const pop = byTag(chip, "div").find((d) => cls(d).includes("filter-pop"));
+if (!pop || pop.hidden) throw new Error("the chip does not open");
+const picks = byTag(pop, "button").map((b) => b.textContent);
+if (picks.join(",") !== "10,25,50,100") throw new Error("the choices read " + picks.join(","));
+
+// A pick is the list's own override: it redraws at that count and stays.
+byTag(pop, "button").find((b) => b.textContent === "10").click();
+if (shown(table) !== 10) throw new Error("the list's own pick did not redraw at 10: " + shown(table));
+if (chipBtn.textContent !== "10") throw new Error("the chip did not follow the pick");
+table.setRows(rows);
+if (shown(table) !== 10) throw new Error("a new list of rows forgot the list's own count");
+
+// A list that names its own count keeps it over the preference.
+applyPrefs({ rowsPerPage: 25 });
+const own = listTable(h, { columns: cols, rows, pageSize: 100 });
+if (shown(own) !== 60) throw new Error("the list's own pageSize did not win: " + shown(own));
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js", "PREFS_JS": "prefs.js"})
+}
+
+// TestPrefsStore checks the client's half of the preferences: a corrupted
+// cache cannot put a value on the page that no formatter knows, a save
+// carries the rev it read, and a write the server refuses as stale is
+// repeated once against the fresh document.
+func TestPrefsStore(t *testing.T) {
+	runViewTest(t, `
+const store = {};
+globalThis.localStorage = {
+  getItem: (k) => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: (k) => { delete store[k]; },
+};
+const { applyPrefs, getPrefs, getRev, readCache, savePrefs, loadPrefs, DEFAULTS } =
+  await import(new URL("__PREFS_JS__"));
+
+// A corrupted cache falls back field by field, never as a crash.
+applyPrefs({ rev: 4, timeFormat: "24-hour", timeZone: "Mars/Olympus_Mons", rowsPerPage: 30, bogus: 1,
+  notifications: { enabled: "yes", events: ["bogus", "run_failed"] } });
+const p = getPrefs();
+if (p.timeFormat !== "auto") throw new Error("a bad time format stuck: " + p.timeFormat);
+if (p.timeZone !== "browser") throw new Error("a bad zone stuck: " + p.timeZone);
+if (p.rowsPerPage !== 25) throw new Error("bad rows stuck: " + p.rowsPerPage);
+if (p.notifications.enabled !== false) throw new Error("a bad switch stuck");
+if (p.notifications.events.join() !== "run_failed") throw new Error("a bad event stuck: " + p.notifications.events);
+if (getRev() !== 4) throw new Error("the rev did not ride along");
+
+// The cache is a cache: what was stored comes back, sanitized.
+readCache();
+if (getPrefs().timeFormat !== "auto") throw new Error("the cache wore something else");
+
+// A save carries the rev; a stale write is refused once and repeated
+// against the fresh document.
+let puts = 0;
+let stored = { rev: 4, ...p };
+const api = async (method, path, body) => {
+  if (method === "GET") return { ...stored };
+  if (method === "PUT") {
+    puts++;
+    if (puts === 1) {
+      if (body.rev !== 4) throw new Error("the first write did not carry the rev it read");
+      const e = new Error("the preferences changed since you read them");
+      e.status = 409;
+      throw e;
+    }
+    if (body.rev !== 5) throw new Error("the retry did not carry the fresh rev: " + body.rev);
+    stored = { ...body, rev: 6 };
+    return { ...stored };
+  }
+  throw new Error("unexpected " + method + " " + path);
+};
+// The server moved on: the fresh document is the one the retry reads.
+stored = { rev: 5, ...p, theme: "light" };
+const rec = await savePrefs((cur) => ({ ...cur, theme: "dark" }), api);
+if (puts !== 2) throw new Error("the save took " + puts + " writes, want 2");
+if (getPrefs().theme !== "dark") throw new Error("the change did not land: " + getPrefs().theme);
+if (getRev() !== 6) throw new Error("the rev after the retry: " + getRev());
+if (rec.rev !== 6) throw new Error("the answer's rev: " + rec.rev);
+
+// A second refusal is an error, not a loop.
+let again = 0;
+const stubborn = async (method) => {
+  again++;
+  if (method === "GET") return { rev: 9, ...DEFAULTS };
+  const e = new Error("conflict");
+  e.status = 409;
+  throw e;
+};
+let threw = false;
+try { await savePrefs((cur) => ({ ...cur }), stubborn); } catch { threw = true; }
+if (!threw) throw new Error("a second 409 was swallowed");
+if (again !== 3) throw new Error("the retry loop ran " + again + " calls, want 3");
+// The refused save did not land: the page wears the server's fresh
+// document, not the change that was refused.
+if (getPrefs().theme !== "system") throw new Error("a refused save stuck: " + getPrefs().theme);
+
+// A load that cannot reach the server keeps what the page wears.
+await loadPrefs(async () => { throw new Error("offline"); });
+if (getPrefs().theme !== "system") throw new Error("an offline load wore something else");
+console.log("OK");
+`, map[string]string{"PREFS_JS": "prefs.js"})
 }
 
 // TestFmtWhen checks that a moment carries as much date as it needs: today
@@ -7122,6 +10137,377 @@ console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
 }
 
+// TestRunnersUpdateWaitsWithHonestWords pins the words the list wears for
+// a runner with a waiting session: the pill and its tooltip say the session
+// waits for a person, not on the work; the question names the person's own
+// action first; the row menu's guard counts the same honest way. The cancel
+// and the denied stop act nothing on the ssh runner and on the Mac's own;
+// only the confirmed stop ends the jobs on purpose, and then the update
+// takes the runner - the install for the ssh one, the Mac's own setup for
+// the local one.
+func TestRunnersUpdateWaitsWithHonestWords(t *testing.T) {
+	runViewTest(t, `
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const { runnersView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+globalThis.location = { hash: "" };
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+// The ref is what /api/runners?status=false carries; the localUpdate is the
+// Control Center's own news and rides on the runner's view, as fillLocal
+// puts it, never on the ref.
+const refs = [{ name: "build-12", ssh: "b" }, { name: "home" }];
+const statuses = {
+  "build-12": { name: "build-12", ssh: "b", status: { target: "server:b", running: 2, waiting: 1, queued: 0, maxConcurrent: 4, schedules: 0, version: "v0.1.5", lastContact: ago(1) } },
+  "home": { name: "home", localUpdate: "v0.1.6", status: { target: "local", running: 2, waiting: 1, queued: 0, maxConcurrent: 2, schedules: 0, version: "v0.1.5", lastContact: ago(1) } },
+};
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: ["b"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  if (path === "/api/local") return { ready: true, registered: true, socket: "", setup: { running: false, steps: [] } };
+  if (path === "/api/local/setup" && method === "POST") return {};
+  if (path === "/api/runners/build-12/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/build-12/install") return { running: false, error: "" };
+  if (path.endsWith("/kill") && method === "POST") return {};
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + path);
+};
+const said = [];
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+let pollFn = null;
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: (ms, fn) => { pollFn = fn; },
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+const rowOf = (name) => rows().find((tr) => text(tr).includes(name));
+const pillOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("update-pill"));
+
+// The pill says the session waits for a person, not on the work.
+const wait = pillOf("build-12");
+if (!wait || wait.textContent.trim() !== "update waits: 2 jobs (1 running, 1 waiting)") {
+  throw new Error("the waiting pill is not honest: " + (wait ? wait.textContent : "none"));
+}
+if (!(wait.getAttribute("title") || "").includes("1 running and 1 session waiting for you on build-12")) {
+  throw new Error("the pill's tooltip is not honest: " + wait.getAttribute("title"));
+}
+
+// One dialog element serves ask and askChoice, so the last shown one is the
+// current one, and its first child says which it is: a box for the choice,
+// the question's own paragraph for the yes/no.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+const cur = () => shown[shown.length - 1];
+const isChoice = () => Boolean(cur() && cur().childNodes[0] && cur().childNodes[0].tagName === "div");
+const choiceButtons = () => cur().childNodes[cur().childNodes.length - 1].childNodes;
+const clickChoice = async (label) => {
+  if (!isChoice()) throw new Error("no choice dialog is open: " + text(cur()));
+  const b = [...choiceButtons()].find((x) => x.textContent === label);
+  if (!b) throw new Error("the choice has no " + label + ": " + choiceButtons().map((x) => x.textContent).join("|"));
+  b.click();
+  await tick(30);
+};
+const clickYesNo = async (yes) => {
+  if (isChoice()) throw new Error("a choice dialog wears the yes/no's place: " + text(cur()));
+  const row = cur().childNodes[cur().childNodes.length - 1].childNodes;
+  (yes ? row[0] : row[1]).click();
+  await tick(30);
+};
+
+const wantQ = "This runner has 1 running and 1 session waiting for you. Updating restarts it and would end them. Answer or end a waiting session on its page, or stop them and update.";
+wait.fire("click");
+await tick(30);
+if (!isChoice()) throw new Error("the waiting pill opened no choice dialog");
+if (!text(cur()).includes(wantQ)) throw new Error("the question is not honest: " + text(cur()).slice(0, 300));
+if (choiceButtons().map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
+  throw new Error("the dialog's ways out are: " + choiceButtons().map((b) => b.textContent).join("|"));
+}
+if (document.activeElement !== choiceButtons()[1]) throw new Error("the keyboard lands on the destructive button");
+// Cancel keeps the jobs: nothing is stopped, nothing is updated.
+choiceButtons()[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("/kill") || c.includes("/install"))) {
+  throw new Error("the cancel acted: " + calls.join("; "));
+}
+// The denied stop keeps the jobs too.
+wait.fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+if (!text(cur()).includes("Stop 2 jobs on build-12 and update it to v0.1.6?")) {
+  throw new Error("the stop confirmation is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("/kill"))) throw new Error("the denied stop stopped jobs: " + calls.join("; "));
+// The confirmed stop ends them on purpose, and the update runs.
+wait.fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+if (!calls.includes("POST /api/runners/build-12/kill")) throw new Error("the confirmed stop did not stop: " + calls.join("; "));
+if (!calls.some((c) => c.includes("build-12/install"))) throw new Error("the update did not run: " + calls.join("; "));
+
+// The row menu's own guard wears the same honest count: the menu's update
+// is the plain yes, and its No keeps the jobs.
+const menuOf = (name) => byTag(rowOf(name), "button").find((b) => (b.className || "").split(" ").includes("row-menu"));
+menuOf("home").click();
+const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!pop) throw new Error("the row menu did not open");
+const updItem = byTag(pop, "button").find((b) => b.textContent === "Update runner");
+if (!updItem) throw new Error("the local runner's menu has no Update runner");
+updItem.click();
+await tick(30);
+const wantGuard = "Jobs are running or queued on home (1 running and 1 session waiting for you). Updating restarts the runner and would end them. Update anyway?";
+if (!text(cur()).includes(wantGuard)) throw new Error("the row menu's guard is not honest: shown=" + shown.length + " all=" + JSON.stringify(shown.map((d) => text(d).slice(0, 70))) + " want=" + JSON.stringify(wantGuard) + " got=" + JSON.stringify(text(cur())).slice(0, 500));
+await clickYesNo(false);
+if (calls.some((c) => c.includes("home/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the guard's No acted: " + calls.join("; "));
+}
+
+// The Mac's own runner wears the same pill and the same question, and the
+// same ways out: the cancel and the denied stop act nothing, and the
+// confirmed stop ends the jobs and then updates the Mac's own runner.
+const homeWait = pillOf("home");
+if (!homeWait || homeWait.textContent.trim() !== "update waits: 2 jobs (1 running, 1 waiting)") {
+  throw new Error("the local runner's pill is not honest: " + (homeWait ? homeWait.textContent : "none"));
+}
+homeWait.fire("click");
+await tick(30);
+if (!isChoice()) throw new Error("the local pill opened no choice dialog");
+if (!text(cur()).includes(wantQ)) throw new Error("the local pill does not ask the honest question: " + text(cur()).slice(0, 300));
+choiceButtons()[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("home/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the local cancel acted: " + calls.join("; "));
+}
+pillOf("home").fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+if (!text(cur()).includes("Stop 2 jobs on home and update it to v0.1.6?")) {
+  throw new Error("the local stop confirmation is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("home/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the local denied stop acted: " + calls.join("; "));
+}
+pillOf("home").fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+await tick(30);
+if (!calls.includes("POST /api/runners/home/kill")) throw new Error("the local stop did not stop: " + calls.join("; "));
+if (!calls.includes("POST /api/local/setup")) throw new Error("the local update did not run: " + calls.join("; "));
+
+// Both attempts answer and stand down: no pill wears an update that is
+// done, and the notices say the versions the runners got.
+await tick(3000);
+if (pillOf("build-12")) throw new Error("the finished ssh update wears a pill");
+if (pillOf("home")) throw new Error("the finished local update wears a pill");
+if (!said.some((m) => m.includes("Updated build-12 to v0.1.6"))) throw new Error("the ssh update wears no notice: " + said.join(" | "));
+if (!said.some((m) => m.includes("Updated home to v0.1.6"))) throw new Error("the local update wears no notice: " + said.join(" | "));
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
+// TestRunnerPageUpdateWaitsWithHonestWords pins the Mac's own runner's page
+// with a waiting session: the header's pill and button wear the honest
+// count, the status card says the session waits for a person instead of
+// counting it among the running jobs, and the update asks the same question
+// as the ssh paths - updateLocal's own askChoice and stop. The cancel and
+// the denied stop act nothing, the plain update question's cancel keeps the
+// setup from running, and only the whole way through does the setup run.
+// TestUpdateWaitsWordsSingularAndPlural pins the update-waiting wording the
+// lead asked for: when every job waits the pill says it in one phrase, the
+// card drops a zero part, and the question and its danger button agree on
+// the pronoun (one job is "it", several are "them").
+func TestUpdateWaitsWordsSingularAndPlural(t *testing.T) {
+	runViewTest(t, `
+const m = await import(new URL("__RUNNERS_JS__"));
+const eq = (got, want, what) => {
+  if (got !== want) throw new Error(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want));
+};
+// Every job waits for a person: one phrase, singular and plural.
+eq(m.waitingPill({ running: 1, waiting: 1, queued: 0 }), "1 session waits for you", "all-waiting pill");
+eq(m.waitingPill({ running: 2, waiting: 2, queued: 0 }), "2 sessions wait for you", "all-waiting pill plural");
+// A mix keeps the breakdown, so the queued is never hidden.
+eq(m.waitingPill({ running: 2, waiting: 1, queued: 0 }), "2 jobs (1 running, 1 waiting)", "mixed pill");
+eq(m.waitingPill({ running: 3, waiting: 1, queued: 2 }), "5 jobs (2 running, 1 waiting, 2 queued)", "mixed pill with queue");
+// The card wears only the counts that are not zero.
+eq(m.jobsLine({ running: 1, waiting: 1, queued: 0 }), "1 waiting for you", "card all-waiting");
+eq(m.jobsLine({ running: 2, waiting: 1, queued: 0 }), "1 running + 1 waiting for you", "card mixed");
+eq(m.jobsLine({ running: 1, waiting: 0, queued: 1 }), "1 running + 1 queued", "card running and queued");
+// The question and the danger button agree on the pronoun.
+eq(m.updateWaitingQuestion({ running: 1, waiting: 1, queued: 0 }),
+  "This runner has 1 session waiting for you. Updating restarts it and would end it. Answer or end a waiting session on its page, or stop it and update.",
+  "singular question");
+eq(m.updateWaitingQuestion({ running: 2, waiting: 1, queued: 0 }),
+  "This runner has 1 running and 1 session waiting for you. Updating restarts it and would end them. Answer or end a waiting session on its page, or stop them and update.",
+  "plural question");
+eq(m.updateStopLabel({ running: 1, waiting: 1, queued: 0 }), "Stop it and update", "singular button");
+eq(m.updateStopLabel({ running: 2, waiting: 1, queued: 0 }), "Stop them and update", "plural button");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
+}
+
+func TestRunnerPageUpdateWaitsWithHonestWords(t *testing.T) {
+	runViewTest(t, `
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+globalThis.location = { hash: "" };
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const home = { name: "home", localUpdate: "v0.1.6",
+  status: { target: "local", running: 2, waiting: 1, queued: 0, maxConcurrent: 2, schedules: 0,
+    version: "v0.1.5", lastContact: ago(1), images: ["claude-code"] } };
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/ssh-hosts") return { hosts: [] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners/home") return home;
+  if (path === "/api/runners") return [home];
+  if (path === "/api/jobs") return { jobs: [], errors: {} };
+  if (path === "/api/runners/home/settings") return {
+    settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+      retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+      minScheduleInterval: "15m", pricing: {}, toolsDeny: [] },
+    bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+  if (path === "/api/runners/home/kill" && method === "POST") return {};
+  if (path === "/api/local/setup" && method === "POST") return {};
+  throw new Error("unexpected " + path);
+};
+const said = [];
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+let pollFn = null;
+const ui = { h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: (ms, fn) => { pollFn = fn; },
+  fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+  plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+await runnerView(ui, "home");
+await new Promise((r) => setTimeout(r, 30));
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const warnPill = () => byTag(root, "button").find((b) => (b.className || "").split(" ").includes("pill") && (b.className || "").split(" ").includes("warn"));
+const updBtn = () => byTag(root, "button").find((b) => (b.textContent || "").trim() === "Update runner");
+// The header wears the honest count, as the list does.
+const wait = warnPill();
+if (!wait || wait.textContent.trim() !== "update waits: 2 jobs (1 running, 1 waiting)") {
+  throw new Error("the header's waiting pill is not honest: " + (wait ? wait.textContent : "none"));
+}
+if (!(wait.getAttribute("title") || "").includes("1 running and 1 session waiting for you on home")) {
+  throw new Error("the pill's tooltip is not honest: " + wait.getAttribute("title"));
+}
+// While jobs run the update is not the easy yes.
+if (!updBtn() || (updBtn().className || "").split(" ").includes("primary")) {
+  throw new Error("the update is the easy yes while jobs run: " + (updBtn() ? updBtn().className : "none"));
+}
+// The status card says the session waits for a person: it is not one of
+// the running jobs, and the card never disagrees with the pill.
+if (!text(root).includes("1 running + 1 waiting for you")) {
+  throw new Error("the status card does not say the session waits: " + text(root).slice(0, 400));
+}
+// One dialog element serves ask and askChoice, so the last shown one is the
+// current one, and its first child says which it is: a box for the choice,
+// the question's own paragraph for the yes/no.
+const shown = [];
+globalThis.onShowModal = (d) => { shown.push(d); };
+const cur = () => shown[shown.length - 1];
+const isChoice = () => Boolean(cur() && cur().childNodes[0] && cur().childNodes[0].tagName === "div");
+const choiceButtons = () => cur().childNodes[cur().childNodes.length - 1].childNodes;
+const clickChoice = async (label) => {
+  if (!isChoice()) throw new Error("no choice dialog is open: " + text(cur()));
+  const b = [...choiceButtons()].find((x) => x.textContent === label);
+  if (!b) throw new Error("the choice has no " + label + ": " + choiceButtons().map((x) => x.textContent).join("|"));
+  b.click();
+  await tick(30);
+};
+const clickYesNo = async (yes) => {
+  if (isChoice()) throw new Error("a choice dialog wears the yes/no's place: " + text(cur()));
+  const row = cur().childNodes[cur().childNodes.length - 1].childNodes;
+  (yes ? row[0] : row[1]).click();
+  await tick(30);
+};
+const wantQ = "This runner has 1 running and 1 session waiting for you. Updating restarts it and would end them. Answer or end a waiting session on its page, or stop them and update.";
+// The pill asks the same question as the list's, and Cancel acts nothing.
+wait.fire("click");
+await tick(30);
+if (!isChoice()) throw new Error("the waiting pill opened no choice dialog");
+if (!text(cur()).includes(wantQ)) throw new Error("the question is not honest: " + text(cur()).slice(0, 300));
+if (choiceButtons().map((b) => b.textContent).join("|") !== "Stop them and update|Cancel") {
+  throw new Error("the dialog's ways out are: " + choiceButtons().map((b) => b.textContent).join("|"));
+}
+if (document.activeElement !== choiceButtons()[1]) throw new Error("the keyboard lands on the destructive button");
+choiceButtons()[1].click();
+await tick(30);
+if (calls.some((c) => c.includes("/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the cancel acted: " + calls.join("; "));
+}
+// The button wears the same question, and the denied stop acts nothing.
+updBtn().fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+if (!text(cur()).includes("Stop 2 jobs on home and update it to v0.1.6?")) {
+  throw new Error("the stop confirmation is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("/kill") || c.includes("/api/local/setup"))) {
+  throw new Error("the denied stop acted: " + calls.join("; "));
+}
+// The confirmed stop ends the jobs, and then the plain question answers the
+// setup - and its cancel keeps the update from running.
+updBtn().fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+await tick(30);
+if (!calls.includes("POST /api/runners/home/kill")) throw new Error("the stop did not stop: " + calls.join("; "));
+if (!text(cur()).includes("Update the runner on this Mac to v0.1.6?")) {
+  throw new Error("the plain update question is not there: " + text(cur()).slice(0, 300));
+}
+await clickYesNo(false);
+if (calls.some((c) => c.includes("/api/local/setup"))) throw new Error("the plain cancel acted: " + calls.join("; "));
+// The whole way through: the stop, then yes to the update, and the setup runs.
+updBtn().fire("click");
+await tick(30);
+await clickChoice("Stop them and update");
+await clickYesNo(true);
+await tick(30);
+await clickYesNo(true);
+await tick(30);
+if (!calls.includes("POST /api/local/setup")) throw new Error("the update did not run: " + calls.join("; "));
+if (!said.some((m) => m.includes("Updating the runner on this Mac"))) throw new Error("the update wears no notice: " + said.join(" | "));
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
 // TestRunnerDetailTabsAndSaveBar checks the runner's own page: the five
 // tabs with the runs count, the settings cards with the save bar under
 // them, the deny card moving to the Blocked tools tab and back, and the
@@ -7485,27 +10871,349 @@ console.log("OK");
 `, map[string]string{"SETTINGS_JS": "settings.js"})
 }
 
-// TestThemeSwitchesAndPersists pins the two-theme system: Graphite is the
-// default, the moon button toggles, the choice is remembered, and a later
-// initTheme reads it back so a reload paints in the chosen theme.
-func TestThemeSwitchesAndPersists(t *testing.T) {
+// TestThemeFollowsPreferences pins the prefs-driven theme: "system" follows
+// the computer, "light" and "dark" are the two faces, a change from any
+// face repaints through the subscriber, the moon button's setPref paints
+// before its save lands, and the old "hcc-theme" key migrates into a theme
+// preference so a browser that chose one before preferences existed keeps
+// its choice until the server's answer replaces it.
+func TestThemeFollowsPreferences(t *testing.T) {
 	runViewTest(t, `
-const store = {};
-globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+let sysDark = false;
+const mqListeners = [];
+globalThis.matchMedia = () => ({ get matches() { return sysDark; },
+  addEventListener: (k, fn) => mqListeners.push(fn), addListener: (fn) => mqListeners.push(fn) });
+const { applyPrefs, readCache, getPrefs } = await import(new URL("__PREFS_JS__"));
 const { initTheme } = await import(new URL("__THEME_JS__"));
 const theme = initTheme();
-if (theme.get() !== "graphite") throw new Error("the default theme is not graphite: " + theme.get());
-if (document.documentElement.dataset.theme !== "graphite") throw new Error("graphite was not applied to <html>");
-theme.toggle();
-if (theme.get() !== "light") throw new Error("the toggle did not reach light: " + theme.get());
-if (store["hcc-theme"] !== "light") throw new Error("light was not remembered: " + JSON.stringify(store));
-theme.toggle();
-if (theme.get() !== "graphite") throw new Error("the toggle did not return to graphite");
-theme.set("light");
-const again = initTheme();
-if (again.get() !== "light") throw new Error("a remembered theme was not restored: " + again.get());
+// The default is "system": on a light computer the page paints light.
+if (theme.get() !== "light") throw new Error("system on a light computer painted " + theme.get());
+if (document.documentElement.dataset.theme !== "light") throw new Error("the theme was not applied to <html>");
+// A dark computer paints graphite, and a system change repaints while the
+// preference is still "system"...
+sysDark = true;
+applyPrefs({ theme: "system" });
+if (theme.get() !== "graphite") throw new Error("system on a dark computer did not paint graphite: " + theme.get());
+sysDark = false;
+for (const fn of mqListeners) fn();
+if (theme.get() !== "light") throw new Error("the system change did not repaint: " + theme.get());
+// ...but never over an explicit face.
+applyPrefs({ theme: "dark" });
+if (theme.get() !== "graphite") throw new Error("dark did not paint graphite");
+sysDark = true;
+for (const fn of mqListeners) fn();
+if (theme.get() !== "graphite") throw new Error("a system change overrode an explicit choice");
+// The moon button's handle paints at once, before the save that carries
+// the choice has landed.
+theme.setPref("light");
+if (theme.get() !== "light") throw new Error("setPref did not paint light: " + theme.get());
+// The old key migrates: with no prefs cache, a browser that chose light
+// (or graphite) before preferences existed wears that choice.
+globalThis.localStorage.removeItem("hcc-prefs");
+globalThis.localStorage.setItem("hcc-theme", "light");
+readCache();
+if (getPrefs().theme !== "light") throw new Error("the old theme key did not migrate: " + getPrefs().theme);
+if (theme.get() !== "light") throw new Error("the migrated theme did not paint: " + theme.get());
+globalThis.localStorage.removeItem("hcc-prefs");
+globalThis.localStorage.setItem("hcc-theme", "graphite");
+readCache();
+if (getPrefs().theme !== "dark") throw new Error("graphite did not migrate to dark: " + getPrefs().theme);
+if (theme.get() !== "graphite") throw new Error("the migrated graphite did not paint: " + theme.get());
 console.log("OK");
-`, map[string]string{"THEME_JS": "theme.js"})
+`, map[string]string{"PREFS_JS": "prefs.js", "THEME_JS": "theme.js"})
+}
+
+// TestPreferencesPage pins the Preferences page against a mocked server:
+// the controls wear the document the server answered, the zone picker
+// narrows to what its filter box says, the example line wears the draft
+// (German grouping now, the ISO day once the date format changes), a
+// change makes the bar dirty, Save PUTs the whole document with the rev
+// the page read and says so, the store takes the new document and its new
+// rev, the notices switch asks nothing of a browser that already allows
+// notices, Discard puts the saved document back, a refusing browser turns
+// the switch off again with a word, and from a phone the save is blocked
+// with the reason on the bar.
+// TestPreferencesKeepUpError checks the stay-up card says a failed service
+// read inside the card: a toast leaves, and a card stuck on "Loading…" over
+// a dead switch would hide the failure.
+func TestPreferencesKeepUpError(t *testing.T) {
+	runViewTest(t, `
+const { preferencesView } = await import(new URL("__PREFERENCES_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) { for (const c of n.childNodes || []) { if (c.tagName === tag) out.push(c); if (c.childNodes) w(c); } })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const api = async (method, path) => {
+  if (method === "GET" && path === "/api/preferences") {
+    return { rev: 1, timeFormat: "auto", dateFormat: "auto", timeZone: "browser", numberFormat: "auto",
+      timesInLists: "relative", theme: "system", rowsPerPage: 25, startPage: "home",
+      notifications: { enabled: false, events: [] } };
+  }
+  if (path === "/api/service") throw new Error("service is down");
+  throw new Error("unexpected " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  say: () => {},
+  fail: (e) => { throw e; },
+  deviceName: "",
+};
+await preferencesView(ui);
+await new Promise((r) => setTimeout(r, 0));
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+const cards = byTag(root, "div").filter((d) => cls(d).includes("card"));
+const thisMac = cards.find((c) => byTag(c, "h3").some((x) => x.textContent === "This Mac"));
+if (!thisMac) throw new Error("the This Mac card is missing");
+if (!thisMac.textContent.includes("service is down")) throw new Error("the failed read is not in the card: " + thisMac.textContent);
+console.log("OK");
+`, map[string]string{"PREFERENCES_JS": "preferences.js"})
+}
+
+func TestPreferencesPage(t *testing.T) {
+	runViewTest(t, `
+const { preferencesView } = await import(new URL("__PREFERENCES_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+const DOC = {
+  rev: 3,
+  timeFormat: "24h",
+  dateFormat: "dmy",
+  timeZone: "Europe/Berlin",
+  numberFormat: "de",
+  timesInLists: "relative",
+  theme: "dark",
+  rowsPerPage: 50,
+  startPage: "agents",
+  notifications: { enabled: true, events: ["needs_you", "run_failed"] },
+};
+let doc = JSON.parse(JSON.stringify(DOC));
+const puts = [];
+const svc = [];
+const api = async (method, path, body) => {
+  if (method === "GET" && path === "/api/preferences") return JSON.parse(JSON.stringify(doc));
+  if (method === "PUT" && path === "/api/preferences") {
+    puts.push(JSON.parse(JSON.stringify(body)));
+    doc = { ...JSON.parse(JSON.stringify(body)), rev: doc.rev + 1 };
+    return JSON.parse(JSON.stringify(doc));
+  }
+  if (path === "/api/service") {
+    svc.push(method + " " + path);
+    return method === "GET" ? { supported: true, installed: false } : { supported: true, installed: true };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const said = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: (m) => said.push(m),
+  fail: (err) => { throw err; },
+  deviceName: "",
+};
+
+// The browser's notice permission: granted until the test refuses it.
+let perm = "granted";
+let asked = 0;
+globalThis.Notification = {
+  get permission() { return perm; },
+  requestPermission: async () => { asked++; return perm; },
+};
+
+await preferencesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+
+// The head and the three cards.
+const head = root.childNodes[0];
+const h1 = byTag(head, "h1")[0];
+if (!h1 || h1.textContent !== "Preferences") throw new Error("the head is not titled Preferences");
+const cards = byTag(root, "div").filter((d) => cls(d).includes("card"));
+const cardOf = (title) => cards.find((c) => hasText(c, title));
+for (const t of ["Times and dates", "The page", "Desktop notices", "This Mac"]) {
+  if (!cardOf(t)) throw new Error("the card " + t + " is missing");
+}
+// The stay-up switch moved here from the Devices page: a row like the
+// Desktop notices - label and description left, toggle right - POSTing on
+// change, outside the save bar's flow.
+await settle();
+const keepBox = byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Start with this Mac");
+if (!keepBox) throw new Error("the stay-up switch has no toggle");
+if (!(cls(keepBox) || "").includes("switch")) throw new Error("the stay-up switch is not the page's toggle");
+if (keepBox.checked) throw new Error("the switch shows installed while it is not");
+(keepBox.listeners.change || []).forEach((f) => f());
+await settle();
+if (!svc.includes("GET /api/service")) throw new Error("the switch never read the service");
+if (!svc.includes("POST /api/service")) throw new Error("the switch did not POST");
+
+// Every control wears the document the server answered.
+const selOf = (label) => byTag(root, "select").find((s) => s.getAttribute("aria-label") === label);
+const worn = [["Time format", "24h"], ["Date format", "dmy"], ["Times in lists", "relative"],
+  ["Number format", "de"], ["Theme", "dark"], ["Rows per page", "50"], ["Start page", "agents"]];
+for (const [label, v] of worn) {
+  const sel = selOf(label);
+  if (!sel) throw new Error("there is no " + label + " control");
+  if (sel.value !== v) throw new Error(label + " wears " + sel.value + ", not " + v);
+}
+
+// The zone picker: the document's zone, the browser's whole list, and a
+// filter box that narrows it.
+const zone = byTag(root, "div").find((d) => cls(d).includes("zone-pick"));
+if (!zone) throw new Error("there is no zone picker");
+const zoneSel = byTag(zone, "select")[0];
+if (zoneSel.value !== "Europe/Berlin") throw new Error("the zone wears " + zoneSel.value);
+if (byTag(zoneSel, "option").length < 100) throw new Error("the zone list is not the browser's zones");
+const zoneFilter = byTag(zone, "input").find((i) => i.getAttribute("type") === "search");
+zoneFilter.value = "tokyo";
+zoneFilter.fire("input");
+const zones = byTag(zoneSel, "option").map((o) => o.getAttribute("value"));
+if (!zones.includes("Asia/Tokyo") || zones.includes("Europe/Berlin")) throw new Error("the filter did not narrow the zones");
+zoneFilter.value = "";
+zoneFilter.fire("input");
+if (byTag(zoneSel, "option").length < 100) throw new Error("the filter did not bring the zones back");
+
+// The event checkboxes and the notices switch wear the document.
+const labels = byTag(root, "label").filter((l) => cls(l).includes("pref-check"));
+if (labels.length !== 3) throw new Error("there are " + labels.length + " event checkboxes");
+const boxOf = (text) => byTag(labels.find((l) => hasText(l, text)), "input")[0];
+if (!boxOf("An agent needs you").checked || !boxOf("A run fails").checked || boxOf("A run finishes").checked) {
+  throw new Error("the event checkboxes do not wear the document");
+}
+if (boxOf("An agent needs you").disabled) throw new Error("the event boxes sleep while the switch is on");
+const notif = byTag(root, "input").find((i) => cls(i).includes("switch"));
+if (!notif.checked) throw new Error("the notices switch is not on");
+
+// The example line wears the draft: the German grouping now...
+const example = byTag(root, "p").find((p) => cls(p).includes("prefs-example"));
+if (!example || !example.textContent.includes("1.234,5")) {
+  throw new Error("the example does not wear the German number: " + (example && example.textContent));
+}
+// ...and the day it picks up when the date format changes.
+const before = example.textContent;
+const dateSel = selOf("Date format");
+dateSel.value = "iso";
+dateSel.fire("change");
+if (example.textContent === before) throw new Error("the example did not follow the draft");
+if (!/\d{4}-\d{2}-\d{2}/.test(example.textContent)) throw new Error("the example does not wear the ISO day: " + example.textContent);
+
+// The bar is dirty and the save is live.
+const barOf = (r) => byTag(r, "div").find((d) => cls(d).includes("save-bar"));
+const btnOf = (bar, what) => byTag(bar, "button").find((b) => cls(b).includes(what));
+let bar = barOf(root);
+let saveBtn = btnOf(bar, "save-btn");
+if (saveBtn.disabled) throw new Error("the save is dead on a dirty form");
+if (btnOf(bar, "save-discard").hidden) throw new Error("the discard is hidden on a dirty form");
+if (!hasText(bar, "Unsaved changes")) throw new Error("the bar does not say the form is dirty");
+
+// Save: the whole document with the rev the page read, and the change.
+saveBtn.click();
+await settle();
+if (puts.length !== 1) throw new Error("the save did not PUT once: " + puts.length);
+const put = puts[0];
+if (put.rev !== 3) throw new Error("the PUT did not carry the rev the page read: " + put.rev);
+for (const [k, v] of [["timeFormat", "24h"], ["dateFormat", "iso"], ["timeZone", "Europe/Berlin"],
+  ["numberFormat", "de"], ["timesInLists", "relative"], ["theme", "dark"], ["rowsPerPage", 50], ["startPage", "agents"]]) {
+  if (put[k] !== v) throw new Error("the PUT carries " + k + "=" + JSON.stringify(put[k]) + ", not " + JSON.stringify(v));
+}
+if (put.notifications.enabled !== true || put.notifications.events.join(",") !== "needs_you,run_failed") {
+  throw new Error("the PUT does not carry the notices: " + JSON.stringify(put.notifications));
+}
+if (!said.includes("Preferences saved.")) throw new Error("the save did not say so: " + JSON.stringify(said));
+if (!hasText(bar, "✓ Saved")) throw new Error("the bar does not say saved");
+
+// The store wears the new document and its new rev.
+const { getPrefs, getRev } = await import(new URL("__PREFS_JS__"));
+if (getRev() !== 4) throw new Error("the store did not take the new rev: " + getRev());
+if (getPrefs().dateFormat !== "iso") throw new Error("the store did not wear the change");
+
+// With the permission granted the switch asks nothing - and while it is
+// off the event boxes sleep and their words dim, keeping their state.
+notif.checked = false;
+notif.fire("change");
+await settle();
+if (!boxOf("An agent needs you").disabled) throw new Error("the event boxes stay live while the switch is off");
+if (!labels.every((l) => cls(l).includes("muted"))) throw new Error("the sleeping event words are not muted");
+notif.checked = true;
+notif.fire("change");
+await settle();
+if (asked !== 0) throw new Error("the switch asked a browser that already allows notices");
+if (boxOf("An agent needs you").disabled) throw new Error("the event boxes stay asleep while the switch is on");
+if (labels.some((l) => cls(l).includes("muted"))) throw new Error("the awake event words wear the mute");
+
+// Discard puts the saved document back: the date was saved as iso, and a
+// further change is thrown away.
+dateSel.value = "mdy";
+dateSel.fire("change");
+btnOf(bar, "save-discard").click();
+await settle();
+if (selOf("Date format").value !== "iso") throw new Error("the discard did not put the saved document back");
+bar = barOf(root);
+saveBtn = btnOf(bar, "save-btn");
+if (!saveBtn.disabled) throw new Error("the save is live on a clean form");
+if (!hasText(bar, "Nothing to save yet.")) throw new Error("the clean bar does not say so: " + bar.textContent);
+
+// The notices switch asks the browser, and turns itself off when it refuses.
+perm = "denied";
+const notif2 = byTag(root, "input").find((i) => cls(i).includes("switch"));
+notif2.checked = false;
+notif2.fire("change");
+await settle();
+notif2.checked = true;
+notif2.fire("change");
+await settle();
+if (asked !== 1) throw new Error("the switch did not ask the refusing browser once: " + asked);
+if (notif2.checked) throw new Error("the switch stayed on after the refusal");
+if (!said.includes("This browser did not allow desktop notices.")) {
+  throw new Error("the refusal was not said: " + JSON.stringify(said));
+}
+
+// From a phone the save is blocked, with the reason on the bar.
+await preferencesView({ ...ui, deviceName: "phone" });
+await settle();
+const root2 = globalThis.__page;
+const bar2 = barOf(root2);
+if (!hasText(bar2, "From a phone")) throw new Error("the phone bar does not say why: " + bar2.textContent);
+const sel2 = byTag(root2, "select").find((s) => s.getAttribute("aria-label") === "Time format");
+sel2.value = "12h";
+sel2.fire("change");
+if (!btnOf(bar2, "save-btn").disabled) throw new Error("the phone can save");
+if (puts.length !== 1) throw new Error("the phone PUT: " + puts.length);
+
+console.log("OK");
+`, map[string]string{"PREFERENCES_JS": "preferences.js", "PREFS_JS": "prefs.js"})
 }
 
 // TestIconsAreBuiltNotParsed pins that icons are built with createElementNS
@@ -7562,13 +11270,115 @@ console.log("OK");
 `, map[string]string{"NOTICE_JS": "notice.js"})
 }
 
+// TestDesktopNotices pins the desktop notices: the owner's switch, the
+// picked event and the browser's permission are all three needed before
+// anything is news; the seen set lives in localStorage, so an event is
+// not said twice after a reload or by a second tab (the storage event
+// brings a tab the news); the runs' news is the change into an end state,
+// never the first look; and the face decides the window - the OS window
+// when the tab is hidden or the window unfocused, the page's toast when
+// the page is in front, with the click bringing the tab back to the run.
+func TestDesktopNotices(t *testing.T) {
+	runViewTest(t, `
+const { noticeWanted, claim, seedSeen, unseenApprovals, jobNews, faceHidden, deliverNotice, showNotice } =
+  await import(new URL("__NOTIFY_JS__"));
+const { applyPrefs } = await import(new URL("__PREFS_JS__"));
+
+const shown = [];
+class FakeNotification {
+  constructor(title, opts) { shown.push({ title, body: opts.body, self: this }); }
+}
+FakeNotification.permission = "granted";
+globalThis.Notification = FakeNotification;
+
+// The switch off: nothing is news, whatever the browser says.
+applyPrefs({ notifications: { enabled: false, events: ["needs_you"] } });
+if (noticeWanted("needs_you")) throw new Error("notices are wanted with the switch off");
+// On and picked: news, while the browser allows.
+applyPrefs({ notifications: { enabled: true, events: ["needs_you"] } });
+if (!noticeWanted("needs_you")) throw new Error("notices are not wanted with the switch on and the event picked");
+if (noticeWanted("run_failed")) throw new Error("an unpicked event is not news");
+FakeNotification.permission = "denied";
+if (noticeWanted("needs_you")) throw new Error("a refused browser wears nothing");
+FakeNotification.permission = "granted";
+
+// The seen set: what waited when the page opened is history, the rest is
+// news, and a claim is remembered - in localStorage, so a reload and a
+// second tab see it too.
+seedSeen(["approval:a1"]);
+if (unseenApprovals([{ id: "a1" }, { id: "a2" }]).map((a) => a.id).join(",") !== "a2") {
+  throw new Error("the seeded approval is not history");
+}
+if (!claim("approval:a2")) throw new Error("the first claim was refused");
+if (claim("approval:a2")) throw new Error("the same event was claimed twice");
+if (!claim("run:j1")) throw new Error("another kind of event claims its own");
+const stored = JSON.parse(globalThis.localStorage.getItem("hcc-noticed") || "[]");
+if (!stored.includes("approval:a2") || !stored.includes("run:j1")) {
+  throw new Error("the claims did not reach localStorage: " + JSON.stringify(stored));
+}
+// A second tab that wrote the set first: the storage event reloads it,
+// and its claims are refused here.
+globalThis.localStorage.setItem("hcc-noticed", JSON.stringify(["approval:a9"]));
+for (const fn of (globalThis.window._l.storage || [])) fn({ key: "hcc-noticed" });
+if (unseenApprovals([{ id: "a9" }]).length !== 0) throw new Error("the other tab's claim is not seen");
+if (claim("approval:a9")) throw new Error("the other tab's claim was claimed again");
+
+// The runs' news: the first look is history, a change into an end state
+// is news, and the same state is not news twice.
+const states = new Map();
+const jobs = [{ id: "j9", harness: "daily-report", runner: "r1", state: "running" }];
+if (jobNews(states, jobs).length !== 0) throw new Error("a first look is history");
+jobs[0].state = "failed";
+const failed = jobNews(states, jobs);
+if (failed.length !== 1 || failed[0].kind !== "run_failed") throw new Error("a failed run is not news: " + JSON.stringify(failed));
+if (jobNews(states, jobs).length !== 0) throw new Error("the same state is news twice");
+jobs[0].state = "running";
+jobs.push({ id: "j8", harness: "weekly", runner: "r1", state: "queued" });
+jobNews(states, jobs);
+jobs[1].state = "succeeded";
+const done = jobNews(states, jobs);
+if (done.length !== 1 || done[0].kind !== "run_finished") throw new Error("a finished run is not news: " + JSON.stringify(done));
+
+// The face decides the window: hidden or unfocused gets the OS window,
+// the page in front gets the toast.
+globalThis.document.visibilityState = "hidden";
+if (!faceHidden()) throw new Error("a hidden tab is not face-hidden");
+globalThis.document.visibilityState = "visible";
+globalThis.document.hasFocus = () => false;
+if (!faceHidden()) throw new Error("an unfocused window is face-hidden");
+globalThis.document.hasFocus = () => true;
+if (faceHidden()) throw new Error("a focused visible tab is in front");
+let toasted = "";
+const say = (m) => { toasted = m; };
+if (deliverNotice("A run failed", "daily-report.", "", say) !== "toast") throw new Error("the page in front did not toast");
+if (!toasted.includes("A run failed")) throw new Error("the toast does not carry the news: " + toasted);
+globalThis.document.visibilityState = "hidden";
+const before = shown.length;
+if (deliverNotice("A run failed", "daily-report.", "#/job/r1/j9", say) !== "notice") throw new Error("the hidden tab did not show the OS window");
+if (shown.length !== before + 1) throw new Error("the OS window did not go up");
+const n = shown[shown.length - 1];
+if (n.title !== "A run failed" || n.body !== "daily-report.") throw new Error("the window does not carry the news");
+// Clicking the window brings the tab back and opens the run.
+globalThis.location = { hash: "" };
+n.self.onclick();
+if (globalThis.location.hash !== "#/job/r1/j9") throw new Error("the click did not open the run: " + globalThis.location.hash);
+// Without the permission no window goes up, however asked.
+FakeNotification.permission = "denied";
+if (showNotice("t", "b") !== false) throw new Error("a refused browser showed a window");
+console.log("OK");
+`, map[string]string{"NOTIFY_JS": "notify.js", "PREFS_JS": "prefs.js"})
+}
+
 // TestSaveActionsSay walks every write the web UI makes to change something
 // and requires a say() near it, so no save/update/delete is silent (hcc-nb9k).
 // The endpoints that are reads or navigations rather than changes are listed
 // as excluded; a new silent save trips this test.
 func TestSaveActionsSay(t *testing.T) {
 	excluded := []string{"/signout", "/signin", "/password", "/download", "/messages",
-		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/api/sessions"}
+		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/defaults", "/api/sessions",
+		// prefs.js is the store, not a page: the pages that save through it
+		// say what happened.
+		"/preferences"}
 	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
 	entries, err := os.ReadDir("web")
 	if err != nil {
@@ -7711,7 +11521,7 @@ const calls = [];
 const api = async (method, path) => {
   calls.push(method + " " + path);
   if (path === "/api/remote") {
-    return { listen: "192.168.1.10:7443", hosts: ["hcc.test"], running: true, ownCA: true, fingerprint: "AA:BB" };
+    return { listen: "192.168.1.10:7443", hosts: ["hcc.test"], running: true, ownCA: true, fingerprint: "AA:BB", localIP: "192.168.1.10" };
   }
   if (path === "/api/devices") {
     return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z" }] };
@@ -7740,15 +11550,18 @@ const walk = (el, out = []) => {
   }
   return out;
 };
-if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
 if (!root.textContent.includes("AA:BB")) throw new Error("the CA fingerprint is missing");
-if (!root.textContent.includes("Start the Control Center with this Mac")) throw new Error("no stay-up switch");
-const cb = walk(root).find((e) => e.tagName === "input" && e.attrs.type === "checkbox");
-if (!cb) throw new Error("the switch has no checkbox");
-if (cb.checked) throw new Error("the switch shows installed while it is not");
-(cb.listeners.change || []).forEach((f) => f());
+// The stay-up switch moved to the Preferences page; the Devices page no
+// longer offers it.
+if (root.textContent.includes("Start the Control Center with this Mac")) throw new Error("the stay-up switch is still on the Devices page");
+// The paired devices wear their own tab: switch to it, then the list.
+const devTab = walk(root).find((e) => e.tagName === "button" && e.textContent === "Paired devices");
+if (!devTab) throw new Error("the paired devices have no tab of their own");
+devTab.click();
 await new Promise((r) => setTimeout(r, 0));
-if (!calls.includes("POST /api/service")) throw new Error("the switch did not POST");
+await new Promise((r) => setTimeout(r, 0));
+if (globalThis.history.url !== "#/devices/paired") throw new Error("the tab is not in the address: " + globalThis.history.url);
+if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
 const remove = walk(root).find((e) => e.tagName === "button" && e.textContent === "Remove");
 if (!remove) throw new Error("no Remove button");
 remove.click();
@@ -7823,7 +11636,7 @@ const { devicesView } = await import(new URL("__DEVICES_JS__"));
 const api = async (method, path) => {
   if (path === "/api/remote") {
     return { listen: "192.168.1.10:7443", hosts: ["hcc.test"], running: true, ownCA: true,
-      fingerprint: "AA:BB", effectiveHosts: ["192.168.1.10:7443", "hcc.test", "mac.local"] };
+      fingerprint: "AA:BB", effectiveHosts: ["192.168.1.10:7443", "hcc.test", "mac.local"], localIP: "192.168.1.10" };
   }
   if (path === "/api/devices") {
     return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z", lastSeen: "2026-12-05T09:00:00Z" }] };
@@ -7848,17 +11661,196 @@ if (!section || !(section.className || "").includes("devices-root")) throw new E
 const h1 = walk(root).find((e) => e.tagName === "h1");
 if (!h1 || h1.textContent !== "Devices") throw new Error("the head is not titled");
 if (!text(root).includes("never port-forward")) throw new Error("the lead does not warn about the internet");
-for (const t of ["Remote access", "Always within reach", "The certificate a phone must trust",
-  "Add a device", "This address answers to", "Paired devices"]) {
+for (const t of ["Remote access", "The certificate a phone must trust",
+  "Add a device", "This address answers to"]) {
   if (!text(root).includes(t)) throw new Error("the card is missing: " + t);
 }
+if (text(root).includes("Start the Control Center with this Mac")) throw new Error("the stay-up switch moved to Preferences and should not be on the Devices page");
+if (!text(root).includes("AA:BB")) throw new Error("the CA fingerprint is missing");
+if (!text(root).includes("mac.local")) throw new Error("the answers-to list is missing");
+// The paired devices wear their own tab: switch to it, then the list.
+const devTab = walk(root).find((e) => e.tagName === "button" && e.textContent === "Paired devices");
+if (!devTab) throw new Error("the paired devices have no tab of their own");
+devTab.click();
+await new Promise((r) => setTimeout(r, 0));
+await new Promise((r) => setTimeout(r, 0));
+if (globalThis.history.url !== "#/devices/paired") throw new Error("the tab is not in the address: " + globalThis.history.url);
 const table = walk(root).find((e) => e.tagName === "table" && (e.className || "").includes("list-table"));
 if (!table) throw new Error("the paired devices are not a list table");
 if (!(table.className || "").includes("bare")) throw new Error("the paired table wears a second frame inside its card");
 if (!text(table).includes("Pixel")) throw new Error("the paired device is not listed");
-if (!text(root).includes("AA:BB")) throw new Error("the CA fingerprint is missing");
-if (!text(root).includes("mac.local")) throw new Error("the answers-to list is missing");
 if (!walk(root).some((e) => e.tagName === "button" && e.textContent === "Remove")) throw new Error("no Remove button");
+// The tab already names the list: no card heading repeats it.
+if (walk(root).some((e) => e.tagName === "h3" && (e.className || "").includes("card-title") && text(e) === "Paired devices")) {
+  throw new Error("the card heading repeats the tab name");
+}
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestDevicesPageDeepLink checks the tab rides in the address: a deep link
+// to #/devices/paired opens the paired tab without a click, and a tab the
+// page does not know falls back to Remote access.
+func TestDevicesPageDeepLink(t *testing.T) {
+	runViewTest(t, `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+const api = async (method, path) => {
+  if (path === "/api/remote") {
+    return { listen: "192.168.1.10:7443", hosts: [], running: true, ownCA: false, localIP: "192.168.1.10" };
+  }
+  if (path === "/api/devices") {
+    return { devices: [{ name: "Pixel", created: "2026-12-02T10:00:00Z" }] };
+  }
+  if (path === "/api/service") return { supported: true, installed: false };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: () => {},
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const hasTable = () => walk(root).some((e) => e.tagName === "table" && (e.className || "").includes("list-table"));
+// A deep link to the paired tab opens it without a click.
+await devicesView(ui, "paired");
+await new Promise((r) => setTimeout(r, 0));
+await new Promise((r) => setTimeout(r, 0));
+if (!hasTable()) throw new Error("the deep link did not open the paired tab");
+if (!root.textContent.includes("Pixel")) throw new Error("the paired device is not listed");
+// A tab the page does not know falls back to Remote access: the form, no list.
+await devicesView(ui, "nonsense");
+await new Promise((r) => setTimeout(r, 0));
+if (hasTable()) throw new Error("an unknown tab did not fall back to Remote access");
+if (!root.textContent.includes("Other names")) throw new Error("the fallback is not Remote access");
+// The bogus address is rewritten to the tab that actually opened, so the
+// address never lies about the tab it shows.
+if (globalThis.history.url !== "#/devices/remote") throw new Error("the bogus address was not rewritten: " + globalThis.history.url);
+console.log("OK");
+`, map[string]string{"DEVICES_JS": "devices.js"})
+}
+
+// TestDevicesRemoteForm pins the reworked remote form: the Host picker
+// defaults to this Mac's own address and offers 0.0.0.0, the port is its
+// own field wearing 7443, the chips ARE the name list (the field starts
+// empty and a comma commits a name into a chip), the two rows are laid out
+// as Host|Port|Names then cert|key, the on/off switch shows the running
+// state, turning it off KEEPS the address (off flag, listener stops) so a
+// later on comes up on the same host and port, and the button beside the
+// switch says "Save and restart" while the listener runs.
+func TestDevicesRemoteForm(t *testing.T) {
+	runViewTest(t, `
+const { devicesView } = await import(new URL("__DEVICES_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) { for (const c of n.childNodes || []) { if (c.tagName === tag) out.push(c); if (c.childNodes) w(c); } })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+let st = { listen: "192.168.1.10:7443", hosts: ["hcc.test", "nas.lan"], running: true, ownCA: true,
+  fingerprint: "AA:BB", localIP: "192.168.1.10", effectiveHosts: ["192.168.1.10", "hcc.test", "nas.lan", "mac.local"] };
+const puts = [];
+const said = [];
+const api = async (method, path, body) => {
+  if (method === "GET" && path === "/api/remote") return st;
+  if (method === "PUT" && path === "/api/remote") {
+    puts.push(JSON.parse(JSON.stringify(body)));
+    st = { ...st, listen: body.listen, hosts: body.hosts, running: body.listen !== "" && !body.off };
+    return st;
+  }
+  if (path === "/api/devices") return { devices: [] };
+  if (path === "/api/service") return { supported: true, installed: false };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("body");
+const ui = {
+  h, api,
+  set: (el, ...kids) => el.replaceChildren(...kids),
+  show: (...kids) => root.replaceChildren(...kids),
+  fail: (e) => { throw e; },
+  say: (m) => said.push(m),
+};
+await devicesView(ui);
+await settle();
+
+const qSel = () => byTag(root, "select").find((s) => s.getAttribute("aria-label") === "Host");
+const qPort = () => byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Port");
+const qNames = () => byTag(root, "input").find((i) => i.getAttribute("aria-label") === "Other names");
+const qChips = () => byTag(root, "div").find((d) => cls(d).includes("name-chips"));
+const qBox = () => byTag(root, "input").find((i) => cls(i).includes("switch") && i.getAttribute("aria-label") === "Remote access");
+const qPrimary = () => byTag(root, "button").find((b) => cls(b).includes("primary"));
+const chipCount = () => byTag(root, "span").filter((s) => cls(s) === "name-chip").length;
+
+// The Host picker defaults to this Mac's own address and offers every address.
+if (qSel().value !== "192.168.1.10") throw new Error("the Host picker wears " + qSel().value + ", not this Mac's address");
+if (!byTag(qSel(), "option").map((o) => o.getAttribute("value")).includes("0.0.0.0")) throw new Error("the Host picker has no 0.0.0.0");
+
+// The port is its own field, wearing the saved port.
+if (qPort().value !== "7443") throw new Error("the Port wears " + qPort().value + ", not 7443");
+
+// The chips are the list: the field starts empty and the saved names are chips.
+if (qNames().value !== "") throw new Error("the names field should start empty, the chips are the list: " + qNames().value);
+if (!qChips().textContent.includes("hcc.test") || !qChips().textContent.includes("nas.lan")) {
+  throw new Error("the chips do not wear the saved names: " + qChips().textContent);
+}
+
+// The two rows: Host | Port | Names, then cert | key.
+if (!byTag(root, "div").some((d) => cls(d).includes("remote-row") && cls(d).includes("r3"))) throw new Error("there is no three-field row");
+if (!byTag(root, "div").some((d) => cls(d).includes("remote-row") && cls(d).includes("r2"))) throw new Error("there is no two-field row");
+
+// The switch shows the running state, and the button says what it does while on.
+if (!qBox().checked) throw new Error("the switch is off while the listener runs");
+if (qPrimary().textContent.trim() !== "Save and restart") throw new Error("the button while on does not say it restarts: " + qPrimary().textContent);
+
+// A comma commits a typed name into a chip and empties the field.
+qNames().value = "qa-one.example,";
+qNames().fire("input");
+await settle();
+if (!qChips().textContent.includes("qa-one.example")) throw new Error("the comma did not make a chip: " + qChips().textContent);
+if (qNames().value !== "") throw new Error("the field did not clear after the comma: " + qNames().value);
+
+// Turning the switch off KEEPS the address and stops the listener.
+let box = qBox();
+box.checked = false;
+box.fire("change");
+await settle();
+if (puts.length !== 1) throw new Error("the switch did not PUT once: " + puts.length);
+if (puts[0].listen !== "192.168.1.10:7443") throw new Error("turning off forgot the address: " + puts[0].listen);
+if (puts[0].off !== true) throw new Error("turning off did not set the off flag");
+if (!said.some((m) => m.includes("off"))) throw new Error("nothing said the listener went off: " + JSON.stringify(said));
+if (qBox().checked) throw new Error("the switch stayed on after turning off");
+if (qPrimary().textContent.trim() !== "Save") throw new Error("the button while off should just say Save: " + qPrimary().textContent);
+
+// On with port 7444 binds 7444; off keeps 7444; on again binds 7444.
+qPort().value = "7444";
+box = qBox();
+box.checked = true;
+box.fire("change");
+await settle();
+if (puts[1].listen !== "192.168.1.10:7444") throw new Error("on did not bind 7444: " + puts[1].listen);
+if (puts[1].off !== false) throw new Error("on did not clear the off flag");
+box = qBox();
+box.checked = false;
+box.fire("change");
+await settle();
+if (puts[2].listen !== "192.168.1.10:7444") throw new Error("off forgot 7444: " + puts[2].listen);
+if (puts[2].off !== true) throw new Error("the second off did not set the off flag");
+box = qBox();
+box.checked = true;
+box.fire("change");
+await settle();
+if (puts[3].listen !== "192.168.1.10:7444") throw new Error("on after off did not bind 7444: " + puts[3].listen);
+
+// A chip's remove takes one chip away.
+const before = chipCount();
+const x = byTag(root, "button").find((b) => cls(b).includes("name-chip-x"));
+if (!x) throw new Error("a chip has no remove");
+x.click();
+await settle();
+if (chipCount() !== before - 1) throw new Error("the chip's remove did not remove a chip: " + before + " -> " + chipCount());
 console.log("OK");
 `, map[string]string{"DEVICES_JS": "devices.js"})
 }
@@ -7924,13 +11916,13 @@ func TestAgentPagePhone(t *testing.T) {
 const { agentView } = await import(new URL("__AGENT_JS__"));
 const { sessionView } = await import(new URL("__SESSION_JS__"));
 globalThis.location = { hash: "", assign: () => {} };
-// The ask dialog answers with its first button; the open-session dialog
-// answers with "Start a new run anyway", because this test's agent has an
-// open session and the run it expects is the one started anyway.
+// The ask dialog answers with its first button; the live-run dialog
+// answers with "Start another anyway", because this test's agent has a run
+// going and the run it expects is the one started anyway.
 globalThis.onShowModal = (d) => {
   if (d.id !== "ask") return;
   const btns = d.childNodes[d.childNodes.length - 1].childNodes;
-  const start = [...btns].find((b) => b.textContent === "Start a new run anyway");
+  const start = [...btns].find((b) => b.textContent === "Start another anyway");
   (start || btns[0]).click();
 };
 const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: ["It may reach nothing."], trigger: "" };
@@ -8022,18 +12014,47 @@ const text = [
   "the answer line",
   "HCC-STDERR warning: unrecognized model",
   "another answer line",
+  "Claude Code doesn't recognize the model \"probe\" - assuming a context window of 200k tokens [claude-code:unrecognized_model] {\"model\":\"probe\"}",
+  "Claude Code doesn't recognize the model \"qwen-local\", so it assumes a context window of 200k tokens. Update Claude Code, or see https://code.claude.com/docs/en/model-config",
+  "HCC-STDERR Claude Code doesn't recognize the model \"qwen-local\", so it assumes a context window of 200k tokens. Update Claude Code, or see https://code.claude.com/docs/en/model-config",
+  "I don't recognize the model you named.",
   "HCC-STDERR Error: boom",
   "HCC-RESULT-END exit=0",
   "HCC-SHUTDOWN",
 ].join("\n");
 const got = agentAnswer(text);
-if (got !== "the answer line\nanother answer line") {
-  throw new Error("agentAnswer = " + JSON.stringify(got) + ", want only the stdout lines");
+// The model notices are dropped in every shape they arrive in - tagged,
+// bare on stdout, and prefixed HCC-STDERR - but the agent's own sentence
+// about a model is its words and stays.
+if (got !== "the answer line\nanother answer line\nI don't recognize the model you named.") {
+  throw new Error("agentAnswer = " + JSON.stringify(got) + ", want the stdout lines and the agent's own sentence, without the model notices");
 }
 // An empty answer (the agent printed nothing but stderr) is empty, not the
 // stderr: the page says "The agent printed nothing." instead.
 const only = agentAnswer("HCC-RESULT-BEGIN\nHCC-STDERR Error: boom\nHCC-RESULT-END exit=1\n");
 if (only !== "") throw new Error("agentAnswer = " + JSON.stringify(only) + ", want empty");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestTriggerWords checks the button a harness with a trigger wears on its
+// page: the words say what starting it does, the tooltip carries the loop's
+// own limit, and a loop that has finished its runs offers to run again.
+func TestTriggerWords(t *testing.T) {
+	runViewTest(t, `
+const { triggerWords } = await import(new URL("__AGENT_JS__"));
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const loop = triggerWords("loop", [{ maxRuns: 5, state: "active" }]);
+eq(loop.label, "Start loop…", "a loop that has not finished");
+eq(loop.title, "Runs up to 5 times on its own. You confirm that first.", "the loop's limit");
+eq(triggerWords("loop", [{ maxRuns: 5, state: "finished" }]).label, "Run the loop again…", "a finished loop");
+eq(triggerWords("loop", []).title, "Runs several times on its own. You confirm that first.", "a loop with no known limit");
+eq(triggerWords("loop", []).label, "Start loop…", "a loop with no known limit still starts");
+const sched = triggerWords("schedule", []);
+eq(sched.label, "Start schedule…", "a schedule");
+eq(sched.title, "This agent runs again and again on its own. Its page asks you to confirm that.", "the schedule's tooltip");
+// A cron schedule is not a loop, even when a finished one sits beside it.
+eq(triggerWords("loop", [{ cron: "0 7 * * *", state: "finished" }]).label, "Start loop…", "a cron schedule is not the loop");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
@@ -8083,12 +12104,12 @@ const notices = [];
 let SCHEDULES = [
   { id: "sch-1", runner: "hcc-dev", harness: "nightly report", state: "active",
     cron: "0 7 * * *", runs: 12, nextRun: "2026-12-03T07:00:00Z",
-    lastJob: "job-12", lastRunAt: "2026-12-02T07:00:00Z",
+    lastJob: "job-12", lastRunAt: "2026-12-02T07:00:00Z", lastJobState: "succeeded",
     offConnection: "ollama", offWhy: "nightly report uses the connection ollama, which is switched off." },
   { id: "sch-2", runner: "mac-mini", harness: "issue triage", state: "paused",
     cron: "*/30 * * * *", runs: 3, message: "paused" },
   { id: "sch-3", runner: "build-01", harness: "flake hunter", state: "active",
-    maxRuns: 5, interval: 1800000000000, runs: 0 },
+    maxRuns: 5, interval: 1800000000000, runs: 0, created: "2026-12-01T09:00:00Z" },
   { id: "sch-4", runner: "hcc-dev", harness: "old cleanup", state: "finished",
     cron: "0 1 * * *", runs: 9, lastJob: "job-9", lastRunAt: "2026-11-30T01:00:00Z",
     offConnection: "gone", offWhy: "old cleanup uses the connection gone, which is switched off.",
@@ -8123,6 +12144,9 @@ const ui = {
   say: (msg) => { notices.push(msg); },
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
+  fmtWhenSecs: (s) => (s ? "S[" + s + "]" : "–"),
+  listTime: (s) => (s ? "REL[" + s + "]" : "–"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
 };
 
@@ -8135,7 +12159,8 @@ if (!cls(root).includes("schedules-root")) throw new Error("the page does not we
 // The head says what schedules are.
 const head = root.childNodes[0];
 if (byTag(head, "h1")[0].textContent !== "Schedules") throw new Error("the head is not titled");
-if (!hasText(head, "run on their own")) throw new Error("the lead does not say what a schedule does");
+if (!hasText(head, "start on their own")) throw new Error("the lead does not say what a schedule does");
+if (!hasText(head, "Times are shown in your time")) throw new Error("the lead does not say whose time the page wears");
 
 // The strip of numbers: five schedules, one that will fail, and the next
 // run named.
@@ -8148,7 +12173,8 @@ if (!byTag(stats, "b").some((b) => cls(b) === "warn" && b.textContent === "1")) 
   throw new Error("the will-fail count does not wear its warning");
 }
 if (!hasText(stats, "2 active")) throw new Error("the stats do not say how many are active");
-if (!hasText(stats, "at a switched-off connection")) throw new Error("the stats do not explain the warning");
+if (!hasText(stats, "Cannot run")) throw new Error("the stats do not name what cannot run");
+if (!hasText(stats, "model connection switched off")) throw new Error("the stats do not explain the warning");
 if (!hasText(stats, "on nightly report")) throw new Error("the next run is not named");
 
 // The notice, the (hidden) empty slot and the table are blocks of the
@@ -8159,7 +12185,7 @@ if (!hasText(notice, "Runner cache-02 is unreachable: dial: connection refused")
   throw new Error("the notice does not name the runner: " + notice.textContent);
 }
 const table = root.childNodes[4];
-if (!table || !hasText(table, "Problems first")) throw new Error("the table does not say problems come first");
+if (!table) throw new Error("the table is missing");
 const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
 let kept = rows();
 if (kept.length !== 5) throw new Error("there are " + kept.length + " rows, not 5");
@@ -8179,20 +12205,29 @@ if (!String(statePill.getAttribute("title") || "").includes("on its own")) {
   throw new Error("the state pill does not explain itself: " + statePill.getAttribute("title"));
 }
 const warn = byTag(r1, "span").find((s) => cls(s) === "pill bad");
-if (!warn || warn.textContent !== "will fail") throw new Error("the will-fail warning is missing");
+if (!warn || warn.textContent !== "cannot run: connection off") throw new Error("the cannot-run warning is missing or misworded");
 if (warn.getAttribute("title") !== "nightly report uses the connection ollama, which is switched off.") {
   throw new Error("the warning does not carry the reason");
 }
 if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
-if (!hasText(r1, "0 7 * * *")) throw new Error("the cron is missing");
-if (!byTag(r1, "span").some((s) => cls(s).includes("mono") && s.textContent === "0 7 * * *")) {
-  throw new Error("the cron is not the table's shared muted mono");
-}
-if (!hasText(table, "When (UTC)")) throw new Error("the When column does not say its times are UTC");
+// The cron is said in the reader's words, with the machine's own line in
+// the tooltip; the column header no longer claims UTC.
+const cronCell = byTag(r1, "span").find((s) => (s.getAttribute("title") || "").includes("0 7 * * *"));
+if (!cronCell) throw new Error("the cron line is not in the cell's tooltip");
+if (!hasText(cronCell, "every day at")) throw new Error("the cron is not said in words: " + cronCell.textContent);
+if (hasText(table, "When (UTC)")) throw new Error("the column still claims UTC");
+if (!hasText(table, "Repeats")) throw new Error("the Repeats column is missing");
 if (!hasText(r1, "12 runs")) throw new Error("the runs count is missing");
-if (!hasText(r1, "T[2026-12-02T07:00:00Z] · open")) throw new Error("the last run is missing");
-const jobLink = byTag(r1, "a").find((a) => a.textContent === "open");
-if (!jobLink || jobLink.getAttribute("href") !== "#/job/hcc-dev/job-12") throw new Error("the job link is wrong");
+// The last run is the run itself: the state's dot and word, its age, the
+// exact moment in the tooltip, and the whole thing linked while the
+// runner keeps the job.
+const jobLink = byTag(r1, "a").find((a) => (a.getAttribute("href") || "") === "#/job/hcc-dev/job-12");
+if (!jobLink) throw new Error("the last run is not linked to its job");
+if (!hasText(jobLink, "finished")) throw new Error("the last run does not wear its state: " + jobLink.textContent);
+if (!hasText(jobLink, "REL[2026-12-02T07:00:00Z]")) throw new Error("the last run does not wear its age: " + jobLink.textContent);
+if (!String(jobLink.getAttribute("title") || "").includes("S[2026-12-02T07:00:00Z]")) {
+  throw new Error("the last run does not carry the exact moment: " + jobLink.getAttribute("title"));
+}
 if (!cls(jobLink).includes("link-button")) throw new Error("the job link is not a quiet link");
 if (byTag(r1, "div").some((d) => cls(d) === "sched-msg")) {
   throw new Error("a schedule with no message wears one");
@@ -8220,20 +12255,23 @@ if (byTag(kept[2], "div").some((d) => cls(d) === "sched-msg")) {
   throw new Error("a message that repeats the pill's word is said twice");
 }
 
-// The loop row: the loop in words, and no run yet.
+// The loop row: the loop in words with its pace, its share of its runs,
+// and no run yet.
 const r3 = kept[1];
-if (!hasText(r3, "loop · 5 runs") || !hasText(r3, "every 30 min")) {
+if (!hasText(r3, "up to 5 runs, every 30 min")) {
   throw new Error("the loop is wrong: " + r3.textContent);
 }
-if (!hasText(r3, "0 runs")) throw new Error("the loop that never ran does not say so");
+if (!hasText(r3, "0 of 5")) throw new Error("the loop that never ran does not say so");
+if (!hasText(r3, "since ")) throw new Error("the loop does not say since when it runs");
 
-// The old schedule (a job, no time): the link alone, one run, a dash next.
+// The old schedule (a job, no time): the link in words, its share of its
+// runs, a dash next.
 const r5 = kept[4];
-if (!hasText(r5, "loop · 1 run")) throw new Error("a single-run loop is not singular: " + r5.textContent);
+if (!hasText(r5, "up to 1 run, one after another")) throw new Error("a single-run loop is not singular: " + r5.textContent);
 const tds = byTag(r5, "td");
-if (tds[4].textContent !== "1 run") throw new Error("the old schedule's runs read: " + tds[4].textContent);
+if (tds[4].textContent !== "1 of 1") throw new Error("the old schedule's runs read: " + tds[4].textContent);
 if (tds[5].textContent.trim() !== "—") throw new Error("the old schedule's next run is not a dash");
-if (tds[6].textContent.trim() !== "open") throw new Error("the old schedule's last run is not the link alone");
+if (tds[6].textContent.trim() !== "view the run") throw new Error("the old schedule's last run is not the link alone");
 if (byTag(tds[6], "a")[0].getAttribute("href") !== "#/job/shelf-03/job-5") throw new Error("the old schedule's job link is wrong");
 
 // The row menus: the active rows offer Pause, the paused ones Resume, and
@@ -8245,7 +12283,7 @@ const openPop = (i) => {
   return document.body.querySelectorAll(".row-pop-layer")[0];
 };
 let pop = openPop(0);
-if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Pause|Delete") {
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Pause|Open last run|Delete") {
   throw new Error("the active row's menu is wrong");
 }
 byTag(pop, "button").find((b) => b.textContent === "Pause").click();
@@ -8265,6 +12303,33 @@ await settle();
 if (!calls.includes("POST /api/runners/mac-mini/schedules/sch-2/resume")) {
   throw new Error("Resume did not act: " + calls.join(";"));
 }
+
+// The menu's way to the last run, only while the runner keeps it: the
+// paused loop whose run is kept offers it, and pressing it goes to the
+// run. The paused schedule whose run never happened (issue triage) does
+// not offer it.
+pop = openPop(4);
+if (byTag(pop, "button").map((b) => b.textContent).join("|") !== "Resume|Open last run|Delete") {
+  throw new Error("the paused row's menu is wrong: " + byTag(pop, "button").map((b) => b.textContent).join("|"));
+}
+byTag(pop, "button").find((b) => b.textContent === "Open last run").click();
+await settle();
+if (globalThis.location.hash !== "#/job/shelf-03/job-5") {
+  throw new Error("Open last run went to " + globalThis.location.hash);
+}
+pop = openPop(2);
+if (byTag(pop, "button").some((b) => b.textContent === "Open last run")) {
+  throw new Error("a schedule that never ran offers a last run");
+}
+globalThis.location.hash = "";
+
+// A click on the row itself opens the agent's Runs tab; a click on the
+// row's own link is the link's, not the row's.
+rows()[1].click();
+if (globalThis.location.hash !== "#/agent/flake%20hunter/runs") throw new Error("the row click went to " + globalThis.location.hash);
+byTag(rows()[1], "a")[0].click();
+if (globalThis.location.hash !== "#/agent/flake%20hunter/runs") throw new Error("the row's own link navigated the row too");
+globalThis.location.hash = "";
 
 // Delete asks first: Cancel sends nothing, Yes deletes.
 dialogs.length = 0;
@@ -8346,6 +12411,164 @@ if (!root2 || !hasText(root2, "No schedules yet")) throw new Error("the empty pa
 if (!hasText(root2, "when you start it")) throw new Error("the empty page does not say how a schedule comes to be");
 if (!root2.childNodes[4].hidden) throw new Error("the empty page still shows its table");
 if (!root2.childNodes[2].hidden) throw new Error("the empty page still shows a notice");
+console.log("OK");
+`
+
+// TestSchedulesLastRunFateAndCronWords drives the Schedules page's Last run
+// column across the three fates the runner's list can report (the run is
+// kept, the run is gone, there was no run), the Repeats column's fallback
+// for a cron line too fine for plain words, the menus' way to a kept run,
+// and the formatting helpers the page borrows (relAgo, shortDay, cronWords)
+// against pinned moments.
+func TestSchedulesLastRunFateAndCronWords(t *testing.T) {
+	runViewTest(t, schedulesFateBody, map[string]string{
+		"SCHEDULES_JS": "schedules.js", "FORMAT_JS": "format.js",
+	})
+}
+
+// schedulesFateBody drives the page above end to end against a mocked API.
+const schedulesFateBody = `
+// UTC for the whole body: the cron words are the reader's clock, and the
+// reader's clock here is whatever zone the test machine wears - pinned,
+// so the assertions below are the same on every machine.
+process.env.TZ = "UTC";
+const { schedulesView } = await import(new URL("__SCHEDULES_JS__"));
+const { relAgo, shortDay, cronWords } = await import(new URL("__FORMAT_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+globalThis.location = { hash: "" };
+const notices = [];
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+
+// Four schedules, one per face the Last run column can wear, plus a cron
+// line too fine for plain words.
+let SCHEDULES = [
+  { id: "s-kept", runner: "r1", harness: "kept one", state: "active",
+    cron: "0 6 * * *", runs: 2, lastJob: "j-kept",
+    lastRunAt: "2026-12-19T08:00:00Z", lastJobState: "failed" },
+  { id: "s-gone", runner: "r1", harness: "gone one", state: "finished",
+    cron: "0 6 * * *", runs: 9, lastJob: "j-gone",
+    lastRunAt: "2026-12-18T06:00:00Z", lastJobGone: true },
+  { id: "s-none", runner: "r2", harness: "never ran", state: "paused",
+    maxRuns: 3, runs: 0 },
+  { id: "s-fine", runner: "r2", harness: "fine grain", state: "active",
+    cron: "0-5 7 * * *", runs: 0 },
+];
+const api = async (method, path) => {
+  if (method === "GET" && path === "/api/schedules") {
+    return { schedules: SCHEDULES.map((s) => ({ ...s })), errors: {} };
+  }
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  say: (msg) => { notices.push(msg); },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "–"),
+  fmtWhenSecs: (s) => (s ? "S[" + s + "]" : "–"),
+  listTime: (s) => (s ? "REL[" + s + "]" : "–"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+await schedulesView(ui);
+await settle();
+const root = globalThis.__page;
+if (!root) throw new Error("the view never showed its page");
+const rows = () => byTag(root, "tr").filter((t) => cls(t).includes("row"));
+const kept = rows();
+if (kept.length !== 4) throw new Error("there are " + kept.length + " rows, not 4");
+// No row will fail, so the order is the name's: fine grain, gone one,
+// kept one, never ran.
+const cellOf = (name) => {
+  const row = kept.find((r) => r.textContent.includes(name));
+  if (!row) throw new Error("no row for " + name);
+  return byTag(row, "td")[6];
+};
+
+// The kept run: the run itself, linked while the runner keeps it.
+const link = byTag(cellOf("kept one"), "a")[0];
+if (!link || (link.getAttribute("href") || "") !== "#/job/r1/j-kept") throw new Error("the kept run is not linked");
+if (!hasText(link, "failed")) throw new Error("the kept run does not wear its state: " + link.textContent);
+if (!hasText(link, "REL[2026-12-19T08:00:00Z]")) throw new Error("the kept run does not wear its age: " + link.textContent);
+if (!String(link.getAttribute("title") || "").includes("S[2026-12-19T08:00:00Z]")) {
+  throw new Error("the kept run does not carry the exact moment: " + link.getAttribute("title"));
+}
+
+// The gone run: muted words, and nothing to press.
+const c2 = cellOf("gone one");
+if (byTag(c2, "a").length) throw new Error("the gone run still links");
+if (!hasText(c2, "no longer kept")) throw new Error("the gone run does not say so: " + c2.textContent);
+if (!byTag(c2, "span").some((s) => cls(s).includes("muted"))) throw new Error("the gone words are not muted");
+
+// The run that never happened: a dash, and no way to it in the menu.
+if (cellOf("never ran").textContent.trim() !== "—") {
+  throw new Error("the run that never happened is not a dash: " + cellOf("never ran").textContent);
+}
+
+// A cron line too fine for plain words stays the machine's own, in the
+// table's shared muted mono, with the line in the tooltip.
+const fineRow = kept.find((r) => r.textContent.includes("fine grain"));
+const fineCell = byTag(fineRow, "td")[3];
+const mono = byTag(fineCell, "span").find((s) => cls(s).includes("mono"));
+if (!mono || mono.textContent !== "0-5 7 * * *") throw new Error("the fine line is not the raw mono: " + fineCell.textContent);
+if (!String(mono.getAttribute("title") || "").includes("0-5 7 * * * (UTC)")) {
+  throw new Error("the fine line's tooltip is missing");
+}
+
+// The menus: the kept run has a way of its own, the gone one does not.
+const menus = () => byTag(root, "button").filter((b) => cls(b) === "row-menu");
+const menuWords = (i) => {
+  menus()[i].click();
+  const pop = document.body.querySelectorAll(".row-pop-layer")[0];
+  return byTag(pop, "button").map((b) => b.textContent).join("|");
+};
+if (menuWords(2) !== "Pause|Open last run|Delete") throw new Error("the kept row's menu is wrong");
+if (menuWords(1) !== "Delete") throw new Error("the gone row's menu is wrong: " + menuWords(1));
+
+// The helpers the page borrows, against pinned moments.
+if (relAgo("2026-12-19T11:59:00Z", "2026-12-19T12:00:00Z") !== "just now") throw new Error("relAgo seconds");
+if (relAgo("2026-12-19T11:30:00Z", "2026-12-19T12:00:00Z") !== "30 min ago") throw new Error("relAgo minutes");
+if (relAgo("2026-12-19T10:00:00Z", "2026-12-19T12:00:00Z") !== "2 h ago") throw new Error("relAgo hours");
+if (relAgo("2026-12-16T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 d ago") throw new Error("relAgo days");
+if (relAgo("2026-11-28T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 wk ago") throw new Error("relAgo weeks");
+if (relAgo("2026-09-19T12:00:00Z", "2026-12-19T12:00:00Z") !== "3 mo ago") throw new Error("relAgo months");
+if (relAgo("", "2026-12-19T12:00:00Z") !== "—") throw new Error("relAgo nothing");
+// Local noon, so the day the reader sees is the day written whatever
+// zone the test runs in; the locale is pinned, because the compact day
+// wears the locale's order now ("Dec 18" in en-US, "18. Dez." in de-DE).
+const y = new Date().getFullYear();
+if (shortDay(y + "-12-18T12:00:00", "en-US") !== "Dec 18") throw new Error("shortDay this year");
+if (shortDay((y - 1) + "-12-18T12:00:00", "en-US") !== "Dec 18 " + (y - 1)) throw new Error("shortDay last year");
+if (cronWords("0 7 * * *", "en-US") !== "every day at 7:00 AM") throw new Error("cronWords daily");
+if (cronWords("*/30 * * * *", "en-US") !== "every 30 minutes") throw new Error("cronWords step");
+if (cronWords("30 8 * * 7", "en-US") !== "every Sunday at 8:30 AM") throw new Error("cronWords sunday as 7");
+if (cronWords("0 9 * * 1,3", "en-US") !== "every Monday and Wednesday at 9:00 AM") throw new Error("cronWords two days");
+if (cronWords("0 0 1 * *", "en-US") !== "on the 1st of the month at 12:00 AM") throw new Error("cronWords dom");
+if (cronWords("0 9 1 1 *", "en-US") !== "on the 1st of January at 9:00 AM") throw new Error("cronWords dom and month");
+if (cronWords("0-5 7 * * *", "en-US") !== null) throw new Error("cronWords a range is not plain");
+if (cronWords("0 9 1 1 1", "en-US") !== null) throw new Error("cronWords dom with a day is not plain");
 console.log("OK");
 `
 
@@ -8589,6 +12812,8 @@ const ui = {
   fail: (err) => { throw err; },
   every: (ms, fn) => { cycles.push(fn); },
   fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  listTime: (s) => (s ? "T[" + s + "]" : "—"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
   fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
   fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "—"),
   plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
@@ -8850,7 +13075,8 @@ const api = async (method, path) => {
 const render = async (runner) => {
   const root = document.createElement("div");
   const ui = { h, api, set: (el, ...k) => el.replaceChildren(...k), show: (...els) => root.replaceChildren(...els),
-    fail: (e) => { throw e; }, every: () => {}, fmtWhen: (s) => String(s), fmtDuration: () => "1 min",
+    fail: (e) => { throw e; }, every: () => {}, fmtWhen: (s) => String(s), listTime: (s) => String(s), listTimeTip: () => "",
+    fmtDuration: () => "1 min",
     fmtUsage: () => "0 tokens", plural: (n, w) => n + " " + w };
   await jobsView(ui, runner, "");
   return root;
@@ -8882,8 +13108,276 @@ console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
 
+// TestRunsChipsAnswerTheHandAndCardsLeadSomewhere pins the two halves of
+// the runs page's controls: the whole filter chip answers a hand - the
+// label, the triangle and the words all toggle the list, a press outside
+// closes it and Escape closes it, and a poll leaves it open - and the
+// strip of numbers leads somewhere: a card whose number is a claim is a
+// link to the view whose length is that number, on the runner the page is
+// already showing, and the last run leads to its own job.
+func TestRunsChipsAnswerTheHandAndCardsLeadSomewhere(t *testing.T) {
+	runViewTest(t, `
+const { jobsView } = await import(new URL("__RUNS_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const has = (el, s) => (el.textContent || "").includes(s);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+globalThis.location = { hash: "" };
+const now = Date.now();
+const ago = (ms) => new Date(now - ms).toISOString();
+// Two runs ended badly (failed and timed_out), one still runs, one is
+// well: the bad view's length is two, the unfinished one, and the card
+// above the list has to say the same numbers.
+const JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded", created: ago(3600e3), started: ago(3600e3), finished: ago(3500e3) },
+  { id: "j2", runner: "hcc-dev", harness: "flake hunter", state: "failed", created: ago(2000e3), started: ago(2000e3), finished: ago(1900e3), error: "the agent said no" },
+  { id: "j3", runner: "hcc-dev", harness: "old cleanup", state: "timed_out", created: ago(1000e3), started: ago(1000e3), finished: ago(900e3) },
+  { id: "j4", runner: "hcc-dev", harness: "helper run", state: "running", created: ago(100e3), started: ago(100e3) },
+];
+const calls = [];
+const api = async (method, path) => {
+  calls.push(method + " " + path);
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners?status=false") return [{ name: "hcc-dev", ssh: "hcc-dev" }];
+  if (path === "/api/runners") return [{ name: "hcc-dev", status: { target: "server:h", running: 1, queued: 0, maxConcurrent: 2 } }];
+  throw new Error("unexpected call " + method + " " + path);
+};
+const cycles = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: (ms, fn) => { cycles.push(fn); },
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  listTime: (s) => (s ? "T[" + s + "]" : "—"),
+  listTimeTip: (s) => (s ? "tip[" + s + "]" : ""),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  fmtUsage: (u) => (u ? (u.inputTokens + u.outputTokens) + " tokens" : "—"),
+  plural: (n, word) => n + " " + word + (n === 1 ? "" : "s"),
+};
+
+// The page is opened on one runner: the cards' links keep that runner.
+await jobsView(ui, "", "hcc-dev");
+await settle();
+const root = globalThis.__page;
+const stats = root.childNodes[1];
+const cards = byTag(stats, "a");
+if (cards.length !== 3) throw new Error("the strip wears " + cards.length + " links, not 3");
+if (cards[0].getAttribute("href") !== "#/runs/active/hcc-dev") {
+  throw new Error("the Runs card does not lead to the unfinished: " + cards[0].getAttribute("href"));
+}
+if (cards[1].getAttribute("href") !== "#/runs/bad/hcc-dev") {
+  throw new Error("the Ended badly card does not lead to the bad view on this runner: " + cards[1].getAttribute("href"));
+}
+if (cards[2].getAttribute("href") !== "#/job/hcc-dev/j4") {
+  throw new Error("the Last run card does not lead to the newest run: " + cards[2].getAttribute("href"));
+}
+
+const table = root.childNodes[4];
+const rows = () => byTag(table, "tr").filter((t) => cls(t).includes("row"));
+const wrapOf = (label) => byTag(root, "span").find((s) => cls(s).includes("table-filter-wrap") && has(s, label));
+const popOf = (w) => byTag(w, "div").find((d) => cls(d).includes("model-pop"));
+const caretOf = (w) => byTag(w, "span").find((s) => cls(s).includes("chip-caret"));
+const labelOf = (w) => byTag(w, "span").find((s) => cls(s).includes("chip-label"));
+const faceOf = (w) => byTag(w, "button").find((b) => cls(b).includes("chip-value"));
+const optIn = (w, label) => byTag(popOf(w), "button").find((b) => b.textContent === label);
+const pressOutside = () => { for (const fn of document.listeners.pointerdown || []) fn({ target: root }); };
+
+// The triangle is the hand's aim at a dropdown, and the label too.
+const state = wrapOf("State:");
+caretOf(state).click();
+if (popOf(state).hidden) throw new Error("the triangle does not open the list");
+pressOutside();
+if (!popOf(state).hidden) throw new Error("a press outside did not close the list");
+labelOf(state).click();
+if (popOf(state).hidden) throw new Error("the label does not open the list");
+fireKey("Escape");
+if (!popOf(state).hidden) throw new Error("Escape did not close the list");
+faceOf(state).click();
+if (popOf(state).hidden) throw new Error("the words stopped opening the list");
+
+// A pick narrows the list and says so in the address, on this runner.
+optIn(state, "ended badly").click();
+if (globalThis.location.hash !== "#/runs/bad/hcc-dev") {
+  throw new Error("the pick did not lead to the bad view on this runner: " + globalThis.location.hash);
+}
+if (rows().length !== 2) throw new Error("the bad view holds " + rows().length + " runs, not 2");
+if (!popOf(state).hidden) throw new Error("the list stayed open over the picked run");
+if (!has(faceOf(state), "ended badly")) throw new Error("the chip does not wear the pick: " + faceOf(state).textContent);
+
+// The runner chip lists the runners there are, not only "all".
+const runner = wrapOf("Runner:");
+labelOf(runner).click();
+const choices = byTag(popOf(runner), "button").map((b) => b.textContent);
+if (choices.join(",") !== "all,hcc-dev") throw new Error("the runner chip lists " + choices.join(","));
+pressOutside();
+
+// A poll repaints the rows and leaves the open list open.
+labelOf(state).click();
+if (cycles.length !== 1) throw new Error("the page did not start its refresh");
+await cycles[0]();
+await settle();
+if (popOf(state).hidden) throw new Error("the poll closed the open list");
+console.log("OK");
+`, map[string]string{"RUNS_JS": "runs.js"})
+}
+
 func TestDashboardPageOnTheNewShell(t *testing.T) {
 	runViewTest(t, dashBody, map[string]string{"DASHBOARD_JS": "dashboard.js"})
+}
+
+// TestFilterChipFallsBackWhenTheChoiceIsGone pins the refill: a list whose
+// world changed (a runner removed, a connection gone) refills its choices,
+// and a chip wearing a choice the new list no longer holds falls back to
+// the first one instead of showing a name that is not in its own list.
+func TestFilterChipFallsBackWhenTheChoiceIsGone(t *testing.T) {
+	runViewTest(t, `
+const { filterChip } = await import(new URL("__COMPONENTS_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const has = (el, s) => (el.textContent || "").includes(s);
+const picked = [];
+const chip = filterChip(h, {
+  label: "Runner:", value: "gpu",
+  options: [{ id: "", label: "all" }, { id: "gpu", label: "gpu" }, { id: "oc", label: "oc" }],
+  onPick: (v) => picked.push(v),
+});
+const root = document.createElement("div");
+root.append(chip.el);
+const pop = byTag(chip.el, "div").find((d) => cls(d).includes("model-pop"));
+const face = byTag(chip.el, "button").find((b) => cls(b).includes("chip-value"));
+if (!has(face, "gpu")) throw new Error("the chip does not wear its choice: " + face.textContent);
+
+// The world loses the chosen runner: the chip falls back to the first
+// choice and says so on its face.
+chip.setOptions([{ id: "", label: "all" }, { id: "oc", label: "oc" }]);
+if (chip.value !== "") throw new Error("the chip kept a choice its list no longer holds: " + chip.value);
+if (!has(face, "all")) throw new Error("the face does not follow the fallback: " + face.textContent);
+
+// A pick tells the page and closes the list.
+const caret = byTag(chip.el, "span").find((s) => cls(s).includes("chip-caret"));
+caret.click();
+if (pop.hidden) throw new Error("the caret does not open the list");
+const oc = byTag(pop, "button").find((b) => b.textContent === "oc");
+oc.click();
+if (picked.join(",") !== "oc") throw new Error("the page was told " + picked.join(","));
+if (!pop.hidden) throw new Error("the list stayed open over the pick");
+console.log("OK");
+`, map[string]string{"COMPONENTS_JS": "components.js"})
+}
+
+// TestDashboardChipAnswersTheHand pins the dashboard's runner chip to the
+// shared chip's behaviour: the whole chip toggles the list, a press outside
+// and Escape close it, a pick narrows the page and is remembered in this
+// browser, and the face wears what the filter is.
+func TestDashboardChipAnswersTheHand(t *testing.T) {
+	runViewTest(t, `
+const { dashboardView } = await import(new URL("__DASHBOARD_JS__"));
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const has = (el, s) => (el.textContent || "").includes(s);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+globalThis.location = { hash: "" };
+const now = Date.now();
+const ago = (ms) => new Date(now - ms).toISOString();
+const JOBS = [
+  { id: "j1", runner: "hcc-dev", harness: "nightly report", state: "succeeded", created: ago(3600e3), started: ago(3600e3), finished: ago(3500e3),
+    usage: { inputTokens: 100, outputTokens: 50, costUSD: 0.01, costKnown: true } },
+  { id: "j2", runner: "build-box", harness: "flake hunter", state: "failed", created: ago(2000e3), started: ago(2000e3), finished: ago(1900e3) },
+];
+const RUNNERS = [
+  { name: "hcc-dev", status: { running: 0, queued: 0, maxConcurrent: 2 } },
+  { name: "build-box", status: { running: 0, queued: 0, maxConcurrent: 2 } },
+];
+const api = async (method, path) => {
+  if (path === "/api/jobs") return { jobs: JOBS.map((j) => ({ ...j })), errors: {} };
+  if (path === "/api/runners") return RUNNERS.map((r) => ({ ...r }));
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => { globalThis.__page = kids.flat().find((k) => k && k.nodeType === 1 && k.tagName === "section"); },
+  fail: (err) => { throw err; },
+  every: () => {},
+  fmtTime: (s) => "T[" + s + "]",
+  fmtWhen: (s) => (s ? "T[" + s + "]" : "—"),
+  fmtDuration: (f, t) => (f && t ? "4 min" : f ? "so far" : "—"),
+  localPanel: () => null,
+};
+await dashboardView(ui);
+await settle();
+const root = globalThis.__page;
+const wrap = byTag(root, "span").find((s) => cls(s).includes("table-filter-wrap") && has(s, "Runner:"));
+if (!wrap) throw new Error("the dashboard has no runner chip");
+const pop = byTag(wrap, "div").find((d) => cls(d).includes("model-pop"));
+const caret = byTag(wrap, "span").find((s) => cls(s).includes("chip-caret"));
+const label = byTag(wrap, "span").find((s) => cls(s).includes("chip-label"));
+const face = byTag(wrap, "button").find((b) => cls(b).includes("chip-value"));
+const pressOutside = () => { for (const fn of document.listeners.pointerdown || []) fn({ target: root }); };
+
+caret.click();
+if (pop.hidden) throw new Error("the triangle does not open the list");
+pressOutside();
+if (!pop.hidden) throw new Error("a press outside did not close the list");
+label.click();
+if (pop.hidden) throw new Error("the label does not open the list");
+fireKey("Escape");
+if (!pop.hidden) throw new Error("Escape did not close the list");
+
+// The choices are the runners there are, and a pick narrows and sticks.
+label.click();
+const pick = byTag(pop, "button").find((b) => b.textContent === "build-box");
+if (!pick) throw new Error("the chip does not list build-box");
+pick.click();
+if (!pop.hidden) throw new Error("the list stayed open over the pick");
+if (!has(face, "build-box")) throw new Error("the chip does not wear the pick: " + face.textContent);
+const prefs = JSON.parse(localStorage.getItem("hcc-dashboard") || "{}");
+if (prefs.runner !== "build-box") throw new Error("the pick was not remembered: " + JSON.stringify(prefs));
+console.log("OK");
+`, map[string]string{"DASHBOARD_JS": "dashboard.js"})
 }
 
 // dashBody drives the dashboard above end to end against a mocked API: the
@@ -9001,7 +13495,7 @@ for (const s of ["1 request waits for your decision", "Runner oc is unreachable.
 const stats = byTag(root, "div").find((d) => cls(d).includes("stats"));
 if (!stats) throw new Error("the strip of numbers is missing");
 const vals = byTag(stats, "b").map((b) => b.textContent);
-if (vals.join(",") !== "2,4,50%,1.5K,$0.01") throw new Error("the strip reads " + vals.join(","));
+if (vals.join(",") !== "2,4,50%,1.5K,$0.0123") throw new Error("the strip reads " + vals.join(","));
 for (const s of ["0 queued · 4 slots", "1 started by schedules", "1 of 2 succeeded · 1 failed", "1.2K in · 340 out", "all models priced"]) {
   if (!has(stats, s)) throw new Error("the strip does not say: " + s);
 }
@@ -9065,7 +13559,7 @@ const stats2 = byTag(root, "div").find((d) => cls(d).includes("stats"));
 // The range is the week by now, so build-box's timed-out job from a day
 // and a half ago is inside it: two jobs, none succeeded.
 const vals2 = byTag(stats2, "b").map((b) => b.textContent);
-if (vals2.join(",") !== "0,2,0%,0,$0.00") throw new Error("the filtered strip reads " + vals2.join(","));
+if (vals2.join(",") !== "0,2,0%,0,$0") throw new Error("the filtered strip reads " + vals2.join(","));
 
 // With no jobs at all, every block says so in its own words, and the
 // success rate wears the dash rather than a blank or a zero. The page
@@ -10195,14 +14689,16 @@ console.log("OK");
 
 // TestShellGroupsAndAccountMenu checks the grouped sidebar and the account
 // menu: the group names are caps in order, the account button opens a menu
-// holding the face and the rows (Devices / Password & sessions / Dark mode /
-// Log out, each a glyph and its words), the menu closes on Escape and on a
-// press outside it, the Dark mode row switches the theme like the top bar's
-// button, the word "Sign-in" is gone from the shell, and device mode trims
-// the sidebar to the reduced set (the setup and observability groups go,
-// the agents fold stays).
+// holding the face and the rows (Devices / Preferences / Password & sessions
+// / Dark mode / Log out, each a glyph and its words), the menu closes on
+// Escape and on a press outside it, the Dark mode row switches the theme
+// like the top bar's button, the word "Sign-in" is gone from the shell, and
+// device mode trims the sidebar to the reduced set (the setup and
+// observability groups go, the agents fold stays). The computer asks for
+// the dark face, so the "system" theme starts on it and the row checked.
 func TestShellGroupsAndAccountMenu(t *testing.T) {
 	runViewTest(t, `
+globalThis.matchMedia = () => ({ matches: true, addEventListener: () => {}, addListener: () => {} });
 const { mountShell } = await import(new URL("__SHELL_JS__"));
 const hasClass = (el, cls) => String(((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""))).split(/\s+/).includes(cls);
 const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
@@ -10221,11 +14717,11 @@ account.click();
 if (menu.hidden !== false) throw new Error("the account button does not open the menu");
 // The header block wears the foot's face: the name and the role.
 if (!hasText(menu, "Owner")) throw new Error("the menu header does not wear the role");
-// Every row is a glyph and its words: Devices, Password & sessions,
-// Theme, Log out. Nobody signs in to a control center they are already
-// signed in to, so the word "Sign-in" is gone from the shell.
+// Every row is a glyph and its words: Devices, Preferences, Password &
+// sessions, Dark mode, Log out. Nobody signs in to a control center they
+// are already signed in to, so the word "Sign-in" is gone from the shell.
 const fire = (el, kind, ev) => { for (const fn of el.listeners[kind] || []) fn(Object.assign({ preventDefault() {} }, ev)); };
-for (const word of ["Devices", "Password & sessions", "Dark mode", "Log out"]) {
+for (const word of ["Devices", "Preferences", "Password & sessions", "Dark mode", "Log out"]) {
   const row = walk(menu).find((c) => hasClass(c, "account-menu-item") && hasText(c, word));
   if (!row) throw new Error("the menu has no " + word + " row");
   if (!walk(row).some((c) => hasClass(c, "account-menu-ico"))) throw new Error("the " + word + " row has no icon");
@@ -10315,10 +14811,10 @@ eq(at("#/settings/devices"), "redirect #/devices", "settings devices");
 eq(at("#/settings/signin-settings"), "redirect #/signin-settings", "settings sign-in");
 // A prototype name under settings is not a page: it falls back, not a crash.
 eq(at("#/settings/toString"), "redirect #/runners", "a prototype name under settings");
-// The other moved front pages still redirect.
+// The other moved front pages still redirect. (#/harnesses is no longer one:
+// it is the Harnesses catalogue now, and TestRouterDispatch checks it.)
 eq(at("#/jobs"), "redirect #/agents", "the old jobs page");
 eq(at("#/usage"), "redirect #/dashboard", "the old usage page");
-eq(at("#/harnesses"), "redirect #/agents", "the old harnesses page");
 console.log("OK");
 `, map[string]string{"ROUTER_JS": "router.js"})
 }
@@ -10485,10 +14981,11 @@ console.log("OK");
 // TestMoney is the price column's formatter on its own: two decimals
 // under ten dollars, up to four for the very small, plain above, never
 // scientific notation - and a price a hair under a boundary because of
-// float dust (0.0000001 * 1e6) keeps its two decimals.
+// float dust (0.0000001 * 1e6) keeps its two decimals. It lives in
+// format.js now, with every other formatter.
 func TestMoney(t *testing.T) {
 	runViewTest(t, `
-const { money } = await import(new URL("__MODELS_JS__"));
+const { money } = await import(new URL("__FORMAT_JS__"));
 const eq = (got, want) => { if (got !== want) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(want)); };
 eq(money(0), "$0");
 eq(money(0.0000001 * 1e6), "$0.10");
@@ -10499,7 +14996,7 @@ eq(money(10), "$10");
 eq(money(45), "$45");
 eq(money(0.0375), "$0.0375");
 console.log("OK");
-`, map[string]string{"MODELS_JS": "models.js"})
+`, map[string]string{"FORMAT_JS": "format.js"})
 }
 
 // TestSigninPage checks the sign-in card in its three page states (no
@@ -11852,14 +16349,14 @@ const ui = { h, api,
   say: () => {}, runDialog: () => {}, checkBlock: () => [] };
 const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
 const text = (el) => walk(el).map((c) => c.textContent || "").join("");
-const imageSelect = () => walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("claude-code (with the agent)")));
+const imageSelect = () => walk(root).find((c) => c.tagName === "select" && walk(c).some((o) => (o.textContent || "").includes("Claude Code (version not reported)")));
 const option = (sel, v) => walk(sel).find((o) => o.tagName === "option" && o.getAttribute("value") === v);
 const LINE = "This agent needs the claude-code image.";
 
 // A fresh harness: the agent's image is on offer and selected, and the empty
 // base image is not on offer at all.
 await harnessEditor(ui, "", "");
-if (!text(root).includes("Sandbox image")) throw new Error("the image field has no visible label");
+if (!text(root).includes("Harness")) throw new Error("the image field has no visible label");
 let sel = imageSelect();
 if (!sel) throw new Error("no image select with the new labels");
 if (option(sel, "base")) throw new Error("the empty base image is offered to a fresh harness");
@@ -12426,5 +16923,1050 @@ byTag(dialog, "button").find((b) => b.textContent === "None").click();
 const saveBtn2 = byTag(dialog, "button").find((b) => /^Save \d+ of \d+$/.test(b.textContent));
 if (saveBtn2.textContent !== "Save 0 of 3" || saveBtn2.disabled !== true) throw new Error("an empty list can be saved");
 
+console.log("OK");
+`
+
+// The kill switch's way back (fix/kill-switch-ux): Stop all is one press,
+// and Resume all is one press - in the top bar, in a banner on every page,
+// on a stopped runner's row, and on the agent page whose runner refuses
+// jobs. These tests pin each face: the dialog's words and its checkbox,
+// the shell's two faces, the list's red pill and visible way back, the
+// runner page's pill and menu, the agent page's disabled Run now with its
+// spoken reason, and the "Run now" path's sentence when every runner that
+// fits is stopped.
+
+// TestResumeAllBody pins Resume all's one question: what comes back
+// (runners by name, collapsed when the list is long), the schedules Stop
+// all paused behind a single checkbox that is on by default, and the
+// runners not answering named as coming back when they answer. The answer
+// carries the checkbox's state: Resume all with the box on means "the
+// schedules too".
+func TestResumeAllBody(t *testing.T) {
+	runViewTest(t, `
+const { resumeAllBody } = await import(new URL("__ASK_JS__"));
+const root = document.createElement("div");
+let answer;
+let cancels = 0;
+const build = (o) => {
+  answer = undefined;
+  cancels = 0;
+  root.replaceChildren(resumeAllBody({ h }, Object.assign({}, o, {
+    onYes: (v) => { answer = v; },
+    onNo: () => { cancels++; },
+  })));
+};
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const button = (text) => walk(root).find((c) => c.tagName === "button" && c.textContent === text);
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+
+// One runner, nothing paused: the singular words, no checkbox, no note
+// about runners that are not answering.
+build({ killed: ["gpu"], down: [], marked: [] });
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "Resume all?", "the heading is the question");
+if (!hasText(root, "1 runner accepts jobs again: gpu.")) throw new Error("the sentence is missing: " + root.textContent);
+if (walk(root).some((c) => c.tagName === "input")) throw new Error("a checkbox shows with no schedules paused");
+button("Resume all").click();
+eq(answer, true, "Resume all with the box on (the default)");
+button("Cancel").click();
+eq(cancels, 1, "Cancel");
+
+// A long list collapses, and the count stays exact.
+build({ killed: Array.from({ length: 10 }, (_, i) => "r" + i), down: [], marked: [] });
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "Resume all?", "the heading is the question");
+if (!hasText(root, "10 runners accept jobs again:")) throw new Error("the plural sentence is missing: " + root.textContent);
+if (!hasText(root, "+2 more")) throw new Error("the collapsed list does not say how many are hidden");
+if (hasText(root, "r9")) throw new Error("a name past the eighth shows anyway");
+
+// The runners not answering: the singular and the plural.
+build({ killed: ["r"], down: ["late"], marked: [] });
+if (!hasText(root, "late does not answer: it accepts jobs again when it answers.")) {
+  throw new Error("the singular note is missing: " + root.textContent);
+}
+build({ killed: ["r"], down: ["a", "b"], marked: [] });
+if (!hasText(root, "a, b do not answer: they accept jobs again when they answer.")) {
+  throw new Error("the plural note is missing: " + root.textContent);
+}
+
+// The paused schedules: a checkbox that is on by default, naming them and
+// collapsing when the list is long. Unchecking it changes the answer.
+const many = Array.from({ length: 8 }, (_, i) => ({ harness: "s" + i, runner: "r" }));
+build({ killed: ["r"], down: [], marked: many });
+const box = walk(root).find((c) => c.tagName === "input");
+if (!box) throw new Error("the paused schedules have no checkbox");
+eq(box.checked, true, "the checkbox starts on");
+if (!hasText(root, "Also resume the 8 schedules that Stop all paused")) throw new Error("the checkbox does not count: " + root.textContent);
+if (!hasText(root, "+2 more")) throw new Error("the schedule list does not collapse");
+const listed = walk(root).find((c) => (c.className || "").split(" ").includes("check-list"));
+eq((listed.getAttribute("title") || "").split(", ").length, 8, "the tooltip holds the whole list");
+button("Resume all").click();
+eq(answer, true, "Resume all with the box on");
+box.checked = false;
+button("Resume all").click();
+eq(answer, false, "Resume all with the box off");
+
+// Two schedules wear the plural and their names.
+build({ killed: ["r"], down: [], marked: [{ harness: "poem", runner: "gpu" }, { harness: "tree", runner: "gpu" }] });
+if (!hasText(root, "Also resume the 2 schedules")) throw new Error("the count is wrong: " + root.textContent);
+if (!hasText(root, "poem (gpu), tree (gpu)")) throw new Error("the schedules are not named: " + root.textContent);
+
+// The rare race: the fleet moved between the press and this read, and no
+// runner is killed any more - only the down ones remain. The heading says
+// they come back when they answer, and no empty list wears a sentence.
+build({ killed: [], down: ["late"], marked: [] });
+eq(walk(root).find((c) => c.tagName === "h1").textContent, "Resume all?", "the heading is the question");
+if (hasText(root, "jobs again:")) throw new Error("an empty list wears a sentence");
+console.log("OK");
+`, map[string]string{"ASK_JS": "ask.js"})
+	// The glue app.js cannot be loaded here for: it reads the fleet fresh,
+	// asks this question, and posts the answer - schedules included, or
+	// with ?schedules=false when the box is off.
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(app)
+	for _, want := range []string{"resumeAllBody(", `"/api/resume"`, "?schedules=false", "pausedBy === \"stop-all\""} {
+		if !strings.Contains(src, want) {
+			t.Errorf("app.js lost the Resume all glue: %s", want)
+		}
+	}
+}
+
+// TestShellKillSwitchFaces pins the shell's two faces of the kill switch:
+// while any runner refuses new jobs, the top bar's red "Stop all" becomes
+// the primary "Resume all" (the way back is where the way out was, never a
+// second button to go looking for) and a banner on every page says so in
+// words with the way back one press away. When the fleet accepts jobs
+// again both revert; a read that fails leaves what is painted.
+func TestShellKillSwitchFaces(t *testing.T) {
+	runViewTest(t, `
+const { mountShell } = await import(new URL("__SHELL_JS__"));
+let runners = [];
+let down = false;
+let kills = 0;
+let resumes = 0;
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [], errors: {} };
+  if (path === "/api/runners") { if (down) throw new Error("unreachable"); return runners; }
+  throw new Error("unexpected " + method + " " + path);
+};
+const eq = (g, w, what) => { if (g !== w) throw new Error(what + ": " + JSON.stringify(g) + ", want " + JSON.stringify(w)); };
+const mount = document.createElement("body");
+const shell = mountShell({ h, api, fmtTime: (s) => String(s).slice(11, 16),
+  onKill: () => { kills++; }, onResumeAll: () => { resumes++; } }, mount);
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byId = (id) => walk(mount).find((c) => c.getAttribute && c.getAttribute("id") === id);
+const button = (text) => walk(mount).find((c) => c.tagName === "button" && c.textContent === text);
+const hasClass = (el, cls) => String((el.className || "")).split(/\s+/).includes(cls);
+const banner = () => byId("kill-banner");
+const stop = () => byId("stop-all");
+// Pages that show runners of their own (Home's RUNNERS card) subscribe to
+// the fleet answer instead of asking again.
+const seen = [];
+const unsubscribe = shell.subscribeRunners((list) => seen.push(list));
+
+// Before the fleet has spoken: red Stop all, no banner.
+if (!stop().textContent.includes("Stop all")) throw new Error("the bar does not start with Stop all: " + stop().textContent);
+if (!hasClass(stop(), "danger")) throw new Error("the bar does not start red");
+if (!banner().hidden) throw new Error("the banner shows before anything is stopped");
+
+// One runner stopped: the banner says so in words, and the bar becomes the
+// way back.
+runners = [{ name: "gpu", status: { killed: true } }, { name: "local", status: {} }];
+await shell.refreshRunners();
+if (seen.length !== 1 || seen[0].length !== 2) {
+  throw new Error("the fleet answer did not reach the subscriber: " + JSON.stringify(seen));
+}
+if (banner().hidden) throw new Error("the banner does not show while a runner refuses jobs");
+if (!banner().textContent.includes("Stop all is active: 1 runner refuses new jobs.")) {
+  throw new Error("the banner's words: " + banner().textContent);
+}
+eq((banner().childNodes[0].getAttribute("title") || ""), "gpu", "the banner names the runner");
+if (!stop().textContent.includes("Resume all")) throw new Error("the bar did not become Resume all: " + stop().textContent);
+if (!hasClass(stop(), "primary") || hasClass(stop(), "danger")) throw new Error("the bar is not primary: " + stop().className);
+if (stop().getAttribute("aria-label") !== "Resume all") throw new Error("the accessible name did not follow");
+
+// Both ways back call onResumeAll, and the kill is never called again.
+button("Resume all…").click();
+eq(resumes, 1, "the banner's button");
+stop().click();
+eq(resumes, 2, "the flipped bar");
+eq(kills, 0, "the kill while stopped");
+
+// Two runners: the count is plural and the names ride in the tooltip.
+runners = [{ name: "a", status: { killed: true } }, { name: "b", status: { killed: true } }];
+await shell.refreshRunners();
+if (!banner().textContent.includes("2 runners refuse new jobs.")) throw new Error("the plural: " + banner().textContent);
+eq((banner().childNodes[0].getAttribute("title") || ""), "a, b", "the tooltip names both");
+
+// Back to normal: the banner hides and empties, and the bar flips back.
+runners = [{ name: "gpu", status: {} }];
+await shell.refreshRunners();
+if (!banner().hidden) throw new Error("the banner stays after the fleet accepts jobs again");
+if (banner().childNodes.length !== 0) throw new Error("the banner keeps its old words");
+if (!stop().textContent.includes("Stop all")) throw new Error("the bar did not flip back");
+if (!hasClass(stop(), "danger")) throw new Error("the flipped-back bar is not red");
+
+// A read that fails leaves what is painted, and tells nobody.
+runners = [{ name: "gpu", status: { killed: true } }];
+await shell.refreshRunners();
+down = true;
+await shell.refreshRunners();
+if (!stop().textContent.includes("Resume all")) throw new Error("a failed read flipped the bar");
+if (banner().hidden) throw new Error("a failed read hid the banner");
+if (seen.length !== 4) throw new Error("a failed read told the subscriber: " + seen.length);
+// Leaving the page stops the subscription.
+down = false;
+unsubscribe();
+await shell.refreshRunners();
+if (seen.length !== 4) throw new Error("the subscription outlived the page: " + seen.length);
+console.log("OK");
+`, map[string]string{"SHELL_JS": "shell.js"})
+}
+
+// TestRunnersListStoppedRunner pins the list's face of a stopped runner:
+// the red pill that names the decision ("stopped by Stop all"), the red
+// dot, and the way back as a button visible on the row itself - the act is
+// one press from the row that shows it, never a menu row to discover
+// first. The press resumes that runner, says so (its schedules stay paused
+// until they are resumed on purpose), and the row reverts. The row menu
+// wears the same act with the same words.
+func TestRunnersListStoppedRunner(t *testing.T) {
+	runViewTest(t, `
+const { runnersView, runnerActionItems } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const refs = [{ name: "gpu", ssh: "gpu" }, { name: "local", socket: "/run/hcc/runner.sock" }];
+const statuses = {
+  gpu: { name: "gpu", ssh: "gpu", status: { target: "server:g", running: 0, queued: 0, maxConcurrent: 4, killed: true, version: "v0.1.6", lastContact: ago(1) } },
+  local: { name: "local", status: { target: "local", running: 0, queued: 0, maxConcurrent: 2, version: "v0.1.6", lastContact: ago(0) } },
+};
+const posted = [];
+const said = [];
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["gpu"] };
+  if (path === "/api/runner-version") return { version: "v0.1.6" };
+  if (path === "/api/runners?status=false") return refs;
+  if (path === "/api/local") return { ready: true, registered: true, socket: "/run/hcc/runner.sock", setup: { running: 0, steps: [] } };
+  if (method === "POST" && path === "/api/runners/gpu/resume") {
+    posted.push(method + " " + path);
+    statuses.gpu.status.killed = false; // the runner accepts jobs again
+    return {};
+  }
+  if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+const updateTo = (r) => (r.ssh && r.status && r.status.version !== "v0.1.6" ? "v0.1.6" : "");
+const ui = {
+  h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  updateTo, hasUpdateButton: (r) => !r.installing && Boolean(updateTo(r) || r.localUpdate),
+  setInstallable: () => {}, deviceName: null,
+};
+await runnersView(ui);
+await new Promise((r) => setTimeout(r, 30));
+
+const rows = () => byTag(root, "tr").filter((tr) => (tr.childNodes[0] || {}).tagName === "td");
+if (rows().length !== 2) throw new Error("the table has " + rows().length + " rows");
+const gpuRow = rows().find((tr) => text(tr).includes("gpu"));
+// The red pill names the decision, and the dot is red.
+const pill = walk(gpuRow).find((c) => (c.className || "").split(" ").includes("runner-problem"));
+if (!pill || pill.textContent !== "stopped by Stop all") throw new Error("the pill: " + (pill ? pill.textContent : "none"));
+if (!String(pill.className).split(" ").includes("bad")) throw new Error("the pill is not red: " + pill.className);
+const dots = walk(gpuRow).filter((c) => (c.className || "").split(" ").includes("dot"));
+if (!dots.length || dots.some((d) => !String(d.className).split(" ").includes("r"))) {
+  throw new Error("the stopped runner's dot is not red: " + dots.map((d) => d.className).join(" | "));
+}
+// The way back is on the row itself.
+const back = walk(gpuRow).find((c) => c.tagName === "button" && c.textContent === "Accept jobs again");
+if (!back) throw new Error("the row has no way back");
+if (!String(back.className).split(" ").includes("row-resume")) throw new Error("the button is not the row's own: " + back.className);
+// A healthy row wears none of it.
+const localRow = rows().find((tr) => text(tr).includes("local"));
+if (walk(localRow).some((c) => c.tagName === "button" && c.textContent === "Accept jobs again")) {
+  throw new Error("a healthy runner is offered a resume");
+}
+if (walk(localRow).some((c) => (c.className || "").split(" ").includes("runner-problem"))) {
+  throw new Error("a healthy runner wears a problem pill");
+}
+// The press resumes, says so (the schedules stay paused until they are
+// resumed on purpose), and the row reverts.
+back.click();
+await new Promise((r) => setTimeout(r, 30));
+if (posted.join() !== "POST /api/runners/gpu/resume") throw new Error("the press: " + posted.join(" | "));
+if (!said.some((s) => s.includes("gpu accepts jobs again") && s.includes("schedules stay paused"))) {
+  throw new Error("the say: " + said.join(" | "));
+}
+const gpuRow2 = rows().find((tr) => text(tr).includes("gpu"));
+if (!gpuRow2 || text(gpuRow2).includes("stopped by Stop all")) throw new Error("the row did not revert");
+if (walk(gpuRow2).some((c) => c.tagName === "button" && c.textContent === "Accept jobs again")) {
+  throw new Error("the resumed runner still wears the way back");
+}
+
+// The row menu wears the same act with the same words - and a healthy
+// runner is offered neither it nor a stop that does not apply.
+const menuUi = { api, say: () => {}, fail: (e) => { throw e; }, updateTo, hasUpdateButton: () => false };
+const items = runnerActionItems(menuUi, { name: "x", ssh: "x", status: { killed: true, running: 0, queued: 0 } }, false, () => {});
+if (!items.some((i) => i.label === "Accept jobs again")) throw new Error("the menu has no way back: " + items.map((i) => i.label).join(" | "));
+if (items.some((i) => i.label === "Stop all jobs")) throw new Error("a stopped runner is offered a stop");
+const healthy = runnerActionItems(menuUi, { name: "x", ssh: "x", status: { killed: false, running: 0, queued: 0 } }, false, () => {});
+if (healthy.some((i) => i.label === "Accept jobs again")) throw new Error("a healthy runner is offered a resume");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
+}
+
+// TestRunnerDetailStoppedRunner pins the runner page's face of a stopped
+// runner: the page says "stopped by Stop all" in the state's words, the
+// dots wear the way back (and not the stop that no longer applies), and
+// the press resumes the runner and the page reverts.
+func TestRunnerDetailStoppedRunner(t *testing.T) {
+	runViewTest(t, `
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const byTag = (el, tag) => walk(el).filter((c) => c.tagName === tag);
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+const facts = { target: "server:g", running: 0, queued: 0, maxConcurrent: 4, killed: true,
+  version: "v0.1.6", lastContact: ago(1), images: ["claude-code"] };
+const gpu = { name: "gpu", ssh: "gpu", status: facts };
+const local = { name: "local", socket: "/run/hcc/runner.sock",
+  status: { target: "local", running: 0, queued: 0, maxConcurrent: 2, version: "v0.1.6", lastContact: ago(0) } };
+const posted = [];
+const said = [];
+const api = async (method, path) => {
+  if (path === "/api/ssh-hosts") return { hosts: ["gpu"] };
+  if (path === "/api/runners") return [gpu, local];
+  if (path === "/api/jobs") return { jobs: [] };
+  if (method === "POST" && path === "/api/runners/gpu/resume") {
+    posted.push(method + " " + path);
+    facts.killed = false;
+    return {};
+  }
+  if (path === "/api/runners/gpu") return gpu;
+  if (path === "/api/runners/local") return local;
+  if (path === "/api/runners/gpu/settings") return {
+    settings: { maxConcurrent: 4, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+      retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+      minScheduleInterval: "15m", pricing: {}, toolsDeny: [] },
+    bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("div");
+const set = (el, ...kids) => {
+  el.replaceChildren();
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false) continue;
+    el.append(typeof k === "string" ? document.createTextNode(k) : k);
+  }
+};
+const ui = { h, api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  show: (...kids) => set(root, ...kids), set, every: () => {},
+  fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+  plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+await runnerView(ui, "gpu");
+await new Promise((r) => setTimeout(r, 30));
+
+// The page says the runner is stopped by Stop all, in the words a person
+// would use.
+if (!text(root).includes("stopped by Stop all")) {
+  throw new Error("the page does not say the runner is stopped: " + text(root).slice(0, 300));
+}
+// The dots wear the way back, and not the stop that no longer applies.
+const dots = byTag(root, "button").find((b) => b.getAttribute("aria-label") === "More for gpu");
+if (!dots) throw new Error("the header has no row menu");
+dots.click();
+const layer = document.body.querySelectorAll(".row-pop-layer")[0];
+if (!layer) throw new Error("the row menu did not open");
+const items = [...layer.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+if (!items.some((i) => i.includes("Accept jobs again"))) throw new Error("the menu has no way back: " + items.join(" | "));
+if (items.some((i) => i.includes("Stop all jobs"))) throw new Error("a stopped runner is offered a stop");
+const back = [...layer.querySelectorAll(".row-menu-item")].find((b) => b.textContent.includes("Accept jobs again"));
+back.click();
+await new Promise((r) => setTimeout(r, 30));
+if (posted.join() !== "POST /api/runners/gpu/resume") throw new Error("the press: " + posted.join(" | "));
+if (!said.some((s) => s.includes("gpu accepts jobs again"))) throw new Error("the say: " + said.join(" | "));
+if (text(root).includes("stopped by Stop all")) throw new Error("the page did not revert after the resume");
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js"})
+}
+
+// TestAgentPageStoppedRunner pins the agent page's face of the kill
+// switch: while the page's runner refuses new jobs, "Run now" is disabled
+// and the reason is said out loud beside it with the way back ("Its runner
+// r refuses new jobs after Stop all." and "Accept jobs again on r"),
+// because a disabled button's tooltip is shown by no browser and read by
+// no phone. The press resumes the runner and the page reverts.
+//
+// The meta line's fold-in is pinned here too: an agent whose run is in
+// progress says "running since ..." (or "starting up" before it has
+// started), never "has not run yet" under a pill that says running.
+func TestAgentPageStoppedRunner(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: [], trigger: "" };
+const job = (state, extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r", state,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
+  usage: { inputTokens: 0, outputTokens: 0, costUSD: 0, costKnown: true } }, extra || {});
+let killed = true;
+let current = job("running");
+const posted = [];
+const said = [];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [current], errors: {} };
+  if (path === "/api/runners") return [{ name: "r", status: { killed, target: "server:r", running: 1, queued: 0, maxConcurrent: 2, version: "v1" } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/agents") return { agents: [], errors: {} };
+  if (path.endsWith("/console")) return { text: "" };
+  if (method === "POST" && path === "/api/runners/r/resume") { killed = false; return {}; }
+  if (path.endsWith("/jobs/job-1")) return current;
+  throw new Error("unexpected " + method + " " + path);
+};
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t),
+  say: (m) => said.push(m),
+  fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"),
+  confirmRun: async () => true,
+};
+const walk = (el, out = []) => { for (const c of el.childNodes || []) { out.push(c); walk(c, out); } return out; };
+const byClass = (el, cls) => walk(el).filter((c) => (c.className || "").toString().split(" ").includes(cls));
+const button = (el, text) => walk(el).find((c) => c.tagName === "button" && c.textContent === text) || null;
+const render = async () => {
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+  await view.load();
+  return root;
+};
+
+// The stopped runner: Run now is disabled, and the reason is said out
+// loud beside it with the way back.
+let root = await render();
+const run = button(root, "Run now");
+if (!run) throw new Error("there is no Run now");
+if (run.getAttribute("disabled") === null) throw new Error("Run now is not disabled on a stopped runner");
+const warn = byClass(root, "warn-box").find((w) => (w.textContent || "").includes("refuses new jobs after Stop all"));
+if (!warn) throw new Error("the page does not say why the run is off: " + root.textContent.slice(0, 300));
+if (!warn.textContent.includes("Its runner r refuses new jobs after Stop all.")) throw new Error("the sentence: " + warn.textContent);
+const back = button(root, "Accept jobs again on r");
+if (!back) throw new Error("the warn box has no way back");
+// The press resumes the runner, says so, and the page comes back.
+back.click();
+await new Promise((r) => setTimeout(r, 30));
+if (!posted.some((p) => p === "POST /api/runners/r/resume")) throw new Error("the press: " + posted.join(" | "));
+if (!said.some((s) => s.includes("r accepts jobs again"))) throw new Error("the say: " + said.join(" | "));
+const run2 = button(root, "Run now");
+if (!run2 || run2.getAttribute("disabled") !== null) throw new Error("Run now did not come back");
+if (byClass(root, "warn-box").some((w) => (w.textContent || "").includes("refuses new jobs"))) {
+  throw new Error("the warn box stayed");
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentMetaFoldIn pins the agent page's one line under the header: a
+// run in progress says so ("running since ..." - or the word the run wears
+// while it waits for a slot or its sandbox), and never "has not run yet"
+// under a pill that says running. A finished run still says "last run".
+func TestAgentMetaFoldIn(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "server:r", risk: "low", reasons: [], explain: [], trigger: "" };
+const job = (state, extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r", state,
+  created: "2026-12-02T00:00:00Z", started: "2026-12-02T00:00:01Z",
+  usage: { inputTokens: 0, outputTokens: 0, costUSD: 0, costKnown: true } }, extra || {});
+let current = job("running");
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [current], errors: {} };
+  if (path === "/api/runners") return [];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/agents") return { agents: [], errors: {} };
+  if (path.endsWith("/console")) return { text: "" };
+  if (path.endsWith("/jobs/job-1")) return current;
+  throw new Error("unexpected " + path);
+};
+const deps = {
+  h, api, fail: (e) => { throw e; }, badge: (t) => h("span", { class: "badge" }, t),
+  say: () => {}, fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
+  plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), confirmRun: async () => true,
+};
+const render = async () => {
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+  await view.load();
+  return root.textContent;
+};
+// A run in progress says so: the line does not claim the agent has never
+// run while the pill above it says running.
+let line = await render();
+if (!line.includes("running since 00:00:01")) throw new Error("a running agent's line: " + line.slice(0, 400));
+// Before it has started the line wears the word the run wears - queued -
+// and not "starting up", which is the sandbox being built. The pill wears
+// the same word, so the check reads the meta line itself.
+current = job("queued", { started: null });
+{
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", runner: "r", id: "job-1", root });
+  await view.load();
+  const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+  const meta = walk(root).find((c) => (c.className || "").toString().split(" ").includes("agent-meta"));
+  const mt = meta ? meta.textContent : "";
+  if (!mt.includes("queued")) throw new Error("a queued agent's line: " + mt);
+  if (mt.includes("starting up")) throw new Error("a queued agent still says starting up: " + mt);
+}
+// A finished run still says "last run", and never "running since".
+current = job("succeeded", { finished: "2026-12-02T00:05:00Z" });
+line = await render();
+if (!line.includes("last run")) throw new Error("a finished agent's line lost its last run");
+if (line.includes("running since")) throw new Error("a finished agent still says running");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestAgentRunnerPickStopped pins the "Run now" path's answer when every
+// runner that fits is stopped by the kill switch: that is not "no runner
+// fits" - the sentence names the stopped runners and shows the way back,
+// and nothing is confirmed or started.
+func TestAgentRunnerPickStopped(t *testing.T) {
+	runViewTest(t, `
+const { makeAgentRunner } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const said = [];
+const posted = [];
+let runners = [{ name: "r1", status: { killed: true, target: "server:h" } }];
+const api = async (method, path) => {
+  posted.push(method + " " + path);
+  if (path.startsWith("/api/harnesses/")) {
+    return { yaml: "kind: Harness", check: { valid: true, target: "server:h", risk: "low", reasons: [], explain: [] } };
+  }
+  if (path === "/api/runners") return runners;
+  throw new Error("unexpected " + method + " " + path);
+};
+const { runNow } = makeAgentRunner({
+  api, say: (m) => said.push(m), fail: (e) => { throw e; },
+  harness: "my agent", remote: false,
+  confirmRun: async () => { throw new Error("the run was confirmed although no runner accepts"); },
+  getKnown: () => null,
+  onStarted: () => { throw new Error("a run was started although no runner accepts"); },
+});
+await runNow();
+if (!said.some((s) => s.includes("Its runner r1 refuses new jobs after Stop all: accept jobs again on the Runners page."))) {
+  throw new Error("the single stopped runner is not named: " + said.join(" | "));
+}
+runners = runners.concat([{ name: "r2", status: { killed: true, target: "server:h" } }]);
+said.length = 0;
+await runNow();
+if (!said.some((s) => s.includes("Runners r1, r2 refuse new jobs after Stop all"))) {
+  throw new Error("the stopped runners are not counted: " + said.join(" | "));
+}
+if (posted.some((p) => p.startsWith("POST"))) throw new Error("something was started: " + posted.join(" | "));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// TestHarnessYamlTools is the YAML view's three tools: the defaults switch
+// shows the server's effective spec verbatim with the default-only lines
+// muted, Download saves the stored YAML (not the editor's, not the
+// defaults view), and Import refuses what it must - oversized, invalid,
+// another agent's - and for a valid file replaces the editor and marks
+// the save bar.
+func TestHarnessYamlTools(t *testing.T) {
+	runViewTest(t, yamlToolsBody, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+const yamlToolsBody = `
+const { harnessEditor } = await import(new URL("__HARNESS_FORM_JS__"));
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => ((el.className || "") + " " + ((el.getAttribute && el.getAttribute("class")) || ""));
+const has = (el, text) => (el.textContent || "").includes(text);
+const settle = async (n) => { for (let i = 0; i < (n || 3); i++) await new Promise((r) => setTimeout(r, 0)); };
+
+// The stored YAML and the editor's YAML differ by one line: Download must
+// save the stored one, and the defaults view must be asked about the
+// editor's.
+const STORED = ["apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: mine",
+  "spec:", "  runtime: claude-code", "  prompt: hi", ""].join("\n");
+const EDITED = STORED + "# an unsaved edit\n";
+const IMPORTED = ["apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: mine",
+  "spec:", "  runtime: claude-code", "  prompt: imported", ""].join("\n");
+// What the server answers for the effective spec: the view must show
+// these lines verbatim, muting only the ones it marks.
+const EFFECTIVE = [
+  { text: "apiVersion: hcc/v1alpha1", def: false },
+  { text: "  target: local", def: true },
+  { text: "  prompt: hi", def: false },
+  { text: "", def: false },
+];
+let checkResult = { valid: true, name: "mine", risk: "low", reasons: [], explain: [], reach: { hosts: [] } };
+const defaultsBodies = [];
+const api = async (method, path, body) => {
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], tools: {} } }];
+  if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/policies") return { policies: [] };
+  if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
+  if (path === "/api/harnesses/mine") return { yaml: STORED };
+  if (path === "/api/harnesses") return [];
+  if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "mine" }, spec: { runtime: "claude-code", prompt: "hi" } } };
+  if (path === "/api/credentials") return { credentials: [] };
+  if (path === "/api/variables") return { variables: [] };
+  if (path === "/api/sets") return { sets: [] };
+  if (path === "/api/runners/local/credentials") return { credentials: [] };
+  if (path === "/api/mcp-servers") return { servers: [] };
+  if (path === "/api/harness/encode") return { yaml: EDITED, check: checkResult };
+  if (path === "/api/harness/defaults") { defaultsBodies.push(body); return { lines: EFFECTIVE }; }
+  if (path === "/api/check") return checkResult;
+  throw new Error("unexpected call " + method + " " + path);
+};
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const said = [];
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.childNodes = []; append(el, kids); },
+  show: (...kids) => { globalThis.__page = h("div", {}); append(globalThis.__page, kids); },
+  fail: (err) => { throw err; },
+  say: (m) => { said.push(m); },
+  checkBlock: (c) => [h("div", { class: "card" }, String(c.risk))],
+  runDialog: () => {},
+};
+const dirty = [];
+await harnessEditor(ui, "mine", "", {
+  embed: (el) => { globalThis.__embedded = el; },
+  onDirty: (d) => { dirty.push(d); },
+});
+await settle();
+const page = globalThis.__embedded;
+if (!page) throw new Error("the editor did not mount");
+
+// The YAML tab brings up the view's tools.
+const yamlTab = byTag(page, "button").find((b) => b.textContent === "YAML");
+if (!yamlTab) throw new Error("there is no YAML tab");
+yamlTab.click();
+await settle();
+const tools = page.querySelector(".yaml-tools");
+if (!tools || tools.hidden) throw new Error("the YAML tools are not shown");
+const ta = byTag(page, "textarea").find((t) => cls(t).split(" ").includes("yaml"));
+if (!ta || ta.hidden) throw new Error("the YAML view did not open");
+if (ta.value !== EDITED) throw new Error("the text area does not hold the editor's YAML");
+
+// --- the defaults switch ---
+const sw = byTag(page, "input").find((i) => cls(i).split(" ").includes("switch"));
+if (!sw) throw new Error("there is no defaults switch");
+sw.checked = true;
+sw.fire("change");
+await settle();
+const pre = page.querySelector(".yaml-defaults");
+if (!pre) throw new Error("there is no defaults view");
+if (pre.hidden) throw new Error("the defaults view is hidden");
+// The legend above it answers "do I see all settings?" while the view is on.
+const legend = page.querySelector(".yaml-legend");
+if (!legend) throw new Error("there is no legend above the defaults view");
+if (legend.hidden) throw new Error("the legend is hidden with the view on");
+if (!has(legend, "Grey lines are defaults.")) throw new Error("the legend does not say what grey means: " + legend.textContent);
+if (pre.tagName !== "pre") throw new Error("the defaults view is not read-only");
+if (!ta.hidden) throw new Error("the text area is still shown beside the defaults view");
+// The view is the server's lines, verbatim - the page does not re-implement
+// the defaults - and the default-only ones wear the muted class.
+const spans = pre.childNodes;
+if (spans.length !== EFFECTIVE.length) throw new Error("the view shows " + spans.length + " lines, not " + EFFECTIVE.length);
+for (let i = 0; i < EFFECTIVE.length; i++) {
+  const want = EFFECTIVE[i].text + (i < EFFECTIVE.length - 1 ? "\n" : "");
+  if (spans[i].textContent !== want) throw new Error("line " + i + " is not the server's: " + JSON.stringify(spans[i].textContent));
+  const muted = cls(spans[i]).split(" ").includes("yaml-def");
+  if (muted !== EFFECTIVE[i].def) throw new Error("line " + i + " is muted=" + muted + ", want " + EFFECTIVE[i].def);
+}
+// The view was asked about the editor's YAML, not the stored one.
+if (!defaultsBodies.length || defaultsBodies[0].yaml !== EDITED) throw new Error("the defaults call did not carry the editor's YAML");
+// Off again: the text area comes back exactly as it was.
+sw.checked = false;
+sw.fire("change");
+await settle();
+if (!pre.hidden) throw new Error("the defaults view stayed on");
+if (!legend.hidden) throw new Error("the legend stayed up with the view off");
+if (ta.hidden || ta.value !== EDITED) throw new Error("the text area did not come back");
+
+// --- the download ---
+let blob = null; let link = null;
+globalThis.Blob = class { constructor(parts, opts) { blob = { text: parts.join(""), type: opts && opts.type }; } };
+globalThis.URL = { createObjectURL: () => "blob:fake", revokeObjectURL: () => {} };
+const origCreate = document.createElement;
+document.createElement = (tag) => { const el = origCreate(tag); if (tag === "a") link = el; return el; };
+const dl = byTag(page, "button").find((b) => b.textContent === "Download");
+if (!dl) throw new Error("there is no Download button");
+dl.click();
+await settle();
+if (!blob) throw new Error("the download made no blob");
+if (blob.text !== STORED) throw new Error("the download is not the stored YAML: " + JSON.stringify(blob.text));
+if (blob.type !== "text/yaml") throw new Error("the download is not typed as YAML");
+if (!link || link.getAttribute("download") !== "mine.yaml") throw new Error("the download is not named after the agent: " + (link && link.getAttribute("download")));
+
+// --- the import ---
+const fileInput = byTag(page, "input").find((i) => i.getAttribute("type") === "file");
+if (!fileInput) throw new Error("there is no file input");
+const err = page.querySelector(".yaml-import-err");
+const pick = async (f) => { fileInput.files = [f]; fileInput.fire("change"); await settle(); };
+const note = () => byTag(page, "span").find((s) => cls(s).split(" ").includes("save-note"));
+
+// Too big: refused before it is read, and the editor is untouched.
+await pick({ size: 300 * 1024, text: async () => { throw new Error("the big file was read"); } });
+if (err.hidden) throw new Error("the oversized file was not refused");
+if (!has(err, "too big")) throw new Error("the refusal does not say why: " + err.textContent);
+if (ta.value !== EDITED) throw new Error("the oversized file replaced the editor");
+
+// Not a valid agent: the check's words reach the page.
+checkResult = { valid: false, errors: ["spec.prompt: must not be empty"], reach: { hosts: [] } };
+await pick({ size: 10, text: async () => "junk: [" });
+if (err.hidden || !has(err, "not a valid agent")) throw new Error("the invalid file was not refused: " + err.textContent);
+if (ta.value !== EDITED) throw new Error("the invalid file replaced the editor");
+
+// Another agent's file: refused by name, both named.
+checkResult = { valid: true, name: "other", risk: "low", reasons: [], explain: [], reach: { hosts: [] } };
+await pick({ size: 10, text: async () => IMPORTED });
+if (err.hidden || !has(err, "other") || !has(err, "mine")) throw new Error("the foreign file was not refused by name: " + err.textContent);
+if (ta.value !== EDITED) throw new Error("the foreign file replaced the editor");
+
+// This agent's file: the editor takes it, the save bar says so, and
+// nothing is stored until Save.
+checkResult = { valid: true, name: "mine", risk: "low", reasons: [], explain: [], reach: { hosts: [] } };
+await pick({ size: 10, text: async () => IMPORTED });
+if (!err.hidden) throw new Error("the valid import left an error up: " + err.textContent);
+if (ta.value !== IMPORTED) throw new Error("the valid import did not replace the editor");
+if (!note() || !has(note(), "Unsaved changes")) throw new Error("the save bar does not wear the change");
+if (!dirty.includes(true)) throw new Error("the page was not told it changed");
+if (!said.some((m) => m.includes("Imported"))) throw new Error("the import said nothing");
+console.log("OK");
+`
+
+// TestAgentHeaderHarnessVersion checks the one line under the agent header:
+// the harness the agent runs and its version. The run's own record wins -
+// what it ran with, kept even after an update - and an agent without a run
+// wears what its runner's image manifest reports. A runner without a
+// manifest says nothing, and never "undefined".
+func TestAgentHeaderHarnessVersion(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+
+const CHECK = {
+  valid: true, name: "my agent", target: "server:hcc-dev", risk: "medium",
+  reasons: ["it can connect to 1 named host"], explain: ["It may reach 2 addresses."],
+  trigger: "", reach: { hosts: [{ host: "api.example.com", ports: [443] }], private: true },
+  maxCostUSD: 2.5, maxTokens: 40000,
+};
+const mkJob = (extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r",
+  state: "succeeded", model: "opus", created: "2026-12-02T00:00:00Z",
+  started: "2026-12-02T00:00:01Z", finished: "2026-12-02T00:00:20Z",
+  usage: { inputTokens: 1000, outputTokens: 200, costUSD: 0.5, costKnown: true } }, extra || {});
+const status = (harnesses) => ({ target: "server:hcc-dev", running: 0, queued: 0, version: "v0.1.6",
+  images: ["base", "claude-code"], lastContact: "2026-12-02T00:00:30Z", harnesses: harnesses });
+
+// render mounts the agent page against a fake API that answers the
+// endpoints the page reads with the data the scenario needs.
+async function render(opts, data) {
+  const api = async (method, path) => {
+    if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+    if (path === "/api/jobs") return { jobs: data.jobs || [] };
+    if (path === "/api/runners") return data.runners || [];
+    if (path === "/api/schedules") return { schedules: [], errors: {} };
+    if (path === "/api/agents") return { agents: data.agents || [] };
+    if (path === "/api/approvals") return { approvals: [], errors: {} };
+    if (path === "/api/approvals/decisions") return { decisions: [], errors: {} };
+    if (path.endsWith("/console")) return { text: "" };
+    if (path.endsWith("/session")) return { events: [] };
+    if (path.endsWith("/jobs/job-1")) return data.job || null;
+    throw new Error("unexpected " + path);
+  };
+  const deps = {
+    h, api, fail: (e) => { globalThis.__fail = String((e && e.message) || e); },
+    badge: (t) => h("span", { class: "badge" }, t), say: () => {},
+    fmtTime: (s) => String(s).slice(11, 19), fmtDuration: () => "5m", fmtBytes: (n) => n + " B",
+    plural: (n, w) => n + " " + w + (n === 1 ? "" : "s"), sessionView,
+    confirmRun: async () => true,
+  };
+  const root = document.createElement("div");
+  const view = agentView(deps, Object.assign({ harness: "my agent", root }, opts));
+  await view.load();
+  await new Promise((r) => setTimeout(r, 30));
+  return root;
+}
+
+// The run's own record wins: the job says 2.1.353 even though the runner's
+// manifest now says 2.1.310.
+const rootA = await render({ runner: "r", id: "job-1" }, {
+  job: mkJob({ runtime: { name: "claude-code", version: "2.1.353" } }),
+  runners: [{ name: "r", status: status({ "claude-code": [{ name: "claude-code", version: "2.1.310" }] }) }],
+  agents: [{ name: "my agent", image: "claude-code", description: "says hello" }],
+});
+if (!hasText(rootA, "runs on r")) throw new Error("the meta does not say where it runs");
+if (!hasText(rootA, "Claude Code 2.1.353")) {
+  throw new Error("the header misses the run's harness version: " + rootA.textContent.slice(0, 400));
+}
+if (hasText(rootA, "2.1.310")) throw new Error("the header wears the runner's current version over the run's own");
+// The session card beside it names the harness the run recorded, the way
+// the runner's own facts column does.
+if (!hasText(rootA, "Harness")) {
+  throw new Error("the session card misses the harness row: " + rootA.textContent.slice(0, 400));
+}
+
+// An agent without a run wears what its runner's image manifest reports.
+const rootB = await render({ runner: "r" }, {
+  runners: [{ name: "r", status: status({ "claude-code": [{ name: "claude-code", version: "2.1.353" }] }) }],
+  agents: [{ name: "my agent", image: "claude-code", description: "says hello" }],
+});
+if (!hasText(rootB, "runs on r")) throw new Error("the meta does not say where it runs");
+if (!hasText(rootB, "Claude Code 2.1.353")) {
+  throw new Error("an agent without a run misses the runner's harness: " + rootB.textContent.slice(0, 400));
+}
+
+// A runner without a manifest says nothing, and never "undefined".
+const rootC = await render({ runner: "r" }, {
+  runners: [{ name: "r", status: status(undefined) }],
+  agents: [{ name: "my agent", image: "claude-code", description: "says hello" }],
+});
+if (hasText(rootC, "Claude Code")) {
+  throw new Error("a runner without a manifest wears a harness: " + rootC.textContent.slice(0, 400));
+}
+if (hasText(rootC, "undefined")) throw new Error("the header says undefined: " + rootC.textContent.slice(0, 400));
+if (hasText(rootC, "Harness")) throw new Error("a page without a run wears a harness row: " + rootC.textContent.slice(0, 400));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js", "SESSION_JS": "session.js"})
+}
+
+// TestSessionSideHarness checks the live session's facts column: a run that
+// recorded the harness version it ran with says it beside the runner, and a
+// run without one says nothing extra.
+func TestSessionSideHarness(t *testing.T) {
+	runViewTest(t, `
+const { sessionView } = await import(new URL("__SESSION_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const api = async () => { throw new Error("no polling in this test"); };
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), fmtTime: (s) => String(s), remote: false };
+const mk = (extra) => Object.assign({ id: "job-1", harness: "my agent", runner: "r",
+  state: "running", model: "opus", created: "2026-12-20T00:00:00Z", started: "2026-12-20T00:00:01Z" }, extra || {});
+
+const withRt = sessionView(deps, "/api/runners/r/jobs/job-1",
+  mk({ runtime: { name: "claude-code", version: "2.1.353" } }), {});
+if (!hasText(withRt, "Harness") || !hasText(withRt, "Claude Code 2.1.353")) {
+  throw new Error("the session side misses the harness: " + withRt.textContent.slice(0, 300));
+}
+const plain = sessionView(deps, "/api/runners/r/jobs/job-1", mk(), {});
+if (hasText(plain, "Harness") || hasText(plain, "undefined")) {
+  throw new Error("a run without a runtime wears one: " + plain.textContent.slice(0, 300));
+}
+console.log("OK");
+`, map[string]string{"SESSION_JS": "session.js", "FORMAT_JS": "format.js"})
+}
+
+// TestHarnessLabel checks the display name of a harness: the known runtime
+// wears its written-out name, any other name travels as given, the version
+// rides beside it only when there is one, and no name is no label - never
+// "undefined" on a page.
+func TestHarnessLabel(t *testing.T) {
+	runViewTest(t, `
+const { harnessLabel } = await import(new URL("__FORMAT_JS__"));
+if (harnessLabel("claude-code", "2.1.353") !== "Claude Code 2.1.353") {
+  throw new Error("claude-code is not Claude Code 2.1.353: " + harnessLabel("claude-code", "2.1.353"));
+}
+if (harnessLabel("x-y", "1") !== "x-y 1") {
+  throw new Error("an unknown name does not travel as given: " + harnessLabel("x-y", "1"));
+}
+// A run on an image built before versions were recorded has no version:
+// the label says so rather than leaving a bare name.
+if (harnessLabel("claude-code") !== "Claude Code (version unknown)") {
+  throw new Error("a harness without a version says so: " + harnessLabel("claude-code"));
+}
+if (harnessLabel() !== "" || harnessLabel("", "2.1.353") !== "") {
+  throw new Error("no name is not an empty label: " + JSON.stringify([harnessLabel(), harnessLabel("", "2.1.353")]));
+}
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
+// TestRunnerPageImagesCarryHarness checks the runner page's status card:
+// each image with the harness its manifest reports, and an image without a
+// manifest listed as it is - never "undefined", never a guessed version.
+func TestRunnerPageImagesCarryHarness(t *testing.T) {
+	runViewTest(t, `
+const { runnerView } = await import(new URL("__RUNNERS_JS__"));
+const walk = (el, out = []) => { out.push(el); for (const c of el.childNodes || []) walk(c, out); return out; };
+const text = (el) => walk(el).map((c) => c.textContent || "").join(" ");
+const now = new Date();
+const ago = (min) => new Date(now.getTime() - min * 60000).toISOString();
+
+// mount renders the runner page against a fake API whose status wears the
+// given harnesses map (or none).
+async function mount(harnesses) {
+  const facts = { target: "server:local", running: 0, queued: 0, maxConcurrent: 2, schedules: 0,
+    version: "v0.1.6", lastContact: ago(0), images: ["base", "claude-code"] };
+  if (harnesses) facts.harnesses = harnesses;
+  const me = { name: "local", socket: "/run/hcc/runner.sock", status: facts };
+  const api = async (method, path) => {
+    if (path === "/api/ssh-hosts") return { hosts: [] };
+    if (path === "/api/runners/local") return me;
+    if (path === "/api/runners") return [me];
+    if (path === "/api/jobs") return { jobs: [] };
+    if (path === "/api/runners/local/settings") return {
+      settings: { maxConcurrent: 2, maxPluginVMs: 2, maxDiskMiB: 4096, retentionJobs: 100,
+        retentionAge: "720h", approvalTimeout: "30m", contactTimeout: "72h",
+        minScheduleInterval: "15m", pricing: {}, toolsDeny: [] },
+      bounds: { maxConcurrent: 8, maxPluginVMs: 4, maxDiskMiB: 8192 } };
+    throw new Error("unexpected " + path);
+  };
+  const root = document.createElement("div");
+  const set = (el, ...kids) => {
+    el.replaceChildren();
+    for (const k of kids.flat()) {
+      if (k === undefined || k === null || k === false) continue;
+      el.append(typeof k === "string" ? document.createTextNode(k) : k);
+    }
+  };
+  const ui = { h, api, say: () => {}, fail: (e) => { throw e; },
+    show: (...kids) => set(root, ...kids), set, every: () => {},
+    fmtTime: (s) => String(s), fmtWhen: (s) => String(s), ask: async () => false,
+    plural: (n, w) => n + " " + w, fmtBytes: (n) => String(n), fmtDuration: (n) => String(n) };
+  await runnerView(ui, "local");
+  await new Promise((r) => setTimeout(r, 30));
+  return root;
+}
+
+const withM = await mount({ "claude-code": [{ name: "claude-code", version: "2.1.353" }] });
+const t1 = text(withM);
+if (!t1.includes("base, claude-code (Claude Code 2.1.353)")) {
+  throw new Error("the images card does not name the harness: " + t1.slice(0, 400));
+}
+const without = await mount(null);
+const t2 = text(without);
+if (!t2.includes("base, claude-code")) {
+  throw new Error("a runner without a manifest does not list its images: " + t2.slice(0, 400));
+}
+if (t2.includes("undefined") || t2.includes("Claude Code")) {
+  throw new Error("a runner without a manifest wears a harness: " + t2.slice(0, 400));
+}
+// An image built before manifests existed is reported with no version: the
+// runner page lists it bare, and the versions page is where "unknown" is
+// explained and updated from.
+const old = await mount({ base: [{ name: "base" }], "claude-code": [{ name: "claude-code" }] });
+const t3 = text(old);
+if (!t3.includes("base, claude-code")) {
+  throw new Error("an image with no recorded version is not listed: " + t3.slice(0, 400));
+}
+if (t3.includes("unknown") || t3.includes("base (")) {
+  throw new Error("the runner page guesses or doubles a name: " + t3.slice(0, 400));
+}
+console.log("OK");
+`, map[string]string{"RUNNERS_JS": "runners.js", "FORMAT_JS": "format.js"})
+}
+
+// The update log's words and the pills' comparison live in the web source;
+// assert them there, so a regression is caught without a browser. The lead
+// checks the rendered page in the real app on top of these.
+func TestHarnessesWebSourceWords(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("web", "harnesses.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(src)
+	for _, want := range []string{
+		`", " + p(d.getHours()) + ":" + p(d.getMinutes())`,
+		`if (by === "owner") return "you";`,
+		`return by || "runner API";`,
+		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
+		// A failed update offers its retry, and wears the cache count.
+		`(updateOf(v) || {}).state === "failed"`,
+		`{ label: "Retry update", fn: () => startUpdate(v.runner) }`,
+		`u.cached.replace(/^cache: /, "")`,
+		// An image built before versions were recorded wears "unknown" and
+		// says why, instead of an empty cell.
+		`return v.version || "unknown";`,
+		`"unknown (built before versions were recorded)"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("harnesses.js lacks %q", want)
+		}
+	}
+	// The versions page has no page.reload; refreshing it re-reads the
+	// runners and repaints, so the old call must not come back.
+	if strings.Contains(s, ".then(() => page.reload())") {
+		t.Errorf("harnesses.js refreshes the versions page through page.reload, which it does not have")
+	}
+}
+
+// TestDeviceHomeWatchesAndSteers checks the paired device's Home: the blue
+// box that says where the changes happen, one row per run that holds a slot
+// (waiting for a person or running now) with its End, the finished runs
+// below in the recent list, and the one muted line when nothing holds a
+// slot. End is the run's own end call, the one the agent page makes.
+func TestDeviceHomeWatchesAndSteers(t *testing.T) {
+	runViewTest(t, deviceHomeBody, map[string]string{"HOME_JS": "home.js"})
+}
+
+const deviceHomeBody = `
+const { deviceHomeView } = await import(new URL("__HOME_JS__"));
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const ISO = new Date(Date.now() - 60e3).toISOString();
+const END = [];
+let JOBS = { jobs: [
+  { id: "j1", runner: "r1", harness: "poet", state: "waiting", started: ISO },
+  { id: "j2", runner: "r1", harness: "scout", state: "running", started: ISO },
+  { id: "j3", runner: "r1", harness: "finished-one", state: "succeeded", started: ISO },
+] };
+const api = async (method, path) => {
+  if (path === "/api/agents") return { agents: [] };
+  if (path === "/api/jobs") return JOBS;
+  if (method === "POST" && path.endsWith("/end")) { END.push(path); return {}; }
+  throw new Error("unexpected " + method + " " + path);
+};
+const root = document.createElement("div");
+const page = deviceHomeView({ h, api, say: () => {}, fail: (e) => { throw e; }, fmtWhen: (s) => String(s).slice(0, 16) }, { root });
+await page.load();
+await settle();
+const boxes = root.querySelectorAll(".info-box");
+if (boxes.length !== 1) throw new Error("the blue box is not there: " + root.textContent.slice(0, 200));
+if (!boxes[0].textContent.includes("This device watches and steers agents")) throw new Error("the box's words: " + boxes[0].textContent);
+const rows = root.querySelectorAll(".home-wait-row");
+if (rows.length !== 2) throw new Error("the rows are " + rows.length + ": " + root.textContent.slice(0, 300));
+if (!rows[0].textContent.includes("poet") || !rows[1].textContent.includes("scout")) throw new Error("the rows are not the waiting and the running run: " + root.textContent.slice(0, 300));
+if (rows.some((r) => r.textContent.includes("finished-one"))) throw new Error("a finished run wears a row");
+const ends = root.querySelectorAll(".home-end");
+if (ends.length !== 2) throw new Error("the End buttons are " + ends.length);
+ends[0].click();
+await settle();
+if (END.length !== 1 || !END[0].endsWith("/jobs/j1/end")) throw new Error("End did not end the first run: " + END.join(","));
+JOBS = { jobs: [{ id: "j9", runner: "r1", harness: "finished-one", state: "succeeded", started: ISO }] };
+await page.load();
+await settle();
+if (!root.textContent.includes("Nothing is running right now.")) throw new Error("the empty line is missing: " + root.textContent.slice(0, 300));
+if (!root.textContent.includes("finished-one")) throw new Error("the recent list lost the finished run");
 console.log("OK");
 `
