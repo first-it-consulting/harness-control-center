@@ -772,9 +772,8 @@ function fromHarnessBox(ed) {
         h("label", {}, "Effort",
           select(ed, "spec.model.effort",
             [[effort || "", effort ? "use harness (" + effort + ")" : "the runtime decides"]],
-            { name: "spec.model.effort" })),
-        help(h, "How hard the model works per answer.")),
-      h("div", { class: "row" },
+            { name: "spec.model.effort" }),
+          help(h, "How hard the model works per answer.")),
         h("label", {}, "Thinking budget",
           number(ed, "spec.model.thinkingTokens", {
             min: "1024", max: "262144", step: "1",
@@ -785,8 +784,8 @@ function fromHarnessBox(ed) {
           number(ed, "spec.budget.maxTurns", {
             min: "0", max: "1000", step: "1",
             placeholder: turns ? "use harness (" + turns + ")" : "no limit",
-          })),
-        help(h, "The run stops after this many agent turns; 0 means no limit."))));
+          }),
+          help(h, "The run stops after this many agent turns; 0 means no limit.")))));
   disclosure.open = hasOverride;
   return h("div", { class: "info-box" },
     h("div", { class: "info-head" },
