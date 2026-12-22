@@ -545,6 +545,30 @@ export async function harnessPage(ui, name, tab0) {
         })
         .catch((err) => say(String((err && err.message) || err)));
     };
+    // The update chip, the runner list's own element and classes: yellow to
+    // catch the image up to the newest release, red to retry one that
+    // failed. The newest wears nothing beside its version, and a row with a
+    // build in flight wears nothing either - the State column says what that
+    // row is doing.
+    const updateChip = (v) => {
+      const u = updateOf(v) || {};
+      if (u.state === "building" || u.state === "waiting") return null;
+      if (v.version && v.version === newest) return null;
+      if (u.state === "failed") {
+        const reason = u.reason || "the update did not answer";
+        return h("button", {
+          class: "risk update-pill pill-hit", type: "button",
+          title: "Update failed: " + reason + ". Click to try again",
+          onclick: () => startUpdate(v.runner),
+        }, " retry");
+      }
+      return h("button", {
+        class: "risk medium update-pill pill-hit", type: "button",
+        title: "Update to " + (newest || "the newest release"),
+        onclick: () => startUpdate(v.runner),
+      }, " update");
+    };
+
     const regBox = h("div", { class: "info-box" }, h("span", { class: "muted" }, "Asking the npm registry…"));
     const renderReg = (rel) => set(regBox,
       h("div", { class: "info-head" },
@@ -708,28 +732,13 @@ export async function harnessPage(ui, name, tab0) {
         {
           key: "version",
           label: "Installed",
-          // An image built before versions were recorded has no version to
-          // show: the page says so, and the Update column offers the update
-          // that gives it one.
-          render: (v) => v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
-        },
-        {
-          key: "update",
-          label: "Update",
-          // The update is a button in the row, not a word behind the dots:
-          // a runner that is behind wears the button that catches up, a
-          // current one wears "newest" in muted text, and a build in flight
-          // wears nothing - the State column says so.
-          render: (v) => {
-            const u = updateOf(v) || {};
-            if (u.state === "building" || u.state === "waiting") return null;
-            if (v.version && v.version === newest) return h("span", { class: "muted" }, "newest");
-            return h("button", {
-              type: "button", class: "button primary versions-update",
-              title: "Update to " + (newest || "the newest release"),
-              onclick: () => startUpdate(v.runner),
-            }, u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update");
-          },
+          // The version, and the update beside it as the runner list wears
+          // it. An image built before versions were recorded has no version
+          // to show: the page says so, and the chip offers the update that
+          // gives it one.
+          render: (v) => h("div", {},
+            v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
+            updateChip(v)),
         },
         {
           key: "state",

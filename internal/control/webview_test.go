@@ -5957,21 +5957,24 @@ if (usedRows.length !== 2) throw new Error("the Used by tab has " + usedRows.len
 usedRows[0].click();
 if (globalThis.location.hash !== "#/agent/worker-a") throw new Error("a Used by row does not open its agent: " + globalThis.location.hash);
 
-// The Versions tab: the newest wears a green pill, the runner behind it an
-// Update button that phase 3 will wake - disabled until then.
+// The Versions tab: the newest wears its version and nothing beside it, the
+// runner behind it the yellow update chip the runner list wears.
 tabBtns[1].click();
 await settle();
 const versPanel = panel(2);
 if (!byTag(settings, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the settings card's newest wears no green text: " + settings.textContent);
 if (byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the settings card's newest still wears a pill");
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no muted newest: " + versPanel.textContent);
 if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "ready")) throw new Error("the versions tab's healthy row wears no ready pill: " + versPanel.textContent);
-if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && (x.textContent === "update ready" || x.textContent === "newest"))) throw new Error("the State column repeats the Update column: " + versPanel.textContent);
+if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && (x.textContent === "update ready" || x.textContent === "newest"))) throw new Error("the State column repeats the update: " + versPanel.textContent);
 const updMenus = byTag(versPanel, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
-const upd = byTag(versPanel, "button").find((b) => /update/i.test(b.textContent || ""));
-if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
-if (upd.getAttribute("disabled") !== null) throw new Error("the Update button is not live");
+const chips = byTag(versPanel, "button").filter((b) => cls(b).includes("update-pill"));
+if (chips.length !== 1) throw new Error("the versions tab wears " + chips.length + " update chips, want the one row behind the newest: " + versPanel.textContent);
+if (!cls(chips[0]).includes("risk medium") || !cls(chips[0]).includes("pill-hit")) throw new Error("the chip does not wear the runner list's classes: " + cls(chips[0]));
+if ((chips[0].textContent || "").trim() !== "update") throw new Error("the chip does not read update: " + chips[0].textContent);
+if (chips[0].getAttribute("title") !== "Update to 2.1.353") throw new Error("the chip does not name the release: " + String(chips[0].getAttribute("title")));
+if (byTag(versPanel, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row still says newest beside its version: " + versPanel.textContent);
+if (byTag(versPanel, "th").some((x) => (x.textContent || "").trim() === "Update")) throw new Error("the Update column is still there");
 console.log("OK");
 `
 
@@ -6080,9 +6083,19 @@ if (!hasText(versions, "Checks start in a later release.")) throw new Error("the
 if (!hasText(versions, "This Mac")) throw new Error("the local row does not wear its kind");
 if (!hasText(versions, "Linux")) throw new Error("the ssh row does not wear its kind");
 const pills = byTag(versions, "span").filter((x) => cls(x).includes("pill"));
-if (!byTag(versions, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row wears no muted newest: " + versions.textContent);
+if (byTag(versions, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row still says newest beside its version: " + versions.textContent);
 if (!pills.some((x) => x.textContent === "ready")) throw new Error("the healthy rows wear no ready pill: " + versions.textContent);
-if (pills.some((x) => x.textContent === "update ready" || x.textContent === "newest")) throw new Error("the State column repeats the Update column: " + versions.textContent);
+if (pills.some((x) => x.textContent === "update ready" || x.textContent === "newest")) throw new Error("the State column repeats the update: " + versions.textContent);
+// The update is the yellow chip beside the version, as on the runner list:
+// the row behind the newest wears it, the newest and the row with a build in
+// flight wear nothing, and the Update column is gone.
+const chips = byTag(versions, "button").filter((b) => cls(b).includes("update-pill"));
+if (chips.length !== 1) throw new Error("the versions tab wears " + chips.length + " update chips, want the row behind the newest only: " + versions.textContent);
+if (!cls(chips[0]).includes("risk medium") || !cls(chips[0]).includes("pill-hit")) throw new Error("the chip does not wear the runner list's classes: " + cls(chips[0]));
+if ((chips[0].textContent || "").trim() !== "update") throw new Error("the chip does not read update: " + chips[0].textContent);
+if (chips[0].getAttribute("title") !== "Update to 2.1.353") throw new Error("the chip does not name the release: " + String(chips[0].getAttribute("title")));
+if (byTag(versions, "th").some((x) => (x.textContent || "").trim() === "Update")) throw new Error("the Update column is still there");
+if (!hasText(versions, "2.1.353")) throw new Error("the newest row does not show its version: " + versions.textContent);
 // The ⋯ menu: a bordered square button per row; the newest row offers no
 // update, the row behind offers it disabled until phase 3, and the image
 // details are live on both.
@@ -6239,6 +6252,7 @@ if (byTag(versions, "span").some((x) => cls(x).includes("pill") && x.textContent
 }
 const upd = byTag(versions, "button").find((b) => /update/i.test(b.textContent || ""));
 if (!upd) throw new Error("the legacy row offers no update: " + versions.textContent);
+if (!cls(upd).includes("update-pill")) throw new Error("the legacy row's update is not the chip the runner list wears: " + cls(upd));
 if (upd.getAttribute("disabled") !== null) throw new Error("the update is not live");
 upd.click();
 await settle();
@@ -18311,10 +18325,10 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		`if (by === "owner") return "you";`,
 		`return by || "runner API";`,
 		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
-		// A failed update offers its retry in the row's button, and the
-		// state wears the cache count.
-		`u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update"`,
-		`class: "button primary versions-update"`,
+		// The update is the runner list's chip beside the version: yellow to
+		// catch up, red to retry a failed one.
+		`class: "risk medium update-pill pill-hit"`,
+		`class: "risk update-pill pill-hit"`,
 		`u.cached.replace(/^cache: /, "")`,
 		// An image built before versions were recorded wears "unknown" and
 		// says why, instead of an empty cell.
