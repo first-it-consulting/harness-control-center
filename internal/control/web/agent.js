@@ -104,7 +104,7 @@ function liveStateWord(state) {
 // trying rather than "when the run ended".
 const LIVE_STATES = new Set(["queued", "provisioning", "starting", "running", "waiting", "awaiting_approval"]);
 
-// hostErrBox is the "This session" card's line about a model server that is
+// hostErrBox is the line above the answer about a model server that is
 // answering badly or rejecting the key, so a run that looks stuck says why. It
 // is null when nothing is wrong, and shows on a finished run too (frozen).
 function hostErrBox(h, j) {
@@ -1150,8 +1150,7 @@ export function agentView(deps, opts) {
           // The mockup's card has no supervised case; when there is one, the
           // page still says who decides for this agent.
           j && j.supervisor ? h("span", {}, "Supervised by") : null,
-          j && j.supervisor ? h("span", {}, j.supervisor) : null),
-        hostErrBox(h, j)),
+          j && j.supervisor ? h("span", {}, j.supervisor) : null)),
       card(h, "Budget",
         h("div", { class: "agent-budget-top" },
           h("b", { title: usageTitle(j && j.usage) },
@@ -1271,6 +1270,10 @@ export function agentView(deps, opts) {
     // "Error: Reached max turns" line is the stop, not a reply, so it is not
     // shown as the answer. (A session run still shows its trail below.)
     const stoppedEarly = Boolean(j) && j.limit === "turns";
+    // Where the answer is waited for, not in the side column: on a phone that
+    // column is a sheet nobody has open.
+    const trouble = hostErrBox(h, j);
+    if (trouble) kids.push(trouble);
     const answer = j && TERMINAL.has(j.state) ? agentAnswer(consoleText.textContent) : null;
     // A session run's console is Claude Code's stream-json. Read it the way
     // the live conversation reads it - the agent's words and its tool rows -

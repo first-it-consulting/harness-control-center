@@ -44,8 +44,8 @@ export function hostErrorSentences(errors, running) {
       ? (KIND[e.kind] || "could not be reached")
       : "answered " + e.code + " (" + (PHRASE[e.code] || "an error") + ")";
     const since = clock(e.since);
-    const tail = running ? "the agent keeps trying" : "when the run ended";
+    const tail = running ? "; the agent keeps trying." : ", until the run ended.";
     return "The " + who + " " + what + " " + times(e.count || 1) +
-      (since ? " since " + since : "") + "; " + tail + ".";
+      (since ? " since " + since : "") + tail;
   });
 }

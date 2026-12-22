@@ -24,7 +24,7 @@ const other = hostErrorSentences([{ host: "search.example", code: 500, count: 1 
 if (!other[0].includes("server at search.example") || !other[0].includes("server error")) {
   throw new Error("a non-model host is not named plainly: " + other[0]);
 }
-if (!other[0].includes("when the run ended")) throw new Error("a finished run must not say keeps trying: " + other[0]);
+if (!other[0].includes("until the run ended")) throw new Error("a finished run must not say keeps trying: " + other[0]);
 
 // A connect failure has no status: it says what could not happen, singular.
 const down = hostErrorSentences([{ host: "api.model", kind: "connect", count: 2, model: true }], true);

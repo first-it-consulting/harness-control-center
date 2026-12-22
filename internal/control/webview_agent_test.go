@@ -91,7 +91,7 @@ if (!live.textContent.includes("model server") || !live.textContent.includes("50
 
 const done = await card("succeeded");
 if (!done) throw new Error("the finished run does not still show the streak it ended on");
-if (!done.textContent.includes("when the run ended")) {
+if (!done.textContent.includes("until the run ended")) {
   throw new Error("a finished run must not say keeps trying: " + done.textContent);
 }
 
