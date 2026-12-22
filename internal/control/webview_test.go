@@ -18213,8 +18213,8 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
 		// A failed update offers its retry in the row's button, and the
 		// state wears the cache count.
-		`u.state === "failed" ? " retry update" : "↑ update"`,
-		`class: "risk medium update-pill pill-hit"`,
+		`u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update"`,
+		`class: "button primary versions-update"`,
 		`u.cached.replace(/^cache: /, "")`,
 		// An image built before versions were recorded wears "unknown" and
 		// says why, instead of an empty cell.

@@ -562,9 +562,16 @@ export async function harnessPage(ui, name, tab0) {
       api("DELETE", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) +
         "/kept/" + encodeURIComponent(x.version))
         .then(async () => {
-          // The runner's own truth moved: re-read it, and forget the cached
-          // list so the row asks again.
+          // The row's own answer comes first: the older version is gone,
+          // so the toggle and the expanded line go at once. The runners
+          // are re-read behind it, and the row wears what they say.
+          page.openKept = page.openKept || {};
+          page.openKept[v.runner] = false;
           delete (page.kept || {})[v.runner];
+          const rows = (page.harness && page.harness.versions) || [];
+          const row = rows.find((x) => x.runner === v.runner && x.image === v.image);
+          if (row) row.prev = "";
+          paintVersions();
           page.runners = await api("GET", "/api/runners").catch(() => page.runners);
           paintVersions();
         })
@@ -615,7 +622,7 @@ export async function harnessPage(ui, name, tab0) {
       if (!olds.length) return h("span", { class: "muted small" }, "No older image is kept.");
       return h("div", { class: "kept-stack" }, olds.map((x) => h("div", { class: "kept-line" },
         h("b", {}, x.version || "(no version)"),
-        h("span", { class: "muted small" }, fmtAt(x.builtAt) + " · " + humanSize(x.size)),
+        h("span", { class: "muted small" }, fmtAt(x.builtAt) + " · " + (x.size ? humanSize(x.size) : "size not reported")),
         h("button", { type: "button", class: "button small", onclick: () => startUpdate(v.runner, "rollback") }, "Roll back"),
         h("button", { type: "button", class: "button small danger-outline", onclick: () => confirmDelete(v, [x]) }, "Delete"))));
     };
@@ -655,7 +662,7 @@ export async function harnessPage(ui, name, tab0) {
             if (u.state === "building" || u.state === "waiting") return null;
             if (v.version && v.version === newest) return h("span", { class: "muted" }, "newest");
             return h("button", {
-              type: "button", class: "risk medium update-pill pill-hit",
+              type: "button", class: "button primary versions-update",
               title: "Update to " + (newest || "the newest release"),
               onclick: () => startUpdate(v.runner),
             }, u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update");

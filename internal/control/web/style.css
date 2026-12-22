@@ -656,6 +656,9 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
 /* The older versions under a runner row: one line per kept image, its
    version and its date on the left and the roll back and the red delete
    at the right end, so a delete reads against its version. */
+/* The Versions table's update button wears the runner page's own button on
+   one line: the user's point was that the update must look clickable. */
+.versions-update { white-space: nowrap; }
 .kept-stack { display: flex; flex-direction: column; gap: 6px; }
 .kept-line { display: flex; align-items: center; gap: 10px; }
 .kept-line .small { margin: 0; }

@@ -111,8 +111,10 @@ func failedUpdate(prev HarnessUpdate, reason string) HarnessUpdate {
 type KeptImage struct {
 	Version string    `json:"version"`
 	BuiltAt time.Time `json:"builtAt"`
-	Size    int64     `json:"size"`
-	Current bool      `json:"current"`
+	// Size is left out when the directory holds no regular files (an image
+	// of symlinks reports nothing), so no view can show a zero as a size.
+	Size    int64 `json:"size,omitempty"`
+	Current bool  `json:"current"`
 }
 
 // HarnessUpdateEvent is one finished update in the runner's event log: who
