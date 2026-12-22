@@ -489,8 +489,11 @@ export async function harnessPage(ui, name, tab0) {
                 h("label", {}, "Output per answer (tokens)", outInput,
                   h("span", { class: "note" },
                     "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),
-          versionsCard(),
-          problem),
+          // The refusal sits under the fields it came from, not below the
+          // versions table: a person who typed a bad turn limit reads it
+          // where they typed it.
+          problem,
+          versionsCard()),
         h("aside", { class: "card" },
           h("h2", {}, "What it may do"),
           h("p", { class: "risk-line" }, "Risk: ", riskPill),
