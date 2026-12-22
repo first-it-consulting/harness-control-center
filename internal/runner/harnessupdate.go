@@ -100,6 +100,18 @@ func failedUpdate(prev HarnessUpdate, reason string) HarnessUpdate {
 	return HarnessUpdate{State: HarnessUpdateFailed, Detail: reason, Cached: prev.Cached, At: time.Now()}
 }
 
+// KeptImage is one image a runner keeps on disk for a harness: the live one
+// jobs boot from, and the previous one a rollback needs. The version is the
+// image's own manifest's, the built-at the moment its directory was written
+// and the size the bytes its files hold: the page shows all three, and a
+// delete names the version and reports the space it freed.
+type KeptImage struct {
+	Version string    `json:"version"`
+	BuiltAt time.Time `json:"builtAt"`
+	Size    int64     `json:"size"`
+	Current bool      `json:"current"`
+}
+
 // HarnessUpdateEvent is one finished update in the runner's event log: who
 // started it, when, from which version to which, and the result. It is
 // written when the update ends (ready or failed), never when it starts, so
