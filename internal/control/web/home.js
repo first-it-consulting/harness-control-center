@@ -6,7 +6,7 @@
 // WHEN are the ways an agent can be started: the choice, the cron behind it,
 // and the words that say it in the confirmation. "Every morning" is not a
 // contract; "07:00 UTC on the runner" is.
-import { problemItems, plainState, TERMINAL, why } from "./states.js";
+import { jobDot, problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
 import { NO_AGE, fmtCompact, fmtNumber, money } from "./format.js";
@@ -73,16 +73,6 @@ function hostOf(url) {
   }
 }
 
-// jobDot is the colour of a run's state, in the sidebar's own mapping:
-// yellow is "needs you" and nothing else - a run that is merely running is
-// green, like every other run that is well. The owner Home and the paired
-// device's Home wear the same colours, so it lives at the top of the module.
-function jobDot(state) {
-  if (state === "succeeded" || state === "running") return "g";
-  if (["failed", "timed_out", "over_budget", "cancelled"].includes(state)) return "r";
-  if (state === "awaiting_approval" || state === "needs_you") return "y";
-  return "n";
-}
 
 // buildDoc is the harness the box describes, as the form document the
 // Control Center's own encoder turns into YAML. Building a document instead

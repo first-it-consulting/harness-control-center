@@ -2017,10 +2017,12 @@ a.agents-open {
 .card-link { font-size: 12px; font-weight: 500; color: var(--accent); text-decoration: none; flex: none; }
 .card-link:hover { text-decoration: underline; }
 
-/* One waiting agent per row: the name, the reason, and the decision at the
-   right, as the mockup has it. */
+/* One waiting agent per row: the dot, then the name and the reason beside
+   it, and the decision at the right, as the mockup has it. The row is not
+   spread apart - a dot alone at the far left with the name floating in the
+   middle reads as two unrelated things. */
 .home-wait-row {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center;
   gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border);
 }
 .home-wait-row:last-child { border-bottom: 0; }
@@ -2028,7 +2030,9 @@ a.agents-open {
    dot already says why it waits. (.card a would otherwise paint it accent.) */
 .home-wait-row .home-wait-name { font-weight: 650; color: var(--text); text-decoration: none; }
 .home-wait-row .home-wait-name:hover { text-decoration: underline; }
-.home-wait-text { min-width: 0; }
+/* The text takes the room between the dot and the decision, so the dot sits
+   right before the name and End stays at the right edge. */
+.home-wait-text { flex: 1; min-width: 0; }
 .home-wait-text p { margin: 0.15rem 0 0; font-size: 0.82rem; }
 
 /* The two numbers of today, side by side, with the curve under them. */
