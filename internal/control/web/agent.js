@@ -19,6 +19,7 @@ import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnC
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
 import { deleteAgent, harnessEditor } from "./harness-form.js";
 import { streamEvents, streamRows } from "./streamrows.js";
+import { hostErrorSentences } from "./hosterrors.js";
 
 const MAX_RUNS = 10;
 
@@ -97,6 +98,20 @@ function statePill(h, state, limit) {
 // so a chip and a pill never disagree about the same run.
 function liveStateWord(state) {
   return state === "running" ? "working…" : plainState(state);
+}
+
+// The states a run is still in, so the host-error line says the agent keeps
+// trying rather than "when the run ended".
+const LIVE_STATES = new Set(["queued", "provisioning", "starting", "running", "waiting", "awaiting_approval"]);
+
+// hostErrBox is the "This session" card's line about a model server that is
+// answering badly or rejecting the key, so a run that looks stuck says why. It
+// is null when nothing is wrong, and shows on a finished run too (frozen).
+function hostErrBox(h, j) {
+  const lines = j ? hostErrorSentences(j.hostErrors, LIVE_STATES.has(j.state)) : [];
+  if (!lines.length) return null;
+  return h("div", { class: "agent-hosterr", "aria-live": "polite" },
+    ...lines.map((s) => h("p", {}, s)));
 }
 
 // riskChip is the mockup's risk tag: a small tinted rectangle in the meta
@@ -1102,7 +1117,8 @@ export function agentView(deps, opts) {
           // The mockup's card has no supervised case; when there is one, the
           // page still says who decides for this agent.
           j && j.supervisor ? h("span", {}, "Supervised by") : null,
-          j && j.supervisor ? h("span", {}, j.supervisor) : null)),
+          j && j.supervisor ? h("span", {}, j.supervisor) : null),
+        hostErrBox(h, j)),
       card(h, "Budget",
         h("div", { class: "agent-budget-top" },
           h("b", { title: usageTitle(j && j.usage) },

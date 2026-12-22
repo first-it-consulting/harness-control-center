@@ -32,6 +32,9 @@ type HostError struct {
 	Kind  string    `json:"kind,omitempty"`
 	Count int       `json:"count"`
 	Since time.Time `json:"since"`
+	// Model marks the model endpoint (Host == the proxy's model host), so the
+	// UI can say "the model server" instead of a bare host name.
+	Model bool `json:"model,omitempty"`
 }
 
 // HostErrorReporter is what a Proxy also offers: the current host trouble
@@ -122,8 +125,10 @@ func (p *Proxy) HostErrors() []HostError {
 	p.herrMu.Lock()
 	defer p.herrMu.Unlock()
 	out := make([]HostError, 0, len(p.hostErr))
-	for _, e := range p.hostErr {
-		out = append(out, *e)
+	for host, e := range p.hostErr {
+		he := *e
+		he.Model = p.ModelHost != "" && host == p.ModelHost
+		out = append(out, he)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Since.Equal(out[j].Since) {

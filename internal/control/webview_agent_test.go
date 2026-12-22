@@ -49,6 +49,61 @@ console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
 
+// TestAgentPageShowsFlakyModelServer pins that a run whose model server is
+// answering 503 says so on the agent page - while it runs (the agent keeps
+// trying) and on the finished run (frozen) - instead of looking silently stuck.
+func TestAgentPageShowsFlakyModelServer(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const HE = [{ host: "api.model", code: 503, count: 9, since: "2026-12-22T19:07:00Z", model: true }];
+const mk = (state) => ({ runner: "local", id: "job-1", harness: "my agent", state, session: false, model: "m", hostErrors: HE });
+const apiFor = (JOB) => async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals" || path === "/api/approvals/decisions" || path === "/api/agents") return [];
+  if (path.endsWith("/console")) return { text: "" };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+
+async function card(state) {
+  deps.api = apiFor(mk(state));
+  const root = document.createElement("div");
+  const view = agentView(deps, { harness: "my agent", root });
+  await view.load();
+  return root.querySelector(".agent-hosterr");
+}
+
+const live = await card("running");
+if (!live) throw new Error("a flaky model server is not shown while the run works");
+if (!live.textContent.includes("model server") || !live.textContent.includes("503") ||
+  !live.textContent.includes("9 times") || !live.textContent.includes("keeps trying")) {
+  throw new Error("the running line is wrong: " + live.textContent);
+}
+
+const done = await card("succeeded");
+if (!done) throw new Error("the finished run does not still show the streak it ended on");
+if (!done.textContent.includes("when the run ended")) {
+  throw new Error("a finished run must not say keeps trying: " + done.textContent);
+}
+
+// Nothing in trouble shows nothing.
+deps.api = apiFor({ runner: "local", id: "job-1", harness: "my agent", state: "running", session: false, model: "m" });
+const clean = document.createElement("div");
+await agentView(deps, { harness: "my agent", root: clean }).load();
+if (clean.querySelector(".agent-hosterr")) throw new Error("a healthy run wears a host-error line");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
 // TestRecordViewHeadsItsFilesArtifacts pins the wording: what a run hands back
 // is its Artifacts, not "Results" - the same word the rest of the app and the
 // docs use for the files an agent produced.

@@ -1598,6 +1598,11 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
    the whole name in its title. min-width: 0 lets a grid item shrink below
    its content, which is what lets the ellipsis bite. */
 .agent-kv .agent-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A model server answering badly, in the warning colour, under the session card
+   and in a live session's log. It says why a run looks stuck. */
+.agent-hosterr { margin-top: 8px; color: var(--warn); font-size: 0.85rem; }
+.agent-hosterr p { margin: 2px 0; }
+.session-hosterr { margin: 4px 0; color: var(--warn); }
 .agent-budget-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .agent-bar { height: 6px; border-radius: 4px; background: var(--border); overflow: hidden;
   margin: 6px 0 4px; }

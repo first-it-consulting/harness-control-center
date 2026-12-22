@@ -10,6 +10,11 @@ import { TERMINAL } from "./states.js";
 import { renderMarkdown } from "./markdown.js";
 import { ask, endNowLabel, endTurnChoice } from "./ask.js";
 import { harnessLabel, moneyFixed, numEngine } from "./format.js";
+import { hostErrorSentences } from "./hosterrors.js";
+
+// The states a live session can be in, so the host-error line ends "the agent
+// keeps trying" rather than "when the run ended".
+const SESSION_LIVE = new Set(["queued", "provisioning", "starting", "running", "waiting", "awaiting_approval"]);
 
 // The row a person's words wear: the body face and the "You" label, no
 // clock - a console line carries none, and the run's prompt has no moment
@@ -325,6 +330,11 @@ export function sessionView(deps, jobPath, job, opts) {
       }
     } else {
       kids.push(...events.map(row));
+    }
+    // A flaky model server (503s, a rejected key) says so here too, so a live
+    // session is not just a silent spinner with no reason.
+    for (const s of hostErrorSentences(job.hostErrors, SESSION_LIVE.has(state))) {
+      kids.push(h("p", { class: "session-hosterr", "aria-live": "polite" }, s));
     }
     log.replaceChildren(...kids);
     if (nearBottom) log.scrollTop = log.scrollHeight;
