@@ -1047,6 +1047,11 @@ func TestBudgetStopsTheJob(t *testing.T) {
 	if !strings.Contains(j.Error, "budget exceeded: used 1000 of 1000 tokens") {
 		t.Errorf("error = %q", j.Error)
 	}
+	// The money and token stop says which kind of limit it hit, so the pill
+	// and the turn limit's do not have to share a word.
+	if j.Limit != "budget" {
+		t.Errorf("limit = %q, want budget", j.Limit)
+	}
 	if j.Usage == nil || j.Usage.CostUSD <= 0 {
 		t.Errorf("final usage = %+v", j.Usage)
 	}
@@ -1720,6 +1725,11 @@ func TestTurnLimitStopsReadAsALimit(t *testing.T) {
 		want := "stopped after " + tt.turns + ", the limit this agent has. Raise Max turns in Settings if it needs more."
 		if j.Error != want {
 			t.Errorf("maxTurns %s: error = %q, want %q", tt.n, j.Error, want)
+		}
+		// The pill reads the kind of limit off the job, never the reason's
+		// words: a turn limit must not wear "ran out of budget".
+		if j.Limit != "turns" {
+			t.Errorf("maxTurns %s: limit = %q, want turns", tt.n, j.Limit)
 		}
 		_ = r.Shutdown(context.Background())
 	}

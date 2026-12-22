@@ -25,7 +25,13 @@ const PLAIN = {
   not_run: "not run yet",
 };
 
-export function plainState(state) {
+// plainState says a state the way you would say it to someone over your
+// shoulder. limit is the kind of limit the run hit, as the job carries it
+// ("turns" or "budget"); it only refines over_budget, and a job from a
+// runner that carries none keeps the word it has always had. The kind is
+// read off the job, never parsed out of the reason.
+export function plainState(state, limit) {
+  if (state === "over_budget" && limit === "turns") return "reached its turn limit";
   return PLAIN[state] || state;
 }
 
@@ -112,7 +118,13 @@ const PAIRS = [
 
 const WHY = new Map(PAIRS);
 
-export function why(token) {
+// why is the sentence behind a badge. limit refines over_budget the way
+// plainState does, so a pill that says "reached its turn limit" cannot wear
+// a tooltip about money and tokens.
+export function why(token, limit) {
+  if (token === "over_budget" && limit === "turns") {
+    return "It reached the number of agent turns its harness allows.";
+  }
   return WHY.get(token) || "";
 }
 

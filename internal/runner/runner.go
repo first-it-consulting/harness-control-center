@@ -934,6 +934,7 @@ func (r *Runner) execute(j *job) {
 			if n == 1 {
 				turns = "1 agent turn"
 			}
+			r.setLimit(j, "turns")
 			r.transition(j, StateOverBudget, "stopped after "+turns+
 				", the limit this agent has. Raise Max turns in Settings if it needs more.")
 			return
@@ -957,6 +958,7 @@ func (r *Runner) execute(j *job) {
 	case res.Outcome == sandbox.OutcomeTimedOut:
 		r.transition(j, StateTimedOut, fmt.Sprintf("stopped after %s", j.spec.Timeout))
 	case res.Outcome == sandbox.OutcomeKilled && r.overBudgetReason(j) != "":
+		r.setLimit(j, "budget")
 		r.transition(j, StateOverBudget, "budget exceeded: "+r.overBudgetReason(j))
 	case res.Outcome == sandbox.OutcomeKilled && parentEnded(j):
 		r.transition(j, StateCancelled, "stopped: its parent agent ended")
@@ -965,6 +967,14 @@ func (r *Runner) execute(j *job) {
 	default:
 		r.transition(j, StateFailed, "sandbox reported "+res.Outcome.String())
 	}
+}
+
+// setLimit says which kind of limit a job hit, before it moves to the state
+// that says it stopped. Under the lock, like every other write to a job.
+func (r *Runner) setLimit(j *job, limit string) {
+	r.mu.Lock()
+	j.Limit = limit
+	r.mu.Unlock()
 }
 
 func (r *Runner) transition(j *job, to State, msg string) {

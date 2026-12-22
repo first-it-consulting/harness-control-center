@@ -18360,3 +18360,20 @@ if (!root.textContent.includes("Nothing is running right now.")) throw new Error
 if (!root.textContent.includes("finished-one")) throw new Error("the recent list lost the finished run");
 console.log("OK");
 `
+
+// TestPlainStateNamesTheLimit: a run that stopped at a limit says which one.
+// The kind of limit rides on the job, so the words never come from parsing
+// the reason, and a job from a runner that carries no kind keeps the word
+// it has always had.
+func TestPlainStateNamesTheLimit(t *testing.T) {
+	runViewTest(t, `
+import { plainState, why } from "__states__";
+if (plainState("over_budget", "turns") !== "reached its turn limit") throw new Error("turns: " + plainState("over_budget", "turns"));
+if (plainState("over_budget", "budget") !== "ran out of budget") throw new Error("budget: " + plainState("over_budget", "budget"));
+if (plainState("over_budget") !== "ran out of budget") throw new Error("an older runner lost its word: " + plainState("over_budget"));
+if (plainState("timed_out", "turns") !== "ran out of time") throw new Error("the kind leaked into another state: " + plainState("timed_out", "turns"));
+if (why("over_budget", "turns") !== "It reached the number of agent turns its harness allows.") throw new Error("the tooltip still talks about money: " + why("over_budget", "turns"));
+if (why("over_budget") !== "It reached the money or tokens its agent allows.") throw new Error("the budget tooltip changed: " + why("over_budget"));
+console.log("OK");
+`, map[string]string{"states": "states.js"})
+}
