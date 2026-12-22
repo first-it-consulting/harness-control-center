@@ -437,6 +437,9 @@ export function homeView(deps, opts) {
   // Start joins Edit details only once something can actually run: a button
   // that cannot do anything is not an offer, it is a trap.
   const actions = h("div", { class: "home-actions" }, edit);
+  // What is missing before an agent can start, on a line of its own: a chip
+  // holds a choice, and a whole sentence pressed into one runs into its edges.
+  const note = h("p", { class: "home-note" });
 
   // The hero is one panel, as the mockup has it: the question, the sentence
   // that explains it, and one bordered box holding the textarea, the choices
@@ -446,6 +449,7 @@ export function homeView(deps, opts) {
     box,
     h("div", { class: "home-box-sep", "aria-hidden": "true" }),
     chips,
+    note,
     actions);
   // The blocks stack with the mockup's 20px between them. The page container
   // (#view) already spaces its own children that way, but Home is wrapped in
@@ -554,8 +558,10 @@ export function homeView(deps, opts) {
         ? h("span", { class: "chip chip-runner" },
           h("span", { class: "chip-label" }, "Runs on"),
           h("span", { class: "muted" }, "the runners could not be read"))
-        : choice("runner", "Runs on", runnerSel, caret()),
-      choice("provider", "Model connection", provSel, caret()),
+        : runners.length ? choice("runner", "Runs on", runnerSel, caret()) : null,
+      // A choice with nothing in it is not offered; the line below says what
+      // to do about it.
+      providers.length ? choice("provider", "Model connection", provSel, caret()) : null,
       // The mockup's order in every chip: the label, the name, the host in
       // small muted words, and the caret last - the caret is the end of the
       // sentence, never a word in the middle of it.
@@ -563,9 +569,7 @@ export function homeView(deps, opts) {
         ? choice("model", "Model", modelBtn, modelPop,
           host ? h("span", { class: "chip-host muted" }, "on " + host) : null,
           ...modelExtras(), caret())
-        : h("span", { class: "chip chip-model" },
-          h("span", { class: "chip-label" }, "Model"),
-          ...modelHint()),
+        : null,
       choice("when", "When", whenBtn, whenPop, cronBox, caret()),
       // Home's agent gets no tools: the chip says so in plain words, like
       // every other chip value, and one press opens the form, where tools
@@ -578,7 +582,13 @@ export function homeView(deps, opts) {
       }, h("span", { class: "chip-label" }, "Tools"), h("span", { class: "chip-value" }, "none"), caret()),
     ];
     actions.replaceChildren(edit, ...(models.length > 0 ? [create] : []));
-    chips.replaceChildren(...blocks);
+    chips.replaceChildren(...blocks.filter(Boolean));
+    const missing = [
+      ...(!runnersFailed && !runners.length ? ["No runner is set up yet. ", h("a", { href: "#/runners" }, "Add one on the Runners page"), ". "] : []),
+      ...(models.length ? [] : modelHint()),
+    ];
+    note.hidden = !missing.length;
+    note.replaceChildren(...missing);
   }
 
   // cardHead is a card's header, as the mockup has it: the words in caps on
@@ -843,17 +853,18 @@ export function homeView(deps, opts) {
   function modelHint() {
     const form = h("a", { href: "#/new" }, "write the agent in the form");
     if (providersFailed) {
-      return ["The model connections could not be read, so no model can be chosen. "
-        + "The settings page says what is wrong with them."];
+      return ["The model connections could not be read, so no model can be chosen. ",
+        h("a", { href: "#/models" }, "The Models page"), " says what is wrong with them."];
     }
     if (providers.length === 0) {
-      return ["No model connection is set up yet. Add one under Settings, or ", form, " instead."];
+      return ["No model connection is set up yet. ", h("a", { href: "#/models" }, "Add one on the Models page"), ", or ", form, "."];
     }
     if (providers.length > 1) {
-      return ["This connection did not list its models, so nothing can be chosen. Pick ",
-        h("em", {}, "another connection"), " above, or ", form, " instead."];
+      return ["This connection did not list its models, so none can be chosen. Pick ",
+        h("em", {}, "another connection"), " above, or ", form, "."];
     }
-    return ["This connection did not list its models, so nothing can be chosen. ", form, " instead."];
+    return ["This connection did not list its models, so none can be chosen. ",
+      h("a", { href: "#/models" }, "Check it on the Models page"), ", or ", form, "."];
   }
 
   function chosenProvider() {

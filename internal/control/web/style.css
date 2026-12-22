@@ -1990,7 +1990,9 @@ a.agents-open {
   justify-content: flex-end;
   gap: 0.5rem;
   margin: 0;
+  padding: 10px 12px 12px;
 }
+.home-note { margin: 0; padding: 10px 14px 0; font-size: 13px; color: var(--muted); }
 
 /* The Start button wears the mockup's play glyph beside its word. */
 .home-create { display: inline-flex; align-items: center; gap: 0.4rem; }

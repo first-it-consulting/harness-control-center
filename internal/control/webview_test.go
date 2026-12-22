@@ -8776,9 +8776,10 @@ await view4.load();
 if (all(root4, "home-create").length !== 0) {
   throw new Error("Create agent is offered with no connection to run on");
 }
-if (!hasText(root4, "Settings")) {
+if (!hasText(root4, "Add one on the Models page") || !(function f(n) { return (n.childNodes || []).some((c) => (c.tagName === "a" && c.getAttribute("href") === "#/models") || f(c)); })(root4)) {
   throw new Error("no connection does not say where to add one: " + root4.textContent.slice(0, 240));
 }
+if (hasText(root4, "Model connection")) throw new Error("an empty choice of connections is still offered");
 if (!hasText(root4, "form")) throw new Error("there is no way to the form: " + root4.textContent.slice(0, 200));
 mode = "noModels";
 const root5 = document.createElement("div");
