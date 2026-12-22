@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -313,6 +314,27 @@ func (c *Client) HarnessUpdate(ctx context.Context, image, version, integrity, a
 		return err
 	}
 	return c.do(ctx, http.MethodPost, "/v1/harness-update", bytes.NewReader(body), nil)
+}
+
+// KeptImages lists the images the runner keeps on disk for image: the live
+// one and the previous one, each with the version its manifest names, the
+// moment its directory was written and the bytes it holds.
+func (c *Client) KeptImages(ctx context.Context, image string) ([]runner.KeptImage, error) {
+	var out []runner.KeptImage
+	err := c.do(ctx, http.MethodGet, "/v1/images/"+url.PathEscape(image)+"/kept", nil, &out)
+	return out, err
+}
+
+// DeleteKeptImage removes the kept image a version names and returns the
+// bytes the delete freed. by names whoever asked; it reaches the runner's
+// update log as a name and nothing else.
+func (c *Client) DeleteKeptImage(ctx context.Context, image, version, by string) (int64, error) {
+	var out struct {
+		Freed int64 `json:"freed"`
+	}
+	err := c.do(ctx, http.MethodDelete,
+		"/v1/images/"+url.PathEscape(image)+"/kept/"+url.PathEscape(version)+"?by="+url.QueryEscape(by), nil, &out)
+	return out.Freed, err
 }
 
 // ImageHold holds new jobs for an image on the runner: they queue while the

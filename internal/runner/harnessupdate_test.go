@@ -1033,3 +1033,113 @@ func TestHarnessUpdateEventsSurviveARestart(t *testing.T) {
 		t.Fatalf("the runner reports %q, not the said architecture", got)
 	}
 }
+
+// The kept images a runner lists and deletes come from its provider's disk
+// callbacks: a runner without them refuses, like the update door.
+func TestKeptImagesWithoutCallbacks(t *testing.T) {
+	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{"claude-code"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	if _, err := r.KeptImages("claude-code"); !errors.Is(err, ErrNoHarnessBuilder) {
+		t.Fatalf("listing kept images answered %v, not ErrNoHarnessBuilder", err)
+	}
+	if _, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner"); !errors.Is(err, ErrNoHarnessBuilder) {
+		t.Fatalf("deleting a kept image answered %v, not ErrNoHarnessBuilder", err)
+	}
+}
+
+// A delete goes to the provider's disk and into the update log: the log says
+// which version went and how much space the delete freed, in the words a
+// person reads.
+func TestKeptImagesAndDelete(t *testing.T) {
+	r, err := New(Config{
+		Provider: &fakeProvider{},
+		Images:   []string{"claude-code"},
+		HarnessKept: func(image string) ([]KeptImage, error) {
+			if image != "claude-code" {
+				return nil, errors.New("the list asked for " + image)
+			}
+			return []KeptImage{{Version: "2.1.355", Current: true}, {Version: "2.1.353"}}, nil
+		},
+		HarnessDeleteKept: func(image, version string) (int64, error) {
+			if image != "claude-code" || version != "2.1.353" {
+				return 0, errors.New("the delete named " + image + " " + version)
+			}
+			return 1_200_000_000, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+
+	kept, err := r.KeptImages("claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 2 || !kept[0].Current || kept[1].Version != "2.1.353" {
+		t.Fatalf("the kept list is wrong: %+v", kept)
+	}
+	freed, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed != 1_200_000_000 {
+		t.Fatalf("the delete freed %d bytes", freed)
+	}
+	events := r.harnessUpdateEvents()
+	if len(events) != 1 {
+		t.Fatalf("the update log holds %d events, want 1", len(events))
+	}
+	e := events[0]
+	if e.State != "deleted" || e.To != "2.1.353" || e.By != "owner" || e.Reason != "freed 1.2 GB" {
+		t.Fatalf("the log line is wrong: %+v", e)
+	}
+}
+
+// A build rotates the previous image, so a delete under a build in flight
+// pulls the directory out from under the swap: it is refused while one runs.
+func TestDeleteKeptImageRefusesWhileBuilding(t *testing.T) {
+	gate := make(chan updateResult, 1)
+	started := make(chan struct{})
+	r, err := New(Config{
+		Provider: &fakeProvider{},
+		Images:   []string{"claude-code"},
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			close(started)
+			res := <-gate
+			return res.entries, "staging", res.err
+		},
+		HarnessSwap:       func(string, string) error { return nil },
+		HarnessDeleteKept: func(string, string) (int64, error) { return 1, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	if err := r.StartHarnessUpdate("claude-code", "2.1.353", sum353, "", false); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if _, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner"); !errors.Is(err, ErrAlreadyBuilding) {
+		t.Fatalf("the delete while a build runs answered %v, not ErrAlreadyBuilding", err)
+	}
+	gate <- updateResult{}
+	for i := 0; i < 100 && r.harnessUpdates()["claude-code"].State == HarnessUpdateBuilding; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+}

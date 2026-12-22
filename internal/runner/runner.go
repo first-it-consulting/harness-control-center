@@ -80,6 +80,13 @@ type Config struct {
 	// keeps images on disk answers it, vz and Firecracker alike: both keep
 	// <image>.prev after a swap.
 	HarnessPrev func(image string) (string, bool)
+	// HarnessKept lists the images a runner keeps on disk for one harness
+	// (the live one and the previous one); HarnessDeleteKept removes the
+	// kept image a version names and returns the bytes it freed. Both are
+	// wired only where images live on disk; without them the kept door
+	// answers 501, like the update door.
+	HarnessKept       func(image string) ([]KeptImage, error)
+	HarnessDeleteKept func(image, version string) (int64, error)
 	// HarnessUpdateEvents receives every state change of every update:
 	// tests read the states off it instead of polling the status.
 	HarnessUpdateEvents chan HarnessUpdate

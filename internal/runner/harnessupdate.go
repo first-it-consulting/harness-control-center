@@ -53,6 +53,9 @@ const (
 	HarnessUpdateWaiting  = "waiting"
 	HarnessUpdateReady    = "ready"
 	HarnessUpdateFailed   = "failed"
+	// HarnessUpdateDeleted is not an update's end but the update log's:
+	// the line a delete of a kept image leaves behind.
+	HarnessUpdateDeleted = "deleted"
 )
 
 // updatePoll is how often the swap looks for the last job that still
@@ -559,6 +562,68 @@ func (r *Runner) harnessUpdateEvents() []HarnessUpdateEvent {
 	r.updateMu.RLock()
 	defer r.updateMu.RUnlock()
 	return slices.Clone(r.updateEvents)
+}
+
+// KeptImages lists the images this runner keeps on disk for image: the live
+// one and the previous one. A runner whose provider keeps no images on disk
+// answers ErrNoHarnessBuilder, like the update door.
+func (r *Runner) KeptImages(image string) ([]KeptImage, error) {
+	if r.cfg.HarnessKept == nil {
+		return nil, ErrNoHarnessBuilder
+	}
+	if !slices.Contains(r.cfg.Images, image) {
+		return nil, ErrUnknownImage
+	}
+	return r.cfg.HarnessKept(image)
+}
+
+// DeleteKeptImage removes one kept image and writes it to the update log:
+// the log says which version went and how much space the delete freed. A
+// build in flight for the image is refused - a build rotates the previous
+// image, so deleting under one pulls the directory out from under the swap.
+func (r *Runner) DeleteKeptImage(image, version, by string) (int64, error) {
+	if r.cfg.HarnessDeleteKept == nil {
+		return 0, ErrNoHarnessBuilder
+	}
+	if !slices.Contains(r.cfg.Images, image) {
+		return 0, ErrUnknownImage
+	}
+	r.updateMu.RLock()
+	st := r.updates[image]
+	r.updateMu.RUnlock()
+	if st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting {
+		return 0, ErrAlreadyBuilding
+	}
+	freed, err := r.cfg.HarnessDeleteKept(image, version)
+	if err != nil {
+		return 0, err
+	}
+	r.updateMu.Lock()
+	r.recordUpdateLocked(HarnessUpdateEvent{
+		At:     time.Now(),
+		By:     by,
+		Image:  image,
+		To:     version,
+		State:  HarnessUpdateDeleted,
+		Reason: "freed " + humanBytes(freed),
+	})
+	r.updateMu.Unlock()
+	return freed, nil
+}
+
+// humanBytes is a size in the words a person reads: one decimal and a unit,
+// thousands apart. It names what a delete freed, never a raw byte count.
+func humanBytes(n int64) string {
+	const unit = 1000
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for x := n / unit; x >= unit && exp < 4; x /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "kMGTPE"[exp])
 }
 
 // imageHolds returns the images held right now, with their leases, for the
