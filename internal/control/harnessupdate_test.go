@@ -581,6 +581,57 @@ func TestHarnessUpdateRollbackWithoutAVersion(t *testing.T) {
 	}
 }
 
+// A rebuild builds the version the image already carries: an image change
+// (the effort and max-turns init) needs the same version built again, and
+// the runner keeps the current image as .prev. The Control Center sends the
+// installed version and the integrity the registry names for it - never the
+// newest release's - and the runner's door hears "update", because it knows
+// no third action.
+func TestHarnessUpdateRebuildsTheInstalledVersion(t *testing.T) {
+	srv := httptestServer(t, updatePackument)
+	pointRegistry(t, srv.URL+"/")
+
+	ts := newTestServer(t)
+	built := make(chan string, 1)
+	sock := startRunnerTuned(t, func(c runner.Config) runner.Config {
+		c.HarnessBuilder = func(_, version, integrity string, rollback bool) ([]runner.HarnessVersion, string, error) {
+			select {
+			case built <- version + " " + integrity + " rollback=" + strconv.FormatBool(rollback):
+			default:
+			}
+			return []runner.HarnessVersion{{Name: "claude-code", Version: version}}, "staging", nil
+		}
+		c.HarnessSwap = func(string, string) error { return nil }
+		c.Harnesses = map[string][]runner.HarnessVersion{"claude-code": {{Name: "claude-code", Version: "2.1.353"}}}
+		return c
+	})
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "mac", Socket: sock}, nil)
+
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "mac", "action": "rebuild"}, &out); code != http.StatusAccepted {
+		t.Fatalf("rebuild: %d %v", code, out)
+	}
+	if out["version"] != "2.1.353" {
+		t.Errorf("the rebuild names %v, want the version the runner carries", out["version"])
+	}
+	select {
+	case got := <-built:
+		f := strings.Split(got, " ")
+		if len(f) != 3 || f[0] != "2.1.353" || f[2] != "rollback=false" {
+			t.Errorf("the build ran as %q, want the installed version and no rollback", got)
+		}
+		if len(f) == 3 && f[1] != oldSum {
+			t.Errorf("the build ran with %q, want the integrity the registry names for 2.1.353", f[1])
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rebuild never reached the builder")
+	}
+	// An action that is not one of the three is refused, not passed on.
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "mac", "action": "rebuild-later"}, &out); code != http.StatusBadRequest {
+		t.Errorf("an unknown action answered %d, want 400", code)
+	}
+}
+
 func TestRegistryIntegrityFor(t *testing.T) {
 	srv := httptestServer(t, updatePackument)
 	pointRegistry(t, srv.URL+"/")

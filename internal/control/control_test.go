@@ -793,11 +793,11 @@ func pinnedMember(target string) string {
 		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  supervisor: boss\n" + line
 }
 
-// pinnedBoss is a supervisor "boss" that watches its members, on the target
-// it is given.
-func pinnedBoss(target string) string {
+// pinnedBoss is the supervisor "boss" that watches its members, pinned to the
+// local runner p1.
+func pinnedBoss() string {
 	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss, description: the boss}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
-		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: " + target + "\n  supervise: {maxStarts: 2}\n"
+		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: local:p1\n  supervise: {maxStarts: 2}\n"
 }
 
 // A supervisor whose member is pinned to another local runner is refused at
@@ -814,7 +814,7 @@ func TestSupervisorPins(t *testing.T) {
 	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p2", Socket: p2}, &ref); code != http.StatusCreated {
 		t.Fatalf("add p2: %d", code)
 	}
-	member, boss := pinnedMember, pinnedBoss
+	member := pinnedMember
 	put := func(yaml string) (int, map[string]any) {
 		var out map[string]any
 		code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": yaml}, &out)
@@ -825,7 +825,7 @@ func TestSupervisorPins(t *testing.T) {
 	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": member("local:p2")}, &ref); code != http.StatusOK {
 		t.Fatalf("save member: %d", code)
 	}
-	code, out := put(boss("local:p1"))
+	code, out := put(pinnedBoss())
 	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "member mem is pinned to p2, but this supervisor runs on p1") {
 		t.Errorf("save did not refuse the mismatched pins: %d %v", code, out)
 	}
@@ -835,7 +835,7 @@ func TestSupervisorPins(t *testing.T) {
 	if code, _ = put(member("local:p1")); code != http.StatusOK {
 		t.Fatalf("save member on p1: %d", code)
 	}
-	if code, _ = put(boss("local:p1")); code != http.StatusOK {
+	if code, _ = put(pinnedBoss()); code != http.StatusOK {
 		t.Fatalf("save boss on p1: %d", code)
 	}
 	bundled := ts.s.memberDoc(member("local:p1"))
@@ -849,7 +849,7 @@ func TestSupervisorPins(t *testing.T) {
 		t.Fatalf("re-pin member: %d", code)
 	}
 	var refused map[string]any
-	if c := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: boss("local:p1"), Confirmed: true}, &refused); c != http.StatusBadRequest ||
+	if c := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: pinnedBoss(), Confirmed: true}, &refused); c != http.StatusBadRequest ||
 		!strings.Contains(fmt.Sprint(refused["error"]), "member mem is pinned to p2, but this supervisor runs on p1") {
 		t.Errorf("run did not refuse the re-pinned member: %d %v", c, refused)
 	}
@@ -867,7 +867,7 @@ func TestPinnedSupervisorKeepsItsPinnedMember(t *testing.T) {
 	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: sock}, &ref); code != http.StatusCreated {
 		t.Fatalf("add runner: %d", code)
 	}
-	for _, doc := range []string{pinnedMember("local:p1"), pinnedBoss("local:p1")} {
+	for _, doc := range []string{pinnedMember("local:p1"), pinnedBoss()} {
 		if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: doc}, &ref); code != http.StatusOK {
 			t.Fatalf("save: %d %v", code, ref)
 		}
@@ -875,7 +875,7 @@ func TestPinnedSupervisorKeepsItsPinnedMember(t *testing.T) {
 	shown := []string{"mem"}
 	var started map[string]string
 	if code := ts.do(http.MethodPost, "/api/runs",
-		runRequest{Runner: "p1", YAML: pinnedBoss("local:p1"), Confirmed: true, Supervises: &shown}, &started); code != http.StatusCreated {
+		runRequest{Runner: "p1", YAML: pinnedBoss(), Confirmed: true, Supervises: &shown}, &started); code != http.StatusCreated {
 		t.Fatalf("run: %d %v", code, started)
 	}
 	if got := strings.Join(r.Supervised(started["id"]), ","); got != "mem" {

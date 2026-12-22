@@ -26,7 +26,9 @@ import (
 type harnessUpdateRequest struct {
 	// Runner is the runner to update, by its name in control.yaml.
 	Runner string `json:"runner"`
-	// Action is "update" (the newest release) or "rollback".
+	// Action is "update" (the newest release), "rollback" (the version the
+	// image carried before) or "rebuild" (the version the image carries
+	// now, built again: an image change needs the same version rebuilt).
 	Action string `json:"action"`
 }
 
@@ -69,8 +71,8 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.Action != "update" && req.Action != "rollback" {
-		writeError(w, http.StatusBadRequest, errString("the action is update or rollback"))
+	if req.Action != "update" && req.Action != "rollback" && req.Action != "rebuild" {
+		writeError(w, http.StatusBadRequest, errString("the action is update, rollback or rebuild"))
 		return
 	}
 	ref, ok := s.config().Runner(req.Runner)
@@ -110,14 +112,19 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	case req.Action == "rollback" && route == "ssh":
 		// The script swaps the image the runner carried before back into
 		// place; it needs neither a version nor an integrity.
-	case req.Action == "rollback":
+	case req.Action == "rollback" || req.Action == "rebuild":
 		if installed == "" {
-			writeError(w, http.StatusConflict, fmt.Errorf("%s reports no version for %s: it cannot say what to roll back to", ref.Name, name))
+			word := "roll back to"
+			if req.Action == "rebuild" {
+				word = "rebuild"
+			}
+			writeError(w, http.StatusConflict, fmt.Errorf("%s reports no version for %s: it cannot say what to %s", ref.Name, name, word))
 			return
 		}
 		// The runner's door takes a version and an integrity even for a
 		// rollback, and the newest release's checksum would be the wrong
-		// answer for the version the image carries.
+		// answer for the version the image carries. A rebuild names that
+		// same version: the image is built again, not moved.
 		version = installed
 	default:
 		rel, err := registryReleaseFor(pkg)
@@ -144,7 +151,13 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	// so the update names the owner: the log says who moved the image, and
 	// the UI reads the owner as "you". A call that went straight to the
 	// runner names nobody and reads "runner API".
-	if err := c.HarnessUpdate(ctx, name, version, integrity, req.Action, "owner"); err != nil {
+	// The runner's door knows two actions: a rebuild is an update of the
+	// version it is handed, so it goes as one.
+	wireAction := req.Action
+	if wireAction == "rebuild" {
+		wireAction = "update"
+	}
+	if err := c.HarnessUpdate(ctx, name, version, integrity, wireAction, "owner"); err != nil {
 		var api *runnerd.APIError
 		// The runner's own refusal is worn as it came: 501 when it cannot
 		// build an image, 409 when an update of that image is already

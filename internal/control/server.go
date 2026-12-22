@@ -76,7 +76,7 @@ func init() {
 //	GET    /api/harnesses/{name}
 //	PUT    /api/harnesses                        save (named by its metadata.name)
 //	DELETE /api/harnesses/{name}
-//	POST   /api/harness-catalog/{name}/update    update one runner's image to the newest release, or roll it back: {"runner": name, "action": "update"|"rollback"}
+//	POST   /api/harness-catalog/{name}/update    update one runner's image to the newest release, roll it back, or rebuild the version it carries: {"runner": name, "action": "update"|"rollback"|"rebuild"}
 //	GET    /api/runners/{runner}/credentials     the credentials it can broker, without secrets
 //	PUT    /api/runners/{runner}/credentials/{name}   add or change one (the secret is write-only)
 //	DELETE /api/runners/{runner}/credentials/{name}

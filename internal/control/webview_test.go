@@ -6109,22 +6109,23 @@ if (!hasText(versions, "Update log")) throw new Error("the tab has no update log
 if (!hasText(versions, "codex")) throw new Error("the update log does not name who: " + versions.textContent);
 if (!hasText(versions, "2.1.353 → 2.1.352")) throw new Error("the update log does not name the move: " + versions.textContent);
 if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
-// The update is a button in the row: the newest row wears none, the two
-// rows behind wear one each.
+// The update is the chip beside the version: the newest row and the row with
+// a build in flight wear none, the row behind wears one.
 const updateBtns = byTag(versions, "button").filter((b) => /update/i.test(b.textContent || ""));
-if (updateBtns.length !== 1) throw new Error("the rows wear " + updateBtns.length + " update buttons, not 1: the newest and the building rows wear none");
+if (updateBtns.length !== 1) throw new Error("the rows wear " + updateBtns.length + " update chips, not 1: the newest and the building rows wear none");
 menus[0].click();
 const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (newestItems.length !== 3) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 3");
-if (!newestItems[2].textContent.includes("Delete old versions…")) throw new Error("the menu has no delete: " + newestItems[2].textContent);
-if (newestItems[2].getAttribute("disabled") === null) throw new Error("the delete of a row with nothing kept is not disabled");
+if (newestItems.length !== 4) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 4");
+if (!newestItems[0].textContent.includes("Rebuild 2.1.353")) throw new Error("the menu has no rebuild of the installed version: " + newestItems[0].textContent);
+if (!newestItems[3].textContent.includes("Delete old versions…")) throw new Error("the menu has no delete: " + newestItems[3].textContent);
+if (newestItems[3].getAttribute("disabled") === null) throw new Error("the delete of a row with nothing kept is not disabled");
 // The row behind keeps an older image: its delete is live, and asking
 // names the version and the space the delete frees.
 menus[1].click();
 const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");
-if (items[2].getAttribute("disabled") !== null) throw new Error("the delete is not live on a row that keeps an older image");
-items[2].click();
+if (items.length !== 4) throw new Error("the menu wears " + items.length + " items, not 4");
+if (items[3].getAttribute("disabled") !== null) throw new Error("the delete is not live on a row that keeps an older image");
+items[3].click();
 await settle();
 const dlg = globalThis.__dialog;
 if (!dlg || !dlg.textContent.includes("2.1.309")) throw new Error("the delete does not name the version: " + (dlg && dlg.textContent));
@@ -6150,9 +6151,26 @@ const menus2 = byTag(versions, "button").filter((b) => (b.getAttribute("aria-lab
 if (updateBtns.length !== 1) throw new Error("the updating row grew an update button");
 menus2[2].click();
 const p2items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (p2items[2].getAttribute("disabled") === null) throw new Error("the updating row's delete is not disabled");
-if ((p2items[2].getAttribute("title") || "").indexOf("building") < 0) {
-  throw new Error("the updating row's delete does not say why: " + p2items[2].getAttribute("title"));
+if (p2items.length !== 4) throw new Error("the updating row's menu wears " + p2items.length + " items, not 4");
+if (p2items[0].getAttribute("disabled") === null) throw new Error("the updating row offers a rebuild while a build runs");
+if ((p2items[0].getAttribute("title") || "").indexOf("building") < 0) {
+  throw new Error("the updating row's rebuild does not say why: " + p2items[0].getAttribute("title"));
+}
+if (p2items[3].getAttribute("disabled") === null) throw new Error("the updating row's delete is not disabled");
+if ((p2items[3].getAttribute("title") || "").indexOf("building") < 0) {
+  throw new Error("the updating row's delete does not say why: " + p2items[3].getAttribute("title"));
+}
+// The rebuild builds the version the image already carries: an image change
+// needs the same version built again, and the runner keeps the current image
+// as .prev. It goes through the update door with the installed version.
+menus2[0].click();
+const ritems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (!ritems[0].textContent.includes("Rebuild 2.1.353")) throw new Error("the newest row has no rebuild: " + ritems[0].textContent);
+if (ritems[0].getAttribute("disabled") !== null) throw new Error("the rebuild of an idle row is not live");
+ritems[0].click();
+await settle();
+if (!globalThis.__upd || globalThis.__upd.action !== "rebuild" || globalThis.__upd.runner !== "local") {
+  throw new Error("the rebuild asked for " + JSON.stringify(globalThis.__upd));
 }
 // The what-an-update-does box at the bottom, and the old one gone.
 if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");

@@ -777,6 +777,17 @@ export async function harnessPage(ui, name, tab0) {
           render: (v) => {
             const why = busyReason(v);
             return rowMenu(h, v.runner, [
+              // A rebuild builds the version the image already carries: an
+              // image change (the effort and max-turns init) needs the same
+              // version again, and the runner keeps the current image as
+              // .prev. It waits on a build and on running jobs like every
+              // other update, and says so on its face while it waits.
+              {
+                label: v.version ? "Rebuild " + v.version : "Rebuild (no version reported)",
+                disabled: Boolean(why) || !v.version,
+                title: why || (v.version ? "" : "the runner reports no version to rebuild"),
+                fn: () => startUpdate(v.runner, "rebuild"),
+              },
               { label: "Other version…", disabled: true },
               { label: "Show image details", fn: () => showImageDetails(v) },
               // Deleting frees an old image and never touches the one in
