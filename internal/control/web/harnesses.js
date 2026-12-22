@@ -81,6 +81,18 @@ function elapsed(at) {
   return s < 60 ? s + " s" : Math.round(s / 60) + " min";
 }
 
+// humanSize is a size in the words a person reads, as the runner's own
+// update log writes it: one decimal and a unit, thousands apart.
+function humanSize(n) {
+  const bytes = Number(n) || 0;
+  if (bytes < 1000) return bytes + " B";
+  const units = ["kB", "MB", "GB", "TB"];
+  let v = bytes;
+  let i = -1;
+  do { v /= 1000; i++; } while (v >= 1000 && i < units.length - 1);
+  return v.toFixed(1) + " " + units[i];
+}
+
 function newerThan(a, b) {
   const pa = String(a).split(".").map(Number);
   const pb = String(b).split(".").map(Number);
@@ -510,6 +522,104 @@ export async function harnessPage(ui, name, tab0) {
       dialog.showModal();
     };
 
+    // The older versions under a runner row: asked of the runner when the
+    // row is opened and kept per runner, so the two-second poll never
+    // re-asks. A runner that keeps no images over its API answers an error
+    // and the row wears that instead of a list.
+    const keptOf = (v) => (page.kept || {})[v.runner];
+    const keptOpen = (v) => Boolean((page.openKept || {})[v.runner]);
+    const fetchKept = (v) => {
+      page.kept = page.kept || {};
+      page.kept[v.runner] = { loading: true };
+      api("GET", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) + "/kept")
+        .then((list) => { page.kept[v.runner] = { list: list || [] }; paintVersions(); })
+        .catch((err) => { page.kept[v.runner] = { err: String((err && err.message) || err) }; paintVersions(); });
+    };
+    const toggleKept = (v) => {
+      page.openKept = page.openKept || {};
+      page.openKept[v.runner] = !keptOpen(v);
+      if (page.openKept[v.runner] && !keptOf(v)) fetchKept(v);
+      paintVersions();
+    };
+    // The status of the runner a row names: what says whether a job runs
+    // and whether a build is in flight, the two things a delete waits for.
+    const statusOf = (v) => {
+      const r = runners.find((x) => x.name === v.runner);
+      return (r && r.status) || {};
+    };
+    const busyReason = (v) => {
+      const st = statusOf(v);
+      const u = updateOf(v) || {};
+      if (u.state === "building" || u.state === "waiting") return "an update is building";
+      if (st.running > 0) return "a job is running";
+      return "";
+    };
+    const olderKept = (v) => {
+      const k = keptOf(v);
+      return k && k.list ? k.list.filter((x) => !x.current) : [];
+    };
+    const deleteKept = (v, x) => {
+      api("DELETE", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) +
+        "/kept/" + encodeURIComponent(x.version))
+        .then(async () => {
+          // The runner's own truth moved: re-read it, and forget the cached
+          // list so the row asks again.
+          delete (page.kept || {})[v.runner];
+          page.runners = await api("GET", "/api/runners").catch(() => page.runners);
+          paintVersions();
+        })
+        .catch((err) => say(String((err && err.message) || err)));
+    };
+    // A delete asks plainly, and names the version and the space it frees:
+    // the image in use stays, and the roll back to the deleted one is gone.
+    const confirmDelete = (v, olds) => {
+      const dialog = typeof document.getElementById === "function" ? document.getElementById("dialog") : null;
+      if (!dialog || typeof dialog.showModal !== "function") return;
+      const freed = olds.reduce((n, x) => n + (x.size || 0), 0);
+      set(dialog,
+        h("div", { class: "form-stack" },
+          h("h2", {}, olds.length === 1 ? "Delete " + (olds[0].version || "the older image") + "?" : "Delete the older versions?"),
+          h("p", {}, olds.map((x) => (x.version || "(no version)") + " (" + humanSize(x.size) + ")").join(", ") +
+            " - the runner frees " + humanSize(freed) + ". The image in use stays; the roll back to " +
+            (olds.length === 1 ? "it" : "them") + " is gone."),
+          h("div", { class: "actions" },
+            h("button", {
+              type: "button", class: "button danger",
+              onclick: () => { dialog.close(); olds.forEach((x) => deleteKept(v, x)); },
+            }, "Delete and free " + humanSize(freed)),
+            h("button", { type: "button", onclick: () => dialog.close() }, "Keep"))));
+      dialog.showModal();
+    };
+    const deleteOldVersions = (v) => {
+      const ask = () => {
+        const olds = olderKept(v);
+        if (olds.length) confirmDelete(v, olds);
+      };
+      if (keptOf(v)) ask();
+      else {
+        page.kept = page.kept || {};
+        page.kept[v.runner] = { loading: true };
+        api("GET", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) + "/kept")
+          .then((list) => { page.kept[v.runner] = { list: list || [] }; ask(); })
+          .catch((err) => say(String((err && err.message) || err)));
+      }
+    };
+
+    // The expanded row: one line per kept older image - its version, its
+    // date and its size - with the roll back and the red delete beside it.
+    const keptPanel = (v) => {
+      const k = keptOf(v);
+      if (!k || k.loading) return h("span", { class: "muted small" }, "Asking the runner what it keeps…");
+      if (k.err) return h("span", { class: "muted small" }, k.err);
+      const olds = (k.list || []).filter((x) => !x.current);
+      if (!olds.length) return h("span", { class: "muted small" }, "No older image is kept.");
+      return h("div", { class: "kept-stack" }, olds.map((x) => h("div", { class: "kept-line" },
+        h("b", {}, x.version || "(no version)"),
+        h("span", { class: "muted small" }, fmtAt(x.builtAt) + " · " + humanSize(x.size)),
+        h("button", { type: "button", class: "button small", onclick: () => startUpdate(v.runner, "rollback") }, "Roll back"),
+        h("button", { type: "button", class: "button small danger", onclick: () => confirmDelete(v, [x]) }, "Delete"))));
+    };
+
     const table = listTable(h, {
       chrome: false,
       columns: [
@@ -517,22 +627,46 @@ export async function harnessPage(ui, name, tab0) {
           key: "runner",
           label: "Runner",
           render: (v) => h("div", {}, h("b", {}, v.runner),
-            kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null),
+            kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null,
+            // The older versions live under the row behind this toggle: the
+            // count is what the runner says it keeps beside the live one.
+            v.prev ? h("div", {}, h("button", {
+              type: "button", class: "link-button small", "aria-expanded": keptOpen(v) ? "true" : "false",
+              onclick: () => toggleKept(v),
+            }, (keptOpen(v) ? "▾ " : "▸ ") + "1 older version")) : null),
         },
         {
           key: "version",
           label: "Installed",
           // An image built before versions were recorded has no version to
-          // show: the page says so, and the menu offers the update that
-          // gives it one.
+          // show: the page says so, and the Update column offers the update
+          // that gives it one.
           render: (v) => v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
+        },
+        {
+          key: "update",
+          label: "Update",
+          // The update is a button in the row, not a word behind the dots:
+          // a runner that is behind wears the button that catches up, a
+          // current one wears "newest" in muted text, and a build in flight
+          // wears nothing - the State column says so.
+          render: (v) => {
+            const u = updateOf(v) || {};
+            if (u.state === "building" || u.state === "waiting") return null;
+            if (v.version && v.version === newest) return h("span", { class: "muted" }, "newest");
+            return h("button", {
+              type: "button", class: "risk medium update-pill pill-hit",
+              title: "Update to " + (newest || "the newest release"),
+              onclick: () => startUpdate(v.runner),
+            }, u.state === "failed" ? " retry update" : "↑ update");
+          },
         },
         {
           key: "state",
           label: "State",
           render: (v) => {
-            // An update in flight or its last result wears its own word
-            // and reason; the pills of the installed version come after.
+            // One short line: the pill, then the phase or the reason on a
+            // muted line under it, then the bar. Never one long line.
             const u = updateOf(v);
             if (u && u.state === "building") {
               // A build wears its phase and how long it has run: a stalled
@@ -540,19 +674,18 @@ export async function harnessPage(ui, name, tab0) {
               // first minute counts in seconds, so the page visibly moves.
               // A thin bar slides under it so a long build reads as moving.
               return h("div", { class: "update-build" },
-                h("div", {}, pill(h, "building", "warn"),
-                  u.phase ? h("span", { class: "muted small" }, " · " + u.phase) : null,
-                  h("span", { class: "muted small" }, " · " + elapsed(u.at))),
+                h("div", {}, pill(h, "building", "warn")),
+                h("div", { class: "muted small" },
+                  (u.phase ? u.phase + " · " : "") + elapsed(u.at)),
                 h("div", { class: "update-bar", "aria-hidden": "true" }, h("span", {})));
             }
             if (u && u.state !== "ready") {
               // A failed update also wears how much the build had already
               // fetched: that is the number that decides a retry.
               return h("div", {}, pill(h, u.state, u.state === "failed" ? "bad" : "warn"),
-                u.detail ? h("span", { class: "muted small" }, " " + u.detail) : null,
-                u.state === "failed" && u.cached
-                  ? h("span", { class: "muted small" }, " · " + u.cached.replace(/^cache: /, ""))
-                  : null);
+                h("div", { class: "muted small" },
+                  [u.detail, u.state === "failed" && u.cached ? u.cached.replace(/^cache: /, "") : ""]
+                    .filter(Boolean).join(" · ")));
             }
             // A row with no version of its own is never the newest: an
             // update is what gives it one.
@@ -563,29 +696,27 @@ export async function harnessPage(ui, name, tab0) {
         {
           key: "act",
           label: "",
-          render: (v) => rowMenu(h, v.runner, [
-            // A failed update is retried with the call that started it, in
-            // place of "Update to": the version and the integrity are the
-            // registry's, so the retry asks for the release it still names.
-            ...((updateOf(v) || {}).state === "failed"
-              ? [{ label: "Retry update", fn: () => startUpdate(v.runner) }]
-              // No update to offer on a runner that already has the newest.
-              // A row with no version of its own (an image built before
-              // versions were recorded) is never the newest, so it always
-              // offers one: named with the registry's newest when the
-              // registry answered, unnamed when it did not.
-              : !v.version
-                ? [{ label: newest ? "↑ Update to " + newest : "↑ Update", fn: () => startUpdate(v.runner) }]
-                : v.version === newest ? [] : [{ label: "↑ Update to " + newest, fn: () => startUpdate(v.runner) }]),
-            // A roll back only where the runner keeps a previous image,
-            // and it names the version that one carries.
-            ...(v.prev ? [{ label: "Roll back to " + v.prev, fn: () => startUpdate(v.runner, "rollback") }] : []),
-            { label: "Other version…", disabled: true },
-            { label: "Show image details", fn: () => showImageDetails(v) },
-          ], { bordered: true }),
+          render: (v) => {
+            const why = busyReason(v);
+            return rowMenu(h, v.runner, [
+              { label: "Other version…", disabled: true },
+              { label: "Show image details", fn: () => showImageDetails(v) },
+              // Deleting frees an old image and never touches the one in
+              // use: it waits for a job and a build to end, and says so on
+              // its face while it waits.
+              {
+                label: v.prev ? "Delete old versions…" : "Delete old versions… (none kept)",
+                danger: true,
+                disabled: Boolean(why) || !v.prev,
+                title: why || (v.prev ? "" : "no older version is kept"),
+                fn: () => deleteOldVersions(v),
+              },
+            ], { bordered: true });
+          },
         },
       ],
       rows: vs,
+      subrow: (v) => (keptOpen(v) ? keptPanel(v) : null),
       empty: "No runner reports this harness yet.",
     });
     // The update log: what the runners remember of the updates they ran,
@@ -617,6 +748,7 @@ export async function harnessPage(ui, name, tab0) {
         h("b", {}, "What an update does"),
         h("span", {}, "The runner fetches the new version, checks its checksum and builds a fresh sandbox image next to the old one."),
         h("span", {}, "Running jobs finish on the old version; the next run starts on the new one. The old image stays for one rollback."),
+        h("span", {}, "Deleting the older image frees its space and ends the roll back to it: a row offers one only while the image is kept."),
         h("span", {}, "Each run records the harness version it used, so you see it on the run page.")));
     // A build wears its state until the runner reports otherwise. The page
     // re-reads the runners while any update is in flight, so a build that

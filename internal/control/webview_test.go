@@ -5917,11 +5917,9 @@ if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textConte
 if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "update ready")) throw new Error("the versions tab's behind row wears no update-ready pill");
 const updMenus = byTag(versPanel, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
-updMenus[1].click();
-const updItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-const upd = updItems.find((b) => (b.textContent || "").startsWith("↑ Update to"));
-if (!upd) throw new Error("the runner behind the newest wears no Update item: " + versPanel.textContent);
-if (upd.getAttribute("disabled") !== null) throw new Error("the Update item is not live");
+const upd = byTag(versPanel, "button").find((b) => (b.textContent || "").includes("update"));
+if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
+if (upd.getAttribute("disabled") !== null) throw new Error("the Update button is not live");
 console.log("OK");
 `
 
@@ -5955,6 +5953,10 @@ const append = (el, kids) => {
     el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
   }
 };
+// The dialog the delete asks through: the stub's default answers null, and
+// a page that asks must be given one to ask into.
+const dialog = document.createElement("dialog");
+document.getElementById = (id) => (id === "dialog" ? dialog : null);
 const cat = {
   harnesses: [
     {
@@ -5977,8 +5979,14 @@ const api = async (method, path, body) => {
   ];
   if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
   if (path === "/api/harness-catalog/claude-code/update" && method === "POST") { globalThis.__upd = body; return {}; }
+  if (/^\/api\/runners\/[^/]+\/images\/[^/]+\/kept$/.test(path)) return [
+    { version: "2.1.309", size: 1200000000, builtAt: "2026-12-20T10:00:00Z" },
+    { version: "2.1.310", current: true, size: 1300000000 },
+  ];
+  if (method === "DELETE" && /\/kept\//.test(path)) { globalThis.__del = path; return { freed: 1200000000 }; }
   throw new Error("unexpected call " + method + " " + path);
 };
+globalThis.onShowModal = (d) => { globalThis.__dialog = d; };
 const ui = {
   h, api,
   set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
@@ -6029,34 +6037,57 @@ const menus = byTag(versions, "button").filter((b) => (b.getAttribute("aria-labe
 if (menus.length !== 3) throw new Error("the rows wear " + menus.length + " menus, not 3");
 // The row with a build in flight wears the phase and the minutes.
 if (!pills.some((x) => x.textContent === "building")) throw new Error("the updating row wears no building pill");
-if (!hasText(versions, "building · fetching packages · 5 min")) throw new Error("the building row does not wear phase and minutes: " + versions.textContent);
+if (!hasText(versions, "fetching packages · 5 min")) throw new Error("the building row does not wear phase and minutes: " + versions.textContent);
 // The update log names who moved the image, when, from which to which.
 if (!hasText(versions, "Update log")) throw new Error("the tab has no update log");
 if (!hasText(versions, "codex")) throw new Error("the update log does not name who: " + versions.textContent);
 if (!hasText(versions, "2.1.353 → 2.1.352")) throw new Error("the update log does not name the move: " + versions.textContent);
 if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
+// The update is a button in the row: the newest row wears none, the two
+// rows behind wear one each.
+const updateBtns = byTag(versions, "button").filter((b) => (b.textContent || "").includes("update"));
+if (updateBtns.length !== 1) throw new Error("the rows wear " + updateBtns.length + " update buttons, not 1: the newest and the building rows wear none");
 menus[0].click();
 const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (newestItems.length !== 2) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 2");
-if (newestItems.some((b) => (b.textContent || "").startsWith("↑ Update to"))) throw new Error("the newest row still offers an update");
+if (newestItems.length !== 3) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 3");
+if (!newestItems[2].textContent.includes("Delete old versions…")) throw new Error("the menu has no delete: " + newestItems[2].textContent);
+if (newestItems[2].getAttribute("disabled") === null) throw new Error("the delete of a row with nothing kept is not disabled");
+// The row behind keeps an older image: its delete is live, and asking
+// names the version and the space the delete frees.
 menus[1].click();
 const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (items.length !== 4) throw new Error("the menu wears " + items.length + " items, not 4");
-if (!items[0].textContent.includes("Update to 2.1.353")) throw new Error("the menu does not offer the update: " + items[0].textContent);
-if (items[0].getAttribute("disabled") !== null) throw new Error("the update item is not live");
-if (!items[1].textContent.includes("Roll back to 2.1.309")) throw new Error("the menu does not name the roll back: " + items[1].textContent);
-if (items[1].getAttribute("disabled") !== null) throw new Error("the roll back is not live");
-if (!items[3].textContent.includes("Show image details")) throw new Error("the menu has no image details");
-if (items[3].getAttribute("disabled") !== null) throw new Error("the image details are disabled");
-items[1].click();
+if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");
+if (items[2].getAttribute("disabled") !== null) throw new Error("the delete is not live on a row that keeps an older image");
+items[2].click();
+await settle();
+const dlg = globalThis.__dialog;
+if (!dlg || !dlg.textContent.includes("2.1.309")) throw new Error("the delete does not name the version: " + (dlg && dlg.textContent));
+if (!dlg.textContent.includes("1.2 GB")) throw new Error("the delete does not name the space: " + (dlg && dlg.textContent));
+const keep = byTag(dlg, "button").find((b) => (b.textContent || "") === "Keep");
+if (!keep) throw new Error("the delete dialog has no way to keep");
+keep.click();
+// The roll back lives under the row, behind the toggle.
+const toggle = byTag(versions, "button").find((b) => (b.textContent || "").startsWith("▸"));
+if (!toggle) throw new Error("the row with an older image wears no toggle");
+toggle.click();
+await settle();
+const back = byTag(versions, "button").find((b) => (b.textContent || "") === "Roll back");
+if (!back) throw new Error("the expanded row has no roll back: " + versions.textContent);
+back.click();
 await settle();
 if (!globalThis.__upd || globalThis.__upd.action !== "rollback" || globalThis.__upd.runner !== "hcc-dev") {
   throw new Error("the roll back asked for " + JSON.stringify(globalThis.__upd));
 }
-menus[2].click();
+// The updating row wears no update button, and its delete waits on the
+// build and says so.
+const menus2 = byTag(versions, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
+if (updateBtns.length !== 1) throw new Error("the updating row grew an update button");
+menus2[2].click();
 const p2items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (p2items.length !== 4) throw new Error("the updating row's menu wears " + p2items.length + " items, not 4");
-if (!p2items[1].textContent.includes("Roll back to 2.1.353")) throw new Error("the updating row does not name its roll back: " + p2items[1].textContent);
+if (p2items[2].getAttribute("disabled") === null) throw new Error("the updating row's delete is not disabled");
+if ((p2items[2].getAttribute("title") || "").indexOf("building") < 0) {
+  throw new Error("the updating row's delete does not say why: " + p2items[2].getAttribute("title"));
+}
 // The what-an-update-does box at the bottom, and the old one gone.
 if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");
 if (hasText(versions, "Updating a harness")) throw new Error("the old update box is still there");
@@ -6153,13 +6184,9 @@ if (!hasText(versions, "Newest release: not reachable")) {
 if (byTag(versions, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) {
   throw new Error("the legacy row claims to be the newest: " + versions.textContent);
 }
-const menu = byTag(versions, "button").find((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
-if (!menu) throw new Error("the legacy row wears no menu");
-menu.click();
-const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-const upd = items.find((b) => (b.textContent || "").startsWith("↑ Update"));
-if (!upd) throw new Error("the legacy row offers no update: " + items.map((b) => b.textContent).join(" | "));
-if (upd.getAttribute("disabled") !== null) throw new Error("the update item is not live");
+const upd = byTag(versions, "button").find((b) => (b.textContent || "").includes("update"));
+if (!upd) throw new Error("the legacy row offers no update: " + versions.textContent);
+if (upd.getAttribute("disabled") !== null) throw new Error("the update is not live");
 upd.click();
 await settle();
 if (!globalThis.__upd || globalThis.__upd.runner !== "local") {
@@ -6257,7 +6284,7 @@ const versions = panel(2);
 if (versions.hidden) throw new Error("the Versions tab did not open");
 if (!hasText(versions, "building")) throw new Error("the row does not wear building: " + versions.textContent);
 if (!hasText(versions, "fetching packages")) throw new Error("the building row wears no phase: " + versions.textContent);
-if (!/building · fetching packages · \d+ s/.test(versions.textContent)) throw new Error("the first minute does not count in seconds: " + versions.textContent);
+if (!/fetching packages · \d+ s/.test(versions.textContent)) throw new Error("the first minute does not count in seconds: " + versions.textContent);
 // The runner reports failed on the next read; the page must follow.
 const wait = async (want, re) => {
   for (let i = 0; i < 80; i++) {
@@ -18182,9 +18209,10 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		`if (by === "owner") return "you";`,
 		`return by || "runner API";`,
 		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
-		// A failed update offers its retry, and wears the cache count.
-		`(updateOf(v) || {}).state === "failed"`,
-		`{ label: "Retry update", fn: () => startUpdate(v.runner) }`,
+		// A failed update offers its retry in the row's button, and the
+		// state wears the cache count.
+		`u.state === "failed" ? " retry update" : "↑ update"`,
+		`class: "risk medium update-pill pill-hit"`,
 		`u.cached.replace(/^cache: /, "")`,
 		// An image built before versions were recorded wears "unknown" and
 		// says why, instead of an empty cell.

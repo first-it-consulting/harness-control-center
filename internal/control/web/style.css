@@ -649,6 +649,12 @@ tbody tr.row-sub td { padding-top: 0; padding-bottom: 11px; border-bottom: 1px s
 tbody tr.row:has(+ tr.row-sub):hover td,
 tbody tr.row-sub:hover td,
 tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hover); }
+/* The older versions under a runner row: one line per kept image, its
+   version and its date on the left and the roll back and the red delete
+   at the right end, so a delete reads against its version. */
+.kept-stack { display: flex; flex-direction: column; gap: 6px; }
+.kept-line { display: flex; align-items: center; gap: 10px; }
+.kept-line .small { margin: 0; }
 /* The runs table carries eight columns at a laptop width, so its first
    column - a state, not a name - does not wear the 190px a name column
    gets, and its cells breathe a little less than the schedules table's:
