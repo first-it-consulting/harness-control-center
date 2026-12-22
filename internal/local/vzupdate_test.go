@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,19 @@ func setBuildBudget(t *testing.T, stall, capD time.Duration) {
 	oldS, oldC, oldP := buildStallTimeout, buildCapTimeout, buildPollInterval
 	buildStallTimeout, buildCapTimeout, buildPollInterval = stall, capD, 20*time.Millisecond
 	t.Cleanup(func() { buildStallTimeout, buildCapTimeout, buildPollInterval = oldS, oldC, oldP })
+}
+
+// requireSh skips a test that drives the build: it runs the build script,
+// and for the cleanup a fake docker, as executables, and Windows cannot exec
+// a shell script ("%1 is not a valid Win32 application"). The vz images are
+// built on macOS (ADR-0016), so those tests are macOS-only. The tests that
+// only check validation, read a manifest or watch a cache still run on all
+// three platforms.
+func requireSh(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the build script is a shell script, which Windows cannot exec; the vz images are built on macOS (ADR-0016)")
+	}
 }
 
 // fakeBuild is a build script that stands in for hack/vz/build-images.sh:
@@ -79,6 +93,7 @@ func fakeScript(t *testing.T, body string) string {
 // manifest; the swap puts it in place and keeps the old directory for one
 // rollback, and the build's other images never reach the live root.
 func TestBuildThenSwapHarnessImage(t *testing.T) {
+	requireSh(t)
 	root := t.TempDir()
 	script := fakeScript(t, fakeBuild)
 	writeImage(t, root)
@@ -126,6 +141,7 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 // the shared kernel beside it byte-identical, and the live image must wear
 // everything the runner's config names: rootfs, tools and the manifest.
 func TestUpdateSwapKeepsTheImageComplete(t *testing.T) {
+	requireSh(t)
 	root := t.TempDir()
 	writeImage(t, root)
 	kdir := filepath.Join(root, "kernel")
@@ -177,6 +193,7 @@ func TestBuildHarnessImageValidates(t *testing.T) {
 
 // A build that times out leaves no staging directory behind.
 func TestBuildHarnessImageTimeout(t *testing.T) {
+	requireSh(t)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
 	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
@@ -192,6 +209,7 @@ func TestBuildHarnessImageTimeout(t *testing.T) {
 // Docker missing or not running reads as Docker, not as a script's raw
 // output: the build script's own words, mapped to the person's way out.
 func TestBuildHarnessImageDockerMissing(t *testing.T) {
+	requireSh(t)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\necho 'needs Docker (a Linux container builds the images)' >&2\nexit 1\n")
 	writeImage(t, root)
@@ -225,6 +243,7 @@ func TestPreviousHarnessVersion(t *testing.T) {
 // A failed build wears one plain sentence in the state and the event log;
 // the script's own tail is kept for the runner's log and nowhere else.
 func TestBuildHarnessImageFailureWords(t *testing.T) {
+	requireSh(t)
 	cases := []struct{ script, want string }{
 		{`#!/bin/sh
 echo "== fetching x"
@@ -267,6 +286,7 @@ exit 137`, "the build was stopped by the system, probably out of memory; nothing
 // one rootfs and skips the kernel and the base, because the swap keeps only
 // the image's own directory and throws the rest of the staging away.
 func TestBuildHarnessImageNamesTheImageItUpdates(t *testing.T) {
+	requireSh(t)
 	root := t.TempDir()
 	script := fakeScript(t, `#!/bin/sh
 out="$1"
@@ -290,6 +310,7 @@ printf '%s\n' "$HCC_UPDATE_IMAGE" > "$out/what-was-built"
 // A build that stops moving ends as failed with the stall in plain words, and
 // the staging dir is gone: nothing was changed and nothing is left behind.
 func TestBuildHarnessImageTimeoutWearsPlainWords(t *testing.T) {
+	requireSh(t)
 	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
@@ -307,6 +328,7 @@ func TestBuildHarnessImageTimeoutWearsPlainWords(t *testing.T) {
 // budget - fails naming the phase it last named: the person sees where it
 // stalled, not just that it did.
 func TestBuildHarnessImageStallFails(t *testing.T) {
+	requireSh(t)
 	// The stall is measured from the build's last output, and the phase line
 	// is that output: the budget must clear process start-up and the copy of
 	// the line, so it is generous here (the no-output tests use 100ms).
@@ -327,6 +349,7 @@ func TestBuildHarnessImageStallFails(t *testing.T) {
 // A build that keeps moving but runs past the overall cap fails with the cap,
 // not the stall: slow progress is allowed, a runaway total is not.
 func TestBuildHarnessImageCapFails(t *testing.T) {
+	requireSh(t)
 	setBuildBudget(t, 10*time.Second, 150*time.Millisecond)
 	root := t.TempDir()
 	// Prints a phase line every 20ms, so the stall never fires; the cap does.
@@ -396,6 +419,7 @@ func TestBuildWatchStallNamesThePhase(t *testing.T) {
 
 // The script's "==" lines are the phases the state wears while it runs.
 func TestBuildHarnessImageReportsPhases(t *testing.T) {
+	requireSh(t)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\necho \"== fetching packages\"\n"+strings.TrimPrefix(fakeBuild, "#!/bin/sh\n"))
 	var phases []string
@@ -412,6 +436,7 @@ func TestBuildHarnessImageReportsPhases(t *testing.T) {
 // A cancelled build takes its container with it: the script names the
 // container by the staging dir, and the runner removes exactly that one.
 func TestCancelledBuildRemovesItsContainer(t *testing.T) {
+	requireSh(t)
 	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "docker-args.log")
