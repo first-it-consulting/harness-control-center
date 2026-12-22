@@ -14,6 +14,7 @@ const eq = (vs, text, unknown) => {
 };
 eq([...many(17, "2.1.355"), ...many(2, "2.1.353"), ...many(1, "")], "2.1.355 on 17 of 20 runners", 1);
 eq(many(3, "2.1.355"), "2.1.355 on all 3 runners", 0);
+eq(many(2, "2.1.355"), "2.1.355 on both runners", 0);
 eq(many(1, "2.1.355"), "2.1.355 on 1 runner", 0);
 eq(many(2, ""), "version unknown on 2 runners", 0);
 eq([{ version: "2.1.9" }, { version: "2.1.10" }], "2.1.10 on 1 of 2 runners", 0);

@@ -218,7 +218,13 @@ func sshUpdate(st runnerInstallState) (u runner.HarnessUpdate, ok bool) {
 		u.State, u.At = runner.HarnessUpdateBuilding, st.Started
 		return u, true
 	}
-	u.State, u.Detail, u.Phase, u.At = runner.HarnessUpdateFailed, st.Error, "", st.Ended
+	// The error is the command's ("exit status 1"); what went wrong is the
+	// last thing it printed.
+	detail := st.Error
+	if strings.Contains(detail, "exit status") && u.Phase != "" {
+		detail = u.Phase + " (" + detail + ")"
+	}
+	u.State, u.Detail, u.Phase, u.At = runner.HarnessUpdateFailed, detail, "", st.Ended
 	return u, true
 }
 

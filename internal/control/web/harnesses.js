@@ -77,7 +77,7 @@ export function versionLine(versions) {
   if (!newest) return { text: "version unknown on " + plural(vs.length, "runner"), unknown: 0 };
   const on = vs.filter((v) => v.version === newest).length;
   const where = vs.length === 1 ? "1 runner"
-    : on === vs.length ? "all " + vs.length + " runners" : on + " of " + vs.length + " runners";
+    : on === vs.length ? (on === 2 ? "both runners" : "all " + on + " runners") : on + " of " + vs.length + " runners";
   return { text: newest + " on " + where, unknown };
 }
 
@@ -240,11 +240,18 @@ export async function harnessesView(ui) {
       return;
     }
     page.harnesses = (list && list.harnesses) || [];
-    table.setRows(page.harnesses.concat(PLANNED.map((p) => ({
+    const paint = () => table.setRows(page.harnesses.concat(PLANNED.map((p) => ({
       planned: true, noNav: true, dim: true,
       name: p.name, displayName: p.displayName, by: p.by,
       versions: [], thinkingTokens: 0, agents: 0,
     }))));
+    paint();
+    // The registry says whether all of them are behind; the list does not
+    // wait for it, and says what the runners know when it does not answer.
+    await Promise.all(page.harnesses.filter((x) => !regCache[x.name]).map((x) =>
+      api("GET", "/api/harness-registry/" + encodeURIComponent(x.name))
+        .then((rel) => { if (rel && rel.version) { regCache[x.name] = rel; paint(); } })
+        .catch(() => {})));
   };
   await page.reload();
 }
@@ -874,7 +881,7 @@ export async function harnessPage(ui, name, tab0) {
     for (const r of runners) {
       const st = r && r.status;
       for (const e of (st && st.harnessUpdateEvents) || []) {
-        if (images.has(e.image)) events.push(e);
+        if (images.has(e.image)) events.push({ ...e, runner: r.name });
       }
     }
     events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -882,7 +889,7 @@ export async function harnessPage(ui, name, tab0) {
       ? h("div", { class: "card" },
         h("h2", {}, "Update log"),
         events.map((e) => h("p", { class: "muted small" },
-          fmtAt(e.at) + " · " + whoOf(e.by) + " · " +
+          fmtAt(e.at) + " · " + (runners.length > 1 ? e.runner + " · " : "") + whoOf(e.by) + " · " +
           // A delete is not a move: the line names the version it freed
           // and the space, as the runner wrote it.
           (e.state === "deleted"

@@ -33,6 +33,11 @@ func TestSSHUpdate(t *testing.T) {
 			st:   runnerInstallState{Image: "claude-code", Finished: true, Ended: ended, Error: "no route to host", Log: []string{"Uploading…"}},
 			want: runner.HarnessUpdate{State: "failed", Detail: "no route to host", At: ended}, ok: true,
 		},
+		"failed with an exit status": {
+			st: runnerInstallState{Image: "claude-code", Finished: true, Ended: ended, Error: "update on host: exit status 1",
+				Log: []string{"== building the image", "no space left on device"}},
+			want: runner.HarnessUpdate{State: "failed", Detail: "no space left on device (update on host: exit status 1)", At: ended}, ok: true,
+		},
 		"ended well: the runner says so itself": {st: runnerInstallState{Image: "claude-code", Finished: true, Ended: ended}},
 	} {
 		if got, ok := sshUpdate(tc.st); ok != tc.ok || got != tc.want {

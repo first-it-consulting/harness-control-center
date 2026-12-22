@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -508,5 +509,16 @@ func (s *Server) harnessVersions(ctx context.Context) map[string][]harnessVersio
 		}
 		return nil
 	})
+	// The runners answer in any order; the rows keep the configured one, so
+	// a page that asks again does not shuffle them.
+	order := map[string]int{}
+	for i, ref := range s.config().Runners {
+		order[ref.Name] = i
+	}
+	for _, vs := range out {
+		slices.SortStableFunc(vs, func(a, b harnessVersionView) int {
+			return cmp.Or(order[a.Runner]-order[b.Runner], strings.Compare(a.Image, b.Image))
+		})
+	}
 	return out
 }
