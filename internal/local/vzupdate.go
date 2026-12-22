@@ -81,7 +81,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	// HCC_UPDATE_IMAGE names the image the build updates: the script then
 	// builds that one rootfs and skips the kernel and the base, which the
 	// swap would throw away anyway (ADR-0032).
-	cmd.Env = append(os.Environ(), "CC_VERSION="+version, "CC_INTEGRITY="+integrity, "HCC_UPDATE_IMAGE="+image)
+	cmd.Env = buildEnv(version, integrity, image)
 	// The script's "==" lines are its phases: the state wears the phase while
 	// the build runs, and the last one names where a stalled build stopped.
 	var buf bytes.Buffer
@@ -119,7 +119,12 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 			}
 		case strings.Contains(s, "docker: command not found"):
 			return "", nil, errors.New("docker is not installed; install Docker Desktop")
-		case strings.Contains(s, "needs Docker"), strings.Contains(s, "Cannot connect to the Docker daemon"),
+		case strings.Contains(s, "needs Docker"):
+			// The script could not find docker at all: a PATH problem, not a
+			// stopped daemon. With the usual homes appended to the script's
+			// PATH this now means Docker Desktop is not installed.
+			return "", nil, errors.New("docker was not found on the runner's PATH; install Docker Desktop")
+		case strings.Contains(s, "Cannot connect to the Docker daemon"),
 			strings.Contains(s, "failed to connect to the docker API"), strings.Contains(s, "Is the docker daemon running"):
 			return "", nil, errors.New("docker is not running; start Docker Desktop and try again")
 		case strings.Contains(s, "CHECKSUM MISMATCH"):
@@ -156,6 +161,35 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 		return "", nil, err
 	}
 	return staging, entries, nil
+}
+
+// dockerPathDirs are the usual homes of docker on a Mac. launchd starts the
+// runner with /usr/bin:/bin:/usr/sbin:/sbin, so a build started from there
+// finds no docker even with Docker Desktop running; the script's PATH gets
+// these appended to the runner's own.
+var dockerPathDirs = []string{
+	"/usr/local/bin",
+	"/opt/homebrew/bin",
+	"/Applications/Docker.app/Contents/Resources/bin",
+}
+
+// buildEnv is the build script's environment: the runner's own, the versions
+// the script checks against, and a PATH that reaches docker.
+func buildEnv(version, integrity, image string) []string {
+	env := append(os.Environ(),
+		"CC_VERSION="+version, "CC_INTEGRITY="+integrity, "HCC_UPDATE_IMAGE="+image)
+	return append(env, "PATH="+withDockerDirs(os.Getenv("PATH")))
+}
+
+// withDockerDirs appends the usual docker homes to path, keeping what the
+// runner already had: a duplicate entry costs nothing, a missing one is the
+// whole bug.
+func withDockerDirs(path string) string {
+	dirs := append([]string{}, dockerPathDirs...)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".docker", "bin"))
+	}
+	return strings.Join(append([]string{path}, dirs...), string(os.PathListSeparator))
 }
 
 // SwapHarnessImage puts the staged image in place of the live one, keeping

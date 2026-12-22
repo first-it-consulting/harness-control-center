@@ -3,6 +3,7 @@ package local
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -207,15 +208,53 @@ func TestBuildHarnessImageTimeout(t *testing.T) {
 }
 
 // Docker missing or not running reads as Docker, not as a script's raw
-// output: the build script's own words, mapped to the person's way out.
+// output: the build script's own words, mapped to the person's way out. A
+// docker the script cannot find is not the same as a daemon that is down:
+// launchd starts the runner with a PATH that holds no Docker home, so the
+// first is a PATH problem and the second is a stopped Desktop.
 func TestBuildHarnessImageDockerMissing(t *testing.T) {
 	requireSh(t)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\necho 'needs Docker (a Linux container builds the images)' >&2\nexit 1\n")
 	writeImage(t, root)
 	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
-	if err == nil || !strings.Contains(err.Error(), "docker is not running; start Docker Desktop and try again") {
-		t.Fatalf("the error is %v, not the Docker way out", err)
+	if err == nil || !strings.Contains(err.Error(), "docker was not found on the runner's PATH") {
+		t.Fatalf("the error is %v, not the PATH way out", err)
+	}
+}
+
+// The build script's environment reaches docker even when the runner was
+// started by launchd, whose PATH holds none of Docker's usual homes: the
+// appended homes are what the child finds it by, and the runner's own
+// entries survive.
+func TestBuildEnvReachesDockerOffTheRunnerPath(t *testing.T) {
+	requireSh(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	fake := filepath.Join(home, "fakebin")
+	if err := os.MkdirAll(fake, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fake, "docker"), []byte("#!/bin/sh\necho fake\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := dockerPathDirs
+	dockerPathDirs = []string{fake}
+	t.Cleanup(func() { dockerPathDirs = old })
+
+	cmd := exec.Command("sh", "-c", "command -v docker; echo $PATH")
+	cmd.Env = buildEnv("2.1.353", "sum", "claude-code")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the child failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 2 || lines[0] != filepath.Join(fake, "docker") {
+		t.Fatalf("the child found docker at %q, want the appended home:\n%s", lines[0], out)
+	}
+	if !strings.Contains(lines[1], "/usr/bin") {
+		t.Fatalf("the runner's own PATH did not survive:\n%s", out)
 	}
 }
 
