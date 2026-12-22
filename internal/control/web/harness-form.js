@@ -6,6 +6,8 @@ import { problemItems } from "./states.js";
 import { fmtNumber, numEngine } from "./format.js";
 import { EFFORT_LEVELS } from "./levels.js";
 import { formCheck, parseNumber, trim, check, checkEgressHost } from "./validate.js";
+import { liveText } from "./numbox.js";
+import { envNameProblem, nameProblem, secretFileProblem, urlProblem } from "./textrules.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -254,6 +256,12 @@ function setBlock(ed, key, on) {
   recomputeBlock(ed);
 }
 
+// clearBlocks forgets what the fields of a part said when that part is drawn
+// anew: a row that is gone must not hold Save.
+function clearBlocks(ed, prefix) {
+  for (const k of [...(ed.blockers || [])]) if (k.startsWith(prefix)) setBlock(ed, k, false);
+}
+
 function validateName(ed) {
   const name = get(ed.doc, "metadata.name") || "";
   const ok = NAME_RE.test(name);
@@ -423,6 +431,7 @@ async function importYAML(ed, text) {
     // The form's data follows the text, so the Form tab shows the file
     // too; the check passed on the same text, so this cannot fail.
     ed.doc = (await api("POST", "/api/harness/decode", { yaml: text })).doc;
+    ed.typed = {};
   } catch {
     // Unreachable in practice: the check parsed this very text.
   }
@@ -472,10 +481,14 @@ async function switchMode(ed, mode) {
     clearTimeout(ed.timer);
     await encode(ed);
     ed.text.value = ed.yaml;
+    // The text is what would be saved, without what a field refused.
+    ed.typed = {};
+    for (const p of ["num:", "text:", "row:", "secret:"]) clearBlocks(ed, p);
   } else {
     // The YAML may have been edited: read it back into the form.
     try {
       ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml: ed.text.value })).doc;
+      ed.typed = {};
     } catch (err) {
       ed.ui.say("The YAML cannot be shown as a form: " + err.message, true);
       return;
@@ -538,6 +551,7 @@ async function discard(ed) {
       : ed.template;
     ed.yaml = yaml;
     ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml })).doc;
+    ed.typed = {};
     ed.mode = "form";
     ed.formBox.hidden = false;
     syncYamlViews(ed);
@@ -616,7 +630,35 @@ async function loadCredentials(ed) {
 
 // --- the form ---
 
+// Drawing the form anew makes every field anew. What stood in one and was
+// refused is not in the document, so it is carried over by hand: the field
+// shows it again with its reason. A field that is not drawn any more (a cron,
+// after "When I start it") takes its block along - a dead Save with nothing on
+// the page to fix is worse than no check.
 function render(ed) {
+  ed.retyped = ed.typed || {};
+  ed.typed = {};
+  ed.recheck = [];
+  for (const p of ["num:", "text:", "row:", "secret:"]) clearBlocks(ed, p);
+  draw(ed);
+  for (const again of ed.recheck) again();
+  ed.retyped = {};
+}
+
+// refused remembers what a field holds while it is refused; undefined forgets
+// it. again says it once more after a redraw.
+function refused(ed, path, raw) {
+  if (!ed.typed) ed.typed = {};
+  if (raw === undefined) delete ed.typed[path]; else ed.typed[path] = raw;
+}
+function again(ed, path, el, run) {
+  const raw = (ed.retyped || {})[path];
+  if (raw === undefined) return;
+  el.value = raw;
+  ed.recheck.push(run);
+}
+
+function draw(ed) {
   const { h, set } = ed.ui;
   set(ed.formBox,
     section(ed, "Basics", basics(ed), "name, where it runs, which harness"),
@@ -703,7 +745,7 @@ function number(ed, path, attrs) {
     el.addEventListener("input", showSoft);
     showSoft(); // a value already in the field shows its note at once
   }
-  el.addEventListener("input", () => {
+  const run = () => {
     const t = trim(el.value);
     if (t !== el.value) el.value = t; // trim a pasted " 8000 " where it is shown
     const msg = formCheck(path, el.value);
@@ -719,17 +761,20 @@ function number(ed, path, attrs) {
       el.setAttribute("aria-invalid", "true");
       el.setAttribute("aria-describedby", errId);
       setBlock(ed, "num:" + path, true);
+      refused(ed, path, el.value);
       put(ed.doc, path, undefined);
     } else {
       if (err) err.hidden = true;
       el.classList.remove("invalid");
       el.setAttribute("aria-invalid", "false");
       setBlock(ed, "num:" + path, false);
+      refused(ed, path);
       const n = parseNumber(path, el.value);
       put(ed.doc, path, el.value.trim() === "" || Number.isNaN(n) ? undefined : n);
     }
-    changed(ed);
-  });
+  };
+  el.addEventListener("input", () => { run(); changed(ed); });
+  again(ed, path, el, run);
   return el;
 }
 
@@ -758,20 +803,23 @@ function textChecked(ed, path, rule, attrs = {}, transform = (v) => v) {
       el.setAttribute("aria-invalid", "true");
       el.setAttribute("aria-describedby", errId);
       setBlock(ed, "text:" + path, true);
+      refused(ed, path, raw);
       put(ed.doc, path, undefined);
     } else {
       if (err) err.hidden = true;
       el.classList.remove("invalid");
       el.setAttribute("aria-invalid", "false");
       setBlock(ed, "text:" + path, false);
+      refused(ed, path);
       put(ed.doc, path, raw.trim() === "" ? undefined : transform(raw));
     }
-    changed(ed);
   };
+  const typed = () => { run(); changed(ed); };
   // Exposed so a caller that sets the value another way (a preset select) can
   // re-run the same check and clear a stale block.
-  el.__validate = run;
-  el.addEventListener("input", run);
+  el.__validate = typed;
+  el.addEventListener("input", typed);
+  again(ed, path, el, run);
   return el;
 }
 
@@ -1173,10 +1221,13 @@ const samePorts = (ports, port) => (ports && ports.length > 0 ? ports.length ===
 function trigger(ed) {
   const { h } = ed.ui;
   const t = get(ed.doc, "spec.trigger") || {};
-  const kind = t.schedule ? "schedule" : t.loop ? "loop" : "manual";
+  // A cron that is refused is not in the document; it is a schedule still.
+  const badCron = (ed.retyped || {})["spec.trigger.schedule"] !== undefined;
+  const kind = t.schedule || badCron ? "schedule" : t.loop ? "loop" : "manual";
   const radio = (value, label) => {
     const r = h("input", { type: "radio", name: "trigger", value, checked: kind === value });
     r.addEventListener("change", () => {
+      for (const k of Object.keys(ed.typed || {})) if (k.startsWith("spec.trigger.")) refused(ed, k);
       if (value === "manual") put(ed.doc, "spec.trigger", undefined);
       if (value === "schedule") put(ed.doc, "spec.trigger", { schedule: SCHEDULES[1][0] });
       if (value === "loop") put(ed.doc, "spec.trigger", { loop: { maxIterations: 5 } });
@@ -1187,7 +1238,7 @@ function trigger(ed) {
   const out = [h("div", { class: "row" }, radio("manual", "When I start it"), radio("schedule", "On a schedule"), radio("loop", "Again and again until done"))];
   if (kind === "schedule") {
     const preset = h("select", {}, [...SCHEDULES.map(([v, l]) => h("option", { value: v, selected: v === t.schedule }, l)),
-      h("option", { value: "custom", selected: !SCHEDULES.some(([v]) => v === t.schedule) }, "Something else…")]);
+      h("option", { value: "custom", selected: badCron || !SCHEDULES.some(([v]) => v === t.schedule) }, "Something else…")]);
     const cron = textChecked(ed, "spec.trigger.schedule", (v) => check("spec.trigger.schedule", v),
       { placeholder: "minute hour day month weekday", required: true });
     cron.hidden = preset.value !== "custom";
@@ -1659,11 +1710,18 @@ function secrets(ed) {
     put(ed.doc, "spec.permissions.secrets", next);
     changed(ed, true);
   };
+  clearBlocks(ed, "secret:");
   const rows = granted.slice().sort((a, b) => a.name.localeCompare(b.name)).map((g) => {
     const name = g.name;
     const as = h("select", {}, h("option", { value: "env", selected: !g.file }, "as the environment variable"), h("option", { value: "file", selected: !!g.file }, "as the file ~/"));
     const where = h("input", { autocomplete: "off", value: g.file || g.env || "", placeholder: g.file ? ".kube/config" : defaultEnv(name) });
+    const live = liveText(h, where, (v) => v.trim() === ""
+      ? (as.value === "file" ? "Name the file it is written to." : "Name the variable it is given as.")
+      : as.value === "file" ? secretFileProblem(v) : envNameProblem(v), { onCheck: (ok) => setBlock(ed, "secret:" + name, !ok) });
     const update = () => {
+      // A place that is none stays in the field with its reason and out of
+      // the document; Save waits for it.
+      if (!live.ok()) return;
       const v = where.value.trim();
       set_(granted.map((s) => (s.name === name ? (as.value === "file" ? { name, file: v } : { name, env: v }) : s)));
     };
@@ -2073,7 +2131,8 @@ function advanced(ed) {
         // The same words the explanation uses, so the form and the summary
         // cannot drift apart.
         help(h, "0 means it works alone. A helper runs in its own sandbox, never with more than these permissions, and shares this budget."))],
-    rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer"], ["url", "Address (https://…)", "https://agent.example.com/a2a"]],
+    rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer", "", (v) => (v.trim() ? nameProblem(v) : "Give it a name.")],
+      ["url", "Address (https://…)", "https://agent.example.com/a2a", "", (v) => (v.trim() ? urlProblem(v, { https: true }) : "Give its address.")]],
       "Agents it may send messages to. Their host must be allowed under Internet and network."),
   ].map((x) => h("div", { class: "form-stack" }, ...x));
 }
@@ -2082,8 +2141,9 @@ function rows(ed, title, path, fields, note) {
   const { h } = ed.ui;
   const items = get(ed.doc, path) || [];
   const out = [h("h3", {}, title), help(h, note)];
+  clearBlocks(ed, "row:" + path);
   items.forEach((item, i) => {
-    const inputs = fields.map(([key, label, placeholder, kind]) => {
+    const inputs = fields.map(([key, label, placeholder, kind, rule]) => {
       const el = h("input", { value: kind === "list" ? (item[key] || []).join(", ") : item[key] || "", placeholder, autocomplete: "off" });
       el.addEventListener("input", () => {
         const next = (get(ed.doc, path) || []).map((x) => ({ ...x }));
@@ -2099,7 +2159,14 @@ function rows(ed, title, path, fields, note) {
         put(ed.doc, path, next);
         changed(ed);
       });
-      return h("label", {}, label, el);
+      const box = h("label", {}, label, el);
+      if (rule) {
+        const live = liveText(h, el, rule, { onCheck: (ok) => setBlock(ed, "row:" + path + ":" + i + ":" + key, !ok) });
+        // A row just added is empty and says nothing yet; one with something
+        // in it says what is wrong right away.
+        if (Object.keys(item).length > 0) live.ok();
+      }
+      return box;
     });
     out.push(h("div", { class: "row rule" }, ...inputs, h("button", { type: "button", onclick: () => {
       put(ed.doc, path, (get(ed.doc, path) || []).filter((_, j) => j !== i));

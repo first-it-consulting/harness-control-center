@@ -67,6 +67,28 @@ func TestTextRulesParity(t *testing.T) {
 		{js: `r.envNameProblem(v)`, server: spec.CheckEnvName,
 			good: []string{"DB_HOST", "_x", "a1"},
 			bad:  []string{"1A", "A-B", "A B", "PATH", "path", "ANTHROPIC_KEY", "HTTPS_PROXY", "HCC_X", "LD_PRELOAD", strings.Repeat("A", 65)}},
+		{js: `r.secretFileProblem(v)`, server: func(v string) error {
+			_, err := spec.Parse([]byte("apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata:\n  name: a\nspec:\n  target: local\n  runtime: claude-code\n  prompt: x\n  model:\n    name: m\n    endpoint: https://m.example.com\n  permissions:\n    secrets:\n      - name: s\n        file: " + string(must(json.Marshal(v))) + "\n"))
+			return err
+		},
+			good: []string{".kube/config", "token", "a/b/c", ".ssh/id_ed25519"},
+			bad:  []string{"/etc/passwd", "../x", "a/../b", "./x", "a b", ".bashrc", ".claude/settings.json", ".ssh/authorized_keys", "a//b", "a/"}},
+		{js: `r.sshAddressProblem(v)`, server: func(v string) error {
+			return RunnerRef{Name: "r", SSH: v}.Validate()
+		},
+			good: []string{"box", "me@10.0.0.5", "build-box.example.com", "_x"},
+			bad:  []string{"box:22", "a b", "-oProxyCommand=x", "ssh://box", "me@box/x", "[fd00::1]"}},
+		{js: `r.socketPathProblem(v)`, server: func(v string) error {
+			if runtime.GOOS == "windows" {
+				v = "C:" + filepath.FromSlash(v) // an absolute path there has a drive
+				if !strings.HasPrefix(v, `C:\`) {
+					return errString("not absolute")
+				}
+			}
+			return RunnerRef{Name: "r", Socket: v}.Validate()
+		},
+			good: []string{"/run/hcc/runner.sock", "/tmp/a b.sock"},
+			bad:  []string{"runner.sock", "./runner.sock", "/run//x.sock", "/run/../x.sock", "/run/./x", "/run/"}},
 		{js: `r.nameProblem(v)`, server: func(v string) error {
 			if !spec.ValidName(v) {
 				return errString("name")

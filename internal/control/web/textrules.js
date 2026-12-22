@@ -84,6 +84,23 @@ export function nameProblem(raw) {
   return s === "" || LABEL.test(s) ? "" : "lowercase letters, digits and '-', not at the start or the end, at most 63";
 }
 
+// sshAddressProblem: where ssh finds a runner. A port or an option belongs
+// into the ssh configuration, which is used as it stands.
+export function sshAddressProblem(raw) {
+  const s = String(raw).trim();
+  if (s === "" || /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/.test(s)) return "";
+  if (/^[^:\s]+:\d+$/.test(s)) return "without the port; a port goes into ~/.ssh/config";
+  return "a host or user@host: letters, digits, '.', '_' and '-' only";
+}
+
+// socketPathProblem: a runner's socket on this computer.
+export function socketPathProblem(raw) {
+  const s = String(raw).trim();
+  if (s === "") return "";
+  if (!s.startsWith("/")) return "a full path, starting with /";
+  return s !== "/" && (s.endsWith("/") || s.split("/").slice(1).some((p) => p === "" || p === "." || p === "..")) ? "a plain path, without //, . or .. and not ending in /" : "";
+}
+
 const RESERVED_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|PWD|IFS|ENV|BASH_ENV|PROMPT_COMMAND|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|NO_PROXY|[A-Z]*_PROXY|LD_.*|DYLD_.*|ANTHROPIC_.*|CLAUDE_.*|HCC_.*|MAX_THINKING_TOKENS|DISABLE_.*)$/i;
 
 // envNameProblem: the name of an environment variable an agent gets.
@@ -92,6 +109,16 @@ export function envNameProblem(raw) {
   if (s === "") return "";
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(s)) return "letters, digits and _ only, not starting with a digit";
   return RESERVED_ENV.test(s) ? s + " is set by the sandbox itself; use another name" : "";
+}
+
+// secretFileProblem: where below the agent's home a secret may be written.
+export function secretFileProblem(raw) {
+  const s = String(raw).trim();
+  if (s === "") return "";
+  const parts = s.split("/");
+  if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+){0,7}$/.test(s) || parts.includes("..") || parts.includes(".")) return "a plain path below the agent's home, e.g. .kube/config";
+  return /^(\.claude(\/.*)?|\.claude\.json|\.(bash|zsh)rc|\.profile|\.bash_(profile|login|logout)|\.ssh\/(rc|environment|authorized_keys))$/.test(s)
+    ? s + " is read by the shell or the agent itself as instructions; choose another file" : "";
 }
 
 const UNIT = { h: 3600, m: 60, s: 1 };

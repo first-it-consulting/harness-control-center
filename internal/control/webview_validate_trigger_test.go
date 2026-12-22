@@ -65,6 +65,28 @@ if (hasClass(iv, "invalid")) throw new Error("a good duration was still marked i
 const lastGood = encodes[encodes.length - 1] || {};
 const ivGood = lastGood.spec && lastGood.spec.trigger && lastGood.spec.trigger.loop && lastGood.spec.trigger.loop.interval;
 if (ivGood !== "10m") throw new Error("a good duration was not stored: " + JSON.stringify(ivGood));
+
+// A redraw makes every field anew. What was refused stands there again with
+// its reason: an empty field and a dead Save would leave nothing to fix.
+const page = () => globalThis.__page;
+const pick = (value) => fire(byTag(page(), "input").find((i) => i.getAttribute("type") === "radio" && i.getAttribute("value") === value), "change");
+let tok = byName(page(), "spec.budget.maxTokens");
+tok.value = "1e3"; fire(tok, "input");
+pick("loop");
+tok = byName(page(), "spec.budget.maxTokens");
+if (tok.value !== "1e3" || !hasClass(tok, "invalid") || !ed.isBlocked()) throw new Error("a refused number is lost when the form is drawn anew: " + JSON.stringify(tok.value) + " " + tok.className);
+tok.value = "5000"; fire(tok, "input");
+if (ed.isBlocked()) throw new Error("the fixed number still holds Save");
+
+// A field that goes away takes its block along.
+pick("schedule");
+let cron = byName(page(), "spec.trigger.schedule");
+cron.value = "every day"; fire(cron, "input");
+if (!ed.isBlocked()) throw new Error("a bad cron does not hold Save");
+fire(byTag(page(), "input").find((i) => i.getAttribute("name") === "spec.trigger.schedule"), "input");
+pick("manual");
+if (byName(page(), "spec.trigger.schedule")) throw new Error("the cron is still there");
+if (ed.isBlocked()) throw new Error("the cron that went away still holds Save, with nothing on the page to fix");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }

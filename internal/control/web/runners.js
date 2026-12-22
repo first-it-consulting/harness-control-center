@@ -15,6 +15,7 @@ import { fmtTime, harnessLabel, listTime, listTimeTip, relTime } from "./format.
 import { arrangeRunners, localParts, setupLocal } from "./local.js";
 import { settingsCards } from "./settings.js";
 import { plainState } from "./states.js";
+import { socketPathProblem, sshAddressProblem } from "./textrules.js";
 import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
@@ -62,14 +63,22 @@ export function runnerFields(h, ref, hosts) {
   // while it is shown (a chosen ssh alias fills it in invisibly).
   const nameMsg = () => (name.value.trim() === "" ? "Enter a name."
     : RUNNER_NAME_RE.test(name.value) ? null : "Use lowercase letters, digits and hyphens (not at the ends).");
-  const whereMsg = () => (!where.hidden && where.value.trim() === "" ? "Say where to reach it." : null);
+  const whereMsg = () => (where.hidden ? null : where.value.trim() === "" ? "Say where to reach it."
+    : (kind.value === "ssh" ? sshAddressProblem : socketPathProblem)(where.value) || null);
   const show = (el, err, msg) => {
     if (msg) { err.hidden = false; err.textContent = msg; el.classList.add("invalid"); }
     else { err.hidden = true; el.classList.remove("invalid"); }
   };
-  const checkAll = () => { show(name, nameErr, nameMsg()); show(where, whereErr, whereMsg()); return !nameMsg() && !whereMsg(); };
-  name.addEventListener("input", checkAll);
-  where.addEventListener("input", checkAll);
+  // A field speaks up once it was typed in, or when the form is sent: a
+  // dialog that opens in red scolds for what nobody did yet.
+  const touched = new Set();
+  const checkAll = (all) => {
+    if (all === true) { touched.add(name); touched.add(where); }
+    show(name, nameErr, touched.has(name) ? nameMsg() : null);
+    show(where, whereErr, touched.has(where) ? whereMsg() : null);
+    return !nameMsg() && !whereMsg();
+  };
+  for (const el of [name, where]) el.addEventListener("input", () => { touched.add(el); checkAll(); });
   kind.addEventListener("change", () => {
     where.value = kind.value === "socket" ? "/run/hcc/runner.sock" : "";
     sync(); checkAll();
@@ -89,7 +98,7 @@ export function runnerFields(h, ref, hosts) {
   sync();
   const read = () => {
     const out = { name: name.value };
-    out[kind.value] = kind.value === "ssh" && !host.hidden && host.value !== other ? host.value : where.value;
+    out[kind.value] = kind.value === "ssh" && !host.hidden && host.value !== other ? host.value : where.value.trim();
     // Kept as it was: the UI does not show it.
     if (kind.value === "ssh" && ref && ref.remoteSocket) out.remoteSocket = ref.remoteSocket;
     return out;
@@ -98,7 +107,10 @@ export function runnerFields(h, ref, hosts) {
     labels: [h("label", {}, "Name", name, nameErr), h("label", {}, "Reached", kind),
       h("label", {}, "Address", host, where, whereErr)],
     read,
-    ok: checkAll,
+    ok: () => checkAll(true),
+    // clean: nothing on the form is marked. The button waits for that; what
+    // is still empty is said when it is pressed.
+    clean: () => nameErr.hidden && whereErr.hidden,
   };
 }
 
@@ -878,9 +890,8 @@ function openAddDialog(ui, after) {
     h("div", { class: "actions" }, submit,
       h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
   // Save is dead while a field is bad, and wakes the moment it is fixed.
-  form.addEventListener("input", () => { submit.disabled = !fields.ok(); });
+  form.addEventListener("input", () => { submit.disabled = !fields.clean(); });
   set(dialog, form);
-  submit.disabled = !fields.ok();
   dialog.showModal();
 }
 
@@ -1059,7 +1070,7 @@ export async function runnerView(ui, name, tab0) {
       } catch (err) {
         set(connProblem, h("div", { class: "error-box" }, err.message));
       }
-    }, oninput: () => { saveBtn.disabled = !fields.ok(); } },
+    }, oninput: () => { saveBtn.disabled = !fields.clean(); } },
       h("p", { class: "muted" }, "How this Control Center reaches the runner. Agents address a runner by its target (" +
         (r.status ? r.status.target : "set when it was installed") + "), which stays the same."),
       h("div", { class: "form-stack" }, ...fields.labels),
