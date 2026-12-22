@@ -142,6 +142,8 @@ eq(at("#/"), "home", "the empty path");
 eq(at("#/home"), "home", "#/home");
 // Deep links reach their page with their decoded parts.
 eq(at("#/agent/r1/j7/3"), "agent r1 j7 3", "a deep agent link");
+eq(at("#/run/nope"), "agent nope undefined undefined", "#/run/<name> is the agent page");
+eq(at("#/run"), "redirect #/agents", "the bare #/run goes back to the list");
 eq(at("#/agent/r%201/j%2F7"), "agent r 1 j/7 undefined", "encoded parts");
 eq(at("#/job/r/j"), "job r j", "the old job address");
 eq(at("#/runs"), "runs ", "runs without a filter");
@@ -1070,6 +1072,35 @@ await view2.load();
 if (sessionMounts.length !== 0) throw new Error("a plain run opened the session view");
 if (sessionFetches !== 0) throw new Error("a plain run fetched the session");
 if (!say(root2).includes("Console")) throw new Error("a plain run does not show the run/console view: " + say(root2).slice(0, 200));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+// An address for an agent the library does not hold says so in plain words
+// and points back to the list: it must not draw an agent that was never
+// made, and must not go on reading jobs for a name that does not exist.
+func TestAgentUnknownNameSaysSo(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+let jobFetches = 0;
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) { const e = new Error("not found"); e.status = 404; throw e; }
+  if (path === "/api/jobs") { jobFetches++; return { jobs: [], errors: {} }; }
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, confirmRun: async () => true };
+const say = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "nope", root });
+await view.load();
+const said = say(root);
+if (!said.includes("No agent named nope")) throw new Error("an unknown name does not say so: " + said.slice(0, 200));
+if (!said.includes("All agents")) throw new Error("an unknown name offers no way back: " + said.slice(0, 200));
+if (said.includes("Run now")) throw new Error("an unknown name still offers to run it");
+if (jobFetches !== 0) throw new Error("an unknown name still read the jobs: " + jobFetches);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }

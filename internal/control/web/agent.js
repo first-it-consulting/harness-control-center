@@ -337,6 +337,19 @@ export function agentAnswer(text) {
     .join("\n").trim();
 }
 
+// deadAgent is what an address shows for an agent the library does not hold:
+// the name that is missing and a way back to the list, instead of a page
+// that draws an agent which was never made.
+export function deadAgent(deps, opts) {
+  const { h } = deps;
+  const root = opts.root;
+  root.replaceChildren(h("div", { class: "empty" },
+    h("h1", {}, "No agent named ", h("code", {}, opts.name)),
+    h("p", { class: "muted" }, "The library holds no harness under that name, so there is nothing to run here."),
+    h("a", { class: "button primary", href: "#/agents" }, "All agents")));
+  return root;
+}
+
 // deadLink is what an old address shows when the run behind it cannot be
 // read: the name of what is missing and a way back, instead of an empty page.
 export function deadLink(deps, opts) {
@@ -490,6 +503,7 @@ export function agentView(deps, opts) {
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
   let known = null;            // the last job we managed to read
   let jobGone = false;         // the job at this address is not on the runner (it answered 404)
+  let agentGone = false;       // the library holds no harness under this name (it answered 404)
   let scheds = [];             // this harness's schedules, fetched with the rest
   let doc = null;              // the stored harness: its YAML and its check
 
@@ -544,11 +558,25 @@ export function agentView(deps, opts) {
   function settled() {
     // A job the runner has cleared has nothing left to watch, so the page
     // stops asking about it the way it stops for a finished run.
-    return jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
+    return agentGone || jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
   }
 
   async function loadOnce() {
-    doc = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
+    // The library answers 404 for a name it does not hold. That is a person
+    // at an address for an agent that was never made, not a runner out of
+    // reach: the page says so in plain words and stops, instead of drawing
+    // an agent that does not exist and offering to run it.
+    agentGone = false;
+    try {
+      doc = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
+    } catch (err) {
+      doc = null;
+      if (err && err.status === 404) agentGone = true;
+    }
+    if (agentGone) {
+      deadAgent({ h }, { root, name: harness });
+      return;
+    }
     const jobs = (await get(() => api("GET", "/api/jobs"), { jobs: [] })).jobs || [];
     const mine = jobs.filter((j) => j.harness === harness);
     const allR = await get(() => api("GET", "/api/runners"), []);
