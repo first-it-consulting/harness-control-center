@@ -211,7 +211,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			// last 2 KiB).
 			var be *UpdateBuildError
 			if errors.As(err, &be) {
-				r.cfg.Log.Info("harness update build failed", "image", image,
+				r.cfg.Log.Info("harness update build failed", "image", safetext.LogField(image),
 					"reason", safetext.Line(be.Mapped), "output", safetext.Line(be.Raw))
 			}
 			st := failedUpdate(r.updates[image], err.Error())
@@ -438,7 +438,7 @@ func (r *Runner) expireHolds() {
 	r.swapMu.Unlock()
 	slices.Sort(expired)
 	for _, image := range expired {
-		r.cfg.Log.Info("image hold on " + image + " expired; jobs start again")
+		r.cfg.Log.Info("image hold on " + safetext.LogField(image) + " expired; jobs start again")
 	}
 	if len(expired) > 0 {
 		r.dispatch()

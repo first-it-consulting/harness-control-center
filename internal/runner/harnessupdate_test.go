@@ -758,6 +758,49 @@ func TestHarnessUpdateBuildFailureLogsOneLine(t *testing.T) {
 	}
 }
 
+// The image name is the runner's own configuration, so a name carrying a
+// newline means a misconfigured runner rather than an attack - and the log
+// wraps it anyway, so neither a bad config nor a forged name can end the
+// entry early. The name is in the runner's list here, which is the only way
+// past the check that refuses an unknown image.
+func TestHarnessUpdateLogsAnImageWithoutItsNewline(t *testing.T) {
+	h := &rawHandler{done: make(chan struct{}, 8)}
+	name := "claude-code\nforged"
+	r, err := New(Config{Provider: &fakeProvider{}, Images: []string{name},
+		Log: slog.New(h),
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			return nil, "", &UpdateBuildError{Mapped: "the image build failed", Raw: "curl: (22)"}
+		},
+		HarnessSwap: func(string, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	if err := r.StartHarnessUpdate(name, "2.1.353", sum353, "", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-h.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the runner never logged the build failure")
+	}
+	got, ok := h.value("image")
+	if !ok {
+		t.Fatal("the log carries no image field")
+	}
+	if strings.ContainsAny(got, "\n\r") {
+		t.Fatalf("the image field carries a raw newline: %q", got)
+	}
+	if got != "claude-codeforged" {
+		t.Fatalf("the image field is %q, not the name without its newline", got)
+	}
+}
+
 // Renewing a hold moves its end and keeps the time it went on, so "held
 // since" survives the renewals an update's wait makes.
 func TestImageHoldLeaseRenews(t *testing.T) {
