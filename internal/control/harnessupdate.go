@@ -189,6 +189,81 @@ func (s *Server) harnessUpdateOverSSH(w http.ResponseWriter, ref RunnerRef, imag
 	writeJSON(w, http.StatusAccepted, st)
 }
 
+// buildStepPrefix is what the image build writes before each phase, and
+// buildCachePrefix the phase that says how much was already downloaded.
+const (
+	buildStepPrefix  = "== "
+	buildCachePrefix = "cache: "
+)
+
+// sshUpdate is an update over ssh in the words a runner uses for its own
+// (runner.HarnessUpdate): the runner behind ssh does not know it is being
+// updated, only this Control Center does. ok is false when there is nothing
+// to add to what the runner says - no image update, or one that ended well,
+// which the runner reports itself.
+func sshUpdate(st runnerInstallState) (u runner.HarnessUpdate, ok bool) {
+	if st.Image == "" || (!st.Running && st.Error == "") {
+		return u, false
+	}
+	for i := len(st.Log) - 1; i >= 0 && (u.Phase == "" || u.Cached == ""); i-- {
+		line := strings.TrimPrefix(st.Log[i], buildStepPrefix)
+		if u.Phase == "" {
+			u.Phase = line
+		}
+		if u.Cached == "" && strings.HasPrefix(line, buildCachePrefix) {
+			u.Cached = line
+		}
+	}
+	if st.Running {
+		u.State, u.At = runner.HarnessUpdateBuilding, st.Started
+		return u, true
+	}
+	u.State, u.Detail, u.Phase, u.At = runner.HarnessUpdateFailed, st.Error, "", st.Ended
+	return u, true
+}
+
+// fillUpdate puts an update over ssh into the runner's view, so a page reads
+// one place for every runner. A failure is a line of the update log too; a
+// success the runner logs itself, when it sees the new image.
+func (s *Server) fillUpdate(v *RunnerView) {
+	st, ok := s.installs.status(v.Name)
+	if !ok || v.Status == nil {
+		return
+	}
+	u, ok := sshUpdate(st)
+	if !ok {
+		return
+	}
+	// The image was replaced after the failure: that failure is history.
+	for _, e := range v.Status.HarnessUpdateEvents {
+		if u.State == runner.HarnessUpdateFailed && e.Image == st.Image && e.State == runner.HarnessUpdateReady && e.At.After(u.At) {
+			return
+		}
+	}
+	if v.Status.HarnessUpdates == nil {
+		v.Status.HarnessUpdates = map[string]runner.HarnessUpdate{}
+	}
+	v.Status.HarnessUpdates[st.Image] = u
+	if u.State != runner.HarnessUpdateFailed {
+		return
+	}
+	from := harnessVersionOf(*v.Status, st.Image)
+	if from == "" {
+		from = "unknown"
+	}
+	to := st.Version
+	if st.Rollback {
+		to = v.Status.HarnessPrev[st.Image]
+	}
+	if to == "" {
+		to = "unknown"
+	}
+	v.Status.HarnessUpdateEvents = append(v.Status.HarnessUpdateEvents, runner.HarnessUpdateEvent{
+		At: u.At, By: "owner", Image: st.Image, From: from, To: to,
+		State: runner.HarnessUpdateFailed, Reason: u.Detail, Rollback: st.Rollback,
+	})
+}
+
 // The runner's hold on an image, as an update over ssh needs it: all three
 // go to the runner's own API, over ssh for a Linux runner. An update that
 // cannot hold the image does not swap it.

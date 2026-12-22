@@ -648,6 +648,7 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 	for i := range views {
 		views[i].Status, views[i].Plugins = got[views[i].Name].Status, got[views[i].Name].Plugins
 		views[i].Installing = s.installing(views[i].Name)
+		s.fillUpdate(&views[i])
 		views[i].LastContact = s.lastSeen(views[i].Name)
 		s.fillLocal(&views[i])
 	}
@@ -679,6 +680,7 @@ func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 		v.Error = safetext.String(err.Error())
 	}
 	v.LastContact = s.lastSeen(name)
+	s.fillUpdate(&v)
 	s.fillLocal(&v)
 	writeJSON(w, http.StatusOK, v)
 }

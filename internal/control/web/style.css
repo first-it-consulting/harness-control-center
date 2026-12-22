@@ -513,13 +513,13 @@ a.card:hover { border-color: var(--muted); }
 .harnesses-name .small { margin: 0; }
 /* The version column wears the table's own weight: the mockup writes it in
    ordinary words, not in bold. */
-.harnesses-versions { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 400; }
+.harnesses-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; font-weight: 400; }
 /* The mockup's rows are tighter than the system table's: 8 px of vertical
    padding per cell, so a row stands about 59 px tall as the mockup draws it. */
 .harnesses-root .table-wrap table.list-table td { padding-block: 8px; }
-/* A runner behind the newest version: the amber line the mockup draws, so
-   "update ready" reads at a glance and the newest needs no colour. */
-.harnesses-behind { color: #f0b45a; }
+/* The same chip as a link: the list's update count opens the Versions tab. */
+a.update-pill { text-decoration: none; }
+a.update-pill.risk.medium { color: var(--pill-warn-ink); }
 /* The versions card's table runs flush to the card's edges under the head
    rule: the card is the frame, the table wears none of its own. */
 .harnesses-root .card > .table-wrap { margin: 0 -18px -16px; }

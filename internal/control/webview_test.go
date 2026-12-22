@@ -5714,16 +5714,14 @@ if (byTag(row, "a").some((a) => hasText(a, "Claude Code"))) throw new Error("the
 row.click();
 if (globalThis.location.hash !== "#/harnesses/claude-code") throw new Error("the row does not open the harness: " + globalThis.location.hash);
 if (!hasText(row, "Claude Code")) throw new Error("the row does not name Claude Code");
-// The version column: the newest plain, the runners behind it amber.
-if (!hasText(row, "qa-p2 · 2.1.353")) throw new Error("the row does not show the version its runners carry");
-const behind = byTag(row, "span").find((s) => cls(s).includes("harnesses-behind"));
-if (!behind || !hasText(behind, "local · 2.1.310 – update ready")) {
-  throw new Error("the runner behind the newest wears no amber update line: " + row.textContent);
+// The version column is one line however many runners there are, with the
+// Versions tab's update count beside it; no runner is named there.
+if (!hasText(row, "2.1.353 on 1 of 2 runners")) throw new Error("the row does not say how many runners carry the newest: " + row.textContent);
+if (hasText(row, "qa-p2") || hasText(row, "local")) throw new Error("the row names runners: " + row.textContent);
+const chip = byTag(row, "a").find((a) => cls(a).includes("update-pill"));
+if (!chip || chip.textContent !== "1 update" || chip.getAttribute("href") !== "#/harnesses/claude-code/versions") {
+  throw new Error("the row has no chip into the Versions tab: " + row.textContent);
 }
-// The newest version wears a plain span of its own, at the table's weight:
-// with two runners on two versions the column must not bold the whole cell.
-const newest = byTag(row, "span").find((s) => hasText(s, "qa-p2 · 2.1.353") && !cls(s).includes("harnesses-behind"));
-if (!newest) throw new Error("the newest version wears no plain span: " + row.textContent);
 // The defaults wear the engine's format under a de locale.
 if (!hasText(row, "Thinking max 8,000")) throw new Error("the row does not show the thinking default: " + row.textContent);
 if (hasText(row, "Thinking max 8.000")) throw new Error("the defaults wear the owner's locale: " + row.textContent);
@@ -6153,11 +6151,11 @@ menus2[2].click();
 const p2items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
 if (p2items.length !== 4) throw new Error("the updating row's menu wears " + p2items.length + " items, not 4");
 if (p2items[0].getAttribute("disabled") === null) throw new Error("the updating row offers a rebuild while a build runs");
-if ((p2items[0].getAttribute("title") || "").indexOf("building") < 0) {
+if ((p2items[0].getAttribute("title") || "").indexOf("an update is running") < 0) {
   throw new Error("the updating row's rebuild does not say why: " + p2items[0].getAttribute("title"));
 }
 if (p2items[3].getAttribute("disabled") === null) throw new Error("the updating row's delete is not disabled");
-if ((p2items[3].getAttribute("title") || "").indexOf("building") < 0) {
+if ((p2items[3].getAttribute("title") || "").indexOf("an update is running") < 0) {
   throw new Error("the updating row's delete does not say why: " + p2items[3].getAttribute("title"));
 }
 // The rebuild builds the version the image already carries: an image change
@@ -18475,7 +18473,7 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 		`", " + p(d.getHours()) + ":" + p(d.getMinutes())`,
 		`if (by === "owner") return "you";`,
 		`return by || "runner API";`,
-		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
+		`const newest = newestOf(page.name, vs);`,
 		// The update is the runner list's chip beside the version: yellow to
 		// catch up, red to retry a failed one.
 		`class: "risk medium update-pill pill-hit"`,
