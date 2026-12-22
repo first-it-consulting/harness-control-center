@@ -97,6 +97,12 @@ type Proxy struct {
 	// reachable (the guest must not reach host services through the
 	// proxy). It is called for every connection, so new interfaces count.
 	LocalAddrs func() ([]netip.Addr, error)
+
+	// herrMu guards hostErr, the per-host trouble streaks the broker and
+	// the CONNECT path record from per-connection goroutines (see
+	// hosterrors.go). Not set by the builder; it starts empty.
+	herrMu  sync.Mutex
+	hostErr map[string]*HostError
 }
 
 // Serve accepts connections on l until ctx ends; then it closes l and
@@ -241,6 +247,7 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	upstream, err := p.Dial(dctx, netip.AddrPortFrom(target, uint16(port)))
 	cancel()
 	if err != nil {
+		p.noteFailure(host, "connect")
 		p.refuse(conn, http.StatusBadGateway, "cannot connect", host, port, err)
 		return
 	}
