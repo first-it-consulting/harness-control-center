@@ -7258,7 +7258,7 @@ const doc = {
 };
 const encodies = [];
 const api = async (method, path, body) => {
-  if (path === "/api/runners") return [{ name: "local", status: { target: "local", images: ["claude-code"], harnesses: { "claude-code": [{ name: "claude-code", version: "2.1.353" }] }, tools: {} } }];
+  if (path === "/api/runners") return globalThis.__RUNNERS || [{ name: "local", status: { target: "local", images: ["claude-code"], harnesses: { "claude-code": [{ name: "claude-code", version: "2.1.353" }] }, tools: {} } }];
   if (path === "/api/providers") return { providers: [{ name: "mac-studio", type: PROVIDER_TYPE, url: "http://mac-studio.fritz.box:11234", local: true, private: true, usedBy: ["h"] }] };
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
@@ -7295,6 +7295,50 @@ await settle();
 await settle();
 if (!embedded) throw new Error("the editor did not embed");
 `
+
+// The Basics card's target picker offers every local runner by name when a
+// Mac has more than one, and picking one writes "local:<name>"; with a
+// single local runner the plain "local" is that runner and nothing is added.
+func TestHarnessFormOffersEachLocalRunner(t *testing.T) {
+	runViewTest(t, `globalThis.__RUNNERS = [
+  { name: "p1", status: { target: "local", images: ["claude-code"], tools: {} } },
+  { name: "p2", status: { target: "local", images: ["claude-code"], tools: {} } },
+];
+`+agentFormMount+`
+const targetOf = (el) => byTag(el, "select").find((s) =>
+  [...s.childNodes].some((o) => o.getAttribute("value") === "local"));
+const valuesOf = (s) => [...s.childNodes].map((o) => o.getAttribute("value"));
+
+let target = targetOf(embedded);
+if (!target) throw new Error("no target picker");
+const values = valuesOf(target);
+if (!values.includes("local:p1") || !values.includes("local:p2") || !values.includes("local")) {
+  throw new Error("the picker does not offer every local runner: " + values.join(","));
+}
+target.value = "local:p2";
+fire(target, "change");
+await settle();
+await settle();
+const picked = [...targetOf(embedded).childNodes].filter((o) => o.getAttribute("selected"));
+if (picked.length !== 1 || picked[0].getAttribute("value") !== "local:p2") {
+  throw new Error("picking p2 did not write local:p2: " + JSON.stringify(valuesOf(targetOf(embedded))));
+}
+
+// The stub's decode answers the same document object every mount, so the
+// pick of the first mount is taken off before the second one reads it.
+delete doc.spec.target;
+globalThis.__RUNNERS = [{ name: "p1", status: { target: "local", images: ["claude-code"], tools: {} } }];
+let second = null;
+await harnessEditor(ui, null, "", { embed: (el) => { second = el; } });
+await settle();
+await settle();
+if (!second) throw new Error("the second mount did not embed");
+if (valuesOf(targetOf(second)).some((v) => v.startsWith("local:"))) {
+  throw new Error("a single local runner still wears named options: " + valuesOf(targetOf(second)).join(","));
+}
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
 
 // TestAgentFormHarnessPicker pins the Basics card's harness picker: the label
 // is "Harness", the options carry the version the runner reports, and the old

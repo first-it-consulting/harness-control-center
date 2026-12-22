@@ -549,6 +549,15 @@ func TestExplainPrintsDurationsBriefly(t *testing.T) {
 	}
 }
 
+// An explanation names the local runner a pinned target names: a person
+// reading it must know which machine the agent will run on.
+func TestExplainNamesAPinnedLocalRunner(t *testing.T) {
+	out := strings.Join(mustEngine(t, base+"  target: local:p2\n").Explain(), "\n")
+	if !strings.Contains(out, "the local runner p2") {
+		t.Errorf("the pinned explanation does not name the runner:\n%s", out)
+	}
+}
+
 func TestExplain(t *testing.T) {
 	offline := strings.Join(mustEngine(t, base).Explain(), "\n")
 	for _, want := range []string{"this computer", "no network access", "no credentials", "Cannot start other agents", "$1.00", "1,000,000 tokens", "only when you start it", "hand back up to 4,096 MiB of files"} {

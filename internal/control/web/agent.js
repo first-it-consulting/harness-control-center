@@ -190,12 +190,17 @@ export function makeAgentRunner(deps) {
     if (known && known.runner) return known.runner;
     const target = (c && c.target) || "";
     const all = (await get(() => api("GET", "/api/runners"), [])) || [];
-    const fit = all.filter((x) => x.status && !x.status.killed && (!target || x.status.target === target));
+    // A target that pins a local runner matches that runner by name; the
+    // plain "local" matches every local runner, as before.
+    const fits = (x) => x.status && (!target || (target.startsWith("local:")
+      ? x.status.target === "local" && x.name === target.slice("local:".length)
+      : x.status.target === target));
+    const fit = all.filter((x) => fits(x) && !x.status.killed);
     if (fit.length === 1) return fit[0].name;
     // Every runner that fits is stopped by the kill switch: that is not
     // "no runner fits", and the sentence says the way back instead of
     // leaving the person to guess why nothing started.
-    const stopped = all.filter((x) => x.status && x.status.killed && (!target || x.status.target === target));
+    const stopped = all.filter((x) => fits(x) && x.status.killed);
     if (!fit.length && stopped.length) {
       say((stopped.length === 1 ? "Its runner " + stopped[0].name + " refuses" : "Runners " + stopped.map((x) => x.name).join(", ") + " refuse") +
         " new jobs after Stop all: accept jobs again on the Runners page.", true);

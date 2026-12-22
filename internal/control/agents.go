@@ -255,6 +255,8 @@ func runnersFor(target string, views []RunnerView) []RunnerView {
 			out = append(out, v)
 		case !remote && target == "local" && v.SSH == "":
 			out = append(out, v)
+		case !remote && strings.HasPrefix(target, "local:") && v.SSH == "" && v.Name == strings.TrimPrefix(target, "local:"):
+			out = append(out, v)
 		}
 	}
 	if len(out) > 0 || target == "" {

@@ -553,6 +553,9 @@ func describeTarget(t string) string {
 	if name, ok := strings.CutPrefix(t, "server:"); ok {
 		return "server " + name
 	}
+	if name, ok := strings.CutPrefix(t, "local:"); ok {
+		return "the local runner " + name
+	}
 	return "this computer"
 }
 
