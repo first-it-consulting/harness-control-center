@@ -568,37 +568,79 @@ func (r *Runner) blockedWhere() string {
 // resolveToolSet resolves the grants against the image's catalog and, for
 // what the catalog does not offer, against the mirror - fetched into the
 // cache and verified, so the files are there when the job starts.
+//
+// One grant from the mirror moves the whole job there, resolving the
+// catalog's own tools against the mirror too. The reason is the drive: a
+// job that fetches anything stages its own tool drive, and the image's
+// catalog drive is not attached then - the guest installs every file the
+// task names from the one drive it is given (ADR-0026). A file the task
+// names that the staged drive does not carry is a file the guest cannot
+// open, which is how a [curl, jq] job died on "zlib … (no such package)":
+// curl resolved from the catalog, only jq was fetched, and curl's chain
+// named files the staged drive never held. A job the catalog can serve
+// whole still rides the image's drive and asks the mirror for nothing, so
+// an offline runner keeps working.
 func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []string) (pkgs, files, resolved, fetched []string, err error) {
-	for _, g := range grants {
-		name, _, _ := strings.Cut(g, "@")
-		if cat != nil {
-			if p2, f2, err := cat.Resolve([]string{g}); err == nil {
-				pkgs = append(pkgs, p2...)
-				files = append(files, f2...)
-				rv, err := cat.Resolved([]string{g})
-				if err != nil {
-					return nil, nil, nil, nil, err
-				}
-				resolved = append(resolved, rv...)
-				continue
+	// Which grant first needs the mirror, if any: one does, all do.
+	onMirror := ""
+	if cat == nil {
+		if len(grants) > 0 {
+			onMirror = grants[0]
+		}
+	} else {
+		for _, g := range grants {
+			if _, _, err := cat.Resolve([]string{g}); err != nil {
+				onMirror = g
+				break
 			}
 		}
-		src := r.cfg.ToolSources[image]
-		if src.Mirror == "" || len(src.Repos) == 0 {
-			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
+	}
+	if onMirror == "" {
+		for _, g := range grants {
+			p2, f2, err := cat.Resolve([]string{g})
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			rv, err := cat.Resolved([]string{g})
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			pkgs = append(pkgs, p2...)
+			files = append(files, f2...)
+			resolved = append(resolved, rv...)
 		}
-		// Every repository's index is verified on its own and kept on its
-		// own, so a repository that is down does not decide the fate of a
-		// pick another repository carries (ADR-0027).
-		ixs, err := r.repoIndexes(context.Background(), image)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		if ixs == nil {
-			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's mirror: none of its repositories answered", name)
-		}
-		p, ok := ixs.Lookup(name, "")
+		slices.Sort(pkgs)
+		pkgs = slices.Compact(pkgs)
+		slices.Sort(files)
+		files = slices.Compact(files)
+		return pkgs, files, resolved, nil, nil
+	}
+	src := r.cfg.ToolSources[image]
+	if src.Mirror == "" || len(src.Repos) == 0 {
+		name, _, _ := strings.Cut(onMirror, "@")
+		return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's image and no mirror is configured", name)
+	}
+	// Every repository's index is verified on its own and kept on its
+	// own, so a repository that is down does not decide the fate of a
+	// pick another repository carries (ADR-0027).
+	ixs, err := r.repoIndexes(context.Background(), image)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if ixs == nil {
+		name, _, _ := strings.Cut(onMirror, "@")
+		return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's mirror: none of its repositories answered", name)
+	}
+	for _, g := range grants {
+		// A pinned grant keeps its version: the mirror must carry that
+		// exact one, and a silent upgrade of a pinned pick is refused -
+		// the same promise the catalog path gives (ADR-0026).
+		name, ver, pinned := strings.Cut(g, "@")
+		p, ok := ixs.Lookup(name, ver)
 		if !ok {
+			if pinned {
+				return nil, nil, nil, nil, fmt.Errorf("runner: tool %s is not offered by this runner's mirror at version %s", name, ver)
+			}
 			return nil, nil, nil, nil, fmt.Errorf("runner: tool %q is not offered by this runner's mirror", name)
 		}
 		f2, err := ixs.Fetch(context.Background(), r.cfg.ToolCache, name, p.Version, nil, tools.FetchOpts{})
@@ -606,7 +648,8 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 			return nil, nil, nil, nil, err
 		}
 		// The pick is named; the files it needs are the closure Fetch
-		// returned, dependencies included, and apk resolves those.
+		// returned, dependencies included, and apk resolves those. They
+		// are all fetched, so the staged drive carries every one.
 		pkgs = append(pkgs, p.Name)
 		files = append(files, f2...)
 		fetched = append(fetched, f2...)
@@ -951,14 +994,10 @@ func (r *Runner) execute(j *job) {
 		// The stderr is agent text: masked on the way in (the console's
 		// maskWriter) and safetext'd here - safetext.Line, the job-error
 		// path, the same Write core the answer's console text goes
-		// through (control/server.go's safetext.String).
-		msg := fmt.Sprintf("agent exited with status %d", result.exitCode())
-		if strings.TrimSpace(result.agentOutput()) == "" {
-			if se := strings.TrimSpace(result.stderrTail()); se != "" {
-				msg += ": " + safetext.Line(se)
-			}
-		}
-		r.transition(j, StateFailed, msg)
+		// through (control/server.go's safetext.String). Tools that
+		// would not install say so instead: the agent never started.
+		r.transition(j, StateFailed, exitFailMessage(result.exitCode(),
+			result.toolsError(), result.agentOutput(), result.stderrTail()))
 	case res.Outcome == sandbox.OutcomeExited:
 		r.transition(j, StateSucceeded, "")
 	case res.Outcome == sandbox.OutcomeTimedOut:
@@ -1464,6 +1503,10 @@ type resultWatcher struct {
 	// stderr holds the end of the agent's stderr lines (the HCC-STDERR
 	// ones, prefix stripped), for a failed run's message.
 	stderr []byte
+	// toolsErr is init's line about tools that would not install
+	// (HCC-TOOLS-ERROR), prefix stripped: the agent never started, and
+	// the person needs the apk's words, not "agent exited with status 1".
+	toolsErr []byte
 }
 
 func (w *resultWatcher) Write(p []byte) (int, error) {
@@ -1501,6 +1544,8 @@ func (w *resultWatcher) Write(p []byte) (int, error) {
 // touches its own failure text, which is agent text anyway.
 func (w *resultWatcher) captureLine(line, raw string) {
 	switch {
+	case strings.HasPrefix(line, "HCC-TOOLS-ERROR"):
+		w.toolsErr = append(w.toolsErr[:0], strings.TrimSpace(strings.TrimPrefix(line, "HCC-TOOLS-ERROR"))...)
 	case w.outputEnded:
 	case isStderrLine(line):
 		content := strings.TrimPrefix(raw, stderrPrefix)
@@ -1537,6 +1582,33 @@ func (w *resultWatcher) stderrTail() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return string(w.stderr)
+}
+
+// toolsError is init's line about tools that would not install, prefix
+// stripped: "" when the tools installed (or none were asked for). The
+// bytes are the console's, already masked.
+func (w *resultWatcher) toolsError() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.toolsErr)
+}
+
+// exitFailMessage says why a run whose agent exited nonzero failed. A
+// tool that would not install is the whole story - the agent never
+// started - so init's line replaces the exit status rather than joining
+// it. Otherwise the status speaks, and the end of the agent's stderr
+// joins it only when the agent printed no answer at all.
+func exitFailMessage(code int, toolsErr, agentOut, stderrTail string) string {
+	if strings.TrimSpace(toolsErr) != "" {
+		return "the tools could not be installed: " + safetext.Line(strings.TrimSpace(toolsErr))
+	}
+	msg := fmt.Sprintf("agent exited with status %d", code)
+	if strings.TrimSpace(agentOut) == "" {
+		if se := strings.TrimSpace(stderrTail); se != "" {
+			msg += ": " + safetext.Line(se)
+		}
+	}
+	return msg
 }
 
 // loopDone reports whether init said the loop's task is done.
