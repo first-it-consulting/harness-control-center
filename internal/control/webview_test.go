@@ -9298,9 +9298,12 @@ if (!byClass(view.root, "badge").some((b) => say(b).includes("cannot run: connec
 scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
   nextRun: "2026-12-03T07:00:00Z", runs: 3 }];
 
-// With no run to learn from and two plausible runners, it does not guess
-// where your agent will run.
-let told = "";
+// With no run to learn from and two plausible runners, Run now does not guess
+// where your agent will run: it opens a chooser naming both, and starts nothing
+// until one is picked. (Picking one is pinned in the dedicated two-runner test.)
+const _prevShow = globalThis.onShowModal;
+let dialog = null;
+globalThis.onShowModal = (d) => { dialog = d; d.fire("cancel"); }; // read it, then back out
 const twoRunners = async (method, path) => {
   if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
   if (path === "/api/jobs") return { jobs: [], errors: {} };
@@ -9311,14 +9314,16 @@ const twoRunners = async (method, path) => {
   if (path === "/api/approvals") return { approvals: [] };
   return {};
 };
-const view1 = agentView({ ...deps, api: twoRunners, say: (m) => { told = m; } },
+const view1 = agentView({ ...deps, api: twoRunners, say: () => {} },
   { harness: "my agent", runner: "", id: "", root: document.createElement("div") });
 await view1.load();
 posted.length = 0;
 button(view1.root, "Run now").click();
 await new Promise((r) => setTimeout(r, 0));
-if (posted.some((x) => x.startsWith("POST /api/runs"))) throw new Error("Run now picked a runner it was not sure about");
-if (!told.includes("runner")) throw new Error("it stayed silent about why nothing started: " + told);
+if (!dialog) throw new Error("Run now did not open a chooser for the two runners");
+if (!say(dialog).includes("server1") || !say(dialog).includes("server2")) throw new Error("the chooser does not name both runners: " + say(dialog));
+if (posted.some((x) => x.startsWith("POST /api/runs"))) throw new Error("Run now started a run without a choice");
+globalThis.onShowModal = _prevShow;
 
 // Nothing answers at all: the page keeps the name and says so plainly.
 const view0 = agentView({ ...deps, api: async () => { throw new Error("unreachable"); } },

@@ -85,3 +85,39 @@ if (heads.includes("Results")) throw new Error("a section is still headed Result
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
+
+// TestRunNowChoosesBetweenTwoRunners pins the Run now chooser: when two runners
+// fit, the page asks which one and starts the run on the one picked - it no
+// longer says "start it from its page" and starts nothing on the page you are
+// already on. Escape (no button pressed) starts nothing.
+func TestRunNowChoosesBetweenTwoRunners(t *testing.T) {
+	runViewTest(t, `
+const { makeAgentRunner } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "a", target: "local", risk: "low", reasons: [], explain: [], trigger: "", reach: { hosts: [] } };
+const RUNNERS = [{ name: "nm", status: { target: "local", killed: false } }, { name: "p2", status: { target: "local", killed: false } }];
+let started = null;
+const api = async (method, path, body) => {
+  if (method === "GET" && path === "/api/runners") return RUNNERS;
+  if (method === "GET" && path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (method === "GET" && path === "/api/jobs") return { jobs: [] };
+  if (method === "POST" && path === "/api/runs") { started = body; return { runner: body.runner, id: "job-1" }; }
+  return {};
+};
+// The chooser opens as a dialog; press the second runner's button, the way a
+// hand would after reading which runners fit.
+globalThis.onShowModal = (dlg) => {
+  const btn = (function w(n){ for (const c of n.childNodes||[]){ if (c.tagName==="button" && (c.textContent||"")==="p2") return c; if (c.childNodes){ const r=w(c); if (r) return r; } } return null; })(dlg);
+  if (!btn) throw new Error("the chooser offered no p2 button");
+  btn.click();
+};
+const { runNow } = makeAgentRunner({
+  api, say: () => {}, fail: (e) => { throw e; }, harness: "a", remote: false,
+  confirmRun: async () => true, getKnown: () => null, onStarted: () => {}, fmtWhen: (s) => String(s), refreshSidebar: () => {},
+});
+await runNow();
+if (!started) throw new Error("Run now started nothing when two runners fit");
+if (started.runner !== "p2") throw new Error("the run went on the wrong runner: " + JSON.stringify(started.runner));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}

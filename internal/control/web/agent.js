@@ -206,12 +206,20 @@ export function makeAgentRunner(deps) {
         " new jobs after Stop all: accept jobs again on the Runners page.", true);
       return null;
     }
-    say(fit.length === 0
-      ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
-        "), so nothing was started."
-      : "More than one runner fits this agent (" + fit.map((x) => x.name).join(", ") +
-        "). Start it from its page, where you choose which one.", true);
-    return null;
+    if (fit.length === 0) {
+      say("No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
+        "), so nothing was started.", true);
+      return null;
+    }
+    // More than one runner fits: ask which, right here. Telling the person to
+    // "start it from its page" sent them to the very page they were on, with
+    // no choice offered. Where your agent runs is a decision, so the dialog
+    // makes it; Escape starts nothing.
+    const pick = await askChoice(
+      "Which runner should run " + harness + "?",
+      fit.map((x, i) => ({ label: x.name, primary: i === 0 })),
+      "Both can run this agent; the run goes on the one you pick.");
+    return pick || null;
   }
 
   // runNow starts this harness again. It only starts what it can say the
