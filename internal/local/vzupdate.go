@@ -183,13 +183,28 @@ func buildEnv(version, integrity, image string) []string {
 
 // withDockerDirs appends the usual docker homes to path, keeping what the
 // runner already had: a duplicate entry costs nothing, a missing one is the
-// whole bug.
+// whole bug. Empty components are dropped - an empty entry on a PATH means
+// the working directory - and every entry is kept once.
 func withDockerDirs(path string) string {
-	dirs := append([]string{}, dockerPathDirs...)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dirs = append(dirs, filepath.Join(home, ".docker", "bin"))
+	sep := string(os.PathListSeparator)
+	seen := map[string]bool{}
+	var dirs []string
+	add := func(d string) {
+		if d != "" && !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
 	}
-	return strings.Join(append([]string{path}, dirs...), string(os.PathListSeparator))
+	for _, d := range strings.Split(path, sep) {
+		add(d)
+	}
+	for _, d := range dockerPathDirs {
+		add(d)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		add(filepath.Join(home, ".docker", "bin"))
+	}
+	return strings.Join(dirs, sep)
 }
 
 // SwapHarnessImage puts the staged image in place of the live one, keeping

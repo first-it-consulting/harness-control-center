@@ -624,6 +624,13 @@ export async function harnessPage(ui, name, tab0) {
     clearTimeout(updatePoll);
     if (vs.some((v) => (updateOf(v) || {}).state === "building")) {
       updatePoll = setTimeout(async () => {
+        // The poll must not outlive the view that armed it: once the page
+        // is off the document, nothing reads what it re-reads.
+        if (panels.versions && panels.versions.isConnected === false) {
+          clearTimeout(updatePoll);
+          updatePoll = null;
+          return;
+        }
         page.runners = await api("GET", "/api/runners").catch(() => page.runners);
         paintVersions();
       }, 2000);

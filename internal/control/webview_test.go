@@ -6274,6 +6274,85 @@ await wait((t) => t.includes("update ready") && !t.includes("building"), "ready"
 console.log("OK");
 `
 
+// TestHarnessVersionsPollStopsWithThePage checks the poll does not outlive
+// the view that armed it: once the page is off the document, no further
+// read of the runners happens.
+func TestHarnessVersionsPollStopsWithThePage(t *testing.T) {
+	runViewTest(t, harnessVersionsDetachBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessVersionsDetachBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const cat = {
+  harnesses: [
+    {
+      name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: [{ runner: "local", image: "claude-code", version: "2.1.352" }],
+    },
+  ],
+};
+let reads = 0;
+const api = async (method, path, body) => {
+  if (path === "/api/harness-catalog" && method === "GET") return JSON.parse(JSON.stringify(cat));
+  if (path === "/api/runners") {
+    reads++;
+    return [{ name: "local", status: { target: "local", harnessUpdates: { "claude-code": {
+      state: "building", phase: "fetching packages", at: new Date().toISOString() } } } }];
+  }
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (!hasText(versions, "building")) throw new Error("the row does not wear building: " + versions.textContent);
+// The page leaves the document: the poll must stop with it.
+Object.defineProperty(versions, "isConnected", { value: false, configurable: true });
+await new Promise((r) => setTimeout(r, 3000));
+if (reads !== 1) throw new Error("the poll outlived the page: " + reads + " reads");
+console.log("OK");
+`
+
 // TestNetworkPageLists checks the Network page as the system's list wears
 // it: the head with its add button, the strip of numbers (policies, the
 // host names they cover, the ones in the person's own network), and the

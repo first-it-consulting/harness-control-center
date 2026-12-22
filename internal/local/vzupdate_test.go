@@ -223,6 +223,21 @@ func TestBuildHarnessImageDockerMissing(t *testing.T) {
 	}
 }
 
+// An empty PATH component means the working directory and a duplicate is
+// noise: neither reaches the child.
+func TestWithDockerDirsDropsEmptyAndDuplicate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	old := dockerPathDirs
+	dockerPathDirs = []string{"/usr/local/bin"}
+	t.Cleanup(func() { dockerPathDirs = old })
+	got := withDockerDirs("/usr/bin::/usr/bin")
+	want := strings.Join([]string{"/usr/bin", "/usr/local/bin", filepath.Join(home, ".docker", "bin")}, string(os.PathListSeparator))
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 // The build script's environment reaches docker even when the runner was
 // started by launchd, whose PATH holds none of Docker's usual homes: the
 // appended homes are what the child finds it by, and the runner's own
