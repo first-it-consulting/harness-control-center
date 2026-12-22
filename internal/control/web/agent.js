@@ -505,6 +505,15 @@ export function agentView(deps, opts) {
   root.replaceChildren(head, meta, openSlot, offWarn, qWarn, tabBar, split, sheetScrim);
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
+  // The sandbox console and its collapsible are built once and reused. The
+  // record view of a finished one-shot run is repainted on every poll, and a
+  // fresh <details> always starts closed - so a log the person had opened
+  // snapped shut a few seconds later. Keeping one node keeps its open state
+  // across the repaint; the console text lives inside it and updates in place.
+  const logBox = h("details", { class: "agent-log" },
+    h("summary", {}, "Technical log (sandbox console)"),
+    h("p", { class: "muted" }, "Everything the sandbox printed while it ran, including the virtual machine starting. Control characters are shown visibly."),
+    consoleText);
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
   let known = null;            // the last job we managed to read
   let jobGone = false;         // the job at this address is not on the runner (it answered 404)
@@ -1220,10 +1229,7 @@ export function agentView(deps, opts) {
           : answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
             : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
         ...results(j),
-        h("details", { class: "agent-log" },
-          h("summary", {}, "Technical log (sandbox console)"),
-          h("p", { class: "muted" }, "Everything the sandbox printed while it ran, including the virtual machine starting. Control characters are shown visibly."),
-          consoleText));
+        logBox);
     } else if (j) {
       kids.push(...results(j));
       kids.push(h("h2", {}, "Console"),

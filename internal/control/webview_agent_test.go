@@ -1,0 +1,50 @@
+package control
+
+import "testing"
+
+// TestTechnicalLogStaysOpenAcrossRefresh pins the record view's Technical log:
+// a person who opens the sandbox console to read it must not have it snap shut
+// a few seconds later. A finished one-shot run has no live session, so its
+// whole record is repainted on every poll; the log box is the one element whose
+// open state has to survive that repaint.
+func TestTechnicalLogStaysOpenAcrossRefresh(t *testing.T) {
+	runViewTest(t, `
+const { agentView } = await import(new URL("__AGENT_JS__"));
+globalThis.location = { hash: "", assign: () => {} };
+const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
+  trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
+const JOB = { runner: "local", id: "job-1", harness: "my agent", state: "succeeded", session: false, model: "m" };
+const ev = (o) => JSON.stringify(o);
+const CONSOLE = [
+  ev({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "All done." }] } }),
+  ev({ type: "result", subtype: "success", result: "All done.", session_id: "s1" }),
+].join("\n");
+const api = async (method, path) => {
+  if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
+  if (path === "/api/jobs") return { jobs: [JOB], errors: {} };
+  if (path === "/api/runners") return [{ name: "local", status: { target: "local", killed: false, maxConcurrent: 2, running: 0 } }];
+  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/approvals") return { approvals: [] };
+  if (path === "/api/approvals/decisions") return { decisions: [] };
+  if (path === "/api/agents") return { agents: [] };
+  if (path.endsWith("/console")) return { text: CONSOLE };
+  if (/^\/api\/runners\/[^/]+\/jobs\/[^/]+$/.test(path)) return JOB;
+  return {};
+};
+const deps = { h, api, fail: () => {}, badge: (t) => h("span", {}, t), say: () => {},
+  fmtTime: (s) => String(s), fmtDuration: () => "", fmtBytes: (n) => n,
+  plural: (n, w) => n + " " + w, sessionView: () => h("div", {}), confirmRun: async () => true };
+const root = document.createElement("div");
+const view = agentView(deps, { harness: "my agent", root });
+await view.load();
+const box = root.querySelector(".agent-log");
+if (!box) throw new Error("the record view shows no Technical log");
+if (box.open) throw new Error("the Technical log should start closed");
+box.open = true;                 // a person opens the console to read it
+await view.load();               // the page repaints (a poll, or a wake)
+const box2 = root.querySelector(".agent-log");
+if (!box2) throw new Error("the Technical log vanished on refresh");
+if (!box2.open) throw new Error("the Technical log closed itself on refresh");
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
