@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"go.yaml.in/yaml/v4"
@@ -237,6 +238,24 @@ func (s *Server) applyHarnessDefaults(doc []byte) []byte {
 		return doc
 	}
 	return out
+}
+
+// pinLocalDoc unwinds a target that pins a local runner ("local:<name>")
+// to the plain "local" in the document the runner receives: the runner
+// keeps one comparison against its own target, and the name was already
+// settled where the runner is known. It answers false, and the document
+// as it is, when the target pins nothing or the document will not write.
+func (s *Server) pinLocalDoc(h *spec.Harness) ([]byte, bool) {
+	if _, ok := strings.CutPrefix(h.Spec.Target, "local:"); !ok {
+		return nil, false
+	}
+	h.Spec.Target = "local"
+	out, err := yaml.Marshal(h)
+	if err != nil {
+		s.log.Warn("the pinned agent could not be written; running it as it is", "error", safetext.Line(err.Error()))
+		return nil, false
+	}
+	return out, true
 }
 
 // superviseeDocs appends each member's document to the bundle the runner

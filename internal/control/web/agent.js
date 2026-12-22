@@ -345,7 +345,7 @@ export function deadAgent(deps, opts) {
   const root = opts.root;
   root.replaceChildren(h("div", { class: "empty" },
     h("h1", {}, "No agent named ", h("code", {}, opts.name)),
-    h("p", { class: "muted" }, "The library holds no harness under that name, so there is nothing to run here."),
+    h("p", { class: "muted" }, "There is no agent with that name, so there is nothing to run here."),
     h("a", { class: "button primary", href: "#/agents" }, "All agents")));
   return root;
 }

@@ -743,6 +743,45 @@ func startRunnerDaemon(t *testing.T, dir, sock string, tune func(runner.Config) 
 	t.Cleanup(func() { cancel(); <-done })
 }
 
+// A target that pins a local runner reaches that runner and only that one:
+// the same document on another local runner is refused with the plain
+// words, and the pinned runner starts it under the plain "local" target.
+func TestPinnedLocalTargetReachesItsRunner(t *testing.T) {
+	ts := newTestServer(t)
+	p1 := startRunner(t)
+	p2 := startRunner(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: p1}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p1: %d %v", code, ref)
+	}
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p2", Socket: p2}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p2: %d %v", code, ref)
+	}
+	pinned := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  target: local:p2", 1)
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p2", YAML: pinned, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("the pinned run did not reach p2: %d %v", code, started)
+	}
+	ts.do(http.MethodPost, "/api/runners/p2/jobs/"+started["id"]+"/cancel", nil, nil)
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: pinned, Confirmed: true}, &out); code != http.StatusBadRequest ||
+		!strings.Contains(out["error"].(string), "pinned to the local runner") {
+		t.Errorf("the pinned run reached p1: %d %v", code, out)
+	}
+	// A schedule of the same agent lands on the runner it was pinned to,
+	// and never on another local runner: the schedule lives on that
+	// runner, so it cannot wander to a second one later.
+	triggered := strings.Replace(pinned, "target: local:p2", "target: local:p2\n  trigger: {schedule: '0 2 * * *'}", 1)
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: triggered, Confirmed: true}, &out); code != http.StatusBadRequest ||
+		!strings.Contains(out["error"].(string), "pinned to the local runner") {
+		t.Errorf("the pinned schedule reached p1: %d %v", code, out)
+	}
+	var sched map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p2", YAML: triggered, Confirmed: true}, &sched); code != http.StatusCreated || sched["schedule"] == "" {
+		t.Errorf("the pinned schedule did not land on p2: %d %v", code, sched)
+	}
+}
+
 func TestRunThroughTheUI(t *testing.T) {
 	ts := newTestServer(t)
 	sock := startRunner(t)

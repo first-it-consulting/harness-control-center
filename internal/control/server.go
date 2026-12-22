@@ -1610,7 +1610,20 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	if st.Target != h.Spec.Target {
+	// A target that pins a local runner ("local:<name>") is checked here,
+	// where the runner is known: the runner keeps one comparison against
+	// its own target, so the name is settled here and the document the
+	// runner receives carries the plain "local".
+	wantTarget := h.Spec.Target
+	if name, ok := strings.CutPrefix(h.Spec.Target, "local:"); ok {
+		if name != req.Runner {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("this agent is pinned to the local runner %q, but %s was asked: pick the pinned runner or change spec.target",
+				name, req.Runner))
+			return
+		}
+		wantTarget = "local"
+	}
+	if st.Target != wantTarget {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("this harness is meant for %q, but runner %s is %q: change spec.target or pick another runner",
 			h.Spec.Target, req.Runner, st.Target))
 		return
@@ -1648,6 +1661,11 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	// A supervisor travels with the agents it was given: the exact
 	// documents the confirm dialog showed, collected from the library.
 	doc := string(resolved)
+	// The pinned target is unwound here: the name was settled above and
+	// the runner compares against its own target alone.
+	if pinned, ok := s.pinLocalDoc(h); ok {
+		doc = string(pinned)
+	}
 	if h.Spec.Supervise != nil {
 		agents, err := s.supervisees(h)
 		if err != nil {
