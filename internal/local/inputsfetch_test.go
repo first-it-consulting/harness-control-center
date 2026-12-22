@@ -53,6 +53,49 @@ type fakeSrc struct {
 	mu       sync.Mutex
 	reqs     int
 	sawRange bool
+	log      []string
+}
+
+// logReq keeps one line per request, so a test that fails can say what the
+// server actually saw rather than only that it did not see what it wanted.
+func (f *fakeSrc) logReq(r *http.Request, status, written int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log = append(f.log, fmt.Sprintf("%s %s range=%q status=%d bytes=%d",
+		r.Method, r.URL.Path, r.Header.Get("Range"), status, written))
+}
+
+// requestLog is the recorded requests, for a failure message.
+func (f *fakeSrc) requestLog() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.log, "\n")
+}
+
+// recWriter records the status and the bytes of one response.
+type recWriter struct {
+	http.ResponseWriter
+	status  int
+	written int
+}
+
+func (w *recWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *recWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.written += n
+	return n, err
+}
+
+// Flush passes through: the truncated response must reach curl before the
+// handler dies, or there is no partial to resume.
+func (w *recWriter) Flush() {
+	if fl, ok := w.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
 }
 
 func (f *fakeSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +103,8 @@ func (f *fakeSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.reqs++
 	n := f.reqs
 	f.mu.Unlock()
+	rw := &recWriter{ResponseWriter: w, status: http.StatusOK}
+	defer func() { f.logReq(r, rw.status, rw.written) }()
 	body := f.payload
 	if f.changed && n > 1 {
 		body = append([]byte(nil), f.payload...)
@@ -68,21 +113,19 @@ func (f *fakeSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodHead {
-		w.Header().Set("Etag", f.etag)
-		w.WriteHeader(http.StatusOK)
+		rw.Header().Set("Etag", f.etag)
+		rw.WriteHeader(http.StatusOK)
 		return
 	}
 	// The first response truncates mid-body: the connection dies with a
 	// partial file on disk, exactly like a dropped line.
 	if n == 1 && f.cutAt > 0 {
-		w.Header().Set("Etag", f.etag)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body[:f.cutAt])
+		rw.Header().Set("Etag", f.etag)
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write(body[:f.cutAt])
 		// Flush before dying, or the buffered bytes never reach the client
 		// and there is nothing to resume.
-		if fl, ok := w.(http.Flusher); ok {
-			fl.Flush()
-		}
+		rw.Flush()
 		panic(http.ErrAbortHandler)
 	}
 	if rg := r.Header.Get("Range"); rg != "" {
@@ -91,16 +134,16 @@ func (f *fakeSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		var start int
 		if _, err := fmt.Sscanf(rg, "bytes=%d-", &start); err == nil && start <= len(body) {
-			w.Header().Set("Etag", f.etag)
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(body)-1, len(body)))
-			w.WriteHeader(http.StatusPartialContent)
-			_, _ = w.Write(body[start:])
+			rw.Header().Set("Etag", f.etag)
+			rw.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(body)-1, len(body)))
+			rw.WriteHeader(http.StatusPartialContent)
+			_, _ = rw.Write(body[start:])
 			return
 		}
 	}
-	w.Header().Set("Etag", f.etag)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	rw.Header().Set("Etag", f.etag)
+	rw.WriteHeader(http.StatusOK)
+	_, _ = rw.Write(body)
 }
 
 // runFetch drives inputs.sh's fetch in a shell against the server.
@@ -148,15 +191,16 @@ func TestFetchResumesAfterCut(t *testing.T) {
 		t.Fatal("the truncated first fetch should fail")
 	}
 	mustPartial(t, dest)
-	if out, err := runFetch(t, url, check, dest); err != nil {
-		t.Fatalf("the resumed fetch failed: %v %s", err, out)
+	out, err := runFetch(t, url, check, dest)
+	if err != nil {
+		t.Fatalf("the resumed fetch failed: %v %s\nthe server saw:\n%s", err, out, src.requestLog())
 	}
 	got, _ := os.ReadFile(dest)
 	if string(got) != string(payload) {
-		t.Fatal("the resumed file is not the payload")
+		t.Fatalf("the resumed file is not the payload: %s\nthe server saw:\n%s", out, src.requestLog())
 	}
 	if !src.sawRange {
-		t.Fatal("the second fetch did not resume with a Range")
+		t.Fatalf("the second fetch did not resume with a Range: %s\nthe server saw:\n%s", out, src.requestLog())
 	}
 }
 

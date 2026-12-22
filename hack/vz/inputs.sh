@@ -43,7 +43,12 @@ fetch() {
 	local part="$dest.part" resume=() etag cur mtime now
 	if [[ -f $part ]]; then
 		now=$(date +%s)
-		mtime=$(stat -f %m "$part" 2>/dev/null || stat -c %Y "$part" 2>/dev/null || echo 0)
+		# The GNU form first. On BSD, -f is the format flag and %m is the
+		# mtime; on GNU, -f means "file system" and an unknown directive still
+		# prints the file system's own report to stdout before failing, so the
+		# BSD form first would put that report in $mtime and the age check
+		# below would then fail on every Linux resume.
+		mtime=$(stat -c %Y "$part" 2>/dev/null || stat -f %m "$part" 2>/dev/null || echo 0)
 		etag=$(cat "$part.etag" 2>/dev/null || true)
 		cur=$(curl -fsSI --proto '=https' --tlsv1.2 "$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Ee][Tt]ag: *//p' | head -1)
 		if (( now - mtime <= 604800 )) && [[ -n $etag && $etag == "$cur" ]]; then
