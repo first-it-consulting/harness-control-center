@@ -121,12 +121,16 @@ function publisherOf(name) {
   return p ? "by " + p : "";
 }
 
-// thinkingText is the Defaults column: the budget a harness gives every
-// agent, or that it decides for itself when the budget is 0.
+// thinkingText is the Defaults column: what a harness gives every agent -
+// the effort level and the thinking budget, either of which it may leave to
+// the runtime.
 function thinkingText(harness) {
-  return harness.thinkingTokens > 0
+  const parts = [];
+  if (harness.effort) parts.push("Effort " + harness.effort);
+  parts.push(harness.thinkingTokens > 0
     ? "Thinking max " + numEngine(harness.thinkingTokens)
-    : "Thinking: no cap";
+    : "Thinking: no cap");
+  return parts.join(" · ");
 }
 
 // harnessesView is the list: one row per harness a runner carries, with the
