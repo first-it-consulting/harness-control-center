@@ -858,6 +858,14 @@ function approvalCard(a) {
 
 // --- kill switch ---
 
+// fleetMoved tells what is on screen that the runners refuse or accept jobs
+// now. An agent's page whose run is over has stopped asking: without this its
+// Run now stayed dead after Resume all, and alive after Stop all.
+function fleetMoved() {
+  shell.refreshRunners();
+  if (liveAgent && liveAgent.root.isConnected) liveAgent.resume();
+}
+
 // killEverything is the kill switch: the top bar's button and the narrow
 // screen's button both come here.
 async function killEverything() {
@@ -873,7 +881,7 @@ async function killEverything() {
   } catch (err) {
     fail(err);
   }
-  shell.refreshRunners();
+  fleetMoved();
 }
 
 // resumeAll is the way back: the top bar's Resume all and the banner's
@@ -928,7 +936,7 @@ async function resumeAll() {
   } catch (err) {
     fail(err);
   }
-  shell.refreshRunners();
+  fleetMoved();
 }
 
 // resumeDialog is Resume all's one question: what comes back, the

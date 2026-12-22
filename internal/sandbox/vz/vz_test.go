@@ -268,6 +268,20 @@ func TestRunTimesOutAndIsKilled(t *testing.T) {
 	}
 }
 
+// A run stopped before its VM exists never gets one.
+func TestStoppedBeforeTheBoot(t *testing.T) {
+	f := newFixture(t, func(m *fakeMachine) { m.exit(nil) })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := f.p.Run(ctx, spec("j1"), io.Discard)
+	if err != nil || res.Outcome != sandbox.OutcomeKilled || len(f.machines) != 0 {
+		t.Errorf("Run = %v, %v with %d VMs", res, err, len(f.machines))
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "staging", "j1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its files stayed: %v", err)
+	}
+}
+
 // A VM that does not stop keeps its slot and its files.
 func TestStuckVMKeepsItsSlot(t *testing.T) {
 	f := newFixture(t, func(*fakeMachine) {})

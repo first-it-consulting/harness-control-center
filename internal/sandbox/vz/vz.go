@@ -241,6 +241,12 @@ func (p *Provider) Run(ctx context.Context, spec sandbox.Spec, console io.Writer
 	if err != nil {
 		return res, err
 	}
+	// Stopped while its files were laid out, which takes a while on a slow
+	// disk: a VM the person already stopped is not booted first.
+	if ctx.Err() != nil {
+		res.Outcome = sandbox.OutcomeKilled
+		return res, nil
+	}
 	mc.Console = console
 	m, err := p.cfg.NewMachine(mc)
 	if err != nil {
