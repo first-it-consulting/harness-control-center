@@ -55,7 +55,8 @@ type Spec struct {
 	// Model selects the model and the endpoint the runtime talks to; nil
 	// means the runtime's default.
 	Model *Model `yaml:"model,omitempty"`
-	// Target is "local" or "server:<name>".
+	// Target is "local" (any local runner), "local:<runner>" (one named
+	// local runner) or "server:<name>".
 	Target      string      `yaml:"target,omitempty"`
 	Trigger     Trigger     `yaml:"trigger,omitempty"`
 	Sandbox     Sandbox     `yaml:"sandbox,omitempty"`

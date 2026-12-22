@@ -102,13 +102,17 @@ func (h *Harness) Validate() error {
 
 type addFunc func(path, format string, args ...any)
 
+// validateTarget accepts the three shapes a target wears: "local" (any
+// local runner), "local:<runner>" (one named local runner) and
+// "server:<name>" (one ssh runner). The name is the same shape a runner
+// name wears, so a target can never carry a path or a shell word.
 func validateTarget(t string, add addFunc) {
 	if t == "local" {
 		return
 	}
-	name, ok := strings.CutPrefix(t, "server:")
-	if !ok || !nameRe.MatchString(name) {
-		add("spec.target", "must be \"local\" or \"server:<name>\", got %q", t)
+	kind, name, ok := strings.Cut(t, ":")
+	if !ok || (kind != "server" && kind != "local") || !nameRe.MatchString(name) {
+		add("spec.target", "must be \"local\", \"local:<runner>\" or \"server:<name>\", got %q", t)
 	}
 }
 
