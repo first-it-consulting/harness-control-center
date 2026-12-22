@@ -7,15 +7,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 )
 
 // A build is bounded by a stall budget, not a fixed total: it fails only when
@@ -39,7 +42,7 @@ var (
 // checked. The script builds every image; only the one asked for is ever
 // swapped (SwapHarnessImage), and the staging directory is removed on
 // every path, including the timeout.
-func BuildHarnessImage(imageRoot, script, image, version, integrity string, rollback bool, progress func(string)) (staging string, entries []runner.HarnessVersion, err error) {
+func BuildHarnessImage(imageRoot, script, image, version, integrity string, rollback bool, progress func(string), log *slog.Logger) (staging string, entries []runner.HarnessVersion, err error) {
 	if !runner.SemverRe.MatchString(version) {
 		return "", nil, runner.ErrBadVersion
 	}
@@ -96,7 +99,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	if err != nil && ctx.Err() != nil {
 		// The build was cut: its own container is named by the staging dir,
 		// so exactly that one is removed and nothing else.
-		cleanupBuildContainers(staging)
+		cleanupBuildContainers(log, staging)
 	}
 	if err != nil {
 		// The state, the event log and the readers wear one plain sentence;
@@ -461,17 +464,53 @@ func (o *buildOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// dockerBin resolves docker against the PATH the build script gets: launchd
+// starts the runner with /usr/bin:/bin:/usr/sbin:/sbin, where docker is not,
+// so a bare exec.Command("docker", ...) finds nothing and the cleanup leaves
+// the container running. It answers "" when no docker is there.
+func dockerBin() string {
+	names := []string{"docker"}
+	if runtime.GOOS == "windows" {
+		names = append(names, "docker.exe")
+	}
+	sep := string(os.PathListSeparator)
+	for _, dir := range strings.Split(withDockerDirs(os.Getenv("PATH")), sep) {
+		if dir == "" {
+			continue // an empty entry means the working directory
+		}
+		for _, n := range names {
+			p := filepath.Join(dir, n)
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode().Perm()&0111 != 0 {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
 // cleanupBuildContainers removes the containers a cancelled build left
 // running: the build script names them by the staging directory, so only
-// the cancelled build's own containers are ever removed.
-func cleanupBuildContainers(staging string) {
+// the cancelled build's own containers are ever removed. docker is called by
+// its absolute path, because the runner's own PATH under launchd does not
+// reach it. What could not be done is logged, because a container left
+// running keeps holding the image's disk.
+func cleanupBuildContainers(log *slog.Logger, staging string) {
+	docker := dockerBin()
+	if docker == "" {
+		log.Warn("a cancelled build left its containers running; docker was not found on the PATH",
+			"staging", safetext.Line(staging))
+		return
+	}
 	//nolint:gosec // the filter names the build's own staging directory
-	out, err := exec.Command("docker", "ps", "-q", "--filter", "label=hcc.build="+staging).Output()
+	out, err := exec.Command(docker, "ps", "-q", "--filter", "label=hcc.build="+staging).Output()
 	if err != nil {
+		log.Warn("a cancelled build left its containers running; docker could not list them", "error", safetext.Line(err.Error()))
 		return
 	}
 	for _, id := range strings.Fields(string(out)) {
 		//nolint:gosec // the id comes from docker's own listing
-		_ = exec.Command("docker", "rm", "-f", id).Run()
+		if err := exec.Command(docker, "rm", "-f", id).Run(); err != nil {
+			log.Warn("a cancelled build's container is still running", "error", safetext.Line(err.Error()))
+		}
 	}
 }

@@ -160,7 +160,7 @@ func serve(configPath string, log *slog.Logger) error {
 					if running != nil {
 						running.RecordUpdatePhase(image, phase)
 					}
-				})
+				}, log)
 			return entries, staging, err
 		}
 		swapper = func(staging, image string) error {
