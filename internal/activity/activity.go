@@ -44,6 +44,40 @@ const (
 	HTTP5xx     ErrKind = "http-5xx"    // the runner's HTTP layer returned 5xx
 )
 
+// Route is a route PATTERN (e.g. "GET /api/runners/{runner}" on the Control
+// Center side, "/v1/jobs/{id}" on the runner side), never a concrete path. It
+// is its own type so a raw path - which would carry ids and names, and could
+// carry a secret - cannot be passed to a constructor by accident.
+type Route string
+
+// Method folds an incoming HTTP method to a closed set. A client can send any
+// word as a method, so anything unexpected becomes "OTHER" rather than free
+// text that could hold a secret.
+func Method(m string) string {
+	switch m {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+		return m
+	default:
+		return "OTHER"
+	}
+}
+
+// Setting is the closed set of Control Center settings whose change is worth a
+// line. It is a type, not free text, so a settings event can never carry a
+// value the owner typed.
+type Setting string
+
+// The settings whose change the activity log records.
+const (
+	SettingPassword       Setting = "the password"
+	SettingPreferences    Setting = "the display preferences"
+	SettingProviders      Setting = "the model providers"
+	SettingPolicies       Setting = "the policies"
+	SettingRemote         Setting = "remote access"
+	SettingAccount        Setting = "the account"
+	SettingRunnerSettings Setting = "a runner's settings"
+)
+
 // Field is one named value shown when a row is opened. Producers never add a
 // field with a caller-chosen name holding arbitrary text; the constructors use a
 // fixed set (method, route, status, ms, who, kind).
@@ -84,24 +118,29 @@ func RunnerSource(name string) string { return "runner:" + safetext.LogField(nam
 var ccPollRoutes = map[string]bool{
 	"GET /api/activity": true, "GET /api/jobs": true, "GET /api/runners": true,
 	"GET /api/approvals": true, "GET /api/me": true, "GET /api/providers": true,
+	// The job page follows the console and the session by polling: those reads
+	// are follow-polls, not actions, so a good one is hidden like any other poll.
+	"GET /api/runners/{runner}/jobs/{id}/console": true,
+	"GET /api/runners/{runner}/jobs/{id}/session": true,
 }
 
 var runnerPollRoutes = map[string]bool{
 	"/v1/info": true, "/v1/jobs": true, "/v1/approvals": true,
 }
 
-// IsCCPoll reports whether a Control Center route is a periodic poll.
-func IsCCPoll(route string) bool { return ccPollRoutes[route] }
+// IsCCPoll reports whether a Control Center route PATTERN is a periodic poll.
+// The pattern already carries the method (r.Pattern is e.g. "GET /api/jobs").
+func IsCCPoll(route Route) bool { return ccPollRoutes[string(route)] }
 
 // IsRunnerPoll reports whether a runner route is a periodic poll.
-func IsRunnerPoll(route string) bool { return runnerPollRoutes[route] }
+func IsRunnerPoll(route Route) bool { return runnerPollRoutes[string(route)] }
 
-// RequestEvent is one Control Center API request: method, the route PATTERN
-// (never the raw path), status, duration and who made it. poll says whether this
-// is a successful periodic poll.
-func RequestEvent(method, route string, status int, dur time.Duration, who string, poll bool) Event {
+// RequestEvent is one Control Center API request: method (already folded by
+// Method), the route PATTERN (never the raw path), status, duration and who made
+// it. poll says whether this is a successful periodic poll.
+func RequestEvent(method string, route Route, status int, dur time.Duration, who string, poll bool) Event {
 	ms := dur.Milliseconds()
-	sent := "CC: " + method + " " + route + ", " + strconv.Itoa(status) + " in " + strconv.FormatInt(ms, 10) + " ms"
+	sent := "CC: " + method + " " + string(route) + ", " + strconv.Itoa(status) + " in " + strconv.FormatInt(ms, 10) + " ms"
 	lvl := Info
 	if status >= 500 {
 		lvl = Error
@@ -114,7 +153,7 @@ func RequestEvent(method, route string, status int, dur time.Duration, who strin
 		Level:    lvl,
 		Sentence: sent,
 		Fields: []Field{
-			{"method", method}, {"route", route}, {"status", strconv.Itoa(status)},
+			{"method", method}, {"route", string(route)}, {"status", strconv.Itoa(status)},
 			{"ms", strconv.FormatInt(ms, 10)}, {"who", safetext.LogField(who)},
 		},
 		Poll: poll,
@@ -124,15 +163,15 @@ func RequestEvent(method, route string, status int, dur time.Duration, who strin
 // RunnerCallEvent is one call the Control Center made to a runner. On success it
 // says the route, status and duration; a failure carries only the status and the
 // error kind, never the runner's error text.
-func RunnerCallEvent(runner, route, method string, status int, dur time.Duration, kind ErrKind) Event {
+func RunnerCallEvent(runner, method string, route Route, status int, dur time.Duration, kind ErrKind) Event {
 	name := safetext.LogField(runner)
 	ms := dur.Milliseconds()
-	sent := "CC → runner " + name + ": " + method + " " + route + ", " + strconv.Itoa(status) + " in " + strconv.FormatInt(ms, 10) + " ms"
+	sent := "CC → runner " + name + ": " + method + " " + string(route) + ", " + strconv.Itoa(status) + " in " + strconv.FormatInt(ms, 10) + " ms"
 	lvl := Info
-	fields := []Field{{"runner", name}, {"route", route}, {"method", method}, {"status", strconv.Itoa(status)}, {"ms", strconv.FormatInt(ms, 10)}}
+	fields := []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"status", strconv.Itoa(status)}, {"ms", strconv.FormatInt(ms, 10)}}
 	if kind != "" {
 		lvl = Error
-		sent = "CC → runner " + name + ": " + method + " " + route + " failed (" + string(kind) + ")"
+		sent = "CC → runner " + name + ": " + method + " " + string(route) + " failed (" + string(kind) + ")"
 		fields = append(fields, Field{"kind", string(kind)})
 	}
 	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: lvl, Runner: name, Sentence: sent, Fields: fields}
@@ -175,9 +214,10 @@ func PairingEvent(name string, paired bool) Event {
 		Sentence: "A device was " + verb + " this Control Center.", Fields: []Field{{"device", n}}}
 }
 
-// SettingsEvent records that the owner changed Control Center settings.
-func SettingsEvent(what string) Event {
-	w := safetext.LogField(what)
+// SettingsEvent records that the owner changed a Control Center setting. `what`
+// is a closed Setting, so no value the owner typed can enter the line.
+func SettingsEvent(what Setting) Event {
+	w := string(what)
 	return Event{Source: SourceControl, Kind: "settings", Level: Info,
 		Sentence: "Settings changed: " + w + ".", Fields: []Field{{"what", w}}}
 }

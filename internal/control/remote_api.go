@@ -408,6 +408,7 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.cfg.Remote = cfg.Remote
 	s.mu.Unlock()
+	s.recordSettings("remote")
 	s.remoteGet(w, nil)
 }
 
@@ -460,6 +461,7 @@ func (s *Server) deviceDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
+	s.recordPairing(r.PathValue("name"), false)
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "removed"})
 }
 

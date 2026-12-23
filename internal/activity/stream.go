@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -19,6 +21,10 @@ const (
 	PollRingCap = 500   // successful polls kept in their own small ring
 	Rotations   = 4     // base + .1 .. .4 == five files
 	QueueDepth  = 1024
+	// RetryAfter is how long the writer waits before touching the file again
+	// after a write fails, so a disk that was full for a minute does not end
+	// the log until the next restart.
+	RetryAfter = 60 * time.Second
 )
 
 // MaxFileByte is the size a log file reaches before it rotates. A var so a test
@@ -31,6 +37,14 @@ type Config struct {
 	Dir     string
 	RealCap int
 	PollCap int
+}
+
+// Status reports the health of the file writer, so the page can say when the
+// log is not being written and how many events were dropped.
+type Status struct {
+	Writing   bool      `json:"writing"`
+	DownSince time.Time `json:"downSince,omitempty"`
+	Dropped   uint64    `json:"dropped"`
 }
 
 // Stream is the in-memory ring plus the best-effort rotating file. It is safe
@@ -48,9 +62,12 @@ type Stream struct {
 	path string
 	ch   chan Event
 	done chan struct{}
-	// wmu guards the writer goroutine's own state (it runs single-threaded, but
-	// Close joins it).
-	firstErr error
+
+	// wmu guards the writer goroutine's status, which Status reads. The writer
+	// itself is single-threaded.
+	wmu       sync.Mutex
+	writing   bool
+	downSince time.Time
 }
 
 // New starts a Stream. When Dir is set it loads the tail of the existing file
@@ -72,6 +89,7 @@ func New(cfg Config) (*Stream, error) {
 	}
 	s.path = filepath.Join(cfg.Dir, "activity.jsonl")
 	s.loadTail(rc)
+	s.writing = true // healthy until a write proves otherwise
 	s.ch = make(chan Event, QueueDepth)
 	s.done = make(chan struct{})
 	// Pass the channel in: the writer must not re-read s.ch, which Close nils.
@@ -109,12 +127,10 @@ func (s *Stream) Add(ev Event) {
 
 // Snapshot returns real events with Seq greater than after, oldest first, at most
 // limit of them (newest kept). withPoll adds the small poll ring's events too.
+// The copy happens under the lock; the sort happens after it is released, so a
+// full 10,500-event snapshot never sorts while holding the lock.
 func (s *Stream) Snapshot(after uint64, withPoll bool, limit int) []Event {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if limit <= 0 {
-		limit = RealRingCap
-	}
 	out := make([]Event, 0, 64)
 	collect := func(ring []Event) {
 		for _, e := range ring {
@@ -127,23 +143,34 @@ func (s *Stream) Snapshot(after uint64, withPoll bool, limit int) []Event {
 	if withPoll {
 		collect(s.pollRing)
 	}
-	// Order by Seq ascending (the two rings interleave).
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].Seq < out[j-1].Seq; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
+	s.mu.Unlock()
+
+	slices.SortFunc(out, func(a, b Event) int {
+		switch {
+		case a.Seq < b.Seq:
+			return -1
+		case a.Seq > b.Seq:
+			return 1
+		default:
+			return 0
 		}
-	}
-	if len(out) > limit {
+	})
+	if limit > 0 && len(out) > limit {
 		out = out[len(out)-limit:]
 	}
 	return out
 }
 
-// Dropped reports how many events could not reach the disk queue (a slow disk).
-func (s *Stream) Dropped() uint64 {
+// Status reports whether the file is being written, since when it has been down,
+// and how many events were dropped from the disk queue.
+func (s *Stream) Status() Status {
+	s.wmu.Lock()
+	w, d := s.writing, s.downSince
+	s.wmu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.dropped
+	dr := s.dropped
+	s.mu.Unlock()
+	return Status{Writing: w, DownSince: d, Dropped: dr}
 }
 
 // Close stops the writer, flushes and closes the file.
@@ -160,43 +187,70 @@ func (s *Stream) Close() error {
 	return nil
 }
 
+func (s *Stream) markDown() {
+	s.wmu.Lock()
+	if s.writing {
+		s.writing = false
+		s.downSince = now()
+	}
+	s.wmu.Unlock()
+}
+
+func (s *Stream) markUp() {
+	s.wmu.Lock()
+	s.writing = true
+	s.downSince = time.Time{}
+	s.wmu.Unlock()
+}
+
 // writeLoop is the single goroutine that owns the file. It never runs on the
-// request path.
+// request path. A write failure turns the file off and schedules a retry, so a
+// transient disk problem does not end the log.
 func (s *Stream) writeLoop(ch chan Event, done chan struct{}) {
 	defer close(done)
 	var f *os.File
 	var size int64
+	var retryAt time.Time
 	defer func() {
 		if f != nil {
 			_ = f.Close()
 		}
 	}()
 	for ev := range ch {
-		if s.firstErr != nil {
-			continue // a broken disk: keep the ring, stop touching the file
-		}
 		line, err := json.Marshal(ev)
 		if err != nil {
 			continue
 		}
 		line = append(line, '\n')
 		if f == nil {
-			f, size, s.firstErr = openAppend(s.path)
-			if s.firstErr != nil {
+			if !retryAt.IsZero() && now().Before(retryAt) {
+				continue // still in the cool-down after a failed write
+			}
+			var err error
+			f, size, err = openAppend(s.path)
+			if err != nil {
+				s.markDown()
+				retryAt = now().Add(RetryAfter)
 				continue
 			}
+			s.markUp()
+			retryAt = time.Time{}
 		}
 		if size+int64(len(line)) > MaxFileByte {
-			f, size, s.firstErr = s.rotate(f)
-			if s.firstErr != nil {
+			var err error
+			f, size, err = s.rotate(f)
+			if err != nil {
 				f = nil
+				s.markDown()
+				retryAt = now().Add(RetryAfter)
 				continue
 			}
 		}
 		if _, err := f.Write(line); err != nil {
-			s.firstErr = err
 			_ = f.Close()
 			f = nil
+			s.markDown()
+			retryAt = now().Add(RetryAfter)
 			continue
 		}
 		size += int64(len(line))
@@ -214,9 +268,9 @@ func (s *Stream) rotate(f *os.File) (*os.File, int64, error) {
 		return nil, 0, err
 	}
 	base := s.path
-	_ = os.Remove(base + "." + itoaSmall(Rotations))
+	_ = os.Remove(base + "." + strconv.Itoa(Rotations))
 	for i := Rotations - 1; i >= 1; i-- {
-		_ = os.Rename(base+"."+itoaSmall(i), base+"."+itoaSmall(i+1))
+		_ = os.Rename(base+"."+strconv.Itoa(i), base+"."+strconv.Itoa(i+1))
 	}
 	if err := os.Rename(base, base+".1"); err != nil && !os.IsNotExist(err) {
 		return nil, 0, err
@@ -242,28 +296,26 @@ func openAppend(path string) (*os.File, int64, error) {
 	return f, st.Size(), nil
 }
 
-// loadTail reads the newest file's tail into the real ring, skipping broken
-// lines, so a restart does not start with an empty page.
+// loadTail reads the tail of the log into the real ring, skipping broken lines,
+// so a restart does not start with an empty page. It reads the newest file first
+// and then the rotated ones, because right after a rotation the newest file is
+// almost empty and reading only it would leave the page nearly blank.
 func (s *Stream) loadTail(limit int) {
-	f, err := os.Open(s.path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	var last []Event
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), 10<<20)
-	for sc.Scan() {
-		var ev Event
-		if json.Unmarshal(sc.Bytes(), &ev) != nil {
-			continue // a torn or foreign line: skip it
+	var collected []Event
+	need := limit
+	for i := 0; i <= Rotations && need > 0; i++ {
+		path := s.path
+		if i > 0 {
+			path = s.path + "." + strconv.Itoa(i)
 		}
-		last = append(last, ev)
-		if len(last) > limit {
-			last = last[len(last)-limit:]
+		tail := readTail(path, need)
+		if len(tail) == 0 {
+			continue
 		}
+		collected = append(tail, collected...) // older files go before newer
+		need -= len(tail)
 	}
-	for _, ev := range last {
+	for _, ev := range collected {
 		if ev.Seq > s.seq {
 			s.seq = ev.Seq
 		}
@@ -273,24 +325,35 @@ func (s *Stream) loadTail(limit int) {
 	}
 }
 
+// readTail returns the last n decodable events of one file, oldest first. A
+// missing file yields nothing.
+func readTail(path string, n int) []Event {
+	// The path is the operator's own data dir plus a fixed name, never a request value.
+	f, err := os.Open(path) //nolint:gosec // G304: operator-owned path, not user input
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var evs []Event
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 10<<20)
+	for sc.Scan() {
+		var ev Event
+		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+			continue // a torn or foreign line: skip it
+		}
+		evs = append(evs, ev)
+		if len(evs) > n {
+			evs = evs[len(evs)-n:]
+		}
+	}
+	return evs
+}
+
 // pushRing appends to a slice used as a FIFO ring, dropping the oldest when full.
 func pushRing(ring *[]Event, ev Event, keep int) {
 	*ring = append(*ring, ev)
 	if len(*ring) > keep {
 		*ring = (*ring)[len(*ring)-keep:]
 	}
-}
-
-func itoaSmall(n int) string {
-	if n <= 0 {
-		return "0"
-	}
-	var b [4]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }

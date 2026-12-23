@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -161,3 +162,67 @@ func TestEventJSONHasNoLeakFields(t *testing.T) {
 		}
 	}
 }
+
+func TestMethodFold(t *testing.T) {
+	if Method("GET") != "GET" || Method("POST") != "POST" {
+		t.Errorf("real methods must pass through")
+	}
+	for _, m := range []string{"SECRET-123", "get", "TRACE", ""} {
+		if Method(m) != "OTHER" {
+			t.Errorf("Method(%q) = %q, want OTHER", m, Method(m))
+		}
+	}
+}
+
+func TestLoadTailReadsRotated(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "activity.jsonl")
+	// Newest file is nearly empty (just after a rotation); .1 holds the rest.
+	mk := func(p string, from, to int) {
+		var b strings.Builder
+		for i := from; i <= to; i++ {
+			b.WriteString(`{"seq":` + itoaTest(i) + `,"kind":"request"}` + "\n")
+		}
+		if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk(filepath.Join(dir, "activity.jsonl.1"), 1, 8)
+	mk(base, 9, 10)
+
+	s, err := New(Config{Dir: dir, RealCap: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Snapshot(0, false, 0)
+	if len(got) != 10 {
+		t.Fatalf("loaded %d events, want 10 (base + .1)", len(got))
+	}
+	if got[0].Seq != 1 || got[len(got)-1].Seq != 10 {
+		t.Fatalf("loaded seq %d..%d, want 1..10", got[0].Seq, got[len(got)-1].Seq)
+	}
+	_ = s.Close()
+}
+
+func TestStatusDownAfterFailedWrite(t *testing.T) {
+	dir := t.TempDir()
+	// Make the log path a directory: every write fails, so the writer reports down.
+	if err := os.Mkdir(filepath.Join(dir, "activity.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Add(realEvent(1))
+	_ = s.Close() // drains the queue and joins the writer, so status is settled
+	st := s.Status()
+	if st.Writing {
+		t.Errorf("status says writing after a failed write")
+	}
+	if st.DownSince.IsZero() {
+		t.Errorf("status does not say since when the file is down")
+	}
+}
+
+func itoaTest(n int) string { return strconv.Itoa(n) }

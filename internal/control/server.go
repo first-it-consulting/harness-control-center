@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/activity"
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
@@ -125,6 +126,10 @@ type Server struct {
 	pwds    *passwordStore
 	log     *slog.Logger
 	handler http.Handler
+	// activity is the owner-only activity stream (ADR-0034). It records the
+	// Control Center's own requests, its sign-ins and settings changes, and its
+	// calls to runners. It is nil only in tests that build a bare Server.
+	activity *activity.Stream
 	// sshConfig is the user's ssh configuration, read for host suggestions.
 	sshConfig string
 
@@ -233,12 +238,20 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 			s.stayUp = svc
 		}
 	}
+	// The activity stream lives in the Control Center's own directory. If it
+	// cannot start, the Control Center runs without it (never fails a start).
+	if as, err := activity.New(activity.Config{Dir: s.dir}); err != nil {
+		log.Warn("activity stream disabled", "err", err)
+	} else {
+		s.activity = as
+	}
 	mux := http.NewServeMux()
 	static, err := fs.Sub(webFS, "web")
 	if err != nil {
 		return nil, err
 	}
 	mux.Handle("GET /", http.FileServerFS(static))
+	mux.HandleFunc("GET /api/activity", s.activityFeed)
 	mux.HandleFunc("GET /login", s.linkLogin)
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("POST /api/logout", s.logout)
@@ -348,11 +361,13 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("POST /api/local/setup", s.localSetup)
 	mux.HandleFunc("POST /api/local/stop", s.localStop)
 	// The sign-in page's two routes live outside the guard; everything
-	// else behind it.
-	s.handler = s.auth.route(mux, map[string]http.Handler{
+	// else behind it. The activity middleware wraps the whole thing so it
+	// sees every request that reached a route (and reads r.Pattern, which
+	// the mux fills during dispatch, once the handler is done).
+	s.handler = s.activityMiddleware(s.auth.route(mux, map[string]http.Handler{
 		"POST /api/signin":      s.auth.public(s.signin),
 		"GET /api/signin/state": s.auth.public(s.signinState),
-	})
+	}))
 	return s, nil
 }
 
@@ -413,6 +428,9 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	defer cancel()
 	err = srv.Shutdown(sctx)
 	s.remoteStop() // the remote face goes with the rest of it
+	if s.activity != nil {
+		_ = s.activity.Close() // flush the activity log before we go
+	}
 	return err
 }
 

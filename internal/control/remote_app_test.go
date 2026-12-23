@@ -173,6 +173,7 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 	cli, base, token := remoteOn(t, ts, "Pixel")
 	denied := []struct{ method, path, body string }{
 		{"GET", "/api/remote", ""},
+		{"GET", "/api/activity", ""},
 		{"PUT", "/api/remote", `{"listen":"","hosts":[]}`},
 		{"POST", "/api/remote/paircode", `{}`},
 		{"POST", "/api/logout", `{}`},
