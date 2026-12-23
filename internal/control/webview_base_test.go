@@ -6,7 +6,7 @@ import "testing"
 // shows a build of an image no runner reports yet; its image is updated apart.
 func TestVersionsAddABase(t *testing.T) {
 	runViewTest(t, `
-const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+const { harnessPage, versionLine } = await import(new URL("__HARNESSES_JS__"));
 globalThis.location = { hash: "" };
 const walk = (el, f, out = []) => { for (const c of el.childNodes || []) { if (f(c)) out.push(c); walk(c, f, out); } return out; };
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -79,6 +79,15 @@ const order = walk(page, (c) => c.tagName === "tr").map((r) => r.textContent).fi
 if (!order.join().endsWith("mac,mac+,both,both+,old")) // another tab lists the images too
   throw new Error("the rows stand as " + order.join());
 if (labels().length) throw new Error("a base that is being built is offered again");
+
+// Ready: the image takes its place with its version, without a reload.
+updates = { "claude-code-wolfi": { state: "ready", detail: "2.1.353" } };
+versions.splice(1, 0, { runner: "mac", image: "claude-code-wolfi", version: "2.1.353" });
+await new Promise((r) => setTimeout(r, 2300));
+await settle();
+if (page.textContent.includes("not there yet") || walk(page, (c) => c.tagName === "tr" && c.textContent.startsWith("mac") && c.textContent.includes("Wolfi (glibc)") && c.textContent.includes("2.1.353")).length !== 1) throw new Error("a finished image does not show without a reload: " + page.textContent);
+versions.splice(1, 1);
+
 posted.length = 0;
 updates = { "claude-code-wolfi": { state: "failed", detail: "the disk is full" } };
 await harnessPage(ui, "claude-code");
@@ -86,6 +95,9 @@ await settle();
 walk(page, (c) => c.tagName === "button" && c.textContent.trim() === "retry")[0].click();
 await settle();
 if (JSON.stringify(posted) !== JSON.stringify([{ runner: "mac", action: "add", base: "wolfi" }])) throw new Error("the retry sent " + JSON.stringify(posted));
+
+const line = versionLine([{ runner: "a", image: "claude-code", version: "2.1.353" }, { runner: "a", image: "claude-code-wolfi", version: "2.1.353" }]).text;
+if (!line.includes("1 runner")) throw new Error("a runner with two bases counts twice: " + line);
 console.log("OK");
 `, map[string]string{"HARNESSES_JS": "harnesses.js"})
 }

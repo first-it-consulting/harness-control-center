@@ -60,7 +60,10 @@ const updatesText = (n) => n + (n === 1 ? " update" : " updates");
 // there are: the newest version any of them carries and on how many. Which
 // runner has what is the Versions tab's to say.
 export function versionLine(versions) {
-  const vs = versions || [];
+  // One line per runner: a runner with a second base is still one runner, and
+  // the default image speaks for it.
+  const all = versions || [];
+  const vs = all.filter((v) => !baseOf(v.image) || !all.some((x) => x.runner === v.runner && !baseOf(x.image)));
   const newest = versionNewest(vs);
   const unknown = vs.filter((v) => !v.version).length;
   if (!newest) return { text: "version unknown on " + plural(vs.length, "runner"), unknown: 0 };
@@ -869,7 +872,9 @@ export async function harnessPage(ui, name, tab0) {
     // re-reads the runners while any update is in flight, so a build that
     // fails leaves "building" without a reload.
     clearTimeout(updatePoll);
-    if (vs.some((v) => inFlight(updateOf(v)))) {
+    // An image being added is in flight too, though no runner reports it yet.
+    const waited = vs.concat(beingAdded());
+    if (waited.some((v) => inFlight(updateOf(v)))) {
       updatePoll = setTimeout(async () => {
         // The poll must not outlive the view that armed it: once the page
         // is off the document, nothing reads what it re-reads.
@@ -879,7 +884,7 @@ export async function harnessPage(ui, name, tab0) {
           return;
         }
         page.runners = await api("GET", "/api/runners").catch(() => page.runners);
-        if (!vs.some((v) => {
+        if (!waited.some((v) => {
           const r = page.runners.find((x) => x.name === v.runner);
           return inFlight(((r && r.status && r.status.harnessUpdates) || {})[v.image]);
         })) {
