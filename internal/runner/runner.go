@@ -329,6 +329,17 @@ type Runner struct {
 	stopScheduler chan struct{}
 	schedulerDone chan struct{}
 	stopOnce      sync.Once
+
+	// The runner's own activity ring (ADR-0034 phase 2, activity.go):
+	// activityMu guards the sequence and the ring alone - producers call
+	// activityAdd from under mu or updateMu, and it takes nothing else and
+	// does no I/O. activityBoot tells the Control Center when the numbers
+	// started over; activityNotify wakes the readers of /v1/activity.
+	activityMu     sync.Mutex
+	activitySeq    uint64
+	activityEvents []ActivityEvent
+	activityNotify chan struct{}
+	activityBoot   string
 }
 
 // New returns a Runner.
@@ -375,6 +386,7 @@ func New(cfg Config) (*Runner, error) {
 		deleting:      map[string]bool{},
 		holds:         map[string]holdLease{},
 		stopScheduler: make(chan struct{}), schedulerDone: make(chan struct{})}
+	r.initActivity()
 	r.pricing = maps.Clone(cfg.Pricing)
 	if r.pricing == nil {
 		r.pricing = map[string]budget.Price{}
@@ -686,6 +698,7 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 		pkgs = append(pkgs, p.Name)
 		files = append(files, f2...)
 		fetched = append(fetched, f2...)
+		r.activityAdd(ActivityToolFetch("", image, p.Name))
 		resolved = append(resolved, p.Name+"@"+p.Version)
 	}
 	// The catalog's own order was sorted and deduplicated; keep it, so
@@ -1120,6 +1133,7 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 		r.stopIdleLocked(j)
 	}
 	r.emitLocked(j, Event{JobID: j.ID, Harness: j.Harness, From: from, To: to, At: now, Message: msg})
+	r.activityAdd(ActivityJobState(j.ID, from, to))
 	r.save(j.snapshot())
 	if to.Terminal() && j.Schedule != "" {
 		r.runEndedLocked(j)
@@ -1365,6 +1379,9 @@ func (r *Runner) RecordUpdatePhase(image, phase string) {
 		st.Cached = phase
 	}
 	r.updates[image] = st
+	// The phase text is the build script's own; only the closed mapping's
+	// words reach the ring.
+	r.activityAdd(ActivityUpdatePhase(image, "", phase))
 }
 
 // Get returns a snapshot of one job.
