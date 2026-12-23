@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -12,6 +13,11 @@ import (
 // line with "duration_api_ms"), so what comes from the agent is told by its
 // fields, see isStream.
 const streamPrefix = `{"type":"`
+
+// streamHint finds what every line of the stream carries somewhere, in
+// whatever order. It judges only lines too long to be parsed, and there a
+// doubt drops the line: its secrets could not be decoded and masked.
+var streamHint = regexp.MustCompile(`"(session_id|message|tool_use_id|parent_tool_use_id)"|"type"\s*:\s*"(assistant|user|result|system)"`)
 
 // jsonStart is what a line has to begin with to be held and looked at.
 const jsonStart = `{"`
@@ -97,9 +103,9 @@ func (s *streamWriter) take(chunk []byte, ended bool) error {
 			return nil // too short to tell
 		}
 	}
-	if len(s.buf) > maxStreamLine && !bytes.Contains(s.buf, []byte(`"type":"tool_`)) {
-		// Too long to look at, and nothing says it is a step of the agent:
-		// it may be the answer of one that prints plain text.
+	if len(s.buf) > maxStreamLine && !streamHint.Match(s.buf) {
+		// Too long to look at, and nothing in it says it is of the stream:
+		// it is the answer of an agent that prints plain text.
 		s.state = linePlain
 		if ended {
 			s.state = lineStart
@@ -153,8 +159,11 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.UseNumber()
 	var msg map[string]any
-	if err := dec.Decode(&msg); err != nil || dec.More() || !isStream(msg) {
+	if err := dec.Decode(&msg); err != nil || dec.More() {
 		return line
+	}
+	if !isStream(msg) {
+		return maskedJSON(line, msg, pieces)
 	}
 	kind, _ := msg["type"].(string)
 	message, _ := msg["message"].(map[string]any)
@@ -186,6 +195,20 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 		delete(msg, "type")
 		return streamLine(kind, tidyValue(msg, pieces, true).(map[string]any))
 	}
+}
+
+// maskedJSON is a line that holds some other JSON: byte for byte as it came,
+// unless one of its strings held a secret the bytes do not show.
+func maskedJSON(line []byte, msg map[string]any, pieces [][]byte) []byte {
+	before, err := json.Marshal(msg)
+	if err != nil {
+		return line // decoded JSON always encodes
+	}
+	after, err := json.Marshal(tidyValue(msg, pieces, false))
+	if err != nil || bytes.Equal(before, after) {
+		return line
+	}
+	return append(after, '\n')
 }
 
 // isStream tells Claude Code's lines from an answer that happens to be JSON,

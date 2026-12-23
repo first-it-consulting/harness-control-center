@@ -138,6 +138,27 @@ func TestStreamWriterLeavesAnAnswerInJSONAlone(t *testing.T) {
 	}
 }
 
+// JSON that is not of the stream is masked too, and a line too long to be
+// read is dropped whenever it may be of the stream, whatever comes first.
+func TestStreamWriterMasksWhatIsNotTheStream(t *testing.T) {
+	const secret = `pa"ss-word1`
+	unicode := `"pa\u0022ss-word1"` // the same secret, spelled another way
+	out := throughConsole(t, `{"answer":`+unicode+`,"list":["`+jsonEscaped(jsonEscaped(secret))+`"]}`+"\n", []string{secret}, 4096)
+	if strings.Contains(out, "word1") || strings.Count(out, Masked) != 2 {
+		t.Errorf("the console holds %s", out)
+	}
+	pad := strings.Repeat("p", maxStreamLine)
+	for _, in := range []string{
+		`{"message":{"content":[{"content":"` + pad + `\u0022` + `","type":"tool_result"}]},"type":"user"}`,
+		`{"type": "assistant","x":"` + pad + `"}`,
+		`{"a":1,"session_id":"s","x":"` + pad + `"}`,
+	} {
+		if out := throughConsole(t, in+"\n", []string{secret}, 65536); len(out) > 200 {
+			t.Errorf("%.40s…: %d bytes came through", in, len(out))
+		}
+	}
+}
+
 func TestExitMessageSkipsMachineNotices(t *testing.T) {
 	notice := `[claude-code:unrecognized_model] {"model":"m"}`
 	if got := exitFailMessage(1, "", "", notice+"\n"); got != "agent exited with status 1" {
