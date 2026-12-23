@@ -7,8 +7,14 @@ import (
 	"strings"
 )
 
-// streamPrefix starts every line of Claude Code's stream-json.
+// streamPrefix starts every stream-json line on the console: streamWriter
+// puts the type first. Claude Code does not always (2.1.353 begins its result
+// line with "duration_api_ms"), so what comes from the agent is told by its
+// fields, see isStream.
 const streamPrefix = `{"type":"`
+
+// jsonStart is what a line has to begin with to be held and looked at.
+const jsonStart = `{"`
 
 // maxStreamLine bounds one stream-json line held in memory. A longer one (a
 // tool that answered with a large file) is replaced by a note.
@@ -37,10 +43,10 @@ type streamWriter struct {
 }
 
 const (
-	lineStart  = iota // may still turn out to be stream-json
-	linePlain         // is not: passes through
-	lineStream        // is: held until it is complete
-	lineTooBig        // is, and too long: dropped to its end
+	lineStart  = iota // not known yet
+	linePlain         // is no JSON object: passes through
+	lineStream        // is one: held until it is complete
+	lineTooBig        // of the stream, and too long: dropped to its end
 )
 
 func newStreamWriter(w io.Writer, secrets []string) *streamWriter {
@@ -80,9 +86,9 @@ func (s *streamWriter) take(chunk []byte, ended bool) error {
 	s.buf = append(s.buf, chunk...)
 	if s.state == lineStart {
 		switch {
-		case len(s.buf) >= len(streamPrefix) && string(s.buf[:len(streamPrefix)]) == streamPrefix:
+		case bytes.HasPrefix(s.buf, []byte(jsonStart)):
 			s.state = lineStream
-		case ended || !strings.HasPrefix(streamPrefix, string(s.buf)):
+		case ended || !strings.HasPrefix(jsonStart, string(s.buf)):
 			if !ended {
 				s.state = linePlain
 			}
@@ -90,6 +96,15 @@ func (s *streamWriter) take(chunk []byte, ended bool) error {
 		default:
 			return nil // too short to tell
 		}
+	}
+	if len(s.buf) > maxStreamLine && !bytes.Contains(s.buf, []byte(`"type":"tool_`)) {
+		// Too long to look at, and nothing says it is a step of the agent:
+		// it may be the answer of one that prints plain text.
+		s.state = linePlain
+		if ended {
+			s.state = lineStart
+		}
+		return s.flush(s.buf)
 	}
 	if len(s.buf) > maxStreamLine {
 		s.state = lineTooBig
@@ -138,7 +153,7 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.UseNumber()
 	var msg map[string]any
-	if err := dec.Decode(&msg); err != nil || dec.More() {
+	if err := dec.Decode(&msg); err != nil || dec.More() || !isStream(msg) {
 		return line
 	}
 	kind, _ := msg["type"].(string)
@@ -173,8 +188,27 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 	}
 }
 
-// streamLine writes the type first, as Claude Code does: that is how a reader
-// tells such a line from the rest of the console.
+// isStream tells Claude Code's lines from an answer that happens to be JSON,
+// which an agent of an older image may print and which stays as it is.
+func isStream(msg map[string]any) bool {
+	kind, _ := msg["type"].(string)
+	switch kind {
+	case "assistant", "user":
+		m, _ := msg["message"].(map[string]any)
+		_, ok := m["content"]
+		return ok
+	case "result", "system":
+		_, ok := msg["subtype"].(string)
+		return ok
+	case "":
+		return false
+	}
+	_, ok := msg["session_id"].(string) // every other line carries it
+	return ok
+}
+
+// streamLine writes the type first: that is how a reader tells such a line
+// from the rest of the console.
 func streamLine(kind string, fields map[string]any) []byte {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

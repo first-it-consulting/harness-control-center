@@ -43,7 +43,7 @@ HCC-RESULT-BEGIN
 {"type":"system","subtype":"thinking_tokens","estimated_tokens":12}
 {"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"hm"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo 41"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"41"}]}}
-{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":3,"session_id":"x"}
+{"duration_api_ms":6968,"stop_reason":"tool_use","session_id":"x","num_turns":3,"subtype":"error_max_turns","type":"result","is_error":true}
 HCC-STDERR a warning
 HCC-RESULT-END exit=1
 `
@@ -51,7 +51,7 @@ HCC-RESULT-END exit=1
 func TestStreamWriterKeepsTheSteps(t *testing.T) {
 	for _, chunk := range []int{1, 7, 4096} {
 		out := throughConsole(t, maxTurnsStream, nil, chunk)
-		for _, want := range []string{"kernel: booting\n", "HCC-RESULT-BEGIN\n", "echo 41", `"content":"41"`, "error_max_turns", "HCC-STDERR a warning\n", "HCC-RESULT-END exit=1\n"} {
+		for _, want := range []string{"kernel: booting\n", "HCC-RESULT-BEGIN\n", "echo 41", `"content":"41"`, "error_max_turns", "HCC-STDERR a warning\n", "HCC-RESULT-END exit=1\n", `{"type":"result",`} {
 			if !strings.Contains(out, want) {
 				t.Errorf("chunk %d: the console lacks %q:\n%s", chunk, want, out)
 			}
@@ -109,7 +109,7 @@ func TestStreamWriterCutsAfterMasking(t *testing.T) {
 }
 
 func TestStreamWriterDropsAnEndlessLine(t *testing.T) {
-	in := streamPrefix + `user","x":"` + strings.Repeat("A", maxStreamLine+10) + "\"}\nHCC-RESULT-END exit=0\n"
+	in := `{"type":"user","message":{"content":[{"type":"tool_result","content":"` + strings.Repeat("A", maxStreamLine+10) + "\"}]}}\nHCC-RESULT-END exit=0\n"
 	out := throughConsole(t, in, nil, 8192)
 	if len(out) > 200 || !strings.Contains(out, "hcc_line_too_long") || !strings.HasSuffix(out, "\nHCC-RESULT-END exit=0\n") {
 		t.Errorf("got %d bytes: %.300s", len(out), out)
@@ -128,6 +128,26 @@ func TestStreamWriterReportsWriteErrors(t *testing.T) {
 	}
 }
 
+// An older image's agent prints its answer as it is, also when it is JSON.
+func TestStreamWriterLeavesAnAnswerInJSONAlone(t *testing.T) {
+	big := `{"type":"list","items":"` + strings.Repeat("b", maxStreamLine+5) + `"}`
+	for _, in := range []string{`{"type":"user","name":"Ann","z":1,"a":2}`, `{"b":1,"a":[1,2]}`, `{"type":"result","value":3}`, `{"broken`, big} {
+		if out := throughConsole(t, in+"\n", nil, 4096); out != in+"\n" {
+			t.Errorf("%.40s… became %.80s…", in, out)
+		}
+	}
+}
+
+func TestExitMessageSkipsMachineNotices(t *testing.T) {
+	notice := `[claude-code:unrecognized_model] {"model":"m"}`
+	if got := exitFailMessage(1, "", "", notice+"\n"); got != "agent exited with status 1" {
+		t.Errorf("got %q", got)
+	}
+	if got := exitFailMessage(1, "", "", notice+"\nno such file\n"); got != "agent exited with status 1: no such file" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestWatcherReadsTheStream(t *testing.T) {
 	watch := func(in string) *resultWatcher {
 		w := &resultWatcher{}
@@ -136,7 +156,7 @@ func TestWatcherReadsTheStream(t *testing.T) {
 		}
 		return w
 	}
-	w := watch(maxTurnsStream)
+	w := watch(throughConsole(t, maxTurnsStream, nil, 4096))
 	if n, ok := w.turnLimit(); !ok || n != 0 || w.agentOutput() != "" || w.exitCode() != 1 {
 		t.Errorf("turn limit = %d, %v; output %q; exit %d", n, ok, w.agentOutput(), w.exitCode())
 	}

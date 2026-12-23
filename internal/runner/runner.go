@@ -1730,11 +1730,24 @@ func exitFailMessage(code int, toolsErr, agentOut, stderrTail string) string {
 	}
 	msg := fmt.Sprintf("agent exited with status %d", code)
 	if strings.TrimSpace(agentOut) == "" {
-		if se := strings.TrimSpace(stderrTail); se != "" {
+		if se := withoutNotices(stderrTail); se != "" {
 			msg += ": " + safetext.Line(se)
 		}
 	}
 	return msg
+}
+
+// withoutNotices is the agent's stderr without the lines Claude Code writes
+// for machines ("[claude-code:unrecognized_model] {…}"): they stand there on
+// every run with a model of one's own and are never why it failed.
+func withoutNotices(stderr string) string {
+	var kept []string
+	for _, l := range strings.Split(stderr, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "[claude-code:") {
+			kept = append(kept, l)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // loopDone reports whether init said the loop's task is done.
