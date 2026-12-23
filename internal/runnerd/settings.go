@@ -266,6 +266,8 @@ func validPrice(p float64) bool { return !math.IsNaN(p) && p >= 0 && p <= maxPri
 // new table from its next jobs, and a job already running keeps the price
 // it started with, because a job's meter holds its own price.
 func ApplyPricing(path string, table map[string]budget.Price) error {
+	configFileMu.Lock()
+	defer configFileMu.Unlock()
 	if err := validatePricing(table); err != nil {
 		return err
 	}
@@ -304,6 +306,8 @@ func ApplyPricing(path string, table map[string]budget.Price) error {
 // that must not change by accident, and it only changes when this returns
 // no error.
 func ApplySettings(path string, s Settings, b SettingsBounds) error {
+	configFileMu.Lock()
+	defer configFileMu.Unlock()
 	f, err := os.Open(path) //nolint:gosec // the operator chooses the config file
 	if err != nil {
 		return err

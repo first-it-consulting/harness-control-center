@@ -77,7 +77,7 @@ func (r *Runner) toolCacheStatus() ToolCache {
 	var states []string
 	var answered time.Time
 	var release string
-	for _, img := range r.cfg.Images {
+	for _, img := range r.imageNames() {
 		src := r.cfg.ToolSources[img]
 		if src.Mirror == "" || len(src.Repos) == 0 {
 			continue

@@ -185,6 +185,27 @@ echo "# catalog" > "$out/claude-code/tools.txt"
 	}
 }
 
+// A base the runner did not have has no directory to keep (ADR-0035), and its
+// packages come from a cache of their own.
+func TestSwapPutsANewImageInPlace(t *testing.T) {
+	root := t.TempDir()
+	staging := filepath.Join(root, "claude-code-wolfi.new")
+	if err := os.MkdirAll(filepath.Join(staging, "claude-code-wolfi"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SwapHarnessImage(root, "claude-code-wolfi", staging); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "claude-code-wolfi" {
+		t.Errorf("the image root holds %v, %v", entries, err)
+	}
+	t.Setenv("HCC_BUILD_CACHE", root)
+	if a, w := apkCacheDir("claude-code"), apkCacheDir("claude-code-wolfi"); a != filepath.Join(root, "apk") || w != filepath.Join(root, "apk-wolfi") {
+		t.Errorf("caches: %s, %s", a, w)
+	}
+}
+
 // The version and the integrity are validated before anything runs: the
 // script never sees free text.
 func TestBuildHarnessImageValidates(t *testing.T) {

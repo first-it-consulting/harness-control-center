@@ -124,9 +124,53 @@ type Provider struct {
 
 	mu    sync.Mutex
 	inUse int
+	// added are images taken into service after the start (AddImage); mu
+	// guards them.
+	added map[string]Image
 }
 
 var _ sandbox.Provider = (*Provider)(nil)
+
+func checkImage(name string, img Image) error {
+	errs := []error{sandbox.ValidateImage(name)}
+	for what, p := range map[string]string{"kernel": img.Kernel, "rootfs": img.RootFS, "tools": img.Tools} {
+		if p == "" && what == "tools" {
+			continue
+		}
+		if !cleanAbs(p) {
+			errs = append(errs, fmt.Errorf("image %s: %s must be a clean absolute path, got %q", name, what, p))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// AddImage takes one more image into service while the provider runs. The
+// images it started with cannot be changed this way.
+func (p *Provider) AddImage(name string, img Image) error {
+	if err := checkImage(name, img); err != nil {
+		return fmt.Errorf("vz: %w", err)
+	}
+	if _, ok := p.cfg.Images[name]; ok {
+		return fmt.Errorf("vz: there is an image %q already", name)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.added == nil {
+		p.added = map[string]Image{}
+	}
+	p.added[name] = img
+	return nil
+}
+
+func (p *Provider) image(name string) (Image, bool) {
+	if img, ok := p.cfg.Images[name]; ok {
+		return img, true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	img, ok := p.added[name]
+	return img, ok
+}
 
 // New validates cfg and returns a provider.
 func New(cfg Config) (*Provider, error) {
@@ -150,17 +194,7 @@ func New(cfg Config) (*Provider, error) {
 		errs = append(errs, errors.New("at least one image is required"))
 	}
 	for name, img := range cfg.Images {
-		if err := sandbox.ValidateImage(name); err != nil {
-			errs = append(errs, err)
-		}
-		for what, p := range map[string]string{"kernel": img.Kernel, "rootfs": img.RootFS, "tools": img.Tools} {
-			if p == "" && what == "tools" {
-				continue
-			}
-			if !cleanAbs(p) {
-				errs = append(errs, fmt.Errorf("image %s: %s must be a clean absolute path, got %q", name, what, p))
-			}
-		}
+		errs = append(errs, checkImage(name, img))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, fmt.Errorf("vz: invalid config: %w", err)
@@ -200,7 +234,7 @@ func (p *Provider) Run(ctx context.Context, spec sandbox.Spec, console io.Writer
 	if err := spec.Validate(); err != nil {
 		return res, err
 	}
-	img, ok := p.cfg.Images[spec.Image]
+	img, ok := p.image(spec.Image)
 	if !ok {
 		return res, fmt.Errorf("vz: unknown image %q", spec.Image)
 	}

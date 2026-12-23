@@ -14,6 +14,7 @@ stamp() { cat "$@" | sha256sum | cut -d' ' -f1; }
 uptodate() { [ -f "/out/$1/.inputs" ] && [ "$(cat "/out/$1/.inputs")" = "$2" ]; }
 finish() { echo "$2" >"/out/$1/.inputs"; chown -R "$HOST_UID:$HOST_GID" "/out/$1"; }
 
+BASE=${BASE:-alpine}
 MINIROOT=/cache/alpine-minirootfs-$ALPINE_VERSION-aarch64.tar.gz
 
 # An update build (HCC_UPDATE_IMAGE set) skips the kernel and the base: the
@@ -50,10 +51,22 @@ else
 fi
 fi
 
-# tree DIR: a fresh Alpine tree with the shared init library.
+# tree DIR: a fresh tree of the base with the shared init library.
 tree() {
 	rm -rf "$1" && mkdir -p "$1"
-	tar -xzf "$MINIROOT" -C "$1"
+	if [ "$BASE" = wolfi ]; then
+		# Wolfi publishes no root filesystem: the tree is made of its signed
+		# packages, checked against the one key the caller verified. The last
+		# line is what the guest library calls and Wolfi's busybox leaves out.
+		mkdir -p "$1/etc/apk/keys"
+		cp /cache/wolfi-signing.rsa.pub "$1/etc/apk/keys/"
+		echo https://packages.wolfi.dev/os >"$1/etc/apk/repositories"
+		apk --root "$1" --keys-dir "$1/etc/apk/keys" --repositories-file "$1/etc/apk/repositories" --arch aarch64 \
+			add --initdb --no-cache -q wolfi-baselayout busybox apk-tools glibc \
+			iproute2 netcat-openbsd wget mount umount >/dev/null
+	else
+		tar -xzf "$MINIROOT" -C "$1"
+	fi
 	install -D -m 0644 /src/images/common.sh "$1/usr/lib/hcc/common.sh"
 	install -D -m 0755 /cache/hcc-guest-linux-arm64 "$1/usr/local/bin/hcc-guest"
 }
@@ -75,12 +88,26 @@ else
 fi
 fi
 
-if [ -z "${HCC_UPDATE_IMAGE:-}" ] || [ "${HCC_UPDATE_IMAGE:-}" = "claude-code" ]; then
-echo "== image 'claude-code' (Claude Code ${CC_VERSION:-left out})"
+# The image is named after the agent program, with the base appended where that
+# is not the default (internal/spec, ImageFor).
+IMG=claude-code
+CC_PACKAGE=claude-code-linux-arm64-musl
+CA_PACKAGE=ca-certificates
+if [ "$BASE" = wolfi ]; then
+	IMG=claude-code-wolfi
+	CC_PACKAGE=claude-code-linux-arm64
+	CA_PACKAGE=ca-certificates-bundle
+	MINIROOT=/cache/wolfi-signing.rsa.pub
+fi
+if [ -z "${HCC_UPDATE_IMAGE:-}" ] || [ "${HCC_UPDATE_IMAGE:-}" = "$IMG" ]; then
+echo "== image '$IMG' (Claude Code ${CC_VERSION:-left out})"
 CC_TGZ=/dev/null
-[ -z "$CC_VERSION" ] || CC_TGZ=/cache/claude-code-linux-arm64-musl-$CC_VERSION.tgz
+[ -z "$CC_VERSION" ] || CC_TGZ=/cache/$CC_PACKAGE-$CC_VERSION.tgz
 c_inputs=$(echo "$CC_VERSION tools: $TOOLS" | stamp - /src/images/common.sh /src/images/claude-code/init /src/images/claude-code/hcc-subagent "$MINIROOT" "$CC_TGZ" /cache/hcc-guest-linux-arm64 /src/build.sh)
-if uptodate claude-code "$c_inputs"; then
+# Wolfi has no releases: what its index offers now is an input of its own, or a
+# rebuild for its fixes would find nothing changed.
+[ "$BASE" != wolfi ] || c_inputs=$c_inputs-$(wget -q -O - https://packages.wolfi.dev/os/aarch64/APKINDEX.tar.gz | sha256sum | cut -c1-16)
+if uptodate $IMG "$c_inputs"; then
 	echo "   up to date"
 else
 	t=/tmp/cc
@@ -91,21 +118,21 @@ else
 		tar -xzf "$CC_TGZ" -C /tmp package/claude
 		install -m 0755 /tmp/package/claude $t/usr/local/bin/claude
 	fi
-	# Signed Alpine packages, verified against the tree's own keys.
+	# Signed packages, verified against the tree's own keys.
 	apk_root() { apk --root $t --keys-dir $t/etc/apk/keys --repositories-file $t/etc/apk/repositories --arch aarch64 "$@"; }
-	apk_root add --no-cache -q bash git jq ripgrep libgcc libstdc++ ca-certificates >/dev/null
+	apk_root add --no-cache -q bash git jq ripgrep libgcc libstdc++ $CA_PACKAGE >/dev/null
 	chroot $t /usr/sbin/adduser -D -u 1000 -s /bin/bash -h /home/agent agent
 	[ -z "$CC_VERSION" ] || chroot $t /usr/local/bin/claude --version
 
-	mkdir -p /out/claude-code
-	rm -f /out/claude-code/tools.ext4 /out/claude-code/tools.txt
+	mkdir -p /out/$IMG
+	rm -f /out/$IMG/tools.ext4 /out/$IMG/tools.txt
 	# The harness manifest (catalogue phase 1): which harness and version
 	# this image carries, read by the runner at start. finish chowns it.
 	if [ -n "$CC_VERSION" ]; then
-		printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" >/out/claude-code/harnesses.json
-		chmod 0644 /out/claude-code/harnesses.json
+		printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" >/out/$IMG/harnesses.json
+		chmod 0644 /out/$IMG/harnesses.json
 	else
-		rm -f /out/claude-code/harnesses.json
+		rm -f /out/$IMG/harnesses.json
 	fi
 	if [ -n "$TOOLS" ]; then
 		# The tool catalog (ADR-0010), as install-runner.sh builds it: each
@@ -171,6 +198,11 @@ else
 				done
 			done
 			own=$(cd $d && ls | grep -E "^$(echo "$p" | sed 's/+/\\+/g')-[0-9][^-]*-r[0-9]+\.apk\$" || true)
+			# Wolfi names the package after its version and lets it provide the
+			# plain name: the file that says so is the tool's own.
+			[ -n "$own" ] || own=$(for f in $(cd $d && ls); do
+				tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | grep -qE "^provides = $(echo "$p" | sed 's/+/\\+/g')(=|\$)" && echo "$f"
+			done || true)
 			[ "$(echo "$own" | wc -w)" -eq 1 ] || { echo "tool $p: cannot tell its package file"; exit 1; }
 			version=$(tar -xzOf "$d/$own" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
 			files=""
@@ -217,11 +249,11 @@ else
 			echo "$used" | grep -qxF "$(basename "$f")" || rm -f "$f"
 		done
 		mib=$(($(du -sm $cat/files | cut -f1) * 5 / 4 + 32))
-		ext4 $cat/files /out/claude-code/tools.ext4 "${mib}M" hcc-tools
-		cp $cat/tools.txt /out/claude-code/tools.txt
+		ext4 $cat/files /out/$IMG/tools.ext4 "${mib}M" hcc-tools
+		cp $cat/tools.txt /out/$IMG/tools.txt
 		echo "   tool catalog: $(grep -vc '^#' $cat/tools.txt) packages, $mib MiB"
 	fi
-	ext4 $t /out/claude-code/rootfs.ext4 1G hcc-claude
-	finish claude-code "$c_inputs"
+	ext4 $t /out/$IMG/rootfs.ext4 1G hcc-claude
+	finish $IMG "$c_inputs"
 fi
 fi

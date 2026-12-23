@@ -19,6 +19,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // A build is bounded by a stall budget, not a fixed total: it fails only when
@@ -76,7 +77,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	defer cancel()
 	// The stall detector watches the build from the side: it cancels when
 	// nothing moves for the stall budget, naming the phase it last named.
-	w := &buildWatch{stagingDir: staging, cacheDir: apkCacheDir(), stallTimeout: buildStallTimeout, pollInterval: buildPollInterval}
+	w := &buildWatch{stagingDir: staging, cacheDir: apkCacheDir(image), stallTimeout: buildStallTimeout, pollInterval: buildPollInterval}
 	w.noteOutput()
 	go w.watchStall(ctx, cancel)
 	//nolint:gosec // the script is the runner's own configured build script
@@ -238,6 +239,13 @@ func SwapHarnessImage(imageRoot, image, staging string) error {
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
 		return fmt.Errorf("the staged build left no %s directory", image)
 	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		// A base this runner did not have (ADR-0035): nothing to keep.
+		if err := os.Rename(src, dir); err != nil {
+			return err
+		}
+		return os.RemoveAll(staging)
+	}
 	if err := os.RemoveAll(prev); err != nil {
 		return err
 	}
@@ -380,7 +388,7 @@ func (w *buildWatch) dirSize() int64 {
 // environment, where a download's bytes land and the stall detector reads
 // their growth. Empty when no home directory can be found, which simply
 // leaves the cache dir unwatched.
-func apkCacheDir() string {
+func apkCacheDir(image string) string {
 	cache := os.Getenv("HCC_BUILD_CACHE")
 	if cache == "" {
 		home, err := os.UserHomeDir()
@@ -388,6 +396,10 @@ func apkCacheDir() string {
 			return ""
 		}
 		cache = filepath.Join(home, "Library/Caches/hcc-build")
+	}
+	// build-images.sh keeps the packages of every base apart.
+	if _, base := spec.SplitImage(image); base != spec.BaseAlpine {
+		return filepath.Join(cache, "apk-"+base)
 	}
 	return filepath.Join(cache, "apk")
 }

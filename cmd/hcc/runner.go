@@ -167,6 +167,38 @@ func serve(configPath string, log *slog.Logger) error {
 			return local.SwapHarnessImage(cfg.VZ.ImageRoot, image, staging)
 		}
 	}
+	// A base added while the runner runs (ADR-0035) is written into its
+	// configuration first: what the provider boots now is there after a
+	// restart too.
+	var adder func(string) (*tools.Catalog, error)
+	if vzp, ok := provider.(*vz.Provider); ok && builder != nil {
+		adder = func(image string) (*tools.Catalog, error) {
+			program, _ := spec.SplitImage(image)
+			like, ok := cfg.Images[program]
+			if !ok {
+				return nil, fmt.Errorf("there is no image %q to take the kernel from", program)
+			}
+			dir := filepath.Join(cfg.VZ.ImageRoot, image)
+			img := runnerd.ImageConfig{Kernel: like.Kernel, RootFS: filepath.Join(dir, "rootfs.ext4")}
+			var cat *tools.Catalog
+			if f, err := os.Open(filepath.Join(dir, "tools.txt")); err == nil { //nolint:gosec // inside the configured image root
+				cat, err = tools.Parse(f)
+				_ = f.Close() // read-only
+				if err != nil {
+					return nil, err
+				}
+				img.Tools = &runnerd.ToolsConfig{Drive: filepath.Join(dir, "tools.ext4"), Packages: filepath.Join(dir, "tools.txt")}
+			}
+			vimg := vz.Image{Kernel: img.Kernel, RootFS: img.RootFS}
+			if img.Tools != nil {
+				vimg.Tools = img.Tools.Drive
+			}
+			if err := runnerd.ApplyImage(configPath, image, img); err != nil {
+				return nil, fmt.Errorf("the image is built, but could not be added to the runner's configuration: %w", err)
+			}
+			return cat, vzp.AddImage(image, vimg)
+		}
+	}
 	// Every runner that keeps images on disk answers which ones have a
 	// previous image to roll back to: vz and Firecracker alike, both keep
 	// <image>.prev beside the live one.
@@ -190,6 +222,7 @@ func serve(configPath string, log *slog.Logger) error {
 		HarnessRead:         cfg.ReadHarnesses,
 		HarnessBuilder:      builder,
 		HarnessSwap:         swapper,
+		HarnessAdd:          adder,
 		HarnessPrev:         prev,
 		HarnessKept:         kept,
 		HarnessDeleteKept:   deleteKept,

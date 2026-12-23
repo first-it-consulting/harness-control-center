@@ -146,6 +146,30 @@ func TestNewChecksConfig(t *testing.T) {
 	}
 }
 
+func TestAddImage(t *testing.T) {
+	p, err := New(Config{StagingBase: "/s", Images: map[string]Image{"base": {Kernel: "/k", RootFS: "/r"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.image("more"); ok {
+		t.Error("an image nobody added is there")
+	}
+	for name, img := range map[string]Image{"base": {Kernel: "/x", RootFS: "/y"}, "Bad Name": {Kernel: "/k", RootFS: "/r"}, "rel": {Kernel: "k", RootFS: "/r"}} {
+		if err := p.AddImage(name, img); err == nil {
+			t.Errorf("%s was added", name)
+		}
+	}
+	if err := p.AddImage("more", Image{Kernel: "/k", RootFS: "/m"}); err != nil {
+		t.Fatal(err)
+	}
+	if img, ok := p.image("more"); !ok || img.RootFS != "/m" {
+		t.Errorf("image = %+v, %v", img, ok)
+	}
+	if img, _ := p.image("base"); img.RootFS != "/r" {
+		t.Error("an image of the configuration was replaced")
+	}
+}
+
 // The guest sees the drives in Firecracker's order and gets the same
 // kernel arguments, plus the vsock port instead of an address.
 func TestStageMatchesTheGuestContract(t *testing.T) {

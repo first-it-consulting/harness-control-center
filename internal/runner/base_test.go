@@ -2,12 +2,15 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/tools"
 )
 
 func wolfiHarness(t *testing.T) *spec.Harness {
@@ -74,4 +77,80 @@ func TestExplainNamesTheBase(t *testing.T) {
 			t.Errorf("base %q: the explanation lacks %q:\n%s", base, want, text)
 		}
 	}
+}
+
+// Another base of a program the runner has is built, put in place and taken
+// into service while the runner runs; everything else unknown stays unknown.
+func TestAddABase(t *testing.T) {
+	const image = "claude-code-wolfi"
+	events := make(chan HarnessUpdate, 8)
+	addErr := errors.New("the disk is full")
+	var added []string
+	cfg := Config{
+		HarnessUpdateEvents: events, Provider: newFakeProvider(), Images: []string{"base", "claude-code"},
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			return []HarnessVersion{{Name: "claude-code", Version: "2.1.353"}}, "staging", nil
+		},
+		HarnessSwap: func(string, string) error { return nil },
+		HarnessAdd: func(image string) (*tools.Catalog, error) {
+			added = append(added, image)
+			if addErr != nil {
+				return nil, addErr
+			}
+			return tools.Parse(strings.NewReader("jq 1.8-r0 jq-1.8-r0.apk\n"))
+		},
+	}
+	r, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	for _, name := range []string{"claude-code-debian", "nope-wolfi", "base2", "-wolfi"} {
+		if err := r.StartHarnessUpdate(name, "2.1.353", sum353, "", false); !errors.Is(err, ErrUnknownImage) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := r.StartHarnessUpdate(image, "2.1.353", sum353, "", true); !errors.Is(err, ErrUnknownImage) {
+		t.Errorf("a roll back of an image that is not there: %v", err)
+	}
+
+	// It could not be added: the runner says why and does not offer it.
+	if err := r.StartHarnessUpdate(image, "2.1.353", sum353, "", false); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, events, HarnessUpdateFailed)
+	st := r.Status()
+	if slices.Contains(st.Images, image) || !strings.Contains(st.HarnessUpdates[image].Detail, "disk is full") {
+		t.Errorf("after a failure: images %v, state %+v", st.Images, st.HarnessUpdates[image])
+	}
+
+	addErr = nil
+	if err := r.StartHarnessUpdate(image, "2.1.353", sum353, "owner", false); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, events, HarnessUpdateReady)
+	st = r.Status()
+	if !slices.Contains(st.Images, image) || st.Harnesses[image][0].Version != "2.1.353" || len(st.Tools[image]) != 1 || len(added) != 2 {
+		t.Errorf("after adding: %+v, added %v", st, added)
+	}
+	id, err := r.Submit(wolfiHarness(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, id, StateSucceeded)
+
+	// A runner whose images are fixed adds none.
+	cfg.HarnessAdd, cfg.HarnessUpdateEvents = nil, nil
+	fixed, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixed.StartHarnessUpdate(image, "2.1.353", sum353, "", false); !errors.Is(err, ErrUnknownImage) {
+		t.Errorf("a runner that cannot add: %v", err)
+	}
+	_ = fixed.Shutdown(context.Background())
 }

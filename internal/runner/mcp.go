@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -313,10 +312,10 @@ func (r *Runner) checkMCP(h *spec.Harness) error {
 // not consulted - an inline server is not an installed plugin.
 func (r *Runner) checkInlineMCP(name string, p *spec.Plugin) error {
 	img := p.Spec.Sandbox.Image
-	if !slices.Contains(r.cfg.Images, img) {
+	if !r.hasImage(img) {
 		return fmt.Errorf("MCP server %s: unknown image %q", name, img)
 	}
-	cat := r.cfg.Tools[img]
+	cat := r.catalogOf(img)
 	offered := map[string]bool{}
 	for _, pkg := range cat.Packages() {
 		n, _, _ := strings.Cut(pkg, "@")

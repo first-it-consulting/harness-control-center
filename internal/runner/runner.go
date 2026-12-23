@@ -84,6 +84,11 @@ type Config struct {
 	// without them the update door answers 501.
 	HarnessBuilder HarnessBuilder
 	HarnessSwap    HarnessSwap
+	// HarnessAdd takes a built image the runner did not have into service:
+	// it writes it into the runner's configuration, tells the provider, and
+	// returns the image's tool catalog. nil means a runner whose images are
+	// fixed (ADR-0035).
+	HarnessAdd func(image string) (*tools.Catalog, error)
 	// HarnessPrev reports, for one image, the version the previous image
 	// kept beside it carries, and whether there is one. Every runner that
 	// keeps images on disk answers it, vz and Firecracker alike: both keep
@@ -274,6 +279,8 @@ type Runner struct {
 	// harnessMu guards the manifest table an update swaps in whole; the
 	// jobs already running keep the version they were submitted with.
 	harnessMu sync.RWMutex
+	// imagesMu guards cfg.Images and cfg.Tools (images.go).
+	imagesMu sync.RWMutex
 	// updateMu guards the update states, the updates map and the event log
 	// of finished updates; swapMu the images' hold leases, which hold new
 	// jobs. Both are in memory: a restart clears the holds with everything
@@ -500,8 +507,8 @@ func (r *Runner) check(h *spec.Harness) error {
 	if err := checkSupported(h); err != nil {
 		return err
 	}
-	if image := h.Spec.Sandbox.ImageName(); !slices.Contains(r.cfg.Images, image) {
-		if b := h.Spec.Sandbox.Base; image != h.Spec.Sandbox.Image && slices.Contains(r.cfg.Images, h.Spec.Sandbox.Image) {
+	if image := h.Spec.Sandbox.ImageName(); !r.hasImage(image) {
+		if b := h.Spec.Sandbox.Base; image != h.Spec.Sandbox.Image && r.hasImage(h.Spec.Sandbox.Image) {
 			return fmt.Errorf("runner: this runner has the %s image on its default base only, not on %s (%s)", h.Spec.Sandbox.Image, b, spec.BaseWords(b))
 		}
 		return fmt.Errorf("runner: unknown image %q", image)
@@ -570,7 +577,7 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 			return nil, nil, nil, nil, fmt.Errorf("tool %q is blocked on this runner (%s)", name, r.blockedWhere())
 		}
 	}
-	cat := r.cfg.Tools[h.Spec.Sandbox.ImageName()]
+	cat := r.catalogOf(h.Spec.Sandbox.ImageName())
 	if pkgs, files, resolved, fetched, err = r.resolveToolSet(h.Spec.Sandbox.ImageName(), cat, grants); err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -1264,16 +1271,16 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 
 // Status reports the runner's configuration and load.
 func (r *Runner) Status() Status {
-	for _, image := range r.cfg.Images {
+	for _, image := range r.imageNames() {
 		r.refreshHarness(image)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	images := slices.Clone(r.cfg.Images)
+	images := r.imageNames()
 	slices.Sort(images)
 	var offered map[string][]string
-	for name, cat := range r.cfg.Tools {
-		if cat != nil && slices.Contains(images, name) {
+	for _, name := range images {
+		if cat := r.catalogOf(name); cat != nil {
 			if offered == nil {
 				offered = map[string][]string{}
 			}

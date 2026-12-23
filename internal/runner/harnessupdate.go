@@ -188,7 +188,10 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 	if r.cfg.HarnessBuilder == nil || r.cfg.HarnessSwap == nil {
 		return ErrNoHarnessBuilder
 	}
-	if !slices.Contains(r.cfg.Images, image) {
+	// An image the runner does not have is built only as another base of one
+	// it has (ADR-0035), and there is nothing to roll one back to.
+	adding := !r.hasImage(image)
+	if adding && (rollback || !r.canAddImage(image)) {
 		return fmt.Errorf("%w %q", ErrUnknownImage, image)
 	}
 	if !SemverRe.MatchString(version) {
@@ -200,7 +203,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 	// The version the image carries now is what the event's "from" says;
 	// it is read before the build, because the swap replaces it.
 	from := r.imageVersion(image)
-	if from == "" {
+	if from == "" && !adding {
 		// An image built before manifests existed carries no version: the
 		// log says "unknown" rather than an arrow with nothing before it.
 		from = "unknown"
@@ -264,7 +267,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		// go on fails the update rather than swapping anyway. The image is
 		// the one this update already checked, so the only refusal left is
 		// one the update itself must not survive.
-		for {
+		for !adding { // no job can wait for or run on an image nobody has
 			if herr := r.HoldImage(image, DefaultImageHoldTTL); herr != nil {
 				r.updateMu.Lock()
 				st := failedUpdate(r.updates[image], herr.Error())
@@ -289,6 +292,9 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			time.Sleep(updatePoll)
 		}
 		serr := r.cfg.HarnessSwap(staging, image)
+		if serr == nil && adding {
+			serr = r.addImage(image)
+		}
 		r.ReleaseImage(image)
 		r.updateMu.Lock()
 		if serr != nil {
@@ -403,7 +409,7 @@ type holdLease struct {
 // hold that is already on keeps the time it went on and only moves its
 // end, so "held since" survives the renewals.
 func (r *Runner) HoldImage(image string, ttl time.Duration) error {
-	if !slices.Contains(r.cfg.Images, image) {
+	if !r.hasImage(image) {
 		return fmt.Errorf("%w %q", ErrUnknownImage, image)
 	}
 	if ttl <= 0 {
@@ -521,7 +527,7 @@ func (r *Runner) readHarnessStamps() {
 	if r.cfg.HarnessRead == nil {
 		return
 	}
-	for _, image := range r.cfg.Images {
+	for _, image := range r.imageNames() {
 		if _, stamp, ok := r.cfg.HarnessRead(image); ok {
 			r.harnessStamps[image] = stamp
 		}
@@ -534,7 +540,7 @@ func (r *Runner) readHarnessStamps() {
 // runner, and a job must not be recorded with the version before it. The
 // runner's own update is left alone while it runs: it records itself.
 func (r *Runner) refreshHarness(image string) {
-	if r.cfg.HarnessRead == nil || !slices.Contains(r.cfg.Images, image) {
+	if r.cfg.HarnessRead == nil || !r.hasImage(image) {
 		return
 	}
 	r.updateMu.Lock()
@@ -660,7 +666,7 @@ func (r *Runner) KeptImages(image string) ([]KeptImage, error) {
 	if r.cfg.HarnessKept == nil {
 		return nil, ErrNoHarnessBuilder
 	}
-	if !slices.Contains(r.cfg.Images, image) {
+	if !r.hasImage(image) {
 		return nil, ErrUnknownImage
 	}
 	return r.cfg.HarnessKept(image)
@@ -680,7 +686,7 @@ func (r *Runner) DeleteKeptImage(image, version, by string) (int64, error) {
 	if r.cfg.HarnessDeleteKept == nil {
 		return 0, ErrNoHarnessBuilder
 	}
-	if !slices.Contains(r.cfg.Images, image) {
+	if !r.hasImage(image) {
 		return 0, ErrUnknownImage
 	}
 	if r.imageHeld(image) || r.jobsUsingImage(image) > 0 {

@@ -48,9 +48,13 @@ passes a plain run, a turn-limit run and a run with artifacts.
    Wolfi with its own names; its own apk cache directory (the pools must not
    mix). `inputs.sh` gets the second integrity. A test keeps the key's pin in
    Go and shell the same.
-5. **tools** - a source per base: mirror `https://packages.wolfi.dev`, repo
-   `os`, its own key directory. A provided name resolves to the provider with
-   the highest version, and the choice is shown. Fuzz stays green.
+5. **tools** - phase 1 offers the image's own catalog (the same nine tools as
+   on Alpine, under the same names; the build lets a package that *provides* a
+   name stand for it). The image names no mirror, so anything else is refused
+   with the runner's existing sentence. Fetching on demand comes after it and
+   needs three things the index code lacks: the highest of several versions of
+   one name (Wolfi keeps them all), providers for `so:`/`cmd:` dependencies
+   (nearly all of Wolfi's), and the list of what the image holds already.
 6. **adding it** - the runner's update call accepts an image it does not have
    yet if the name is one the table knows, and writes it into `runner.yaml`
    after a good build. Control Center: `platformPackage(pkg, arch, base)`.
