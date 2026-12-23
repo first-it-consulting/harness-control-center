@@ -539,9 +539,56 @@ func (c *Client) Results(ctx context.Context, id string, w io.Writer) error {
 	return err
 }
 
-// Follow calls fn for each event of job id, from the first, until the
-// job is terminal (it then returns that final event), fn returns false,
-// or ctx ends.
+// FollowActivity streams the runner's own activity events (ADR-0034
+// phase 2) and returns the boot id the runner reported. The reader
+// passes back the boot it knows with its cursor: the runner restarts
+// the answer from the start only when that boot is no longer its own,
+// so a cursor beyond the newest with the right boot simply waits for
+// new events. fn returning false, or cancelling ctx, ends the stream.
+func (c *Client) FollowActivity(ctx context.Context, after uint64, boot string, fn func(runner.ActivityEvent) bool) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+fmt.Sprintf("/v1/activity?after=%d&boot=%s", after, boot), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("runner unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", &APIError{Status: resp.StatusCode, Message: resp.Status}
+	}
+	sc := bufio.NewScanner(resp.Body)
+	var bootSeen string
+	for sc.Scan() {
+		if bootSeen == "" {
+			var head struct {
+				Boot   string `json:"boot"`
+				Newest uint64 `json:"newest"`
+			}
+			if err := json.Unmarshal(sc.Bytes(), &head); err != nil || head.Boot == "" {
+				return "", errors.New("runnerd: bad activity head")
+			}
+			bootSeen = head.Boot
+			continue
+		}
+		var e runner.ActivityEvent
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			return bootSeen, fmt.Errorf("runnerd: bad activity event: %w", err)
+		}
+		if !fn(e) {
+			return bootSeen, nil
+		}
+	}
+	if err := sc.Err(); err != nil && ctx.Err() == nil {
+		return bootSeen, err
+	}
+	return bootSeen, ctx.Err()
+}
+
+// Follow streams one job's events (the runner's job-event stream, not
+// the activity stream): it replays what the job already wrote, then
+// streams, and ends when the job is terminal or fn returns false.
 func (c *Client) Follow(ctx context.Context, id string, fn func(runner.Event) bool) (runner.Event, error) {
 	var last runner.Event
 	if err := sandbox.ValidateID(id); err != nil {

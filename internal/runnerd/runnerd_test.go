@@ -82,6 +82,7 @@ func shortTempDir(t *testing.T) string {
 type testDaemon struct {
 	socket string
 	client *Client
+	runner *runner.Runner
 	cancel context.CancelFunc
 	done   chan error
 	state  string
@@ -138,7 +139,7 @@ func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (san
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &testDaemon{socket: sock, client: NewUnixClient(sock), cancel: cancel, done: make(chan error, 1), state: state}
+	d := &testDaemon{socket: sock, client: NewUnixClient(sock), runner: r, cancel: cancel, done: make(chan error, 1), state: state}
 	srv := NewServer(r, state, log)
 	store := plugins.NewStore(filepath.Join(state, "plugins"))
 	srv.EnablePlugins(store, plugins.NewManager(plugins.Config{Store: store}))

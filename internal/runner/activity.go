@@ -190,6 +190,26 @@ func (r *Runner) activityAdd(ev ActivityEvent) {
 	r.activityMu.Unlock()
 }
 
+// ActivityBoot is the id of this runner's lifetime: it changes when the
+// runner starts over, and it is how a reader learns its cursor fell out
+// of the current ring.
+func (r *Runner) ActivityBoot() string {
+	r.activityMu.Lock()
+	defer r.activityMu.Unlock()
+	return r.activityBoot
+}
+
+// ActivityNewest is the sequence number of the last event written.
+func (r *Runner) ActivityNewest() uint64 {
+	r.activityMu.Lock()
+	defer r.activityMu.Unlock()
+	return r.activitySeq
+}
+
+// ActivityStop closes when the runner shuts down; open activity streams
+// end with it, so Shutdown never waits for one.
+func (r *Runner) ActivityStop() <-chan struct{} { return r.activityRollStop }
+
 // ActivityAfter is the one method a reader of /v1/activity loops over:
 // the events after the given seq, oldest first, at most limit of them
 // (limit <= 0: all), and the channel to wait on for the next batch. The
@@ -332,7 +352,13 @@ func activityRule(r string) string {
 // egressJobPerMinute is how many egress decisions one job may write in a
 // minute before the rest are counted (my choice); an agent that hammers a
 // blocked host fills a counter, not the ring.
-const egressJobPerMinute = 30
+const (
+	egressJobPerMinute = 30
+	// activityQuietAllowed is how many minutes of quiet an allowed key
+	// survives (the lead's number); denied and failed keys stay
+	// forgotten after one.
+	activityQuietAllowed = 30
+)
 
 // foldEntry remembers that the first line of one kind was written. The
 // key stays "seen" until it was quiet for a whole minute; until then
@@ -521,8 +547,14 @@ func (r *Runner) rollActivity() {
 			out = append(out, rollUp(*fp, now))
 			fp.n = 0
 		}
-		if fp.minute < m-1 {
-			if fp.allowed && fp.n > 0 {
+		if !fp.allowed && fp.minute < m-1 {
+			delete(r.activityFold, k)
+		}
+		// An allowed key is kept for thirty quiet minutes (the lead's
+		// number): a local model thinks longer than a minute, and its
+		// steady traffic must stay one line, not one per minute.
+		if fp.allowed && fp.minute < m-activityQuietAllowed {
+			if fp.n > 0 {
 				out = append(out, rollUp(*fp, now))
 			}
 			delete(r.activityFold, k)

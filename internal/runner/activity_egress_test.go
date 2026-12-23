@@ -389,3 +389,72 @@ func TestActivityJobEndFlushesRoll(t *testing.T) {
 		t.Error("the job ended and the pending count is still unwritten")
 	}
 }
+
+// A local model thinks longer than a minute: an allowed key is kept for
+// thirty minutes of quiet (the lead's number), so an hour of a model
+// call every 150 s is the first line and the job's total - two events,
+// not twenty-four. Denied and failed keys stay forgotten after a
+// minute. The job's end still drops everything.
+func TestActivityAllowedKeyKeptThirtyMinutes(t *testing.T) {
+	r, now := clockRunner(t)
+	say := r.egressActivity(testJob, nil)
+	for range 24 { // an hour, one call every 150 s
+		say("model.example.com", 443, true, "")
+		*now = now.Add(150 * time.Second)
+		r.rollActivity()
+	}
+	if evs := r.ActivityAll(); len(evs) != 1 {
+		t.Fatalf("an hour of model calls wrote %d events, want only the first", len(evs))
+	}
+	r.rollActivityJob(testJob)
+	if evs := r.ActivityAll(); len(evs) != 2 || evs[1].Count != 23 {
+		t.Errorf("after the hour and the job's end: %+v, want the first plus a total of 23", r.ActivityAll())
+	}
+
+	r2, now2 := clockRunner(t)
+	quiet := r2.egressActivity(testJob, nil)
+	quiet("model.example.com", 443, true, "")
+	quiet("model.example.com", 443, true, "")
+	*now2 = now2.Add(31 * time.Minute)
+	r2.rollActivity()
+	evs := r2.ActivityAll()
+	if len(evs) != 2 || evs[1].Count != 1 {
+		t.Errorf("thirty-one minutes of quiet gave %+v, want the first plus its flushed total of 1", evs)
+	}
+	if len(r2.activityFold) != 0 {
+		t.Errorf("the allowed key survived its thirty quiet minutes: %d entries", len(r2.activityFold))
+	}
+}
+
+// The reader's loop: batches of at most 500, and the handler reads on
+// until a batch comes back empty before waiting - 1,200 events already
+// in the ring arrive whole without a single new event, and the wait
+// channel is handed over so nothing slips between reading and waiting.
+func TestActivityAfterReadsToEmpty(t *testing.T) {
+	r, _ := clockRunner(t)
+	for range 1200 {
+		r.activityAdd(ActivityGate(testJob, "denied", ""))
+	}
+	var got int
+	var after uint64
+	for {
+		evs, more := r.ActivityAfter(after, 500)
+		if len(evs) == 0 {
+			if more == nil {
+				t.Fatal("the wait channel is missing")
+			}
+			break
+		}
+		if len(evs) > 500 {
+			t.Fatalf("a batch carried %d events, want at most 500", len(evs))
+		}
+		got += len(evs)
+		after = evs[len(evs)-1].Seq
+		if got > 5000 {
+			t.Fatal("the loop never reached an empty batch")
+		}
+	}
+	if got != 1200 {
+		t.Errorf("the cursor delivered %d events, want all 1200", got)
+	}
+}
