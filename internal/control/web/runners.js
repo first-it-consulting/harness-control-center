@@ -436,6 +436,39 @@ function pathForInstall(r) {
   return "/api/runners/" + encodeURIComponent(r.name) + "/install";
 }
 
+// followAttempt asks how an update is doing until it has ended, however long
+// that takes: a new image is minutes of work, and giving up on it called an
+// update failed that was going well. Only silence ends the wait - five minutes
+// in which the Control Center itself did not answer. Returns null or the error.
+export async function followAttempt(ask, { onStep, wait = 2000, silence = 150 } = {}) {
+  let quiet = 0;
+  for (;;) {
+    await new Promise((res) => setTimeout(res, wait));
+    let st;
+    try {
+      st = await ask();
+      quiet = 0;
+    } catch (err) {
+      if (err && err.status === 404) {
+        return new Error("the Control Center was started again and no longer knows how the update went; look at the version");
+      }
+      if (++quiet >= silence) return new Error("the Control Center has not answered for five minutes; the update may still be going on");
+      continue;
+    }
+    if (!st) continue;
+    if (st.error) return new Error(st.error);
+    if (!st.running) return null;
+    const log = st.log || [];
+    if (onStep && log.length) onStep(log[log.length - 1]);
+  }
+}
+
+// shortStep is the installer's line, short enough to stand beside a version.
+export function shortStep(line) {
+  const s = String(line || "").replace(/^[=\s]+/, "").trim();
+  return s.length > 44 ? s.slice(0, 43).trimEnd() + "…" : s;
+}
+
 // runnersView renders the Runners list. deps come in as ui:
 // { h, api, say, fail, show, set, badge, every, updateTo, hasUpdateButton,
 //   deviceName }.
@@ -534,26 +567,37 @@ export async function runnersView(ui) {
   };
 
   // Follows one attempt to its answer: the ssh install keeps its own state
-  // (whether it runs, and the error it ends with), the Mac's own runner its
-  // setup. Five minutes of not answering before the pill gives up.
-  const followUpdate = async (name, local) => {
-    for (let i = 0; i < 150; i++) {
-      await new Promise((res) => setTimeout(res, 2000));
-      try {
-        if (local) {
-          const l = await api("GET", "/api/local");
-          if (l && l.setup && !l.setup.running) return null;
-        } else {
-          const st = await api("GET", "/api/runners/" + encodeURIComponent(name) + "/install");
-          if (st && st.error) return new Error(st.error);
-          if (st && !st.running) return null;
-        }
-      } catch {
-        // The runner restarting, or a call failing while it does: keep
-        // waiting for the attempt to answer.
-      }
+  // (whether it runs, its log and the error it ends with), the Mac's own
+  // runner its setup.
+  const followUpdate = (name, local) => followAttempt(async () => {
+    if (local) {
+      const l = await api("GET", "/api/local");
+      return l && l.setup ? l.setup : null;
     }
-    return new Error("the update did not answer within five minutes");
+    return api("GET", "/api/runners/" + encodeURIComponent(name) + "/install");
+  }, {
+    onStep: (step) => {
+      const m = upd.get(name);
+      if (!m || m.phase !== "updating" || m.step === step) return;
+      m.step = step;
+      paint();
+    },
+  });
+
+  // stillOld is the error of an update after which the runner answers with
+  // another version than the one it was to get; null when it is right or when
+  // the runner cannot be asked yet.
+  const stillOld = async (name, up) => {
+    let now = "";
+    for (let i = 0; i < 5; i++) {
+      try {
+        const hit = await api("GET", "/api/runners/" + encodeURIComponent(name));
+        now = (hit && hit.status && hit.status.version) || "";
+      } catch { now = ""; }
+      if (now === up) return null;
+      await new Promise((res) => setTimeout(res, 2000)); // it has just been restarted
+    }
+    return now ? new Error("the update ended, but " + name + " still runs " + now) : null;
   };
 
   // The pill's click: the same two endpoints the runner page's update takes,
@@ -588,6 +632,8 @@ export async function runnersView(ui) {
       err = e;
     }
     if (!err) err = await followUpdate(name, local);
+    // It ended without an error; what the runner says it is now is the proof.
+    if (!err && !local) err = await stillOld(name, up);
     if (err && needsSudoPassword(err.message)) {
       // The host's sudo wants a password this list cannot ask for. The
       // attempt hands itself to the runner page's dialog, which has the
@@ -647,10 +693,11 @@ export async function runnersView(ui) {
     const phase = phaseOf(s);
     const name = s.ref.name;
     if (phase === "updating") {
+      const step = (upd.get(name) || {}).step || (s.ref.installing && s.ref.installing.step) || "";
       return h("button", {
         class: "risk medium update-pill pill-hit", type: "button", disabled: true,
-        title: "Updating " + name + "…",
-      }, h("span", { class: "spin", "aria-hidden": "true" }), " updating…");
+        title: "Updating " + name + ": " + (step || "starting") + ". An image that is built anew takes ten minutes or more.",
+      }, h("span", { class: "spin", "aria-hidden": "true" }), " updating…" + (step ? " " + shortStep(step) : ""));
     }
     if (phase === "done") return null;
     if (phase === "failed") {

@@ -10459,6 +10459,7 @@ install.error = "";
 pillOf("hcc-dev").fire("click");
 await tick(30);
 if (!pillOf("hcc-dev").textContent.includes("updating")) throw new Error("the retry does not update");
+statuses["hcc-dev"].status.version = "v0.1.6"; // it answers with what it was given
 await tick(2500);
 if (pillOf("hcc-dev")) throw new Error("the finished update wears a pill");
 if (!said.some((m) => m.includes("Updated hcc-dev to v0.1.6"))) throw new Error("the success wears no notice: " + said.join(" | "));
@@ -10593,6 +10594,7 @@ if (!pillOf("build-12").textContent.includes("updating")) {
 // The install answers clean and the attempt ends: the page stops asking,
 // the pill stands down, and the test's node can leave.
 install.running = false;
+statuses["build-12"].status.version = "v0.1.6";
 await tick(2500);
 if (pillOf("build-12")) throw new Error("the finished update wears a pill");
 console.log("OK");
@@ -10741,7 +10743,7 @@ const api = async (method, path) => {
   if (path === "/api/runners?status=false") return refs;
   if (path === "/api/local") return { ready: true, registered: true, socket: "", setup: { running: false, steps: [] } };
   if (path === "/api/local/setup" && method === "POST") return {};
-  if (path === "/api/runners/build-12/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/build-12/install" && method === "POST") { statuses["build-12"].status.version = "v0.1.6"; return { started: true }; }
   if (path === "/api/runners/build-12/install") return { running: false, error: "" };
   if (path.endsWith("/kill") && method === "POST") return {};
   if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
