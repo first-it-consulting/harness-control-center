@@ -14,16 +14,12 @@ import (
 // fields, see isStream.
 const streamPrefix = `{"type":"`
 
-// streamHint finds what every line of the stream carries somewhere, in
-// whatever order. It judges only lines too long to be parsed, and there a
-// doubt drops the line: its secrets could not be decoded and masked.
-var streamHint = regexp.MustCompile(`"(session_id|message|tool_use_id|parent_tool_use_id)"|"type"\s*:\s*"(assistant|user|result|system)"`)
-
 // jsonStart is what a line has to begin with to be held and looked at.
 const jsonStart = `{"`
 
-// maxStreamLine bounds one stream-json line held in memory. A longer one (a
-// tool that answered with a large file) is replaced by a note.
+// maxStreamLine bounds one line of JSON held in memory. A longer one (a tool
+// that answered with a large file) is replaced by a note: what cannot be read
+// whole cannot be masked either.
 const maxStreamLine = 1 << 20
 
 // streamWriter tidies the agent's stream-json on its way to the console. The
@@ -52,7 +48,7 @@ const (
 	lineStart  = iota // not known yet
 	linePlain         // is no JSON object: passes through
 	lineStream        // is one: held until it is complete
-	lineTooBig        // of the stream, and too long: dropped to its end
+	lineTooBig        // is one, and too long: dropped to its end
 )
 
 func newStreamWriter(w io.Writer, secrets []string) *streamWriter {
@@ -103,15 +99,6 @@ func (s *streamWriter) take(chunk []byte, ended bool) error {
 			return nil // too short to tell
 		}
 	}
-	if len(s.buf) > maxStreamLine && !streamHint.Match(s.buf) {
-		// Too long to look at, and nothing in it says it is of the stream:
-		// it is the answer of an agent that prints plain text.
-		s.state = linePlain
-		if ended {
-			s.state = lineStart
-		}
-		return s.flush(s.buf)
-	}
 	if len(s.buf) > maxStreamLine {
 		s.state = lineTooBig
 		if ended {
@@ -150,8 +137,7 @@ func (s *streamWriter) Close() error {
 }
 
 // tidyStreamLine is one line masked and cut, or nil when it says nothing. A
-// line that is no JSON after all comes back as it was; the console's own mask
-// still reads it.
+// line that is not of the stream after all is only masked.
 func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 	if _, ok := ParseThinking(line); ok {
 		return nil
@@ -159,11 +145,8 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.UseNumber()
 	var msg map[string]any
-	if err := dec.Decode(&msg); err != nil || dec.More() {
-		return line
-	}
-	if !isStream(msg) {
-		return maskedJSON(line, msg, pieces)
+	if err := dec.Decode(&msg); err != nil || dec.More() || !isStream(msg) {
+		return maskLiterals(line, pieces)
 	}
 	kind, _ := msg["type"].(string)
 	message, _ := msg["message"].(map[string]any)
@@ -197,18 +180,31 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 	}
 }
 
-// maskedJSON is a line that holds some other JSON: byte for byte as it came,
-// unless one of its strings held a secret the bytes do not show.
-func maskedJSON(line []byte, msg map[string]any, pieces [][]byte) []byte {
-	before, err := json.Marshal(msg)
-	if err != nil {
-		return line // decoded JSON always encodes
-	}
-	after, err := json.Marshal(tidyValue(msg, pieces, false))
-	if err != nil || bytes.Equal(before, after) {
+// literalRe finds the strings of JSON, also of JSON that is broken, doubled or
+// followed by something else.
+var literalRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// maskLiterals masks a line that is not of the stream string by string, each
+// as it reads and not as it is spelled ("pa\u0022ss" is pa"ss). Every other
+// byte stays as it came. A string whose escapes make no sense is masked whole.
+func maskLiterals(line []byte, pieces [][]byte) []byte {
+	if len(pieces) == 0 {
 		return line
 	}
-	return append(after, '\n')
+	return literalRe.ReplaceAllFunc(line, func(lit []byte) []byte {
+		if !bytes.ContainsRune(lit, '\\') {
+			return lit // the console's mask reads it as it is
+		}
+		var s string
+		if json.Unmarshal(lit, &s) != nil {
+			return []byte(`"` + Masked + `"`)
+		}
+		masked := string(maskWith(pieces, []byte(s)))
+		if masked == s {
+			return lit
+		}
+		return []byte(`"` + jsonEscaped(masked) + `"`)
+	})
 }
 
 // isStream tells Claude Code's lines from an answer that happens to be JSON,

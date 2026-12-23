@@ -130,10 +130,14 @@ func TestStreamWriterReportsWriteErrors(t *testing.T) {
 
 // An older image's agent prints its answer as it is, also when it is JSON.
 func TestStreamWriterLeavesAnAnswerInJSONAlone(t *testing.T) {
-	big := `{"type":"list","items":"` + strings.Repeat("b", maxStreamLine+5) + `"}`
-	for _, in := range []string{`{"type":"user","name":"Ann","z":1,"a":2}`, `{"b":1,"a":[1,2]}`, `{"type":"result","value":3}`, `{"broken`, big} {
-		if out := throughConsole(t, in+"\n", nil, 4096); out != in+"\n" {
-			t.Errorf("%.40s… became %.80s…", in, out)
+	for _, in := range []string{`{"type":"user","name":"Ann","z":1,"a":2}`, `{"b":1,"a":[1,2]}`, `{"type":"result","value":3}`, `{"broken`, `{"re":"\d+\\s","x":"\u00e4"} {"b":2}`} {
+		for _, secrets := range [][]string{nil, {"some-secret-1"}} {
+			if secrets != nil && strings.Contains(in, `\d`) {
+				continue // an escape that makes no sense is masked whole
+			}
+			if out := throughConsole(t, in+"\n", secrets, 4096); out != in+"\n" {
+				t.Errorf("%s became %s", in, out)
+			}
 		}
 	}
 }
@@ -147,13 +151,22 @@ func TestStreamWriterMasksWhatIsNotTheStream(t *testing.T) {
 	if strings.Contains(out, "word1") || strings.Count(out, Masked) != 2 {
 		t.Errorf("the console holds %s", out)
 	}
+	// Whatever is wrong with the JSON around it, the string is read.
+	for _, in := range []string{
+		`{"a":` + unicode + `,"a":1}`, `{"a":1} {"b":` + unicode + `}`, `{"a":` + unicode + `,`, `{"a":"\q` + `pa\u0022ss-word1"}`,
+	} {
+		if out := throughConsole(t, in+"\n", []string{secret}, 7); strings.Contains(out, "word1") {
+			t.Errorf("%s: the console holds %s", in, out)
+		}
+	}
 	pad := strings.Repeat("p", maxStreamLine)
 	for _, in := range []string{
 		`{"message":{"content":[{"content":"` + pad + `\u0022` + `","type":"tool_result"}]},"type":"user"}`,
 		`{"type": "assistant","x":"` + pad + `"}`,
-		`{"a":1,"session_id":"s","x":"` + pad + `"}`,
+		`{"a":1,"x":"` + pad + `","session_id":"s"}`,
+		`{"a":"` + pad + `","b":` + unicode + `}`,
 	} {
-		if out := throughConsole(t, in+"\n", []string{secret}, 65536); len(out) > 200 {
+		if out := throughConsole(t, in+"\n", []string{secret}, 512); len(out) > 200 {
 			t.Errorf("%.40s…: %d bytes came through", in, len(out))
 		}
 	}
