@@ -207,8 +207,9 @@ type Server struct {
 	cfgMu       sync.Mutex
 	remoteMu    sync.Mutex
 	remoteSrv   *http.Server
-	remoteAddr  string // what the listener actually bound
-	remoteFP    string // our CA's fingerprint, "" with the user's certificate
+	remoteAnon  *anonLimiter // its budget of lines nobody signed in to
+	remoteAddr  string       // what the listener actually bound
+	remoteFP    string       // our CA's fingerprint, "" with the user's certificate
 	remoteCAPEM []byte
 	remoteHosts []string
 }
@@ -426,6 +427,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
 	go s.heartbeat(ctx)
+	go s.rollAnon(ctx)
 	select {
 	case err := <-errc:
 		return err

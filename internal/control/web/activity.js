@@ -42,6 +42,24 @@ export function mergeEvents(held, got) {
     .sort((a, b) => b.seq - a.seq).slice(0, MAX_HELD);
 }
 
+const field = (e, name) => ((e.fields || []).find((f) => f.name === name) || {}).value || "";
+
+// foldEvents makes one row of the same thing happening again and again with
+// nothing else in between: a forgotten tab that keeps knocking must not push
+// everything else off the page. The newest stands for them; times counts them.
+export function foldEvents(events) {
+  const key = (e) => JSON.stringify([e.source, e.kind, e.level, e.sentence, e.runner, e.job, e.agent, (e.fields || []).filter((f) => f.name !== "ms")]);
+  const out = [];
+  let was = "";
+  for (const e of events) {
+    const k = key(e);
+    if (k === was) { const top = out[out.length - 1]; top.times++; top.since = e.time; continue; }
+    was = k;
+    out.push({ ...e, times: 1, since: e.time });
+  }
+  return out;
+}
+
 // writerNote is the sentence about the log file, or "" while all is well: the
 // list goes on without the file, so nothing else on the page would tell.
 export function writerNote(status, when) {
@@ -74,7 +92,7 @@ export async function activityView(ui) {
 
   // The log names the owner; the owner is who reads it.
   const actor = (v) => (v === "owner" ? "you" : v.replace(/^device:/, "device "));
-  const who = (e) => actor(((e.fields || []).find((f) => f.name === "who") || {}).value || "");
+  const who = (e) => actor(field(e, "who"));
   const table = listTable(h, {
     lead: pauseBtn,
     trail: h("label", { class: "check", title: "Looking at a page reads data, every few seconds. That changes nothing and is left out, unless a read fails." }, box, "Show reads too"),
@@ -102,13 +120,14 @@ export async function activityView(ui) {
   // run or the agent it is about as a link.
   function what(e) {
     const lv = LEVEL_PILL[e.level];
+    const gone = field(e, "method") === "DELETE" && field(e, "route") === "/api/harnesses/{name}"; // nothing to open any more
     const link = e.job && e.runner ? h("a", { href: "#/job/" + encodeURIComponent(e.runner) + "/" + encodeURIComponent(e.job) }, "open the run")
-      : e.agent ? h("a", { href: "#/agent/" + encodeURIComponent(e.agent) }, "open the agent") : null;
-    return h("div", { class: "activity-what" }, lv ? pill(h, lv[0], lv[1]) : null, h("span", {}, e.sentence), link);
+      : e.agent && !gone ? h("a", { href: "#/agent/" + encodeURIComponent(e.agent) }, "open the agent") : null;
+    return h("div", { class: "activity-what" }, lv ? pill(h, lv[0], lv[1]) : null, h("span", {}, e.sentence), e.times > 1 ? h("span", { class: "muted nowrap" }, e.times + " times") : null, link);
   }
 
   function details(e) {
-    const rows = [["when", fmtWhenSecs(e.time)], ["number", String(e.seq)]]
+    const rows = [["when", fmtWhenSecs(e.time)], ["number", String(e.seq)]].concat(e.times > 1 ? [["how often", e.times + " times since " + fmtWhenSecs(e.since)]] : [])
       .concat((e.fields || []).filter((f) => f.value !== "").map((f) => [FIELD_WORDS[f.name] || f.name, f.name === "ms" ? f.value + " ms" : f.name === "who" ? actor(f.value) : f.value]));
     return h("dl", { class: "activity-fields" }, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
   }
@@ -139,7 +158,7 @@ export async function activityView(ui) {
       table.setOptions("source", [{ id: "", label: "all" }].concat(
         sources.map((s) => ({ id: s, label: s === "control" ? "this Control Center" : s.replace(/^runner:/, "") }))));
     }
-    table.setRows(events);
+    table.setRows(foldEvents(events));
   }
 
   // restart asks for everything again: the routine checks are another list.

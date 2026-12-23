@@ -1092,6 +1092,32 @@ step("activity", async () => {
   return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "saved and deleted, both told in words and without a reload", files: [s1] };
 });
 
+step("signin-end", async () => {
+  // A sign-in that ends while a page is open: every page puts the sign-in card
+  // up by itself, and nothing goes on asking behind it.
+  const bad = [], shots = [];
+  // Counted in the page itself: another forgotten tab may knock here too.
+  const asked = (since) => evalJS(`performance.getEntriesByType("resource").filter((e) => e.startTime > ${since} && e.name.includes("/api/")).length`);
+  for (const at of ["#/agents", "#/runs", "#/runners", "#/dashboard", "#/activity", "#/schedules"]) {
+    await goto(at, 1500);
+    await evalJS("performance.setResourceTimingBufferSize(5000); true");
+    await api("POST", "/api/signout");
+    if (!(await until(async () => evalJS('!!document.querySelector("main.signin")'), 9000))) {
+      bad.push(at + ": the sign-in card does not come: " + (await visibleText("body")).slice(0, 120));
+    }
+    if (at === "#/activity") shots.push(await shot(b, dir, "signin-end"));
+    await sleep(1000);
+    const from = await evalJS("performance.now()");
+    await sleep(9000);
+    const n = await asked(from);
+    if (n > 0) bad.push(at + ": " + n + " requests in 9 s behind the sign-in card");
+    await b.call("Page.navigate", { url: loginURL });
+    await sleep(1500);
+    if (!(await until(async () => /Runners/.test(await visibleText("body")), 15000))) throw new Error("the page does not come back with the login link");
+  }
+  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "six pages ask for the sign-in and go quiet", files: shots };
+});
+
 step("device", async () => {
   // A paired phone: it pairs with the code, reads every page, steers, and is
   // offered nothing the remote listener would refuse.

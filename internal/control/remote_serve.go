@@ -180,6 +180,10 @@ func (rl *remoteListener) pair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
+	if rl.act != nil {
+		rl.act.Add(activity.PairedEvent(pr.name))
+		setTold(w)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})
 }
 

@@ -286,6 +286,6 @@ func (s *Server) preferencesSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.recordSettings("preferences")
+	setKind(w, "settings")
 	writeJSON(w, http.StatusOK, prefsOut{Rev: next, Preferences: put.Effective()})
 }

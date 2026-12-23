@@ -85,7 +85,7 @@ func (s *Server) settingsSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	s.recordSettings("runner-settings")
+	setKind(w, "settings")
 	s.log.Info("runner settings changed", "runner", runner)
 	writeJSON(w, http.StatusOK, map[string]string{"runner": runner})
 }

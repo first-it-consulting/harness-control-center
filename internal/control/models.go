@@ -233,7 +233,7 @@ func (s *Server) providersPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.recordSettings("providers")
+	setKind(w, "settings")
 	s.log.Info("model providers saved", "providers", len(c.Providers))
 	off, on := switchedConnections(before, &c)
 	sched := s.syncSchedules(r.Context(), off, on)

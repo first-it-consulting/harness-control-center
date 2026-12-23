@@ -62,22 +62,6 @@ func Method(m string) string {
 	}
 }
 
-// Setting is the closed set of Control Center settings whose change is worth a
-// line. It is a type, not free text, so a settings event can never carry a
-// value the owner typed.
-type Setting string
-
-// The settings whose change the activity log records.
-const (
-	SettingPassword       Setting = "the password"
-	SettingPreferences    Setting = "the display preferences"
-	SettingProviders      Setting = "the model providers"
-	SettingPolicies       Setting = "the policies"
-	SettingRemote         Setting = "remote access"
-	SettingAccount        Setting = "the account"
-	SettingRunnerSettings Setting = "a runner's settings"
-)
-
 // Field is one named value shown when a row is opened. Producers never add a
 // field with a caller-chosen name holding arbitrary text; the constructors use a
 // fixed set (method, route, status, ms, who, kind).
@@ -110,7 +94,7 @@ const SourceControl = "control"
 
 // RunnerSource labels an event that came about a runner. The name is remote
 // text, so it is run through safetext (a runner name is a user-supplied string).
-func RunnerSource(name string) string { return "runner:" + safetext.LogField(name) }
+func RunnerSource(name string) string { return "runner:" + safetext.Line(name) }
 
 // Routine says whether a request that went well is routine: it only reads. The
 // pages read on timers, every few seconds, and what is read changes nothing, so
@@ -131,10 +115,10 @@ func RequestEvent(method string, route Route, status int, dur time.Duration, who
 	}
 	return Event{
 		Source: SourceControl, Kind: "request", Level: lvl,
-		Runner: about.Runner, Job: about.Job, Agent: about.Agent,
+		Runner: safetext.Line(about.Runner), Job: safetext.Line(about.Job), Agent: safetext.Line(about.Agent),
 		Sentence: requestSentence(method, route, status, about.words()),
 		Fields: []Field{
-			{"method", method}, {"route", pathOf(route)}, {"status", strconv.Itoa(status)}, {"ms", ms}, {"who", safetext.LogField(who)},
+			{"method", method}, {"route", pathOf(route)}, {"status", strconv.Itoa(status)}, {"ms", ms}, {"who", safetext.Line(who)},
 		},
 		Poll: routine,
 	}
@@ -151,24 +135,33 @@ func (a About) words() string {
 	}
 	switch {
 	case a.Runner == "":
-		return what
+		return safetext.Line(what)
 	case what == "":
-		return a.Runner
+		return safetext.Line(a.Runner)
 	}
-	return what + " on " + a.Runner
+	return safetext.Line(what) + " on " + safetext.Line(a.Runner)
 }
 
 // RunnerCallEvent is one call the Control Center made to a runner. On success it
 // says the route, status and duration; a failure carries only the status and the
 // error kind, never the runner's error text.
 func RunnerCallEvent(runner, method string, route Route, status int, dur time.Duration, kind ErrKind, routine bool) Event {
-	name := safetext.LogField(runner)
+	name := safetext.Line(runner)
 	ms := strconv.FormatInt(dur.Milliseconds(), 10)
 	what := callWhat(method, route)
 	lvl, sent := Info, "Asked "+name+" to "+what+": done in "+ms+" ms."
 	fields := []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"status", strconv.Itoa(status)}, {"ms", ms}}
 	if kind != "" {
 		lvl, sent = Error, "Asked "+name+" to "+what+": failed, "+errWords(kind)+"."
+		// No answer is not a no: what was to change may have changed.
+		if !routine && !reads(method+" "+string(route)) {
+			switch kind {
+			case Timeout:
+				sent = "Asked " + name + " to " + what + ": it did not answer in time; it may still have done it."
+			case Unreachable:
+				sent = "Asked " + name + " to " + what + ": it could not be reached; if the connection broke half way, it may still have done it."
+			}
+		}
 		fields = append(fields, Field{"kind", string(kind)})
 	}
 	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: lvl, Runner: name, Sentence: sent, Fields: fields, Poll: routine}
@@ -178,7 +171,7 @@ func RunnerCallEvent(runner, method string, route Route, status int, dur time.Du
 // a PUT, a DELETE): the outcome is unknown - the runner may still have done
 // it - and that is worth one calm line. Cancelled reads say nothing.
 func CancelWriteEvent(runner, method string, route Route) Event {
-	name := safetext.LogField(runner)
+	name := safetext.Line(runner)
 	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: Info, Runner: name,
 		Sentence: "Asked " + name + " to " + callWhat(method, route) + ": cancelled before it answered; it may still have done it.",
 		Fields:   []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"kind", "canceled"}}}
@@ -188,7 +181,7 @@ func CancelWriteEvent(runner, method string, route Route) Event {
 // edge-triggered (one line on each transition), so a runner that stays down does
 // not repeat every few seconds.
 func ReachEvent(runner string, up bool, kind ErrKind) Event {
-	name := safetext.LogField(runner)
+	name := safetext.Line(runner)
 	if up {
 		return Event{Source: RunnerSource(runner), Kind: "runner-reach", Level: Info, Runner: name,
 			Sentence: "Runner " + name + " answers again.", Fields: []Field{{"runner", name}, {"kind", "reached"}}}
@@ -197,7 +190,7 @@ func ReachEvent(runner string, up bool, kind ErrKind) Event {
 	if kind != "" {
 		sent += ": " + errWords(kind)
 	}
-	sent += ". Calls to it are left out here until it is back."
+	sent += ". What only reads from it is left out here until it is back."
 	return Event{Source: RunnerSource(runner), Kind: "runner-reach", Level: Error, Runner: name,
 		Sentence: sent, Fields: []Field{{"runner", name}, {"kind", string(kind)}}}
 }
@@ -211,15 +204,13 @@ func SignInEvent(success bool) Event {
 	return Event{Source: SourceControl, Kind: "signin", Level: Warn, Sentence: "A sign-in failed (wrong password)."}
 }
 
-// PairingEvent records that a device was paired or unpaired; name is safetext'd.
-func PairingEvent(name string, paired bool) Event {
-	n := safetext.LogField(name)
-	verb := "unpaired from"
-	if paired {
-		verb = "paired to"
-	}
+// PairedEvent records that a device was paired. It is an event of its own: the
+// one who pairs is not signed in yet, and must not get lost among those who
+// never were.
+func PairedEvent(name string) Event {
+	n := safetext.Line(name)
 	return Event{Source: SourceControl, Kind: "pairing", Level: Info,
-		Sentence: "A device was " + verb + " this Control Center.", Fields: []Field{{"device", n}}}
+		Sentence: "Paired a device: " + n + ".", Fields: []Field{{"device", n}}}
 }
 
 // MCPEvent records that the MCP server ran or refused a tool call. who is
@@ -236,7 +227,7 @@ func MCPEvent(tool, outcome string) Event {
 			Sentence: "MCP refused a call to an unknown tool.",
 			Fields:   []Field{{"who", "mcp"}}}
 	}
-	t := safetext.LogField(tool)
+	t := safetext.Line(tool)
 	lvl := Info
 	sent := "MCP ran tool " + t + "."
 	if outcome == "failed" {
@@ -253,10 +244,10 @@ func MCPEvent(tool, outcome string) Event {
 // address, never header text.
 func AnonCut(n int, ip string) Event {
 	return Event{Source: SourceControl, Kind: "request", Level: Warn,
-		Sentence: "Over " + strconv.Itoa(n) + " requests from " + safetext.LogField(ip) +
+		Sentence: "Over " + strconv.Itoa(n) + " requests from " + safetext.Line(ip) +
 			" in a minute without a sign-in, they are only counted for the next hour.",
 		Fields: []Field{
-			{"who", "not signed in"}, {"ip", safetext.LogField(ip)}, {"count", strconv.Itoa(n)},
+			{"who", "not signed in"}, {"ip", safetext.Line(ip)}, {"count", strconv.Itoa(n)},
 		}}
 }
 
@@ -269,16 +260,8 @@ func AnonSummary(n int, ip string) Event {
 	fields := []Field{{"who", "not signed in"}, {"count", strconv.Itoa(n)}}
 	if ip != "" {
 		sent = strconv.Itoa(n) + " requests from " + ip + " were not logged this minute."
-		fields = append(fields, Field{"ip", safetext.LogField(ip)})
+		fields = append(fields, Field{"ip", safetext.Line(ip)})
 	}
 	return Event{Source: SourceControl, Kind: "request", Level: Warn,
 		Sentence: sent, Fields: fields}
-}
-
-// SettingsEvent records that the owner changed a Control Center setting. `what`
-// is a closed Setting, so no value the owner typed can enter the line.
-func SettingsEvent(what Setting) Event {
-	w := string(what)
-	return Event{Source: SourceControl, Kind: "settings", Level: Info,
-		Sentence: "Settings changed: " + w + ".", Fields: []Field{{"what", w}}}
 }

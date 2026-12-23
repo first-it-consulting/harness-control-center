@@ -2,12 +2,14 @@ package control
 
 import (
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/activity"
 )
@@ -134,5 +136,110 @@ func TestActivityFailingReadIsSaidOnce(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("%d lines for one failing read, want 1:\n%s", n, strings.Join(sentences(ts, true), "\n"))
+	}
+}
+
+// One act, one line: a sign-in writes its own, and the request does not stand
+// beside it as a second.
+func TestSignInIsOneLine(t *testing.T) {
+	ts := newTestServer(t)
+	anon := &testServer{t: t, s: ts.s}
+	before := len(ts.s.activity.Snapshot(0, true, 0))
+	anon.raw(http.MethodPost, "/api/signin", `{"password":"wrong-on-purpose"}`,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://" + host})
+	evs := ts.s.activity.Snapshot(0, true, 0)[before:]
+	if len(evs) != 1 || evs[0].Kind != "signin" {
+		t.Errorf("a wrong password wrote %+v, want its one line", evs)
+	}
+}
+
+// What a flood still owes is written although nobody asks for anything more.
+func TestOwedSummaryNeedsNoRequest(t *testing.T) {
+	st := stream(t)
+	now := time.Unix(6000, 0)
+	mk := func() *anonLimiter {
+		l := newAnonLimiter()
+		l.now = func() time.Time { return now }
+		return l
+	}
+	s := &Server{activity: st, anon: mk(), remoteAnon: mk()}
+	for _, l := range []*anonLimiter{s.anon, s.remoteAnon} {
+		for range anonIPPerMinute + 5 {
+			l.allow("192.0.2.7")
+		}
+	}
+	s.rollAnonOnce()
+	if n := len(st.Snapshot(0, true, 0)); n != 0 {
+		t.Fatalf("%d summaries before the minute was over", n)
+	}
+	now = now.Add(time.Minute)
+	s.rollAnonOnce()
+	s.rollAnonOnce()
+	if n := len(st.Snapshot(0, true, 0)); n != 2 {
+		t.Errorf("%d summaries, want one for each listener", n)
+	}
+}
+
+// The end of a sign-in is noticed in one place, for every page: a page that
+// handled its own errors stood there and went on asking. app.js cannot be
+// loaded in a test, so its wiring is pinned here; hack/handover looks at it live.
+func TestEveryPageNoticesTheEndOfASignIn(t *testing.T) {
+	b, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"if (resp.status === 401 && startedApp && !ANSWERS_401.test(path)) fail(err);",
+		"if (startedApp) return resumeApp();",
+		"if (signedOut) return;\n    // The session is gone",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("app.js no longer has %q", want)
+		}
+	}
+}
+
+// A pairing that worked is written by name although the one who pairs is not
+// signed in yet, and although the budget for such requests is spent.
+func TestPairingIsWrittenInAFlood(t *testing.T) {
+	st := stream(t)
+	hub, _ := testHub()
+	lim := newAnonLimiter()
+	for range anonIPPerMinute + 1 {
+		lim.allow("127.0.0.1")
+	}
+	rl := &remoteListener{hub: hub, hosts: []string{"127.0.0.1"}, api: http.NewServeMux(), log: slog.New(slog.DiscardHandler), act: st, anon: lim}
+	srv := httptest.NewTLSServer(emitRequests(rl.act, rl.anon, rl.handler()))
+	defer srv.Close()
+	code, _, err := hub.newPairCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep := doRemote(t, srv, http.MethodPost, "/api/pair", `{"code":"`+code+`","name":"Pixel"}`, nil); rep.code != http.StatusOK {
+		t.Fatalf("pair: %d %s", rep.code, rep.body)
+	}
+	evs := st.Snapshot(0, true, 0)
+	if len(evs) != 1 || evs[0].Kind != "pairing" || evs[0].Sentence != "Paired a device: Pixel." {
+		t.Errorf("a pairing wrote %+v", evs)
+	}
+}
+
+// A changed setting is one line, says who changed it, and can be found under
+// settings; a change that was refused is a plain request.
+func TestASettingIsOneLine(t *testing.T) {
+	ts := newTestServer(t)
+	for _, tt := range []struct {
+		body any
+		kind string
+	}{
+		{map[string]string{"name": "Kim"}, "settings"},
+		{map[string]int{"nonsense": 1}, "request"},
+	} {
+		before := len(ts.s.activity.Snapshot(0, false, 0))
+		ts.do(http.MethodPut, "/api/account", tt.body, nil)
+		evs := ts.s.activity.Snapshot(0, false, 0)[before:]
+		if len(evs) != 1 || evs[0].Kind != tt.kind || fieldOf(evs[0], "who") != "owner" {
+			t.Errorf("%v wrote %+v, want one line of kind %s", tt.body, evs, tt.kind)
+		}
 	}
 }

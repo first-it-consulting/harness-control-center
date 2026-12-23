@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -191,8 +192,8 @@ func (l *anonLimiter) allow(ip string) (line bool, sums []activity.Event) {
 	return true, sums
 }
 
-// tick rolls the minute even when no anonymous request arrives, so a summary
-// owed after a flood does not wait for the next flood.
+// tick rolls the minute even when no request arrives (rollAnon), so a summary
+// owed after a flood does not wait for the next one.
 func (l *anonLimiter) tick() []activity.Event {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -201,6 +202,35 @@ func (l *anonLimiter) tick() []activity.Event {
 		return nil
 	}
 	return l.rollLocked(m)
+}
+
+// rollAnon writes the summaries a flood still owes once a minute, for both
+// listeners, until ctx ends.
+func (s *Server) rollAnon(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.rollAnonOnce()
+		}
+	}
+}
+
+func (s *Server) rollAnonOnce() {
+	s.remoteMu.Lock()
+	remote := s.remoteAnon
+	s.remoteMu.Unlock()
+	for _, l := range []*anonLimiter{s.anon, remote} {
+		if l == nil {
+			continue
+		}
+		for _, sum := range l.tick() {
+			s.record(sum)
+		}
+	}
 }
 
 // peerAddr is the address the connection came from, printed by netip.
@@ -237,6 +267,9 @@ func emitRequests(act *activity.Stream, lim *anonLimiter, next http.Handler) htt
 		start := time.Now()
 		ww := &statusWriter{ResponseWriter: w, status: http.StatusOK, who: "not signed in"}
 		next.ServeHTTP(ww, r)
+		if ww.told {
+			return // its handler wrote the line: one act, one line
+		}
 
 		// r.Pattern is filled by the mux that dispatched. The remote listener
 		// hands the request to its inner mux through a context copy, so that
@@ -247,7 +280,7 @@ func emitRequests(act *activity.Stream, lim *anonLimiter, next http.Handler) htt
 			pattern = r.Pattern
 		}
 		if pattern == "" {
-			pattern = "unknown route" // a refused or unmatched path, never raw
+			pattern = activity.UnknownRoute // a refused or unmatched path, never raw
 		}
 		method := activity.Method(r.Method)
 		route := activity.Route(pattern)
@@ -266,6 +299,9 @@ func emitRequests(act *activity.Stream, lim *anonLimiter, next http.Handler) htt
 			ww.req = r
 		}
 		ev := activity.RequestEvent(method, route, ww.status, time.Since(start), ww.who, aboutRequest(ww), routine)
+		if ww.kind != "" && ww.status < 400 {
+			ev.Kind = ww.kind
+		}
 		if ww.who != "not signed in" {
 			for _, sum := range lim.tick() {
 				act.Add(sum)
@@ -294,6 +330,8 @@ type statusWriter struct {
 	pattern string         // route pattern set by an inner mux (see emitRequests)
 	req     *http.Request  // the request that mux dispatched: it holds the path's values
 	about   activity.About // what a handler knows of its request (setAbout)
+	kind    string         // what sort of act this was, "" for a plain request (setKind)
+	told    bool           // the handler recorded the act itself (setTold)
 	wrote   bool
 }
 
@@ -322,6 +360,22 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func setAbout(w http.ResponseWriter, a activity.About) {
 	if sw, ok := w.(*statusWriter); ok {
 		sw.about = a
+	}
+}
+
+// setKind files a request that went well under a kind of its own ("settings",
+// "pairing"), so the page can be narrowed to those.
+func setKind(w http.ResponseWriter, kind string) {
+	if sw, ok := w.(*statusWriter); ok {
+		sw.kind = kind
+	}
+}
+
+// setTold says that the handler recorded this act itself, so the request does
+// not become a second line beside it.
+func setTold(w http.ResponseWriter) {
+	if sw, ok := w.(*statusWriter); ok {
+		sw.told = true
 	}
 }
 
@@ -401,34 +455,3 @@ func (s *Server) record(ev activity.Event) {
 
 // recordSignIn logs a sign-in by outcome only.
 func (s *Server) recordSignIn(ok bool) { s.record(activity.SignInEvent(ok)) }
-
-// recordPairing logs a device pairing/unpairing (the name is neutralised inside).
-func (s *Server) recordPairing(name string, paired bool) {
-	s.record(activity.PairingEvent(name, paired))
-}
-
-// recordSettings logs a settings change. The closed set lives here: an unknown
-// keyword records nothing, and no value the owner typed is ever carried (the
-// keyword is a Control Center-authored constant, not user input).
-func (s *Server) recordSettings(what string) {
-	var set activity.Setting
-	switch what {
-	case "password":
-		set = activity.SettingPassword
-	case "preferences":
-		set = activity.SettingPreferences
-	case "providers":
-		set = activity.SettingProviders
-	case "policies":
-		set = activity.SettingPolicies
-	case "remote":
-		set = activity.SettingRemote
-	case "account":
-		set = activity.SettingAccount
-	case "runner-settings":
-		set = activity.SettingRunnerSettings
-	default:
-		return
-	}
-	s.record(activity.SettingsEvent(set))
-}

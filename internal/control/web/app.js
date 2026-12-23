@@ -157,6 +157,10 @@ function storeLinkSession(id) {
   }
 }
 
+// ANSWERS_401 are the calls where a 401 is the answer to what was typed (a
+// wrong password) or to letting go, not the end of the sign-in.
+const ANSWERS_401 = /^\/api\/(signin|signout|password|pair|logout)\b/;
+
 async function api(method, path, body, callOpts) {
   const opts = { method, headers: { "X-HCC-Session": session }, credentials: "omit" };
   if (body !== undefined) {
@@ -177,6 +181,9 @@ async function api(method, path, body, callOpts) {
     const err = new Error((data && data.error) || resp.statusText);
     err.status = resp.status;
     err.data = data;
+    // The sign-in ended. It is said here, for every page and every timer: a
+    // page that handles its own errors would stand there and go on asking.
+    if (resp.status === 401 && startedApp && !ANSWERS_401.test(path)) fail(err);
     throw err;
   }
   return data;
@@ -254,6 +261,9 @@ let signedOut = false;
 
 function fail(err) {
   if (err && err.status === 401) {
+    // Several calls can hear it at once: the first one puts the card up, and
+    // the rest must not draw it again under what is being typed.
+    if (signedOut) return;
     // The session is gone: every later poll would answer the same, so stop
     // asking (all three of them) and point at the one thing that helps.
     signedOut = true;
@@ -338,7 +348,7 @@ async function logout() {
     // Even when the server does not hear, this browser lets go.
   }
   forgetSession();
-  signedOut = false;
+  signedOut = true; // the timers wait until somebody signs in
   showSignin();
 }
 
@@ -419,7 +429,7 @@ function route() {
     settings: () => settingsView(),
     signinSettings: () => signinSettingsView({
       h, api, set, show, fail, say,
-      onSignedOut: () => { forgetSession(); signedOut = false; showSignin(); },
+      onSignedOut: () => { forgetSession(); signedOut = true; showSignin(); },
     }),
     notFound: notFoundView,
   });
@@ -1079,12 +1089,24 @@ async function start() {
   await startApp();
 }
 
+// resumeApp brings the page back after a sign-in that ended while the app ran:
+// its timers and its shell are still there and only waited.
+async function resumeApp() {
+  if (!session || !bare) return;
+  setBare(false);
+  await loadPrefs(api);
+  route();
+  loadApprovals();
+  shell.refreshAgents();
+  shell.refreshRunners();
+}
+
 // startApp mounts the real UI: the hash listener, the shared polls. The
 // "choose a password" step and the sign-in card come back here when
 // they are done - a signed-in browser that was waiting behind the card
 // starts then, once.
 async function startApp() {
-  if (startedApp) return;
+  if (startedApp) return resumeApp();
   // A sign-in can land while the first /api/session is still in
   // flight; when that older answer returns, it must not mount twice.
   if (!session) return;

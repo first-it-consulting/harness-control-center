@@ -113,6 +113,7 @@ func (s *Server) remoteApply(cfg Remote) error {
 	}
 	s.remoteMu.Lock()
 	s.remoteSrv = srv
+	s.remoteAnon = rl.anon
 	s.remoteAddr = l.Addr().String()
 	s.remoteFP = m.Fingerprint
 	s.remoteCAPEM = m.CAPEM
@@ -416,7 +417,7 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.cfg.Remote = cfg.Remote
 	s.mu.Unlock()
-	s.recordSettings("remote")
+	setKind(w, "settings")
 	s.remoteGet(w, nil)
 }
 
@@ -469,7 +470,7 @@ func (s *Server) deviceDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
-	s.recordPairing(r.PathValue("name"), false)
+	setKind(w, "pairing")
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "removed"})
 }
 

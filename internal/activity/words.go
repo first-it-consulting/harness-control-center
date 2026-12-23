@@ -141,6 +141,12 @@ func requestSentence(method string, route Route, status int, about string) strin
 		about = ": " + about
 	}
 	path := pathOf(route)
+	if path == UnknownRoute { // refused before it reached a route, or there is none
+		if status < 400 {
+			return "Answered a request to an address without a name."
+		}
+		return "Refused a request (" + refusal(status) + ")."
+	}
 	if w, ok := requestWords[method+" "+path]; ok {
 		if status < 400 {
 			return w.Done + about + "."
@@ -151,13 +157,17 @@ func requestSentence(method string, route Route, status int, about string) strin
 	if w := readingPosts[method+" "+path]; w != "" {
 		what = w
 	} else if !reads(method + " " + path) {
-		what = method + " " + path // refused before it reached a route
+		what = method + " " + path
 	}
 	if status < 400 {
 		return strings.ToUpper(what[:1]) + what[1:] + "."
 	}
 	return "Could not " + what + " (" + refusal(status) + ")."
 }
+
+// UnknownRoute stands for the address of a request that reached no route: what
+// the client typed is never written down.
+const UnknownRoute = "unknown route"
 
 // refusal is a status code in words, for the ones a person meets.
 func refusal(status int) string {

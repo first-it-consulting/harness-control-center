@@ -162,7 +162,7 @@ func (s *Server) policiesPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.recordSettings("policies")
+	setKind(w, "settings")
 	s.log.Info("network policies saved", "policies", len(ps.Policies))
 	writeJSON(w, http.StatusOK, map[string]any{"policies": s.policyViews(&ps)})
 }

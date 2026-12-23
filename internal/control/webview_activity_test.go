@@ -7,7 +7,7 @@ import "testing"
 // a click. It says what is wrong with the log file, and starts over with it.
 func TestActivityPage(t *testing.T) {
 	runViewTest(t, `
-const { activityView, mergeEvents, writerNote } = await import(new URL("__ACTIVITY_JS__"));
+const { activityView, foldEvents, mergeEvents, writerNote } = await import(new URL("__ACTIVITY_JS__"));
 const walk = (el, f, out = []) => { for (const c of el.childNodes || []) { if (f(c)) out.push(c); walk(c, f, out); } return out; };
 const append = (el, kids) => { for (const k of kids.flat()) { if (k === undefined || k === null || k === false || k === "") continue; el.append(k.nodeType === 1 ? k : document.createTextNode(String(k))); } };
 const must = (ok, why) => { if (!ok) throw new Error(why); };
@@ -46,10 +46,23 @@ must(rows()[0].textContent.includes("event 3") && button("1 new event"), "the li
 button("1 new event").click();
 must(rows()[0].textContent.includes("event 4") && !page.textContent.includes("7 ms"), "show does not show");
 
+// The same thing again and again is one row with its count; another thing in
+// between ends it, and somebody else doing the same is another row.
+{
+  const knock = (seq, over) => ev(seq, { sentence: "Refused.", fields: [{ name: "who", value: "x" }, { name: "ms", value: String(seq) }], ...over });
+  const got = foldEvents([knock(9), knock(8), ev(7), knock(6), knock(5, { fields: [{ name: "who", value: "y" }] })]);
+  must(got.map((e) => e.seq + "x" + e.times).join() === "9x2,7x1,6x1,5x1" && got[0].since === knock(8).time, "folded wrongly: " + JSON.stringify(got));
+}
+
+// An agent that is there is linked, a deleted one is not.
+store.push(ev(4.1, { agent: "demo", sentence: "Saved an agent: demo." }), ev(4.2, { agent: "demo", sentence: "Deleted an agent: demo.", fields: [{ name: "method", value: "DELETE" }, { name: "route", value: "/api/harnesses/{name}" }] })); await tick();
+must(walk(rows()[0], (c) => c.tagName === "a").length === 0 && walk(rows()[1], (c) => c.tagName === "a").length === 1, "the links of agents are wrong: " + rows()[0].textContent);
+store = store.filter((e) => Number.isInteger(e.seq)); store.push(ev(4.5)); await tick();
+
 // Pause and scrolling hold it too, and lose nothing.
 button("Pause").click();
 store.push(ev(5), ev(6)); await tick();
-must(rows()[0].textContent.includes("event 4") && button("2 new events"), "Pause does not hold");
+must(rows()[0].textContent.includes("event 4.5") && button("2 new events"), "Pause does not hold");
 button("Follow again").click();
 must(rows()[0].textContent.includes("event 6"), "after the pause the events are missing");
 document.scrollingElement.scrollTop = 900;
@@ -60,7 +73,7 @@ must(document.scrollingElement.scrollTop === 0 && rows()[0].textContent.includes
 
 // The Control Center does not answer: said, the rows stay, and it goes away.
 down = "connection refused"; await tick();
-must(page.textContent.includes("does not answer: connection refused") && rows().length === 7, "an outage is not said, or takes the list away");
+must(page.textContent.includes("does not answer: connection refused") && rows().length === 10, "an outage is not said, or takes the list away");
 down = ""; await tick();
 must(!page.textContent.includes("does not answer"), "the outage stays on the page after it ended");
 

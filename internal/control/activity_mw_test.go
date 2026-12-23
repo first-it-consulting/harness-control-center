@@ -70,8 +70,8 @@ func TestActivityMiddlewareUnknownRoute(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("got %d events, want 1", len(evs))
 	}
-	if !strings.Contains(evs[0].Sentence, "unknown route") {
-		t.Errorf("event did not say unknown route: %q", evs[0].Sentence)
+	if fieldOf(evs[0], "route") != activity.UnknownRoute {
+		t.Errorf("the route is not given as unknown: %+v", evs[0])
 	}
 	if strings.Contains(evs[0].Sentence, "secret-page") || strings.Contains(evs[0].Sentence, "12345") {
 		t.Errorf("the raw path leaked: %q", evs[0].Sentence)
