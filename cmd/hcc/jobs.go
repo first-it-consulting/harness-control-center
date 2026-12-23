@@ -463,7 +463,7 @@ func printConsole(ctx context.Context, c *runnerd.Client, id string, raw bool, w
 		_, err := w.Write(buf.Bytes())
 		return err
 	}
-	return safetext.Write(w, &buf)
+	return safetext.Write(w, strings.NewReader(runner.ReadableConsole(buf.String())))
 }
 
 func printJobs(w io.Writer, jobs []runner.Job) {

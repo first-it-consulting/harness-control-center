@@ -57,6 +57,11 @@ How hard the program reasons per answer. Three ways in, one on the wire:
 - The result subtype is `error_max_turns`, beside `error_during_execution`,
   `error_max_budget_usd` and `success`.
 
+- Every run prints `--output-format stream-json --verbose`, so a run stopped
+  at the limit still shows what it did. With `text` it printed nothing but
+  `Error: Reached max turns (N)`, which images built before still do: the
+  runner and the page read both.
+
 ## What hcc sets today
 
 `deploy/images/common.sh` and `deploy/images/claude-code/init`:

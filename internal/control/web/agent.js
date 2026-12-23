@@ -1307,9 +1307,9 @@ export function agentView(deps, opts) {
     // to open with: the record view stays shut for it.
     const prompt = j ? (j.prompt || "") : "";
     // Whether the agent's own words came as stream-json is asked before the
-    // prompt joins them: a one-shot run prints plain text, and the prompt
-    // alone once passed for its conversation - the page showed the question
-    // and never the answer.
+    // prompt joins them: a one-shot run of an older image prints plain text,
+    // and the prompt alone once passed for its conversation - the page showed
+    // the question and never the answer.
     const streamed = stream.length > 0;
     if (prompt) stream.unshift({ kind: "text", author: "user", text: prompt });
     if (stream.length || answer !== null) {
@@ -1323,6 +1323,11 @@ export function agentView(deps, opts) {
           : h("p", { class: "muted agent-noanswer" }, answer === "" ? "The agent printed nothing."
             : j && j.state === "queued" ? "Waiting for a free slot. The answer appears here when the run ends."
               : "Working… The answer appears here when the run ends."));
+      } else if (!TERMINAL.has(j.state)) {
+        kids.push(h("p", { class: "muted agent-noanswer" }, "Working…"));
+      } else if (stoppedEarly && stream[stream.length - 1].kind !== "text") {
+        // Its steps stand above; what is missing is the end of them.
+        kids.push(h("p", { class: "muted agent-noanswer" }, "The run was stopped before it gave an answer."));
       }
       kids.push(
         ...results(j),

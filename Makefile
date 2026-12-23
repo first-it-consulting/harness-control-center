@@ -48,6 +48,7 @@ fuzz:
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzStrictJSON$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzFilterToolsList$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runner -run='^$$' -fuzz='^FuzzParseClaudeLine$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/runner -run='^$$' -fuzz='^FuzzStreamWriter$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzWithSettings$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzReadHarnessManifest$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEncodeForm$$' -fuzztime=$(FUZZTIME)

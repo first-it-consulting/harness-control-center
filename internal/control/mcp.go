@@ -303,7 +303,7 @@ func (s *Server) mcpJob(ctx context.Context, runnerName, id string) (any, error)
 	if err := c.Console(ctx, id, &console); err != nil {
 		return nil, err
 	}
-	tail := console.Bytes()
+	tail := []byte(runner.ReadableConsole(console.String()))
 	if len(tail) > consoleTail {
 		tail = tail[len(tail)-consoleTail:]
 	}

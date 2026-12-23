@@ -276,8 +276,9 @@ export DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
 # hcc-guest session, which carries the conversation to and from the runner
 # over the proxy, so people can answer the agent while it works; its
 # messages arrive as further prompts. Without it the agent runs unattended,
-# exactly as before.
-AGENT_CMD="/usr/local/bin/claude -p --output-format text --dangerously-skip-permissions $MCP_ARGS"
+# and its stream-json shows on the console what it did, step by step, also
+# when it is stopped before it answers.
+AGENT_CMD="/usr/local/bin/claude -p --output-format stream-json --verbose --dangerously-skip-permissions $MCP_ARGS"
 if [ "$(echo "$TASK" | jq -r '.session // empty')" = "true" ] && [ -n "$HCC_PROXY" ]; then
 	AGENT_CMD="hcc-guest session -- /usr/local/bin/claude -p --input-format stream-json --output-format stream-json --verbose --dangerously-skip-permissions $MCP_ARGS"
 	# The relay talks to the proxy's own address: never through a proxy.

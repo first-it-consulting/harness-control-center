@@ -980,9 +980,10 @@ func (r *Runner) execute(j *job) {
 	j.watch = result
 	r.mu.Unlock()
 	console := r.cfg.Console(j.ID)
-	out := newMaskWriter(io.MultiWriter(console, result), j.masked)
+	masked := newMaskWriter(io.MultiWriter(console, result), j.masked)
+	out := newStreamWriter(masked, j.masked)
 	res, err := r.cfg.Provider.Run(j.ctx, j.spec, out)
-	if cerr := out.Close(); cerr != nil && err == nil {
+	if cerr := errors.Join(out.Close(), masked.Close()); cerr != nil && err == nil {
 		err = fmt.Errorf("console: %w", cerr)
 	}
 	// The task held the secrets; the job no longer needs them.
@@ -1007,7 +1008,10 @@ func (r *Runner) execute(j *job) {
 		// it is read from the console rather than guessed - and only when
 		// the harness set a limit, because then it is this agent's limit
 		// to speak of.
-		if n, ok := maxTurnsReached(result.agentOutput()); ok && j.harness != nil && j.harness.Spec.Budget.MaxTurns > 0 {
+		if n, ok := result.turnLimit(); ok && j.harness != nil && j.harness.Spec.Budget.MaxTurns > 0 {
+			if n == 0 { // the stream says that it is the limit, not which
+				n = j.harness.Spec.Budget.MaxTurns
+			}
 			turns := fmt.Sprintf("%d agent turns", n)
 			if n == 1 {
 				turns = "1 agent turn"
@@ -1544,7 +1548,8 @@ const maxOutput = 64 << 10
 // (the end of it, where the error usually is).
 const maxErrTail = 4 << 10
 
-// maxLine bounds a console line the watcher keeps.
+// maxLine bounds a console line the watcher keeps; a stream-json line, which
+// holds a whole answer, may be as long as the console lets it.
 const maxLine = 4096
 
 // resultWatcher reads the agent's exit status from the console, and
@@ -1561,6 +1566,11 @@ type resultWatcher struct {
 	// inOutput: between resultBegin and the end of the agent's output.
 	inOutput, outputEnded bool
 	output                []byte
+	// streamed: the agent prints stream-json. said is the last thing it
+	// said, final what its result line gives as the answer, atTurnLimit
+	// whether that line says it stopped at --max-turns.
+	streamed, atTurnLimit bool
+	said, final           string
 	// stderr holds the end of the agent's stderr lines (the HCC-STDERR
 	// ones, prefix stripped), for a failed run's message.
 	stderr []byte
@@ -1575,13 +1585,16 @@ func (w *resultWatcher) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	for _, b := range p {
 		if b != '\n' {
-			if len(w.line) < maxLine {
+			if len(w.line) < maxLine || (w.line[0] == '{' && len(w.line) < maxStreamLine+maxLine) {
 				w.line = append(w.line, b)
 			}
 			continue
 		}
 		raw := strings.TrimRight(string(w.line), "\r")
 		line := strings.TrimSpace(raw)
+		if cap(w.line) > 64<<10 {
+			w.line = nil
+		}
 		w.line = w.line[:0]
 		w.captureLine(line, raw)
 		if rest, ok := strings.CutPrefix(line, resultMarker); ok {
@@ -1619,6 +1632,8 @@ func (w *resultWatcher) captureLine(line, raw string) {
 		w.inOutput = line == resultBegin
 	case strings.Contains(line, "HCC-RESULT") || strings.Contains(line, LoopDoneMarker):
 		w.outputEnded = true
+	case strings.HasPrefix(line, streamPrefix):
+		w.captureStream(line)
 	default:
 		w.output = append(w.output, raw...)
 		w.output = append(w.output, '\n')
@@ -1628,11 +1643,59 @@ func (w *resultWatcher) captureLine(line, raw string) {
 	}
 }
 
-// agentOutput is the end of the agent's output so far.
+// captureStream reads one stream-json line: only the agent's words are its
+// answer, not the steps that led there.
+func (w *resultWatcher) captureStream(line string) {
+	w.streamed = true
+	if r, ok := parseStreamResult(line); ok {
+		w.final, w.atTurnLimit = tail(r.Result, maxOutput), r.Subtype == turnLimitSubtype
+		return
+	}
+	evs, err := ParseClaudeLine([]byte(line))
+	if err != nil {
+		return
+	}
+	for _, e := range evs {
+		if e.Kind == EventText {
+			w.said = tail(e.Text, maxOutput)
+		}
+	}
+}
+
+// tail is the last n bytes of s.
+func tail(s string, n int) string {
+	if len(s) > n {
+		s = strings.ToValidUTF8(s[len(s)-n:], "")
+	}
+	return s
+}
+
+// agentOutput is the end of the agent's output so far. Of an agent that
+// streams its steps it is the answer, or its last words before one.
 func (w *resultWatcher) agentOutput() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return string(w.output)
+	switch {
+	case !w.streamed:
+		return string(w.output)
+	case w.final != "":
+		return w.final + "\n"
+	case w.said != "":
+		return w.said + "\n"
+	}
+	return ""
+}
+
+// turnLimit says whether the agent stopped at its turn limit, and at which if
+// it named one (0 if it did not).
+func (w *resultWatcher) turnLimit() (int, bool) {
+	w.mu.Lock()
+	streamed, at := w.streamed, w.atTurnLimit
+	w.mu.Unlock()
+	if streamed {
+		return 0, at
+	}
+	return maxTurnsReached(w.agentOutput())
 }
 
 // stderrTail is the end of the agent's stderr lines (the HCC-STDERR ones

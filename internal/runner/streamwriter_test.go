@@ -1,0 +1,202 @@
+package runner
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+)
+
+// throughConsole is what a job's console holds after the runner's two writers.
+func throughConsole(t testing.TB, in string, secrets []string, chunk int) string {
+	t.Helper()
+	var b bytes.Buffer
+	masked := newMaskWriter(&b, secrets)
+	w := newStreamWriter(masked, secrets)
+	for rest := []byte(in); len(rest) > 0; {
+		n := min(chunk, len(rest))
+		if m, err := w.Write(rest[:n]); err != nil || m != n {
+			t.Fatalf("Write = %d, %v", m, err)
+		}
+		rest = rest[n:]
+	}
+	if err := errors.Join(w.Close(), masked.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func jsonText(t testing.TB, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+const maxTurnsStream = `kernel: booting
+HCC-RESULT-BEGIN
+{"type":"system","subtype":"init","cwd":"/tmp/workspace","tools":["Bash"]}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":12}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"hm"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo 41"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"41"}]}}
+{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":3,"session_id":"x"}
+HCC-STDERR a warning
+HCC-RESULT-END exit=1
+`
+
+func TestStreamWriterKeepsTheSteps(t *testing.T) {
+	for _, chunk := range []int{1, 7, 4096} {
+		out := throughConsole(t, maxTurnsStream, nil, chunk)
+		for _, want := range []string{"kernel: booting\n", "HCC-RESULT-BEGIN\n", "echo 41", `"content":"41"`, "error_max_turns", "HCC-STDERR a warning\n", "HCC-RESULT-END exit=1\n"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("chunk %d: the console lacks %q:\n%s", chunk, want, out)
+			}
+		}
+		for _, no := range []string{"thinking_tokens", `"hm"`, "session_id"} {
+			if strings.Contains(out, no) {
+				t.Errorf("chunk %d: the console still holds %q", chunk, no)
+			}
+		}
+	}
+}
+
+// A secret with a quote, a backslash or a line break stands escaped in the
+// stream, and once more in a tool's own JSON: neither may get through.
+func TestStreamWriterMasksEscapedSecrets(t *testing.T) {
+	for _, secret := range []string{`pa"ss\word-1`, "tab\tand quote\"1", "ümläut-geheim", "plain-secret-1"} {
+		nested := `{"token":` + jsonText(t, secret) + `}`
+		in := `{"type":"assistant","message":{"content":[{"type":"text","text":` + jsonText(t, "it is "+secret+".") + `},` +
+			`{"type":"tool_use","name":"Bash","input":{"command":` + jsonText(t, "echo '"+nested+"'") + `}}]}}` + "\n" +
+			`{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":` + jsonText(t, nested) + `}]}]}}` + "\n" +
+			`{"type":"result","subtype":"success","result":` + jsonText(t, secret) + `}` + "\n" +
+			"plain " + secret + "\n"
+		out := throughConsole(t, in, []string{secret}, 11)
+		if n := strings.Count(out, Masked); n < 5 {
+			t.Errorf("%q: masked %d times, want at least 5:\n%s", secret, n, out)
+		}
+		for _, form := range []string{secret, jsonEscaped(secret), jsonEscaped(jsonEscaped(secret))} {
+			if strings.Contains(out, form) {
+				t.Errorf("%q is on the console as %q:\n%s", secret, form, out)
+			}
+		}
+		if r := ReadableConsole(out); strings.Contains(r, secret) {
+			t.Errorf("%q is in the readable console:\n%s", secret, r)
+		}
+	}
+}
+
+// A long answer of a tool is cut after masking: a secret across the cut must
+// not leave its head behind.
+func TestStreamWriterCutsAfterMasking(t *testing.T) {
+	secret := "sk-0123456789-abcdefghij"
+	text := strings.Repeat("x", maxToolText-6) + secret + strings.Repeat("y", 50_000)
+	out := throughConsole(t, `{"type":"user","message":{"content":[{"type":"tool_result","content":`+jsonText(t, text)+`}]}}`+"\n", []string{secret}, 1000)
+	if strings.Contains(out, "sk-0") {
+		t.Error("the head of the secret survived the cut")
+	}
+	if len(out) > maxToolText+300 {
+		t.Errorf("the line is %d bytes long", len(out))
+	}
+	// The agent's own words are never cut.
+	out = throughConsole(t, `{"type":"assistant","message":{"content":[{"type":"text","text":`+jsonText(t, text)+`}]}}`+"\n", nil, 1000)
+	if !strings.Contains(out, text) {
+		t.Error("the agent's answer was cut")
+	}
+}
+
+func TestStreamWriterDropsAnEndlessLine(t *testing.T) {
+	in := streamPrefix + `user","x":"` + strings.Repeat("A", maxStreamLine+10) + "\"}\nHCC-RESULT-END exit=0\n"
+	out := throughConsole(t, in, nil, 8192)
+	if len(out) > 200 || !strings.Contains(out, "hcc_line_too_long") || !strings.HasSuffix(out, "\nHCC-RESULT-END exit=0\n") {
+		t.Errorf("got %d bytes: %.300s", len(out), out)
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestStreamWriterReportsWriteErrors(t *testing.T) {
+	for _, in := range []string{"plain\n", `{"type":"result","result":"x"}` + "\n"} {
+		if _, err := newStreamWriter(failWriter{}, nil).Write([]byte(in)); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("%q: err = %v", in, err)
+		}
+	}
+}
+
+func TestWatcherReadsTheStream(t *testing.T) {
+	watch := func(in string) *resultWatcher {
+		w := &resultWatcher{}
+		if _, err := io.WriteString(w, in); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	w := watch(maxTurnsStream)
+	if n, ok := w.turnLimit(); !ok || n != 0 || w.agentOutput() != "" || w.exitCode() != 1 {
+		t.Errorf("turn limit = %d, %v; output %q; exit %d", n, ok, w.agentOutput(), w.exitCode())
+	}
+	long := strings.Repeat("long answer ", 1000) // longer than a plain line may be
+	w = watch("HCC-RESULT-BEGIN\n" + `{"type":"assistant","message":{"content":[{"type":"text","text":"first"}]}}` + "\n" +
+		`{"type":"result","subtype":"success","result":` + jsonText(t, long) + "}\nHCC-RESULT-END exit=0\n")
+	if got := w.agentOutput(); got != long+"\n" {
+		t.Errorf("the answer is %d bytes, want %d", len(got), len(long)+1)
+	}
+	if _, ok := w.turnLimit(); ok {
+		t.Error("a finished run is taken for one at its turn limit")
+	}
+	// The words of the agent are no stop: only the result line is.
+	w = watch("HCC-RESULT-BEGIN\n" + `{"type":"assistant","message":{"content":[{"type":"text","text":"Error: Reached max turns (3)"}]}}` + "\n")
+	if _, ok := w.turnLimit(); ok || w.agentOutput() != "Error: Reached max turns (3)\n" {
+		t.Errorf("turn limit %v, output %q", ok, w.agentOutput())
+	}
+	// An older image prints plain text.
+	w = watch("HCC-RESULT-BEGIN\nError: Reached max turns (2)\nHCC-RESULT-END exit=1\n")
+	if n, ok := w.turnLimit(); !ok || n != 2 {
+		t.Errorf("plain text: turn limit = %d, %v", n, ok)
+	}
+}
+
+func TestReadableConsole(t *testing.T) {
+	plain := "HCC-RESULT-BEGIN\nhello\nHCC-RESULT-END exit=0\n"
+	if got := ReadableConsole(plain); got != plain {
+		t.Errorf("a plain console changed: %q", got)
+	}
+	got := ReadableConsole("boot\n" +
+		`{"type":"system","subtype":"init"}` + "\n" +
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"seq 2"}}]}}` + "\n" +
+		`{"type":"user","message":{"content":[{"type":"tool_result","content":"1\n2"}]}}` + "\n" +
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Two numbers."}]}}` + "\n" +
+		`{"type":"result","subtype":"success","result":"Two numbers."}` + "\nHCC-RESULT-END exit=0\n")
+	want := "boot\n> Bash: {\"command\":\"seq 2\"}\n  1\n  2\nTwo numbers.\nHCC-RESULT-END exit=0\n"
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if got := ReadableConsole(`{"type":"result","subtype":"success","is_error":true,"result":"API Error: 401"}` + "\n"); got != "API Error: 401\n" {
+		t.Errorf("an error only the result names: %q", got)
+	}
+}
+
+func FuzzStreamWriter(f *testing.F) {
+	f.Add(maxTurnsStream, 5)
+	f.Add(`{"type":"user","message":{"content":[{"type":"tool_result","content":"SECRET\"1x"}]}}`+"\n", 3)
+	f.Add(`{"type":"assistant","message":{"content":[1,null,{"type":7}]}}`+"\n"+`{"type":"`, 1)
+	f.Fuzz(func(t *testing.T, in string, chunk int) {
+		const secret = `SECRET"1x`
+		if chunk < 1 {
+			chunk = 1
+		}
+		out := throughConsole(t, in, []string{secret}, chunk)
+		if strings.Contains(out, secret) || strings.Contains(out, jsonEscaped(secret)) {
+			t.Fatalf("the secret is on the console: %q", out)
+		}
+		if again := throughConsole(t, in, []string{secret}, len(in)+1); again != out {
+			t.Fatalf("the console depends on how the bytes arrive:\n%q\n%q", out, again)
+		}
+		_ = ReadableConsole(out)
+	})
+}
