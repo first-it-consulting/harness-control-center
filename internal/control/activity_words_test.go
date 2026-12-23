@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -240,6 +241,46 @@ func TestASettingIsOneLine(t *testing.T) {
 		evs := ts.s.activity.Snapshot(0, false, 0)[before:]
 		if len(evs) != 1 || evs[0].Kind != tt.kind || fieldOf(evs[0], "who") != "owner" {
 			t.Errorf("%v wrote %+v, want one line of kind %s", tt.body, evs, tt.kind)
+		}
+	}
+}
+
+// Every kind of event has a choice of its own in the page's filter: one that is
+// missing could be read but never looked for.
+func TestEveryKindCanBeFiltered(t *testing.T) {
+	js, err := os.ReadFile("web/activity.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, ok := strings.Cut(string(js), "const KINDS = [")
+	if !ok {
+		t.Fatal("activity.js has no KINDS")
+	}
+	list, _, _ = strings.Cut(list, "];")
+	files, err := filepath.Glob("../activity/*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no sources: %v", err)
+	}
+	kind := regexp.MustCompile(`(?:Kind: |runnerEvent\(runner, (?:agent|""), )"([a-z-]+)"`)
+	seen := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range kind.FindAllStringSubmatch(string(b), -1) {
+			seen[m[1]] = true
+		}
+	}
+	if len(seen) < 6 {
+		t.Fatalf("only %d kinds found: %v", len(seen), seen)
+	}
+	for k := range seen {
+		if !strings.Contains(list, `"`+k+`"`) {
+			t.Errorf("the page's Kind filter does not know %q", k)
 		}
 	}
 }

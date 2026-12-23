@@ -59,10 +59,15 @@ store.push(ev(4.1, { agent: "demo", sentence: "Saved an agent: demo." }), ev(4.2
 must(walk(rows()[0], (c) => c.tagName === "a").length === 0 && walk(rows()[1], (c) => c.tagName === "a").length === 1, "the links of agents are wrong: " + rows()[0].textContent);
 store = store.filter((e) => Number.isInteger(e.seq)); store.push(ev(4.5)); await tick();
 
+// What a runner reports is by the agent that did it.
+store.push(ev(4.6, { source: "runner:mac", kind: "egress", runner: "mac", agent: "scout", job: "job-0000000000000002", sentence: "scout on mac was refused evil.example.org:443.", fields: undefined })); await tick();
+must(rows()[0].textContent.endsWith("scout") && walk(rows()[0], (c) => c.tagName === "a")[0].getAttribute("href") === "#/job/mac/job-0000000000000002", "a runner's own event is by nobody: " + rows()[0].textContent);
+store = store.filter((e) => e.seq !== 4.6); store.push(ev(4.7)); await tick();
+
 // Pause and scrolling hold it too, and lose nothing.
 button("Pause").click();
 store.push(ev(5), ev(6)); await tick();
-must(rows()[0].textContent.includes("event 4.5") && button("2 new events"), "Pause does not hold");
+must(rows()[0].textContent.includes("event 4.7") && button("2 new events"), "Pause does not hold");
 button("Follow again").click();
 must(rows()[0].textContent.includes("event 6"), "after the pause the events are missing");
 document.scrollingElement.scrollTop = 900;
@@ -73,7 +78,7 @@ must(document.scrollingElement.scrollTop === 0 && rows()[0].textContent.includes
 
 // The Control Center does not answer: said, the rows stay, and it goes away.
 down = "connection refused"; await tick();
-must(page.textContent.includes("does not answer: connection refused") && rows().length === 10, "an outage is not said, or takes the list away");
+must(page.textContent.includes("does not answer: connection refused") && rows().length === 12, "an outage is not said, or takes the list away");
 down = ""; await tick();
 must(!page.textContent.includes("does not answer"), "the outage stays on the page after it ended");
 

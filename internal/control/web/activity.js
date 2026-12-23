@@ -9,7 +9,7 @@
 import { listTable, pageHeader, pill } from "./components.js";
 import { fmtWhenSecs, fmtTimeSecs, plural } from "./format.js";
 
-const LEAD = "What happened here, as it happens: what you and your devices did, and what the Control Center asked its runners to do. " +
+const LEAD = "What happened here, as it happens: what you and your devices did, what the Control Center asked its runners to do, and what the runners and their agents did. " +
   "Only you see it. Prompts, answers, passwords and keys are never in it.";
 
 // MAX_HELD bounds what the page keeps: the Control Center keeps ten thousand
@@ -17,11 +17,18 @@ const LEAD = "What happened here, as it happens: what you and your devices did, 
 const MAX_HELD = 2000;
 const POLL_MS = 2000;
 
+// One choice can stand for several kinds the server knows.
 const KINDS = [
   { id: "", label: "all" },
   { id: "request", label: "what was done here" },
   { id: "runner-call", label: "asked of runners" },
-  { id: "runner-reach", label: "runners up and down" },
+  { id: "job-state", label: "runs starting and ending" },
+  { id: "egress", label: "network of the agents" },
+  { id: "gate", label: "approvals" },
+  { id: "budget", label: "budgets" },
+  { id: "update", label: "builds and updates" },
+  { id: "tool", label: "tools fetched" },
+  { id: "runner-reach", label: "state of the runners", also: ["runner-gap", "runner-wire"] },
   { id: "signin", label: "sign-ins" },
   { id: "pairing", label: "devices" },
   { id: "settings", label: "settings" },
@@ -93,6 +100,9 @@ export async function activityView(ui) {
   // The log names the owner; the owner is who reads it.
   const actor = (v) => (v === "owner" ? "you" : v.replace(/^device:/, "device "));
   const who = (e) => actor(field(e, "who"));
+  // What a runner reports about itself was done by nobody at a keyboard: the
+  // agent did it, or the runner.
+  const by = (e) => (e.kind === "runner-call" || e.kind === "runner-reach" ? "" : e.agent || e.runner || "");
   const table = listTable(h, {
     lead: pauseBtn,
     trail: h("label", { class: "check", title: "Looking at a page reads data, every few seconds. That changes nothing and is left out, unless a read fails." }, box, "Show reads too"),
@@ -100,13 +110,13 @@ export async function activityView(ui) {
     searchPlaceholder: "Search activity…",
     filters: [
       { id: "source", label: "From:", value: "", options: [{ id: "", label: "all" }], match: (e, v) => v === "" || e.source === v },
-      { id: "kind", label: "Kind:", value: "", options: KINDS, match: (e, v) => v === "" || e.kind === v },
+      { id: "kind", label: "Kind:", value: "", options: KINDS, match: (e, v) => v === "" || e.kind === v || ((KINDS.find((k) => k.id === v) || {}).also || []).includes(e.kind) },
       { id: "level", label: "Level:", value: "", options: LEVELS, match: (e, v) => v === "" || e.level === v || (v === "bad" && e.level !== "info") },
     ],
     columns: [
       { key: "time", label: "Time", render: (e) => h("span", { class: "nowrap", title: fmtWhenSecs(e.time) }, fmtTimeSecs(e.time)) },
       { key: "what", label: "What", render: (e) => what(e) },
-      { key: "who", label: "By", render: (e) => h("span", { class: "nowrap" }, who(e)) },
+      { key: "who", label: "By", render: (e) => h("span", { class: "nowrap" }, who(e) || by(e)) },
     ],
     rows: [],
     empty: "Nothing here matches.",
