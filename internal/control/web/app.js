@@ -23,7 +23,7 @@ import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
 import { signinPage, choosePassword, signinState, signinSettingsView } from "./signin.js";
-import { agentView, agentHash, deadLink, TAB_IDS } from "./agent.js";
+import { agentView, agentHash, deadLink, TAB_IDS, normalizeTab } from "./agent.js";
 import { TERMINAL, fitsRunner, hashParts, why } from "./states.js";
 import { resolveRoute, crumbFor } from "./router.js";
 import { ask, askChoice, approvalQuestion, resumeAllBody } from "./ask.js";
@@ -553,13 +553,15 @@ async function agentPage(harness, runner, id, tabHint) {
   }
   // The address can name a tab: #/agent/<name>/<tab>. A runner or a job id
   // spelled like a tab reads as the tab (TAB_IDS in agent.js says why).
-  const tabId = TAB_IDS.includes(runner) ? runner : "";
+  const runnerTab = normalizeTab(runner, Boolean(id));
+  const hintTab = normalizeTab(tabHint);
+  const tabId = TAB_IDS.includes(runnerTab) ? runnerTab : "";
   const r = tabId ? "" : (runner || "");
   const j = tabId ? "" : (id || "");
   // With a conversation mounted the tab rides in the fourth segment, so the
   // run keeps its address across a tab switch instead of the tab taking the
   // run's place (the deep link to one old run must survive).
-  const tab = tabId || (TAB_IDS.includes(tabHint) ? tabHint : "conversation");
+  const tab = tabId || (TAB_IDS.includes(hintTab) ? hintTab : "conversation");
   if (liveAgent && liveAgent.harness === harness && liveAgent.root.isConnected) {
     // The dispatch above lit the parent row and dropped the agent's own: a
     // tab deep link on the page already mounted puts the light back.
