@@ -577,6 +577,16 @@ export function agentView(deps, opts) {
 
   let busy = false;
 
+  // forgetRun drops everything that belongs to the previous run address.
+  // The next load may keep a job only after reading it for the new address.
+  function forgetRun() {
+    known = null;
+    consoleText.textContent = "Loading...";
+    jobGone = false;
+    runnerDown = false;
+    sessionMounted = null;
+  }
+
   // wakePage is what a change on this page answers with: read the page
   // again, and wake the poll if it has stopped. A settled page stops its
   // poll (app.js), so a run begun from here - or an address walked to -
@@ -591,6 +601,7 @@ export function agentView(deps, opts) {
   // finds the page already there.
   function onStarted(r) {
     if (r && r.runner) {
+      if (r.runner !== runner || r.id !== id) forgetRun();
       runner = r.runner;
       id = r.id;
       sessionMounted = null;
@@ -885,9 +896,11 @@ export function agentView(deps, opts) {
     const r = parts[2] || "";
     const i = parts[3] || "";
     if (r === runner && i === id) return;
+    // A different run address has no cached job yet. Do not let the previous
+    // address's job, console, or error state follow it to the new page.
+    forgetRun();
     runner = r;
     id = i;
-    sessionMounted = null;
     wakePage();
   }
   followAddress = followAddressNow;
@@ -1035,11 +1048,14 @@ export function agentView(deps, opts) {
     const qReason = j && j.state === "queued" ? queuedReasonPlain(j, mine, runnerStatuses[j.runner]) : "";
     qWarn.replaceChildren(...(qReason ? [h("p", { class: "muted agent-qreason" }, qReason)] : []));
     if (deletedMode) {
+      const lastReadEnded = Boolean(known) && TERMINAL.has(known.state);
       const notice = jobGone
         ? "This agent was deleted, and this run is no longer on the runner."
-        : runnerDown
-          ? "This agent was deleted. The runner does not answer; the run may still be going."
-          : "This agent was deleted. What it did is still here.";
+        : runnerDown && lastReadEnded
+          ? "This agent was deleted. The runner does not answer; this is what was last read."
+          : runnerDown
+            ? "This agent was deleted. The runner does not answer; the run may still be going."
+            : "This agent was deleted. What it did is still here.";
       deletedNote.replaceChildren(h("p", { class: "agent-deleted-note" }, notice));
     } else {
       deletedNote.replaceChildren();

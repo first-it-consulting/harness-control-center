@@ -219,3 +219,71 @@ check(!view.settled(), "the runner error stopped the poll");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
+
+func TestAgentAddressChangeForgetsPreviousRun(t *testing.T) {
+	runViewTest(t, deletedAgentPrelude+`
+for (const exists of [false, true]) {
+  HARNESS = exists; JOB_MODE = "ok"; JOB = makeJob("succeeded", { id: "old", runner: "st" }); REMOTE = false;
+  location.hash = "#/agent/gone-agent/st/old";
+  const { root } = await mount({ runner: "st", id: "old" });
+  check(say(root).includes("still here"), "the fixture did not load the old answer");
+  JOB_PATHS.length = 0;
+  JOB_MODE = "down";
+  location.hash = "#/agent/gone-agent/down/new";
+  for (const fn of (globalThis.window._l.hashchange || [])) fn({});
+  for (let i = 0; i < 20; i++) await tick();
+  const all = say(root);
+  const chat = say(byClass(root, "agent-tabpanel")[0]);
+  const meta = say(byClass(root, "agent-meta")[0]);
+  const side = say(byClass(root, "agent-side")[0]);
+  check(JOB_PATHS.includes("/api/runners/down/jobs/new"), "the new address was not read: " + JOB_PATHS.join(","));
+  check(!all.includes("still here"), "the old console survived the address change: " + all);
+  check(!chat.includes("Artifacts"), "the old artifacts survived the address change: " + chat);
+  check(!meta.includes("runs on st") && meta.includes("runs on down"), "the header kept the old runner: " + meta);
+  check(!side.includes("finished"), "the side card kept the old run: " + side);
+  if (!exists) check(all.includes("This agent was deleted. The runner does not answer; the run may still be going."),
+    "the new address has no cached job, so its error wording is wrong: " + all);
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+func TestDeletedAgentRunnerErrorLastReadWording(t *testing.T) {
+	runViewTest(t, deletedAgentPrelude+`
+for (const state of ["running", "succeeded"]) {
+  HARNESS = false; JOB_MODE = "ok"; JOB = makeJob(state); REMOTE = false;
+  const { root, view } = await mount();
+  JOB_MODE = "down";
+  await view.load();
+  const text = say(root);
+  const expected = state === "succeeded"
+    ? "This agent was deleted. The runner does not answer; this is what was last read."
+    : "This agent was deleted. The runner does not answer; the run may still be going.";
+  check(text.includes(expected), state + " got the wrong same-address runner-error wording: " + text);
+  if (state === "succeeded") check(text.includes("still here"), "the same address discarded its last read: " + text);
+}
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+func TestAgentStartRunForgetsPreviousRun(t *testing.T) {
+	runViewTest(t, deletedAgentPrelude+`
+HARNESS = true; JOB_MODE = "ok"; JOB = makeJob("succeeded", { id: "old", runner: "st" }); REMOTE = false;
+const baseApi = api;
+deps.api = async (method, path, body) => {
+  if (method === "POST" && path === "/api/runs") return { runner: "down", id: "new" };
+  return baseApi(method, path, body);
+};
+location.hash = "#/agent/gone-agent/st/old";
+const { root } = await mount({ runner: "st", id: "old" });
+check(say(root).includes("still here"), "the fixture did not load the old answer");
+JOB_MODE = "down";
+JOB_PATHS.length = 0;
+button(root, "Run now").click();
+for (let i = 0; i < 30; i++) await tick();
+check(JOB_PATHS.includes("/api/runners/down/jobs/new"), "the started run was not read: " + JOB_PATHS.join(","));
+check(!say(root).includes("still here"), "the started run kept the old answer: " + say(root));
+check(!say(byClass(root, "agent-meta")[0]).includes("runs on st"), "the started run kept the old runner: " + say(byClass(root, "agent-meta")[0]));
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
