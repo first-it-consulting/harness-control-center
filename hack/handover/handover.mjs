@@ -1127,7 +1127,7 @@ step("activity-runner", async () => {
   if (!(await evalJS("window.__handoverMark === 1"))) bad.push("the page was reloaded on the way");
   // The agent page's own tab tells the same run, and only that one.
   await goto("#/agent/" + name + "/" + RUNNER + "/" + id + "/activity", 2500);
-  const tab = await until(async () => { const t = await main(); return /This run has ended\./.test(t) && t.includes(name + " finished on") ? t : null; }, 10000);
+  const tab = await until(async () => { const t = await evalJS(`document.querySelector("main").innerText`); return /This run has ended\./.test(t) && t.includes(name + " finished on") ? t : null; }, 10000);
   if (!tab || !tab.includes("was refused " + host)) bad.push("the Activity tab does not tell the run");
   const s2 = await shot(b, dir, "activity-tab");
   return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "started once, refused while it ran, counted, finished last; exported " + file.length + "; told in its tab\njob " + id, files: [s1, s2] };

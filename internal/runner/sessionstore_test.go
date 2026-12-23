@@ -55,7 +55,7 @@ func texts(evs []SessionEvent) string {
 	return strings.Join(out, "|")
 }
 
-func storedRunner(t *testing.T, st Store, ss SessionStore) (*Runner, *captureEgress, *fakeProvider) {
+func storedRunner(t *testing.T, st Store, ss SessionStore) (*Runner, *captureEgress) {
 	t.Helper()
 	p := newFakeProvider()
 	p.block = true
@@ -65,7 +65,7 @@ func storedRunner(t *testing.T, st Store, ss SessionStore) (*Runner, *captureEgr
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, eg, p
+	return r, eg
 }
 
 func shutdown(t *testing.T, r *Runner) {
@@ -80,7 +80,7 @@ func shutdown(t *testing.T, r *Runner) {
 // The whole point (ADR-0022): what was said before a restart is there after.
 func TestSessionSurvivesARestart(t *testing.T) {
 	st, ss := newMemStore(), &memSessions{data: map[string][]byte{}}
-	r, eg, _ := storedRunner(t, st, ss)
+	r, eg := storedRunner(t, st, ss)
 	id, err := r.Submit(harness(t, sessionDoc))
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestSessionSurvivesARestart(t *testing.T) {
 	}
 	shutdown(t, r)
 
-	r2, _, _ := storedRunner(t, st, ss)
+	r2, _ := storedRunner(t, st, ss)
 	defer shutdown(t, r2)
 	j, ok := r2.Get(id)
 	if !ok || !j.Session || !j.State.Terminal() {
@@ -125,7 +125,7 @@ func TestSessionOpenAtACrashIsClosed(t *testing.T) {
 	st := newMemStore(Job{ID: "job-a", Harness: "a", State: StateWaiting, Created: time.Now(), Session: true})
 	ss := &memSessions{data: map[string][]byte{"job-a": []byte(line)}}
 	for range 2 {
-		r, _, _ := storedRunner(t, st, ss)
+		r, _ := storedRunner(t, st, ss)
 		j, _ := r.Get("job-a")
 		evs, err := r.SessionEvents("job-a", 0)
 		if err != nil || j.State != StateFailed || texts(evs) != "half way|"+restartedNotice {
@@ -182,7 +182,7 @@ func TestSessionStoredLinesAreMaskedAndCapped(t *testing.T) {
 // events are stored.
 func TestSessionSlowDiskDoesNotHoldTheRunner(t *testing.T) {
 	ss := &memSessions{data: map[string][]byte{}, gate: make(chan struct{})}
-	r, _, _ := storedRunner(t, newMemStore(), ss)
+	r, _ := storedRunner(t, newMemStore(), ss)
 	id, err := r.Submit(harness(t, sessionDoc))
 	if err != nil {
 		t.Fatal(err)
