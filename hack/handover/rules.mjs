@@ -75,6 +75,7 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
       "run-schedule": RUN_WRITES,
       "run-mcp": RUN_WRITES,
       activity: [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
+      "activity-runner": RUN_WRITES,
       "signin-end": ["POST ^/api/signout$"],
       "base-add": [CATALOG_UPDATE],
       "run-wolfi": RUN_WRITES,

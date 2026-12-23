@@ -1092,6 +1092,31 @@ step("activity", async () => {
   return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "saved and deleted, both told in words and without a reload", files: [s1] };
 });
 
+step("activity-runner", async () => {
+  // What the runner and its agent did stands there while it happens: the run
+  // starts once, the refused host is named and counted, and the end comes last.
+  const bad = [], name = "handover-refused", host = "evil.example.org";
+  await putAgent(name, { perms: ["tools:", "  install: [curl]"],
+    prompt: "Run exactly this with the Bash tool, then say done: for i in 1 2 3 4; do curl -sS -m 5 https://" + host + " ; done ; true" });
+  await goto("#/activity", 1500);
+  await evalJS("window.__handoverMark = 1; true");
+  const id = (await startRun(name)).id;
+  await goto("#/activity", 1500);
+  const rows = async () => JSON.parse(await evalJS(`JSON.stringify([...document.querySelectorAll("main tr.row")].map((r) => r.innerText.replace(/\\s+/g, " ")))`)).filter((r) => r.includes(name));
+  const during = await until(async () => { const r = await rows(); return r.some((x) => x.includes("was refused " + host)) && !r.some((x) => /finished on|failed on/.test(x)) ? r : null; }, 240000, 1000);
+  if (!during) bad.push("the refusal does not show while the agent works");
+  const job = await until(async () => { const j = await getJob(id); return j && TERMINAL.has(j.state) ? j : null; }, 240000, 1000);
+  await until(async () => (await rows()).some((x) => x.includes(name + " finished on")), 10000);
+  const all = await rows(), s1 = await shot(b, dir, "activity-runner");
+  if (!job || job.state !== "succeeded") bad.push("the run ended as " + (job && job.state));
+  if (all.filter((x) => /Started a run|started on/.test(x)).length !== 1) bad.push("the start is told " + all.filter((x) => /Started a run|started on/.test(x)).length + " times");
+  if (!all.some((x) => x.includes(host + ":443: not on the agent's list. 3 times"))) bad.push("three more tries are not counted: " + all.filter((x) => x.includes(host)).join(" / "));
+  if (!all.length || !all[0].includes(name + " finished on")) bad.push("the end is not the last word: " + all[0]);
+  if (all.some((x) => /job-[0-9a-f]{16}/.test(x))) bad.push("a row speaks in job numbers");
+  if (!(await evalJS("window.__handoverMark === 1"))) bad.push("the page was reloaded on the way");
+  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "started once, refused while it ran, counted, finished last\njob " + id, files: [s1] };
+});
+
 step("signin-end", async () => {
   // A sign-in that ends while a page is open: every page puts the sign-in card
   // up by itself, and nothing goes on asking behind it.
