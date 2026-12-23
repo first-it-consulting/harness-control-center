@@ -120,3 +120,20 @@ Looking at the first version with a runner that went down changed three things:
 
 Who is not signed in cannot wash the log: such requests have a budget of their
 own and are counted beyond it.
+
+## Phase 2, as built (2026-12-23)
+
+- **The runner sends fields, never sentences.** `GET /v1/activity` carries
+  typed events; the Control Center checks each field again, writes the
+  sentence and stamps the source. A runner cannot speak as another one.
+- **One stream per runner stays open** over the connection the Control Center
+  makes. A boot id tells a restarted runner from a gap; the place reached is
+  kept in a small file, so a restart of either side repeats nothing.
+- **What an agent can repeat is counted, not listed.** The first refusal of a
+  host shows at once, more of them once a minute and at the end. A name that
+  carries one of the job's secrets is shown as "a name carrying one of its
+  secrets"; a secret that was changed or cut into labels is not recognised.
+- **A runner's events have a ring and a file of their own,** with a budget for
+  each minute, so they cannot push out what was done here.
+- An older runner without the route is left alone and asked again every five
+  minutes.
