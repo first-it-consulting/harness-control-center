@@ -3,9 +3,13 @@ package runner
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // The runner's own activity ring (ADR-0034 phase 2): the things a person
@@ -150,6 +154,9 @@ func (r *Runner) initActivity() {
 	r.activityWake = make(chan struct{})
 	r.activityStates = map[string]string{}
 	r.activityPhases = map[string]string{}
+	r.activityFold = map[string]*foldEntry{}
+	r.activityJobs = map[string]*minuteCount{}
+	r.activityRollStop = make(chan struct{})
 }
 
 // activityAdd stores one event. It takes its own mutex only - never
@@ -244,4 +251,261 @@ func (r *Runner) activityUpdatePhase(image, version, phase string) {
 	r.activityPhases[image] = ev.Phase
 	r.activityMu.Unlock()
 	r.activityAdd(ev)
+}
+
+// ActivityEgress is one egress decision: the host (already judged by
+// grammar and the job's mask by the caller), what it became (host,
+// address, invalid or secret), the port, the verdict (allowed, denied or
+// failed) and the closed rule word of the refusing point.
+func ActivityEgress(job, host, target string, port int, verdict, rule string) ActivityEvent {
+	switch verdict {
+	case "allowed", "denied", "failed":
+	default:
+		return ActivityEvent{}
+	}
+	switch target {
+	case "host", "address", "invalid", "secret":
+	default:
+		target = "invalid"
+	}
+	if target == "host" && !activityHostRe.MatchString(host) {
+		target, host = "invalid", ""
+	}
+	if target != "host" {
+		host = ""
+	}
+	if port < 1 || port > 65535 {
+		port = 0
+	}
+	level := "info"
+	if verdict != "allowed" {
+		level = "warn" // my choice: a denial or a failure is what the page is read for
+	}
+	return ActivityEvent{Kind: "egress", Level: level, Job: activityJobID(job),
+		Host: host, Target: target, Port: port, Verdict: verdict, Rule: activityRule(rule)}
+}
+
+// ActivityGate is one answered approval gate: allowed, denied, or denied
+// by the gate's own timeout.
+func ActivityGate(job, verdict, rule string) ActivityEvent {
+	if verdict != "allowed" && verdict != "denied" {
+		return ActivityEvent{}
+	}
+	if rule != "" && rule != "timed-out" {
+		rule = ""
+	}
+	level := "info"
+	if verdict == "denied" {
+		level = "warn"
+	}
+	return ActivityEvent{Kind: "gate", Level: level, Job: activityJobID(job), Verdict: verdict, Rule: rule}
+}
+
+// ActivityBudget is a budget warning (80%, 95%) or the stop.
+func ActivityBudget(job string, warn bool) ActivityEvent {
+	level := "error"
+	if warn {
+		level = "warn"
+	}
+	return ActivityEvent{Kind: "budget", Level: level, Job: activityJobID(job)}
+}
+
+var (
+	activityHostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$`)
+	activityRuleRe = regexp.MustCompile(`^[a-z-]{1,32}$`)
+)
+
+func activityRule(r string) string {
+	if activityRuleRe.MatchString(r) {
+		return r
+	}
+	return ""
+}
+
+// egressJobPerMinute is how many egress decisions one job may write in a
+// minute before the rest are counted (my choice); an agent that hammers a
+// blocked host fills a counter, not the ring.
+const egressJobPerMinute = 30
+
+type foldEntry struct {
+	minute int64
+	n      int
+	tmpl   ActivityEvent
+}
+
+type minuteCount struct {
+	minute     int64
+	shown      int
+	capPending int
+}
+
+// egressActivity returns the hook one job's proxy reports through. The
+// host arrives as the agent asked for it: lower-cased, judged by
+// spec.ValidateHostName, and run through the job's own console mask
+// compared case-insensitively. A secret the job holds therefore cannot
+// leave through a host name - and the agent learns nothing new by
+// trying, because the mask is the same one its console already uses.
+// What the mask does not catch: a secret transformed or hashed before
+// use, and a secret cut into labels ("abc123" as "abc.123.example.com").
+func (r *Runner) egressActivity(job string, secrets []string) func(host string, port int, allowed bool, rule string) {
+	values := make([]string, 0, 2*len(secrets))
+	for _, v := range secrets {
+		values = append(values, v, strings.ToLower(v))
+	}
+	pieces := secretPieces(values)
+	return func(host string, port int, allowed bool, rule string) {
+		verdict := "denied"
+		switch {
+		case allowed:
+			verdict = "allowed"
+		case rule == "resolve" || rule == "connect" || rule == "checked":
+			verdict = "failed" // not refused: not reached
+		}
+		h := strings.ToLower(strings.TrimSpace(host))
+		target := "host"
+		if err := spec.ValidateHostName(h); err != nil {
+			if _, perr := netip.ParseAddr(strings.Trim(h, "[]")); perr == nil {
+				target = "address"
+			} else {
+				target = "invalid"
+			}
+			h = ""
+		}
+		if h != "" && string(maskWith(pieces, []byte(h))) != h {
+			target, h = "secret", ""
+		}
+		r.activityEgress(ActivityEgress(job, h, target, port, verdict, rule))
+	}
+}
+
+// activityEgress applies the fold: the first decision of a kind is an
+// event at once, repeats in the same minute count up, and the count
+// becomes one roll-up event with its own Seq when the minute rolls (or
+// when the job ends). Past egressJobPerMinute per job and minute the
+// decisions count into the job's over-cap roll-up. Like activityAdd it
+// takes only its own mutex and does no I/O.
+func (r *Runner) activityEgress(ev ActivityEvent) {
+	if ev.Kind == "" {
+		return
+	}
+	now := r.cfg.Now()
+	if ev.Time.IsZero() {
+		ev.Time = now
+	}
+	minute := now.Unix() / 60
+	var out []ActivityEvent
+	r.activityMu.Lock()
+	jm := r.activityJobs[ev.Job]
+	if jm == nil || jm.minute != minute {
+		if jm != nil && jm.capPending > 0 {
+			out = append(out, overCapEvent(ev.Job, jm.capPending, now))
+		}
+		jm = &minuteCount{minute: minute}
+		r.activityJobs[ev.Job] = jm
+	}
+	if jm.shown >= egressJobPerMinute {
+		jm.capPending++
+		r.activityMu.Unlock()
+		r.addAll(out)
+		return
+	}
+	jm.shown++
+	k := foldKey(ev)
+	fp := r.activityFold[k]
+	if fp == nil || fp.minute != minute {
+		if fp != nil && fp.n > 0 {
+			out = append(out, rollUp(*fp, now))
+		}
+		r.activityFold[k] = &foldEntry{minute: minute, tmpl: ev}
+		r.activityMu.Unlock()
+		r.addAll(out)
+		r.activityAdd(ev)
+		return
+	}
+	fp.n++
+	r.activityMu.Unlock()
+	r.addAll(out)
+}
+
+func foldKey(ev ActivityEvent) string {
+	return ev.Job + "|" + ev.Target + "|" + ev.Host + "|" + strconv.Itoa(ev.Port) + "|" + ev.Verdict + "|" + ev.Rule
+}
+
+func rollUp(fp foldEntry, now time.Time) ActivityEvent {
+	ev := fp.tmpl
+	ev.Count = fp.n
+	ev.Time = now
+	return ev
+}
+
+func overCapEvent(job string, n int, now time.Time) ActivityEvent {
+	return ActivityEvent{Kind: "egress", Level: "warn", Job: job, Target: "host",
+		Verdict: "denied", Rule: "over-cap", Count: n, Time: now}
+}
+
+func (r *Runner) addAll(evs []ActivityEvent) {
+	for _, e := range evs {
+		r.activityAdd(e)
+	}
+}
+
+// rollActivity writes every pending count: the minute roll's timer calls
+// it, and so does the end of a job (through rollActivityJob) - a summary
+// that waited for the next event was phase 1's bug.
+func (r *Runner) rollActivity() {
+	r.rollActivityJob("")
+}
+
+// rollActivityJob rolls the pending counts of one job ("" for all).
+func (r *Runner) rollActivityJob(job string) {
+	now := r.cfg.Now()
+	var out []ActivityEvent
+	r.activityMu.Lock()
+	if job == "" {
+		for k, fp := range r.activityFold {
+			if fp.n > 0 {
+				out = append(out, rollUp(*fp, now))
+			}
+			delete(r.activityFold, k)
+		}
+		for j, jm := range r.activityJobs {
+			if jm.capPending > 0 {
+				out = append(out, overCapEvent(j, jm.capPending, now))
+				jm.capPending = 0
+			}
+		}
+	} else {
+		prefix := job + "|"
+		for k, fp := range r.activityFold {
+			if !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			if fp.n > 0 {
+				out = append(out, rollUp(*fp, now))
+			}
+			delete(r.activityFold, k)
+		}
+		if jm := r.activityJobs[job]; jm != nil && jm.capPending > 0 {
+			out = append(out, overCapEvent(job, jm.capPending, now))
+			jm.capPending = 0
+		}
+	}
+	r.activityMu.Unlock()
+	r.addAll(out)
+}
+
+// activityRollLoop is the minute roll's timer: a quiet minute after a
+// busy one still gets its summary. It ends with Shutdown through its own
+// channel - never by reading r.root, which Shutdown renews under r.mu.
+func (r *Runner) activityRollLoop() {
+	t := time.NewTicker(30 * time.Second) // my choice: half a minute late at worst
+	defer t.Stop()
+	for {
+		select {
+		case <-r.activityRollStop:
+			return
+		case <-t.C:
+			r.rollActivity()
+		}
+	}
 }

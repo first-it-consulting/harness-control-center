@@ -232,18 +232,18 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 	if ps := req.URL.Port(); ps != "" {
 		n, err := strconv.Atoi(ps)
 		if err != nil || n < 1 || n > 65535 {
-			p.refuse(conn, http.StatusBadRequest, "invalid port", host, 0, nil)
+			p.refuse(conn, http.StatusBadRequest, "invalid port", host, 0, RuleTarget, nil)
 			return
 		}
 		port = n
 	}
 	cred, ok := p.Credentials[host]
 	if !ok || cred.Scheme != "http" || cred.Port != port {
-		p.refuse(conn, http.StatusMethodNotAllowed, "only HTTPS through CONNECT is supported", host, port, nil)
+		p.refuse(conn, http.StatusMethodNotAllowed, "only HTTPS through CONNECT is supported", host, port, RuleMethod, nil)
 		return
 	}
 	if d := p.Policy.CheckEgress(host, port); !d.Allowed {
-		p.refuse(conn, http.StatusForbidden, d.Reason, host, port, nil)
+		p.refuse(conn, http.StatusForbidden, d.Reason, host, port, RuleAllowlist, nil)
 		return
 	}
 	target, ok := p.resolveChecked(ctx, conn, host, port)
@@ -287,7 +287,7 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 		resp, err := metered.RoundTrip(out)
 		if err != nil {
 			p.noteFailure(ctx, host, "connect")
-			p.refuse(conn, http.StatusBadGateway, "upstream request failed", host, port, err)
+			p.refuse(conn, http.StatusBadGateway, "upstream request failed", host, port, RuleConnect, err)
 			return
 		}
 		for _, h := range hopHeaders {
@@ -300,7 +300,7 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 		// this path writes the answer out below, so filter it here (the
 		// TLS broker's ReverseProxy has its own hook).
 		if err := filterPlainToolsList(p, host, port, out, resp); err != nil {
-			p.refuse(conn, http.StatusBadGateway, "this answer cannot be checked", host, port, err)
+			p.refuse(conn, http.StatusBadGateway, "this answer cannot be checked", host, port, RuleChecked, err)
 			return
 		}
 		werr := resp.Write(conn)
@@ -318,7 +318,7 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 		}
 		limited.N = math.MaxInt64
 		if !next.URL.IsAbs() || next.URL.Scheme != "http" || spec.NormalizeHost(next.URL.Hostname()) != host || next.URL.Port() != req.URL.Port() {
-			p.refuse(conn, http.StatusForbidden, "one host per connection", next.URL.Host, 0, nil)
+			p.refuse(conn, http.StatusForbidden, "one host per connection", next.URL.Host, 0, RuleTarget, nil)
 			return
 		}
 		req = next

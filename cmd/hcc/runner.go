@@ -416,6 +416,7 @@ func egressFactory(blocked []netip.Prefix, credsPath string, log *slog.Logger) f
 			Log:          log,
 			Meter:        ej.Meter,
 			Local:        ej.Local,
+			Activity:     ej.Activity,
 		}
 		for _, s := range h.Spec.MCP.Servers {
 			if s.URL != "" {

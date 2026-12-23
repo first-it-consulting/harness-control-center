@@ -114,6 +114,7 @@ func (r *Runner) awaitApproval(ctx context.Context, j *job, req ApprovalRequest)
 		result = errors.New("the job ended")
 	case <-timer.C:
 		result = fmt.Errorf("nobody decided within %s", r.cfg.ApprovalTimeout)
+		r.activityAdd(ActivityGate(activityJobID(j.ID), "denied", "timed-out"))
 	}
 
 	r.mu.Lock()
@@ -166,6 +167,11 @@ func (r *Runner) decideLocked(id string, approve bool, by, reason string, at tim
 		return ErrAlreadyDecided
 	}
 	a.done = true
+	verdict := "denied"
+	if approve {
+		verdict = "allowed"
+	}
+	r.activityAdd(ActivityGate(activityJobID(a.JobID), verdict, ""))
 	if j := r.jobs[a.JobID]; j != nil {
 		if j.decidedGates == nil {
 			j.decidedGates = map[string]bool{}

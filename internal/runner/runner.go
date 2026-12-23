@@ -207,6 +207,9 @@ type EgressJob struct {
 	// under /hcc/v1/: subagents (ADR-0011), MCP servers run as plugins
 	// (ADR-0014).
 	Local http.Handler
+	// Activity, if set, receives every egress decision of the job for
+	// the activity ring (ADR-0034 phase 2).
+	Activity func(host string, port int, allowed bool, rule string)
 }
 
 type job struct {
@@ -334,16 +337,19 @@ type Runner struct {
 	// activityMu guards the sequence and the ring alone - producers call
 	// activityAdd from under mu or updateMu, and it takes nothing else and
 	// does no I/O. activityBoot tells the Control Center when the numbers
-	// started over; activityNotify wakes the readers of /v1/activity.
-	activityMu      sync.Mutex
-	activitySeq     uint64
-	activityRingBuf []ActivityEvent // fixed length; head is the oldest once full
-	activityHead    int
-	activityCount   int
-	activityWake    chan struct{} // closed and replaced on every event
-	activityBoot    string
-	activityStates  map[string]string // per image: the last state recorded
-	activityPhases  map[string]string // per image: the last phase word recorded
+	// started over; activityWake wakes the readers of /v1/activity.
+	activityMu       sync.Mutex
+	activitySeq      uint64
+	activityRingBuf  []ActivityEvent // fixed length; head is the oldest once full
+	activityHead     int
+	activityCount    int
+	activityWake     chan struct{} // closed and replaced on every event
+	activityBoot     string
+	activityStates   map[string]string // per image: the last state recorded
+	activityPhases   map[string]string // per image: the last phase word recorded
+	activityFold     map[string]*foldEntry
+	activityJobs     map[string]*minuteCount
+	activityRollStop chan struct{} // ends the minute roll's timer
 }
 
 // New returns a Runner.
@@ -396,6 +402,7 @@ func New(cfg Config) (*Runner, error) {
 		r.pricing = map[string]budget.Price{}
 	}
 	r.root, r.cancelRoot = context.WithCancel(context.Background())
+	go r.activityRollLoop()
 	r.indexes = newToolIndexes(toolIndexTTL, cfg.Now)
 	r.lastContact = cfg.LastContact
 	if r.lastContact.IsZero() || r.lastContact.After(cfg.Now()) {
@@ -845,9 +852,12 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		} else {
 			meter = budget.New(budget.Limits{MaxTokens: h.Spec.Budget.MaxTokens, MaxCostUSD: h.Spec.Budget.MaxCostUSD},
 				r.price(h), func(reason string) { r.stopOverBudget(j, reason) })
+			// The budget warns before it stops (ADR-0034 phase 2).
+			meter.OnWarn(func(int) { r.activityAdd(ActivityBudget(activityJobID(id), true)) })
 		}
 		ej := EgressJob{Harness: h, JobID: id, Meter: meter,
-			Approve: func(ctx context.Context, req ApprovalRequest) error { return r.awaitApproval(ctx, j, req) }}
+			Approve:  func(ctx context.Context, req ApprovalRequest) error { return r.awaitApproval(ctx, j, req) },
+			Activity: r.egressActivity(id, masked)}
 		local := http.NewServeMux()
 		if h.Spec.Permissions.Subagents.Max > 0 {
 			api = &agentAPI{r: r}
@@ -1138,6 +1148,11 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 	}
 	r.emitLocked(j, Event{JobID: j.ID, Harness: j.Harness, From: from, To: to, At: now, Message: msg})
 	r.activityAdd(ActivityJobState(j.ID, from, to))
+	if to.Terminal() {
+		// The job's pending egress counts roll now, not when the next
+		// event of any kind happens to arrive.
+		r.rollActivityJob(j.ID)
+	}
 	r.save(j.snapshot())
 	if to.Terminal() && j.Schedule != "" {
 		r.runEndedLocked(j)
@@ -1269,7 +1284,10 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 	r.mu.Lock()
 	r.closed = true
 	r.mu.Unlock()
-	r.stopOnce.Do(func() { close(r.stopScheduler) })
+	r.stopOnce.Do(func() {
+		close(r.stopScheduler)
+		close(r.activityRollStop)
+	})
 	<-r.schedulerDone
 	// Not KillAll: shutting down must not pause the schedules, which
 	// continue when the runner starts again.
@@ -1462,6 +1480,7 @@ func (r *Runner) stopOverBudget(j *job, reason string) {
 	r.mu.Lock()
 	if j.overBudget == "" {
 		j.overBudget = reason
+		r.activityAdd(ActivityBudget(activityJobID(j.ID), false))
 	}
 	r.mu.Unlock()
 	j.cancel()

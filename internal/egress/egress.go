@@ -98,6 +98,13 @@ type Proxy struct {
 	// proxy). It is called for every connection, so new interfaces count.
 	LocalAddrs func() ([]netip.Addr, error)
 
+	// Activity, when set, is told every egress decision: the host as it
+	// was asked for (it may be junk - the runner side judges it by
+	// grammar), the port, whether the connection goes or not, and the
+	// closed rule word of the refusing point. No reason text, no error
+	// text, no content: this feeds the runner's activity ring.
+	Activity func(host string, port int, allowed bool, rule string)
+
 	// herrMu guards hostErr, the per-host trouble streaks the broker and
 	// the CONNECT path record from per-connection goroutines (see
 	// hosterrors.go). Not set by the builder; it starts empty.
@@ -183,7 +190,7 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	br := bufio.NewReader(limited)
 	req, err := http.ReadRequest(br)
 	if err != nil {
-		p.refuse(conn, http.StatusBadRequest, "malformed or oversized request", "", 0, err)
+		p.refuse(conn, http.StatusBadRequest, "malformed or oversized request", "", 0, RuleMalformed, err)
 		return
 	}
 	// The header limit must not cut off request bodies (forwarded plain
@@ -205,23 +212,29 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 			p.forwardHTTP(ctx, conn, br, limited, req)
 			return
 		}
-		p.refuse(conn, http.StatusMethodNotAllowed, "only HTTPS through CONNECT is supported", req.Host, 0, nil)
+		p.refuse(conn, http.StatusMethodNotAllowed, "only HTTPS through CONNECT is supported", req.Host, 0, RuleMethod, nil)
 		return
 	}
 	host, portStr, err := net.SplitHostPort(req.Host)
 	port, perr := strconv.Atoi(portStr)
 	if err != nil || perr != nil || port < 1 || port > 65535 {
-		p.refuse(conn, http.StatusBadRequest, "CONNECT target must be host:port", req.Host, 0, nil)
+		p.refuse(conn, http.StatusBadRequest, "CONNECT target must be host:port", req.Host, 0, RuleTarget, nil)
 		return
 	}
 	if d := p.Policy.CheckEgress(host, port); !d.Allowed {
-		p.refuse(conn, http.StatusForbidden, d.Reason, host, port, nil)
+		p.refuse(conn, http.StatusForbidden, d.Reason, host, port, RuleAllowlist, nil)
 		return
 	}
 
 	target, ok := p.resolveChecked(ctx, conn, host, port)
 	if !ok {
 		return
+	}
+	// The one allowance point: from here the connection goes, whether it
+	// is brokered, inspected or plain - recording later would miss the
+	// brokered and inspected ways, and the model server is one of them.
+	if p.Activity != nil {
+		p.Activity(host, port, true, "")
 	}
 	buffered, _ := br.Peek(br.Buffered())
 	cred, ok := p.Credentials[spec.NormalizeHost(host)]
@@ -239,7 +252,7 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if p.Inspect { // fail closed: an uninspected tunnel would bypass the gates
-		p.refuse(conn, http.StatusForbidden, "this job's connections must be inspected, but there is no CA", host, port, nil)
+		p.refuse(conn, http.StatusForbidden, "this job's connections must be inspected, but there is no CA", host, port, RuleNoCA, nil)
 		return
 	}
 
@@ -248,7 +261,7 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	cancel()
 	if err != nil {
 		p.noteFailure(ctx, host, "connect")
-		p.refuse(conn, http.StatusBadGateway, "cannot connect", host, port, err)
+		p.refuse(conn, http.StatusBadGateway, "cannot connect", host, port, RuleConnect, err)
 		return
 	}
 	defer upstream.Close()
@@ -288,12 +301,12 @@ func (p *Proxy) resolveChecked(ctx context.Context, conn net.Conn, host string, 
 		// A name that does not resolve is trouble with the host (the model
 		// endpoint gone from DNS, say), not a policy refusal — count it.
 		p.noteFailure(ctx, host, "dns")
-		p.refuse(conn, http.StatusBadGateway, "cannot resolve host", host, port, err)
+		p.refuse(conn, http.StatusBadGateway, "cannot resolve host", host, port, RuleResolve, err)
 		return netip.Addr{}, false
 	}
 	local, err := p.LocalAddrs()
 	if err != nil { // fail closed: without the host's addresses, nothing is safe
-		p.refuse(conn, http.StatusBadGateway, "cannot determine the host's own addresses", host, port, err)
+		p.refuse(conn, http.StatusBadGateway, "cannot determine the host's own addresses", host, port, RuleResolve, err)
 		return netip.Addr{}, false
 	}
 	for _, a := range addrs {
@@ -301,7 +314,7 @@ func (p *Proxy) resolveChecked(ctx context.Context, conn net.Conn, host string, 
 			return a, true
 		}
 	}
-	p.refuse(conn, http.StatusForbidden, "host resolves only to internal or blocked addresses", host, port, nil)
+	p.refuse(conn, http.StatusForbidden, "host resolves only to internal or blocked addresses", host, port, RuleAddresses, nil)
 	return netip.Addr{}, false
 }
 
@@ -341,7 +354,7 @@ func isSelf(hostport string, local net.Addr) bool {
 // request is the job's own.
 func (p *Proxy) serveLocal(conn net.Conn, req *http.Request) {
 	if p.Local == nil {
-		p.refuse(conn, http.StatusNotFound, "this job has no API here", "", 0, nil)
+		p.refuse(conn, http.StatusNotFound, "this job has no API here", "", 0, RuleLocal, nil)
 		return
 	}
 	// A proxy-form request is answered as if sent directly.
@@ -408,7 +421,30 @@ func (p *Proxy) serveCA(conn net.Conn) {
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/x-pem-file\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(pemBytes), pemBytes)
 }
 
-func (p *Proxy) refuse(conn net.Conn, code int, reason, host string, port int, err error) {
+// Rule names the closed kind of the refusing point; every caller of
+// refuse carries its own. The runner maps connect, resolve and checked to
+// a failure (the destination was not refused, it was not reached); every
+// other rule is a denial.
+type Rule string
+
+// The refusing points, one per kind of caller.
+const (
+	RuleMalformed Rule = "malformed" // request line unusable
+	RuleMethod    Rule = "method"    // not CONNECT
+	RuleTarget    Rule = "target"    // CONNECT target not host:port
+	RuleAllowlist Rule = "allowlist" // the harness does not grant this
+	RuleAddresses Rule = "addresses" // resolves only to internal or blocked addresses
+	RuleNoCA      Rule = "no-ca"     // inspection required, no CA
+	RuleResolve   Rule = "resolve"   // the name did not resolve
+	RuleConnect   Rule = "connect"   // nothing answered at the other end
+	RuleChecked   Rule = "checked"   // an inspected answer could not be verified
+	RuleLocal     Rule = "local"     // the guest asked the job's own API at a door that is not there
+)
+
+func (p *Proxy) refuse(conn net.Conn, code int, reason, host string, port int, rule Rule, err error) {
+	if p.Activity != nil {
+		p.Activity(host, port, false, string(rule))
+	}
 	attrs := []any{"job", p.JobID, "host", host, "port", port, "status", code, "reason", reason}
 	if err != nil {
 		attrs = append(attrs, "err", err.Error())
