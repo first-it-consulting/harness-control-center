@@ -1673,14 +1673,14 @@ function credentials(ed) {
   const onRunners = (ed.ctx.credentials.get(targetOf(ed.doc)) || []).filter((n) => !secretNames.has(n));
   const all = [...new Set([...stored.keys(), ...onRunners, ...granted])].sort();
   if (all.length === 0) {
-    return [h("p", { class: "muted" }, "No credentials yet. Add API keys and tokens on the Credentials page, then attach them here.")];
+    return [h("p", { class: "muted" }, "No credentials yet. Add API keys and tokens on the Secrets & variables page, then attach them here.")];
   }
   const modelCred = get(ed.doc, "spec.model.credential");
   const where = (n) => {
     const c = stored.get(n);
     if (c) return " — sent to " + c.hosts.join(", ");
     if (onRunners.includes(n)) return " — only on the runner";
-    return " — not found: add it on the Credentials page";
+    return " — not found: add it on the Secrets & variables page";
   };
   const take = (n, on) => {
     grantCredential(ed, n, on);
@@ -1704,7 +1704,7 @@ function secrets(ed) {
   const available = ed.ctx.store.filter((c) => c.kind === "secret").map((c) => c.name);
   const all = [...new Set([...available, ...granted.map((s) => s.name)])].sort();
   if (all.length === 0) {
-    return [help(h, "Passwords, tokens or files the agent itself needs (a database password, a kubeconfig). Add them on the Credentials page as \"for the agent itself\", then choose them here.")];
+    return [help(h, "Passwords, tokens or files the agent itself needs (a database password, a kubeconfig). Add them on the Secrets & variables page as \"for the agent itself\", then choose them here.")];
   }
   const set_ = (next) => {
     put(ed.doc, "spec.permissions.secrets", next);
@@ -1730,7 +1730,7 @@ function secrets(ed) {
       update();
     });
     where.addEventListener("change", update);
-    return grantedRow(ed, name + (available.includes(name) ? "" : " (not on the Credentials page)"), () => set_(granted.filter((s) => s.name !== name)),
+    return grantedRow(ed, name + (available.includes(name) ? "" : " (not on the Secrets & variables page)"), () => set_(granted.filter((s) => s.name !== name)),
       h("div", { class: "row rule" }, h("label", {}, "Given", as), h("label", {}, as.value === "file" ? "File" : "Variable", where)));
   });
   return [

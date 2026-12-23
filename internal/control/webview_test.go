@@ -454,7 +454,7 @@ const want = {
   go: ["g", "running", "g", "running"],
   wait: ["y", null, "y", "needs you"],
   bad: ["r", "idle", "r", "failed"],
-  done: ["n", "idle", "n", "succeeded"],
+  done: ["n", "idle", "n", "finished"],
   fresh: ["n", "idle", "n", "never ran"],
   slow: ["r", "idle", "r", "ran out of time"],
   stopped: ["r", "idle", "r", "failed"],
@@ -18522,7 +18522,7 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 	}
 	s := string(src)
 	for _, want := range []string{
-		`", " + p(d.getHours()) + ":" + p(d.getMinutes())`,
+		`", " + fmtTime(s)`,
 		`if (by === "owner") return "you";`,
 		`return by || "runner API";`,
 		`const newest = newestOf(page.name, vs);`,

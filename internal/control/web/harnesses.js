@@ -6,7 +6,7 @@
 // are greyed rows that open nothing: they say what they are, and a harness
 // joins the live rows once a runner carries it.
 import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar, rowMenu } from "./components.js";
-import { fmtNumber, numEngine, plural } from "./format.js";
+import { fmtNumber, fmtTime, numEngine, plural } from "./format.js";
 import { EFFORT_LEVELS } from "./levels.js";
 import { formCheck, parseNumber } from "./validate.js";
 
@@ -81,8 +81,7 @@ function fmtAt(s) {
   const d = new Date(s);
   if (isNaN(d.getTime())) return String(s).slice(0, 16).replace("T", " ");
   const mo = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
-  const p = (n) => String(n).padStart(2, "0");
-  return d.getDate() + " " + mo + ", " + p(d.getHours()) + ":" + p(d.getMinutes());
+  return d.getDate() + " " + mo + ", " + fmtTime(s);
 }
 
 // regCache remembers what the registry said per harness, so the pills

@@ -48,7 +48,7 @@ export function lastRun(a) {
   else if (st === "failed") {
     kind = "bad";
     word = s === "timed_out" ? "ran out of time" : s === "over_budget" ? "out of budget" : "failed";
-  } else if (s === "succeeded") { kind = "mute"; word = "succeeded"; }
+  } else if (s === "succeeded") { kind = "mute"; word = "finished"; }
   else if (st === "idle") { kind = "mute"; word = "never ran"; }
   else if (st === "scheduled") { kind = "info"; word = "scheduled"; }
   else { kind = "mute"; word = "cannot tell"; }

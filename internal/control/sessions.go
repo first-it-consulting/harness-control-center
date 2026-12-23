@@ -25,6 +25,12 @@ type storedSession struct {
 	Expires  time.Time `json:"expires"`
 	Long     bool      `json:"long,omitempty"`
 	FromLink bool      `json:"fromLink,omitempty"`
+	// What the signed-in list shows: without it every restart turned all
+	// rows into unknown browsers. Zero in a file from before.
+	Browser  string    `json:"browser,omitempty"`
+	Listener string    `json:"listener,omitempty"`
+	Created  time.Time `json:"created,omitzero"`
+	LastSeen time.Time `json:"lastSeen,omitzero"`
 }
 
 func (s *Server) sessionsPath() string { return filepath.Join(s.dir, sessionsFile) }
@@ -51,7 +57,10 @@ func (s *Server) loadSessions() error {
 		if e.Hash == "" || now.After(e.Expires) {
 			continue
 		}
-		byHash[e.Hash] = &session{Expires: e.Expires, Long: e.Long, FromLink: e.FromLink}
+		byHash[e.Hash] = &session{
+			Expires: e.Expires, Long: e.Long, FromLink: e.FromLink,
+			Browser: e.Browser, Listener: e.Listener, Created: e.Created, LastSeen: e.LastSeen,
+		}
 	}
 	s.auth.loadSessions(byHash)
 	return nil
@@ -67,7 +76,10 @@ func (s *Server) saveSessions() error {
 		if now.After(sess.Expires) {
 			continue
 		}
-		entries = append(entries, storedSession{Hash: h, Expires: sess.Expires, Long: sess.Long, FromLink: sess.FromLink})
+		entries = append(entries, storedSession{
+			Hash: h, Expires: sess.Expires, Long: sess.Long, FromLink: sess.FromLink,
+			Browser: sess.Browser, Listener: sess.Listener, Created: sess.Created, LastSeen: sess.LastSeen,
+		})
 	}
 	slices.SortFunc(entries, func(a, b storedSession) int { return a.Expires.Compare(b.Expires) })
 	if len(entries) > maxSessions {
