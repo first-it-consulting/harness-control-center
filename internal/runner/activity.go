@@ -51,6 +51,8 @@ type ActivityEvent struct {
 	From    string    `json:"from,omitempty"`
 	To      string    `json:"to,omitempty"`
 	Count   int       `json:"count,omitempty"`
+	// Percent is the budget warning's threshold (80 or 95); 0 elsewhere.
+	Percent int `json:"percent,omitempty"`
 }
 
 // activityMapPhase maps a build script's "==" line to a closed word. Build
@@ -301,13 +303,18 @@ func ActivityGate(job, verdict, rule string) ActivityEvent {
 	return ActivityEvent{Kind: "gate", Level: level, Job: activityJobID(job), Verdict: verdict, Rule: rule}
 }
 
-// ActivityBudget is a budget warning (80%, 95%) or the stop.
-func ActivityBudget(job string, warn bool) ActivityEvent {
+// ActivityBudget is a budget warning, naming its threshold, or the stop.
+func ActivityBudget(job string, warn bool, pct int) ActivityEvent {
 	level := "error"
 	if warn {
+		if pct != 80 && pct != 95 {
+			return ActivityEvent{}
+		}
 		level = "warn"
+	} else {
+		pct = 0
 	}
-	return ActivityEvent{Kind: "budget", Level: level, Job: activityJobID(job)}
+	return ActivityEvent{Kind: "budget", Level: level, Job: activityJobID(job), Percent: pct}
 }
 
 var (
@@ -327,16 +334,30 @@ func activityRule(r string) string {
 // blocked host fills a counter, not the ring.
 const egressJobPerMinute = 30
 
+// foldEntry remembers that the first line of one kind was written. The
+// key stays "seen" until it was quiet for a whole minute; until then
+// repeats only count up. Allowed keys write no minute roll at all: the
+// first one at once, the total when the job ends (or when the key goes
+// quiet, so the total is never lost). Denied and failed roll once a
+// minute.
 type foldEntry struct {
-	minute int64
-	n      int
-	tmpl   ActivityEvent
+	minute  int64 // minute of the last decision of this kind
+	n       int   // repeats since the last roll (allowed: since the first)
+	allowed bool
+	tmpl    ActivityEvent // the first line, for the roll-up's shape
 }
 
+// minuteCount bounds how many NEW lines a job writes per minute -
+// folded repeats do not spend the cap. The over-cap counts are kept per
+// verdict class and rolled as events naming their verdict; the allowed
+// cap waits for the job's end like its fold totals do.
 type minuteCount struct {
-	minute     int64
-	shown      int
-	capPending int
+	minute        int64
+	allowedShown  int
+	denyFailShown int
+	capAllowed    int
+	capDeny       int
+	capFail       int
 }
 
 // egressActivity returns the hook one job's proxy reports through. The
@@ -361,7 +382,7 @@ func (r *Runner) egressActivity(job string, secrets []string) func(host string, 
 		case rule == "resolve" || rule == "connect" || rule == "checked":
 			verdict = "failed" // not refused: not reached
 		}
-		h := strings.ToLower(strings.TrimSpace(host))
+		h := spec.NormalizeHost(host)
 		target := "host"
 		if err := spec.ValidateHostName(h); err != nil {
 			if _, perr := netip.ParseAddr(strings.Trim(h, "[]")); perr == nil {
@@ -379,11 +400,11 @@ func (r *Runner) egressActivity(job string, secrets []string) func(host string, 
 }
 
 // activityEgress applies the fold: the first decision of a kind is an
-// event at once, repeats in the same minute count up, and the count
-// becomes one roll-up event with its own Seq when the minute rolls (or
-// when the job ends). Past egressJobPerMinute per job and minute the
-// decisions count into the job's over-cap roll-up. Like activityAdd it
-// takes only its own mutex and does no I/O.
+// event at once, repeats count up, denied and failed become one roll-up
+// event with its own Seq when the minute rolls (and at the job's end),
+// allowed only total at the job's end. Past egressJobPerMinute NEW lines
+// per verdict class and minute the rest count into the job's over-cap
+// roll-up. Like activityAdd it takes only its own mutex and does no I/O.
 func (r *Runner) activityEgress(ev ActivityEvent) {
 	if ev.Kind == "" {
 		return
@@ -396,35 +417,64 @@ func (r *Runner) activityEgress(ev ActivityEvent) {
 	var out []ActivityEvent
 	r.activityMu.Lock()
 	jm := r.activityJobs[ev.Job]
-	if jm == nil || jm.minute != minute {
-		if jm != nil && jm.capPending > 0 {
-			out = append(out, overCapEvent(ev.Job, jm.capPending, now))
-		}
+	if jm == nil {
 		jm = &minuteCount{minute: minute}
 		r.activityJobs[ev.Job] = jm
 	}
-	if jm.shown >= egressJobPerMinute {
-		jm.capPending++
-		r.activityMu.Unlock()
-		r.addAll(out)
-		return
+	if jm.minute != minute {
+		// The minute rolled: a denied or failed over-cap count from an
+		// older minute gets its roll-up now; the allowed one waits.
+		if jm.capDeny > 0 {
+			out = append(out, capEvent(ev.Job, "denied", jm.capDeny, now))
+			jm.capDeny = 0
+		}
+		if jm.capFail > 0 {
+			out = append(out, capEvent(ev.Job, "failed", jm.capFail, now))
+			jm.capFail = 0
+		}
+		jm.minute, jm.allowedShown, jm.denyFailShown = minute, 0, 0
 	}
-	jm.shown++
+	allowed := ev.Verdict == "allowed"
 	k := foldKey(ev)
 	fp := r.activityFold[k]
-	if fp == nil || fp.minute != minute {
-		if fp != nil && fp.n > 0 {
+	if fp != nil {
+		// A repeat writes no line, so it never spends the cap.
+		if !allowed && fp.minute < minute && fp.n > 0 {
 			out = append(out, rollUp(*fp, now))
+			fp.n = 0
 		}
-		r.activityFold[k] = &foldEntry{minute: minute, tmpl: ev}
+		fp.minute = minute
+		fp.n++
 		r.activityMu.Unlock()
 		r.addAll(out)
-		r.activityAdd(ev)
 		return
 	}
-	fp.n++
+	// A first line: only these count against the cap.
+	if allowed {
+		if jm.allowedShown >= egressJobPerMinute {
+			jm.capAllowed++
+			r.activityMu.Unlock()
+			r.addAll(out)
+			return
+		}
+		jm.allowedShown++
+	} else {
+		if jm.denyFailShown >= egressJobPerMinute {
+			if ev.Verdict == "failed" {
+				jm.capFail++
+			} else {
+				jm.capDeny++
+			}
+			r.activityMu.Unlock()
+			r.addAll(out)
+			return
+		}
+		jm.denyFailShown++
+	}
+	r.activityFold[k] = &foldEntry{minute: minute, allowed: allowed, tmpl: ev}
 	r.activityMu.Unlock()
 	r.addAll(out)
+	r.activityAdd(ev)
 }
 
 func foldKey(ev ActivityEvent) string {
@@ -438,9 +488,13 @@ func rollUp(fp foldEntry, now time.Time) ActivityEvent {
 	return ev
 }
 
-func overCapEvent(job string, n int, now time.Time) ActivityEvent {
-	return ActivityEvent{Kind: "egress", Level: "warn", Job: job, Target: "host",
-		Verdict: "denied", Rule: "over-cap", Count: n, Time: now}
+func capEvent(job, verdict string, n int, now time.Time) ActivityEvent {
+	level := "info"
+	if verdict != "allowed" {
+		level = "warn"
+	}
+	return ActivityEvent{Kind: "egress", Level: level, Job: job, Verdict: verdict,
+		Rule: "over-cap", Count: n, Time: now}
 }
 
 func (r *Runner) addAll(evs []ActivityEvent) {
@@ -449,46 +503,83 @@ func (r *Runner) addAll(evs []ActivityEvent) {
 	}
 }
 
-// rollActivity writes every pending count: the minute roll's timer calls
-// it, and so does the end of a job (through rollActivityJob) - a summary
-// that waited for the next event was phase 1's bug.
+// rollActivity is the timer's sweep: denied and failed counts from a
+// past minute roll once; a key quiet for a whole minute is forgotten
+// (its allowed total, if any, is written first, so it is never lost) -
+// that is also what drops the state a late refusal recreates after the
+// job's end. Like activityAdd it takes only its own mutex and no I/O.
 func (r *Runner) rollActivity() {
-	r.rollActivityJob("")
+	now := r.cfg.Now()
+	m := now.Unix() / 60
+	var out []ActivityEvent
+	r.activityMu.Lock()
+	for k, fp := range r.activityFold {
+		if fp.minute >= m {
+			continue
+		}
+		if !fp.allowed && fp.n > 0 {
+			out = append(out, rollUp(*fp, now))
+			fp.n = 0
+		}
+		if fp.minute < m-1 {
+			if fp.allowed && fp.n > 0 {
+				out = append(out, rollUp(*fp, now))
+			}
+			delete(r.activityFold, k)
+		}
+	}
+	for j, jm := range r.activityJobs {
+		if jm.minute >= m {
+			continue
+		}
+		if jm.capDeny > 0 {
+			out = append(out, capEvent(j, "denied", jm.capDeny, now))
+			jm.capDeny = 0
+		}
+		if jm.capFail > 0 {
+			out = append(out, capEvent(j, "failed", jm.capFail, now))
+			jm.capFail = 0
+		}
+		if jm.minute < m-1 {
+			if jm.capAllowed > 0 {
+				out = append(out, capEvent(j, "allowed", jm.capAllowed, now))
+				jm.capAllowed = 0
+			}
+			delete(r.activityJobs, j)
+		}
+	}
+	r.activityMu.Unlock()
+	r.addAll(out)
 }
 
-// rollActivityJob rolls the pending counts of one job ("" for all).
+// rollActivityJob writes everything the job still owes - fold totals
+// (allowed included) and every pending over-cap count - and forgets the
+// job's state, so nothing of a finished job is held.
 func (r *Runner) rollActivityJob(job string) {
 	now := r.cfg.Now()
 	var out []ActivityEvent
 	r.activityMu.Lock()
-	if job == "" {
-		for k, fp := range r.activityFold {
-			if fp.n > 0 {
-				out = append(out, rollUp(*fp, now))
-			}
-			delete(r.activityFold, k)
+	prefix := job + "|"
+	for k, fp := range r.activityFold {
+		if !strings.HasPrefix(k, prefix) {
+			continue
 		}
-		for j, jm := range r.activityJobs {
-			if jm.capPending > 0 {
-				out = append(out, overCapEvent(j, jm.capPending, now))
-				jm.capPending = 0
-			}
+		if fp.n > 0 {
+			out = append(out, rollUp(*fp, now))
 		}
-	} else {
-		prefix := job + "|"
-		for k, fp := range r.activityFold {
-			if !strings.HasPrefix(k, prefix) {
-				continue
-			}
-			if fp.n > 0 {
-				out = append(out, rollUp(*fp, now))
-			}
-			delete(r.activityFold, k)
+		delete(r.activityFold, k)
+	}
+	if jm := r.activityJobs[job]; jm != nil {
+		if jm.capAllowed > 0 {
+			out = append(out, capEvent(job, "allowed", jm.capAllowed, now))
 		}
-		if jm := r.activityJobs[job]; jm != nil && jm.capPending > 0 {
-			out = append(out, overCapEvent(job, jm.capPending, now))
-			jm.capPending = 0
+		if jm.capDeny > 0 {
+			out = append(out, capEvent(job, "denied", jm.capDeny, now))
 		}
+		if jm.capFail > 0 {
+			out = append(out, capEvent(job, "failed", jm.capFail, now))
+		}
+		delete(r.activityJobs, job)
 	}
 	r.activityMu.Unlock()
 	r.addAll(out)

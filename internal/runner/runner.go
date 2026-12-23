@@ -853,7 +853,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			meter = budget.New(budget.Limits{MaxTokens: h.Spec.Budget.MaxTokens, MaxCostUSD: h.Spec.Budget.MaxCostUSD},
 				r.price(h), func(reason string) { r.stopOverBudget(j, reason) })
 			// The budget warns before it stops (ADR-0034 phase 2).
-			meter.OnWarn(func(int) { r.activityAdd(ActivityBudget(activityJobID(id), true)) })
+			meter.OnWarn(func(pct int) { r.activityAdd(ActivityBudget(activityJobID(id), true, pct)) })
 		}
 		ej := EgressJob{Harness: h, JobID: id, Meter: meter,
 			Approve:  func(ctx context.Context, req ApprovalRequest) error { return r.awaitApproval(ctx, j, req) },
@@ -1480,7 +1480,7 @@ func (r *Runner) stopOverBudget(j *job, reason string) {
 	r.mu.Lock()
 	if j.overBudget == "" {
 		j.overBudget = reason
-		r.activityAdd(ActivityBudget(activityJobID(j.ID), false))
+		r.activityAdd(ActivityBudget(activityJobID(j.ID), false, 0))
 	}
 	r.mu.Unlock()
 	j.cancel()

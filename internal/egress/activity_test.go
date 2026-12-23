@@ -2,12 +2,17 @@ package egress
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/credentials"
 )
 
 type actEv struct {
@@ -118,5 +123,54 @@ func TestEgressActivityTargetRule(t *testing.T) {
 	defer mu.Unlock()
 	if len(got) != 1 || got[0].allowed || got[0].rule != "target" {
 		t.Fatalf("hook saw %+v, want one denied decision with rule target", got)
+	}
+}
+
+// A model server on plain http (what the user runs on the LAN) is
+// allowed inside resolveChecked, the one point both the CONNECT way and
+// the forwarded plain way pass through.
+func TestEgressActivityPlainHTTPAllowed(t *testing.T) {
+	var mu sync.Mutex
+	var got []actEv
+	act := func(host string, port int, allowed bool, rule string) {
+		mu.Lock()
+		got = append(got, actEv{host, port, allowed, rule})
+		mu.Unlock()
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(upstream.Close)
+	addr, _, _ := startProxy(t, func(p *Proxy) {
+		p.Activity = act
+		p.Credentials = map[string]credentials.Credential{
+			"allowed.example": {Name: "llm", Hosts: []string{"allowed.example"}, Scheme: "http", Port: 443, Header: "x-api-key", Value: "zz-not-a-real-secret"},
+		}
+		p.Dial = func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", upstream.Listener.Addr().String())
+		}
+	})
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprint(c, "GET http://allowed.example:443/v1/x HTTP/1.1\r\nHost: allowed.example:443\r\n\r\n")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].host != "allowed.example" || got[0].port != 443 || !got[0].allowed || got[0].rule != "" {
+		t.Errorf("the plain way gave %v, want one allowed decision for allowed.example:443", got)
 	}
 }

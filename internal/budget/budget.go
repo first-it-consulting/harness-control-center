@@ -167,9 +167,15 @@ func (m *Meter) record(input, output, unmeasured int64) {
 			}
 		}
 		switch {
-		case frac >= 0.95 && !m.warned95:
-			m.warned95 = true
-			pct = 95
+		case frac >= 0.95:
+			// Passing 95 marks 80 too: a job that jumps past both
+			// thresholds in one charge never later claims it only now
+			// crossed 80.
+			m.warned80 = true
+			if !m.warned95 {
+				m.warned95 = true
+				pct = 95
+			}
 		case frac >= 0.80 && !m.warned80:
 			m.warned80 = true
 			pct = 80

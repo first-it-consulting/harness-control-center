@@ -230,12 +230,6 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	if !ok {
 		return
 	}
-	// The one allowance point: from here the connection goes, whether it
-	// is brokered, inspected or plain - recording later would miss the
-	// brokered and inspected ways, and the model server is one of them.
-	if p.Activity != nil {
-		p.Activity(host, port, true, "")
-	}
 	buffered, _ := br.Peek(br.Buffered())
 	cred, ok := p.Credentials[spec.NormalizeHost(host)]
 	credentialed := ok && cred.Scheme == "https" && port == cred.Port
@@ -311,6 +305,13 @@ func (p *Proxy) resolveChecked(ctx context.Context, conn net.Conn, host string, 
 	}
 	for _, a := range addrs {
 		if a = a.Unmap(); !p.blocked(a) && (!slices.Contains(local, a) || p.modelOnHost(host, port)) {
+			// The one allowance point: from here the connection goes,
+			// whether it is brokered, inspected or plain, over CONNECT or
+			// forwarded plain HTTP - recording later or at a caller would
+			// miss a way, and the model server on plain http is one of them.
+			if p.Activity != nil {
+				p.Activity(host, port, true, "")
+			}
 			return a, true
 		}
 	}
