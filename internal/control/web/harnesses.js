@@ -5,8 +5,9 @@
 // the page edits a single number and shows the rest. The planned harnesses
 // are greyed rows that open nothing: they say what they are, and a harness
 // joins the live rows once a runner carries it.
+import { askChoice } from "./ask.js";
 import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar, rowMenu } from "./components.js";
-import { fmtNumber, fmtTime, numEngine, plural } from "./format.js";
+import { BASES, baseOf, fmtNumber, fmtTime, numEngine, plural } from "./format.js";
 import { EFFORT_LEVELS } from "./levels.js";
 import { formCheck, parseNumber } from "./validate.js";
 
@@ -519,8 +520,8 @@ export async function harnessPage(ui, name, tab0) {
       if (!forUpdate && r.status && r.status.running > 0) return "a job is running";
       return "";
     };
-    const startUpdate = (runner, action) => {
-      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: action || "update" })
+    const startUpdate = (runner, action, image) => {
+      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: action || "update", ...(baseOf(image) ? { base: baseOf(image) } : {}) })
         .then(async () => {
           // The runners feed the panel: re-read them so the new state
           // (building, waiting) shows without a full page reload.
@@ -543,13 +544,13 @@ export async function harnessPage(ui, name, tab0) {
         return h("button", {
           class: "risk update-pill pill-hit", type: "button",
           title: "Update failed: " + reason + ". Click to try again",
-          onclick: () => startUpdate(v.runner),
+          onclick: () => startUpdate(v.runner, v.adding ? "add" : "update", v.image),
         }, " retry");
       }
       return h("button", {
         class: "risk medium update-pill pill-hit", type: "button",
         title: "Update to " + (newest || "the newest release"),
-        onclick: () => startUpdate(v.runner),
+        onclick: () => startUpdate(v.runner, "update", v.image),
       }, " update");
     };
 
@@ -687,13 +688,35 @@ export async function harnessPage(ui, name, tab0) {
         h("span", { class: "muted small" }, fmtAt(x.builtAt) + " · " + (x.size ? humanSize(x.size) : "size not reported")),
         h("button", {
           type: "button", class: "button small", disabled: Boolean(busyReason(v, true)), title: busyReason(v, true),
-          onclick: () => startUpdate(v.runner, "rollback"),
+          onclick: () => startUpdate(v.runner, "rollback", v.image),
         }, "Roll back"),
         h("button", {
           type: "button", class: "button small danger-outline", disabled: Boolean(busyReason(v)), title: busyReason(v),
           onclick: () => confirmDelete(v, [x]),
         }, "Delete"))));
     };
+
+    // addable are the images of this harness the runner says it could build
+    // beside v; a base this page has no words for is not offered.
+    const addable = (v) => {
+      const st = (runners.find((x) => x.name === v.runner) || {}).status || {};
+      return baseOf(v.image) ? [] : (st.addableImages || []).filter((i) => baseOf(i) && i === v.image + "-" + baseOf(i) && !inFlight((st.harnessUpdates || {})[i]));
+    };
+    const confirmAdd = async (v, image) => {
+      const base = BASES[baseOf(image)];
+      const yes = await askChoice("Add " + base.name + " on " + v.runner + "?",
+        [{ label: "Add it", primary: true }, { label: "Cancel" }],
+        base.why + " The runner builds a second image beside the one it has: about 1 GB and some minutes. Running agents go on, and no agent changes until you choose it in its settings.");
+      if (yes === "Add it") startUpdate(v.runner, "add", image);
+    };
+    // beingAdded are the images on their way: no runner reports them yet, and
+    // a build nobody can see looks like a click that did nothing.
+    const beingAdded = () => runners.flatMap((r) => {
+      const ups = (r.status && r.status.harnessUpdates) || {};
+      return Object.keys(ups)
+        .filter((i) => baseOf(i) && i === page.name + "-" + baseOf(i) && ups[i].state !== "ready" && !vs.some((v) => v.runner === r.name && v.image === i))
+        .map((i) => ({ runner: r.name, image: i, version: "", adding: true }));
+    });
 
     const table = listTable(h, {
       chrome: false,
@@ -703,6 +726,7 @@ export async function harnessPage(ui, name, tab0) {
           label: "Runner",
           render: (v) => h("div", {}, h("b", {}, v.runner),
             kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null,
+            baseOf(v.image) ? h("div", { class: "muted small", title: BASES[baseOf(v.image)].why }, BASES[baseOf(v.image)].name) : null,
             // The older versions live under the row behind this toggle: the
             // count is what the runner says it keeps beside the live one.
             v.prev && !ui.deviceName ? h("div", {}, h("button", {
@@ -718,7 +742,7 @@ export async function harnessPage(ui, name, tab0) {
           // to show: the page says so, and the chip offers the update that
           // gives it one.
           render: (v) => h("div", {},
-            v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
+            v.adding ? "not there yet" : v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
             updateChip(v)),
         },
         {
@@ -761,7 +785,7 @@ export async function harnessPage(ui, name, tab0) {
           key: "act",
           label: "",
           render: (v) => {
-            if (ui.deviceName) return null;
+            if (ui.deviceName || v.adding) return null;
             const why = busyReason(v);
             return rowMenu(h, v.runner, [
               // A rebuild builds the version the image already carries: an
@@ -773,9 +797,16 @@ export async function harnessPage(ui, name, tab0) {
                 label: v.version ? "Rebuild " + v.version : "Rebuild (no version reported)",
                 disabled: Boolean(why) || !v.version,
                 title: why || (v.version ? "" : "the runner reports no version to rebuild"),
-                fn: () => startUpdate(v.runner, "rebuild"),
+                fn: () => startUpdate(v.runner, "rebuild", v.image),
               },
               { label: "Other version…", disabled: true },
+              // Another base is a second image beside this one: it is built
+              // like an update and touches nothing that is there.
+              ...addable(v).map((image) => ({
+                label: "Add " + BASES[baseOf(image)].name + "…",
+                disabled: Boolean(busyReason(v, true)), title: busyReason(v, true) || BASES[baseOf(image)].why,
+                fn: () => confirmAdd(v, image),
+              })),
               { label: "Show image details", fn: () => showImageDetails(v) },
               // Deleting frees an old image and never touches the one in
               // use: it waits for a job and a build to end, and says so on
@@ -791,7 +822,7 @@ export async function harnessPage(ui, name, tab0) {
           },
         },
       ],
-      rows: vs,
+      rows: vs.concat(beingAdded()),
       subrow: (v) => (keptOpen(v) ? keptPanel(v) : null),
       empty: "No runner reports this harness yet.",
     });
@@ -816,7 +847,7 @@ export async function harnessPage(ui, name, tab0) {
           // and the space, as the runner wrote it.
           (e.state === "deleted"
             ? "deleted " + e.to + ", " + e.reason
-            : e.image + " " + e.from + " → " + e.to + " · " + e.state +
+            : e.image + " " + (e.from ? e.from + " → " + e.to : "added at " + e.to) + " · " + e.state +
               (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : "")))))
       : null;
 

@@ -135,6 +135,16 @@ as if it were available.
 
 ## Phases
 
+**Wolfi proves its packages another way than Alpine.** An Alpine package
+carries a signature of its own. A Wolfi package has none (read on 2026-12-23:
+`go-1.27-1.27.5-r0.apk` begins with `.PKGINFO`): Wolfi signs its index, and the
+index holds every package's checksum. The Alpine path - hand the guest's `apk`
+a bare file - would need `--allow-untrusted` there, and that is refused. The
+tool drive of a Wolfi image is therefore a repository: the signed index lies
+beside the files, `apk` in the guest checks the index against the pinned key
+and each package against the index. The rule "the guest's own package manager
+verifies each package before it installs" holds on both.
+
 An earlier draft called Wolfi musl and put Debian first for that reason. It is
 not: its index (`packages.wolfi.dev/os/aarch64`, read on 2026-12-23) carries
 `glibc` and no `musl` at all. Wolfi therefore answers the glibc need without a

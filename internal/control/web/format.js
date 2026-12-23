@@ -511,3 +511,14 @@ export function harnessLabel(name, version) {
   if (!name) return "";
   return (HARNESS_NAMES[name] || name) + (version ? " " + version : " (version unknown)");
 }
+
+// The bases an image may be built on beside the default one (ADR-0035,
+// internal/spec/base.go), with the words that say why somebody wants one.
+export const BASES = {
+  wolfi: { name: "Wolfi (glibc)", why: "For agents whose tools need glibc: most Python wheels and Node modules with native code. It has the same rights as the default." },
+};
+
+// baseOf is the base an image's name carries, or "" for the default.
+export function baseOf(image) {
+  return Object.keys(BASES).find((b) => String(image || "").endsWith("-" + b)) || "";
+}

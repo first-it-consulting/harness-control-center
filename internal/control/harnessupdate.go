@@ -10,6 +10,7 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // A harness update (ADR-0032): a person asks the Control Center to rebuild
@@ -28,8 +29,12 @@ type harnessUpdateRequest struct {
 	Runner string `json:"runner"`
 	// Action is "update" (the newest release), "rollback" (the version the
 	// image carried before) or "rebuild" (the version the image carries
-	// now, built again: an image change needs the same version rebuilt).
+	// now, built again: an image change needs the same version rebuilt), or
+	// "add" (an image on a base the runner does not have yet, at the version
+	// it runs on its default one).
 	Action string `json:"action"`
+	// Base is the base of the image (spec.Bases); empty is the default.
+	Base string `json:"base,omitempty"`
 }
 
 // harnessImageRe is the image an update names, as strictly as
@@ -71,8 +76,17 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.Action != "update" && req.Action != "rollback" && req.Action != "rebuild" {
-		writeError(w, http.StatusBadRequest, errString("the action is update, rollback or rebuild"))
+	if !slices.Contains([]string{"update", "rollback", "rebuild", "add"}, req.Action) {
+		writeError(w, http.StatusBadRequest, errString("the action is update, rollback, rebuild or add"))
+		return
+	}
+	if req.Base != "" && !slices.Contains(spec.Bases, req.Base) {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("the base must be one of %s", strings.Join(spec.Bases, ", ")))
+		return
+	}
+	image := spec.ImageFor(name, req.Base)
+	if req.Action == "add" && image == name {
+		writeError(w, http.StatusBadRequest, errString("every runner has the default base; name another one to add"))
 		return
 	}
 	ref, ok := s.config().Runner(req.Runner)
@@ -97,11 +111,22 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	target, installed := st.Target, harnessVersionOf(st, name)
+	target, installed := st.Target, harnessVersionOf(st, image)
 	route := harnessUpdateRoute(target)
+	if image != name && route == "ssh" {
+		writeError(w, http.StatusConflict, fmt.Errorf("%s is a Linux runner, and those cannot build the %s base yet", ref.Name, req.Base))
+		return
+	}
+	if req.Action == "add" {
+		if !slices.Contains(st.AddableImages, image) {
+			writeError(w, http.StatusConflict, fmt.Errorf("%s cannot add %s: it has it already, or its hcc is too old", ref.Name, image))
+			return
+		}
+		installed = harnessVersionOf(st, name)
+	}
 	// The build fetches the platform package, not the main one: the
 	// integrity sent must be the tarball's, or the fetch refuses it.
-	pk, ok := platformPackage(pkg, st.Arch)
+	pk, ok := platformPackage(pkg, st.Arch, req.Base)
 	if !ok {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("%s reports the architecture %q, which has no platform package", ref.Name, st.Arch))
 		return
@@ -112,13 +137,17 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	case req.Action == "rollback" && route == "ssh":
 		// The script swaps the image the runner carried before back into
 		// place; it needs neither a version nor an integrity.
+	case req.Action == "add" && installed != "":
+		// The two bases start at the same version: a difference between them
+		// is then the base's and nothing else's.
+		version = installed
 	case req.Action == "rollback" || req.Action == "rebuild":
 		if installed == "" {
 			word := "roll back to"
 			if req.Action == "rebuild" {
 				word = "rebuild"
 			}
-			writeError(w, http.StatusConflict, fmt.Errorf("%s reports no version for %s: it cannot say what to %s", ref.Name, name, word))
+			writeError(w, http.StatusConflict, fmt.Errorf("%s reports no version for %s: it cannot say what to %s", ref.Name, image, word))
 			return
 		}
 		// The runner's door takes a version and an integrity even for a
@@ -154,10 +183,10 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	// The runner's door knows two actions: a rebuild is an update of the
 	// version it is handed, so it goes as one.
 	wireAction := req.Action
-	if wireAction == "rebuild" {
+	if wireAction == "rebuild" || wireAction == "add" {
 		wireAction = "update"
 	}
-	if err := c.HarnessUpdate(ctx, name, version, integrity, wireAction, "owner"); err != nil {
+	if err := c.HarnessUpdate(ctx, image, version, integrity, wireAction, "owner"); err != nil {
 		var api *runnerd.APIError
 		// The runner's own refusal is worn as it came: 501 when it cannot
 		// build an image, 409 when an update of that image is already
@@ -169,8 +198,8 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	s.log.Info("harness update started", "runner", ref.Name, "image", name, "version", version, "rollback", req.Action == "rollback")
-	writeJSON(w, http.StatusAccepted, map[string]string{"state": runner.HarnessUpdateBuilding, "image": name, "version": version})
+	s.log.Info("harness update started", "runner", ref.Name, "image", image, "version", version, "rollback", req.Action == "rollback")
+	writeJSON(w, http.StatusAccepted, map[string]string{"state": runner.HarnessUpdateBuilding, "image": image, "version": version})
 }
 
 // harnessUpdateOverSSH starts install-runner.sh in its update mode on the

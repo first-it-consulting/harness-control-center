@@ -1334,6 +1334,7 @@ func (r *Runner) Status() Status {
 		HarnessUpdateEvents: r.harnessUpdateEvents(),
 		ImageHolds:          r.imageHolds(),
 		HarnessPrev:         prev,
+		AddableImages:       r.addableImages(),
 		LastContact:         r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {

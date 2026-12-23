@@ -161,6 +161,7 @@ const FIELD_LABELS = [
   ["metadata.description", "Description"],
   ["spec.target", "Runs on"],
   ["spec.sandbox.image", "Sandbox image"],
+  ["spec.sandbox.base", "Base"],
   ["spec.prompt", "What should the agent do?"],
   ["spec.model", "Model"],
   ["spec.permissions.tools.install", "Tools"],

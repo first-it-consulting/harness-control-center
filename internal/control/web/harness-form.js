@@ -3,7 +3,7 @@ import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.
 import { filterChip, pill, saveBar } from "./components.js";
 import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
-import { fmtNumber, numEngine } from "./format.js";
+import { BASES, baseOf, fmtNumber, numEngine } from "./format.js";
 import { EFFORT_LEVELS } from "./levels.js";
 import { formCheck, parseNumber, trim, check, checkEgressHost } from "./validate.js";
 import { liveText } from "./numbox.js";
@@ -893,7 +893,8 @@ function basics(ed) {
   // still offers the images it holds.
   const imageOpts = [];
   for (const r of runnersFor(ed, targetOf(ed.doc))) {
-    for (const list of Object.values((r.status && r.status.harnesses) || {})) {
+    for (const [image, list] of Object.entries((r.status && r.status.harnesses) || {})) {
+      if (baseOf(image)) continue; // the same program on another base: see basePicker
       for (const hv of list || []) {
         if (!imageOpts.some(([v]) => v === hv.name)) imageOpts.push([hv.name, harnessLabel(hv.name, hv.version)]);
       }
@@ -920,9 +921,36 @@ function basics(ed) {
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
       h("label", {}, "Harness", select(ed, "spec.sandbox.image", imageOpts, {}, true),
         help(h, "The agent program that runs in the sandbox. Only the harnesses this runner's images carry are offered."))),
+    basePicker(ed),
     fromHarnessBox(ed),
     imageWarning(ed),
   ];
+}
+
+// basePicker chooses the distribution inside the sandbox (ADR-0035). It is
+// there only when there is a choice: a runner this agent may run on has a
+// second base, or the agent names one already - which then stays on screen
+// even where no runner has it, with the way out under it.
+function basePicker(ed) {
+  const { h } = ed.ui;
+  const image = get(ed.doc, "spec.sandbox.image") || "";
+  const chosen = get(ed.doc, "spec.sandbox.base") || "";
+  const carried = Object.keys(BASES).filter((b) => runnersFor(ed, targetOf(ed.doc)).some((r) => ((r.status && r.status.images) || []).includes(image + "-" + b)));
+  if (!carried.length && (!chosen || chosen === "alpine")) return null;
+  const opts = [["", "Alpine (the default)"], ...carried.map((b) => [b, BASES[b].name])];
+  const missing = BASES[chosen] && !carried.includes(chosen);
+  if (missing) opts.push([chosen, BASES[chosen].name + " - not on this runner"]);
+  return h("label", {}, "Base", select(ed, "spec.sandbox.base", opts, {}, true),
+    missing
+      ? h("p", { class: "field-error" }, "No runner this agent may run on has it. Add it on the harness's Versions tab, or choose the default.")
+      : help(h, BASES[chosen] ? BASES[chosen].why : "The Linux inside the sandbox. Change it only when a tool this agent installs asks for glibc."));
+}
+
+// imageOf is the image the sandbox boots: the program's, on the base chosen.
+function imageOf(ed) {
+  const image = get(ed.doc, "spec.sandbox.image") || ed.ctx.limits.defaults.image;
+  const base = get(ed.doc, "spec.sandbox.base") || "";
+  return BASES[base] ? image + "-" + base : image;
 }
 
 // IMAGE_LABELS say what each image holds, in the words a person needs:
@@ -1820,7 +1848,7 @@ export const TOOL_SETS = [
 // picker that hid the field would hide the failure instead.
 function tools(ed) {
   const { h, set } = ed.ui;
-  const image = get(ed.doc, "spec.sandbox.image") || ed.ctx.limits.defaults.image;
+  const image = imageOf(ed);
   const runners = runnersFor(ed, targetOf(ed.doc));
   // One runner answers for the search. They usually agree, and asking each
   // of them per keystroke would multiply the one thing the wait exists to

@@ -37,7 +37,27 @@ func (r *Runner) catalogOf(image string) *tools.Catalog {
 // with an unknown name stays unknown - a request never invents an image.
 func (r *Runner) canAddImage(image string) bool {
 	program, base := spec.SplitImage(image)
-	return r.cfg.HarnessAdd != nil && base != spec.BaseAlpine && r.hasImage(program)
+	if _, under := spec.SplitImage(program); under != spec.BaseAlpine {
+		return false // a base on a base
+	}
+	return r.cfg.HarnessAdd != nil && base != spec.BaseAlpine && program != spec.DefaultImage && r.hasImage(program)
+}
+
+// addableImages are the images canAddImage says yes to now: what the page may
+// offer, by the program they carry. A runner from before says nothing, and is
+// offered nothing.
+func (r *Runner) addableImages() []string {
+	var out []string
+	for _, image := range r.imageNames() {
+		for _, base := range spec.Bases {
+			name := spec.ImageFor(image, base)
+			if !r.hasImage(name) && r.canAddImage(name) {
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // addImage takes a built image into service. The maps are replaced, never

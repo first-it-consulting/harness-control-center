@@ -109,7 +109,7 @@ func TestAddABase(t *testing.T) {
 		defer cancel()
 		_ = r.Shutdown(ctx)
 	})
-	for _, name := range []string{"claude-code-debian", "nope-wolfi", "base2", "-wolfi"} {
+	for _, name := range []string{"claude-code-debian", "nope-wolfi", "base2", "-wolfi", "base-wolfi", "claude-code-wolfi-wolfi"} {
 		if err := r.StartHarnessUpdate(name, "2.1.353", sum353, "", false); !errors.Is(err, ErrUnknownImage) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -134,6 +134,9 @@ func TestAddABase(t *testing.T) {
 	}
 	readState(t, events, HarnessUpdateReady)
 	st = r.Status()
+	if len(st.AddableImages) != 0 {
+		t.Errorf("still addable: %v", st.AddableImages)
+	}
 	if !slices.Contains(st.Images, image) || st.Harnesses[image][0].Version != "2.1.353" || len(st.Tools[image]) != 1 || len(added) != 2 {
 		t.Errorf("after adding: %+v, added %v", st, added)
 	}

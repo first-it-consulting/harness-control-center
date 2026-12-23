@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // registryRelease is what the npm registry says about a harness's newest
@@ -111,14 +113,19 @@ func fetchRegistry(pkg string) (registryRelease, error) {
 
 // platformPackage names the npm package the images build from for one
 // architecture: the runtime package with the platform suffix the musl
-// images use. The main package's checksum is not the tarball's - the build
-// fetches the platform one - so the update sends this package's integrity.
-func platformPackage(pkg, arch string) (string, bool) {
+// images use, and without it on a base with glibc (ADR-0035). The main
+// package's checksum is not the tarball's - the build fetches the platform one
+// - so the update sends this package's integrity.
+func platformPackage(pkg, arch, base string) (string, bool) {
+	libc := "-musl"
+	if base == spec.BaseWolfi {
+		libc = ""
+	}
 	switch arch {
 	case "arm64":
-		return pkg + "-linux-arm64-musl", true
+		return pkg + "-linux-arm64" + libc, true
 	case "amd64":
-		return pkg + "-linux-x64-musl", true
+		return pkg + "-linux-x64" + libc, true
 	}
 	return "", false
 }
