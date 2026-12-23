@@ -167,11 +167,10 @@ hcc_tools() {
 # power-off (hcc.shutdown=poweroff).
 hcc_shutdown() {
 	sync
-	if [ "$(hcc_arg hcc.shutdown)" = poweroff ]; then
-		poweroff -f
-	else
-		reboot -f
-	fi
+	how=reboot
+	[ "$(hcc_arg hcc.shutdown)" != poweroff ] || how=poweroff
+	# Not every distribution brings the two commands (Wolfi, ADR-0035).
+	if command -v "$how" >/dev/null 2>&1; then "$how" -f; else hcc-guest halt "$how"; fi
 }
 
 # The task (JSON, read-only drive vdb), zero padding removed.
