@@ -983,11 +983,12 @@ export function agentView(deps, opts) {
     if (!r) return;
     const update = hasUpdateButton(r, runnerVersion) ? (updateTo(r, runnerVersion) || r.localUpdate) : "";
     if (!update) return;
+    // This is the runner's current version, not the runtime recorded on the job.
     const version = r.status && r.status.version;
     if (!version || version === "unknown") return;
-    const failed = j && jobDot(j.state) === "r";
+    const failed = j && j.state === "failed";
     const message = failed
-      ? "This run failed on an older hcc (" + version + ")."
+      ? "This run failed, and " + r.name + " runs an older hcc (" + version + "). It may already be fixed: update the runner and run it again."
       : r.name + " runs an older hcc (" + version + "). Some things may fail there that are already fixed.";
     oldRunnerNote.replaceChildren(h("div", { class: "info-box agent-old-runner" },
       h("p", {}, message),

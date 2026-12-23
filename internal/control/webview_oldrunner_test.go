@@ -36,13 +36,32 @@ console.log("OK");
 
 func TestOldRunnerHintFailedRunAndLocalUpdate(t *testing.T) {
 	runViewTest(t, oldRunnerPrelude()+`
-HARNESS = true; JOB_MODE = "ok"; JOB = makeJob("failed"); REMOTE = false;
+HARNESS = true; JOB_MODE = "ok"; JOB = makeJob("failed", { runtime: { name: "claude-code", version: "v0.0.1" } }); REMOTE = false;
 RUNNERS = [{ name: "r", socket: "/tmp/r.sock", localUpdate: "v2.0.0", status: { target: "local", version: "v1.0.0", running: 0, queued: 0, maxConcurrent: 2, killed: false } }];
 RUNNER_VERSION = { version: "v2.0.0" };
 const { root } = await mount();
 const text = say(root);
-check(text.includes("This run failed on an older hcc (v1.0.0)."), "the failed-run hint is wrong: " + text);
+check(text.includes("This run failed, and r runs an older hcc (v1.0.0). It may already be fixed: update the runner and run it again."),
+  "the failed-run hint is wrong or uses the job's runtime instead of the runner's current version: " + text);
+check(!text.includes("This run failed on an older hcc"), "the old failed-run hint is still present: " + text);
 check(!text.includes("Some things may fail there"), "the failed run wears the normal hint: " + text);
+console.log("OK");
+`, map[string]string{"AGENT_JS": "agent.js"})
+}
+
+func TestOldRunnerHintOnlyFailedStateGetsStrongerLine(t *testing.T) {
+	runViewTest(t, oldRunnerPrelude()+`
+HARNESS = true; JOB_MODE = "ok"; REMOTE = false;
+RUNNERS = [{ name: "r", socket: "/tmp/r.sock", localUpdate: "v2.0.0", status: { target: "local", version: "v1.0.0", running: 0, queued: 0, maxConcurrent: 2, killed: false } }];
+RUNNER_VERSION = { version: "v2.0.0" };
+for (const state of ["timed_out", "over_budget", "cancelled", "succeeded", "running"]) {
+  JOB = makeJob(state);
+  const { root } = await mount();
+  const text = say(root);
+  check(text.includes("r runs an older hcc (v1.0.0). Some things may fail there that are already fixed."),
+    state + " did not get the normal hint: " + text);
+  check(!text.includes("This run failed, and"), state + " got the failed-only hint: " + text);
+}
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
