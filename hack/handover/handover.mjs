@@ -396,10 +396,23 @@ const usesFake = async () => {
   return Boolean(cfg.fakePort) && url.endsWith(":" + cfg.fakePort);
 };
 
-step("pages", async () => {
-  const srv = (await usesFake()) ? await fakeModel(Number(cfg.fakePort)) : null;
-  try { return await walkPages(); } finally { if (srv) srv.stop(); }
-});
+// withFake runs fn with the check's own model server up and its key stored,
+// as a person sets one: in the Control Center, which copies it to the runner
+// when an agent starts.
+const withFake = async (fn) => {
+  const srv = await fakeModel(Number(cfg.fakePort));
+  try {
+    const key = await api("PUT", "/api/credentials/handover-fake", { hosts: [cfg.modelHost], scheme: "http", port: Number(cfg.fakePort), header: "x-api-key", prefix: "", secret: "not-a-secret-fake-model" });
+    if (key.status !== 200) return { verdict: "FAIL", detail: "no key for the fake model: " + key.body.slice(0, 200) };
+    return await fn();
+  } finally {
+    srv.stop();
+    await api("DELETE", "/api/credentials/handover-fake", {});
+    await api("DELETE", "/api/runners/" + encodeURIComponent(RUNNER) + "/credentials/handover-fake", {});
+  }
+};
+
+step("pages", async () => ((await usesFake()) ? withFake(walkPages) : walkPages()));
 
 async function walkPages() {
   await putAgent("handover-probe");
@@ -753,16 +766,7 @@ step("home-start", async () => {
   // The front page's own way: a sentence, Start, a look at what it may do,
   // Start. The first word names the agent, so the guard knows it.
   if (!(await usesFake())) return { verdict: "SKIPPED", detail: "the first model connection of this Control Center is not modelHost:fakePort" };
-  const srv = await fakeModel(Number(cfg.fakePort));
-  // The connection's key, as a person sets it: stored in the Control Center
-  // and copied to the runner when the agent starts.
-  const key = await api("PUT", "/api/credentials/handover-fake", { hosts: [cfg.modelHost], scheme: "http", port: Number(cfg.fakePort), header: "x-api-key", prefix: "", secret: "not-a-secret-fake-model" });
-  if (key.status !== 200) { srv.stop(); return { verdict: "FAIL", detail: "no key for the fake model: " + key.body.slice(0, 200) }; }
-  try { return await fromHome(); } finally {
-    srv.stop();
-    await api("DELETE", "/api/credentials/handover-fake", {});
-    await api("DELETE", "/api/runners/" + encodeURIComponent(RUNNER) + "/credentials/handover-fake", {});
-  }
+  return withFake(fromHome);
 });
 
 async function fromHome() {

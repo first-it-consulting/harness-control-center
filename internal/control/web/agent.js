@@ -425,16 +425,15 @@ function isAgentDiagnostic(line) {
 }
 
 // triggerWords is the button a harness with a trigger wears on its page:
-// starting one adds a schedule or a loop, and the harness page asks the
-// explicit "I want it unattended" confirmation - so the button points
-// there, in words that say what will happen. A loop that has finished its
+// starting one adds a schedule or a loop, after the explicit "I want it
+// unattended" confirmation - so its words say what will happen. A loop that has finished its
 // runs offers to run it again; the tooltip carries the loop's own limit.
 // Exported for the test.
 export function triggerWords(trigger, scheds) {
   if (trigger !== "loop") {
     return {
       label: "Start schedule…",
-      title: "This agent runs again and again on its own. Its page asks you to confirm that.",
+      title: "This agent runs again and again on its own. You confirm that first.",
     };
   }
   const loop = (scheds || []).find((sc) => sc && sc.maxRuns && !sc.cron);
@@ -1156,7 +1155,7 @@ export function agentView(deps, opts) {
       card(h, "This session",
         h("div", { class: "agent-kv" },
           h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state, j.limit) : statePill(h, "not_run")),
-          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || specTarget || "unknown"),
+          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || reachableRunners().join(" or ") || specTarget || "unknown"),
           // The harness this run recorded, beside the runner: the run keeps
           // what it ran with, even after an update.
           j && j.runtime ? h("span", {}, "Harness") : null,
@@ -1194,7 +1193,7 @@ export function agentView(deps, opts) {
         toolsFromConsole(consoleText.textContent).length
           ? chipCap(h, deps, toolsFromConsole(consoleText.textContent), (t) => h("span", { class: "agent-tag" }, t),
             { title: "Tools reported in the sandbox", name: (x) => x })
-          : h("p", { class: "muted" }, "Nothing reported yet.")));
+          : h("p", { class: "muted" }, j && TERMINAL.has(j.state) ? "None beyond the image's own." : "Nothing reported yet.")));
   }
 
   // drawOpen wears the agent's live runs as one slim line under the header
@@ -1283,11 +1282,12 @@ export function agentView(deps, opts) {
     }
     sessionMounted = null;
     const kids = [];
-    if (j && j.error) kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
+    // "stopped" alone is what the pill beside the name says already.
+    if (j && j.error && j.error !== "stopped") kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
     // A run stopped at the turn limit never gave an answer; Claude Code's
     // "Error: Reached max turns" line is the stop, not a reply, so it is not
     // shown as the answer. (A session run still shows its trail below.)
-    const stoppedEarly = Boolean(j) && j.limit === "turns";
+    const stoppedEarly = Boolean(j) && (j.limit === "turns" || ["cancelled", "timed_out", "over_budget"].includes(j.state));
     // Where the answer is waited for, not in the side column: on a phone that
     // column is a sheet nobody has open.
     const trouble = hostErrBox(h, j);
@@ -1318,7 +1318,7 @@ export function agentView(deps, opts) {
       kids.push(h("h2", {}, "Answer"));
       if (stream.length) kids.push(h("div", { class: "agent-answer" }, ...streamRows(h, stream)));
       if (!streamed) {
-        kids.push(stoppedEarly ? h("p", { class: "muted agent-noanswer" }, "The run was stopped before it gave an answer.")
+        kids.push(stoppedEarly && (j.limit === "turns" || !answer) ? h("p", { class: "muted agent-noanswer" }, "The run was stopped before it gave an answer.")
           : answer ? h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer))
           : h("p", { class: "muted agent-noanswer" }, answer === "" ? "The agent printed nothing."
             : j && j.state === "queued" ? "Waiting for a free slot. The answer appears here when the run ends."
@@ -1341,7 +1341,14 @@ export function agentView(deps, opts) {
       // the page says the run has not happened yet and where it would go,
       // and only a genuinely unreachable world says no runner.
       const up = reachableRunners();
-      if (up.length === 0) {
+      const c = doc && doc.check && doc.check.valid ? doc.check : null;
+      const on = (scheds || []).filter((s) => s && s.state === "active");
+      if (up.length > 0 && c && c.trigger) {
+        // It starts by itself, so the sentence names what does that.
+        kids.push(h("p", { class: "muted" }, on.length
+          ? "Not run yet. It starts on its own on " + [...new Set(on.map((s) => s.runner))].join(", ") + "; Schedules says when."
+          : "Not run yet. \u201c" + triggerWords(c.trigger, scheds).label.replace("…", "") + "\u201d lets it run on its own."));
+      } else if (up.length === 0) {
         kids.push(h("p", { class: "muted" },
           "No runner reachable, so there is nothing to show about this agent yet."));
       } else if (up.length === 1) {

@@ -512,6 +512,12 @@ func TestKillSwitch(t *testing.T) {
 	r.KillAll()
 	waitState(t, r, a, StateCancelled)
 	waitState(t, r, b, StateCancelled)
+	// The running one and the queued one both say what took them down.
+	for _, id := range []string{a, b} {
+		if j, ok := r.Get(id); !ok || j.Error != stoppedByAll {
+			t.Errorf("job %s after KillAll: %q; want %q", id, j.Error, stoppedByAll)
+		}
+	}
 	if _, err := r.Submit(harness(t, "")); !errors.Is(err, ErrKilled) {
 		t.Fatalf("Submit after KillAll = %v, want ErrKilled", err)
 	}

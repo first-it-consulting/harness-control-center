@@ -645,6 +645,14 @@ export function listTable(h, opts) {
       g.groupAct ? h("span", { class: "grp-act" }, g.groupAct) : null));
   }
 
+  // opts.none is what a list says that holds nothing at all: "No policy
+  // matches." over an empty library blames a search nobody made.
+  let loaded = (opts.rows || []).length > 0;
+  function emptyLine() {
+    if (opts.none && !(opts.rows || []).length) return loaded ? opts.none : "Loading…";
+    return opts.empty || "Nothing here.";
+  }
+
   function draw() {
     cols.forEach((c, i) => {
       if (!c.sortable) return;
@@ -746,7 +754,7 @@ export function listTable(h, opts) {
     }
     tbody.replaceChildren(...(kids.length
       ? kids
-      : [h("tr", {}, h("td", { class: "table-empty", colspan: String(cols.length) }, opts.empty || "Nothing here."))]));
+      : [h("tr", {}, h("td", { class: "table-empty", colspan: String(cols.length) }, emptyLine()))]));
     count.textContent = total === 0
       ? "No rows"
       : "Showing " + (start + 1) + "–" + (start + shown.length) + " of " + total;
@@ -755,7 +763,7 @@ export function listTable(h, opts) {
   draw();
   return {
     el: wrap,
-    setRows(rows) { opts.rows = rows; draw(); },
+    setRows(rows) { opts.rows = rows; loaded = true; draw(); },
     setValue(id, value) {
       const f = state.filters.find((x) => x.id === id);
       if (!f) return;

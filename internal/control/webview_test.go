@@ -12636,7 +12636,7 @@ eq(triggerWords("loop", []).title, "Runs several times on its own. You confirm t
 eq(triggerWords("loop", []).label, "Start loop…", "a loop with no known limit still starts");
 const sched = triggerWords("schedule", []);
 eq(sched.label, "Start schedule…", "a schedule");
-eq(sched.title, "This agent runs again and again on its own. Its page asks you to confirm that.", "the schedule's tooltip");
+eq(sched.title, "This agent runs again and again on its own. You confirm that first.", "the schedule's tooltip");
 // A cron schedule is not a loop, even when a finished one sits beside it.
 eq(triggerWords("loop", [{ cron: "0 7 * * *", state: "finished" }]).label, "Start loop…", "a cron schedule is not the loop");
 console.log("OK");

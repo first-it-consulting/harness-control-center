@@ -76,6 +76,7 @@ export async function credentialsView(ui, tab) {
         match: (c, v) => v === "all" || (v === "reads" ? c.kind === "secret" : c.kind === "web") },
     ],
     empty: "No secret matches.",
+    none: "No secrets yet.",
   });
   // The secrets a runner holds but this page does not, filled once the
   // runners have answered; empty until then, and then nothing at all.
@@ -93,6 +94,7 @@ export async function credentialsView(ui, tab) {
     ],
     rows: [],
     empty: "No variable matches.",
+    none: "No variables yet.",
   });
   const setsTable = listTable(h, {
     searchPlaceholder: "Search sets…",
@@ -107,6 +109,7 @@ export async function credentialsView(ui, tab) {
     ],
     rows: [],
     empty: "No set matches.",
+    none: "No sets yet.",
   });
   const panels = {
     // The legend under the secrets table says what the two chip shapes mean,

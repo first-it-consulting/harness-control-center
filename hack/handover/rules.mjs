@@ -45,6 +45,8 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
   ];
   const STOP_ALL = ["POST ^/api/kill$", "POST ^/api/resume$"];
   const READ_ONLY = [];
+  // The key of the check's own model server.
+  const FAKE_KEY = ["PUT ^/api/credentials/handover-fake$", "DELETE ^/api/credentials/handover-fake$", "DELETE ^/api/runners/" + runner + "/credentials/handover-fake$"];
   // POSTs that persist nothing - decode/encode/check a harness, list a
   // provider's models. Reads wearing a POST; every step may make them.
   const READ_POSTS = [
@@ -58,13 +60,13 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
     steps: {
       version: READ_ONLY,
       "guard-selftest": READ_ONLY,
-      pages: [SAVE_AGENT],
+      pages: [SAVE_AGENT, ...FAKE_KEY],
       "agent-crud": [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
       cli: [SAVE_AGENT],
       "list-lines": READ_ONLY,
       forms: [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
       "forms-text": [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
-      "home-start": [...RUN_WRITES, "PUT ^/api/credentials/handover-fake$", "DELETE ^/api/credentials/handover-fake$", "DELETE ^/api/runners/" + runner + "/credentials/handover-fake$"],
+      "home-start": [...RUN_WRITES, ...FAKE_KEY],
       "run-plain": RUN_WRITES,
       "run-tools": RUN_WRITES,
       "run-effort": RUN_WRITES,

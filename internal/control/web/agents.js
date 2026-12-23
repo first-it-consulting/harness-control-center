@@ -195,6 +195,7 @@ export function agentsView(deps, opts) {
     rows: [],
     onRow: (a) => { location.hash = "#/agent/" + encodeURIComponent(a.name); },
     empty: "No agent matches this list.",
+    none: "No agents yet.",
   });
 
   root.replaceChildren(head, openSlot, stats, tabBar, table.el);

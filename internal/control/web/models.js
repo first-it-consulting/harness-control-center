@@ -133,6 +133,7 @@ export async function modelsView(ui) {
         match: (r, v) => v === "all" || (v === "used" ? r.used > 0 : r.used === 0) },
     ],
     empty: "No model matches.",
+    none: "No models yet.",
   });
   // Two tabs: the models and the connections. The prices are not a tab of
   // their own any more (ADR-0030): they are a column of the model rows,

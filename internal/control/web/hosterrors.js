@@ -6,6 +6,8 @@
 // The streaks come from the proxy (job.hostErrors), where the model endpoint is
 // flagged so the sentence can say "the model server" rather than a host name.
 
+import { fmtTime } from "./format.js";
+
 // What a status code means, in the few words that fit the sentence. Unknown
 // codes fall back to the number alone.
 const PHRASE = {
@@ -27,10 +29,9 @@ const KIND = {
 
 function times(n) { return n + (n === 1 ? " time" : " times"); }
 
+// clock is the time as every other line of the page writes it.
 function clock(t) {
-  const d = new Date(t);
-  return isNaN(d) ? "" :
-    String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  return isNaN(new Date(t)) ? "" : fmtTime(t);
 }
 
 // hostErrorSentences(errors, running) -> array of sentences. errors is the

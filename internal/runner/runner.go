@@ -216,6 +216,9 @@ type job struct {
 	reporter egress.HostErrorReporter
 	// overBudget is why the meter stopped the job, if it did.
 	overBudget string
+	// stopAll: the kill switch stopped it, not somebody who meant this job.
+	// Guarded by r.mu.
+	stopAll bool
 	// watch reads the guest console (exit status, loop marker, output).
 	watch *resultWatcher
 	// masked are the secret values its console never shows.
@@ -964,6 +967,9 @@ func (r *Runner) execute(j *job) {
 		if parentEnded(j) {
 			msg = "cancelled: its parent agent ended"
 		}
+		if r.stoppedByAll(j) {
+			msg = stoppedByAll
+		}
 		r.transition(j, StateCancelled, msg)
 		return
 	}
@@ -1028,6 +1034,8 @@ func (r *Runner) execute(j *job) {
 	case res.Outcome == sandbox.OutcomeKilled && r.overBudgetReason(j) != "":
 		r.setLimit(j, "budget")
 		r.transition(j, StateOverBudget, "budget exceeded: "+r.overBudgetReason(j))
+	case res.Outcome == sandbox.OutcomeKilled && r.stoppedByAll(j):
+		r.transition(j, StateCancelled, stoppedByAll)
 	case res.Outcome == sandbox.OutcomeKilled && parentEnded(j):
 		r.transition(j, StateCancelled, "stopped: its parent agent ended")
 	case res.Outcome == sandbox.OutcomeKilled:
@@ -1035,6 +1043,15 @@ func (r *Runner) execute(j *job) {
 	default:
 		r.transition(j, StateFailed, "sandbox reported "+res.Outcome.String())
 	}
+}
+
+// stoppedByAll is why a job ended that Stop all took down with the rest.
+const stoppedByAll = "Stop all stopped every job on this runner"
+
+func (r *Runner) stoppedByAll(j *job) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return j.stopAll
 }
 
 // setLimit says which kind of limit a job hit, before it moves to the state
@@ -1182,7 +1199,10 @@ func (r *Runner) KillAll() {
 	r.mu.Lock()
 	r.killed = true
 	r.pauseAllLocked("paused by the kill switch", PausedByStopAll)
-	r.cancelQueuedLocked(func(*job) bool { return true }, "cancelled by kill switch")
+	r.cancelQueuedLocked(func(*job) bool { return true }, stoppedByAll)
+	for _, j := range r.jobs {
+		j.stopAll = j.stopAll || !j.State.Terminal()
+	}
 	cancel := r.cancelRoot
 	r.root, r.cancelRoot = context.WithCancel(context.Background())
 	hooks := slices.Clone(r.onKill)

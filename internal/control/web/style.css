@@ -1519,6 +1519,8 @@ details > summary:focus-visible { outline: 2px solid var(--accent); outline-offs
    sets the mono pre-wrap for the tool lines' full text, and a message
    rendered as markdown is prose, not a terminal. */
 .session-text.md-body, .session-plain.md-body, .agent-answer.md-body { font-family: inherit; font-size: 14px; line-height: 1.5; white-space: normal; }
+.session-waits { display: none; }
+.waits > .session-line:last-child .session-waits { display: inline; }
 .session-line { margin: 0; text-align: center; color: var(--muted); font-size: 0.85rem; }
 .session-send { display: grid; gap: 0.4rem; }
 .session-send textarea { width: 100%; resize: vertical; }

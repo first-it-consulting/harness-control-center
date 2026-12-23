@@ -779,6 +779,7 @@ export async function runnersView(ui) {
     rows: [],
     onRow: (s) => { location.hash = "#/runner/" + encodeURIComponent(s.ref.name); },
     empty: "No runner matches this list.",
+    none: "No runners yet.",
   });
 
   show(
@@ -1139,7 +1140,7 @@ export async function runnerView(ui, name, tab0) {
           h("span", {}, runLink(j), h("small", {},
             // The Runs page's words: the state as the table says it, the
             // error when there is one, and how long the run took.
-            plainState(j.state, j.limit) + (j.error ? ": " + j.error : "") + " · " +
+            plainState(j.state, j.limit) + (j.error && j.error !== "stopped" ? ": " + j.error : "") + " · " +
             fmtDuration(j.started, j.finished))))),
         h("p", {}, h("a", { href: "#/runs/" + encodeURIComponent(r.name) }, "All runs on this runner"))));
     set(panels.runs, h("div", { class: "card" },

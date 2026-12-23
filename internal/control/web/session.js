@@ -103,6 +103,9 @@ export function sessionView(deps, jobPath, job, opts) {
   // would only come back with "this session is over".
   function setControls() {
     const off = ended || done;
+    // Only the last turn waits for words, and only while the session does:
+    // the style shows the note there and nowhere else.
+    log.classList.toggle("waits", state === "waiting" && !off);
     input.disabled = off;
     input.placeholder = off ? "This session has ended."
       : bare ? "Write a message…"
@@ -219,8 +222,8 @@ export function sessionView(deps, jobPath, job, opts) {
     }
     if (e.kind === "turn_end" || e.kind === "notice") {
       return h("p", { class: "session-line " + e.kind }, e.kind === "turn_end"
-        ? h("span", { class: "session-brief" }, "End of turn" + (e.text ? " (" + e.text + ")" : "") +
-          " · waiting for your message")
+        ? h("span", { class: "session-brief" }, "End of turn" + (e.text ? " (" + e.text + ")" : ""),
+          h("span", { class: "session-waits" }, " · waiting for your message"))
         : h("span", { class: "session-brief" }, e.text));
     }
     // The mockup writes your own words in the body face and the agent's in

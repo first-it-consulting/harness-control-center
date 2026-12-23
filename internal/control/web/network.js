@@ -64,6 +64,7 @@ export async function networkView(ui) {
         match: (p, v) => v === "all" || (v === "used" ? p.usedBy.length > 0 : p.usedBy.length === 0) },
     ],
     empty: "No policy matches.",
+    none: "No policies yet.",
   });
 
   // The menu at the end of a row: the card's two buttons, as the Agents

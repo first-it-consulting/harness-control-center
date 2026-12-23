@@ -115,7 +115,7 @@ globalThis.location = { hash: "", assign: () => {} };
 const byClass = (r, c) => { const o = []; (function w(n){ if (String(n.className||"").split(" ").includes(c)) o.push(n); for (const x of n.childNodes||[]) w(x); })(r); return o; };
 const CHECK = { valid: true, name: "my agent", target: "local", risk: "medium", reasons: [], explain: [],
   trigger: "", reach: { hosts: [], private: false }, maxCostUSD: 1, maxTokens: 1000 };
-const CONSOLE = "Error: Reached max turns (2)\n";
+let CONSOLE = "HCC-RESULT-BEGIN\nError: Reached max turns (2)\nHCC-RESULT-END\n";
 const mkJob = (limit) => ({ runner: "local", id: "job-1", harness: "my agent", state: "over_budget",
   session: false, model: "m", limit, error: "stopped after 2 agent turns", prompt: "do a thing" });
 const apiFor = (JOB) => async (method, path) => {
@@ -142,15 +142,24 @@ async function convText(job) {
 
 // A turn-limit stop: the sentence, not the raw Error, is the answer.
 const stopped = await convText(mkJob("turns"));
-if (!stopped.includes("stopped before it gave an answer")) {
+if (!stopped.includes("stopped before it gave an answer") || stopped.slice(0, stopped.indexOf("Technical log")).includes("Reached max turns")) {
   throw new Error("a turn-limit run does not say it was stopped before answering: " + stopped);
 }
 
 // A run that stopped for another reason still shows what it printed.
+CONSOLE = "HCC-RESULT-BEGIN\nHalf a poem.\nHCC-RESULT-END\n";
 const other = await convText(mkJob("budget"));
-if (other.includes("stopped before it gave an answer")) {
-  throw new Error("a non-turn stop should not wear the turn-limit sentence: " + other);
+if (other.includes("stopped before it gave an answer") || !other.slice(0, other.indexOf("Technical log")).includes("Half a poem.")) {
+  throw new Error("a stopped run does not show what it had printed: " + other);
 }
+
+// Stopped by a person before a word: that is said, not "printed nothing",
+// and "Why it ended: stopped" would only repeat the pill.
+CONSOLE = "HCC-RESULT-BEGIN\nHCC-RESULT-END\n";
+const byHand = await convText({ ...mkJob(""), state: "cancelled", error: "stopped" });
+if (!byHand.includes("stopped before it gave an answer") || byHand.includes("Why it ended")) throw new Error("a run stopped by hand: " + byHand);
+const byAll = await convText({ ...mkJob(""), state: "cancelled", error: "Stop all stopped every job on this runner" });
+if (!byAll.includes("Why it ended: Stop all")) throw new Error("a run Stop all took down does not say so: " + byAll);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
