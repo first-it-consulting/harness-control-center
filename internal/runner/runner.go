@@ -335,11 +335,15 @@ type Runner struct {
 	// activityAdd from under mu or updateMu, and it takes nothing else and
 	// does no I/O. activityBoot tells the Control Center when the numbers
 	// started over; activityNotify wakes the readers of /v1/activity.
-	activityMu     sync.Mutex
-	activitySeq    uint64
-	activityEvents []ActivityEvent
-	activityNotify chan struct{}
-	activityBoot   string
+	activityMu      sync.Mutex
+	activitySeq     uint64
+	activityRingBuf []ActivityEvent // fixed length; head is the oldest once full
+	activityHead    int
+	activityCount   int
+	activityWake    chan struct{} // closed and replaced on every event
+	activityBoot    string
+	activityStates  map[string]string // per image: the last state recorded
+	activityPhases  map[string]string // per image: the last phase word recorded
 }
 
 // New returns a Runner.
@@ -1380,8 +1384,8 @@ func (r *Runner) RecordUpdatePhase(image, phase string) {
 	}
 	r.updates[image] = st
 	// The phase text is the build script's own; only the closed mapping's
-	// words reach the ring.
-	r.activityAdd(ActivityUpdatePhase(image, "", phase))
+	// words reach the ring, and only when the word changes.
+	r.activityUpdatePhase(image, "", phase)
 }
 
 // Get returns a snapshot of one job.

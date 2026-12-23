@@ -16,7 +16,7 @@ func TestActivityRingAndCursor(t *testing.T) {
 	for i := 1; i <= 2100; i++ {
 		r.activityAdd(ActivityToolFetch("", "claude-code", "pkg"+strconv.Itoa(i)))
 	}
-	got := r.activityRing(0, 10000)
+	got, _ := r.ActivityAfter(0, 0)
 	if len(got) != 2000 {
 		t.Fatalf("the ring holds %d events, want 2000", len(got))
 	}
@@ -28,18 +28,25 @@ func TestActivityRingAndCursor(t *testing.T) {
 			t.Fatalf("event %d jumps to %d: the ring must be unbroken", i, got[i].Seq)
 		}
 	}
-	hist, notify, stop := r.SubscribeActivity(2050)
+	hist, more := r.ActivityAfter(2050, 500)
 	if len(hist) != 50 || hist[0].Seq != 2051 {
 		t.Fatalf("history after 2050 holds %d events from %d, want 50 from 2051", len(hist), hist[0].Seq)
 	}
+	// A second reader stands beside the first: one event must wake both,
+	// or one of them sleeps on forever.
+	_, more2 := r.ActivityAfter(2100, 500)
 	r.activityAdd(ActivityToolFetch("", "claude-code", "pkg-new"))
 	select {
-	case <-notify:
+	case <-more:
 	default:
-		t.Error("a new event woke no one")
+		t.Error("the first reader slept through the event")
 	}
-	stop()
-	again := r.activityRing(2100, 500)
+	select {
+	case <-more2:
+	default:
+		t.Error("the second reader slept through the event")
+	}
+	again, _ := r.ActivityAfter(2100, 500)
 	if len(again) != 1 || again[0].Seq != 2101 {
 		t.Errorf("the cursor after 2100 sees %d events, want just 2101", len(again))
 	}
@@ -66,7 +73,7 @@ func TestActivityJobStatesAreSeparateEvents(t *testing.T) {
 	r.transition(j, StateProvisioning, "")
 	r.transition(j, StateRunning, "")
 	r.transition(j, StateSucceeded, "")
-	evs := r.activityRing(0, 100)
+	evs, _ := r.ActivityAfter(0, 100)
 	if len(evs) != 3 {
 		var kinds []string
 		for _, e := range evs {
@@ -91,7 +98,7 @@ func TestActivityPhaseThroughClosedMapping(t *testing.T) {
 	r := newRunner(t, &fakeProvider{}, 1)
 	r.activityAdd(ActivityUpdatePhase("claude-code", "", "fetching https://example.com/x"))
 	r.activityAdd(ActivityUpdatePhase("claude-code", "", "SECRETFREE_free_form_phase text"))
-	evs := r.activityRing(0, 100)
+	evs, _ := r.ActivityAfter(0, 100)
 	if len(evs) != 1 {
 		t.Fatalf("two phases wrote %d events, want 1 (the unknown one left out)", len(evs))
 	}
@@ -110,7 +117,7 @@ func TestActivitySentinelNeverStored(t *testing.T) {
 	r.activityAdd(ActivityToolFetch(sentinel, "claude-code", "nodejs"))
 	r.activityAdd(ActivityJobState(sentinel, StateQueued, StateProvisioning))
 	r.activityAdd(ActivityUpdatePhase("claude-code", "", sentinel))
-	b, err := json.Marshal(r.activityRing(0, 100))
+	b, err := json.Marshal(r.ActivityAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +128,7 @@ func TestActivitySentinelNeverStored(t *testing.T) {
 	// the job-state event is there without a job, the state event without
 	// a version, the fetch without a job.
 	var states, fetches, jobStates int
-	for _, e := range r.activityRing(0, 100) {
+	for _, e := range r.ActivityAll() {
 		switch e.Kind {
 		case "update":
 			states++
@@ -143,4 +150,72 @@ func TestActivitySentinelNeverStored(t *testing.T) {
 	if states != 1 || fetches != 1 || jobStates != 1 {
 		t.Errorf("kept update=%d tool=%d job-state=%d, want 1 1 1", states, fetches, jobStates)
 	}
+}
+
+// Three times around the ring: the bound holds and the order stays.
+func TestActivityRingBoundAndOrder(t *testing.T) {
+	r := newRunner(t, &fakeProvider{}, 1)
+	for i := 1; i <= 3*activityRingCap; i++ {
+		r.activityAdd(ActivityToolFetch("", "claude-code", "pkg"+strconv.Itoa(i)))
+	}
+	got, _ := r.ActivityAfter(0, 0)
+	if len(got) != activityRingCap {
+		t.Fatalf("the ring holds %d events, want %d", len(got), activityRingCap)
+	}
+	if got[0].Seq != 3*activityRingCap-activityRingCap+1 || got[len(got)-1].Seq != 3*activityRingCap {
+		t.Errorf("the ring holds %d..%d, want %d..%d", got[0].Seq, got[len(got)-1].Seq,
+			3*activityRingCap-activityRingCap+1, 3*activityRingCap)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].Seq != got[i-1].Seq+1 {
+			t.Fatalf("event %d jumps to %d: the ring must be unbroken", i, got[i].Seq)
+		}
+	}
+}
+
+// An update that waits stands in a poll loop of 100 ms: the ring must see
+// the waiting once, not ten times a second.
+func TestActivityWaitingRecordedOnce(t *testing.T) {
+	r := newRunner(t, &fakeProvider{}, 1)
+	r.activityUpdateState("claude-code", "1.0.0", HarnessUpdateBuilding)
+	for i := 0; i < 30; i++ {
+		r.activityUpdateState("claude-code", "1.0.0", HarnessUpdateWaiting)
+	}
+	r.activityUpdateState("claude-code", "1.0.1", HarnessUpdateReady)
+	var states []string
+	for _, e := range r.ActivityAll() {
+		if e.Kind == "update" && e.State != "" {
+			states = append(states, e.State)
+		}
+	}
+	if len(states) != 3 || states[0] != HarnessUpdateBuilding || states[1] != HarnessUpdateWaiting || states[2] != HarnessUpdateReady {
+		t.Errorf("states recorded %v, want building waiting ready", states)
+	}
+}
+
+// The build prints one "fetching" line per package: a phase is recorded
+// only when its word differs from the last one of this build.
+func TestActivityPhaseRecordsChanges(t *testing.T) {
+	r := newRunner(t, &fakeProvider{}, 1)
+	r.activityUpdateState("claude-code", "1.0.0", HarnessUpdateBuilding)
+	for i := 0; i < 50; i++ {
+		r.activityUpdatePhase("claude-code", "1.0.0", "fetching pkg"+strconv.Itoa(i))
+	}
+	r.activityUpdatePhase("claude-code", "1.0.0", "image claude-code")
+	r.activityUpdatePhase("claude-code", "1.0.0", "fetching pkg-100")
+	var phases []string
+	for _, e := range r.ActivityAll() {
+		if e.Kind == "update" && e.Phase != "" {
+			phases = append(phases, e.Phase)
+		}
+	}
+	if len(phases) != 3 || phases[0] != "fetching" || phases[1] != "image" || phases[2] != "fetching" {
+		t.Errorf("phases recorded %v, want fetching image fetching", phases)
+	}
+}
+
+// ActivityAll is test-only: everything the ring holds, oldest first.
+func (r *Runner) ActivityAll() []ActivityEvent {
+	got, _ := r.ActivityAfter(0, 0)
+	return got
 }

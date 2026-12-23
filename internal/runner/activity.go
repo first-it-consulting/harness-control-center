@@ -137,22 +137,28 @@ func activityVersion(s string) string {
 }
 
 // initActivity sets the ring's living parts: a fresh boot id (the Control
-// Center reads it to notice that the numbers started over) and the shared
-// wake-up signal.
+// Center reads it to notice that the numbers started over), the fixed
+// ring, the wake-up broadcast and the two small memories that keep the
+// waiting state and the build phases from repeating themselves.
 func (r *Runner) initActivity() {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // crypto/rand never fails on supported platforms
 	}
 	r.activityBoot = hex.EncodeToString(b)
-	r.activityNotify = make(chan struct{}, 1)
-	r.activityEvents = make([]ActivityEvent, 0, 256)
+	r.activityRingBuf = make([]ActivityEvent, activityRingCap)
+	r.activityWake = make(chan struct{})
+	r.activityStates = map[string]string{}
+	r.activityPhases = map[string]string{}
 }
 
 // activityAdd stores one event. It takes its own mutex only - never
 // another lock, never I/O: transitionLocked calls it under r.mu and the
 // update sites call it under updateMu. An event with no kind (a rejected
-// constructor) is dropped.
+// constructor) is dropped. The ring is a fixed index ring: a full ring
+// overwrites its oldest slot, it never copies itself. Waking is a
+// broadcast: the current channel is closed and a fresh one takes its
+// place, so every reader waiting on the batch it read wakes for the next.
 func (r *Runner) activityAdd(ev ActivityEvent) {
 	if ev.Kind == "" {
 		return
@@ -163,43 +169,79 @@ func (r *Runner) activityAdd(ev ActivityEvent) {
 	r.activityMu.Lock()
 	r.activitySeq++
 	ev.Seq = r.activitySeq
-	r.activityEvents = append(r.activityEvents, ev)
-	if n := len(r.activityEvents); n > activityRingCap {
-		keep := make([]ActivityEvent, activityRingCap)
-		copy(keep, r.activityEvents[n-activityRingCap:])
-		r.activityEvents = keep
+	if r.activityCount < activityRingCap {
+		r.activityRingBuf[r.activityCount] = ev
+		r.activityCount++
+	} else {
+		r.activityRingBuf[r.activityHead] = ev
+		r.activityHead = (r.activityHead + 1) % activityRingCap
 	}
+	close(r.activityWake)
+	r.activityWake = make(chan struct{})
 	r.activityMu.Unlock()
-	select {
-	case r.activityNotify <- struct{}{}:
-	default: // somebody will look anyway; the signal is coalesced
-	}
 }
 
-// activityRing copies out the events after the given seq, oldest first,
-// at most limit of them (limit <= 0: all). This is what the /v1/activity
-// handler reads: a cursor over the ring, never a channel of drops.
-func (r *Runner) activityRing(after uint64, limit int) []ActivityEvent {
+// ActivityAfter is the one method a reader of /v1/activity loops over:
+// the events after the given seq, oldest first, at most limit of them
+// (limit <= 0: all), and the channel to wait on for the next batch. The
+// batch and the channel come from the same lock hold, so an event cannot
+// slip between reading and waiting; nothing is dropped for a slow reader,
+// which only loses what left the ring.
+func (r *Runner) ActivityAfter(after uint64, limit int) (events []ActivityEvent, more <-chan struct{}) {
 	r.activityMu.Lock()
 	defer r.activityMu.Unlock()
-	var out []ActivityEvent
-	for _, e := range r.activityEvents {
+	start := 0
+	if r.activityCount == activityRingCap {
+		start = r.activityHead // oldest lives there once the ring wraps
+	}
+	for i := 0; i < r.activityCount; i++ {
+		e := r.activityRingBuf[(start+i)%activityRingCap]
 		if e.Seq > after {
-			if limit > 0 && len(out) >= limit {
+			if limit > 0 && len(events) >= limit {
 				break
 			}
-			out = append(out, e)
+			events = append(events, e)
 		}
 	}
-	return out
+	return events, r.activityWake
 }
 
-// SubscribeActivity hands out what a reader of /v1/activity needs: the
-// events already after "after" (the caller reads further from the ring by
-// cursor, at most its batch limit at a time) and the shared wake-up
-// signal. Nothing is dropped for a slow reader: it only loses what left
-// the ring. Read the ring first, then wait on notify, then read again -
-// stop is there for symmetry.
-func (r *Runner) SubscribeActivity(after uint64) (history []ActivityEvent, notify <-chan struct{}, stop func()) {
-	return r.activityRing(after, 0), r.activityNotify, func() {}
+// activityUpdateState records an update state with its one guard: the
+// waiting state is worn inside a poll loop of 100 ms, so it is recorded
+// only when the image's last recorded state was not already waiting.
+// A fresh building clears the phase memory: it is a new build.
+func (r *Runner) activityUpdateState(image, version, state string) {
+	ev := ActivityUpdateState(image, version, state)
+	if ev.Kind == "" {
+		return
+	}
+	r.activityMu.Lock()
+	if state == HarnessUpdateWaiting && r.activityStates[image] == HarnessUpdateWaiting {
+		r.activityMu.Unlock()
+		return
+	}
+	r.activityStates[image] = state
+	if state == HarnessUpdateBuilding {
+		delete(r.activityPhases, image)
+	}
+	r.activityMu.Unlock()
+	r.activityAdd(ev)
+}
+
+// activityUpdatePhase records a mapped build phase only when its word
+// differs from the last word recorded for this image's build: the script
+// prints one "fetching" line per package, and one build is one story.
+func (r *Runner) activityUpdatePhase(image, version, phase string) {
+	ev := ActivityUpdatePhase(image, version, phase)
+	if ev.Kind == "" {
+		return
+	}
+	r.activityMu.Lock()
+	if r.activityPhases[image] == ev.Phase {
+		r.activityMu.Unlock()
+		return
+	}
+	r.activityPhases[image] = ev.Phase
+	r.activityMu.Unlock()
+	r.activityAdd(ev)
 }

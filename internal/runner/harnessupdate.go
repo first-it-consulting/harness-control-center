@@ -227,7 +227,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 	}
 	st := HarnessUpdate{State: HarnessUpdateBuilding, At: time.Now()}
 	r.updates[image] = st
-	r.activityAdd(ActivityUpdateState(image, to, st.State))
+	r.activityUpdateState(image, to, st.State)
 	r.updateMu.Unlock()
 	r.notify(st)
 	go func() {
@@ -288,7 +288,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: updateWaitDetail(n, r.waitingSessions(image)), At: time.Now()}
 			r.updateMu.Lock()
 			r.updates[image] = st
-			r.activityAdd(ActivityUpdateState(image, to, st.State))
+			r.activityUpdateState(image, to, st.State)
 			r.updateMu.Unlock()
 			r.notify(st)
 			time.Sleep(updatePoll)
@@ -589,7 +589,7 @@ func (r *Runner) recordUpdateLocked(e HarnessUpdateEvent) {
 	// The states the update log records (failed, ready, deleted) are the
 	// other half of the update's activity; building and waiting are
 	// recorded where the state itself is set.
-	r.activityAdd(ActivityUpdateState(e.Image, e.To, e.State))
+	r.activityUpdateState(e.Image, e.To, e.State)
 	r.updateEvents = append(r.updateEvents, e)
 	if len(r.updateEvents) > maxUpdateEvents {
 		r.updateEvents = append([]HarnessUpdateEvent(nil), r.updateEvents[len(r.updateEvents)-maxUpdateEvents:]...)
