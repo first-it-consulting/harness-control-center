@@ -20,6 +20,7 @@ import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
 import { deleteAgent, harnessEditor } from "./harness-form.js";
 import { streamEvents, streamRows } from "./streamrows.js";
 import { hostErrorSentences } from "./hosterrors.js";
+import { updateTo, hasUpdateButton } from "./runners.js";
 
 const MAX_RUNS = 10;
 
@@ -476,6 +477,7 @@ export function agentView(deps, opts) {
   const qWarn = h("div", {});
   const openSlot = h("div", {});
   const deletedNote = h("div", { class: "agent-deleted-note", "aria-live": "polite" });
+  const oldRunnerNote = h("div", {});
   const tabBar = h("div", { class: "agent-tabs" });
   const asks = h("div", { class: "agent-asks" });
   // One panel per tab; the one that shows is the one not hidden.
@@ -504,6 +506,8 @@ export function agentView(deps, opts) {
   // The runners' own limits, read with the rest of the page: the sentence
   // a queued run wears needs the runner it waits for.
   let runnerStatuses = {};
+  let runnerViews = {};
+  let runnerVersion = null;
   let lastGood = location.hash;
   let restoring = false;
   // The right column: on a phone it is the sheet the Details button opens.
@@ -551,7 +555,7 @@ export function agentView(deps, opts) {
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
   function paintRoot() {
-    root.replaceChildren(head, meta, openSlot, offWarn, qWarn, deletedNote, tabBar, split, sheetScrim);
+    root.replaceChildren(head, meta, openSlot, offWarn, oldRunnerNote, qWarn, deletedNote, tabBar, split, sheetScrim);
     chromeMounted = true;
   }
   paintRoot();
@@ -720,7 +724,16 @@ export function agentView(deps, opts) {
     const mine = jobs.filter((j) => j.harness === harness);
     const allR = await get(() => api("GET", "/api/runners"), []);
     runnerStatuses = {};
-    (Array.isArray(allR) ? allR : []).forEach((r) => { if (r && r.status) runnerStatuses[r.name] = r.status; });
+    runnerViews = {};
+    (Array.isArray(allR) ? allR : []).forEach((r) => {
+      if (!r || !r.name) return;
+      runnerViews[r.name] = r;
+      if (r.status) runnerStatuses[r.name] = r.status;
+    });
+    // A paired device cannot update a runner and the listener refuses this
+    // read. On the computer, read the same version the Runners page uses so
+    // updateTo can make the decision without a second comparison here.
+    if (!remote && runnerVersion === null) runnerVersion = await get(() => api("GET", "/api/runner-version"), null);
     if (!runner || !id) {
       const newest = mine[0];   // /api/jobs is newest first
       if (newest) { runner = newest.runner; id = newest.id; }
@@ -956,6 +969,31 @@ export function agentView(deps, opts) {
     });
   }
 
+  // drawOldRunner says when the run's runner, or the only runner Run now
+  // could choose, is old enough to need an update. The update decision stays
+  // in runners.js: this page only reads its answer and the runner's own
+  // version for the sentence. A paired device has no update action, and an
+  // update already in progress has nothing new to ask for.
+  function drawOldRunner(j) {
+    oldRunnerNote.replaceChildren();
+    if (remote) return;
+    const up = reachableRunners();
+    const name = (j && j.runner) || runner || (up.length === 1 ? up[0] : "");
+    const r = runnerViews[name];
+    if (!r) return;
+    const update = hasUpdateButton(r, runnerVersion) ? (updateTo(r, runnerVersion) || r.localUpdate) : "";
+    if (!update) return;
+    const version = r.status && r.status.version;
+    if (!version || version === "unknown") return;
+    const failed = j && jobDot(j.state) === "r";
+    const message = failed
+      ? "This run failed on an older hcc (" + version + ")."
+      : r.name + " runs an older hcc (" + version + "). Some things may fail there that are already fixed.";
+    oldRunnerNote.replaceChildren(h("div", { class: "info-box agent-old-runner" },
+      h("p", {}, message),
+      h("a", { href: "#/runners" }, "Runners page")));
+  }
+
   // draw is the header, the meta and everything but the conversation.
   function draw(c, j, mine) {
     const state = j ? j.state : "unknown";
@@ -1060,6 +1098,7 @@ export function agentView(deps, opts) {
     } else {
       deletedNote.replaceChildren();
     }
+    drawOldRunner(j);
     drawOpen(mine);
 
     // The one line under the header: what it does, where it runs, when it

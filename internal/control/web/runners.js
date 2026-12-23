@@ -950,8 +950,10 @@ function openAddDialog(ui, after) {
 let installable = null;
 
 // updateTo is the version r's runner can be updated to, if it runs another.
-export function updateTo(r) {
-  const v = installable && installable.version;
+// available is the version read for this page; the runners page keeps its
+// own in installable, while the agent page passes the answer it just read.
+export function updateTo(r, available = installable) {
+  const v = available && available.version;
   return r.ssh && r.status && v && v !== "unknown" && r.status.version !== v ? v : "";
 }
 
@@ -961,8 +963,8 @@ export function updateTo(r) {
 // show sends its reader looking for something that is not there. It is a
 // function and not a value because installable and the runner's own version
 // both arrive after the page is built.
-export function hasUpdateButton(r) {
-  return !r.installing && !!(updateTo(r) || r.localUpdate);
+export function hasUpdateButton(r, available = installable) {
+  return !r.installing && !!(updateTo(r, available) || r.localUpdate);
 }
 
 // DOWN is what the runner page says when the runner does not answer. It is a
