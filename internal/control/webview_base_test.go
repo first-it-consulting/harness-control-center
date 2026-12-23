@@ -75,6 +75,9 @@ updates = { "claude-code-wolfi": { state: "building", phase: "fetching glibc", a
 await harnessPage(ui, "claude-code");
 await settle();
 if (!page.textContent.includes("fetching glibc") || !page.textContent.includes("not there yet")) throw new Error("the build is not to be seen: " + page.textContent);
+const order = walk(page, (c) => c.tagName === "tr").map((r) => r.textContent).filter((t) => /^(mac|both|old)/.test(t)).map((t) => t.replace(/^(mac|both|old).*$/, "$1") + (t.includes("Wolfi") ? "+" : ""));
+if (!order.join().endsWith("mac,mac+,both,both+,old")) // another tab lists the images too
+  throw new Error("the rows stand as " + order.join());
 if (labels().length) throw new Error("a base that is being built is offered again");
 posted.length = 0;
 updates = { "claude-code-wolfi": { state: "failed", detail: "the disk is full" } };

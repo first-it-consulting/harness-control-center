@@ -822,7 +822,11 @@ export async function harnessPage(ui, name, tab0) {
           },
         },
       ],
-      rows: vs.concat(beingAdded()),
+      // A new image stands under the runner it is built on.
+      rows: beingAdded().reduce((rows, a) => {
+        const at = rows.findLastIndex((v) => v.runner === a.runner);
+        return at < 0 ? [...rows, a] : [...rows.slice(0, at + 1), a, ...rows.slice(at + 1)];
+      }, vs.slice()),
       subrow: (v) => (keptOpen(v) ? keptPanel(v) : null),
       empty: "No runner reports this harness yet.",
     });
