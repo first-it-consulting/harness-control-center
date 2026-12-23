@@ -109,6 +109,8 @@ code { overflow-wrap: anywhere; }
   background: linear-gradient(to right, var(--surface) 0 15.5rem,
     var(--border) 15.5rem calc(15.5rem + 1px), transparent calc(15.5rem + 1px));
 }
+/* The sign-in page has no sidebar, so no strip for one either. */
+#shell:has(> main.signin) { background: none; }
 
 /* The column's surface and its rule are painted by #shell's background for
    the whole page height; the sidebar itself stays sticky at the viewport. */
