@@ -28,15 +28,21 @@ func TestAnonFloodKeepsRealEvents(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		anon.raw(http.MethodGet, "/api/version", "", nil)
 	}
+	// A wrong password from the same, cut-off address is still logged:
+	// after an attack that is the one line somebody looks for.
+	anon.raw(http.MethodPost, "/api/signin", `{"password":"wrong-on-purpose"}`,
+		map[string]string{"Content-Type": "application/json", "Origin": "http://" + host})
 	_ = ts.s.activity.Close() // flush so the file can be checked too
 
-	var anonLines, signIns int
+	var anonLines, signIns, signFail int
 	var cut, ownerRequest bool
 	for _, e := range ts.s.activity.Snapshot(0, true, 0) {
 		switch {
 		case e.Kind == "signin" && e.Sentence == "Someone signed in.":
 			signIns++
-		case e.Kind == "request" && strings.Contains(e.Sentence, "were not logged."):
+		case e.Kind == "signin" && strings.Contains(e.Sentence, "failed"):
+			signFail++
+		case e.Kind == "request" && strings.Contains(e.Sentence, "only counted for the next hour"):
 			cut = true
 			if !strings.Contains(e.Sentence, "192.0.2.1") {
 				t.Errorf("the cut-off line must name the address: %s", e.Sentence)
@@ -58,6 +64,9 @@ func TestAnonFloodKeepsRealEvents(t *testing.T) {
 	}
 	if !cut {
 		t.Error("the cut-off line is missing")
+	}
+	if signFail != 1 {
+		t.Error("a failed sign-in from a cut-off address must still be logged")
 	}
 
 	b, err := os.ReadFile(filepath.Join(ts.dir, "activity.jsonl"))
@@ -94,7 +103,7 @@ func TestAnonLimiterRules(t *testing.T) {
 	if allowed != anonIPPerMinute {
 		t.Errorf("address got %d lines, want %d", allowed, anonIPPerMinute)
 	}
-	if len(sums) != 1 || !strings.Contains(sums[0], "were not logged.") {
+	if len(sums) != 1 || !strings.Contains(sums[0], "Over 100 requests from 10.0.0.1 in a minute") {
 		t.Errorf("want one cut-off line, got %v", sums)
 	}
 
@@ -113,7 +122,7 @@ func TestAnonLimiterRules(t *testing.T) {
 	if len(rolled) > 6 {
 		t.Errorf("a minute rolled out %d summary lines, want at most 6", len(rolled))
 	}
-	if !strings.Contains(eventsText(rolled)[0], "more requests from nobody signed in") {
+	if !strings.Contains(eventsText(rolled)[0], "requests from nobody signed in were not logged this minute") {
 		t.Errorf("the first roll line must be the total: %v", rolled)
 	}
 

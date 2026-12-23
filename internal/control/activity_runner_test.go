@@ -22,8 +22,10 @@ func TestRunnerCallEvents(t *testing.T) {
 	}
 	call("POST", "", "/v1/jobs", 200)                    // a submitted run: a line
 	call("GET", "unreachable", "/v1/info", 0)            // down: one line
-	call("GET", "unreachable", "/v1/jobs", 0)            // still down: quiet
-	call("GET", "timeout", "/v1/info", 0)                // still down: quiet
+	call("GET", "unreachable", "/v1/jobs", 0)            // still down: a poll, quiet
+	call("GET", "timeout", "/v1/info", 0)                // still down: a poll, quiet
+	call("GET", "canceled", "/v1/info", 0)               // the person left: no line, no edge
+	call("POST", "unreachable", "/v1/jobs", 0)           // down, but a call on purpose: its own line
 	call("GET", "", "/v1/info", 200)                     // reachable again: one line; the call is a poll
 	call("POST", "refused", "/v1/jobs/{id}/cancel", 404) // answers with an error: a line
 	call("GET", "", "/v1/jobs", 200)                     // a poll: hidden by default
@@ -58,8 +60,8 @@ func TestRunnerCallEvents(t *testing.T) {
 	if up != 1 {
 		t.Errorf("up lines = %d, want 1", up)
 	}
-	if calls != 2 {
-		t.Errorf("call lines = %d, want 2 (the submit and the 404)", calls)
+	if calls != 3 {
+		t.Errorf("call lines = %d, want 3 (the submit, the failed POST, the 404)", calls)
 	}
 	if !refusedLine {
 		t.Error("the 404 call is not recorded as refused")
@@ -74,6 +76,9 @@ func TestRunnerCallEvents(t *testing.T) {
 	}
 	if polls != 2 {
 		t.Errorf("poll ring holds %d, want 2 (the two successful GETs)", polls)
+	}
+	if down != 1 || up != 1 {
+		t.Errorf("a cancelled call must not move reachability: down=%d up=%d", down, up)
 	}
 	// A refused poll route stays out of the default view too, so a runner
 	// that refuses a poll cannot flood.

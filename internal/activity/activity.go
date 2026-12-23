@@ -261,7 +261,8 @@ func MCPEvent(tool, outcome string) Event {
 // address, never header text.
 func AnonCut(n int, ip string) Event {
 	return Event{Source: SourceControl, Kind: "request", Level: Warn,
-		Sentence: strconv.Itoa(n) + " requests from " + safetext.LogField(ip) + " were not logged.",
+		Sentence: "Over " + strconv.Itoa(n) + " requests from " + safetext.LogField(ip) +
+			" in a minute without a sign-in, they are only counted for the next hour.",
 		Fields: []Field{
 			{"who", "not signed in"}, {"ip", safetext.LogField(ip)}, {"count", strconv.Itoa(n)},
 		}}
@@ -272,10 +273,10 @@ func AnonCut(n int, ip string) Event {
 // n is the count; with an ip it names one source, without it it is the
 // minute's total. The ip is a netip-printed address, never header text.
 func AnonSummary(n int, ip string) Event {
-	sent := strconv.Itoa(n) + " more requests from nobody signed in were refused."
+	sent := strconv.Itoa(n) + " requests from nobody signed in were not logged this minute."
 	fields := []Field{{"who", "not signed in"}, {"count", strconv.Itoa(n)}}
 	if ip != "" {
-		sent = strconv.Itoa(n) + " more requests from nobody signed in were refused from " + ip + "."
+		sent = strconv.Itoa(n) + " requests from " + ip + " were not logged this minute."
 		fields = append(fields, Field{"ip", safetext.LogField(ip)})
 	}
 	return Event{Source: SourceControl, Kind: "request", Level: Warn,

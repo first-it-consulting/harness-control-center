@@ -19,6 +19,11 @@ func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 		return
 	}
 	kind := activity.ErrKind(c.Kind)
+	if c.Kind == "canceled" {
+		// The person left the page; the call was cancelled. That is no
+		// outage and no event: a runner is untouched by it.
+		return
+	}
 	switch c.Kind {
 	case "unreachable", "timeout":
 		s.mu.Lock()
@@ -27,6 +32,13 @@ func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 		s.mu.Unlock()
 		if !known || wasUp {
 			s.record(activity.ReachEvent(c.Runner, false, kind))
+		}
+		// While a runner is down only polls stay quiet: a call somebody
+		// made on purpose - a submit, a kill - gets its own line even
+		// when it fails.
+		if !activity.IsRunnerPoll(activity.Method(c.Method), activity.Route(c.Route)) {
+			s.activity.Add(activity.RunnerCallEvent(c.Runner, activity.Method(c.Method),
+				activity.Route(c.Route), 0, c.Dur, kind, false))
 		}
 		return
 	case "":

@@ -159,7 +159,7 @@ func (l *anonLimiter) allow(ip string) (line bool, sums []activity.Event) {
 		// The address is cut off: one line, now, and then an hour of quiet.
 		if c.shown >= anonIPPerMinute && len(l.cut) < anonCutTracked {
 			l.cut[ip] = m
-			sums = append(sums, activity.AnonCut(c.pending, ip))
+			sums = append(sums, activity.AnonCut(anonIPPerMinute, ip))
 		}
 		return false, sums
 	}

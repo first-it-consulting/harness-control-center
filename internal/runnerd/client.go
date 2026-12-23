@@ -106,7 +106,8 @@ func (e *APIError) Error() string { return e.Message }
 // RunnerCall describes one Control Center -> runner call, for the activity
 // log (ADR-0034). Route is the route pattern (with {id} placeholders), never
 // a path with a real id. Kind is "" for a call that worked and otherwise one
-// of "unreachable", "timeout", "http-5xx" or "refused".
+// of "canceled" (the caller went away - not the runner's fault),
+// "unreachable", "timeout", "http-5xx" or "refused".
 type RunnerCall struct {
 	Runner string
 	Method string
@@ -178,8 +179,13 @@ func (c *Client) do(ctx context.Context, method string, rt route, path string, b
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		// A cancelled call says nothing about the runner: the person
+		// left the page. Only a deadline or a transport failure counts.
 		kind := "unreachable"
-		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		switch {
+		case errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled:
+			kind = "canceled"
+		case errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded:
 			kind = "timeout"
 		}
 		c.report(method, rt, 0, time.Since(start), kind)

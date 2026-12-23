@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -76,5 +77,36 @@ func TestActivityWhoMCP(t *testing.T) {
 	}
 	if !refused {
 		t.Error("the refused MCP tool was not recorded")
+	}
+}
+
+// A tool that ran and failed says so, and the error text - which can hold
+// a secret - never enters the line.
+func jsonMarshal(t *testing.T, v any) ([]byte, error) {
+	t.Helper()
+	return json.Marshal(v)
+}
+
+func TestMCPFailedToolSaysFailed(t *testing.T) {
+	ts := newTestServer(t)
+	args := []byte(`{"runner":"SECRETFREE_zz_runner","job":"SECRETFREE_zz_job"}`)
+	if _, err := ts.s.callTool(context.Background(), "get_job", args); err == nil {
+		t.Fatal("a call to a runner nobody configured must fail")
+	}
+	var failed bool
+	for _, e := range ts.s.activity.Snapshot(0, true, 0) {
+		b, err := jsonMarshal(t, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "SECRETFREE") {
+			t.Errorf("the failing call leaked text into the log: %s", b)
+		}
+		if e.Kind == "mcp" && e.Sentence == "MCP tool get_job failed." {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Error("the failed tool call is not recorded as failed")
 	}
 }
