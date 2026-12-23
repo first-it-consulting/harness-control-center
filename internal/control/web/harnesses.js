@@ -150,6 +150,7 @@ function publisherOf(name) {
 function thinkingText(harness) {
   const parts = [];
   if (harness.effort) parts.push("Effort " + harness.effort);
+  if (BASES[harness.base]) parts.push(BASES[harness.base].name);
   parts.push(harness.thinkingTokens > 0
     ? "Thinking max " + numEngine(harness.thinkingTokens)
     : "Thinking: no cap");
@@ -347,6 +348,7 @@ export async function harnessPage(ui, name, tab0) {
     let savedOut = hs.maxOutputTokens || 0;
     let savedEffort = hs.effort || "";
     let savedTurns = hs.maxTurns || 0;
+    let savedBase = BASES[hs.base] ? hs.base : "";
     const problem = h("div", {});
     // numField is one number of the form: a text box, because a number box
     // keeps "" for a letter while it shows the letter; its own error line
@@ -388,6 +390,27 @@ export async function harnessPage(ui, name, tab0) {
     const effortSel = h("select", { onchange: () => bar.setDirty(true) },
       [["", "not set – " + (hs.displayName || hs.name) + " decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
         .map(([v, l]) => h("option", { value: v, selected: v === (hs.effort || "") }, l)));
+    // The base every agent of this harness runs on unless it names one. It is
+    // there only where some runner has a second base, or one is chosen: then it
+    // moves agents, and the line under it says which runners cannot take them.
+    const baseSel = h("select", { onchange: () => { bar.setDirty(true); paintBase(); } },
+      [["", "Alpine (the default)"], ...Object.keys(BASES).map((b) => [b, BASES[b].name])]
+        .map(([v, l]) => h("option", { value: v, selected: v === savedBase }, l)));
+    const baseNote = h("span", { class: "note" });
+    const without = (b) => [...new Set((hs.versions || []).map((v) => v.runner))]
+      .filter((r) => !(hs.versions || []).some((v) => v.runner === r && baseOf(v.image) === b));
+    const paintBase = () => {
+      const b = baseSel.value;
+      const missing = b ? without(b) : [];
+      baseNote.textContent = !b ? "The Linux inside the sandbox. An agent may choose its own."
+        : BASES[b].why + (missing.length ? " Not on " + missing.join(", ") + ": agents that run there will not start until you add it on the Versions tab, or they choose Alpine." : "");
+    };
+    paintBase();
+    const baseCard = savedBase || (hs.versions || []).some((v) => baseOf(v.image))
+      ? h("div", { class: "card" },
+        h("div", { class: "card-head" }, h("h2", {}, "Base"), h("span", { class: "muted small" }, "the Linux inside the sandbox")),
+        h("div", { class: "form-stack" }, h("div", { class: "row" }, h("label", {}, "Base", baseSel, baseNote))))
+      : null;
     const bar = saveBar(h, {
       saveLabel: "Save",
       cleanNote: "Changes apply to the next run of " + plural((hs.agents || []).length, "agent")
@@ -398,6 +421,8 @@ export async function harnessPage(ui, name, tab0) {
         outF.show(savedOut);
         turnsF.show(savedTurns);
         effortSel.value = savedEffort;
+        baseSel.value = savedBase;
+        paintBase();
         check();
         bar.setDirty(false);
         set(problem);
@@ -411,6 +436,7 @@ export async function harnessPage(ui, name, tab0) {
       const next = {
         thinkingTokens: budgetF.value(), maxOutputTokens: outF.value(), maxTurns: turnsF.value(),
         effort: EFFORT_LEVELS.includes(effortSel.value) ? effortSel.value : "",
+        base: BASES[baseSel.value] ? baseSel.value : "",
       };
       try {
         await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name), next);
@@ -423,6 +449,7 @@ export async function harnessPage(ui, name, tab0) {
       savedOut = next.maxOutputTokens;
       savedEffort = next.effort;
       savedTurns = next.maxTurns;
+      savedBase = next.base;
       Object.assign(page.harness, next);
       // The fields show what was saved, grouped.
       budgetF.show(saved);
@@ -471,6 +498,7 @@ export async function harnessPage(ui, name, tab0) {
                 h("label", {}, "Output per answer (tokens)", outF.el, outF.err,
                   h("span", { class: "note" },
                     "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),
+          baseCard,
           // The refusal sits under the fields it came from, not below the
           // versions table: a person who typed a bad turn limit reads it
           // where they typed it.
@@ -484,7 +512,7 @@ export async function harnessPage(ui, name, tab0) {
             h("li", {}, "Settings here change cost and duration, not rights."),
             h("li", {}, "Every agent may override a setting; the override shows in hcc explain.")))),
       ui.deviceName ? null : bar.el);
-    if (ui.deviceName) for (const el of [effortSel, ...fields.map((f) => f.el)]) el.disabled = true;
+    if (ui.deviceName) for (const el of [effortSel, baseSel, ...fields.map((f) => f.el)]) el.disabled = true;
   }
 
   function paintVersions() {

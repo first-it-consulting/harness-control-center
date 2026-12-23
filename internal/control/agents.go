@@ -143,7 +143,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			errs[v.Name] = v.Error
 		}
 	}
-	entries, err := s.lib.List()
+	entries, err := s.agentEntries()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return

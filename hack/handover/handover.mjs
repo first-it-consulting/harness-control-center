@@ -859,6 +859,31 @@ step("run-wolfi", async () => {
   return verdictOf(r, { want: [/GLIBC 42/], extra });
 });
 
+step("base-default", async () => {
+  // The harness gives the base to an agent that names none, set on its page;
+  // whatever stood there before comes back.
+  const st = JSON.parse((await api("GET", "/api/runners/" + encodeURIComponent(RUNNER))).body).status || {};
+  if (!(st.images || []).includes("claude-code-wolfi")) return { verdict: "SKIPPED", detail: RUNNER + " has no Wolfi image" };
+  const mine = async () => JSON.parse((await api("GET", "/api/harness-catalog")).body).harnesses.find((x) => x.name === "claude-code");
+  const was = await mine();
+  const back = { thinkingTokens: was.thinkingTokens, maxOutputTokens: was.maxOutputTokens, maxTurns: was.maxTurns, effort: was.effort, base: was.base || "" };
+  const extra = [];
+  try {
+    await goto("#/harnesses/claude-code/settings", 3500);
+    const set = await evalJS(`(() => { const x = [...document.querySelectorAll("main select")].find((e) => e.getClientRects().length && [...e.options].some((o) => o.textContent === "Wolfi (glibc)")); if (!x) return false; x.value = "wolfi"; x.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+    if (!set) return { verdict: "FAIL", detail: "the harness page offers no base" };
+    await clickIn("main, .save-bar", "Save");
+    if (!(await until(async () => (await mine()).base === "wolfi", 6000))) return { verdict: "FAIL", detail: "Save did not keep the base: " + (await toast()) };
+    await putAgent("handover-given", { perms: ["tools:", "  install: [python3]"],
+      prompt: "Use the Bash tool to run exactly: python3 -c \"import platform; print(platform.libc_ver()[0].upper(), 6*7)\" . Report exactly what it printed." });
+    await goto("#/agent/handover-given/settings", 3500);
+    if (!/use harness \(Wolfi \(glibc\)\)/.test(await evalJS(`[...document.querySelectorAll('main select[name="spec.sandbox.base"] option')].map((o) => o.textContent).join("|")`))) extra.push("the agent's form does not say what the harness gives");
+    return verdictOf(await runToEnd("handover-given"), { want: [/GLIBC 42/], extra });
+  } finally {
+    await api("PUT", "/api/harness-catalog/claude-code", back);
+  }
+});
+
 step("base-remove", async () => {
   // And away again, from its own row: the default image and its agents stay.
   if (!flags.has("slow")) return { verdict: "SKIPPED", detail: "no --slow (base-add builds what this removes)" };

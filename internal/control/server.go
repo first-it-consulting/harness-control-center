@@ -1789,7 +1789,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) harnesses(w http.ResponseWriter, _ *http.Request) {
-	list, err := s.lib.List()
+	list, err := s.agentEntries()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return

@@ -63,9 +63,9 @@ passes a plain run, a turn-limit run and a run with artifacts.
    until then the menu says that it needs a Mac runner.
 7. **choosing it** - Base picker in the agent form; only bases a runner carries;
    the line under it says what the choice means. Saved only when it is not the
-   default. The harness-wide default (`base:` in harnesses.yaml, ADR-0035) is a
-   step of its own after this: it moves every agent at once, also to runners
-   that have no such image, and needs its own way of saying so.
+   default. The harness page gives a base to every agent that names none
+   (`base:` in harnesses.yaml); it names the runners that lack it, and an agent
+   may stay on Alpine by choosing it.
 8. **proof** - threat model row, docs, handover steps `run-wolfi` and
    `base-add`, the full script.
 

@@ -936,20 +936,28 @@ function basePicker(ed) {
   const image = get(ed.doc, "spec.sandbox.image") || "";
   const chosen = get(ed.doc, "spec.sandbox.base") || "";
   const carried = Object.keys(BASES).filter((b) => runnersFor(ed, targetOf(ed.doc)).some((r) => ((r.status && r.status.images) || []).includes(image + "-" + b)));
-  if (!carried.length && (!chosen || chosen === "alpine")) return null;
-  const opts = [["", "Alpine (the default)"], ...carried.map((b) => [b, BASES[b].name])];
-  const missing = BASES[chosen] && !carried.includes(chosen);
-  if (missing) opts.push([chosen, BASES[chosen].name + " - not on this runner"]);
+  // What the harness gives when the agent names none; choosing Alpine is then
+  // a choice of its own and is written down.
+  const given = ((ed.ctx.harnessCatalog || []).find((x) => x.name === image) || {}).base || "";
+  if (!carried.length && !BASES[given] && (!chosen || chosen === "alpine")) return null;
+  const opts = BASES[given]
+    ? [["", "use harness (" + BASES[given].name + ")"], ["alpine", "Alpine"]]
+    : [["", "Alpine (the default)"]];
+  if (chosen === "alpine" && !BASES[given]) opts.push(["alpine", "Alpine"]);
+  opts.push(...carried.map((b) => [b, BASES[b].name]));
+  const runsOn = chosen || given;
+  const missing = BASES[runsOn] && !carried.includes(runsOn);
+  if (missing && chosen) opts.push([chosen, BASES[chosen].name + " - not on this runner"]);
   return h("label", {}, "Base", select(ed, "spec.sandbox.base", opts, {}, true),
     missing
-      ? h("p", { class: "field-error" }, "No runner this agent may run on has it. Add it on the harness's Versions tab, or choose the default.")
-      : help(h, BASES[chosen] ? BASES[chosen].why : "The Linux inside the sandbox. Change it only when a tool this agent installs asks for glibc."));
+      ? h("p", { class: "field-error" }, "No runner this agent may run on has it. Add it on the harness's Versions tab, or choose Alpine.")
+      : help(h, BASES[runsOn] ? BASES[runsOn].why : "The Linux inside the sandbox. Change it only when a tool this agent installs asks for glibc."));
 }
 
 // imageOf is the image the sandbox boots: the program's, on the base chosen.
 function imageOf(ed) {
   const image = get(ed.doc, "spec.sandbox.image") || ed.ctx.limits.defaults.image;
-  const base = get(ed.doc, "spec.sandbox.base") || "";
+  const base = get(ed.doc, "spec.sandbox.base") || ((ed.ctx.harnessCatalog || []).find((x) => x.name === image) || {}).base || "";
   return BASES[base] ? image + "-" + base : image;
 }
 

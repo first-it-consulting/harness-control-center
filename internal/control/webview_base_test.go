@@ -111,10 +111,11 @@ const walk = (el, f, out = []) => { for (const c of el.childNodes || []) { if (f
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHECK = { valid: true, name: "h", risk: "low", trigger: "", reasons: [], explain: [], reach: { hosts: [] }, maxTokens: 1, maxCostUSD: 1 };
 const append = (el, kids) => { for (const k of kids.flat()) { if (k === undefined || k === null || k === false || k === "") continue; el.append(k.nodeType === 1 ? k : document.createTextNode(String(k))); } };
-let images, base, encoded, page;
+let images, base, encoded, page, given = "";
 const api = async (method, path, body) => {
   if (path === "/api/runners") return [{ name: "local", status: { target: "local", images, tools: {}, harnesses: { "claude-code-wolfi": [{ name: "claude-code", version: "9.9.9" }], "claude-code": [{ name: "claude-code", version: "2.1.353" }] } } }];
   if (path === "/api/providers") return { providers: [] };
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 0, base: given, agents: [], versions: [] }] };
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 4096, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: [] };
   if (path === "/api/harness/decode") return { doc: { apiVersion: "hcc/v1alpha1", kind: "Harness", metadata: { name: "h" }, spec: { runtime: "claude-code", target: "local", prompt: "hi", sandbox: base ? { image: "claude-code", base } : { image: "claude-code" } } } };
@@ -137,6 +138,21 @@ const again = walk(page, (c) => c.tagName === "select" && c.getAttribute("name")
 again.value = ""; for (const f of again.listeners.change) f({});
 await wait(400);
 if ("base" in encoded.spec.sandbox) throw new Error("the default is written down: " + JSON.stringify(encoded.spec.sandbox));
+
+// The harness gives a base: the first choice says so, Alpine is a choice that
+// is written down, and one the runner lacks is said although the agent did not
+// name it.
+given = "wolfi";
+const g = await open(["base", "claude-code", "claude-code-wolfi"], "");
+const labels = walk(g, (c) => c.tagName === "option").map((o) => o.textContent).join("|");
+if (labels !== "use harness (Wolfi (glibc))|Alpine|Wolfi (glibc)") throw new Error("the choices are " + labels);
+if (!page.textContent.includes("same rights as the default")) throw new Error("what the harness gives is not explained");
+g.value = "alpine"; for (const f of g.listeners.change) f({});
+await wait(400);
+if (encoded.spec.sandbox.base !== "alpine") throw new Error("staying on Alpine is not stored: " + JSON.stringify(encoded.spec.sandbox));
+if (!(await open(["base", "claude-code"], "")) || !page.textContent.includes("No runner this agent may run on has it")) throw new Error("a base the harness gives and the runner lacks is not said");
+given = "";
+
 if (!(await open(["base", "claude-code"], "wolfi")) || !page.textContent.includes("No runner this agent may run on has it")) throw new Error("an agent on a base that is gone does not say so");
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
@@ -194,6 +210,41 @@ for (const a of ["Cancel", "Remove it"]) {
 if (sent.join() !== "/api/runners/mac/images/claude-code-wolfi") throw new Error("sent " + sent.join());
 if (walk(page, (c) => c.tagName === "tr" && c.textContent.includes("Wolfi")).length) throw new Error("the removed image is still in the table");
 if (!said.join().includes("free again")) throw new Error("nothing says that it is done: " + said.join());
+console.log("OK");
+`, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+// The harness page offers a base only where a runner has a second one, saves
+// it, and names the runners whose agents could not start.
+func TestHarnessPageSetsTheBase(t *testing.T) {
+	runViewTest(t, `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+globalThis.location = { hash: "" };
+const walk = (el, f, out = []) => { for (const c of el.childNodes || []) { if (f(c)) out.push(c); walk(c, f, out); } return out; };
+const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
+const append = (el, kids) => { for (const k of kids.flat()) { if (k === undefined || k === null || k === false || k === "") continue; el.append(k.nodeType === 1 ? k : document.createTextNode(String(k))); } };
+let versions = [{ runner: "mac", image: "claude-code", version: "1" }], base = "", sent = null, page;
+const api = async (method, path, body) => {
+  if (method === "PUT") { sent = body; return {}; }
+  if (method === "POST") return {};
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, base, agents: [], versions }] };
+  if (path === "/api/runners") return [];
+  if (path.startsWith("/api/harness-registry/")) return { version: "1", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected " + method + " " + path);
+};
+const ui = { h, api, set: (el, ...k) => { el.replaceChildren(); append(el, k); }, show: (...k) => { page = k.flat().find((x) => x && x.tagName === "section"); }, say: () => {}, fail: (e) => { throw e; } };
+const open = async () => { await harnessPage(ui, "claude-code"); await settle(); return walk(page, (c) => c.tagName === "select" && walk(c, (o) => o.textContent === "Wolfi (glibc)").length)[0]; };
+if (await open()) throw new Error("a choice nobody has is offered");
+versions = [...versions, { runner: "both", image: "claude-code", version: "1" }, { runner: "both", image: "claude-code-wolfi", version: "1" }];
+const sel = await open();
+if (!sel) throw new Error("the base cannot be chosen");
+sel.value = "wolfi"; for (const f of sel.listeners.change) f({});
+if (!page.textContent.includes("Not on mac:") || page.textContent.includes("Not on mac, both")) throw new Error("the runner without it is not named: " + page.textContent);
+walk(page, (c) => c.tagName === "button" && c.textContent === "Save")[0].click();
+await settle();
+if (!sent || sent.base !== "wolfi" || sent.thinkingTokens !== 8000) throw new Error("saved " + JSON.stringify(sent));
+versions = versions.slice(0, 1); base = "wolfi";
+if (!(await open())) throw new Error("a base that is set but gone everywhere cannot be taken back");
 console.log("OK");
 `, map[string]string{"HARNESSES_JS": "harnesses.js"})
 }

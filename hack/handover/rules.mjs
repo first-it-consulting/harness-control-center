@@ -76,6 +76,7 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
       "run-mcp": RUN_WRITES,
       "base-add": [CATALOG_UPDATE],
       "run-wolfi": RUN_WRITES,
+      "base-default": [...RUN_WRITES, "PUT ^/api/harness-catalog/claude-code$"],
       "base-remove": ["DELETE ^/api/runners/" + runner + "/images/claude-code-wolfi$"],
       "versions-rebuild": [CATALOG_UPDATE],
       // Only a runner named as sshRunner, and only with --ssh-update.

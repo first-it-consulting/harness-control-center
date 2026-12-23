@@ -68,6 +68,10 @@ type HarnessDefaults struct {
 	// spec.EffortLevels. Empty means the runtime decides. It is the
 	// model's, so it reaches a harness with no model nowhere.
 	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
+	// Base is the base a harness's agents run on by default, one of
+	// spec.Bases (ADR-0035). Empty means the one every runner has. An agent
+	// that names a base keeps it, the default one too.
+	Base string `yaml:"base,omitempty" json:"base,omitempty"`
 }
 
 // HarnessCatalog is harnesses.yaml: the per-harness defaults.
@@ -110,6 +114,9 @@ func (c HarnessCatalog) Validate() error {
 		}
 		if e := d.Effort; e != "" && !slices.Contains(spec.EffortLevels, e) {
 			add("%s: effort must be one of %s", what, strings.Join(spec.EffortLevels, ", "))
+		}
+		if d.Base != "" && !slices.Contains(spec.Bases, d.Base) {
+			add("%s: base must be one of %s", what, strings.Join(spec.Bases, ", "))
 		}
 	}
 	return errors.Join(errs...)
@@ -200,6 +207,10 @@ func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
 			set = true
 		}
 	}
+	if b := defaultBase(h.Spec.Sandbox.Image, h.Spec.Sandbox.Base, h.Spec.Runtime, d); b != "" {
+		h.Spec.Sandbox.Base = b
+		set = true
+	}
 	m := h.Spec.Model
 	if m == nil {
 		return set
@@ -233,6 +244,41 @@ func resolveHarnessDefaults(h *spec.Harness, cat HarnessCatalog) bool {
 		set = true
 	}
 	return set
+}
+
+// defaultBase is the base the catalogue gives an agent that names none, or ""
+// when it gives nothing: the default is the one every runner has, the agent
+// chose for itself (the default one is a choice too), or it runs in an image
+// that is not the harness's own.
+func defaultBase(image, base, runtime string, d HarnessDefaults) string {
+	if base != "" || image != runtime || d.Base == spec.BaseAlpine || !slices.Contains(spec.Bases, d.Base) {
+		return ""
+	}
+	return d.Base
+}
+
+// agentEntries lists the library with the image each agent boots: the catalogue's
+// base is not in an agent's file, and a page that reads the version off the
+// image would name the wrong one.
+func (s *Server) agentEntries() ([]Entry, error) {
+	list, err := s.lib.List()
+	if err != nil {
+		return nil, err
+	}
+	s.harnessMu.Lock()
+	cat, err := s.loadHarnessCatalog()
+	s.harnessMu.Unlock()
+	if err != nil {
+		return list, nil // a run falls back to the built-in defaults, which name no base
+	}
+	for i, e := range list {
+		if d, ok := cat.Defaults(e.Runtime); ok {
+			if b := defaultBase(e.Image, e.base, e.Runtime, d); b != "" {
+				list[i].Image = spec.ImageFor(e.Image, b)
+			}
+		}
+	}
+	return list, nil
 }
 
 // capFrom is one catalogue lever as a cap to apply: 0 (no cap), a negative
@@ -334,6 +380,7 @@ type harnessCatalogView struct {
 	MaxOutputTokens int                  `json:"maxOutputTokens"`
 	MaxTurns        int                  `json:"maxTurns"`
 	Effort          string               `json:"effort"`
+	Base            string               `json:"base"`
 	AgentList       []harnessAgentView   `json:"agents"`
 	Versions        []harnessVersionView `json:"versions"`
 }
@@ -454,6 +501,7 @@ func (s *Server) harnessCatalogViews(ctx context.Context, cat HarnessCatalog) []
 			MaxOutputTokens: outCap,
 			MaxTurns:        turns,
 			Effort:          d.Effort,
+			Base:            d.Base,
 			AgentList:       alist,
 			Versions:        vs,
 		}

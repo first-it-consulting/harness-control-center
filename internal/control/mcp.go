@@ -199,7 +199,7 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 	case "list_approvals":
 		v = s.mcpEach(ctx, func(ctx context.Context, c *runnerd.Client) (any, error) { return c.Approvals(ctx) })
 	case "list_harnesses":
-		v, err = s.lib.List()
+		v, err = s.agentEntries()
 	case "explain_harness":
 		v, err = s.mcpExplain(a)
 	}
