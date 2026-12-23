@@ -1093,7 +1093,7 @@ step("model-trouble", async () => {
     const id = (await startRun("handover-trouble")).id;
     const seen = await until(async () => ((await visibleText("main")).match(/The model server answered 503[^\n]*/) || [])[0], 60000, 300);
     if (!seen) bad.push("while the model answers 503 the page says nothing (it was asked " + fakeSrv.hits + " times)");
-    else if (!/\d+ times?/.test(seen) || !/since \d\d:\d\d/.test(seen) || !/keeps trying/.test(seen)) bad.push("the line lacks how often, since when or what happens next: " + seen);
+    else if (!/\d+ times?/.test(seen) || !/since \d{1,2}:\d\d/.test(seen) || !/keeps trying/.test(seen)) bad.push("the line lacks how often, since when or what happens next: " + seen);
     files.push(await shot(b, dir, "model-trouble"));
     // The same line on a phone, where the side column is hidden.
     await b.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });

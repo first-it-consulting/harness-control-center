@@ -284,7 +284,7 @@ try {
     // you are.
     "#/agent/smoke-agent-7": { h1: "smoke-agent-7",            crumb: "smoke-agent-7",      agentRow: true },
     "#/runs":                { h1: "Runs",                     crumb: "Runs",               nav: "runs",        empty: "No runs match this list." },
-    "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedule matches this list." },
+    "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedules yet." },
     "#/runners":             { h1: "Runners",                  crumb: "Runners",            nav: "runners",     rows: 3 },
     "#/runner/smoke-runner": { h1: "smoke-runner",             crumb: "smoke-runner",       nav: "runners",     text: "smoke-runner" },
     "#/models":              { h1: "Models",                   crumb: "Models",             nav: "models",      row: "smoke-conn" },
