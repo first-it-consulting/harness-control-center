@@ -1,8 +1,8 @@
 // streamrows.js - reading a console that holds Claude Code's stream-json.
 //
 // A session run's stdout is Claude Code's stream-json. The live conversation
-// reads it from the runner's session log; after a runner restart that log is
-// gone, but the sandbox console still holds every line. This module reads the
+// reads it from the runner's session log; a run from before that log was
+// stored has none, but the sandbox console still holds every line. This module reads the
 // console the way the live conversation reads it - the agent's words and its
 // tool rows - so a restored run's page shows the conversation instead of a
 // wall of JSON. It never parses a line as HTML: the text is only ever put on

@@ -125,6 +125,7 @@ func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (san
 		Console:       ConsoleFunc(state, log),
 		Results:       ResultsFunc(state),
 		Store:         NewFileStore(state, log),
+		SessionStore:  NewFileStore(state, log),
 		ScheduleStore: NewFileStore(state, log),
 		LastContact:   NewFileStore(state, log).LoadContact(),
 		SaveContact:   NewFileStore(state, log).SaveContact,

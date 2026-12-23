@@ -117,6 +117,73 @@ func (s *FileStore) Delete(id string) error {
 	return os.RemoveAll(dir)
 }
 
+var _ runner.SessionStore = (*FileStore)(nil)
+
+func (s *FileStore) sessionPath(id string) (string, error) {
+	dir, err := s.jobDir(id)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "session.jsonl"), nil
+}
+
+// AppendSession implements runner.SessionStore. It never creates the job's
+// directory: a job that was deleted must not come back as a stray file. A
+// line the previous process left half written is ended first, so it costs
+// itself and not the line after it.
+func (s *FileStore) AppendSession(id string, lines []byte) error {
+	p, err := s.sessionPath(id)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // path built from a validated id
+	if err != nil {
+		return err
+	}
+	err = func() error {
+		fi, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if n := fi.Size(); n > 0 {
+			var last [1]byte
+			if _, err := f.ReadAt(last[:], n-1); err != nil {
+				return err
+			}
+			if last[0] != '\n' {
+				lines = append([]byte("\n"), lines...)
+			}
+		}
+		_, err = f.Write(lines)
+		return err
+	}()
+	return errors.Join(err, f.Close())
+}
+
+// HasSession implements runner.SessionStore.
+func (s *FileStore) HasSession(id string) bool {
+	p, err := s.sessionPath(id)
+	if err != nil {
+		return false
+	}
+	fi, err := os.Lstat(p)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// ReadSession implements runner.SessionStore.
+func (s *FileStore) ReadSession(id string) ([]byte, error) {
+	p, err := s.sessionPath(id)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(p) //nolint:gosec // path built from a validated id
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, runner.MaxSessionBytes))
+}
+
 // PruneOrphans deletes job directories without a record (left by
 // versions that did not store jobs, or by a crash before the first
 // save) once they have not changed for maxAge.

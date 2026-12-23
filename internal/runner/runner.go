@@ -163,6 +163,10 @@ type Config struct {
 	// history survives a restart. Jobs that were not finished when the
 	// runner stopped are marked failed on load.
 	Store Store
+	// SessionStore, if set, keeps the conversations of live sessions, so
+	// they can be read after a restart (ADR-0022). Without it they are
+	// lost with the process.
+	SessionStore SessionStore
 	// Recover, if set, is called once with those unfinished jobs' IDs, to
 	// clean up whatever their sandboxes left behind.
 	Recover func(ctx context.Context, ids []string) error
@@ -245,6 +249,9 @@ type job struct {
 	// session is a live session's conversation (ADR-0022); nil unless the
 	// harness opted in. Everything below it is guarded by r.mu.
 	session *sessionLog
+	// stored marks a session of an earlier runner process: it is over, and
+	// its conversation is read from the SessionStore when somebody asks.
+	stored bool
 	// inbox holds messages written while the agent works, until the guest
 	// picks them up; notify wakes a long-poll.
 	inbox  []string
@@ -279,6 +286,8 @@ type Runner struct {
 	pricing map[string]budget.Price
 	priceMu sync.RWMutex
 	wg      sync.WaitGroup // one per job not yet terminal
+	// sessions stores conversations; nil without a SessionStore.
+	sessions *sessionWriter
 	// indexes holds the mirror indexes this runner has verified, so a job
 	// and a search do not each pull the mirror's whole package list.
 	indexes *toolIndexes
@@ -423,6 +432,9 @@ func New(cfg Config) (*Runner, error) {
 		r.updateEvents = loadUpdateEvents(cfg.UpdateEventsFile)
 	}
 	r.readHarnessStamps()
+	if cfg.SessionStore != nil {
+		r.sessions = newSessionWriter(cfg.SessionStore, cfg.Log)
+	}
 	go r.scheduler()
 	return r, nil
 }
@@ -436,26 +448,33 @@ func (r *Runner) load() error {
 		return fmt.Errorf("runner: load jobs: %w", err)
 	}
 	var unfinished []string
+	st := r.cfg.SessionStore
 	for _, sj := range jobs {
 		if sandbox.ValidateID(sj.ID) != nil || r.jobs[sj.ID] != nil {
 			continue
 		}
+		// Only a conversation that was stored can be read again. Without
+		// one (a job from before they were stored, or an agent that never
+		// spoke) the job is no longer a session, and the wire must not
+		// advertise one - or the page would open a session view and fetch
+		// a conversation that answers 404. It reads the console instead.
+		stored := sj.Session && st != nil && st.HasSession(sj.ID)
 		if !sj.State.Terminal() {
+			if stored {
+				if err := closeStoredSession(st, sj.ID, r.cfg.Now()); err != nil {
+					r.cfg.Log.Error("session conversation not closed", "job", sj.ID, "err", err)
+				}
+			}
 			unfinished = append(unfinished, sj.ID)
 			sj.Error = fmt.Sprintf("the runner stopped while the job was %s", sj.State)
 			sj.State = StateFailed
 			sj.Finished = r.cfg.Now()
 			r.save(sj)
 		}
-		// A restored job's conversation is not kept: the session log lives in
-		// memory and died with the previous process. The job is therefore no
-		// longer a session anyone can read or write, and the wire must not
-		// advertise one - or the page would open a session view and fetch a
-		// conversation that answers 404.
-		sj.Session = false
+		sj.Session = stored
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		j := &job{Job: sj, ctx: ctx, cancel: cancel}
+		j := &job{Job: sj, ctx: ctx, cancel: cancel, stored: stored}
 		// The detailed event history is not kept: one event stands for it.
 		j.history = []Event{{JobID: sj.ID, Harness: sj.Harness, To: sj.State, At: sj.Finished, Message: sj.Error}}
 		r.jobs[sj.ID] = j
@@ -925,6 +944,9 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	if h.Spec.Session != nil {
 		// The session masks exactly what the console masks (ADR-0020).
 		j.session = newSessionLog(masked)
+		if w := r.sessions; w != nil {
+			j.session.sink = func(line []byte) { w.add(id, line) }
+		}
 		j.notify = make(chan struct{}, 1)
 	}
 	if diskMiB > 0 {
@@ -1201,6 +1223,9 @@ func (r *Runner) Prune(maxJobs int, maxAge time.Duration) []string {
 		}
 	}
 	r.mu.Unlock()
+	if r.sessions != nil {
+		r.sessions.forget(pruned) // no line may land in a directory being removed
+	}
 	if r.cfg.Store != nil {
 		for _, id := range pruned {
 			if err := r.cfg.Store.Delete(id); err != nil {
@@ -1278,6 +1303,10 @@ func (r *Runner) Resume() {
 	r.mu.Unlock()
 }
 
+// sessionCloseWait bounds how long a shutdown waits for the last lines of
+// the conversations to reach the disk.
+const sessionCloseWait = 5 * time.Second
+
 // Shutdown stops all jobs, refuses new ones and waits for every job to
 // finish (or ctx to end).
 func (r *Runner) Shutdown(ctx context.Context) error {
@@ -1293,6 +1322,11 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 	// continue when the runner starts again.
 	r.mu.Lock()
 	r.killed = true
+	for _, j := range r.jobs {
+		if j.session != nil && !j.State.Terminal() {
+			j.session.closing(stoppedNotice)
+		}
+	}
 	r.cancelQueuedLocked(func(*job) bool { return true }, "cancelled: the runner is shutting down")
 	cancel := r.cancelRoot
 	r.root, r.cancelRoot = context.WithCancel(context.Background())
@@ -1300,6 +1334,9 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 	cancel()
 	done := make(chan struct{})
 	go func() { r.wg.Wait(); close(done) }()
+	if r.sessions != nil {
+		defer r.sessions.close(sessionCloseWait)
+	}
 	select {
 	case <-done:
 		return nil

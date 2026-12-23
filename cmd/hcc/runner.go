@@ -246,6 +246,7 @@ func serve(configPath string, log *slog.Logger) error {
 		ReadResults:         runnerd.OpenResultsFunc(cfg.StateDir),
 		MaxDiskMiB:          cfg.MaxDiskMiB,
 		Store:               store,
+		SessionStore:        store,
 		Recover:             recoverVMs,
 		Log:                 log,
 		ScheduleStore:       store,

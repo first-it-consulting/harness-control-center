@@ -75,6 +75,7 @@ func TestActivityWatcherRealRunner(t *testing.T) {
 		Console:       runnerd.ConsoleFunc(state, log),
 		Results:       runnerd.ResultsFunc(state),
 		Store:         runnerd.NewFileStore(state, log),
+		SessionStore:  runnerd.NewFileStore(state, log),
 		ScheduleStore: runnerd.NewFileStore(state, log),
 		LastContact:   runnerd.NewFileStore(state, log).LoadContact(),
 		SaveContact:   runnerd.NewFileStore(state, log).SaveContact,

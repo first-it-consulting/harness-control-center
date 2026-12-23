@@ -3,8 +3,10 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -280,15 +282,25 @@ func notifySession(j *job) {
 // people came back to read.
 func (r *Runner) SessionEvents(id string, after int64) ([]SessionEvent, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	j := r.jobs[id]
 	if j == nil {
+		r.mu.Unlock()
 		return nil, ErrNotFound
 	}
-	if j.session == nil {
+	log, stored := j.session, j.stored
+	r.mu.Unlock()
+	switch {
+	case log != nil:
+		return log.since(after), nil
+	case !stored:
 		return nil, ErrNotSession
 	}
-	return j.session.since(after), nil
+	// Read without the runner's lock: this one is on the disk.
+	evs, err := readStoredSession(r.cfg.SessionStore, id)
+	if err != nil {
+		return nil, fmt.Errorf("runner: the stored conversation cannot be read: %w", err)
+	}
+	return slices.DeleteFunc(evs, func(e SessionEvent) bool { return e.Seq <= after }), nil
 }
 
 // SendMessage records a message from a person (or, later, a supervisor) and
@@ -308,7 +320,7 @@ func (r *Runner) SendMessage(id, author, text string) error {
 	if j == nil {
 		return ErrNotFound
 	}
-	if j.session == nil {
+	if j.session == nil && !j.stored {
 		return ErrNotSession
 	}
 	if j.State.Terminal() {
@@ -329,7 +341,7 @@ func (r *Runner) EndSession(id string) error {
 	case j == nil:
 		r.mu.Unlock()
 		return ErrNotFound
-	case j.session == nil:
+	case j.session == nil && !j.stored:
 		r.mu.Unlock()
 		return ErrNotSession
 	case j.State.Terminal():
@@ -340,6 +352,3 @@ func (r *Runner) EndSession(id string) error {
 	r.endSession(id)
 	return nil
 }
-
-// The session log lives in the runner's memory, like the console does for
-// jobs without one; it is lost when the runner restarts (ADR-0022).

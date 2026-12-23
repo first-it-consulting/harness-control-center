@@ -154,6 +154,7 @@ func startProbeDaemon(t *testing.T, mcpPlugins runner.MCPPlugins, egress func(ru
 		Console:       ConsoleFunc(state, log),
 		Results:       ResultsFunc(state),
 		Store:         NewFileStore(state, log),
+		SessionStore:  NewFileStore(state, log),
 		ScheduleStore: NewFileStore(state, log),
 		LastContact:   NewFileStore(state, log).LoadContact(),
 		SaveContact:   NewFileStore(state, log).SaveContact,
