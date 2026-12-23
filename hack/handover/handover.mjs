@@ -145,7 +145,7 @@ const pageText = () => evalJS("document.body.innerText");
 
 // putAgent saves one throwaway harness from the base QA shape. The model
 // block mirrors what the person's working agents use.
-const putAgent = async (name, { port = cfg.modelPort, credential = cfg.modelCredential, spec = [], perms = [], modelLines = [], egress = [], prompt } = {}) => {
+const putAgent = async (name, { port = cfg.modelPort, credential = cfg.modelCredential, spec = [], perms = [], modelLines = [], egress = [], sandbox = [], prompt } = {}) => {
   // Only throwaway agents: the run must never create or overwrite one the
   // person actually uses.
   if (!name.startsWith("handover-")) throw new Error("refusing to save a non-throwaway agent: " + name);
@@ -153,7 +153,7 @@ const putAgent = async (name, { port = cfg.modelPort, credential = cfg.modelCred
     "apiVersion: hcc/v1alpha1", "kind: Harness", "metadata:", "  name: " + name,
     "spec:", "  runtime: claude-code", "  prompt: " + JSON.stringify(prompt || "Write a haiku about a quiet machine."),
     "  target: local", "  model:", "    name: " + cfg.model, "    endpoint: " + cfg.modelEndpoint.replace(/:\d+$/, ":" + port),
-    "    local: true", ...modelLines, "  sandbox:", "    image: claude-code", "  permissions:", "    network:",
+    "    local: true", ...modelLines, "  sandbox:", "    image: claude-code", ...sandbox, "  permissions:", "    network:",
     "      egress:", "        - host: " + cfg.modelHost, "          ports: [" + port + "]",
     ...egress.flatMap((e) => ["        - host: " + e.host, "          ports: [" + e.port + "]"]),
     "      allowPrivateNetworks: true", "    credentials:", "      - " + credential,
@@ -810,6 +810,53 @@ step("run-tools", async () => {
   const extra = line ? ["the tools did not install: " + line.slice(0, 200)] : [];
   if (line && !/tools could not be installed/i.test(r.page)) extra.push("and the page does not say so: " + (r.job.error || "no reason"));
   return verdictOf(r, { want: [/\b42\b/, /curl \d+\.\d+/], extra });
+});
+
+step("base-add", async () => {
+  // The second base (ADR-0035), added the way a person does it: from the
+  // runner's row, through the question, to a second row that is ready.
+  if (!flags.has("slow")) return { verdict: "SKIPPED", detail: "no --slow (a build takes minutes)" };
+  const bad = [], WOLFI = "claude-code-wolfi";
+  const info = async () => JSON.parse((await api("GET", "/api/runners/" + encodeURIComponent(RUNNER))).body).status || {};
+  const before = await info();
+  if ((before.images || []).includes(WOLFI)) return { verdict: "SKIPPED", detail: RUNNER + " has it already" };
+  await goto("#/harnesses/claude-code/versions", 4000);
+  const rowOf = (base) => `[...document.querySelectorAll("main table tr")].find((x) => x.getClientRects().length && x.innerText.trim().startsWith(${JSON.stringify(RUNNER)}) && x.innerText.includes("Wolfi (glibc)") === ${base})`;
+  await evalJS(`(() => { const r = ${rowOf(false)}; const m = r && [...r.querySelectorAll("button")].find((x) => (x.getAttribute("aria-label") || "").startsWith("More for")); if (m) m.click(); return true; })()`);
+  await sleep(300);
+  if (!(await evalJS(`(() => { const x = [...document.querySelectorAll(".row-menu-item")].find((e) => e.textContent.trim().startsWith("Add Wolfi (glibc)")); if (!x || x.disabled) return false; x.click(); return true; })()`))) return { verdict: "FAIL", detail: "the row's menu does not offer the base" };
+  const q = (await until(dialogText, 5000)) || "";
+  if (!/no agent changes until you choose it/.test(q)) bad.push("the question does not say what adding does: " + q.slice(0, 200));
+  const s0 = await shot(b, dir, "base-question");
+  await clickIn("dialog[open]", "Add it");
+  const row = () => evalJS(`(() => { const r = ${rowOf(true)}; return r ? r.innerText.replace(/\\s+/g, " ").trim() : ""; })()`);
+  if (!(await until(async () => /building/.test(await row()), 10000))) bad.push("the build is not to be seen: " + (await row()) + " " + (await toast()));
+  const s1 = await shot(b, dir, "base-building");
+  if (!(await until(async () => { const t = await row(); return t && !/building|waiting/.test(t); }, 45 * 60000, 3000))) bad.push("it did not end in 45 minutes");
+  await sleep(2500);
+  const t = await row(), after = await info();
+  if (!/ready/.test(t)) bad.push("the row reads: " + t);
+  if (!(after.images || []).includes(WOLFI)) bad.push("the runner does not report the image");
+  const v = (x) => (((x.harnesses || {})["claude-code"] || [{}])[0]).version;
+  if (v(before) !== v(after)) bad.push("the default image moved from " + v(before) + " to " + v(after));
+  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "a second image beside the first, without a restart", files: [s0, s1, await shot(b, dir, "base-added")] };
+});
+
+step("run-wolfi", async () => {
+  // An agent on glibc, with a tool of that base: Python says which C library
+  // it runs on, and no other image can say this one.
+  const st = JSON.parse((await api("GET", "/api/runners/" + encodeURIComponent(RUNNER))).body).status || {};
+  if (!(st.images || []).includes("claude-code-wolfi")) return { verdict: "SKIPPED", detail: RUNNER + " has no Wolfi image (base-add makes one)" };
+  await putAgent("handover-wolfi", { sandbox: ["    base: wolfi"], perms: ["tools:", "  install: [python3]"],
+    prompt: "Use the Bash tool to run exactly: python3 -c \"import platform; print(platform.libc_ver()[0].upper(), 6*7)\" . Report exactly what it printed." });
+  const extra = [];
+  await goto("#/agent/handover-wolfi/settings", 3500);
+  const chosen = await evalJS(`(() => { const x = document.querySelector('main select[name="spec.sandbox.base"]'); return x && x.getClientRects().length ? x.options[x.selectedIndex].textContent : ""; })()`);
+  if (chosen !== "Wolfi (glibc)") extra.push("the form shows the base as \"" + chosen + "\"");
+  const r = await runToEnd("handover-wolfi");
+  const line = r.console.split("\n").find((l) => l.startsWith("HCC-TOOLS-ERROR"));
+  if (line) extra.push("the tools did not install: " + line.slice(0, 200));
+  return verdictOf(r, { want: [/GLIBC 42/], extra });
 });
 
 step("run-effort", async () => {

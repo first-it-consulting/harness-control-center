@@ -74,6 +74,8 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
       "run-session": RUN_WRITES,
       "run-schedule": RUN_WRITES,
       "run-mcp": RUN_WRITES,
+      "base-add": [CATALOG_UPDATE],
+      "run-wolfi": RUN_WRITES,
       "versions-rebuild": [CATALOG_UPDATE],
       // Only a runner named as sshRunner, and only with --ssh-update.
       "versions-ssh": [CATALOG_UPDATE],

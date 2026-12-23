@@ -62,6 +62,16 @@ How hard the program reasons per answer. Three ways in, one on the wire:
   `Error: Reached max turns (N)`, which images built before still do: the
   runner and the page read both.
 
+## Bases
+
+- Two npm packages carry the program: `claude-code-linux-<arch>-musl` for
+  Alpine and `claude-code-linux-<arch>`, linked against glibc, for Wolfi
+  (`spec.sandbox.base: wolfi`, ADR-0035). They have the same version and
+  different checksums.
+- *2.1.353*: both start with the same init and give the same stream-json. The
+  image is called `claude-code-wolfi` and is built on a runner when its owner
+  adds it (Harnesses, Claude Code, Versions).
+
 ## What hcc sets today
 
 `deploy/images/common.sh` and `deploy/images/claude-code/init`:
