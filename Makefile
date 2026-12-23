@@ -13,7 +13,9 @@ build:
 	$(GO) build -trimpath -ldflags "$(VERSION_FLAGS)" -o bin/hcc ./cmd/hcc
 ifeq ($(shell uname -s),Darwin)
 	# Ad-hoc signature with the virtualization entitlement (ADR-0016).
-	codesign --force --sign - --entitlements hack/vz/entitlements.plist bin/hcc
+	# A name of its own that stays: without one codesign makes a new one from
+	# each build's bytes, and macOS then sees another program every time.
+	codesign --force --sign - --identifier io.github.first-it-consulting.hcc --entitlements hack/vz/entitlements.plist bin/hcc
 endif
 
 test:

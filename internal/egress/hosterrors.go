@@ -2,12 +2,27 @@ package egress
 
 import (
 	"context"
+	"errors"
+	"net/netip"
 	"sort"
+	"syscall"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
+
+// connectKind names a connection that could not be made. On macOS a program
+// that may not use the local network gets "no route to host" for every address
+// in it, while other programs reach the same address: that is a switch in the
+// system's settings, and only this name of its own lets the page say so. It is
+// a guess (a machine that is off looks the same), so the page words it as one.
+func connectKind(goos string, err error, addr netip.Addr) string {
+	if goos == "darwin" && errors.Is(err, syscall.EHOSTUNREACH) && addr.Unmap().IsPrivate() {
+		return "local-network"
+	}
+	return "connect"
+}
 
 // maxHostErr caps how many hosts carry a streak, so a wildcard egress
 // (*.example.com) an agent can fail on endlessly cannot grow the map without
@@ -23,8 +38,8 @@ const maxHostErr = 32
 // run), not history.
 //
 // Code is the HTTP status for a status streak, or 0 for a connect/TLS failure,
-// which has no status. Kind is "" for a status, or "connect"/"tls" for a
-// failure. Count is how many times since Since, and Since is when the streak
+// which has no status. Kind is "" for a status, or "connect", "local-network"
+// (connectKind), "dns" or "tls" for a failure. Count is how many times since Since, and Since is when the streak
 // began.
 type HostError struct {
 	Host  string    `json:"host"`

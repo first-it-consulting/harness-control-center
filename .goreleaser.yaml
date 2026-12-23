@@ -52,7 +52,7 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     hooks:
       post:
-        - cmd: codesign --force --sign - --entitlements hack/vz/entitlements.plist "{{ .Path }}"
+        - cmd: codesign --force --sign - --identifier io.github.first-it-consulting.hcc --entitlements hack/vz/entitlements.plist "{{ .Path }}"
 
   # The runner's only root-side code; Linux only.
   - id: hcc-helper

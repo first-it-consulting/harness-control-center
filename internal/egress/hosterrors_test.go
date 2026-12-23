@@ -3,7 +3,11 @@ package egress
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -137,5 +141,27 @@ func TestHostErrorHostNameIsNeutralised(t *testing.T) {
 	}
 	if strings.ContainsRune(he[0].Host, 0x1b) {
 		t.Errorf("an escape survived into the host name: %q", he[0].Host)
+	}
+}
+
+// Only macOS, only "no route to host", only an address in a private network:
+// everywhere else that switch does not exist and naming it would mislead.
+func TestConnectKind(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	noRoute := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)}
+	for _, tt := range []struct {
+		goos, addr string
+		err        error
+		want       string
+	}{
+		{"darwin", "10.0.0.9", noRoute, "local-network"},
+		{"darwin", "::ffff:192.168.1.9", fmt.Errorf("upstream: %w", noRoute), "local-network"},
+		{"darwin", "10.0.0.9", refused, "connect"},
+		{"darwin", "203.0.113.9", noRoute, "connect"},
+		{"linux", "10.0.0.9", noRoute, "connect"},
+	} {
+		if got := connectKind(tt.goos, tt.err, netip.MustParseAddr(tt.addr)); got != tt.want {
+			t.Errorf("%s %s %v: %q, want %q", tt.goos, tt.addr, tt.err, got, tt.want)
+		}
 	}
 }

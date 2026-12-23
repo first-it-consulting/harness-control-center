@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -261,7 +262,7 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	upstream, err := p.Dial(dctx, netip.AddrPortFrom(target, uint16(port)))
 	cancel()
 	if err != nil {
-		p.noteFailure(ctx, host, "connect")
+		p.noteFailure(ctx, host, connectKind(runtime.GOOS, err, target))
 		p.refuse(conn, http.StatusBadGateway, "cannot connect", host, port, RuleConnect, err)
 		return
 	}

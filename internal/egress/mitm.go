@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -140,7 +141,7 @@ func (b *broker) transport() *http.Transport {
 			// Always the checked address, whatever the request said.
 			raw, err := b.p.Dial(ctx, netip.AddrPortFrom(b.target, uint16(b.port))) //nolint:gosec // port is within 1..65535
 			if err != nil {
-				b.p.noteFailure(ctx, b.host, "connect")
+				b.p.noteFailure(ctx, b.host, connectKind(runtime.GOOS, err, b.target))
 				return nil, err
 			}
 			tc := tls.Client(raw, &tls.Config{
@@ -286,7 +287,7 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 
 		resp, err := metered.RoundTrip(out)
 		if err != nil {
-			p.noteFailure(ctx, host, "connect")
+			p.noteFailure(ctx, host, connectKind(runtime.GOOS, err, target))
 			p.refuse(conn, http.StatusBadGateway, "upstream request failed", host, port, RuleConnect, err)
 			return
 		}

@@ -27,6 +27,8 @@ if (!other[0].includes("server at search.example") || !other[0].includes("server
 if (!other[0].includes("until the run ended")) throw new Error("a finished run must not say keeps trying: " + other[0]);
 
 // A connect failure has no status: it says what could not happen, singular.
+const lan = hostErrorSentences([{ host: "nas.lan.example", kind: "local-network", count: 8 }], true)[0];
+if (!lan.includes("could not be reached 8 times; the agent keeps trying. If other programs") || !lan.includes("Local Network")) throw new Error("the switch in macOS is not named: " + lan);
 const down = hostErrorSentences([{ host: "api.model", kind: "connect", count: 2, model: true }], true);
 if (!down[0].includes("could not be reached") || !down[0].includes("2 times")) {
   throw new Error("a connect failure is wrong: " + down[0]);

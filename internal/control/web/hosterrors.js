@@ -23,8 +23,16 @@ const PHRASE = {
 // A failure with no status: what the connection could not do.
 const KIND = {
   connect: "could not be reached",
+  "local-network": "could not be reached",
   tls: "the secure connection failed",
   dns: "could not be resolved",
+};
+
+// What the person can do about it, where there is something. macOS asks once
+// whether a program may use the local network and keeps its answer in the
+// settings; a runner in the background has nobody to ask.
+const HELP = {
+  "local-network": " If other programs on this Mac reach it, macOS is keeping hcc out of your local network: allow hcc in System Settings, Privacy & Security, Local Network.",
 };
 
 function times(n) { return n + (n === 1 ? " time" : " times"); }
@@ -47,6 +55,6 @@ export function hostErrorSentences(errors, running) {
     const since = clock(e.since);
     const tail = running ? "; the agent keeps trying." : ", until the run ended.";
     return "The " + who + " " + what + " " + times(e.count || 1) +
-      (since ? " since " + since : "") + tail;
+      (since ? " since " + since : "") + tail + (HELP[e.kind] || "");
   });
 }
