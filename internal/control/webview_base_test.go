@@ -141,3 +141,59 @@ if (!(await open(["base", "claude-code"], "wolfi")) || !page.textContent.include
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
 }
+
+// A base goes again from its own row, after a question that names the agents on
+// it; and the older versions of two bases on one runner are told apart.
+func TestVersionsRemoveABase(t *testing.T) {
+	runViewTest(t, `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+globalThis.location = { hash: "" };
+const walk = (el, f, out = []) => { for (const c of el.childNodes || []) { if (f(c)) out.push(c); walk(c, f, out); } return out; };
+const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)); };
+const append = (el, kids) => { for (const k of kids.flat()) { if (k === undefined || k === null || k === false || k === "") continue; el.append(k.nodeType === 1 ? k : document.createTextNode(String(k))); } };
+let images = ["claude-code", "claude-code-wolfi"];
+const sent = [], said = [];
+const api = async (method, path) => {
+  if (method === "DELETE") { sent.push(path); images = ["claude-code"]; return { freed: 1500000000 }; }
+  if (method === "POST") return {};
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 0, agents: [], versions: images.map((image) => ({ runner: "mac", image, version: "2.1.354", prev: image === "claude-code" ? "2.1.340" : "2.1.350" })) }] };
+  if (path === "/api/runners") return [{ name: "mac", status: { target: "local", images, removableImages: images.slice(1) } }];
+  if (path === "/api/harnesses") return [{ name: "glibc-agent", image: "claude-code-wolfi" }, { name: "plain", image: "claude-code" }];
+  if (path.endsWith("/kept")) return [{ version: "2.1.354", current: true, size: 1 }, { version: path.includes("wolfi") ? "2.1.350" : "2.1.340", size: 1000, builtAt: "2026-12-20T10:00:00Z" }];
+  if (path.startsWith("/api/harness-registry/")) return { version: "2.1.354", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected " + method + " " + path);
+};
+let page;
+const ui = { h, api, set: (el, ...k) => { el.replaceChildren(); append(el, k); }, show: (...k) => { page = k.flat().find((x) => x && x.tagName === "section"); }, say: (t) => said.push(t), fail: (e) => { throw e; } };
+await harnessPage(ui, "claude-code");
+await settle();
+
+const toggles = () => walk(page, (c) => c.tagName === "button" && c.textContent.includes("1 older version"));
+toggles()[0].click();
+await settle();
+if (!page.textContent.includes("2.1.340") || page.textContent.includes("2.1.350")) throw new Error("the first row opens the wrong versions: " + page.textContent);
+toggles()[1].click();
+await settle();
+if (!page.textContent.includes("2.1.340") || !page.textContent.includes("2.1.350")) throw new Error("the two rows do not keep their versions apart: " + page.textContent);
+
+const entry = () => walk(document.body, (c) => c.tagName === "button" && c.textContent.startsWith("Remove Wolfi (glibc)"));
+const menus = () => walk(page, (c) => c.tagName === "button" && String(c.getAttribute("aria-label") || "").startsWith("More for"));
+menus()[0].click();
+if (entry().length) throw new Error("the default image can be removed");
+menus()[0].click();
+let asked = "", answer = "Cancel";
+globalThis.onShowModal = (d) => { if (d.id !== "ask") return; asked = d.textContent; walk(d, (c) => c.tagName === "button" && c.textContent === answer)[0].click(); };
+for (const a of ["Cancel", "Remove it"]) {
+  answer = a;
+  menus()[1].click();
+  entry()[0].click();
+  await settle();
+  if (!asked.includes("The agent glibc-agent runs on it") || asked.includes("plain")) throw new Error("the question does not name who uses it: " + asked);
+  if (a === "Cancel" && sent.length) throw new Error("Cancel removes it");
+}
+if (sent.join() !== "/api/runners/mac/images/claude-code-wolfi") throw new Error("sent " + sent.join());
+if (walk(page, (c) => c.tagName === "tr" && c.textContent.includes("Wolfi")).length) throw new Error("the removed image is still in the table");
+if (!said.join().includes("free again")) throw new Error("nothing says that it is done: " + said.join());
+console.log("OK");
+`, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}

@@ -206,6 +206,33 @@ func TestSwapPutsANewImageInPlace(t *testing.T) {
 	}
 }
 
+// Removing a base deletes that image and the version beside it, and no name
+// leads anywhere else.
+func TestRemoveHarnessImage(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"claude-code", "claude-code-wolfi", "claude-code-wolfi.prev", "kernel"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, d, "f"), []byte("12345"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"claude-code", "kernel", "", "-wolfi", "../x-wolfi", "a/b-wolfi", "claude-code-wolfi.prev"} {
+		if _, err := RemoveHarnessImage(root, name); err == nil {
+			t.Errorf("%q was removed", name)
+		}
+	}
+	freed, err := RemoveHarnessImage(root, "claude-code-wolfi")
+	if err != nil || freed < 10 {
+		t.Errorf("freed %d, %v", freed, err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 2 {
+		t.Errorf("left: %v, %v", entries, err)
+	}
+}
+
 // The version and the integrity are validated before anything runs: the
 // script never sees free text.
 func TestBuildHarnessImageValidates(t *testing.T) {

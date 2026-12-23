@@ -605,19 +605,22 @@ export async function harnessPage(ui, name, tab0) {
     // row is opened and kept per runner, so the two-second poll never
     // re-asks. A runner that keeps no images over its API answers an error
     // and the row wears that instead of a list.
-    const keptOf = (v) => (page.kept || {})[v.runner];
-    const keptOpen = (v) => Boolean((page.openKept || {})[v.runner]);
+    // The answers are kept per image: a runner with two bases keeps older
+    // versions of both.
+    const keyOf = (v) => v.runner + " " + v.image;
+    const keptOf = (v) => (page.kept || {})[keyOf(v)];
+    const keptOpen = (v) => Boolean((page.openKept || {})[keyOf(v)]);
     const fetchKept = (v) => {
       page.kept = page.kept || {};
-      page.kept[v.runner] = { loading: true };
+      page.kept[keyOf(v)] = { loading: true };
       api("GET", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) + "/kept")
-        .then((list) => { page.kept[v.runner] = { list: list || [] }; paintVersions(); })
-        .catch((err) => { page.kept[v.runner] = { err: String((err && err.message) || err) }; paintVersions(); });
+        .then((list) => { page.kept[keyOf(v)] = { list: list || [] }; paintVersions(); })
+        .catch((err) => { page.kept[keyOf(v)] = { err: String((err && err.message) || err) }; paintVersions(); });
     };
     const toggleKept = (v) => {
       page.openKept = page.openKept || {};
-      page.openKept[v.runner] = !keptOpen(v);
-      if (page.openKept[v.runner] && !keptOf(v)) fetchKept(v);
+      page.openKept[keyOf(v)] = !keptOpen(v);
+      if (page.openKept[keyOf(v)] && !keptOf(v)) fetchKept(v);
       paintVersions();
     };
     const olderKept = (v) => {
@@ -632,8 +635,8 @@ export async function harnessPage(ui, name, tab0) {
           // so the toggle and the expanded line go at once. The runners
           // are re-read behind it, and the row wears what they say.
           page.openKept = page.openKept || {};
-          page.openKept[v.runner] = false;
-          delete (page.kept || {})[v.runner];
+          page.openKept[keyOf(v)] = false;
+          delete (page.kept || {})[keyOf(v)];
           const rows = (page.harness && page.harness.versions) || [];
           const row = rows.find((x) => x.runner === v.runner && x.image === v.image);
           if (row) row.prev = "";
@@ -671,9 +674,9 @@ export async function harnessPage(ui, name, tab0) {
       if (keptOf(v)) ask();
       else {
         page.kept = page.kept || {};
-        page.kept[v.runner] = { loading: true };
+        page.kept[keyOf(v)] = { loading: true };
         api("GET", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) + "/kept")
-          .then((list) => { page.kept[v.runner] = { list: list || [] }; ask(); })
+          .then((list) => { page.kept[keyOf(v)] = { list: list || [] }; ask(); })
           .catch((err) => say(String((err && err.message) || err)));
       }
     };
@@ -711,6 +714,32 @@ export async function harnessPage(ui, name, tab0) {
         [{ label: "Add it", primary: true }, { label: "Cancel" }],
         base.why + " The runner builds a second image beside the one it has: about 1 GB and some minutes. Running agents go on, and no agent changes until you choose it in its settings.");
       if (yes === "Add it") startUpdate(v.runner, "add", image);
+    };
+    const removable = (v) => (((runners.find((x) => x.name === v.runner) || {}).status || {}).removableImages || []).includes(v.image) && Boolean(baseOf(v.image));
+    // Removing asks with the names of the agents that run on it: they stay as
+    // they are and cannot start on this runner any more.
+    const confirmRemove = async (v) => {
+      const base = BASES[baseOf(v.image)];
+      const agents = (await api("GET", "/api/harnesses").catch(() => []))
+        .filter((a) => a.image === v.image).map((a) => a.name);
+      const yes = await askChoice("Remove " + base.name + " from " + v.runner + "?",
+        [{ label: "Remove it", danger: true }, { label: "Cancel", primary: true }],
+        "The runner deletes this image and its older version and frees their space. " +
+        (agents.length ? (agents.length === 1 ? "The agent " + agents[0] + " runs" : "The agents " + agents.join(", ") + " run") + " on it and will not start on this runner until you add it again or choose the default base."
+          : "No agent uses it."));
+      if (yes !== "Remove it") return;
+      try {
+        const got = await api("DELETE", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image));
+        const list = await api("GET", "/api/harness-catalog").catch(() => null);
+        const now = ((list && list.harnesses) || []).find((x) => x.name === page.name);
+        page.harness.versions = now ? now.versions : page.harness.versions.filter((x) => !(x.runner === v.runner && x.image === v.image));
+        page.runners = await api("GET", "/api/runners").catch(() => page.runners);
+        say(base.name + " is removed from " + v.runner + (got && got.freed ? "; " + humanSize(got.freed) + " are free again." : "."));
+        pick(tab, false);
+        paintVersions();
+      } catch (err) {
+        say(String((err && err.message) || err), true);
+      }
     };
     // beingAdded are the images on their way: no runner reports them yet, and
     // a build nobody can see looks like a click that did nothing.
@@ -821,7 +850,12 @@ export async function harnessPage(ui, name, tab0) {
                 title: why || (v.prev ? "" : "no older version is kept"),
                 fn: () => deleteOldVersions(v),
               },
-            ], { bordered: true });
+              removable(v) && {
+                label: "Remove " + BASES[baseOf(v.image)].name + "…", danger: true,
+                disabled: Boolean(why), title: why || "Deletes this image; the default one stays.",
+                fn: () => confirmRemove(v),
+              },
+            ].filter(Boolean), { bordered: true });
           },
         },
       ],
@@ -853,7 +887,7 @@ export async function harnessPage(ui, name, tab0) {
           // A delete is not a move: the line names the version it freed
           // and the space, as the runner wrote it.
           (e.state === "deleted"
-            ? "deleted " + e.to + ", " + e.reason
+            ? "deleted " + (baseOf(e.image) ? e.image + " " : "") + e.to + ", " + e.reason
             : e.image + " " + (e.from ? e.from + " → " + e.to : "added at " + e.to) + " · " + e.state +
               (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : "")))))
       : null;

@@ -337,6 +337,15 @@ func (c *Client) DeleteKeptImage(ctx context.Context, image, version, by string)
 	return out.Freed, err
 }
 
+// RemoveImage removes a base that was added and returns the bytes it freed.
+func (c *Client) RemoveImage(ctx context.Context, image, by string) (int64, error) {
+	var out struct {
+		Freed int64 `json:"freed"`
+	}
+	err := c.do(ctx, http.MethodDelete, "/v1/images/"+url.PathEscape(image)+"?by="+url.QueryEscape(by), nil, &out)
+	return out.Freed, err
+}
+
 // ImageHold holds new jobs for an image on the runner: they queue while the
 // lease runs, as they do across the few ms of a swap. An update driven over
 // ssh holds the image before it waits for the jobs that already boot from

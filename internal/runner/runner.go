@@ -89,6 +89,9 @@ type Config struct {
 	// returns the image's tool catalog. nil means a runner whose images are
 	// fixed (ADR-0035).
 	HarnessAdd func(image string) (*tools.Catalog, error)
+	// HarnessRemove undoes HarnessAdd: out of the configuration, out of the
+	// provider, off the disk. It returns the bytes it freed.
+	HarnessRemove func(image string) (int64, error)
 	// HarnessPrev reports, for one image, the version the previous image
 	// kept beside it carries, and whether there is one. Every runner that
 	// keeps images on disk answers it, vz and Firecracker alike: both keep
@@ -1335,6 +1338,7 @@ func (r *Runner) Status() Status {
 		ImageHolds:          r.imageHolds(),
 		HarnessPrev:         prev,
 		AddableImages:       r.addableImages(),
+		RemovableImages:     r.removableImages(),
 		LastContact:         r.lastContact, ContactTimeout: contactTimeout(r.cfg.ContactTimeout),
 	}
 	if r.cfg.ToolCache != nil {

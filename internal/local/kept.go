@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // The images a runner keeps for one harness live beside each other under
@@ -130,4 +131,28 @@ func dirSize(dir string) (int64, error) {
 		return 0, err
 	}
 	return size, nil
+}
+
+// RemoveHarnessImage deletes an image's directory and the version kept beside
+// it, and returns the bytes that freed. Only a base that was added goes this
+// way (ADR-0035); the name decides that here once more, because this deletes.
+func RemoveHarnessImage(imageRoot, image string) (int64, error) {
+	if _, base := spec.SplitImage(image); base == spec.BaseAlpine || !runner.ImageRe.MatchString(image) {
+		return 0, fmt.Errorf("%q is not a base that was added", image)
+	}
+	var freed int64
+	for _, dir := range []string{filepath.Join(imageRoot, image), filepath.Join(imageRoot, image+".prev")} {
+		n, err := dirSize(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return freed, err
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return freed, err
+		}
+		freed += n
+	}
+	return freed, nil
 }

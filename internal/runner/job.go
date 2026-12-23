@@ -204,6 +204,8 @@ type Status struct {
 	// AddableImages are the images this runner does not have and could
 	// build: other bases of the programs it runs (ADR-0035).
 	AddableImages []string `json:"addableImages,omitempty"`
+	// RemovableImages are the bases that were added and can be removed.
+	RemovableImages []string `json:"removableImages,omitempty"`
 	// ToolCache is what the runner has fetched from its mirror and keeps
 	// between jobs (ADR-0026). Nil when the runner has no cache.
 	ToolCache *ToolCache `json:"toolCache,omitempty"`

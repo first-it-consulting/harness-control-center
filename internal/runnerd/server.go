@@ -107,6 +107,7 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/events", s.events)
 	mux.HandleFunc("POST /v1/harness-update", s.harnessUpdate)
 	mux.HandleFunc("GET /v1/images/{image}/kept", s.keptImages)
+	mux.HandleFunc("DELETE /v1/images/{image}", s.removeImage)
 	mux.HandleFunc("GET /v1/images/{image}/hold", s.imageHold)
 	mux.HandleFunc("POST /v1/images/{image}/hold", s.holdImage)
 	mux.HandleFunc("DELETE /v1/images/{image}/hold", s.releaseImage)

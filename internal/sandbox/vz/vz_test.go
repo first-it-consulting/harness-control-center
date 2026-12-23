@@ -168,6 +168,13 @@ func TestAddImage(t *testing.T) {
 	if img, _ := p.image("base"); img.RootFS != "/r" {
 		t.Error("an image of the configuration was replaced")
 	}
+	p.RemoveImage("more")
+	if _, ok := p.image("more"); ok {
+		t.Error("a removed image can still be booted")
+	}
+	if err := p.AddImage("more", Image{Kernel: "/k", RootFS: "/m2"}); err != nil {
+		t.Errorf("it cannot come back: %v", err)
+	}
 }
 
 // The guest sees the drives in Firecracker's order and gets the same

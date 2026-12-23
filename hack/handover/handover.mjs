@@ -859,6 +859,29 @@ step("run-wolfi", async () => {
   return verdictOf(r, { want: [/GLIBC 42/], extra });
 });
 
+step("base-remove", async () => {
+  // And away again, from its own row: the default image and its agents stay.
+  if (!flags.has("slow")) return { verdict: "SKIPPED", detail: "no --slow (base-add builds what this removes)" };
+  const bad = [], WOLFI = "claude-code-wolfi";
+  const st = async () => JSON.parse((await api("GET", "/api/runners/" + encodeURIComponent(RUNNER))).body).status || {};
+  if (!(((await st()).removableImages) || []).includes(WOLFI)) return { verdict: "SKIPPED", detail: RUNNER + " has no base to remove" };
+  await goto("#/harnesses/claude-code/versions", 4000);
+  const row = `[...document.querySelectorAll("main table tr")].find((x) => x.getClientRects().length && x.innerText.trim().startsWith(${JSON.stringify(RUNNER)}) && x.innerText.includes("Wolfi (glibc)"))`;
+  await evalJS(`(() => { const r = ${row}; const m = r && [...r.querySelectorAll("button")].find((x) => (x.getAttribute("aria-label") || "").startsWith("More for")); if (m) m.click(); return true; })()`);
+  await sleep(300);
+  if (!(await evalJS(`(() => { const x = [...document.querySelectorAll(".row-menu-item")].find((e) => e.textContent.trim().startsWith("Remove Wolfi (glibc)")); if (!x || x.disabled) return false; x.click(); return true; })()`))) return { verdict: "FAIL", detail: "the row's menu does not offer to remove it" };
+  const q = (await until(dialogText, 5000)) || "";
+  if (!/No agent uses it|handover-wolfi/.test(q)) bad.push("the question does not say who uses it: " + q.slice(0, 200));
+  const s1 = await shot(b, dir, "base-remove");
+  await clickIn("dialog[open]", "Remove it");
+  if (!(await until(async () => !(await evalJS(`!!${row}`)), 20000))) bad.push("the row stays: " + (await toast()));
+  const after = await st();
+  if ((after.images || []).includes(WOLFI)) bad.push("the runner still has the image");
+  if (!(after.images || []).includes("claude-code")) bad.push("the default image is gone");
+  if (!(after.addableImages || []).includes(WOLFI)) bad.push("it cannot be added again");
+  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "asked, removed, and can be added again", files: [s1, await shot(b, dir, "base-removed")] };
+});
+
 step("run-effort", async () => {
   await putAgent("handover-effort", { modelLines: ["    effort: high"],
     prompt: "Use the Bash tool to run: printenv CLAUDE_CODE_EFFORT_LEVEL | tr a-z A-Z . Report exactly what it printed." });

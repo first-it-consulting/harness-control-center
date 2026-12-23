@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -124,9 +125,9 @@ type Provider struct {
 
 	mu    sync.Mutex
 	inUse int
-	// added are images taken into service after the start (AddImage); mu
-	// guards them.
-	added map[string]Image
+	// images are what can be booted: the configuration's, and what came and
+	// went since (AddImage, RemoveImage). mu guards them.
+	images map[string]Image
 }
 
 var _ sandbox.Provider = (*Provider)(nil)
@@ -144,31 +145,32 @@ func checkImage(name string, img Image) error {
 	return errors.Join(errs...)
 }
 
-// AddImage takes one more image into service while the provider runs. The
-// images it started with cannot be changed this way.
+// AddImage takes one more image into service while the provider runs.
 func (p *Provider) AddImage(name string, img Image) error {
 	if err := checkImage(name, img); err != nil {
 		return fmt.Errorf("vz: %w", err)
 	}
-	if _, ok := p.cfg.Images[name]; ok {
-		return fmt.Errorf("vz: there is an image %q already", name)
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.added == nil {
-		p.added = map[string]Image{}
+	if _, ok := p.images[name]; ok {
+		return fmt.Errorf("vz: there is an image %q already", name)
 	}
-	p.added[name] = img
+	p.images[name] = img
 	return nil
 }
 
-func (p *Provider) image(name string) (Image, bool) {
-	if img, ok := p.cfg.Images[name]; ok {
-		return img, true
-	}
+// RemoveImage takes an image out of service: nothing boots it from now on. A
+// VM that runs from it is the caller's to rule out.
+func (p *Provider) RemoveImage(name string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	img, ok := p.added[name]
+	delete(p.images, name)
+}
+
+func (p *Provider) image(name string) (Image, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	img, ok := p.images[name]
 	return img, ok
 }
 
@@ -205,7 +207,7 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.NewMachine == nil {
 		cfg.NewMachine = newMachine
 	}
-	return &Provider{cfg: cfg}, nil
+	return &Provider{cfg: cfg, images: maps.Clone(cfg.Images)}, nil
 }
 
 // Name implements sandbox.Provider.

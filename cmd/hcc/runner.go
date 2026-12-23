@@ -171,6 +171,7 @@ func serve(configPath string, log *slog.Logger) error {
 	// configuration first: what the provider boots now is there after a
 	// restart too.
 	var adder func(string) (*tools.Catalog, error)
+	var remover func(string) (int64, error)
 	if vzp, ok := provider.(*vz.Provider); ok && builder != nil {
 		adder = func(image string) (*tools.Catalog, error) {
 			program, _ := spec.SplitImage(image)
@@ -198,6 +199,13 @@ func serve(configPath string, log *slog.Logger) error {
 			}
 			return cat, vzp.AddImage(image, vimg)
 		}
+		remover = func(image string) (int64, error) {
+			if err := runnerd.DropImage(configPath, image); err != nil {
+				return 0, err
+			}
+			vzp.RemoveImage(image)
+			return local.RemoveHarnessImage(cfg.VZ.ImageRoot, image)
+		}
 	}
 	// Every runner that keeps images on disk answers which ones have a
 	// previous image to roll back to: vz and Firecracker alike, both keep
@@ -223,6 +231,7 @@ func serve(configPath string, log *slog.Logger) error {
 		HarnessBuilder:      builder,
 		HarnessSwap:         swapper,
 		HarnessAdd:          adder,
+		HarnessRemove:       remover,
 		HarnessPrev:         prev,
 		HarnessKept:         kept,
 		HarnessDeleteKept:   deleteKept,

@@ -157,3 +157,81 @@ func TestAddABase(t *testing.T) {
 	}
 	_ = fixed.Shutdown(context.Background())
 }
+
+// A base that was added goes again - not the default image, and not while a
+// job needs it - and what could not be removed stays in service.
+func TestRemoveABase(t *testing.T) {
+	const image = "claude-code-wolfi"
+	p := newFakeProvider()
+	p.block = true
+	removeErr := errors.New("read-only disk")
+	var removed []string
+	r, err := New(Config{
+		Provider: p, Images: []string{"base", "claude-code", image}, MaxConcurrent: 1,
+		Harnesses:  map[string][]HarnessVersion{image: {{Name: "claude-code", Version: "2.1.353"}}},
+		HarnessAdd: func(string) (*tools.Catalog, error) { return nil, nil },
+		HarnessRemove: func(image string) (int64, error) {
+			removed = append(removed, image)
+			return 3 << 30, removeErr
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	if got := r.Status().RemovableImages; !slices.Equal(got, []string{image}) {
+		t.Errorf("removable = %v", got)
+	}
+	for name, want := range map[string]error{"claude-code": ErrImageStays, "base": ErrImageStays, "nope-wolfi": ErrUnknownImage} {
+		if _, err := r.RemoveImage(name, ""); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", name, err, want)
+		}
+	}
+	running, err := r.Submit(wolfiHarness(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := r.Submit(wolfiHarness(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, running, StateRunning)
+	if _, err := r.RemoveImage(image, ""); !errors.Is(err, ErrImageInUse) {
+		t.Errorf("with a running job: %v", err)
+	}
+	if err := r.Cancel(running); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, running, StateCancelled)
+	waitState(t, r, queued, StateRunning)
+	if _, err := r.RemoveImage(image, ""); !errors.Is(err, ErrImageInUse) {
+		t.Errorf("with the queued job: %v", err)
+	}
+	if err := r.Cancel(queued); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, r, queued, StateCancelled)
+	if len(removed) != 0 {
+		t.Fatalf("files were touched: %v", removed)
+	}
+
+	if _, err := r.RemoveImage(image, ""); !errors.Is(err, removeErr) || !slices.Contains(r.Status().Images, image) {
+		t.Errorf("a failed removal: %v, images %v", err, r.Status().Images)
+	}
+	removeErr = nil
+	freed, err := r.RemoveImage(image, "owner")
+	st := r.Status()
+	if err != nil || freed != 3<<30 || slices.Contains(st.Images, image) || st.Harnesses[image] != nil || !slices.Equal(st.AddableImages, []string{image}) {
+		t.Errorf("removed: %d, %v; %+v", freed, err, st)
+	}
+	if ev := st.HarnessUpdateEvents; len(ev) != 1 || ev[0].State != HarnessUpdateDeleted || ev[0].By != "owner" || ev[0].To != "2.1.353" {
+		t.Errorf("the update log says %+v", ev)
+	}
+	if _, err := r.Submit(wolfiHarness(t)); err == nil || !strings.Contains(err.Error(), "not on wolfi") {
+		t.Errorf("a job after the removal: %v", err)
+	}
+}
