@@ -1050,13 +1050,13 @@ function model(ed) {
   const providers = ed.ctx.providers;
   const m = get(ed.doc, "spec.model");
   const current = providerOf(ed);
-  // Connections switched off on the Connections page are not offered (unless
+  // Connections switched off on the Models page are not offered (unless
   // this harness uses one already).
   const opts = [["", "The runtime's default"], ...providers.filter((p) => !p.disabled || p === current)
     .map((p) => [p.name, p.name + " (" + p.url + ")" + (p.disabled ? " — switched off" : "")])];
   let value = current ? current.name : "";
   if (m && !current) {
-    opts.push(["custom", m.endpoint + " (not on the Connections page)"]);
+    opts.push(["custom", m.endpoint + " (not on the Models page)"]);
     value = "custom";
   }
   const providerSel = h("select", {}, opts.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
@@ -1066,9 +1066,9 @@ function model(ed) {
     changed(ed, true);
   });
   const out = [h("label", {}, "Connection", providerSel,
-    providers.length === 0 ? help(h, "Add the services your models run at on the Connections page to choose them here.") : help(h, "Where the model runs."))];
+    providers.length === 0 ? help(h, "Add the services your models run at on the Models page to choose them here.") : help(h, "Where the model runs."))];
   if (current && current.disabled) {
-    out.push(h("div", { class: "error-box" }, current.name + " is switched off on the Connections page. Switch it on there, or pick another connection."));
+    out.push(h("div", { class: "error-box" }, current.name + " is switched off on the Models page. Switch it on there, or pick another connection."));
   }
   if (!m) return out;
 

@@ -20,7 +20,10 @@ const stamp = (s) => (s && !s.startsWith("0001") ? fmtWhen(s) : UNKNOWN);
 // them but this one. The caller wears it in a card titled "Signed in now".
 export function signedInBlock(ui, data, onSignOut, onSignOutOthers) {
   const { h } = ui;
-  const sessions = data.sessions || [];
+  // This browser first, then the ones seen last: that is the order a person
+  // looks for a stranger in. The ones without a time end the list.
+  const at = (x) => (x.id === data.current ? Infinity : Date.parse(x.lastSeen) || 0);
+  const sessions = (data.sessions || []).slice().sort((a, b) => (at(a) === at(b) ? 0 : at(b) > at(a) ? 1 : -1));
   const table = listTable(h, {
     columns: [
       { key: "browser", label: "Browser", render: (row) => h("b", {}, row.browser || "Unknown browser") },
