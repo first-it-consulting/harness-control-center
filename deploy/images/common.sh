@@ -141,7 +141,24 @@ hcc_tools() {
 			{ echo "HCC-TOOLS-ERROR cannot make /$d writable"; return 1; }
 	done
 	mount -t ext4 -o ro,nodev,nosuid,noexec "/dev/$dev" /tmp/hcc-tools || { echo "HCC-TOOLS-ERROR cannot mount the catalog"; return 1; }
-	apk add --no-network --no-cache --quiet --repositories-file /dev/null "$@" >/tmp/hcc-apk.log 2>&1
+	repo=/dev/null
+	if [ -f "/tmp/hcc-tools/$(uname -m)/APKINDEX.tar.gz" ]; then
+		# The drive is a repository (Wolfi, ADR-0035): its packages carry no
+		# signature of their own, the index beside them does and names their
+		# checksums. apk is asked for the packages and checks both; a bare
+		# file it would have to trust.
+		echo /tmp/hcc-tools >/tmp/hcc-repo
+		repo=/tmp/hcc-repo
+		set --
+		for p in $(printf '%s\n' "$packages" | sed 's/@.*//'); do
+			case "$p" in
+			[a-z0-9]*) case "$p" in *[!a-z0-9._+-]*) echo "HCC-TOOLS-ERROR invalid package name"; return 1 ;; esac ;;
+			*) echo "HCC-TOOLS-ERROR invalid package name"; return 1 ;;
+			esac
+			set -- "$@" "$p"
+		done
+	fi
+	apk add --no-network --no-cache --quiet --repositories-file "$repo" "$@" >/tmp/hcc-apk.log 2>&1
 	rc=$?
 	umount /tmp/hcc-tools && rmdir /tmp/hcc-tools || { echo "HCC-TOOLS-ERROR cannot unmount the catalog"; return 1; }
 	if [ "$rc" -ne 0 ]; then

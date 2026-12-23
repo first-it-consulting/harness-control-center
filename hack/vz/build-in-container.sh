@@ -148,6 +148,18 @@ else
 		# drops its cache entry and stops the build.
 		cat=/tmp/catalog
 		mkdir -p $cat/files /apkcache
+		# Where the files lie on the drive, and how they are proved there. An
+		# Alpine package carries its own signature. A Wolfi package has none:
+		# its publisher signs the index, which holds every package's checksum.
+		# So the drive is a repository there - the signed index beside the
+		# files - and apk checks both, here and again in the sandbox.
+		filesdir=$cat/files
+		if [ "$BASE" = wolfi ]; then
+			filesdir=$cat/files/aarch64
+			mkdir -p $filesdir
+			wget -q -O $filesdir/APKINDEX.tar.gz https://packages.wolfi.dev/os/aarch64/APKINDEX.tar.gz
+			echo "$cat/files" >/tmp/local-repo
+		fi
 		installed=$(apk_root info -v 2>/dev/null)
 		# Download the index once, persisted, so the stamp below is what the
 		# repositories offer now and the fetches reuse it instead of each
@@ -210,7 +222,7 @@ else
 				echo "$installed" | grep -qxF "${f%.apk}" || files="$files $f"
 			done
 			echo "$p $version$files" >>$cat/tools.txt
-			cp -f $d/*.apk $cat/files/
+			cp -f $d/*.apk $filesdir/
 			# The set this build used, for the next build to seed.
 			(cd $d && ls) >/apkcache/set-$p
 			rm -rf $d
@@ -221,13 +233,19 @@ else
 			case "$p" in "" | "#"*) continue ;; esac
 			rm -rf /tmp/scratch && cp -a $t /tmp/scratch
 			args=""
-			for f in $files; do args="$args $cat/files/$f"; done
+			repo=/dev/null
+			if [ "$BASE" = wolfi ]; then
+				args=$p
+				repo=/tmp/local-repo
+			else
+				for f in $files; do args="$args $filesdir/$f"; done
+			fi
 			# Every package is verified deeply, fresh or cached: a real
 			# install (no scripts) reads each file's signature, which
 			# --simulate does not. This closes the gap at build time, on top
 			# of the guest's own apk check.
 			# shellcheck disable=SC2086 # file names contain no spaces
-			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache --no-scripts --repositories-file /dev/null $args 2>&1) || echo "$log" | grep -q ERROR; then
+			if ! log=$(apk --root /tmp/scratch --keys-dir /tmp/scratch/etc/apk/keys --arch aarch64 add --no-network --no-cache --no-scripts --repositories-file $repo $args 2>&1) || echo "$log" | grep -q ERROR; then
 				echo "tool $p does not install offline:"
 				echo "$log"
 				ok=0
@@ -235,7 +253,7 @@ else
 				# The check passed: the set goes to the pool now, so a later
 				# failure does not lose what this build already proved.
 				for f in $(cat /apkcache/set-$p 2>/dev/null); do
-					[ -f "$cat/files/$f" ] && cp -f "$cat/files/$f" "$pool/$f"
+					[ -f "$filesdir/$f" ] && cp -f "$filesdir/$f" "$pool/$f"
 				done
 			fi
 		done <$cat/tools.txt
