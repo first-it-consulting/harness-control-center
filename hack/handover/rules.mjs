@@ -74,6 +74,7 @@ export function buildWrites({ runner, sshRunner, sshUpdate }) {
       "run-session": RUN_WRITES,
       "run-schedule": RUN_WRITES,
       "run-mcp": RUN_WRITES,
+      activity: [SAVE_AGENT, "DELETE ^/api/harnesses/handover-[a-z0-9-]+$"],
       "base-add": [CATALOG_UPDATE],
       "run-wolfi": RUN_WRITES,
       "base-default": [...RUN_WRITES, "PUT ^/api/harness-catalog/claude-code$"],

@@ -3,6 +3,7 @@ package control
 import (
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
@@ -86,6 +87,35 @@ func TestActivitySaysWhatHappened(t *testing.T) {
 		if e.Sentence == "Saved an agent: demo." && e.Agent != "demo" {
 			t.Errorf("the agent cannot be linked: %+v", e)
 		}
+	}
+}
+
+// Refusals are never folded together, and one actor's failures do not hide
+// another's.
+func TestActivityKeepsEveryRefusal(t *testing.T) {
+	st := stream(t)
+	s := &Server{activity: st}
+	status, who := http.StatusForbidden, "device:Pixel"
+	h := s.activityMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		setWho(w, who)
+		w.WriteHeader(status)
+	}))
+	ask := func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://"+host+"/api/credentials", nil))
+	}
+	for range 5 {
+		ask()
+	}
+	if n := len(st.Snapshot(0, true, 0)); n != 5 {
+		t.Errorf("%d of 5 refusals are in the log", n)
+	}
+	status = http.StatusInternalServerError
+	ask()
+	who = "device:Tablet"
+	ask()
+	ask()
+	if n := len(st.Snapshot(0, true, 0)); n != 7 {
+		t.Errorf("two devices with the same failure wrote %d lines, want one each", n-5)
 	}
 }
 

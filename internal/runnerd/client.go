@@ -142,6 +142,7 @@ const (
 	routeApprovalDecisions = route("/v1/approvals/decisions")
 	routeInfo              = route("/v1/info")
 	routeHarnessUpdate     = route("/v1/harness-update")
+	routeImage             = route("/v1/images/{image}")
 	routeKeptImages        = route("/v1/images/{image}/kept")
 	routeKeptImage         = route("/v1/images/{image}/kept/{version}")
 	routeImageHold         = route("/v1/images/{image}/hold")
@@ -431,7 +432,7 @@ func (c *Client) RemoveImage(ctx context.Context, image, by string) (int64, erro
 	var out struct {
 		Freed int64 `json:"freed"`
 	}
-	err := c.do(ctx, http.MethodDelete, "/v1/images/"+url.PathEscape(image)+"?by="+url.QueryEscape(by), nil, &out)
+	err := c.do(ctx, http.MethodDelete, routeImage, "/v1/images/"+url.PathEscape(image)+"?by="+url.QueryEscape(by), nil, &out)
 	return out.Freed, err
 }
 

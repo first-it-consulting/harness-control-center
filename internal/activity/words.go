@@ -196,3 +196,14 @@ func errWords(kind ErrKind) string {
 	}
 	return string(kind)
 }
+
+// callWhat is what a runner was asked to do.
+func callWhat(method string, route Route) string {
+	if w, ok := callWords[method+" "+string(route)]; ok {
+		return w
+	}
+	if reads(method + " " + string(route)) {
+		return "read " + string(route)
+	}
+	return method + " " + string(route)
+}

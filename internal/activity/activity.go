@@ -164,10 +164,7 @@ func (a About) words() string {
 func RunnerCallEvent(runner, method string, route Route, status int, dur time.Duration, kind ErrKind, routine bool) Event {
 	name := safetext.LogField(runner)
 	ms := strconv.FormatInt(dur.Milliseconds(), 10)
-	what := "read " + string(route)
-	if w, ok := callWords[method+" "+string(route)]; ok {
-		what = w
-	}
+	what := callWhat(method, route)
 	lvl, sent := Info, "Asked "+name+" to "+what+": done in "+ms+" ms."
 	fields := []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"status", strconv.Itoa(status)}, {"ms", ms}}
 	if kind != "" {
@@ -183,9 +180,8 @@ func RunnerCallEvent(runner, method string, route Route, status int, dur time.Du
 func CancelWriteEvent(runner, method string, route Route) Event {
 	name := safetext.LogField(runner)
 	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: Info, Runner: name,
-		Sentence: "CC → runner " + name + ": " + method + " " + string(route) +
-			" was cancelled, the runner may still have done it.",
-		Fields: []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"kind", "canceled"}}}
+		Sentence: "Asked " + name + " to " + callWhat(method, route) + ": cancelled before it answered; it may still have done it.",
+		Fields:   []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"kind", "canceled"}}}
 }
 
 // ReachEvent marks a runner becoming unreachable or reachable again. It is

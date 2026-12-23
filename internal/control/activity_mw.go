@@ -255,7 +255,11 @@ func emitRequests(act *activity.Stream, lim *anonLimiter, next http.Handler) htt
 		// and again (a page asks every two seconds) is one line a minute. Who
 		// is not signed in has a limit of their own below, which counts them.
 		routine := activity.Routine(method, route) && ww.status < 400
-		if ww.status >= 400 && ww.who != "not signed in" && activity.Routine(method, route) && !lim.first(string(route)+" "+strconv.Itoa(ww.status)) {
+		// A refusal is never folded: somebody signed in who asks for what is not
+		// theirs is what this log is read for.
+		refused := ww.status == http.StatusUnauthorized || ww.status == http.StatusForbidden
+		if ww.status >= 400 && !refused && ww.who != "not signed in" && activity.Routine(method, route) &&
+			!lim.first(ww.who+" "+method+" "+string(route)+" "+strconv.Itoa(ww.status)) {
 			return
 		}
 		if ww.req == nil {

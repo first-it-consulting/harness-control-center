@@ -117,7 +117,7 @@ func TestCanceledWritesAreHonest(t *testing.T) {
 	var info bool
 	for _, e := range s.activity.Snapshot(0, true, 0) {
 		if e.Kind == "runner-call" && e.Level == "info" &&
-			strings.Contains(e.Sentence, "was cancelled, the runner may still have done it") {
+			strings.Contains(e.Sentence, "cancelled before it answered; it may still have done it") {
 			info = true
 		}
 	}

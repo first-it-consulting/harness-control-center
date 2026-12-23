@@ -1072,6 +1072,26 @@ step("unsaved-run", async () => {
   return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "it asks; Cancel keeps the text, Save and run saves, a wrong field cannot be saved", files };
 });
 
+step("activity", async () => {
+  // What was just done stands on the Activity page in words, without a reload,
+  // and nothing typed into a prompt does.
+  const bad = [], mark = "PROMPT-" + Date.now();
+  await goto("#/activity", 2500);
+  await evalJS("window.__handoverMark = 1; true");
+  await putAgent("handover-activity", { prompt: "Say " + mark });
+  const main = () => visibleText("main");
+  if (!(await until(async () => /Saved an agent: handover-activity\./.test(await main()), 8000))) bad.push("saving an agent does not show: " + (await main()).slice(0, 300));
+  await api("DELETE", "/api/harnesses/handover-activity");
+  if (!(await until(async () => /Deleted an agent: handover-activity\./.test(await main()), 8000))) bad.push("deleting it does not show");
+  const s1 = await shot(b, dir, "activity");
+  if (!(await evalJS("window.__handoverMark === 1"))) bad.push("the page was reloaded on the way");
+  const rows = await evalJS(`[...document.querySelectorAll("main tr.row")].map((r) => r.innerText).join("\n")`);
+  if (/\b(GET|POST|PUT|DELETE) \//.test(rows)) bad.push("a row speaks in addresses: " + rows.match(/.*\b(GET|POST|PUT|DELETE) \/.*/)[0].slice(0, 160));
+  const all = (await api("GET", "/api/activity?after=0&limit=10000&poll=1")).body;
+  if (all.includes(mark)) bad.push("a prompt is in the log");
+  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "saved and deleted, both told in words and without a reload", files: [s1] };
+});
+
 step("device", async () => {
   // A paired phone: it pairs with the code, reads every page, steers, and is
   // offered nothing the remote listener would refuse.
