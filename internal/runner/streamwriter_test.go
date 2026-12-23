@@ -154,6 +154,8 @@ func TestStreamWriterMasksWhatIsNotTheStream(t *testing.T) {
 	// Whatever is wrong with the JSON around it, the string is read.
 	for _, in := range []string{
 		`{"a":` + unicode + `,"a":1}`, `{"a":1} {"b":` + unicode + `}`, `{"a":` + unicode + `,`, `{"a":"\q` + `pa\u0022ss-word1"}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"it is pa\"ss-word1`, // ended in the middle
+		`{"a":"b"" pa\u0022ss-word1","c":1}`, `{"a":"pa\u0022ss-word1\`,
 	} {
 		if out := throughConsole(t, in+"\n", []string{secret}, 7); strings.Contains(out, "word1") {
 			t.Errorf("%s: the console holds %s", in, out)
@@ -168,6 +170,16 @@ func TestStreamWriterMasksWhatIsNotTheStream(t *testing.T) {
 	} {
 		if out := throughConsole(t, in+"\n", []string{secret}, 512); len(out) > 200 {
 			t.Errorf("%.40s…: %d bytes came through", in, len(out))
+		}
+	}
+}
+
+func TestUnescape(t *testing.T) {
+	for in, want := range map[string]string{
+		`a\"b\\c\/d\n\u00e4`: "a\"b\\c/d\nä", `\ud83d\ude00!`: "😀!", `\u12`: `\u12`, `\`: `\`, `\ud83d`: "\uFFFD", "plain": "plain",
+	} {
+		if got := string(unescape([]byte(in))); got != want {
+			t.Errorf("unescape(%s) = %q, want %q", in, got, want)
 		}
 	}
 }

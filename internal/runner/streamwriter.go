@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // streamPrefix starts every stream-json line on the console: streamWriter
@@ -191,7 +194,7 @@ func maskLiterals(line []byte, pieces [][]byte) []byte {
 	if len(pieces) == 0 {
 		return line
 	}
-	return literalRe.ReplaceAllFunc(line, func(lit []byte) []byte {
+	out := literalRe.ReplaceAllFunc(line, func(lit []byte) []byte {
 		if !bytes.ContainsRune(lit, '\\') {
 			return lit // the console's mask reads it as it is
 		}
@@ -205,6 +208,57 @@ func maskLiterals(line []byte, pieces [][]byte) []byte {
 		}
 		return []byte(`"` + jsonEscaped(masked) + `"`)
 	})
+	// Quotes that do not pair (an agent ended in the middle of a line) hide a
+	// string from the search above. Read the line once more as if it were all
+	// one string, and leave it out if a secret turns up.
+	if plain := unescape(out); !bytes.Equal(maskWith(pieces, plain), plain) && bytes.Equal(maskWith(pieces, out), out) {
+		return []byte("[hcc: this line held a secret and is left out]\n")
+	}
+	return out
+}
+
+// unescape undoes JSON's escapes wherever they stand, inside a string or not.
+func unescape(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' || i+1 == len(b) {
+			out = append(out, b[i])
+			continue
+		}
+		i++
+		switch c := b[i]; c {
+		case 'n':
+			out = append(out, '\n')
+		case 't':
+			out = append(out, '\t')
+		case 'r':
+			out = append(out, '\r')
+		case 'b':
+			out = append(out, '\b')
+		case 'f':
+			out = append(out, '\f')
+		case 'u':
+			end := min(i+5, len(b))
+			n, err := strconv.ParseUint(string(b[i+1:end]), 16, 32)
+			if err != nil || end != i+5 {
+				out = append(out, '\\', 'u')
+				continue
+			}
+			i += 4
+			r := rune(n)
+			// The two halves of a character beyond the first 65536.
+			if utf16.IsSurrogate(r) && i+6 < len(b) && b[i+1] == '\\' && b[i+2] == 'u' {
+				if low, err := strconv.ParseUint(string(b[i+3:i+7]), 16, 32); err == nil {
+					r = utf16.DecodeRune(r, rune(low))
+					i += 6
+				}
+			}
+			out = utf8.AppendRune(out, r)
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // isStream tells Claude Code's lines from an answer that happens to be JSON,
