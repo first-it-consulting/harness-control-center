@@ -145,7 +145,7 @@ func TestStreamWriterLeavesAnAnswerInJSONAlone(t *testing.T) {
 // JSON that is not of the stream is masked too, and a line too long to be
 // read is dropped whenever it may be of the stream, whatever comes first.
 func TestStreamWriterMasksWhatIsNotTheStream(t *testing.T) {
-	const secret = `pa"ss-word1`
+	secret := `pa"ss-` + "word1"
 	unicode := `"pa\u0022ss-word1"` // the same secret, spelled another way
 	out := throughConsole(t, `{"answer":`+unicode+`,"list":["`+jsonEscaped(jsonEscaped(secret))+`"]}`+"\n", []string{secret}, 4096)
 	if strings.Contains(out, "word1") || strings.Count(out, Masked) != 2 {
@@ -155,6 +155,8 @@ func TestStreamWriterMasksWhatIsNotTheStream(t *testing.T) {
 	for _, in := range []string{
 		`{"a":` + unicode + `,"a":1}`, `{"a":1} {"b":` + unicode + `}`, `{"a":` + unicode + `,`, `{"a":"\q` + `pa\u0022ss-word1"}`,
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"it is pa\"ss-word1`, // ended in the middle
+		`{"a":"pa\"ss-word1","b":"pa\u0022ss-word1`,                                           // one as it is spelled, one not
+		`{"a":"\ud83dpa\u0022ss-word1`, `{"a":"\ud83d\u0070a\u0022ss-word1`,
 		`{"a":"b"" pa\u0022ss-word1","c":1}`, `{"a":"pa\u0022ss-word1\`,
 	} {
 		if out := throughConsole(t, in+"\n", []string{secret}, 7); strings.Contains(out, "word1") {
@@ -176,7 +178,7 @@ func TestStreamWriterMasksWhatIsNotTheStream(t *testing.T) {
 
 func TestUnescape(t *testing.T) {
 	for in, want := range map[string]string{
-		`a\"b\\c\/d\n\u00e4`: "a\"b\\c/d\nä", `\ud83d\ude00!`: "😀!", `\u12`: `\u12`, `\`: `\`, `\ud83d`: "\uFFFD", "plain": "plain",
+		`a\"b\\c\/d\n\u00e4`: "a\"b\\c/d\nä", `\ud83d\ude00!`: "😀!", `\u12`: `\u12`, `\`: `\`, `\ud83d`: "\uFFFD", `\ud83d\u0041`: "\uFFFDA", "plain": "plain",
 	} {
 		if got := string(unescape([]byte(in))); got != want {
 			t.Errorf("unescape(%s) = %q, want %q", in, got, want)

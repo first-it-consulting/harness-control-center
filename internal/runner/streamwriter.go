@@ -2,10 +2,10 @@ package runner
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -153,8 +153,8 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 	}
 	kind, _ := msg["type"].(string)
 	message, _ := msg["message"].(map[string]any)
-	switch {
-	case kind == "assistant" || kind == "user":
+	switch kind {
+	case "assistant", "user":
 		parts, _ := message["content"].([]any)
 		kept := make([]any, 0, len(parts))
 		for _, part := range parts {
@@ -169,7 +169,7 @@ func tidyStreamLine(line []byte, pieces [][]byte) []byte {
 			return nil
 		}
 		return streamLine(kind, map[string]any{"message": map[string]any{"content": kept}})
-	case kind == "result":
+	case "result":
 		out := map[string]any{}
 		for _, k := range []string{"subtype", "is_error", "num_turns", "duration_ms", "result"} {
 			if v, ok := msg[k]; ok {
@@ -211,10 +211,23 @@ func maskLiterals(line []byte, pieces [][]byte) []byte {
 	// Quotes that do not pair (an agent ended in the middle of a line) hide a
 	// string from the search above. Read the line once more as if it were all
 	// one string, and leave it out if a secret turns up.
-	if plain := unescape(out); !bytes.Equal(maskWith(pieces, plain), plain) && bytes.Equal(maskWith(pieces, out), out) {
+	out = maskWith(pieces, out)
+	if plain := unescape(out); !bytes.Equal(maskWith(pieces, plain), plain) {
 		return []byte("[hcc: this line held a secret and is left out]\n")
 	}
 	return out
+}
+
+// hex4 reads the four digits after \u.
+func hex4(b []byte) (rune, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	var two [2]byte
+	if _, err := hex.Decode(two[:], b[:4]); err != nil {
+		return 0, false
+	}
+	return rune(two[0])<<8 | rune(two[1]), true
 }
 
 // unescape undoes JSON's escapes wherever they stand, inside a string or not.
@@ -238,18 +251,17 @@ func unescape(b []byte) []byte {
 		case 'f':
 			out = append(out, '\f')
 		case 'u':
-			end := min(i+5, len(b))
-			n, err := strconv.ParseUint(string(b[i+1:end]), 16, 32)
-			if err != nil || end != i+5 {
+			r, ok := hex4(b[i+1:])
+			if !ok {
 				out = append(out, '\\', 'u')
 				continue
 			}
 			i += 4
-			r := rune(n)
 			// The two halves of a character beyond the first 65536.
-			if utf16.IsSurrogate(r) && i+6 < len(b) && b[i+1] == '\\' && b[i+2] == 'u' {
-				if low, err := strconv.ParseUint(string(b[i+3:i+7]), 16, 32); err == nil {
-					r = utf16.DecodeRune(r, rune(low))
+			if utf16.IsSurrogate(r) && bytes.HasPrefix(b[i+1:], []byte(`\u`)) {
+				low, ok := hex4(b[i+3:])
+				if pair := utf16.DecodeRune(r, low); ok && pair != utf8.RuneError {
+					r = pair
 					i += 6
 				}
 			}
