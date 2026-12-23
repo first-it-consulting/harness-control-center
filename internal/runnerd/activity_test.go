@@ -1,7 +1,12 @@
 package runnerd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -49,7 +54,16 @@ func TestActivityStreamBootAndCursor(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var seen []runner.ActivityEvent
-	boot, err := d.client.FollowActivity(ctx, 0, "", func(e runner.ActivityEvent) bool {
+	var headBoot string
+	var headNewest uint64
+	boot, err := d.client.FollowActivity(ctx, 0, "", func(b string, n uint64) bool {
+		headBoot, headNewest = b, n
+		return true
+	}, func(line []byte) bool {
+		var e runner.ActivityEvent
+		if json.Unmarshal(line, &e) != nil {
+			return true
+		}
 		seen = append(seen, e)
 		return int64(len(seen)) < int64(newest0) //nolint:gosec // newest is small in this test
 	})
@@ -59,6 +73,9 @@ func TestActivityStreamBootAndCursor(t *testing.T) {
 	if boot == "" || boot != d.runner.ActivityBoot() {
 		t.Errorf("boot %q, want the runner's %q", boot, d.runner.ActivityBoot())
 	}
+	if headBoot != boot || headNewest != newest0 {
+		t.Errorf("the head came as {%q,%d}, want {%q,%d} before the first event", headBoot, headNewest, boot, newest0)
+	}
 	if uint64(len(seen)) != newest0 || seen[0].Seq != 1 || seen[len(seen)-1].Seq != newest0 {
 		t.Fatalf("the replay carried %d events from Seq %d, want all %d from 1", len(seen), seen[0].Seq, newest0)
 	}
@@ -67,8 +84,11 @@ func TestActivityStreamBootAndCursor(t *testing.T) {
 	// the queued job arrives as the next event.
 	arrived := make(chan runner.ActivityEvent, 10)
 	go func() {
-		_, _ = d.client.FollowActivity(ctx, newest0, boot, func(e runner.ActivityEvent) bool {
-			arrived <- e
+		_, _ = d.client.FollowActivity(ctx, newest0, boot, func(string, uint64) bool { return true }, func(line []byte) bool {
+			var e runner.ActivityEvent
+			if json.Unmarshal(line, &e) == nil {
+				arrived <- e
+			}
 			return true
 		})
 	}()
@@ -102,8 +122,11 @@ func TestActivityStreamBootDiffers(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
-		_, _ = d.client.FollowActivity(ctx, big, "deadbeefdeadbeef", func(e runner.ActivityEvent) bool {
-			replay = append(replay, e)
+		_, _ = d.client.FollowActivity(ctx, big, "deadbeefdeadbeef", func(string, uint64) bool { return true }, func(line []byte) bool {
+			var e runner.ActivityEvent
+			if json.Unmarshal(line, &e) == nil {
+				replay = append(replay, e)
+			}
 			return len(replay) < 3
 		})
 		close(done)
@@ -126,7 +149,7 @@ func TestActivityStreamReaderGoneAndShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	arrived := make(chan struct{}, 1)
 	go func() {
-		_, _ = d.client.FollowActivity(ctx, 0, "", func(runner.ActivityEvent) bool {
+		_, _ = d.client.FollowActivity(ctx, 0, "", func(string, uint64) bool { return true }, func([]byte) bool {
 			select {
 			case arrived <- struct{}{}:
 			default:
@@ -157,7 +180,7 @@ func TestActivityStreamReaderGoneAndShutdown(t *testing.T) {
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
 	go func() {
-		_, _ = d.client.FollowActivity(ctx2, 0, "", func(runner.ActivityEvent) bool { return true })
+		_, _ = d.client.FollowActivity(ctx2, 0, "", func(string, uint64) bool { return true }, func([]byte) bool { return true })
 	}()
 	time.Sleep(200 * time.Millisecond) // let it open
 	start := time.Now()
@@ -177,5 +200,78 @@ func TestActivityStreamReaderGoneAndShutdown(t *testing.T) {
 	}
 	if runtime.NumGoroutine() > before+30 {
 		t.Errorf("goroutines: %d before, %d after", before, runtime.NumGoroutine())
+	}
+}
+
+// A reader that connects and never reads must not hold the handler:
+// the flush happens inside the write deadline, so the blocked bytes end
+// the stream instead of standing there forever - through Shutdown too.
+func TestActivityStreamStalledReaderEnds(t *testing.T) {
+	d := startDaemon(t)
+	ctx := context.Background()
+	for range 200 { // enough events to fill the socket buffer of a reader that never reads
+		if _, err := d.client.Submit(ctx, []byte(harnessDoc)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn, err := net.Dial("unix", d.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprint(conn, "GET /v1/activity HTTP/1.1\r\nHost: x\r\n\r\n")
+	// Read nothing. The handler's flush must hit its deadline and end.
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		if activityStreams.Load() == 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Errorf("the handler of a reader that never reads is still running after %s", time.Since(deadline.Add(-25*time.Second)))
+}
+
+// One bad line must not stop a runner's log forever: the caller gets
+// the raw bytes and judges them itself; a line too long for the bound
+// is dropped whole, and the lines after it still arrive.
+func TestActivityFollowActivityRawLines(t *testing.T) {
+	long := make([]byte, 65*1024)
+	for i := range long {
+		long[i] = 'x'
+	}
+	l, err := net.Listen("unix", filepath.Join(shortTempDir(t), "s.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = fmt.Fprint(c, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n\r\n"+
+			`{"boot":"0123456789abcdef","newest":2}`+"\n"+
+			"{not json}\n"+
+			`{"seq":2,"kind":"gate"}`+"\n"+string(long)+"\n"+
+			`{"seq":3,"kind":"egress"}`+"\n")
+	}()
+	var got [][]byte
+	var headBoot string
+	boot, err := NewUnixClient(l.Addr().String()).FollowActivity(context.Background(), 0, "", func(b string, _ uint64) bool {
+		headBoot = b
+		return true
+	}, func(line []byte) bool {
+		got = append(got, line)
+		return !bytes.Contains(line, []byte(`"seq":3`))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boot != "0123456789abcdef" || headBoot != boot {
+		t.Errorf("boot %q head %q, want 0123456789abcdef", boot, headBoot)
+	}
+	if len(got) != 3 || !bytes.Contains(got[0], []byte("not json")) || !bytes.Contains(got[2], []byte(`"seq":3`)) || len(got[1]) != len(`{"seq":2,"kind":"gate"}`) {
+		t.Errorf("the raw lines are %d lines %q, want the bad one, seq 2, then seq 3 after the dropped long one", len(got), got)
 	}
 }

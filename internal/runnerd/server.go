@@ -608,11 +608,6 @@ var activityStreams atomic.Int64
 // goes away ends the handler at once, and the stream never renews the
 // contact lease beyond the one call every request already makes.
 func (s *Server) activity(w http.ResponseWriter, req *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, errors.New("streaming unsupported"))
-		return
-	}
 	q := req.URL.Query()
 	var after uint64
 	if a := q.Get("after"); a != "" {
@@ -631,10 +626,17 @@ func (s *Server) activity(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
 	enc := json.NewEncoder(w)
+	if err := rc.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return
+	}
 	if err := enc.Encode(map[string]any{"boot": s.r.ActivityBoot(), "newest": s.r.ActivityNewest()}); err != nil {
 		return // the reader is gone
 	}
-	flusher.Flush()
+	if err := rc.Flush(); err != nil {
+		_ = rc.SetWriteDeadline(time.Time{})
+		return // the bytes would not go out
+	}
+	_ = rc.SetWriteDeadline(time.Time{})
 	if boot != "" && boot != s.r.ActivityBoot() {
 		after = 0 // the cursor is from a past lifetime: from the start
 	}
@@ -647,11 +649,19 @@ func (s *Server) activity(w http.ResponseWriter, req *http.Request) {
 			var err error
 			for _, e := range events {
 				if err = enc.Encode(e); err != nil {
+					_ = rc.SetWriteDeadline(time.Time{})
 					return // the reader is gone
 				}
 			}
+			// The flush is inside the deadline: Encode only fills the
+			// server's buffer, so a reader that is connected but never
+			// reads must be cut off here, not stand in front of the
+			// handler forever - through Shutdown too.
+			err = rc.Flush()
 			_ = rc.SetWriteDeadline(time.Time{})
-			flusher.Flush()
+			if err != nil {
+				return
+			}
 			after = events[len(events)-1].Seq
 			if len(events) == 500 {
 				continue // a full batch: read on until one comes back empty

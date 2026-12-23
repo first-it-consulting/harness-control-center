@@ -174,3 +174,37 @@ func TestEgressActivityPlainHTTPAllowed(t *testing.T) {
 		t.Errorf("the plain way gave %v, want one allowed decision for allowed.example:443", got)
 	}
 }
+
+// The guest checks that the proxy is there by connecting and closing
+// without a byte. That is no request and no denial: it must not write an
+// event. A half-written request line stays a malformed refusal.
+func TestEgressActivityEmptyConnection(t *testing.T) {
+	var mu sync.Mutex
+	var got []actEv
+	act := func(host string, port int, allowed bool, rule string) {
+		mu.Lock()
+		got = append(got, actEv{host, port, allowed, rule})
+		mu.Unlock()
+	}
+	addr, _, _ := startProxy(t, func(p *Proxy) { p.Activity = act })
+
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	c2, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	_ = c2.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprint(c2, "GET ht")
+	_ = c2.Close()
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].rule != "malformed" {
+		t.Errorf("the empty connection and the half request gave %v, want exactly one malformed event", got)
+	}
+}

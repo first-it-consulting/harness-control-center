@@ -190,6 +190,13 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	br := bufio.NewReader(limited)
 	req, err := http.ReadRequest(br)
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			// Nothing at all was read: a port check, not a request.
+			// A cut-off request line gives io.ErrUnexpectedEOF and stays
+			// a malformed refusal.
+			p.refuseQuiet(conn, http.StatusBadRequest, "malformed or oversized request", "", 0, err)
+			return
+		}
 		p.refuse(conn, http.StatusBadRequest, "malformed or oversized request", "", 0, RuleMalformed, err)
 		return
 	}
@@ -446,6 +453,14 @@ func (p *Proxy) refuse(conn net.Conn, code int, reason, host string, port int, r
 	if p.Activity != nil {
 		p.Activity(host, port, false, string(rule))
 	}
+	p.refuseQuiet(conn, code, reason, host, port, err)
+}
+
+// refuseQuiet answers and logs a refusal without an activity event: for
+// a connection that was opened and closed without sending a byte, the
+// guest is only checking that the proxy is there - no request, no
+// denial, nothing the page should ever show.
+func (p *Proxy) refuseQuiet(conn net.Conn, code int, reason, host string, port int, err error) {
 	attrs := []any{"job", p.JobID, "host", host, "port", port, "status", code, "reason", reason}
 	if err != nil {
 		attrs = append(attrs, "err", err.Error())

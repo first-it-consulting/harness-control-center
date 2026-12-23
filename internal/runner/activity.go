@@ -23,7 +23,7 @@ import (
 // and writes the sentence itself. A runner can therefore never speak as
 // "control", as another runner, or in words of its own.
 
-// activityRingCap is how many events the ring holds (my choice): egress
+// activityRingCap is how many events the ring holds: egress
 // decisions are the chatty producer, 2,000 short events stay far below a
 // megabyte and cover a busy minute with room to scroll back.
 const activityRingCap = 2000
@@ -87,7 +87,7 @@ func ActivityUpdateState(image, version, state string) ActivityEvent {
 	}
 	level := "info"
 	if state == HarnessUpdateFailed {
-		level = "warn" // my choice: a failed update is worth the colour
+		level = "warn" // a failed update is what the page is read for
 	}
 	return ActivityEvent{Kind: "update", Level: level, Image: activityImage(image),
 		Version: activityVersion(version), State: state}
@@ -301,7 +301,7 @@ func ActivityEgress(job, host, target string, port int, verdict, rule string) Ac
 	}
 	level := "info"
 	if verdict != "allowed" {
-		level = "warn" // my choice: a denial or a failure is what the page is read for
+		level = "warn" // a denial or a failure is what the page is read for
 	}
 	return ActivityEvent{Kind: "egress", Level: level, Job: activityJobID(job),
 		Host: host, Target: target, Port: port, Verdict: verdict, Rule: activityRule(rule)}
@@ -350,13 +350,15 @@ func activityRule(r string) string {
 }
 
 // egressJobPerMinute is how many egress decisions one job may write in a
-// minute before the rest are counted (my choice); an agent that hammers a
+// minute before the rest are counted: an agent that hammers a
 // blocked host fills a counter, not the ring.
 const (
 	egressJobPerMinute = 30
 	// activityQuietAllowed is how many minutes of quiet an allowed key
-	// survives (the lead's number); denied and failed keys stay
-	// forgotten after one.
+	// survives: a local model may think for many minutes between two
+	// calls, and its steady traffic must stay one line. Denied and
+	// failed keys are forgotten after one quiet minute, because a
+	// refusal worth re-reporting comes in bursts, not in hours.
 	activityQuietAllowed = 30
 )
 
@@ -550,8 +552,8 @@ func (r *Runner) rollActivity() {
 		if !fp.allowed && fp.minute < m-1 {
 			delete(r.activityFold, k)
 		}
-		// An allowed key is kept for thirty quiet minutes (the lead's
-		// number): a local model thinks longer than a minute, and its
+		// An allowed key is kept for activityQuietAllowed quiet
+		// minutes: a local model thinks longer than a minute, and its
 		// steady traffic must stay one line, not one per minute.
 		if fp.allowed && fp.minute < m-activityQuietAllowed {
 			if fp.n > 0 {
@@ -621,7 +623,8 @@ func (r *Runner) rollActivityJob(job string) {
 // busy one still gets its summary. It ends with Shutdown through its own
 // channel - never by reading r.root, which Shutdown renews under r.mu.
 func (r *Runner) activityRollLoop() {
-	t := time.NewTicker(30 * time.Second) // my choice: half a minute late at worst
+	// half a minute late at worst, cheap enough to run always
+	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
 		select {
