@@ -136,15 +136,20 @@ var ccPollRoutes = map[string]bool{
 }
 
 var runnerPollRoutes = map[string]bool{
-	"/v1/info": true, "/v1/jobs": true, "/v1/approvals": true,
+	"GET /v1/info": true, "GET /v1/jobs": true, "GET /v1/approvals": true,
+	"GET /v1/jobs/{id}": true, "GET /v1/jobs/{id}/session": true,
 }
 
 // IsCCPoll reports whether a Control Center route PATTERN is a periodic poll.
 // The pattern already carries the method (r.Pattern is e.g. "GET /api/jobs").
 func IsCCPoll(route Route) bool { return ccPollRoutes[string(route)] }
 
-// IsRunnerPoll reports whether a runner route is a periodic poll.
-func IsRunnerPoll(route Route) bool { return runnerPollRoutes[string(route)] }
+// IsRunnerPoll reports whether a method + runner route is a periodic poll.
+// The method matters: GET /v1/jobs is the dashboard's poll, POST /v1/jobs
+// is a submitted run and always a real event.
+func IsRunnerPoll(method string, route Route) bool {
+	return runnerPollRoutes[method+" "+string(route)]
+}
 
 // RequestEvent is one Control Center API request: method (already folded by
 // Method), the route PATTERN (never the raw path), status, duration and who made
@@ -174,7 +179,7 @@ func RequestEvent(method string, route Route, status int, dur time.Duration, who
 // RunnerCallEvent is one call the Control Center made to a runner. On success it
 // says the route, status and duration; a failure carries only the status and the
 // error kind, never the runner's error text.
-func RunnerCallEvent(runner, method string, route Route, status int, dur time.Duration, kind ErrKind) Event {
+func RunnerCallEvent(runner, method string, route Route, status int, dur time.Duration, kind ErrKind, poll bool) Event {
 	name := safetext.LogField(runner)
 	ms := dur.Milliseconds()
 	sent := "CC → runner " + name + ": " + method + " " + string(route) + ", " + strconv.Itoa(status) + " in " + strconv.FormatInt(ms, 10) + " ms"
@@ -185,7 +190,7 @@ func RunnerCallEvent(runner, method string, route Route, status int, dur time.Du
 		sent = "CC → runner " + name + ": " + method + " " + string(route) + " failed (" + string(kind) + ")"
 		fields = append(fields, Field{"kind", string(kind)})
 	}
-	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: lvl, Runner: name, Sentence: sent, Fields: fields}
+	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: lvl, Runner: name, Sentence: sent, Fields: fields, Poll: poll}
 }
 
 // ReachEvent marks a runner becoming unreachable or reachable again. It is
@@ -225,20 +230,56 @@ func PairingEvent(name string, paired bool) Event {
 		Sentence: "A device was " + verb + " this Control Center.", Fields: []Field{{"device", n}}}
 }
 
-// MCPEvent records that the MCP server ran or refused a tool call. who is "mcp";
-// the tool name is CC-authored (an allowlisted id), and the arguments are never
-// recorded (they can hold a secret).
-func MCPEvent(tool string, ok bool) Event {
-	// A tool name is "server.tool" from the allowlist, but neutralise anyway.
+// MCPEvent records that the MCP server ran or refused a tool call. who is
+// "mcp". outcome is a closed set - "ran", "failed", "unknown"; only a tool
+// name from our own table is stored, and for "unknown" (a name the client
+// invented) nothing of that name is kept. Arguments are never recorded (they
+// can hold a secret).
+func MCPEvent(tool, outcome string) Event {
+	// A tool name from our own table is "server.tool", but neutralise
+	// anyway. For "unknown" the name came from the MCP client - free text -
+	// and is never stored.
+	if outcome == "unknown" {
+		return Event{Source: SourceControl, Kind: "mcp", Level: Warn,
+			Sentence: "MCP refused a call to an unknown tool.",
+			Fields:   []Field{{"who", "mcp"}}}
+	}
 	t := safetext.LogField(tool)
 	lvl := Info
 	sent := "MCP ran tool " + t + "."
-	if !ok {
+	if outcome == "failed" {
 		lvl = Warn
-		sent = "MCP refused tool " + t + "."
+		sent = "MCP tool " + t + " failed."
 	}
 	return Event{Source: SourceControl, Kind: "mcp", Level: lvl, Sentence: sent,
 		Fields: []Field{{"who", "mcp"}, {"tool", t}}}
+}
+
+// AnonCut reports that an address was cut off from writing activity lines:
+// its suppressed requests are counted, and the address stays quiet for an
+// hour (the Control Center's anonLimiter). The ip is a netip-printed
+// address, never header text.
+func AnonCut(n int, ip string) Event {
+	return Event{Source: SourceControl, Kind: "request", Level: Warn,
+		Sentence: strconv.Itoa(n) + " requests from " + safetext.LogField(ip) + " were not logged.",
+		Fields: []Field{
+			{"who", "not signed in"}, {"ip", safetext.LogField(ip)}, {"count", strconv.Itoa(n)},
+		}}
+}
+
+// AnonSummary reports anonymous requests that were not given their own
+// line, so a flood cannot wash the log (the Control Center's anonLimiter).
+// n is the count; with an ip it names one source, without it it is the
+// minute's total. The ip is a netip-printed address, never header text.
+func AnonSummary(n int, ip string) Event {
+	sent := strconv.Itoa(n) + " more requests from nobody signed in were refused."
+	fields := []Field{{"who", "not signed in"}, {"count", strconv.Itoa(n)}}
+	if ip != "" {
+		sent = strconv.Itoa(n) + " more requests from nobody signed in were refused from " + ip + "."
+		fields = append(fields, Field{"ip", safetext.LogField(ip)})
+	}
+	return Event{Source: SourceControl, Kind: "request", Level: Warn,
+		Sentence: sent, Fields: fields}
 }
 
 // SettingsEvent records that the owner changed a Control Center setting. `what`

@@ -102,9 +102,9 @@ func (s *Server) remoteApply(cfg Remote) error {
 	} else {
 		s.remoteStop()
 	}
-	rl := &remoteListener{hub: s.hub, hosts: hosts, caPEM: m.CAPEM, api: s.remoteAPI(), dl: http.HandlerFunc(s.results), log: s.log, act: s.activity}
+	rl := &remoteListener{hub: s.hub, hosts: hosts, caPEM: m.CAPEM, api: s.remoteAPI(), dl: http.HandlerFunc(s.results), log: s.log, act: s.activity, anon: newAnonLimiter()}
 	srv := &http.Server{
-		Handler:           emitRequests(rl.act, rl.handler()),
+		Handler:           emitRequests(rl.act, rl.anon, rl.handler()),
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,

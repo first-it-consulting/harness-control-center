@@ -32,6 +32,7 @@ type remoteListener struct {
 	dl    http.Handler // GET /download/{ticket}: the ticket is the right
 	log   *slog.Logger
 	act   *activity.Stream // the owner's activity stream; device actions land in it
+	anon  *anonLimiter     // caps anonymous lines on this face on its own
 }
 
 // appFiles are the app's own files, served to paired devices under fixed

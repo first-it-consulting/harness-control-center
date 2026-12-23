@@ -130,6 +130,8 @@ type Server struct {
 	// Control Center's own requests, its sign-ins and settings changes, and its
 	// calls to runners. It is nil only in tests that build a bare Server.
 	activity *activity.Stream
+	// anon caps the "not signed in" activity lines (see anonLimiter).
+	anon *anonLimiter
 	// sshConfig is the user's ssh configuration, read for host suggestions.
 	sshConfig string
 
@@ -148,6 +150,10 @@ type Server struct {
 	mu      sync.Mutex
 	cfg     *Config
 	clients map[RunnerRef]*runnerd.Client
+	// reach remembers whether each runner answered its last call, so the
+	// activity log marks a runner down or reachable again once per change
+	// instead of once per call (ADR-0034).
+	reach map[string]bool
 
 	// started guards the one-time load of the sign-in stores.
 	startMu sync.Mutex
@@ -214,7 +220,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfgPath: cfgPath, dir: filepath.Dir(cfgPath), lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
+	s := &Server{cfgPath: cfgPath, dir: filepath.Dir(cfgPath), lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, reach: map[string]bool{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
 	s.pwds = newPasswordStore(s.dir, log)
 	// A session change is worth a disk write only when it signs someone
 	// in or out; the 30-day slide needs none.
@@ -240,6 +246,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	}
 	// The activity stream lives in the Control Center's own directory. If it
 	// cannot start, the Control Center runs without it (never fails a start).
+	s.anon = newAnonLimiter()
 	if as, err := activity.New(activity.Config{Dir: s.dir}); err != nil {
 		log.Warn("activity stream disabled", "err", err)
 	} else {
@@ -544,6 +551,9 @@ func (s *Server) client(name string) (*runnerd.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Every call this client makes lands in the activity log, named by the
+	// runner's configured name (ADR-0034).
+	c.SetObserver(ref.Name, s.reportRunnerCall)
 	s.clients[ref] = c
 	return c, nil
 }

@@ -224,7 +224,7 @@ func TestEndSessionIgnoresTheBody(t *testing.T) {
 		return dd.DialContext(ctx, "unix", sock)
 	})
 	body := io.MultiReader(strings.NewReader(strings.Repeat("a", 2<<20)))
-	if err := raw.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/end", body, nil); err != nil {
+	if err := raw.do(ctx, http.MethodPost, routeJobEnd, "/v1/jobs/"+id+"/end", body, nil); err != nil {
 		t.Fatalf("end with a 2 MiB body: %v", err)
 	}
 }

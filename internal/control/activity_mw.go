@@ -1,9 +1,13 @@
 package control
 
 import (
+	"net"
 	"net/http"
+	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/activity"
@@ -12,7 +16,180 @@ import (
 // activityMiddleware records one event per Control Center API request (ADR-0034)
 // on the loopback face.
 func (s *Server) activityMiddleware(next http.Handler) http.Handler {
-	return emitRequests(s.activity, next)
+	return emitRequests(s.activity, s.anon, next)
+}
+
+// anonLimiter caps how many "not signed in" request lines a minute may
+// write, so anyone on the LAN cannot wash the log with unauthenticated
+// traffic (ADR-0034). The budget belongs to the real events, not to the
+// ones nobody signed in to: at most 10% of the ring's room per minute and
+// per rolling 5-minute window go to anonymous lines; one address gets at
+// most 100 lines a minute. As soon as an address is cut off it gets one
+// line ("N requests from <ip> were not logged") and then nothing for an
+// hour - a repeated flooder does not buy a new 100 lines every minute.
+// The minute's roll adds at most one total line plus a line for each of the
+// busiest few addresses, so at most six summary lines a minute: the
+// summaries must never become the flood themselves. At most 256 addresses
+// are tracked per minute (IPv6 hands one sender millions of addresses);
+// beyond that everything counts into the total only. Real (signed-in)
+// events never pass through it and are never pushed out by anonymous ones.
+// Addresses are the peer address the connection came from, printed by
+// netip - never header text.
+const (
+	anonIPPerMinute      = 100
+	anonAddrsPerMinute   = 256
+	anonSummaryAddrLines = 5  // busiest addresses with a line of their own
+	anonCutCooldown      = 60 // cut-off lines: one per address per hour
+	anonCutTracked       = 1024
+)
+
+// The global budget: a tenth of the ring's room per minute, and the same
+// for any rolling 5-minute window - a flood cannot spend the ring.
+var (
+	anonGlobalPerMinute = activity.RealRingCap / 10
+	anonWindowMax       = activity.RealRingCap / 10
+)
+
+type anonCount struct {
+	shown   int
+	pending int
+}
+
+type anonLimiter struct {
+	mu           sync.Mutex
+	now          func() time.Time // tests stand in for the clock
+	minute       int64
+	buckets      [5]int // anonymous lines per minute, rolling window
+	addrs        map[string]*anonCount
+	cut          map[string]int64 // minute an address was cut off; silent for an hour
+	pendingTotal int              // suppressed lines this minute, all addresses
+}
+
+func newAnonLimiter() *anonLimiter {
+	return &anonLimiter{now: time.Now, addrs: map[string]*anonCount{}, cut: map[string]int64{}}
+}
+
+func (l *anonLimiter) windowSum() int {
+	n := 0
+	for _, b := range l.buckets {
+		n += b
+	}
+	return n
+}
+
+// rollLocked starts a new minute and returns its summary lines: one for the
+// total, plus one for each of the busiest few addresses that did not
+// already get a cut-off line.
+func (l *anonLimiter) rollLocked(m int64) []activity.Event {
+	if gap := m - l.minute; gap >= 5 {
+		l.buckets = [5]int{}
+	} else {
+		for i := int64(1); i <= gap; i++ { // every minute that passed leaves the window
+			l.buckets[(l.minute+i)%5] = 0
+		}
+	}
+	l.minute = m
+	var sums []activity.Event
+	if l.pendingTotal > 0 {
+		sums = append(sums, activity.AnonSummary(l.pendingTotal, ""))
+	}
+	type pc struct {
+		ip string
+		n  int
+	}
+	var top []pc
+	for ip, c := range l.addrs {
+		if c.pending > 0 && !l.recentlyCut(ip, m) {
+			top = append(top, pc{ip, c.pending})
+		}
+	}
+	sort.Slice(top, func(i, j int) bool {
+		if top[i].n != top[j].n {
+			return top[i].n > top[j].n
+		}
+		return top[i].ip < top[j].ip // deterministic for tests
+	})
+	for i, t := range top {
+		if i >= anonSummaryAddrLines {
+			break
+		}
+		sums = append(sums, activity.AnonSummary(t.n, t.ip))
+	}
+	l.addrs = map[string]*anonCount{}
+	l.pendingTotal = 0
+	for ip, when := range l.cut {
+		if m-when > anonCutCooldown {
+			delete(l.cut, ip)
+		}
+	}
+	return sums
+}
+
+func (l *anonLimiter) recentlyCut(ip string, m int64) bool {
+	when, ok := l.cut[ip]
+	return ok && m-when <= anonCutCooldown
+}
+
+// allow reports whether this anonymous request from ip gets its own line,
+// and returns any summary or cut-off lines it produced.
+func (l *anonLimiter) allow(ip string) (line bool, sums []activity.Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m := l.now().Unix() / 60
+	if m != l.minute {
+		sums = l.rollLocked(m)
+	}
+	if l.recentlyCut(ip, m) {
+		l.pendingTotal++ // silent for an hour, counted into the total
+		return false, sums
+	}
+	c := l.addrs[ip]
+	if c == nil && len(l.addrs) >= anonAddrsPerMinute {
+		l.pendingTotal++ // beyond the bound: counted, never named
+		return false, sums
+	}
+	if c == nil {
+		c = &anonCount{}
+		l.addrs[ip] = c
+	}
+	if l.buckets[m%5] >= anonGlobalPerMinute || l.windowSum() >= anonWindowMax ||
+		c.shown >= anonIPPerMinute {
+		c.pending++
+		l.pendingTotal++
+		// The address is cut off: one line, now, and then an hour of quiet.
+		if c.shown >= anonIPPerMinute && len(l.cut) < anonCutTracked {
+			l.cut[ip] = m
+			sums = append(sums, activity.AnonCut(c.pending, ip))
+		}
+		return false, sums
+	}
+	c.shown++
+	l.buckets[m%5]++
+	return true, sums
+}
+
+// tick rolls the minute even when no anonymous request arrives, so a summary
+// owed after a flood does not wait for the next flood.
+func (l *anonLimiter) tick() []activity.Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m := l.now().Unix() / 60
+	if m == l.minute {
+		return nil
+	}
+	return l.rollLocked(m)
+}
+
+// peerAddr is the address the connection came from, printed by netip.
+func peerAddr(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if addr, perr := netip.ParseAddr(host); perr == nil {
+		return addr.String()
+	}
+	return host
 }
 
 // emitRequests wraps a handler chain and records one event per API request. It
@@ -21,10 +198,13 @@ func (s *Server) activityMiddleware(next http.Handler) http.Handler {
 // body, header, query or cookie. who starts at "not signed in"; the handler that
 // authenticates (auth.guard for a browser session, the remote listener for a
 // device) overwrites it on the statusWriter, so the log never claims "owner" for
-// a request nobody signed in to.
-func emitRequests(act *activity.Stream, next http.Handler) http.Handler {
+// a request nobody signed in to. Anonymous lines go through lim.
+func emitRequests(act *activity.Stream, lim *anonLimiter, next http.Handler) http.Handler {
 	if act == nil {
 		return next
+	}
+	if lim == nil {
+		lim = newAnonLimiter() // a bare handler chain (tests) still gets its cap
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
@@ -50,7 +230,21 @@ func emitRequests(act *activity.Stream, next http.Handler) http.Handler {
 		route := activity.Route(pattern)
 		// A successful poll of a known poll route is hidden noise.
 		poll := activity.IsCCPoll(route) && ww.status < 400
-		act.Add(activity.RequestEvent(method, route, ww.status, time.Since(start), ww.who, poll))
+		ev := activity.RequestEvent(method, route, ww.status, time.Since(start), ww.who, poll)
+		if ww.who != "not signed in" {
+			for _, sum := range lim.tick() {
+				act.Add(sum)
+			}
+			act.Add(ev)
+			return
+		}
+		line, sums := lim.allow(peerAddr(r))
+		for _, sum := range sums {
+			act.Add(sum)
+		}
+		if line {
+			act.Add(ev)
+		}
 	})
 }
 

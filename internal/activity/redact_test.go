@@ -17,7 +17,7 @@ import (
 func TestRunnerFailureCarriesNoErrorText(t *testing.T) {
 	// A failure's only inputs are the status code and the closed ErrKind; the
 	// runner's own error string is never a parameter, so it cannot be stored.
-	ev := RunnerCallEvent("qa-p2", "GET", "/v1/jobs", 0, 5*time.Second, Unreachable)
+	ev := RunnerCallEvent("qa-p2", "GET", "/v1/jobs", 0, 5*time.Second, Unreachable, false)
 	b, _ := json.Marshal(ev)
 	got := string(b)
 	for _, bad := range []string{"password", "Authorization", "Bearer", "token", "ssh", "credentials"} {

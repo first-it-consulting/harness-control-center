@@ -574,7 +574,7 @@ var ErrNoSettings = errors.New("this runner's version cannot report or change it
 // a runner without the API).
 func (c *Client) Settings(ctx context.Context) (SettingsView, error) {
 	var v SettingsView
-	err := c.do(ctx, http.MethodGet, "/v1/settings", nil, &v)
+	err := c.do(ctx, http.MethodGet, routeSettings, "/v1/settings", nil, &v)
 	if apiErr := (*APIError)(nil); errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
 		return v, ErrNoSettings
 	}
@@ -592,7 +592,7 @@ func (c *Client) Pricing(ctx context.Context, table map[string]budget.Price) err
 	if err != nil {
 		return err
 	}
-	err = c.do(ctx, http.MethodPut, "/v1/pricing", bytes.NewReader(body), nil)
+	err = c.do(ctx, http.MethodPut, routePricing, "/v1/pricing", bytes.NewReader(body), nil)
 	if apiErr := (*APIError)(nil); errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
 		return ErrNoSettings
 	}

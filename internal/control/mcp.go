@@ -176,7 +176,7 @@ type toolArgs struct {
 // callTool runs a read-only tool and returns its result as JSON text.
 func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	if !slices.ContainsFunc(mcpTools, func(t mcpTool) bool { return t.Name == name }) {
-		s.record(activity.MCPEvent(name, false))
+		s.record(activity.MCPEvent("", "unknown"))
 		return "", fmt.Errorf("%w %q", errUnknownTool, name)
 	}
 	var a toolArgs
@@ -205,7 +205,11 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 	case "explain_harness":
 		v, err = s.mcpExplain(a)
 	}
-	s.record(activity.MCPEvent(name, err == nil))
+	outcome := "ran"
+	if err != nil {
+		outcome = "failed"
+	}
+	s.record(activity.MCPEvent(name, outcome))
 	if err != nil {
 		return "", err
 	}

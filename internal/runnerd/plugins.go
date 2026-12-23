@@ -122,24 +122,24 @@ func (s *Server) pluginLog(w http.ResponseWriter, req *http.Request) {
 // Plugins lists the runner's plugins.
 func (c *Client) Plugins(ctx context.Context) ([]PluginView, error) {
 	var out []PluginView
-	return out, c.do(ctx, http.MethodGet, "/v1/plugins", nil, &out)
+	return out, c.do(ctx, http.MethodGet, routePlugins, "/v1/plugins", nil, &out)
 }
 
 // PreviewPlugin returns what installing a bundle means.
 func (c *Client) PreviewPlugin(ctx context.Context, bundle []byte) (plugins.Preview, error) {
 	var pv plugins.Preview
-	return pv, c.do(ctx, http.MethodPost, "/v1/plugins", bytes.NewReader(bundle), &pv)
+	return pv, c.do(ctx, http.MethodPost, routePlugins, "/v1/plugins", bytes.NewReader(bundle), &pv)
 }
 
 // InstallPlugin installs a bundle whose preview's checksum was confirmed.
 func (c *Client) InstallPlugin(ctx context.Context, bundle []byte, sha256 string) (plugins.Installed, error) {
 	var in plugins.Installed
-	return in, c.do(ctx, http.MethodPost, "/v1/plugins?confirm="+url.QueryEscape(sha256), bytes.NewReader(bundle), &in)
+	return in, c.do(ctx, http.MethodPost, routePlugins, "/v1/plugins?confirm="+url.QueryEscape(sha256), bytes.NewReader(bundle), &in)
 }
 
 // RemovePlugin uninstalls a plugin.
 func (c *Client) RemovePlugin(ctx context.Context, name string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/plugins/"+url.PathEscape(name), nil, nil)
+	return c.do(ctx, http.MethodDelete, routePlugin, "/v1/plugins/"+url.PathEscape(name), nil, nil)
 }
 
 // PluginLog copies a plugin's last run's console to w.
