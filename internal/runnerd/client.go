@@ -585,7 +585,11 @@ func (c *Client) FollowActivity(ctx context.Context, after uint64, boot string, 
 					Boot   string `json:"boot"`
 					Newest uint64 `json:"newest"`
 				}
-				if json.Unmarshal(line, &h) != nil || h.Boot == "" {
+				// The boot goes into the next URL and into the cursor
+				// file: only the shape the server itself uses is
+				// accepted, anything else ends the stream like a bad
+				// head (the caller backs off).
+				if json.Unmarshal(line, &h) != nil || !activityBootQuery.MatchString(h.Boot) {
 					return "", errors.New("runnerd: bad activity head")
 				}
 				bootSeen = h.Boot

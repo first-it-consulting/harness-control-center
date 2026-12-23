@@ -391,7 +391,7 @@ func TestActivityJobEndFlushesRoll(t *testing.T) {
 }
 
 // A local model thinks longer than a minute: an allowed key is kept for
-// thirty minutes of quiet (the lead's number), so an hour of a model
+// thirty minutes of quiet, so an hour of a model
 // call every 150 s is the first line and the job's total - two events,
 // not twenty-four. Denied and failed keys stay forgotten after a
 // minute. The job's end still drops everything.

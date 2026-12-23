@@ -275,3 +275,32 @@ func TestActivityFollowActivityRawLines(t *testing.T) {
 		t.Errorf("the raw lines are %d lines %q, want the bad one, seq 2, then seq 3 after the dropped long one", len(got), got)
 	}
 }
+
+// The head's boot goes into the next request URL and into the cursor
+// file: a head whose boot is not the server's own shape ends the
+// follow as a bad head, before the caller ever sees the string.
+func TestActivityFollowActivityHeadBootShape(t *testing.T) {
+	for _, boot := range []string{"", "DEADBEEFDEADBEEF", "0123456789abcde", "x123456789abcdef"} {
+		l, err := net.Listen("unix", filepath.Join(shortTempDir(t), "s.sock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			_, _ = fmt.Fprint(c, "HTTP/1.1 200 OK\r\n\r\n"+
+				`{"boot":"`+boot+`","newest":1}`+"\n")
+		}()
+		headCalled := false
+		_, err = NewUnixClient(l.Addr().String()).FollowActivity(context.Background(), 0, "",
+			func(string, uint64) bool { headCalled = true; return true },
+			func([]byte) bool { return true })
+		if err == nil || headCalled {
+			t.Errorf("boot %q: err %v headCalled %v, want a bad-head error before the head runs", boot, err, headCalled)
+		}
+		_ = l.Close()
+	}
+}

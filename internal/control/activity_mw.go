@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -431,6 +432,24 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	evs := s.activity.Snapshot(after, withPoll, limit)
+	// The runners' events carry the same one number line, so one cursor
+	// pages over both merged.
+	if s.activityRunners != nil {
+		evs = append(evs, s.activityRunners.snapshot(after, withPoll, limit)...)
+		slices.SortFunc(evs, func(a, b activity.Event) int {
+			switch {
+			case a.Seq < b.Seq:
+				return -1
+			case a.Seq > b.Seq:
+				return 1
+			default:
+				return 0
+			}
+		})
+		if len(evs) > limit {
+			evs = evs[len(evs)-limit:]
+		}
+	}
 	if evs == nil {
 		evs = []activity.Event{}
 	}

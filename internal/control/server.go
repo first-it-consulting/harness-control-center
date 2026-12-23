@@ -130,6 +130,9 @@ type Server struct {
 	// Control Center's own requests, its sign-ins and settings changes, and its
 	// calls to runners. It is nil only in tests that build a bare Server.
 	activity *activity.Stream
+	// activityRunners watches the runners' own activity streams
+	// (ADR-0034 phase 2); nil only when the runner log cannot open.
+	activityRunners *runnerEvents
 	// anon caps the "not signed in" activity lines (see anonLimiter).
 	anon *anonLimiter
 	// sshConfig is the user's ssh configuration, read for host suggestions.
@@ -252,6 +255,7 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 		log.Warn("activity stream disabled", "err", err)
 	} else {
 		s.activity = as
+		s.activityRunners = newRunnerEvents(s)
 	}
 	mux := http.NewServeMux()
 	static, err := fs.Sub(webFS, "web")
@@ -438,6 +442,9 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	err = srv.Shutdown(sctx)
 	s.remoteStop() // the remote face goes with the rest of it
 	if s.activity != nil {
+		if s.activityRunners != nil {
+			s.activityRunners.Close() // end the watchers, flush their log and cursors
+		}
 		_ = s.activity.Close() // flush the activity log before we go
 	}
 	return err

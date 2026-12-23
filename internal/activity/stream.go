@@ -37,6 +37,10 @@ type Config struct {
 	Dir     string
 	RealCap int
 	PollCap int
+	// File names the log inside Dir; empty is "activity.jsonl". The
+	// runner events live in their own file so the Control Center's own
+	// ring and file never carry a runner's traffic.
+	File string
 }
 
 // Status reports the health of the file writer, so the page can say when the
@@ -71,6 +75,9 @@ type Stream struct {
 	wmu       sync.Mutex
 	writing   bool
 	downSince time.Time
+	// flushed is the Seq of the newest event the writer has put in the
+	// file; a checkpoint may only claim what is in there.
+	flushed uint64
 }
 
 // New starts a Stream. When Dir is set it loads the tail of the existing file
@@ -90,7 +97,11 @@ func New(cfg Config) (*Stream, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	s.path = filepath.Join(cfg.Dir, "activity.jsonl")
+	name := cfg.File
+	if name == "" {
+		name = "activity.jsonl"
+	}
+	s.path = filepath.Join(cfg.Dir, name)
 	s.loadTail(rc)
 	s.writing = true // healthy until a write proves otherwise
 	s.ch = make(chan Event, QueueDepth)
@@ -127,6 +138,64 @@ func (s *Stream) Add(ev Event) {
 	}
 	s.mu.Unlock()
 }
+
+// AddStamp records an event that already carries its own Seq (a runner
+// event keeps the Control Center's one number line). Everything else is
+// as Add: ring, file queue, polls to their own ring.
+func (s *Stream) AddStamp(ev Event) {
+	s.mu.Lock()
+	if ev.Seq > s.seq {
+		s.seq = ev.Seq
+	}
+	if ev.Poll {
+		pushRing(&s.pollRing, ev, s.pollCap)
+		s.mu.Unlock()
+		return
+	}
+	pushRing(&s.realRing, ev, s.realCap)
+	ch := s.ch
+	if ch != nil {
+		select {
+		case ch <- ev:
+		default:
+			s.dropped++
+		}
+	}
+	s.mu.Unlock()
+}
+
+// NextSeq hands out the next number of the one global line without
+// recording an event: runner events are stamped here so one cursor
+// orders everything the page shows.
+func (s *Stream) NextSeq() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	return s.seq
+}
+
+// AdoptSeq raises the counter past a sequence that was handed out but
+// whose event lives only in another file (a runner log loaded at
+// startup), so no future event reuses a number.
+func (s *Stream) AdoptSeq(n uint64) {
+	s.mu.Lock()
+	if n > s.seq {
+		s.seq = n
+	}
+	s.mu.Unlock()
+}
+
+// Flushed reports the Seq of the newest event in the file. A checkpoint
+// waits for this before claiming progress: it lags, never leads.
+func (s *Stream) Flushed() uint64 {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return s.flushed
+}
+
+// ReadTail returns the last n decodable events of a log file, oldest
+// first; a missing file yields nothing.
+func ReadTail(path string, n int) []Event { return readTail(path, n) }
 
 // Snapshot returns real events with Seq greater than after, oldest first, at most
 // limit of them (newest kept). withPoll adds the small poll ring's events too.
@@ -277,6 +346,11 @@ func (s *Stream) writeLoop(ch chan Event, done chan struct{}) {
 			continue
 		}
 		size += int64(len(line))
+		s.wmu.Lock()
+		if ev.Seq > s.flushed {
+			s.flushed = ev.Seq
+		}
+		s.wmu.Unlock()
 	}
 	if f != nil {
 		_ = f.Sync()
