@@ -23,7 +23,12 @@ func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 	kind := activity.ErrKind(c.Kind)
 	if c.Kind == "canceled" {
 		// The person left the page; the call was cancelled. That is no
-		// outage and no event: a runner is untouched by it.
+		// outage and no reachability edge. A cancelled read says nothing;
+		// a cancelled write has an unknown outcome - the runner may still
+		// have done it - and that is one calm line.
+		if m := activity.Method(c.Method); m != "GET" && m != "HEAD" {
+			s.record(activity.CancelWriteEvent(c.Runner, m, activity.Route(c.Route)))
+		}
 		return
 	}
 	switch c.Kind {

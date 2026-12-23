@@ -102,3 +102,26 @@ func TestRunnerCallEvents(t *testing.T) {
 		t.Errorf("a read that fails on every beat is there %d times, want 1", n)
 	}
 }
+
+// A cancelled read is silent; a cancelled write says the outcome is unknown.
+func TestCanceledWritesAreHonest(t *testing.T) {
+	ts := newTestServer(t)
+	s := ts.s
+	s.reportRunnerCall(runnerd.RunnerCall{Runner: "qa", Method: "GET", Route: "/v1/jobs/{id}", Kind: "canceled"})
+	for _, e := range s.activity.Snapshot(0, true, 0) {
+		if e.Kind == "runner-call" {
+			t.Errorf("a cancelled read wrote a line: %s", e.Sentence)
+		}
+	}
+	s.reportRunnerCall(runnerd.RunnerCall{Runner: "qa", Method: "POST", Route: "/v1/jobs/{id}/cancel", Kind: "canceled"})
+	var info bool
+	for _, e := range s.activity.Snapshot(0, true, 0) {
+		if e.Kind == "runner-call" && e.Level == "info" &&
+			strings.Contains(e.Sentence, "was cancelled, the runner may still have done it") {
+			info = true
+		}
+	}
+	if !info {
+		t.Error("the cancelled write is not recorded")
+	}
+}

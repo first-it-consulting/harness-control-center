@@ -177,6 +177,17 @@ func RunnerCallEvent(runner, method string, route Route, status int, dur time.Du
 	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: lvl, Runner: name, Sentence: sent, Fields: fields, Poll: routine}
 }
 
+// CancelWriteEvent records a cancelled call that changes something (a POST,
+// a PUT, a DELETE): the outcome is unknown - the runner may still have done
+// it - and that is worth one calm line. Cancelled reads say nothing.
+func CancelWriteEvent(runner, method string, route Route) Event {
+	name := safetext.LogField(runner)
+	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: Info, Runner: name,
+		Sentence: "CC → runner " + name + ": " + method + " " + string(route) +
+			" was cancelled, the runner may still have done it.",
+		Fields: []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"kind", "canceled"}}}
+}
+
 // ReachEvent marks a runner becoming unreachable or reachable again. It is
 // edge-triggered (one line on each transition), so a runner that stays down does
 // not repeat every few seconds.
