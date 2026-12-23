@@ -98,11 +98,19 @@ func EgressWords(runner, agent, host, target string, port int, verdict, rule str
 	who := agent + " on " + name
 	at := host + ":" + strconv.Itoa(port)
 	times := ""
-	if count > 0 {
+	if count == 1 {
+		times = " once."
+	} else if count > 1 {
 		times = " " + strconv.Itoa(count) + " times."
 	}
 	switch verdict {
 	case "allowed":
+		if count > 0 {
+			// The job's end total: routine bookkeeping, not news - the
+			// first "may reach" keeps the visible spot.
+			return runnerEvent(runner, agent, "egress", Info,
+				who+" reached "+at+" "+moreTimes(count))
+		}
 		return runnerEvent(runner, agent, "egress", Info, who+" may reach "+at+".")
 	case "failed":
 		return runnerEvent(runner, agent, "egress", Warn,
@@ -206,6 +214,15 @@ func runnerEvent(runner, agent, kind string, lvl Level, sentence string) Event {
 		Agent:    agent,
 		Sentence: sentence,
 	}
+}
+
+// moreTimes phrases the job's end total: "3 more times." /
+// "one more time."
+func moreTimes(n int) string {
+	if n == 1 {
+		return "one more time."
+	}
+	return strconv.Itoa(n) + " more times."
 }
 
 // ruleWords is the closed rule word of the refusing point, in words.

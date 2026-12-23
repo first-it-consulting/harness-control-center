@@ -149,8 +149,11 @@ func TestActivityWatcherRealRunner(t *testing.T) {
 	if j, ok := r.Get(id); !ok || j.State != runner.StateRunning {
 		t.Fatal("the job never ran")
 	}
-	// Real decisions, from the runner's own wiring.
+	// Real decisions, from the runner's own wiring - each twice, so the
+	// job's end has fold totals to write.
 	jobActivity("evil.example.org", 443, false, "allowlist")
+	jobActivity("evil.example.org", 443, false, "allowlist")
+	jobActivity("api.example.org", 443, true, "")
 	jobActivity("api.example.org", 443, true, "")
 
 	r.KillAll() // queued/provisioning/running all end; the running one is cancelled
@@ -160,6 +163,7 @@ func TestActivityWatcherRealRunner(t *testing.T) {
 		"act-live started on st.",
 		"act-live on st was refused evil.example.org:443: not on the agent's list.",
 		"act-live on st may reach api.example.org:443.",
+		"act-live on st was refused evil.example.org:443: not on the agent's list. once.",
 		"act-live was cancelled on st.",
 	}
 	deadline = time.Now().Add(15 * time.Second)
@@ -183,11 +187,50 @@ func TestActivityWatcherRealRunner(t *testing.T) {
 			t.Errorf("live list misses %q, has:\n%s", w, all)
 		}
 	}
+	// The allowed total at the job's end is routine: it exists, marked
+	// poll, and not in the default view.
+	pollHas := false
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, e := range ts.s.activityRunners.snapshot(0, true, ts.s.activity.NewestSeq(), 0) {
+			if strings.Contains(e.Sentence, "act-live on st reached api.example.org:443 one more time.") {
+				pollHas = true
+				if !e.Poll {
+					t.Error("the total is not marked routine")
+				}
+			}
+			if strings.Contains(e.Sentence, "may reach api.example.org:443. 1") {
+				t.Errorf("the total reads like a decision: %q", e.Sentence)
+			}
+		}
+		if pollHas {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !pollHas {
+		t.Error("the allowed total never arrived in the poll view")
+	}
+	if strings.Contains(all, "more time") {
+		t.Errorf("a routine total washed into the default view:\n%s", all)
+	}
 	if strings.Contains(all, "missed") {
 		t.Errorf("a false gap on a stream that stayed open:\n%s", all)
 	}
 	if strings.Contains(all, "job-") {
 		t.Errorf("a job id speaks where the agent's name should:\n%s", all)
+	}
+	// The end of the job: the totals roll first, so "finished" (here
+	// "cancelled") is the last word a person reads about the run.
+	lines := strings.Split(all, "\n")
+	lastAct := -1
+	for i, l := range lines {
+		if strings.Contains(l, "act-live") && !strings.Contains(l, "act-live was cancelled") {
+			lastAct = i
+		}
+		if strings.Contains(l, "act-live was cancelled on st.") && lastAct >= 0 && lastAct > i {
+			t.Errorf("the job's last word is not its end:\n%s", all)
+		}
 	}
 	// The cursor kept up with every event the runner wrote.
 	deadline = time.Now().Add(10 * time.Second)

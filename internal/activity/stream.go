@@ -149,11 +149,12 @@ func (s *Stream) Add(ev Event) {
 func (s *Stream) StampOnly(extra func(seq uint64)) uint64 {
 	s.mu.Lock()
 	s.seq++
+	seq := s.seq
 	if extra != nil {
-		extra(s.seq)
+		extra(seq)
 	}
 	s.mu.Unlock()
-	return s.seq
+	return seq
 }
 
 // AddStamped records an event whose Seq was already handed out from the
@@ -182,7 +183,7 @@ func (s *Stream) AddStamped(ev Event) {
 
 // NewestSeq reports the highest number handed out. Cut a merged read at
 // this number first, then read the rings: an event at or below it is
-// already stored everywhere it belongs (see StampAnd), and anything
+// already stored everywhere it belongs (see StampOnly), and anything
 // above it belongs to the next page.
 func (s *Stream) NewestSeq() uint64 {
 	s.mu.Lock()

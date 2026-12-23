@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -244,5 +245,42 @@ func TestDroppedCountsCoolDownLosses(t *testing.T) {
 	_ = s.Close()
 	if got := s.Dropped(); got < 2 {
 		t.Errorf("Dropped = %d, want >= 2 (cool-down losses counted)", got)
+	}
+}
+
+// StampOnly must hand every caller its own number: the value it
+// returns is what the runner watcher remembers as gseq, and the
+// checkpoint may only claim up to that number. A number read after the
+// lock is released can belong to another writer's event, and -race
+// sees the same.
+func TestStampOnlyUniqueUnderRace(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(Config{Dir: dir, RealCap: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	const n = 500
+	var mu sync.Mutex
+	seen := map[uint64]bool{}
+	var wg sync.WaitGroup
+	for g := 0; g < 2; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < n; i++ {
+				seq := s.StampOnly(nil)
+				mu.Lock()
+				if seen[seq] {
+					t.Errorf("number %d handed out twice", seq)
+				}
+				seen[seq] = true
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(seen) != 2*n {
+		t.Errorf("%d distinct numbers, want %d", len(seen), 2*n)
 	}
 }

@@ -97,6 +97,12 @@ type wireMinute struct {
 	bad     int
 	stored  int
 	skipped int
+	// pendBad and pendSkipped accumulate finished minutes until
+	// flushMinutes has written their summaries: a steady flood rolls
+	// the minute on its own events, before the ticker ever runs, and
+	// the runner that floods must still be heard of.
+	pendBad     int
+	pendSkipped int
 }
 
 const (
@@ -196,7 +202,10 @@ func (re *runnerEvents) loadCheckpoint() {
 		if !runnerBootRe.MatchString(c.Boot) {
 			continue
 		}
-		re.cursor[name] = &runCursor{boot: c.Boot, seq: c.Seq, gseq: c.Seq}
+		// gseq starts quiet: the file's number belongs to the runner's
+		// line, not ours; the checkpoint may only advance once an event
+		// with OUR number is in the log.
+		re.cursor[name] = &runCursor{boot: c.Boot, seq: c.Seq}
 		re.checkpointed[name] = c.Seq
 	}
 }
@@ -462,6 +471,11 @@ func (s *runSession) line(raw []byte) bool {
 		return true
 	}
 	g := s.re.stampAndStore(s.name, ev)
+	if ev.Poll {
+		// A poll event never reaches the file, so it must not gate the
+		// checkpoint either.
+		g = 0
+	}
 	advance(g)
 	return true
 }
@@ -572,6 +586,11 @@ func (s *runSession) validate(w runner.ActivityEvent) (activity.Event, lineResul
 			break
 		}
 		ev = activity.EgressWords(s.name, w.Agent, w.Host, w.Target, w.Port, w.Verdict, w.Rule, w.Count)
+		if w.Verdict == "allowed" && w.Count > 0 {
+			// The job's end total is routine: it counts what a person
+			// already saw open, and stays out of the default view.
+			ev.Poll = true
+		}
 	case "gate":
 		if !verdicts[w.Verdict] || (w.Rule != "" && w.Rule != "timed-out") {
 			return activity.Event{}, lineBad
@@ -636,10 +655,9 @@ func (re *runnerEvents) count(name string) {
 	re.badLines[name]++
 }
 
-// rollMinuteLocked closes a finished minute's bucket and hands its
-// counts out for one summary line each; the caller emits them outside
-// the lock.
-func (re *runnerEvents) rollMinuteLocked(name string, now time.Time) *wireMinute {
+// rollMinuteLocked closes a finished minute's bucket, carrying its
+// counts into the pending sums until flushMinutes writes the summaries.
+func (re *runnerEvents) rollMinuteLocked(name string, now time.Time) {
 	minute := now.Unix() / 60
 	b := re.wire[name]
 	if b == nil {
@@ -647,14 +665,11 @@ func (re *runnerEvents) rollMinuteLocked(name string, now time.Time) *wireMinute
 		re.wire[name] = b
 	}
 	if b.minute == minute {
-		return nil
+		return
 	}
-	done := *b
+	b.pendBad += b.bad
+	b.pendSkipped += b.skipped
 	b.minute, b.bad, b.stored, b.skipped = minute, 0, 0, 0
-	if done.bad == 0 && done.skipped == 0 {
-		return nil
-	}
-	return &done
 }
 
 // flushMinutes emits the summaries of minutes that ended; the
@@ -662,23 +677,26 @@ func (re *runnerEvents) rollMinuteLocked(name string, now time.Time) *wireMinute
 // speaks.
 func (re *runnerEvents) flushMinutes() {
 	type out struct {
-		name string
-		b    wireMinute
+		name      string
+		bad, skip int
 	}
 	var due []out
 	re.mu.Lock()
 	for name := range re.wire {
-		if b := re.rollMinuteLocked(name, time.Now()); b != nil {
-			due = append(due, out{name, *b})
+		re.rollMinuteLocked(name, time.Now())
+		b := re.wire[name]
+		if b.pendBad > 0 || b.pendSkipped > 0 {
+			due = append(due, out{name, b.pendBad, b.pendSkipped})
+			b.pendBad, b.pendSkipped = 0, 0
 		}
 	}
 	re.mu.Unlock()
 	for _, o := range due {
-		if o.b.bad > 0 {
-			re.stampAndStore(o.name, activity.BadLinesWords(o.name, o.b.bad))
+		if o.bad > 0 {
+			re.stampAndStore(o.name, activity.BadLinesWords(o.name, o.bad))
 		}
-		if o.b.skipped > 0 {
-			re.stampAndStore(o.name, activity.EventBudgetWords(o.name, o.b.skipped))
+		if o.skip > 0 {
+			re.stampAndStore(o.name, activity.EventBudgetWords(o.name, o.skip))
 		}
 	}
 }

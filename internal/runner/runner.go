@@ -1147,12 +1147,12 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 		r.stopIdleLocked(j)
 	}
 	r.emitLocked(j, Event{JobID: j.ID, Harness: j.Harness, From: from, To: to, At: now, Message: msg})
-	r.activityAdd(ActivityJobState(j.ID, j.Harness, from, to))
 	if to.Terminal() {
-		// The job's pending egress counts roll now, not when the next
-		// event of any kind happens to arrive.
+		// The job's pending egress counts roll first, so the state that
+		// ends the run is the last word a person reads about it.
 		r.rollActivityJob(j.ID)
 	}
+	r.activityAdd(ActivityJobState(j.ID, j.Harness, from, to))
 	r.save(j.snapshot())
 	if to.Terminal() && j.Schedule != "" {
 		r.runEndedLocked(j)

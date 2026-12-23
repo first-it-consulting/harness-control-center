@@ -433,7 +433,7 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 	}
 	// The runners' events carry the same one number line, so one cursor
 	// pages over both merged. The cut is taken first: stamping and
-	// storing are one step (see activity.StampAnd), so every event at
+	// storing are one step (see activity.StampOnly), so every event at
 	// or below the cut already stands in both rings, and nothing above
 	// it can raise the cursor the page gets back.
 	cut := s.activity.NewestSeq()

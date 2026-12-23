@@ -584,3 +584,106 @@ func TestRunnerEventsNoRemoteTextBecomesWords(t *testing.T) {
 		t.Errorf("only %d string fields seen, the struct grew past the test?", fields)
 	}
 }
+
+// A finished minute's counts must survive until the summary is
+// written: a steady flood rolls the minute on its own events, and the
+// runner that floods is the one that must be heard of.
+func TestRunnerEventsSummarySurvivesRoll(t *testing.T) {
+	ts := newTestServer(t)
+	f := newActivityFeedRunner(t, "0f0f0f0f0f0f0f0f", 5000)
+	addRunnerConfig(t, ts, f.socket)
+	f.nextConn(t)
+	for i := 1; i <= 200; i++ {
+		f.push(evLine(uint64(i), `"kind":"tool","pkg":"p"`))
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if ts.s.activityRunners.skipped("st") >= 80 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Minute 2 begins with the next event, before any ticker flush.
+	ts.s.activityRunners.mu.Lock()
+	ts.s.activityRunners.wire["st"].minute--
+	ts.s.activityRunners.mu.Unlock()
+	f.push(evLine(201, `"kind":"tool","pkg":"q"`))
+	feedUntil(t, ts, 121) // 120 + the first event of the new minute
+	ts.s.activityRunners.flushMinutes()
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strings.Join(runnerEventsOf(ts), "\n"), "80 left out") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(strings.Join(runnerEventsOf(ts), "\n"), "st wrote more than its share of events in a minute: 80 left out.") {
+		t.Errorf("the flooded minute went unheard:\n%s", strings.Join(runnerEventsOf(ts), "\n"))
+	}
+}
+
+// The allowed total at a job's end is routine bookkeeping, not news: it
+// says how many MORE requests went out, it stays out of the default
+// view, and the first "may reach" keeps the visible spot.
+func TestRunnerEventsAllowedTotalIsPoll(t *testing.T) {
+	ts := newTestServer(t)
+	f := newActivityFeedRunner(t, "0123456789abcdef", 20)
+	addRunnerConfig(t, ts, f.socket)
+	f.nextConn(t)
+	f.push(egressLine(1, `"host":"api.example.org","target":"host","port":443,"verdict":"allowed","rule":""`))
+	feedUntil(t, ts, 1)
+	f.push(egressLine(2, `"host":"api.example.org","target":"host","port":443,"verdict":"allowed","rule":"","count":3`))
+	f.push(egressLine(3, `"kind":"tool","pkg":"after"`))
+	feedUntil(t, ts, 2)
+	all := strings.Join(runnerEventsOf(ts), "\n")
+	if strings.Contains(all, "may reach api.example.org:443. 3 times.") {
+		t.Errorf("the total reads like a new decision:\n%s", all)
+	}
+	if !strings.Contains(all, "act-live on st may reach api.example.org:443.") {
+		t.Errorf("the first allowed line vanished:\n%s", all)
+	}
+	// The total exists - in the poll view, marked routine.
+	deadline := time.Now().Add(5 * time.Second)
+	var poll []string
+	total := false
+	for time.Now().Before(deadline) {
+		poll = poll[:0]
+		for _, e := range ts.s.activityRunners.snapshot(0, true, ts.s.activity.NewestSeq(), 0) {
+			poll = append(poll, e.Sentence)
+			if strings.Contains(e.Sentence, "reached api.example.org:443 3 more times.") && !e.Poll {
+				t.Errorf("the total is not marked routine: %q", e.Sentence)
+			}
+		}
+		if strings.Contains(strings.Join(poll, "\n"), "reached api.example.org:443 3 more times.") {
+			total = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !total {
+		t.Errorf("no total line in the poll view: %v", poll)
+	}
+}
+
+// The checkpoint stores the runner's own seq; on load it must not be
+// taken for a number of the Control Center's line (that is the mix the
+// checkpoint rule exists to prevent).
+func TestRunnerEventsCheckpointGseqStartsQuiet(t *testing.T) {
+	ts := newTestServer(t)
+	re := ts.s.activityRunners
+	raw, err := json.Marshal(map[string]ckptEntry{"st": {Boot: "aabbccddeeff0011", Seq: 500}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(re.ckptPath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	re.loadCheckpoint()
+	c := re.cursor["st"]
+	if c == nil || c.seq != 500 {
+		t.Fatalf("cursor %+v, want seq 500", c)
+	}
+	if c.gseq != 0 {
+		t.Errorf("gseq = %d, want 0: the file holds no event with that number", c.gseq)
+	}
+}
