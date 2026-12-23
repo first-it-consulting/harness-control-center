@@ -9,45 +9,61 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/activity"
 )
 
-// activityMiddleware records one event per Control Center API request (ADR-0034).
-// It wraps the whole handler chain, so it reads r.Pattern only after the mux has
-// dispatched and filled it. It logs only the API (static assets would be pure
-// noise), and only the method, the route PATTERN, the status, the duration and
-// who - never the body, header, query or cookie, so nothing a request carried can
-// leak into the log.
+// activityMiddleware records one event per Control Center API request (ADR-0034)
+// on the loopback face.
 func (s *Server) activityMiddleware(next http.Handler) http.Handler {
-	if s.activity == nil {
+	return emitRequests(s.activity, next)
+}
+
+// emitRequests wraps a handler chain and records one event per API request. It
+// reads r.Pattern only after the mux has dispatched and filled it, and logs only
+// the method, the route PATTERN, the status, the duration and who - never the
+// body, header, query or cookie. who starts at "not signed in"; the handler that
+// authenticates (auth.guard for a browser session, the remote listener for a
+// device) overwrites it on the statusWriter, so the log never claims "owner" for
+// a request nobody signed in to.
+func emitRequests(act *activity.Stream, next http.Handler) http.Handler {
+	if act == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r) // static assets would be pure noise
 			return
 		}
 		start := time.Now()
-		ww := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		ww := &statusWriter{ResponseWriter: w, status: http.StatusOK, who: "not signed in"}
 		next.ServeHTTP(ww, r)
 
-		pattern := r.Pattern
+		// r.Pattern is filled by the mux that dispatched. The remote listener
+		// hands the request to its inner mux through a context copy, so that
+		// mux fills Pattern on the copy, not here; it records the real pattern
+		// on the statusWriter instead.
+		pattern := ww.pattern
 		if pattern == "" {
-			pattern = "unknown route" // an unmatched path is never logged raw
+			pattern = r.Pattern
+		}
+		if pattern == "" {
+			pattern = "unknown route" // a refused or unmatched path, never raw
 		}
 		method := activity.Method(r.Method)
 		route := activity.Route(pattern)
 		// A successful poll of a known poll route is hidden noise.
 		poll := activity.IsCCPoll(route) && ww.status < 400
-		s.activity.Add(activity.RequestEvent(method, route, ww.status, time.Since(start), "owner", poll))
+		act.Add(activity.RequestEvent(method, route, ww.status, time.Since(start), ww.who, poll))
 	})
 }
 
-// statusWriter captures the response status and keeps the response writer's
-// streaming ability: it forwards Flush and exposes Unwrap, so http.Flusher and
-// http.NewResponseController keep working through it (a live stream must not
-// break just because we are watching).
+// statusWriter captures the response status and the actor the authenticating
+// handler decided on, and keeps the response writer's streaming ability: it
+// forwards Flush and exposes Unwrap, so http.Flusher and http.NewResponseController
+// keep working through it (a live stream must not break just because we watch).
 type statusWriter struct {
 	http.ResponseWriter
-	status int
-	wrote  bool
+	status  int
+	who     string
+	pattern string // route pattern set by an inner mux (see emitRequests)
+	wrote   bool
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -69,6 +85,15 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 func (w *statusWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// setWho records the actor on the statusWriter the request middleware created, so
+// the activity line says who acted. It is a no-op when the request is not being
+// logged (no statusWriter), so callers never guard.
+func setWho(w http.ResponseWriter, who string) {
+	if sw, ok := w.(*statusWriter); ok {
+		sw.who = who
+	}
+}
 
 // activityFeed answers GET /api/activity: the events after ?after=<seq>, plus the
 // writer's health so the page can say when the log is not being written. Owner

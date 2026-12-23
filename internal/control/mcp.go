@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/first-it-consulting/harness-control-center/internal/activity"
 	"github.com/first-it-consulting/harness-control-center/internal/mcp"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
@@ -175,6 +176,7 @@ type toolArgs struct {
 // callTool runs a read-only tool and returns its result as JSON text.
 func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	if !slices.ContainsFunc(mcpTools, func(t mcpTool) bool { return t.Name == name }) {
+		s.record(activity.MCPEvent(name, false))
 		return "", fmt.Errorf("%w %q", errUnknownTool, name)
 	}
 	var a toolArgs
@@ -203,6 +205,7 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 	case "explain_harness":
 		v, err = s.mcpExplain(a)
 	}
+	s.record(activity.MCPEvent(name, err == nil))
 	if err != nil {
 		return "", err
 	}

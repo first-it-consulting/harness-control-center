@@ -75,6 +75,9 @@ func newTestServer(t *testing.T) *testServer {
 	}
 	s.installs.releaseImage = func(context.Context, string, string) error { return errUnreachable }
 	ts := &testServer{t: t, s: s, dir: dir}
+	// Stop the activity writer before TempDir removes the dir: a write still
+	// in flight would land in a directory being deleted.
+	t.Cleanup(func() { _ = s.activity.Close() })
 	rec := ts.raw(http.MethodGet, "/login?token="+s.auth.loginToken, "", nil)
 	loc := rec.Header().Get("Location")
 	session, ok := strings.CutPrefix(loc, "/#session=")

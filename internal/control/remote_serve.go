@@ -16,6 +16,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/first-it-consulting/harness-control-center/internal/activity"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 )
 
 // remoteDeviceKey carries the paired device's name into handlers.
@@ -28,6 +31,7 @@ type remoteListener struct {
 	api   http.Handler
 	dl    http.Handler // GET /download/{ticket}: the ticket is the right
 	log   *slog.Logger
+	act   *activity.Stream // the owner's activity stream; device actions land in it
 }
 
 // appFiles are the app's own files, served to paired devices under fixed
@@ -201,6 +205,9 @@ func (rl *remoteListener) device(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		// The actor is this paired device, by name (the one piece of remote
+		// text we keep, neutralised).
+		setWho(w, "device:"+safetext.LogField(name))
 		rl.api.ServeHTTP(w, r.WithContext(withRemoteDevice(r.Context(), name, hashToken(token))))
 		return
 	}

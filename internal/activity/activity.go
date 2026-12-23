@@ -112,16 +112,27 @@ const SourceControl = "control"
 // text, so it is run through safetext (a runner name is a user-supplied string).
 func RunnerSource(name string) string { return "runner:" + safetext.LogField(name) }
 
-// The routes the Control Center and its runners poll every few seconds. A
-// successful poll of one of these is noise: it is tagged poll, hidden by default,
-// and kept out of the file so it cannot push real events out or fill the disk.
+// The routes the web UI re-fetches on a repeating timer (its every()/setInterval
+// loads). A successful poll of one of these is noise: tagged poll, hidden by
+// default, and kept out of the file so it cannot push real events out or fill the
+// disk. The list mirrors the timers in internal/control/web (pinned by
+// TestCCPollRoutesAreTheTimers and TestNoUnclassifiedGETRoute): a new timer route
+// must be added here or those tests fail.
 var ccPollRoutes = map[string]bool{
-	"GET /api/activity": true, "GET /api/jobs": true, "GET /api/runners": true,
-	"GET /api/approvals": true, "GET /api/me": true, "GET /api/providers": true,
-	// The job page follows the console and the session by polling: those reads
-	// are follow-polls, not actions, so a good one is hidden like any other poll.
-	"GET /api/runners/{runner}/jobs/{id}/console": true,
+	"GET /api/activity":                  true,
+	"GET /api/jobs":                      true, // dashboard, runs, job page
+	"GET /api/runners":                   true, // dashboard, runs, tools, runners list (?status=false is the same route)
+	"GET /api/runners/{runner}":          true, // runners list per-runner refresh, runner detail
+	"GET /api/runners/{runner}/settings": true, // runner detail
+	"GET /api/schedules":                 true, // dashboard, schedules page
+	"GET /api/approvals":                 true, // dashboard
+	"GET /api/agents":                    true, // the sidebar's agent poll
+	"GET /api/local":                     true, // runners list
+	"GET /api/runner-version":            true, // runners list (the update hint)
+	// The job page follows one job's record, conversation and console.
+	"GET /api/runners/{runner}/jobs/{id}":         true,
 	"GET /api/runners/{runner}/jobs/{id}/session": true,
+	"GET /api/runners/{runner}/jobs/{id}/console": true,
 }
 
 var runnerPollRoutes = map[string]bool{
@@ -212,6 +223,22 @@ func PairingEvent(name string, paired bool) Event {
 	}
 	return Event{Source: SourceControl, Kind: "pairing", Level: Info,
 		Sentence: "A device was " + verb + " this Control Center.", Fields: []Field{{"device", n}}}
+}
+
+// MCPEvent records that the MCP server ran or refused a tool call. who is "mcp";
+// the tool name is CC-authored (an allowlisted id), and the arguments are never
+// recorded (they can hold a secret).
+func MCPEvent(tool string, ok bool) Event {
+	// A tool name is "server.tool" from the allowlist, but neutralise anyway.
+	t := safetext.LogField(tool)
+	lvl := Info
+	sent := "MCP ran tool " + t + "."
+	if !ok {
+		lvl = Warn
+		sent = "MCP refused tool " + t + "."
+	}
+	return Event{Source: SourceControl, Kind: "mcp", Level: lvl, Sentence: sent,
+		Fields: []Field{{"who", "mcp"}, {"tool", t}}}
 }
 
 // SettingsEvent records that the owner changed a Control Center setting. `what`

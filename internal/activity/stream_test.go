@@ -226,3 +226,23 @@ func TestStatusDownAfterFailedWrite(t *testing.T) {
 }
 
 func itoaTest(n int) string { return strconv.Itoa(n) }
+
+func TestDroppedCountsCoolDownLosses(t *testing.T) {
+	dir := t.TempDir()
+	// The log path is a directory: the first write fails and the file enters
+	// its cool-down; later events are lost and must be counted.
+	if err := os.Mkdir(filepath.Join(dir, "activity.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Add(realEvent(1)) // triggers the failed open (not itself a "drop")
+	s.Add(realEvent(2)) // lost during cool-down
+	s.Add(realEvent(3)) // lost during cool-down
+	_ = s.Close()
+	if got := s.Dropped(); got < 2 {
+		t.Errorf("Dropped = %d, want >= 2 (cool-down losses counted)", got)
+	}
+}

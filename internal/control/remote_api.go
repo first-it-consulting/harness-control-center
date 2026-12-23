@@ -102,9 +102,9 @@ func (s *Server) remoteApply(cfg Remote) error {
 	} else {
 		s.remoteStop()
 	}
-	rl := &remoteListener{hub: s.hub, hosts: hosts, caPEM: m.CAPEM, api: s.remoteAPI(), dl: http.HandlerFunc(s.results), log: s.log}
+	rl := &remoteListener{hub: s.hub, hosts: hosts, caPEM: m.CAPEM, api: s.remoteAPI(), dl: http.HandlerFunc(s.results), log: s.log, act: s.activity}
 	srv := &http.Server{
-		Handler:           rl.handler(),
+		Handler:           emitRequests(rl.act, rl.handler()),
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -240,7 +240,15 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("DELETE /api/devices/{name}", s.remoteDeviceDelete)
 	// Everything else stays on the computer that owns these decisions.
 	mux.HandleFunc("/", remoteRefused)
-	return mux
+	// Record the matched pattern on the statusWriter: the remote listener hands
+	// this mux a context copy, so r.Pattern set here would not reach the outer
+	// activity middleware. (A no-op when nothing is being logged.)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		if sw, ok := w.(*statusWriter); ok {
+			sw.pattern = r.Pattern
+		}
+	})
 }
 
 // remoteRun starts a saved harness by name: the Control Center loads the

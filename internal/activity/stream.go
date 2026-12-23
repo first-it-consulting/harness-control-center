@@ -161,6 +161,14 @@ func (s *Stream) Snapshot(after uint64, withPoll bool, limit int) []Event {
 	return out
 }
 
+// Dropped reports how many events could not reach the file (a full queue, or a
+// disk in cool-down).
+func (s *Stream) Dropped() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropped
+}
+
 // Status reports whether the file is being written, since when it has been down,
 // and how many events were dropped from the disk queue.
 func (s *Stream) Status() Status {
@@ -203,6 +211,14 @@ func (s *Stream) markUp() {
 	s.wmu.Unlock()
 }
 
+// countDropped records an event that could not reach the file (a full queue or a
+// disk in cool-down). The ring still holds it; only the file missed it.
+func (s *Stream) countDropped() {
+	s.mu.Lock()
+	s.dropped++
+	s.mu.Unlock()
+}
+
 // writeLoop is the single goroutine that owns the file. It never runs on the
 // request path. A write failure turns the file off and schedules a retry, so a
 // transient disk problem does not end the log.
@@ -224,7 +240,11 @@ func (s *Stream) writeLoop(ch chan Event, done chan struct{}) {
 		line = append(line, '\n')
 		if f == nil {
 			if !retryAt.IsZero() && now().Before(retryAt) {
-				continue // still in the cool-down after a failed write
+				// Still cooling down after a failed write: this event is lost.
+				// Count it, so "the log is not being written" also says how much
+				// was missed - otherwise the loss is invisible.
+				s.countDropped()
+				continue
 			}
 			var err error
 			f, size, err = openAppend(s.path)
