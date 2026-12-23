@@ -87,7 +87,7 @@ Three things are Alpine today, and each is a place a second base has to land:
 |---|---|---|---|---|---|---|
 | `alpine` (default) | musl | apk; APKINDEX signed, keys pinned at install (`/etc/apk/keys`) | yes, today's | ~15 MB | nothing new; what every runner has | the musl wheel and native-module gap |
 | `debian` | glibc | apt; signed `Release`/`InRelease` against a keyring installed at build time | yes, new apt backend | ~80 MB, built from `debian:<release>-slim` | manylinux wheels, native modules, glibc locale and NSS | a second package manager to verify, a larger surface, Debian security updates to track |
-| `wolfi` | musl | apk, as Alpine; the repository `packages.wolfi.dev/os`, its `wolfi-signing.rsa.pub` pinned at install like the Alpine keys | yes, apk backend reused, new mirror and keys | ~35 MB | a rolling release with fast CVE fixes, minimal by construction | Chainguard's release cadence and keys become a trust dependency; no glibc |
+| `wolfi` | glibc | apk, as Alpine; the repository `packages.wolfi.dev/os`, its `wolfi-signing.rsa.pub` pinned at install like the Alpine keys | yes, apk backend reused, new mirror and keys | ~35 MB | glibc with the package manager hcc already verifies: manylinux wheels and native modules without a second backend; fast CVE fixes | Chainguard's release cadence and keys become a trust dependency; a rolling release, so a pinned version leaves the index sooner than Debian's |
 | `busybox` | none (static) | none | no - `tools.install` refused at admission | ~5 MB | the smallest surface there is, and the fastest boot | no tools at all; anything an agent needs must be baked in |
 
 The size column is the distribution unpacked and nothing else. The image a
@@ -121,28 +121,34 @@ as if it were available.
   base a run used from the harness, the form, the run and `hcc explain`.
 - Each base is a rootfs to build, keep current and verify. That is the cost,
   and it is why the phases below ship one base at a time rather than a matrix.
-- `internal/tools` grows a second backend in phase 1 and stays apk-only until
+- `internal/tools` grows a second backend in phase 2 and stays apk-only until
   then; the busybox base is the one case where a harness is refused for asking
   for tools, and the refusal names the reason.
 - The catalogue page grows a row per (harness, image) pair, which is what it
   already renders per runner and image, and an update or a rollback keys on
   that image exactly as it does today.
 - **The threat model changes with phase 1, not with this ADR.** A wider
-  in-sandbox surface - a second package manager, more packages, glibc's own
+  in-sandbox surface - a second package source and its keys, glibc's own
   attack surface - goes into `docs/threat-model.md` in the same commit that
-  ships `debian`, as the rules require. Nothing ships now, so nothing is
+  ships `wolfi`, as the rules require. Nothing ships now, so nothing is
   written there now.
 
 ## Phases
+
+An earlier draft called Wolfi musl and put Debian first for that reason. It is
+not: its index (`packages.wolfi.dev/os/aarch64`, read on 2026-12-23) carries
+`glibc` and no `musl` at all. Wolfi therefore answers the glibc need without a
+second package backend, and goes first.
 
 Each phase is its own pull request with green CI and a real-VM run on both
 providers (`make e2e-vz` on a Mac, `make e2e` on a Linux/KVM runner), because
 the guest contract is shared and only a real boot proves it.
 
-1. **`debian` for `claude-code`** - the glibc case that started this.
-   The apt backend in `internal/tools`, the glibc Claude Code package in the
-   build, the `base:` field and the picker, the threat-model line.
-2. **`wolfi`** - the apk backend reused against Chainguard's repository and
-   keys; no new backend, so it is mostly a build and a trust decision.
+1. **`wolfi` for `claude-code`** - the glibc case that started this, at the
+   lowest price: the apk backend is reused against Chainguard's repository and
+   keys, and the build takes the glibc Claude Code package. The `base:` field,
+   the picker and the threat-model line come with it.
+2. **`debian`** - for what Wolfi does not package, and for people who know
+   it. The apt backend in `internal/tools`, a second package manager to verify.
 3. **`busybox`** - the smallest surface, no catalog, and the refusal that
    goes with it.
