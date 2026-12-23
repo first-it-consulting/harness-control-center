@@ -804,7 +804,7 @@ async function fromHome() {
 step("run-tools", async () => {
   // Both kinds of tool: curl is in the image, jq is fetched on demand.
   await putAgent("handover-tools", { perms: ["tools:", "  install: [curl, jq]"],
-    prompt: "Use the Bash tool to run exactly: echo '{\"n\":[20,22]}' | jq '.n|add' && curl --version | head -1 | cut -d' ' -f1,2 . Report both output lines exactly." });
+    prompt: "Use the Bash tool to run exactly:\n\necho '{\"n\":[20,22]}' | jq '.n|add' && curl --version | head -1 | cut -d' ' -f1,2\n\nReport both output lines exactly." });
   const r = await runToEnd("handover-tools");
   const line = r.console.split("\n").find((l) => l.startsWith("HCC-TOOLS-ERROR"));
   const extra = line ? ["the tools did not install: " + line.slice(0, 200)] : [];
@@ -848,7 +848,7 @@ step("run-wolfi", async () => {
   const st = JSON.parse((await api("GET", "/api/runners/" + encodeURIComponent(RUNNER))).body).status || {};
   if (!(st.images || []).includes("claude-code-wolfi")) return { verdict: "SKIPPED", detail: RUNNER + " has no Wolfi image (base-add makes one)" };
   await putAgent("handover-wolfi", { sandbox: ["    base: wolfi"], perms: ["tools:", "  install: [python3]"],
-    prompt: "Use the Bash tool to run exactly: python3 -c \"import platform; print(platform.libc_ver()[0].upper(), 6*7)\" . Report exactly what it printed." });
+    prompt: "Use the Bash tool to run exactly:\n\npython3 -c \"import platform; print(platform.libc_ver()[0].upper(), 6*7)\"\n\nReport exactly what it printed." });
   const extra = [];
   await goto("#/agent/handover-wolfi/settings", 3500);
   const chosen = await evalJS(`(() => { const x = document.querySelector('main select[name="spec.sandbox.base"]'); return x && x.getClientRects().length ? x.options[x.selectedIndex].textContent : ""; })()`);
@@ -875,7 +875,7 @@ step("base-default", async () => {
     await clickIn("main, .save-bar", "Save");
     if (!(await until(async () => (await mine()).base === "wolfi", 6000))) return { verdict: "FAIL", detail: "Save did not keep the base: " + (await toast()) };
     await putAgent("handover-given", { perms: ["tools:", "  install: [python3]"],
-      prompt: "Use the Bash tool to run exactly: python3 -c \"import platform; print(platform.libc_ver()[0].upper(), 6*7)\" . Report exactly what it printed." });
+      prompt: "Use the Bash tool to run exactly:\n\npython3 -c \"import platform; print(platform.libc_ver()[0].upper(), 6*7)\"\n\nReport exactly what it printed." });
     await goto("#/agent/handover-given/settings", 3500);
     if (!/use harness \(Wolfi \(glibc\)\)/.test(await evalJS(`[...document.querySelectorAll('main select[name="spec.sandbox.base"] option')].map((o) => o.textContent).join("|")`))) extra.push("the agent's form does not say what the harness gives");
     return verdictOf(await runToEnd("handover-given"), { want: [/GLIBC 42/], extra });
@@ -909,7 +909,7 @@ step("base-remove", async () => {
 
 step("run-effort", async () => {
   await putAgent("handover-effort", { modelLines: ["    effort: high"],
-    prompt: "Use the Bash tool to run: printenv CLAUDE_CODE_EFFORT_LEVEL | tr a-z A-Z . Report exactly what it printed." });
+    prompt: "Use the Bash tool to run:\n\nprintenv CLAUDE_CODE_EFFORT_LEVEL | tr a-z A-Z\n\nReport exactly what it printed." });
   return verdictOf(await runToEnd("handover-effort"), { want: [/HIGH/] });
 });
 
@@ -1097,7 +1097,7 @@ step("activity-runner", async () => {
   // starts once, the refused host is named and counted, and the end comes last.
   const bad = [], name = "handover-refused", host = "evil.example.org";
   await putAgent(name, { perms: ["tools:", "  install: [curl]"],
-    prompt: "Run exactly this with the Bash tool, then say done: for i in 1 2 3 4; do curl -sS -m 5 https://" + host + " ; done ; true" });
+    prompt: "Run exactly this with the Bash tool, then say done: for i in 1 2 3 4; do curl -sS -m 5 https://" + host + " ; done ; sleep 6 ; true" });
   await goto("#/activity", 1500);
   await evalJS("window.__handoverMark = 1; true");
   const id = (await startRun(name)).id;
@@ -1288,7 +1288,7 @@ step("model-trouble", async () => {
 });
 
 step("artifacts", async () => {
-  await putAgent("handover-files", { prompt: "Use the Bash tool to run exactly: seq 40 42 | tail -1 > answer.txt . Then reply with the word done." });
+  await putAgent("handover-files", { prompt: "Use the Bash tool to run exactly:\n\nseq 40 42 | tail -1 > answer.txt\n\nThen reply with the word done." });
   const r = await runToEnd("handover-files");
   const extra = [];
   if (!/Artifacts/.test(r.page) || !/1 file\b/.test(r.page)) extra.push("the page does not list the file the run handed back");
