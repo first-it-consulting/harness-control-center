@@ -1113,8 +1113,24 @@ step("activity-runner", async () => {
   if (!all.some((x) => x.includes(host + ":443: not on the agent's list. 3 times"))) bad.push("three more tries are not counted: " + all.filter((x) => x.includes(host)).join(" / "));
   if (!all.length || !all[0].includes(name + " finished on")) bad.push("the end is not the last word: " + all[0]);
   if (all.some((x) => /job-[0-9a-f]{16}/.test(x))) bad.push("a row speaks in job numbers");
+  // Export hands over exactly what the search left on the list. The file is
+  // caught on its way out: nothing is saved to the person's downloads.
+  await evalJS(`(() => { window.__blob = null; const make = URL.createObjectURL; URL.createObjectURL = (x) => { window.__blob = x; return make.call(URL, x); };
+    const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) window.__file = this.download; else click.call(this); };
+    const i = document.querySelector("main input[type=search], main input[placeholder^=Search]"); i.value = ${JSON.stringify(host)}; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+  await sleep(800);
+  await evalJS(`document.querySelector(".activity-export").click(); true`);
+  await sleep(500);
+  const file = String(await evalJS(`window.__blob ? window.__blob.text() : ""`, true)).trim().split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+  if (!file.length || !file.every((e) => String(e.sentence).includes(host))) bad.push("the export is not what the search left: " + file.length + " lines");
+  if (!/^hcc-activity-\d{4}-\d\d-\d\d\.jsonl$/.test(String(await evalJS("window.__file")))) bad.push("the export's name is " + (await evalJS("window.__file")));
   if (!(await evalJS("window.__handoverMark === 1"))) bad.push("the page was reloaded on the way");
-  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "started once, refused while it ran, counted, finished last\njob " + id, files: [s1] };
+  // The agent page's own tab tells the same run, and only that one.
+  await goto("#/agent/" + name + "/" + RUNNER + "/" + id + "/activity", 2500);
+  const tab = await until(async () => { const t = await main(); return /This run has ended\./.test(t) && t.includes(name + " finished on") ? t : null; }, 10000);
+  if (!tab || !tab.includes("was refused " + host)) bad.push("the Activity tab does not tell the run");
+  const s2 = await shot(b, dir, "activity-tab");
+  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "started once, refused while it ran, counted, finished last; exported " + file.length + "; told in its tab\njob " + id, files: [s1, s2] };
 });
 
 step("signin-end", async () => {

@@ -137,3 +137,15 @@ own and are counted beyond it.
   each minute, so they cannot push out what was done here.
 - An older runner without the route is left alone and asked again every five
   minutes.
+
+## Phase 3, as built (2026-12-23)
+
+- **The agent page has an Activity tab.** It is the same list, narrowed to the
+  run the page shows, and it is asked only while the tab is open and the run
+  can still say something. The run filter is applied before the limit, so a
+  busy runner cannot hide a quiet run.
+- **What is gone is said.** When the rings begin after the run did, the tab
+  says that earlier activity is no longer kept.
+- **Export is on the Activity page only.** It saves the events the current
+  search and filters leave on the list, at most 2,000, oldest first, as they
+  came from the API. It asks the server for nothing more.
