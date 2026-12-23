@@ -2804,7 +2804,27 @@ input.invalid { border-color: var(--danger); }
 
 /* The Activity page: one sentence a row, its fields under it when opened. */
 .activity-bar { min-height: 1.4em; }
+.activity-retention { margin: 0; }
 .activity-what { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; overflow-wrap: anywhere; }
 .activity-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin: 0; }
 .activity-fields dt { color: var(--muted); }
 .activity-fields dd { margin: 0; overflow-wrap: anywhere; }
+/* The run tab shares the list inside a narrower agent column. Its controls
+   wrap instead of forcing the column wide, and the time column does not
+   reserve the 190px that a name column needs. */
+.activity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.activity-export { white-space: nowrap; }
+.activity-embedded { min-width: 0; gap: 12px; }
+.activity-embedded .table-tools { gap: 8px; }
+.activity-embedded .table-search { flex: 1 1 12rem; min-width: 0; }
+.activity-root .table-wrap table.list-table th:first-child,
+.activity-root .table-wrap table.list-table td:first-child { min-width: 0; }
+.activity-embedded .table-wrap table.list-table th,
+.activity-embedded .table-wrap table.list-table td { padding-inline: 8px; }
+.activity-embedded .activity-what { min-width: 0; }
+@media (max-width: 700px) {
+  .activity-actions { width: 100%; }
+  .activity-embedded .table-search { flex-basis: 100%; }
+  .activity-root .activity-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .activity-root .activity-fields dd { margin-bottom: 6px; }
+}

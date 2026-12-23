@@ -9543,18 +9543,19 @@ if (!walk(root).some((c) => (c.className || "").toString().split(" ").includes("
 if (!hasText(root, "runs on r")) throw new Error("the meta does not say where it runs");
 if (!hasText(root, "Prints the installed tree version")) throw new Error("the meta does not say what it does");
 
-// The four tabs, in the mockup's order, and the Runs tab counts the runs.
+// The five tabs, in the mockup's order with Activity appended, and the Runs
+// tab counts the runs.
 const tabEls = byClass(root, "tab");
 const labels = tabEls.map((t) => t.textContent);
-if (labels.length !== 4) throw new Error("the tabs are " + labels.join("/"));
+if (labels.length !== 5) throw new Error("the tabs are " + labels.join("/"));
 if (labels[0] !== "Conversation" || labels[1].indexOf("Runs (14") !== 0
-  || labels[2] !== "What it may do" || labels[3] !== "Settings") {
+  || labels[2] !== "What it may do" || labels[3] !== "Settings" || labels[4] !== "Activity") {
   throw new Error("the tabs are " + labels.join("/"));
 }
 
 // One panel at a time, and the conversation is the one that shows first.
 const panels = byClass(root, "agent-tabpanel");
-if (panels.length !== 4) throw new Error("there are " + panels.length + " tab panels");
+if (panels.length !== 5) throw new Error("there are " + panels.length + " tab panels");
 if (panels.filter((p) => p.hidden !== true).length !== 1) throw new Error("more than one panel shows");
 if (panels[0].hidden !== false) throw new Error("the conversation does not show first");
 if (!find(panels[0], ".session-send")) throw new Error("a live session has no way to answer it");
@@ -9667,7 +9668,7 @@ const view2 = agentView(deps, { harness: "my agent", tab: "settings", root: root
 await view2.load();
 await tick(10); await tick(10);
 const panels2 = byClass(root2, "agent-tabpanel");
-if (panels2.length !== 4 || panels2[3].hidden !== false) throw new Error("the settings deep link did not open the tab");
+if (panels2.length !== 5 || panels2[3].hidden !== false) throw new Error("the settings deep link did not open the tab");
 
 // Runs holds the last runs, as links to them.
 tabEls[1].click();

@@ -21,6 +21,7 @@ import { deleteAgent, harnessEditor } from "./harness-form.js";
 import { streamEvents, streamRows } from "./streamrows.js";
 import { hostErrorSentences } from "./hosterrors.js";
 import { updateTo, hasUpdateButton } from "./runners.js";
+import { activityList } from "./activity.js";
 
 const MAX_RUNS = 10;
 
@@ -28,13 +29,15 @@ const MAX_RUNS = 10;
 // blank where a value would be.
 const UNKNOWN = "—";
 
-// TABS are the four ways the mockup lets a person look at one agent; the
-// runs tab wears the count of this agent's runs in its label.
+// TABS are the ways the mockup lets a person look at one agent; the runs tab
+// wears the count of this agent's runs in its label. Activity is appended so
+// the existing panel order and deep links keep their meaning.
 const TABS = [
   { id: "conversation", label: "Conversation" },
   { id: "runs", label: "Runs" },
   { id: "maydo", label: "What it may do" },
   { id: "settings", label: "Settings" },
+  { id: "activity", label: "Activity" },
 ];
 
 // TAB_IDS are the tabs an address can name: #/agent/<name>/<tab> wears one
@@ -49,6 +52,14 @@ const TAB_ALIASES = { may: "maydo" };
 export function normalizeTab(id, hasJob = false) {
   if (hasJob && id === "may") return id;
   return Object.hasOwn(TAB_ALIASES, id) ? TAB_ALIASES[id] : id;
+}
+
+// tabForAddress recognizes a tab only in the tab position. When a job id
+// follows the segment, the segment is a runner even if its name is a tab word.
+export function tabForAddress(id, hasJob = false) {
+  if (hasJob) return "";
+  const tab = normalizeTab(id);
+  return TAB_IDS.includes(tab) ? tab : "";
 }
 
 // leaveGuard is the mounted agent page's word on a navigation that would
@@ -464,6 +475,7 @@ export function agentView(deps, opts) {
   let { runner, id } = opts;
   const requestedTab = normalizeTab(opts.tab);
   const deletedTabAddress = requestedTab === "settings" || requestedTab === "maydo";
+  const activityAllowed = () => !remote && Boolean(runner && id);
   let description = null; // read once: the harness description rarely moves
   let image = "";         // the sandbox image the agent runs, from the library
 
@@ -486,12 +498,14 @@ export function agentView(deps, opts) {
     runs: h("div", { class: "agent-tabpanel", hidden: true }),
     maydo: h("div", { class: "agent-tabpanel", hidden: true }),
     settings: h("div", { class: "agent-tabpanel", hidden: true }),
+    activity: h("div", { class: "agent-tabpanel activity-panel", hidden: true }),
   };
-  const panelOrder = [panels.conversation, panels.runs, panels.maydo, panels.settings];
+  const panelOrder = [panels.conversation, panels.runs, panels.maydo, panels.settings, panels.activity];
   // The address names the tab the page opens on: a deep link to the
   // Settings tab wears the form, and the browser's back button walks the
   // tabs the way it walks any address.
   let tab = TAB_IDS.includes(requestedTab) ? requestedTab : "conversation";
+  if (tab === "activity" && !activityAllowed()) tab = "conversation";
   for (const p of panelOrder) p.hidden = true;
   panels[tab].hidden = false;
   // The form's own changes: the save bar wears them and a leave asks.
@@ -580,10 +594,21 @@ export function agentView(deps, opts) {
   let doc = null;              // the stored harness: its YAML and its check
 
   let busy = false;
+  let stopped = false;
+  let activityPanel = null;
+  let activityKey = "";
+
+  function clearActivity() {
+    if (activityPanel) activityPanel.setActive(false);
+    activityPanel = null;
+    activityKey = "";
+    panels.activity.replaceChildren();
+  }
 
   // forgetRun drops everything that belongs to the previous run address.
   // The next load may keep a job only after reading it for the new address.
   function forgetRun() {
+    clearActivity();
     known = null;
     consoleText.textContent = "Loading...";
     jobGone = false;
@@ -656,13 +681,18 @@ export function agentView(deps, opts) {
   // than the poll must not stack loads up behind it, or their answers arrive
   // out of order and the console flickers back to an older one.
   async function load() {
-    if (busy) return;
+    if (busy || stopped) return;
     busy = true;
     try {
       await loadOnce();
     } finally {
       busy = false;
     }
+  }
+
+  function runEnded(shown) {
+    const current = shown || known;
+    return jobGone || (Boolean(current) && TERMINAL.has(current.state) && !current.session);
   }
 
   // settled: the run is over and is not a session, so there is nothing left
@@ -675,7 +705,36 @@ export function agentView(deps, opts) {
     // error is not evidence that the run is gone.
     if (agentGone && !deletedMode) return true;
     if (deletedMode && runnerDown) return false;
-    return jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
+    const ended = runEnded(known);
+    // The agent page's one poll also drives Activity. An ended run keeps that
+    // poll until the open Activity tab has had a read with no new events;
+    // other tabs retain the old settled behavior.
+    if (ended && tab === "activity" && activityPanel && !activityPanel.quiet) return false;
+    return ended;
+  }
+
+  // syncActivity keeps one shared list for the run at this address. The key
+  // includes the run start because retention can only be decided when that
+  // start is known; a deleted or replaced run gets a fresh controller.
+  function syncActivity(shown) {
+    // A hidden tab does not need a hidden table (or its empty row) in the
+    // page. Mount the shared list only for the open Activity tab; leaving the
+    // tab clears it, and reopening makes a fresh read through the same poll.
+    if (tab !== "activity" || !activityAllowed() || stopped || !root.isConnected) {
+      clearActivity();
+      return;
+    }
+    const start = (shown || known) && ((shown || known).started || (shown || known).created) || "";
+    const key = runner && id ? runner + "\n" + id + "\n" + start : "";
+    const ended = runEnded(shown);
+    if (activityPanel && activityKey !== key) clearActivity();
+    if (!activityPanel) {
+      activityPanel = activityList({ h, api, set: setKids }, { job: id, runner, start, ended });
+      activityKey = key;
+      panels.activity.replaceChildren(activityPanel.el);
+    }
+    activityPanel.setEnded(ended);
+    activityPanel.setActive(true);
   }
 
   async function loadOnce() {
@@ -778,6 +837,8 @@ export function agentView(deps, opts) {
     await loadConsole(shown);
     draw(doc && doc.check ? doc.check : null, shown, mine);
     drawConversation(shown);
+    syncActivity(shown);
+    if (tab === "activity" && activityPanel) await activityPanel.load();
     await loadAsks(shown);
   }
 
@@ -793,7 +854,11 @@ export function agentView(deps, opts) {
 
   function paintTabs(mine) {
     lastMine = mine;
-    const visible = deletedMode ? TABS.filter((t) => t.id === "conversation" || t.id === "runs") : TABS;
+    const visible = TABS.filter((t) => {
+      if (t.id === "activity") return activityAllowed();
+      if (deletedMode) return t.id === "conversation" || t.id === "runs";
+      return true;
+    });
     tabBar.replaceChildren(tabs(h, visible.map((t) => (t.id === "runs"
       ? { id: t.id, label: "Runs (" + mine.length + ")" } : t)), tab, (pick) => setTab(pick)));
     watchTabsFade((tabBar.childNodes || [])[0] || tabBar);
@@ -834,6 +899,7 @@ export function agentView(deps, opts) {
   function setTab(pick) {
     pick = normalizeTab(pick);
     if (deletedMode && (pick === "settings" || pick === "maydo")) pick = "conversation";
+    if (pick === "activity" && !activityAllowed()) pick = "conversation";
     if (pick === tab) return;
     if (dirtySettings && tab === "settings" && !deletedMode) {
       ask("You have unsaved changes to this agent. Leave the Settings tab anyway?").then((ok) => {
@@ -847,7 +913,9 @@ export function agentView(deps, opts) {
   function applyTab(pick) {
     pick = normalizeTab(pick);
     if (deletedMode && (pick === "settings" || pick === "maydo")) pick = "conversation";
+    if (pick === "activity" && !activityAllowed()) pick = "conversation";
     tab = pick;
+    if (pick !== "activity") clearActivity();
     for (const p of panelOrder) p.hidden = true;
     panels[tab].hidden = false;
     paintChrome();
@@ -869,6 +937,8 @@ export function agentView(deps, opts) {
     }
     lastGood = location.hash;
     showActiveTab();
+    if (activityPanel) activityPanel.setActive(pick === "activity" && !stopped);
+    if (pick === "activity" && activityAllowed() && !stopped) wakePage();
   }
 
   // guardLeave answers the address when the page would lose unsaved work:
@@ -905,7 +975,7 @@ export function agentView(deps, opts) {
     if (parts[0] !== "agent" || parts[1] !== harness) return;
     // A word that names a tab is the tab's own business (the route answers
     // it with a setTab); only a runner and a job name a conversation.
-    if (TAB_IDS.includes(normalizeTab(parts[2], Boolean(parts[3])))) return;
+    if (tabForAddress(parts[2], Boolean(parts[3]))) return;
     const r = parts[2] || "";
     const i = parts[3] || "";
     if (r === runner && i === id) return;
@@ -1678,5 +1748,11 @@ export function agentView(deps, opts) {
     }
   }
 
-  return { root, load, settled, setTab };
+  // stopPage is the page lifecycle, not the run's Cancel run action above.
+  function stopPage() {
+    stopped = true;
+    clearActivity();
+  }
+
+  return { root, load, settled, setTab, stop: stopPage };
 }

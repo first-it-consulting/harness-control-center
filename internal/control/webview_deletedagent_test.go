@@ -96,7 +96,7 @@ check(text.includes("This agent was deleted. What it did is still here."), "the 
 for (const wanted of ["still here", "Artifacts", "Technical log", "This session", "Tools in the sandbox"]) {
   check(text.includes(wanted), "the run record lost " + wanted + ": " + text);
 }
-check(tabLabels(finished.root).join("|") === "Conversation|Runs (1)", "deleted-agent tabs are wrong: " + tabLabels(finished.root).join("|"));
+check(tabLabels(finished.root).join("|") === "Conversation|Runs (1)|Activity", "deleted-agent tabs are wrong: " + tabLabels(finished.root).join("|"));
 check(finished.view.settled(), "a finished deleted-agent run keeps polling");
 check(!button(finished.root, "Run now"), "a deleted agent still offers Run now");
 const finishedMenu = walk(finished.root).find((c) => c.tagName === "button" && String(c.getAttribute("aria-label") || "").startsWith("More for "));
@@ -145,7 +145,7 @@ HARNESS = false; JOB_MODE = "ok"; JOB = makeJob("succeeded"); REMOTE = false;
 for (const requested of ["settings", "maydo", "may"]) {
   const { root, view } = await mount({ tab: requested });
   check(activeTab(root) === "Conversation", requested + " did not open Conversation: " + activeTab(root));
-  check(tabLabels(root).join("|") === "Conversation|Runs (1)", requested + " exposed agent-only tabs: " + tabLabels(root).join("|"));
+  check(tabLabels(root).join("|") === "Conversation|Runs (1)|Activity", requested + " exposed agent-only tabs: " + tabLabels(root).join("|"));
   check(!byClass(root, "save-bar").length, requested + " mounted an unsaveable Settings form");
   view.setTab("runs");
   check(activeTab(root) === "Runs (1)", "Runs is not available for a deleted agent: " + activeTab(root));
@@ -179,7 +179,7 @@ check(asks === 0, "leaving after deletion asks about changes that can no longer 
 HARNESS = true;
 await view.load();
 check(button(root, "Run now"), "recreating the name did not restore the normal agent page: " + say(root));
-check(tabLabels(root).length === 4, "recreating the name did not restore all tabs: " + tabLabels(root).join("|"));
+check(tabLabels(root).length === 5, "recreating the name did not restore all tabs: " + tabLabels(root).join("|"));
 check(!say(root).includes("This agent was deleted"), "the deletion notice stayed after recreation");
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})

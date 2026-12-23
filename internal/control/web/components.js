@@ -648,6 +648,7 @@ export function listTable(h, opts) {
   // opts.none is what a list says that holds nothing at all: "No policy
   // matches." over an empty library blames a search nobody made.
   let loaded = (opts.rows || []).length > 0;
+  let selectedRows = [];
   function emptyLine() {
     if (opts.none && !(opts.rows || []).length) return loaded ? opts.none : "Loading…";
     return opts.empty || "Nothing here.";
@@ -727,6 +728,11 @@ export function listTable(h, opts) {
         return ta < tb ? -dir : ta > tb ? dir : a - b;
       });
     }
+    // The page owns the rows; the table owns the current narrowing. Keep the
+    // filtered, sorted rows before pagination so an action such as Export can
+    // use everything the person sees across all pages, not just this page's
+    // DOM. The row objects are the page's own, never rendered copies.
+    selectedRows = order.map((i) => built[i].r);
     const total = order.length;
     const pagesCount = Math.max(1, Math.ceil(total / state.size));
     if (state.page > pagesCount) state.page = pagesCount;
@@ -759,6 +765,7 @@ export function listTable(h, opts) {
       ? "No rows"
       : "Showing " + (start + 1) + "–" + (start + shown.length) + " of " + total;
     drawPages(pagesCount);
+    if (opts.onDraw) opts.onDraw(selectedRows);
   }
   draw();
   return {
@@ -786,6 +793,8 @@ export function listTable(h, opts) {
     // nothing: the runs page says "No runs on <runner> yet." for a runner
     // that is here but has never run, and the generic line for the rest.
     setEmpty(text) { opts.empty = text; draw(); },
+    setNone(text) { opts.none = text; draw(); },
+    filteredRows() { return selectedRows.slice(); },
   };
 }
 // chipCap lays a list of chips out the way a fleet reads: at most three,

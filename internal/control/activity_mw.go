@@ -425,11 +425,27 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, errString("activity stream unavailable"))
 		return
 	}
-	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
-	withPoll := r.URL.Query().Get("poll") == "1"
+	q := r.URL.Query()
+	after, _ := strconv.ParseUint(q.Get("after"), 10, 64)
+	withPoll := q.Get("poll") == "1"
 	limit := 500
-	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 10000 {
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 && n <= 10000 {
 		limit = n
+	}
+	job, runner := q.Get("job"), q.Get("runner")
+	runFilter := job != "" || runner != ""
+	if runFilter && (!jobIDRe.MatchString(job) || !spec.ValidName(runner)) {
+		writeError(w, http.StatusBadRequest, errString("invalid activity run filter"))
+		return
+	}
+	var runStart time.Time
+	if raw := q.Get("start"); raw != "" && runFilter {
+		var err error
+		runStart, err = time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errString("invalid activity run start"))
+			return
+		}
 	}
 	// The runners' events carry the same one number line, so one cursor
 	// pages over both merged. The cut is taken first: stamping and
@@ -437,7 +453,15 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 	// or below the cut already stands in both rings, and nothing above
 	// it can raise the cursor the page gets back.
 	cut := s.activity.NewestSeq()
-	evs := s.activity.Snapshot(after, withPoll, limit)
+	// A run filter is applied before the limit. Otherwise a busy stream of
+	// other runs could fill the limit and hide every retained event of the
+	// run the person asked to see. The unfiltered page keeps the cheaper
+	// bounded snapshots.
+	snapshotLimit := limit
+	if runFilter {
+		snapshotLimit = 0
+	}
+	evs := s.activity.Snapshot(after, withPoll, snapshotLimit)
 	kept := evs[:0]
 	for _, e := range evs {
 		if e.Seq <= cut {
@@ -446,20 +470,31 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 	}
 	evs = kept
 	if s.activityRunners != nil {
-		evs = append(evs, s.activityRunners.snapshot(after, withPoll, cut, limit)...)
-		slices.SortFunc(evs, func(a, b activity.Event) int {
-			switch {
-			case a.Seq < b.Seq:
-				return -1
-			case a.Seq > b.Seq:
-				return 1
-			default:
-				return 0
+		evs = append(evs, s.activityRunners.snapshot(after, withPoll, cut, snapshotLimit)...)
+	}
+	if runFilter {
+		kept = evs[:0]
+		for _, e := range evs {
+			// Both fields matter: the Control Center's own request events
+			// and the runner's events use the same run identity.
+			if e.Job == job && e.Runner == runner {
+				kept = append(kept, e)
 			}
-		})
-		if len(evs) > limit {
-			evs = evs[len(evs)-limit:]
 		}
+		evs = kept
+	}
+	slices.SortFunc(evs, func(a, b activity.Event) int {
+		switch {
+		case a.Seq < b.Seq:
+			return -1
+		case a.Seq > b.Seq:
+			return 1
+		default:
+			return 0
+		}
+	})
+	if len(evs) > limit {
+		evs = evs[len(evs)-limit:]
 	}
 	if evs == nil {
 		evs = []activity.Event{}
@@ -468,10 +503,29 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 	if n := len(evs); n > 0 {
 		last = evs[n-1].Seq
 	}
+	// An empty initial answer can mean either no reported activity or an
+	// older run whose earlier events have left a ring. A non-empty answer can
+	// also be incomplete: the page must say that earlier activity is gone,
+	// not just when the whole list is empty. Only a ring that actually has an
+	// oldest event newer than the run start is evidence. The boolean describes
+	// that boundary even on an incremental empty answer; the page combines it
+	// with the events it already holds rather than erasing those rows.
+	missing := false
+	if runFilter && !runStart.IsZero() {
+		if oldest, ok := s.activity.OldestReal(); ok && oldest.After(runStart) {
+			missing = true
+		}
+		if !missing {
+			if oldest, ok := s.activityRunners.oldest(runner); ok && oldest.After(runStart) {
+				missing = true
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"events":  evs,
 		"status":  s.activity.Status(),
 		"lastSeq": last,
+		"missing": missing,
 	})
 }
 

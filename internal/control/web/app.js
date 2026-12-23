@@ -23,7 +23,7 @@ import { sessionView } from "./session.js";
 import { harnessEditor } from "./harness-form.js";
 import { mountShell, tip } from "./shell.js";
 import { signinPage, choosePassword, signinState, signinSettingsView } from "./signin.js";
-import { agentView, agentHash, deadLink, TAB_IDS, normalizeTab } from "./agent.js";
+import { agentView, agentHash, deadLink, TAB_IDS, normalizeTab, tabForAddress } from "./agent.js";
 import { TERMINAL, fitsRunner, hashParts, why } from "./states.js";
 import { resolveRoute, crumbFor } from "./router.js";
 import { ask, askChoice, approvalQuestion, resumeAllBody } from "./ask.js";
@@ -551,11 +551,11 @@ async function agentPage(harness, runner, id, tabHint) {
     location.replace("#/agents");
     return;
   }
-  // The address can name a tab: #/agent/<name>/<tab>. A runner or a job id
-  // spelled like a tab reads as the tab (TAB_IDS in agent.js says why).
-  const runnerTab = normalizeTab(runner, Boolean(id));
+  // The address can name a tab: #/agent/<name>/<tab>. When a job id follows
+  // the next segment, that segment is a runner even if its name is a tab word;
+  // the tab itself rides after the run (TAB_IDS in agent.js says why).
+  const tabId = tabForAddress(runner, Boolean(id));
   const hintTab = normalizeTab(tabHint);
-  const tabId = TAB_IDS.includes(runnerTab) ? runnerTab : "";
   const r = tabId ? "" : (runner || "");
   const j = tabId ? "" : (id || "");
   // With a conversation mounted the tab rides in the fourth segment, so the
@@ -592,6 +592,7 @@ async function agentPage(harness, runner, id, tabHint) {
     // then frozen until a reload.
     wake: () => { if (!refresh && page.root.isConnected) every(2000, tick); } },
     { harness, runner: r, id: j, tab, root });
+  onPageLeave(() => page.stop());
   liveAgent = { harness, root, setTab: page.setTab,
     // resume restarts the poll the way the wake hook above does, for the
     // liveAgent branch: the address moved, route() stopped the shared
