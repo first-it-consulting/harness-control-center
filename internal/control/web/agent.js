@@ -140,7 +140,8 @@ function toolsFromConsole(text) {
   const out = [];
   for (const line of String(text || "").split("\n")) {
     const at = line.indexOf("HCC-TOOLS");
-    if (at < 0) continue;
+    // Inside the agent's stream-json the word is only what a tool read.
+    if (at < 0 || line.startsWith('{"type":"')) continue;
     const rest = line.slice(at + "HCC-TOOLS".length);
     const colon = rest.indexOf(":");
     const names = (colon < 0 ? rest : rest.slice(colon + 1)).split(",");

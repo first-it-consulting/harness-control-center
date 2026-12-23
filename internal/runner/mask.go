@@ -125,7 +125,8 @@ func (m *maskWriter) Write(p []byte) (int, error) {
 	// kept back for the next write.
 	if len(m.buf) > maxMaskLine {
 		masked := m.mask(m.buf)
-		keep := len(m.secrets[0]) - 1
+		// Masking shortens: a line of secrets may be shorter than that.
+		keep := min(len(m.secrets[0])-1, len(masked))
 		if _, err := m.w.Write(masked[:len(masked)-keep]); err != nil {
 			return 0, err
 		}

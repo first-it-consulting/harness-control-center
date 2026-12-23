@@ -1630,10 +1630,12 @@ func (w *resultWatcher) captureLine(line, raw string) {
 		}
 	case !w.inOutput:
 		w.inOutput = line == resultBegin
+	case strings.HasPrefix(line, streamPrefix):
+		// Before the markers: what a tool read may contain one, and inside
+		// the stream it is text.
+		w.captureStream(line)
 	case strings.Contains(line, "HCC-RESULT") || strings.Contains(line, LoopDoneMarker):
 		w.outputEnded = true
-	case strings.HasPrefix(line, streamPrefix):
-		w.captureStream(line)
 	default:
 		w.output = append(w.output, raw...)
 		w.output = append(w.output, '\n')
