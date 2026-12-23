@@ -349,7 +349,7 @@ func (e *Engine) Explain() []string {
 	s := e.h.Spec
 	p := s.Permissions
 	lines := []string{
-		fmt.Sprintf("Runs the %s agent on %s, in the %s image.", s.Runtime, describeTarget(s.Target), s.Sandbox.Image),
+		fmt.Sprintf("Runs the %s agent on %s, in the %s.", s.Runtime, describeTarget(s.Target), describeImage(s.Sandbox)),
 		fmt.Sprintf("Stops after %s per run, or once its model has used %s tokens (or cost $%.2f, for models the runner has a price for).",
 			shortDur(s.Sandbox.Timeout.Duration), groupDigits(s.Budget.MaxTokens), s.Budget.MaxCostUSD),
 	}
@@ -665,4 +665,13 @@ func explainSupervises(su *spec.Supervise, agents []*spec.Harness) []string {
 		lines = append(lines, "It cannot approve anything: every gate its agent reaches goes to a person.")
 	}
 	return lines
+}
+
+// describeImage names the image a sandbox boots, with its base where that is
+// not the one everybody gets (ADR-0035).
+func describeImage(sb spec.Sandbox) string {
+	if name := sb.ImageName(); name != sb.Image {
+		return name + " image (" + spec.BaseWords(sb.Base) + ")"
+	}
+	return sb.Image + " image"
 }

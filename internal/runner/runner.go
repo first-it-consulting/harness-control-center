@@ -500,8 +500,11 @@ func (r *Runner) check(h *spec.Harness) error {
 	if err := checkSupported(h); err != nil {
 		return err
 	}
-	if !slices.Contains(r.cfg.Images, h.Spec.Sandbox.Image) {
-		return fmt.Errorf("runner: unknown image %q", h.Spec.Sandbox.Image)
+	if image := h.Spec.Sandbox.ImageName(); !slices.Contains(r.cfg.Images, image) {
+		if b := h.Spec.Sandbox.Base; image != h.Spec.Sandbox.Image && slices.Contains(r.cfg.Images, h.Spec.Sandbox.Image) {
+			return fmt.Errorf("runner: this runner has the %s image on its default base only, not on %s (%s)", h.Spec.Sandbox.Image, b, spec.BaseWords(b))
+		}
+		return fmt.Errorf("runner: unknown image %q", image)
 	}
 	if _, _, _, _, err := r.resolveTools(h); err != nil {
 		return err
@@ -567,8 +570,8 @@ func (r *Runner) resolveTools(h *spec.Harness) (pkgs, files, resolved, fetched [
 			return nil, nil, nil, nil, fmt.Errorf("tool %q is blocked on this runner (%s)", name, r.blockedWhere())
 		}
 	}
-	cat := r.cfg.Tools[h.Spec.Sandbox.Image]
-	if pkgs, files, resolved, fetched, err = r.resolveToolSet(h.Spec.Sandbox.Image, cat, grants); err != nil {
+	cat := r.cfg.Tools[h.Spec.Sandbox.ImageName()]
+	if pkgs, files, resolved, fetched, err = r.resolveToolSet(h.Spec.Sandbox.ImageName(), cat, grants); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	return pkgs, files, resolved, fetched, nil
@@ -710,7 +713,7 @@ type enqueueOpts struct {
 func (r *Runner) runtimeVersion(h *spec.Harness) *HarnessVersion {
 	r.harnessMu.RLock()
 	defer r.harnessMu.RUnlock()
-	for _, e := range r.cfg.Harnesses[h.Spec.Sandbox.Image] {
+	for _, e := range r.cfg.Harnesses[h.Spec.Sandbox.ImageName()] {
 		if e.Name == h.Spec.Runtime {
 			return &e
 		}
@@ -869,7 +872,7 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 		spec: sandbox.Spec{
 			ID:           id,
 			ToolPackages: toolPackages,
-			Image:        h.Spec.Sandbox.Image,
+			Image:        h.Spec.Sandbox.ImageName(),
 			Task:         task,
 			CPUs:         h.Spec.Sandbox.CPUs,
 			MemoryMiB:    h.Spec.Sandbox.MemoryMiB,

@@ -76,6 +76,7 @@ func (h *Harness) Validate() error {
 	validateSupervisor(s, add)
 	validateSupervise(s, add)
 	validateSandbox(&s.Sandbox, add)
+	validateBase(&s.Sandbox, add)
 	// An agent runtime needs an image that carries it. The base image
 	// carries no agent: a VM that boots into one finds nobody home and
 	// the run ends without the agent it asked for (hcc-uw16). The
@@ -815,4 +816,24 @@ func portList(ports []int) string {
 		parts = append(parts, strconv.Itoa(p))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// validateBase checks the distribution a sandbox asks for. The set is fixed:
+// a base is a whole image to build, verify and keep current, not a string.
+func validateBase(sb *Sandbox, add addFunc) {
+	const path = "spec.sandbox.base"
+	switch {
+	case sb.Base == "":
+	case slices.Contains(plannedBases, sb.Base):
+		add(path, "%s is planned but not available yet; use one of %s", sb.Base, strings.Join(Bases, ", "))
+	case !slices.Contains(Bases, sb.Base):
+		add(path, "must be one of %s", strings.Join(Bases, ", "))
+	case sb.Base == BaseAlpine:
+	case sb.Image == DefaultImage:
+		add(path, "the base image carries no agent and exists on %s only", BaseAlpine)
+	default:
+		if _, b := SplitImage(sb.Image); b != BaseAlpine {
+			add(path, "the image %q names its base already; leave one of the two out", sb.Image)
+		}
+	}
 }

@@ -75,6 +75,7 @@ func Child(parent *Harness, req *Subagent, maxTimeout time.Duration) (*Harness, 
 	}
 	sb := Sandbox{
 		Image:     ps.Sandbox.Image,
+		Base:      ps.Sandbox.Base,
 		CPUs:      orDefault(req.Sandbox.CPUs, ps.Sandbox.CPUs),
 		MemoryMiB: orDefault(req.Sandbox.MemoryMiB, ps.Sandbox.MemoryMiB),
 		DiskMiB:   orDefault(req.Sandbox.DiskMiB, ps.Sandbox.DiskMiB),

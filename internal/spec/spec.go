@@ -363,7 +363,10 @@ type Loop struct {
 
 // Sandbox describes the isolated environment the agent runs in.
 type Sandbox struct {
-	Image     string `yaml:"image,omitempty"`
+	Image string `yaml:"image,omitempty"`
+	// Base is the distribution the image is built on, one of Bases; empty is
+	// the default. The image booted is ImageName().
+	Base      string `yaml:"base,omitempty"`
 	CPUs      int    `yaml:"cpus,omitempty"`
 	MemoryMiB int    `yaml:"memoryMiB,omitempty"`
 	// DiskMiB bounds the files the agent can hand back (see ADR-0006).
