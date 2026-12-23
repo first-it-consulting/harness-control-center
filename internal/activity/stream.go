@@ -139,10 +139,27 @@ func (s *Stream) Add(ev Event) {
 	s.mu.Unlock()
 }
 
-// AddStamp records an event that already carries its own Seq (a runner
-// event keeps the Control Center's one number line). Everything else is
-// as Add: ring, file queue, polls to their own ring.
-func (s *Stream) AddStamp(ev Event) {
+// StampOnly hands out the next number of the one line and calls extra
+// with it before the lock is released: a reader that cuts at a number
+// (NewestSeq) never sees a number whose event does not already stand in
+// every place it belongs - the runner watcher stores its events in
+// rings of its own, and the page's cut is only honest if handing out
+// and storing are one step. extra must not take this Stream's lock
+// again.
+func (s *Stream) StampOnly(extra func(seq uint64)) uint64 {
+	s.mu.Lock()
+	s.seq++
+	if extra != nil {
+		extra(s.seq)
+	}
+	s.mu.Unlock()
+	return s.seq
+}
+
+// AddStamped records an event whose Seq was already handed out from the
+// global line (a runner event keeps the Control Center's number, see
+// StampOnly): ring and file queue as Add, polls to their own ring.
+func (s *Stream) AddStamped(ev Event) {
 	s.mu.Lock()
 	if ev.Seq > s.seq {
 		s.seq = ev.Seq
@@ -153,8 +170,7 @@ func (s *Stream) AddStamp(ev Event) {
 		return
 	}
 	pushRing(&s.realRing, ev, s.realCap)
-	ch := s.ch
-	if ch != nil {
+	if ch := s.ch; ch != nil {
 		select {
 		case ch <- ev:
 		default:
@@ -162,6 +178,16 @@ func (s *Stream) AddStamp(ev Event) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+// NewestSeq reports the highest number handed out. Cut a merged read at
+// this number first, then read the rings: an event at or below it is
+// already stored everywhere it belongs (see StampAnd), and anything
+// above it belongs to the next page.
+func (s *Stream) NewestSeq() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seq
 }
 
 // NextSeq hands out the next number of the one global line without

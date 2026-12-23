@@ -33,24 +33,28 @@ const activityRingCap = 2000
 // only on a roll-up event, never bumped in place (a reader that already
 // has a Seq never hears of it again, and "after" skips it).
 type ActivityEvent struct {
-	Seq     uint64    `json:"seq"`
-	Time    time.Time `json:"time"`
-	Kind    string    `json:"kind"` // job-state | update | tool | egress | gate | budget
-	Level   string    `json:"level"`
-	Job     string    `json:"job,omitempty"`
-	Image   string    `json:"image,omitempty"`
-	Version string    `json:"version,omitempty"`
-	State   string    `json:"state,omitempty"`
-	Phase   string    `json:"phase,omitempty"`
-	Pkg     string    `json:"pkg,omitempty"`
-	Host    string    `json:"host,omitempty"`
-	Target  string    `json:"target,omitempty"`
-	Port    int       `json:"port,omitempty"`
-	Verdict string    `json:"verdict,omitempty"`
-	Rule    string    `json:"rule,omitempty"`
-	From    string    `json:"from,omitempty"`
-	To      string    `json:"to,omitempty"`
-	Count   int       `json:"count,omitempty"`
+	Seq   uint64    `json:"seq"`
+	Time  time.Time `json:"time"`
+	Kind  string    `json:"kind"` // job-state | update | tool | egress | gate | budget
+	Level string    `json:"level"`
+	Job   string    `json:"job,omitempty"`
+	// Agent is the harness name the job was started with: the word a
+	// person reads where the Control Center would otherwise print an
+	// id. It is checked against the name grammar on both sides.
+	Agent   string `json:"agent,omitempty"`
+	Image   string `json:"image,omitempty"`
+	Version string `json:"version,omitempty"`
+	State   string `json:"state,omitempty"`
+	Phase   string `json:"phase,omitempty"`
+	Pkg     string `json:"pkg,omitempty"`
+	Host    string `json:"host,omitempty"`
+	Target  string `json:"target,omitempty"`
+	Port    int    `json:"port,omitempty"`
+	Verdict string `json:"verdict,omitempty"`
+	Rule    string `json:"rule,omitempty"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Count   int    `json:"count,omitempty"`
 	// Percent is the budget warning's threshold (80 or 95); 0 elsewhere.
 	Percent int `json:"percent,omitempty"`
 }
@@ -71,9 +75,9 @@ func activityMapPhase(phase string) (string, bool) {
 }
 
 // ActivityJobState says a job moved from one state to the next.
-func ActivityJobState(job string, from, to State) ActivityEvent {
+func ActivityJobState(job, agent string, from, to State) ActivityEvent {
 	return ActivityEvent{Kind: "job-state", Level: "info", Job: activityJobID(job),
-		From: string(from), To: string(to)}
+		Agent: activityAgent(agent), From: string(from), To: string(to)}
 }
 
 // ActivityUpdateState says an image's update wore one of its five states.
@@ -106,12 +110,12 @@ func ActivityUpdatePhase(image, version, phase string) ActivityEvent {
 
 // ActivityToolFetch says the runner pulled one package from a mirror for a
 // job (or for a check, when no job is known yet).
-func ActivityToolFetch(job, image, pkg string) ActivityEvent {
+func ActivityToolFetch(job, agent, image, pkg string) ActivityEvent {
 	if !activityPkgRe.MatchString(pkg) {
 		return ActivityEvent{}
 	}
 	return ActivityEvent{Kind: "tool", Level: "info", Job: activityJobID(job),
-		Image: activityImage(image), Pkg: pkg}
+		Agent: activityAgent(agent), Image: activityImage(image), Pkg: pkg}
 }
 
 var (
@@ -124,6 +128,15 @@ var (
 func activityJobID(id string) string {
 	if activityJobIDRe.MatchString(id) {
 		return id
+	}
+	return ""
+}
+
+// activityAgent keeps only a name the grammar allows: the Control
+// Center checks it again, and a name that fails here never travels.
+func activityAgent(name string) string {
+	if spec.ValidName(name) {
+		return name
 	}
 	return ""
 }
@@ -279,7 +292,7 @@ func (r *Runner) activityUpdatePhase(image, version, phase string) {
 // grammar and the job's mask by the caller), what it became (host,
 // address, invalid or secret), the port, the verdict (allowed, denied or
 // failed) and the closed rule word of the refusing point.
-func ActivityEgress(job, host, target string, port int, verdict, rule string) ActivityEvent {
+func ActivityEgress(job, agent, host, target string, port int, verdict, rule string) ActivityEvent {
 	switch verdict {
 	case "allowed", "denied", "failed":
 	default:
@@ -304,12 +317,13 @@ func ActivityEgress(job, host, target string, port int, verdict, rule string) Ac
 		level = "warn" // a denial or a failure is what the page is read for
 	}
 	return ActivityEvent{Kind: "egress", Level: level, Job: activityJobID(job),
-		Host: host, Target: target, Port: port, Verdict: verdict, Rule: activityRule(rule)}
+		Agent: activityAgent(agent),
+		Host:  host, Target: target, Port: port, Verdict: verdict, Rule: activityRule(rule)}
 }
 
 // ActivityGate is one answered approval gate: allowed, denied, or denied
 // by the gate's own timeout.
-func ActivityGate(job, verdict, rule string) ActivityEvent {
+func ActivityGate(job, agent, verdict, rule string) ActivityEvent {
 	if verdict != "allowed" && verdict != "denied" {
 		return ActivityEvent{}
 	}
@@ -320,11 +334,12 @@ func ActivityGate(job, verdict, rule string) ActivityEvent {
 	if verdict == "denied" {
 		level = "warn"
 	}
-	return ActivityEvent{Kind: "gate", Level: level, Job: activityJobID(job), Verdict: verdict, Rule: rule}
+	return ActivityEvent{Kind: "gate", Level: level, Job: activityJobID(job),
+		Agent: activityAgent(agent), Verdict: verdict, Rule: rule}
 }
 
 // ActivityBudget is a budget warning, naming its threshold, or the stop.
-func ActivityBudget(job string, warn bool, pct int) ActivityEvent {
+func ActivityBudget(job, agent string, warn bool, pct int) ActivityEvent {
 	level := "error"
 	if warn {
 		if pct != 80 && pct != 95 {
@@ -334,7 +349,8 @@ func ActivityBudget(job string, warn bool, pct int) ActivityEvent {
 	} else {
 		pct = 0
 	}
-	return ActivityEvent{Kind: "budget", Level: level, Job: activityJobID(job), Percent: pct}
+	return ActivityEvent{Kind: "budget", Level: level, Job: activityJobID(job),
+		Agent: activityAgent(agent), Percent: pct}
 }
 
 var (
@@ -381,6 +397,7 @@ type foldEntry struct {
 // cap waits for the job's end like its fold totals do.
 type minuteCount struct {
 	minute        int64
+	agent         string // the job's harness name, for over-cap roll-ups
 	allowedShown  int
 	denyFailShown int
 	capAllowed    int
@@ -396,7 +413,7 @@ type minuteCount struct {
 // trying, because the mask is the same one its console already uses.
 // What the mask does not catch: a secret transformed or hashed before
 // use, and a secret cut into labels ("abc123" as "abc.123.example.com").
-func (r *Runner) egressActivity(job string, secrets []string) func(host string, port int, allowed bool, rule string) {
+func (r *Runner) egressActivity(job, agent string, secrets []string) func(host string, port int, allowed bool, rule string) {
 	values := make([]string, 0, 2*len(secrets))
 	for _, v := range secrets {
 		values = append(values, v, strings.ToLower(v))
@@ -423,7 +440,7 @@ func (r *Runner) egressActivity(job string, secrets []string) func(host string, 
 		if h != "" && string(maskWith(pieces, []byte(h))) != h {
 			target, h = "secret", ""
 		}
-		r.activityEgress(ActivityEgress(job, h, target, port, verdict, rule))
+		r.activityEgress(ActivityEgress(job, agent, h, target, port, verdict, rule))
 	}
 }
 
@@ -449,15 +466,18 @@ func (r *Runner) activityEgress(ev ActivityEvent) {
 		jm = &minuteCount{minute: minute}
 		r.activityJobs[ev.Job] = jm
 	}
+	if jm.agent == "" {
+		jm.agent = ev.Agent
+	}
 	if jm.minute != minute {
 		// The minute rolled: a denied or failed over-cap count from an
 		// older minute gets its roll-up now; the allowed one waits.
 		if jm.capDeny > 0 {
-			out = append(out, capEvent(ev.Job, "denied", jm.capDeny, now))
+			out = append(out, capEvent(ev.Job, jm.agent, "denied", jm.capDeny, now))
 			jm.capDeny = 0
 		}
 		if jm.capFail > 0 {
-			out = append(out, capEvent(ev.Job, "failed", jm.capFail, now))
+			out = append(out, capEvent(ev.Job, jm.agent, "failed", jm.capFail, now))
 			jm.capFail = 0
 		}
 		jm.minute, jm.allowedShown, jm.denyFailShown = minute, 0, 0
@@ -516,13 +536,13 @@ func rollUp(fp foldEntry, now time.Time) ActivityEvent {
 	return ev
 }
 
-func capEvent(job, verdict string, n int, now time.Time) ActivityEvent {
+func capEvent(job, agent, verdict string, n int, now time.Time) ActivityEvent {
 	level := "info"
 	if verdict != "allowed" {
 		level = "warn"
 	}
-	return ActivityEvent{Kind: "egress", Level: level, Job: job, Verdict: verdict,
-		Rule: "over-cap", Count: n, Time: now}
+	return ActivityEvent{Kind: "egress", Level: level, Job: job, Agent: agent,
+		Verdict: verdict, Rule: "over-cap", Count: n, Time: now}
 }
 
 func (r *Runner) addAll(evs []ActivityEvent) {
@@ -567,16 +587,16 @@ func (r *Runner) rollActivity() {
 			continue
 		}
 		if jm.capDeny > 0 {
-			out = append(out, capEvent(j, "denied", jm.capDeny, now))
+			out = append(out, capEvent(j, jm.agent, "denied", jm.capDeny, now))
 			jm.capDeny = 0
 		}
 		if jm.capFail > 0 {
-			out = append(out, capEvent(j, "failed", jm.capFail, now))
+			out = append(out, capEvent(j, jm.agent, "failed", jm.capFail, now))
 			jm.capFail = 0
 		}
 		if jm.minute < m-1 {
 			if jm.capAllowed > 0 {
-				out = append(out, capEvent(j, "allowed", jm.capAllowed, now))
+				out = append(out, capEvent(j, jm.agent, "allowed", jm.capAllowed, now))
 				jm.capAllowed = 0
 			}
 			delete(r.activityJobs, j)
@@ -605,13 +625,13 @@ func (r *Runner) rollActivityJob(job string) {
 	}
 	if jm := r.activityJobs[job]; jm != nil {
 		if jm.capAllowed > 0 {
-			out = append(out, capEvent(job, "allowed", jm.capAllowed, now))
+			out = append(out, capEvent(job, jm.agent, "allowed", jm.capAllowed, now))
 		}
 		if jm.capDeny > 0 {
-			out = append(out, capEvent(job, "denied", jm.capDeny, now))
+			out = append(out, capEvent(job, jm.agent, "denied", jm.capDeny, now))
 		}
 		if jm.capFail > 0 {
-			out = append(out, capEvent(job, "failed", jm.capFail, now))
+			out = append(out, capEvent(job, jm.agent, "failed", jm.capFail, now))
 		}
 		delete(r.activityJobs, job)
 	}

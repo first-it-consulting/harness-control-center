@@ -59,12 +59,6 @@ func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 			// backoff timer.
 			s.activityRunners.wake(c.Runner)
 		}
-		if c.Method == "POST" && c.Route == "/v1/jobs" && c.Status < 400 {
-			// A run started through this Control Center: its "Started a
-			// run:" line is already on the log, so the runner's own start
-			// line stays quiet for a moment.
-			s.activityRunners.noteSubmit(c.Runner)
-		}
 		routine := activity.Routine(activity.Method(c.Method), activity.Route(c.Route))
 		s.activity.Add(activity.RunnerCallEvent(c.Runner, activity.Method(c.Method),
 			activity.Route(c.Route), c.Status, c.Dur, "", routine))

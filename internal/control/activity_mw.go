@@ -431,11 +431,22 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 10000 {
 		limit = n
 	}
-	evs := s.activity.Snapshot(after, withPoll, limit)
 	// The runners' events carry the same one number line, so one cursor
-	// pages over both merged.
+	// pages over both merged. The cut is taken first: stamping and
+	// storing are one step (see activity.StampAnd), so every event at
+	// or below the cut already stands in both rings, and nothing above
+	// it can raise the cursor the page gets back.
+	cut := s.activity.NewestSeq()
+	evs := s.activity.Snapshot(after, withPoll, limit)
+	kept := evs[:0]
+	for _, e := range evs {
+		if e.Seq <= cut {
+			kept = append(kept, e)
+		}
+	}
+	evs = kept
 	if s.activityRunners != nil {
-		evs = append(evs, s.activityRunners.snapshot(after, withPoll, limit)...)
+		evs = append(evs, s.activityRunners.snapshot(after, withPoll, cut, limit)...)
 		slices.SortFunc(evs, func(a, b activity.Event) int {
 			switch {
 			case a.Seq < b.Seq:

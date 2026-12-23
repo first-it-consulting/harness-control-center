@@ -14,13 +14,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
+	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
 
-// activityFeedRunner serves the /v1/activity wire format over a Unix socket, so
-// the watcher can be driven with crafted streams: lines can be pushed,
-// the stream can end (a restart), and the next connection reports what
-// cursor it was given.
+// runnerActivityFixture is a valid egress line with every field filled:
+// the reflection test replaces one string field at a time.
+func runnerActivityFixture(_ string) runner.ActivityEvent {
+	return runner.ActivityEvent{
+		Kind: "egress", Job: "job-0123456789abcdef", Agent: "act-live",
+		Image: "claude-code", Version: "1.2.3", State: "running",
+		From: "queued", To: "running", Pkg: "ripgrep", Host: "a.example",
+		Target: "host", Verdict: "denied", Rule: "allowlist", Level: "info",
+		Port: 443,
+	}
+}
+
+// activityFeedRunner serves the /v1/activity wire format over a Unix
+// socket, so the watcher can be driven with crafted streams: lines can
+// be pushed, the stream can end (a restart), and the next connection
+// reports what cursor it was given.
 type activityFeedRunner struct {
 	t      *testing.T
 	socket string
@@ -52,7 +64,7 @@ func newActivityFeedRunner(t *testing.T, boot string, newest uint64) *activityFe
 		t.Fatal(err)
 	}
 	f := &activityFeedRunner{t: t, socket: sock, boot: boot, newest: newest,
-		lines: make(chan string, 4096), conns: make(chan connRecord, 16), hold: make(chan struct{})}
+		lines: make(chan string, 8192), conns: make(chan connRecord, 16), hold: make(chan struct{})}
 	go f.serve(l)
 	t.Cleanup(func() { _ = l.Close() })
 	return f
@@ -93,7 +105,7 @@ func (f *activityFeedRunner) handle(c net.Conn) {
 			fmt.Fprint(c, line+"\n")
 		case <-hold:
 			return
-		case <-time.After(30 * time.Second):
+		case <-time.After(60 * time.Second):
 			return
 		}
 	}
@@ -135,6 +147,16 @@ func evLine(seq uint64, fields string) string {
 	return fmt.Sprintf(`{"seq":%d,%s}`, seq, fields)
 }
 
+// The job lines wear the runner's own shape: from and to, and the
+// agent's name beside the job id.
+func jobLine(seq uint64, from, to string) string {
+	return evLine(seq, `"kind":"job-state","job":"job-0123456789abcdef","agent":"act-live","from":"`+from+`","to":"`+to+`"`)
+}
+
+func egressLine(seq uint64, fields string) string {
+	return evLine(seq, `"kind":"egress","job":"job-0123456789abcdef","agent":"act-live",`+fields)
+}
+
 // addRunnerConfig points the Control Center at the fake runner and lets
 // the watcher sync to it.
 func addRunnerConfig(t *testing.T, s *testServer, sock string) {
@@ -142,6 +164,7 @@ func addRunnerConfig(t *testing.T, s *testServer, sock string) {
 	s.s.mu.Lock()
 	s.s.cfg.Runners = append(s.s.cfg.Runners, RunnerRef{Name: "st", Socket: sock})
 	s.s.mu.Unlock()
+	s.s.activityRunners.start()
 	s.s.activityRunners.sync()
 }
 
@@ -166,40 +189,45 @@ func runnerEventsOf(s *testServer) []string {
 }
 
 // The sentences a person reads for every kind, and the machine-only
-// lines that never surface: queued and provisioning are one start, an
-// over_budget transition is the budget line's job, and hostile fields
-// are dropped and counted, not shown.
+// lines that never surface: the start chain is ONE line, a resumed run
+// does not start again, and hostile fields are dropped and counted,
+// not shown.
 func TestRunnerEventsSentencesAndTrust(t *testing.T) {
 	ts := newTestServer(t)
 	f := newActivityFeedRunner(t, "0123456789abcdef", 100)
 	addRunnerConfig(t, ts, f.socket)
 	f.nextConn(t)
 
-	f.push(evLine(1, `"time":"1970-01-01T00:00:00Z","kind":"job-state","job":"job-0123456789abcdef","state":"queued"`))
-	f.push(evLine(2, `"kind":"job-state","job":"job-0123456789abcdef","state":"provisioning"`))
-	f.push(evLine(3, `"kind":"job-state","job":"job-0123456789abcdef","state":"running"`))
-	f.push(evLine(4, `"kind":"job-state","job":"job-0123456789abcdef","state":"succeeded"`))
-	f.push(evLine(5, `"kind":"update","image":"claude-code","version":"2.1.357","state":"building"`))
-	f.push(evLine(6, `"kind":"tool","pkg":"ripgrep"`))
-	f.push(evLine(7, `"kind":"egress","job":"job-0123456789abcdef","host":"evil.example.org","target":"host","port":443,"verdict":"denied","rule":"allowlist"`))
-	f.push(evLine(8, `"kind":"egress","job":"job-0123456789abcdef","host":"evil.example.org","target":"host","port":443,"verdict":"denied","rule":"allowlist","count":5`))
-	f.push(evLine(9, `"kind":"gate","job":"job-0123456789abcdef","verdict":"denied","rule":"timed-out"`))
-	f.push(evLine(10, `"kind":"budget","job":"job-0123456789abcdef","percent":95`))
-	feedUntil(t, ts, 8)
+	f.push(jobLine(1, "queued", "provisioning"))
+	f.push(jobLine(2, "provisioning", "running"))
+	f.push(jobLine(3, "running", "awaiting_approval"))
+	f.push(jobLine(4, "awaiting_approval", "running")) // a resumed run is not a new one
+	f.push(jobLine(5, "running", "succeeded"))
+	f.push(evLine(6, `"kind":"update","image":"claude-code","version":"2.1.357","state":"building"`))
+	f.push(evLine(7, `"kind":"tool","pkg":"ripgrep"`))
+	f.push(egressLine(8, `"host":"evil.example.org","target":"host","port":443,"verdict":"denied","rule":"allowlist"`))
+	f.push(egressLine(9, `"host":"evil.example.org","target":"host","port":443,"verdict":"denied","rule":"allowlist","count":5`))
+	f.push(evLine(10, `"kind":"gate","job":"job-0123456789abcdef","agent":"act-live","verdict":"denied","rule":"timed-out"`))
+	f.push(evLine(11, `"kind":"budget","job":"job-0123456789abcdef","agent":"act-live","percent":95`))
+	feedUntil(t, ts, 9)
 	got := strings.Join(runnerEventsOf(ts), "\n")
 	for _, want := range []string{
-		"job-0123456789abcdef on st started.",
-		"job-0123456789abcdef on st finished.",
+		"act-live started on st.",
+		"act-live waits for an answer at a gate on st.",
+		"act-live finished on st.",
 		"st builds claude-code 2.1.357.",
 		"st got ripgrep for its tools.",
-		"Refused: evil.example.org:443 on st, not on the agent's list.",
-		"Refused: evil.example.org:443 on st, not on the agent's list, 5 times.",
-		"Nobody answered the gate for job-0123456789abcdef on st in time.",
-		"job-0123456789abcdef on st has used 95% of its budget.",
+		"act-live on st was refused evil.example.org:443: not on the agent's list.",
+		"act-live on st was refused evil.example.org:443: not on the agent's list. 5 times.",
+		"Nobody answered the gate for act-live on st in time.",
+		"act-live on st has used 95% of its budget.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no line %q, got:\n%s", want, got)
 		}
+	}
+	if strings.Count(got, "act-live started on st.") != 1 {
+		t.Errorf("the start line came more than once:\n%s", got)
 	}
 	for _, not := range []string{"queued", "provisioning"} {
 		if strings.Contains(got, not) {
@@ -207,26 +235,28 @@ func TestRunnerEventsSentencesAndTrust(t *testing.T) {
 		}
 	}
 
-	// Hostile lines: dropped and counted, never shown, and the cursor
-	// moves past them (later events still arrive).
-	f.push(`{"seq":11,"kind":"job-state","job":"not-a-job","state":"running"}`)
-	f.push(evLine(12, `"kind":"egress","job":"job-0123456789abcdef","host":"1.2.3.4","target":"host","port":443,"verdict":"denied","rule":"allowlist"`))
-	f.push(evLine(13, `"kind":"egress","job":"job-0123456789abcdef","host":"a.example","target":"host","port":99999,"verdict":"denied","rule":"allowlist","count":9999999999`))
-	f.push(evLine(14, `"kind":"nonsense"`))
-	f.push(evLine(15, `"kind":"egress","job":"job-0123456789abcdef","host":"a.example","target":"host","port":443,"verdict":"denied","rule":"allowlist"`))
-	feedUntil(t, ts, 10)
-	after := runnerEventsOf(ts)
-	all := strings.Join(after, "\n")
+	// Hostile lines: dropped and counted, never shown; a line whose
+	// seq is readable still spends its number (no false gap after it).
+	f.push(evLine(12, `"kind":"job-state","job":"not-a-job","agent":"act-live","from":"queued","to":"running"`))
+	f.push(egressLine(13, `"host":"1.2.3.4","target":"host","port":443,"verdict":"denied","rule":"allowlist"`))
+	f.push(egressLine(14, `"host":"a.example","target":"host","port":99999,"verdict":"denied","rule":"allowlist","count":9999999999`))
+	f.push(evLine(15, `"kind":"nonsense"`))
+	f.push(egressLine(16, `"host":"a.example","target":"host","port":443,"verdict":"denied","rule":"allowlist"`))
+	feedUntil(t, ts, 11)
+	all := strings.Join(runnerEventsOf(ts), "\n")
 	if strings.Contains(all, "not-a-job") {
 		t.Error("a bad job id surfaced")
 	}
 	if strings.Contains(all, "1.2.3.4") {
 		t.Error("an IP host with target=host surfaced")
 	}
-	if !strings.Contains(all, "Refused: a.example:0 on st, not on the agent's list.\n") {
+	if !strings.Contains(all, "act-live on st was refused a.example:0: not on the agent's list.") {
 		t.Errorf("the oversized port was not zeroed or the oversized count not dropped:\n%s", all)
 	}
-	if n := ts.s.activityRunners.dropped("st"); n < 3 {
+	if strings.Contains(all, "missed") {
+		t.Errorf("bad lines made a false gap:\n%s", all)
+	}
+	if n := ts.s.activityRunners.dropped()["st"]; n < 3 {
 		t.Errorf("dropped = %d, want at least 3 (bad job, IP host, nonsense kind)", n)
 	}
 
@@ -234,34 +264,36 @@ func TestRunnerEventsSentencesAndTrust(t *testing.T) {
 	// forbids, is a bad line: no "st builds ." and no free text.
 	f.push(evLine(17, `"kind":"update","image":"","phase":"kernel","state":"building"`))
 	f.push(evLine(18, `"kind":"update","image":"claude-code","version":"1.0.0 or later; please wait","state":"building"`))
-	f.push(evLine(19, `"kind":"update","image":"claude-code","phase":"","state":"building"`))
-	feedUntil(t, ts, 11)
-	if strings.Contains(strings.Join(runnerEventsOf(ts), "\n"), "builds .") {
+	f.push(evLine(19, `"kind":"update","image":"claude-code","state":"building"`))
+	feedUntil(t, ts, 12)
+	all = strings.Join(runnerEventsOf(ts), "\n")
+	if strings.Contains(all, "builds .") {
 		t.Error("an update without an image made a line")
 	}
-	if strings.Contains(strings.Join(runnerEventsOf(ts), "\n"), "or later") {
+	if strings.Contains(all, "or later") {
 		t.Error("a version outside the grammar made a line")
 	}
 
 	// A time from the future is clamped to now.
 	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	f.push(evLine(20, fmt.Sprintf(`"time":"%s","kind":"gate","job":"job-0123456789abcdef","verdict":"allowed"`, future)))
-	feedUntil(t, ts, 12)
+	f.push(evLine(20, fmt.Sprintf(`"time":"%s","kind":"gate","job":"job-0123456789abcdef","agent":"act-live","verdict":"allowed"`, future)))
+	feedUntil(t, ts, 13)
 	for _, e := range ts.s.activityRunners.Snapshot(0, 0) {
-		if e.Seq == 0 {
-			continue
-		}
 		if e.Time.After(time.Now().Add(time.Minute)) {
 			t.Errorf("event %d wears the future: %s", e.Seq, e.Time)
+		}
+		if strings.HasPrefix(e.Sentence, "job-") {
+			t.Errorf("an id speaks where the name should: %q", e.Sentence)
 		}
 	}
 }
 
 // The cursor survives reconnects and restarts: after a runner starts
-// over (new boot) the watcher restarts from the start; with the same
-// boot it sends its last seq back and drops what it has seen; a gap is
-// one line, not one per event; and the checkpoint file (0600) lets a
-// Control Center restart pick up where it left off.
+// over (new boot) the watcher restarts from the start and the
+// checkpoint forgets the old pairing; with the same boot it sends its
+// last seq back and drops what it has seen; a gap is one line with
+// correct grammar; and the checkpoint file (0600) lets a Control
+// Center restart pick up where it left off.
 func TestRunnerEventsCursorGapAndCheckpoint(t *testing.T) {
 	ts := newTestServer(t)
 	f := newActivityFeedRunner(t, "aabbccddeeff0011", 50)
@@ -272,7 +304,8 @@ func TestRunnerEventsCursorGapAndCheckpoint(t *testing.T) {
 	feedUntil(t, ts, 2)
 
 	// The stream ends (the runner restarts with the SAME boot): the
-	// reconnect carries after=2 and the boot; replays are dropped.
+	// reconnect carries after=2 and the boot; replays are dropped
+	// quietly (they are not counted hostile).
 	f.restart()
 	c := f.nextConn(t)
 	if c.after != "2" || c.boot != "aabbccddeeff0011" {
@@ -284,15 +317,20 @@ func TestRunnerEventsCursorGapAndCheckpoint(t *testing.T) {
 	if n := len(ts.s.activityRunners.Snapshot(0, 0)); n != 4 {
 		t.Errorf("%d events, want 4 (two tools, the gap line, seq 5): %v", n, runnerEventsOf(ts))
 	}
-	// The gap (3 and 4 lost) is one calm line.
 	var missed int
 	for _, s := range runnerEventsOf(ts) {
 		if strings.Contains(s, "2 events were missed on st") {
 			missed++
 		}
+		if strings.Contains(s, "1 events were") {
+			t.Errorf("bad grammar: %q", s)
+		}
 	}
 	if missed != 1 {
 		t.Errorf("%d gap lines, want 1", missed)
+	}
+	if n := ts.s.activityRunners.dropped()["st"]; n > 0 {
+		t.Errorf("a quiet replay was counted hostile (dropped=%d)", n)
 	}
 
 	// The checkpoint file holds {boot, seq} at 0600.
@@ -313,40 +351,71 @@ func TestRunnerEventsCursorGapAndCheckpoint(t *testing.T) {
 		t.Errorf("the checkpoint mode is %v, want 0600", fi.Mode().Perm())
 	}
 
-	// A NEW boot rewinds: the runner started over, Seq begins again.
+	// A NEW boot rewinds - and the checkpoint may not pair the new boot
+	// with the old claimed seq, or a Control Center restart would ask
+	// after=5 and lose the new runner's first events.
 	f.setBoot("1122334455667788", 1)
-	c = f.nextConn(t)
+	f.nextConn(t)
 	f.push(evLine(1, `"kind":"tool","pkg":"fresh"`))
 	feedUntil(t, ts, 5)
 	if got := runnerEventsOf(ts); got[len(got)-1] != "st got fresh for its tools." {
 		t.Errorf("after a new boot the last line is %q", got[len(got)-1])
 	}
-}
-
-// A flood of a thousand lines from one runner fills that runner's ring
-// to its cap and no further: one runner cannot wash the others or the
-// Control Center's own log. The ring keeps the newest.
-func TestRunnerEventsFloodKeepsCap(t *testing.T) {
-	ts := newTestServer(t)
-	f := newActivityFeedRunner(t, "0f0f0f0f0f0f0f0f", 2000)
-	addRunnerConfig(t, ts, f.socket)
-	f.nextConn(t)
-	for i := 1; i <= 1200; i++ {
-		f.push(evLine(uint64(i), `"kind":"tool","pkg":"p"`))
-	}
-	deadline := time.Now().Add(15 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if ts.s.activityRunners.ringLen("st") >= 1000 {
+		raw, _ = os.ReadFile(filepath.Join(ts.dir, "activity-runners.seq"))
+		if strings.Contains(string(raw), "1122334455667788") {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if n := ts.s.activityRunners.ringLen("st"); n != 1000 {
-		t.Errorf("the ring holds %d, want the cap of 1000", n)
+	if !strings.Contains(string(raw), "1122334455667788") {
+		t.Fatalf("the checkpoint never paired the new boot: %q", raw)
 	}
-	evs := ts.s.activityRunners.Snapshot(0, 0)
-	if len(evs) == 0 || !strings.Contains(evs[len(evs)-1].Sentence, " got p for its tools.") {
-		t.Error("the newest events are not at the end")
+	if strings.Contains(string(raw), "aabbccddeeff0011") {
+		t.Errorf("the old boot is still claimed: %q", raw)
+	}
+}
+
+// One runner cannot write more than its share of the shared file: past
+// 120 events in a minute the rest are left out and counted, and the
+// minute's summary says so once.
+func TestRunnerEventsMinuteBudget(t *testing.T) {
+	ts := newTestServer(t)
+	f := newActivityFeedRunner(t, "0f0f0f0f0f0f0f0f", 2000)
+	addRunnerConfig(t, ts, f.socket)
+	f.nextConn(t)
+	for i := 1; i <= 300; i++ {
+		f.push(evLine(uint64(i), `"kind":"tool","pkg":"p"`))
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if ts.s.activityRunners.skipped("st") >= 180 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := ts.s.activityRunners.ringLen("st"); n != 120 {
+		t.Errorf("the ring holds %d, want the minute budget of 120", n)
+	}
+	if n := ts.s.activityRunners.skipped("st"); n != 180 {
+		t.Errorf("%d left out, want 180", n)
+	}
+	// The minute's summary comes once, when the minute ends.
+	ts.s.mu.Lock()
+	ts.s.activityRunners.wire["st"].minute-- // pretend the minute rolled
+	ts.s.mu.Unlock()
+	ts.s.activityRunners.flushMinutes()
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strings.Join(runnerEventsOf(ts), "\n"), "wrote more than its share") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	all := strings.Join(runnerEventsOf(ts), "\n")
+	if !strings.Contains(all, "st wrote more than its share of events in a minute: 180 left out.") {
+		t.Errorf("no budget summary:\n%s", all)
 	}
 	// The Control Center's own ring saw none of this.
 	for _, e := range ts.s.activity.Snapshot(0, false, 0) {
@@ -356,9 +425,36 @@ func TestRunnerEventsFloodKeepsCap(t *testing.T) {
 	}
 }
 
+// Bad lines are counted, and nobody learns it unless a line says so:
+// one calm summary per runner and minute.
+func TestRunnerEventsBadLineSummary(t *testing.T) {
+	ts := newTestServer(t)
+	f := newActivityFeedRunner(t, "0011223344556677", 30)
+	addRunnerConfig(t, ts, f.socket)
+	f.nextConn(t)
+	f.push(evLine(1, `"kind":"nonsense"`))
+	f.push(evLine(2, `{not json`))
+	f.push(evLine(3, `"kind":"tool","pkg":"ok"`))
+	feedUntil(t, ts, 1)
+	ts.s.activityRunners.mu.Lock()
+	ts.s.activityRunners.wire["st"].minute--
+	ts.s.activityRunners.mu.Unlock()
+	ts.s.activityRunners.flushMinutes()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strings.Join(runnerEventsOf(ts), "\n"), "could not be read") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	all := strings.Join(runnerEventsOf(ts), "\n")
+	if !strings.Contains(all, "2 lines from st could not be read.") {
+		t.Errorf("no bad-line summary:\n%s", all)
+	}
+}
+
 // A sequence beyond what the head promised is a bad line, counted, and
-// never moves the cursor; a head that promises more than a runner could
-// ever write ends the stream and backs off.
+// never moves the cursor; a good line after it still arrives.
 func TestRunnerEventsBounds(t *testing.T) {
 	ts := newTestServer(t)
 	f := newActivityFeedRunner(t, "0011223344556677", 3)
@@ -368,19 +464,22 @@ func TestRunnerEventsBounds(t *testing.T) {
 	feedUntil(t, ts, 1)
 	f.push(evLine(1<<62, `"kind":"tool","pkg":"huge"`))
 	time.Sleep(200 * time.Millisecond)
-	if n := ts.s.activityRunners.dropped("st"); n < 1 {
+	if n := ts.s.activityRunners.dropped()["st"]; n < 1 {
 		t.Errorf("the over-promised seq was not counted as bad (dropped=%d)", n)
 	}
 	if got := ts.s.activityRunners.cursorSeq("st"); got != 1 {
 		t.Errorf("the cursor moved to %d on a bad line, want 1", got)
 	}
-	// A good line after it still arrives.
+	// A good line after it still arrives: live events may pass the
+	// head's newest, because every arriving line counts.
 	f.push(evLine(2, `"kind":"tool","pkg":"b"`))
 	feedUntil(t, ts, 2)
+	f.push(evLine(3, `"kind":"tool","pkg":"c"`))
+	feedUntil(t, ts, 3)
 }
 
-// Removing or renaming a runner ends its watcher; the Control Center
-// never keeps a stream open to a runner its config no longer names.
+// Removing a runner ends its watcher; the Control Center never keeps a
+// stream open to a runner its config no longer names.
 func TestRunnerWatcherEndsOnChange(t *testing.T) {
 	ts := newTestServer(t)
 	f := newActivityFeedRunner(t, "aabbccddee112233", 1)
@@ -403,32 +502,37 @@ func TestRunnerWatcherEndsOnChange(t *testing.T) {
 	t.Errorf("%d watchers survive the runner's removal", ts.s.activityRunners.watcherCount())
 }
 
-// A run the Control Center started itself is already on the log as
-// "Started a run:" - the runner's own start line stays quiet for it.
+// A run this Control Center started is already on the log as "Started a
+// run:" - the runner's own start line stays quiet for that run, and
+// only for that run: another job of the same runner still says it.
 func TestRunnerEventsNoDoubleStart(t *testing.T) {
 	ts := newTestServer(t)
 	f := newActivityFeedRunner(t, "5566778899aabbcc", 10)
 	addRunnerConfig(t, ts, f.socket)
 	f.nextConn(t)
-	ts.s.reportRunnerCall(runnerd.RunnerCall{Runner: "st", Method: "POST", Route: "/v1/jobs", Status: 200})
-	f.push(evLine(1, `"kind":"job-state","job":"job-0123456789abcdef","state":"running"`))
-	f.push(evLine(2, `"kind":"job-state","job":"job-0123456789abcdef","state":"succeeded"`))
-	feedUntil(t, ts, 1)
+	ts.s.activityRunners.noteSubmitJob("job-0123456789abcdef")
+	f.push(jobLine(1, "queued", "running")) // this Control Center's own run
+	f.push(evLine(2, `"kind":"job-state","job":"job-1111222233334444","agent":"sched-live","from":"queued","to":"running"`))
+	f.push(jobLine(3, "running", "succeeded"))
+	feedUntil(t, ts, 2)
 	got := strings.Join(runnerEventsOf(ts), "\n")
-	if strings.Contains(got, "started.") {
+	if strings.Contains(got, "act-live started on st.") {
 		t.Errorf("the Control Center was told twice:\n%s", got)
 	}
-	if !strings.Contains(got, "finished.") {
+	if !strings.Contains(got, "sched-live started on st.") {
+		t.Errorf("another job's start was swallowed:\n%s", got)
+	}
+	if !strings.Contains(got, "act-live finished on st.") {
 		t.Errorf("the finish line is missing:\n%s", got)
 	}
 }
 
-// Every string field of the wire struct, in turn, carries hostile text
-// (control characters and a marker). A field must either pass a closed
-// set or grammar - then its line is dropped - or never be rendered;
-// either way the marker must not appear in any sentence. Reflection over
-// the struct means a field added later is fed the marker too, and fails
-// here if it reaches a sentence unchecked.
+// Every string field of the runner's event struct, in turn, carries
+// hostile text. A field must either pass a closed set or grammar - then
+// its line is dropped - or never be rendered; either way the marker
+// must not appear in any sentence. Reflection over the struct means a
+// field added later is fed the marker too, and fails here if it reaches
+// a sentence unchecked.
 func TestRunnerEventsNoRemoteTextBecomesWords(t *testing.T) {
 	ts := newTestServer(t)
 	f := newActivityFeedRunner(t, "0123456789abcdef", 400)
@@ -438,12 +542,7 @@ func TestRunnerEventsNoRemoteTextBecomesWords(t *testing.T) {
 	// JSON decoder itself, and the test would pass without ever
 	// reaching the field checks it means to exercise.
 	const marker = "EVIL-marker-text"
-	base := wireEvent{
-		Kind: "egress", Job: "job-0123456789abcdef", Image: "claude-code",
-		Version: "1.2.3", State: "running", Pkg: "ripgrep", Host: "a.example",
-		Target: "host", Verdict: "denied", Rule: "allowlist", Level: "info",
-		Port: 443,
-	}
+	base := runnerActivityFixture(marker)
 	seq := uint64(0)
 	fields := 0
 	for i := range reflect.TypeOf(base).NumField() {
@@ -465,8 +564,8 @@ func TestRunnerEventsNoRemoteTextBecomesWords(t *testing.T) {
 		}
 		f.push(string(b))
 	}
-	// Give the watcher its moment: none of these lines may produce an
-	// event at all.
+	// Give the watcher its moment: the checked fields may all make
+	// ordinary events, but none of them may carry the marker.
 	time.Sleep(500 * time.Millisecond)
 	f.push(evLine(seq+1, `"kind":"tool","pkg":"done"`))
 	feedUntil(t, ts, 1)
@@ -475,14 +574,13 @@ func TestRunnerEventsNoRemoteTextBecomesWords(t *testing.T) {
 			t.Errorf("hostile text reached a sentence: %q", e.Sentence)
 		}
 	}
-	// The six fields an egress line checks (kind, job, host, target,
+	// The fields an egress line checks (kind, job, agent, host, target,
 	// verdict, rule) dropped their lines; a field the kind ignores may
-	// still have made its ordinary event - what must never happen is
-	// the marker inside it.
-	if n := ts.s.activityRunners.dropped("st"); n < 6 {
-		t.Errorf("%d lines dropped, want at least the 6 checked fields", n)
+	// still have made its ordinary event.
+	if n := ts.s.activityRunners.dropped()["st"]; n < 7 {
+		t.Errorf("%d lines dropped, want at least the 7 checked fields", n)
 	}
-	if fields < 10 {
+	if fields < 12 {
 		t.Errorf("only %d string fields seen, the struct grew past the test?", fields)
 	}
 }

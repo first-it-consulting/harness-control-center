@@ -28,7 +28,7 @@ func clockRunner(t *testing.T) (*Runner, *time.Time) {
 // apart instead of calling everything denied.
 func TestActivityEgressCapKeepsDenialsVisible(t *testing.T) {
 	r, _ := clockRunner(t)
-	say := r.egressActivity(testJob, nil)
+	say := r.egressActivity(testJob, "probe", nil)
 	for range 100 {
 		say("model.example.com", 443, true, "")
 	}
@@ -70,7 +70,7 @@ func TestActivityEgressCapKeepsDenialsVisible(t *testing.T) {
 // over-cap roll-up that names its verdict, and the job's end flushes it.
 func TestActivityEgressCapAndOverCap(t *testing.T) {
 	r, _ := clockRunner(t)
-	say := r.egressActivity("job-000000000000000b", nil)
+	say := r.egressActivity("job-000000000000000b", "probe", nil)
 	for i := range 35 {
 		say("h"+strconv.Itoa(i)+".example.com", 443, true, "")
 	}
@@ -100,7 +100,7 @@ func TestActivityEgressCapAndOverCap(t *testing.T) {
 // denied and failed roll once a minute and keep counting after.
 func TestActivityAllowedNoMinuteRollDeniedRollsPerMinute(t *testing.T) {
 	r, now := clockRunner(t)
-	say := r.egressActivity(testJob, nil)
+	say := r.egressActivity(testJob, "probe", nil)
 	for i := range 600 { // ten minutes, one allowed connection a second
 		say("model.example.com", 443, true, "")
 		*now = now.Add(time.Second)
@@ -117,7 +117,7 @@ func TestActivityAllowedNoMinuteRollDeniedRollsPerMinute(t *testing.T) {
 	}
 
 	r2, now2 := clockRunner(t)
-	say2 := r2.egressActivity(testJob, nil)
+	say2 := r2.egressActivity(testJob, "probe", nil)
 	for i := range 180 { // three minutes of steady denials
 		say2("evil.example.org", 443, false, "allowlist")
 		*now2 = now2.Add(time.Second)
@@ -142,7 +142,7 @@ func TestActivityAllowedNoMinuteRollDeniedRollsPerMinute(t *testing.T) {
 // finished job is dropped, so neither grows without bound.
 func TestActivityFoldForgetsQuietAndEnd(t *testing.T) {
 	r, now := clockRunner(t)
-	say := r.egressActivity(testJob, nil)
+	say := r.egressActivity(testJob, "probe", nil)
 	say("evil.example.org", 443, false, "allowlist")
 	*now = now.Add(2 * time.Minute)
 	r.rollActivity()
@@ -176,7 +176,7 @@ func TestActivityFoldForgetsQuietAndEnd(t *testing.T) {
 // logged as an invalid host.
 func TestActivityEgressTrailingDot(t *testing.T) {
 	r, _ := clockRunner(t)
-	r.egressActivity(testJob, nil)("api.example.com.", 443, true, "")
+	r.egressActivity(testJob, "probe", nil)("api.example.com.", 443, true, "")
 	evs := r.ActivityAll()
 	if len(evs) != 1 || evs[0].Target != "host" || evs[0].Host != "api.example.com" {
 		t.Errorf("the trailing dot gave %+v, want host api.example.com", evs)
@@ -246,7 +246,7 @@ func TestActivityBudgetPercentAndJump(t *testing.T) {
 	})
 	m.OnWarn(func(pct int) {
 		warns = append(warns, pct)
-		r.activityAdd(ActivityBudget(testJob, true, pct))
+		r.activityAdd(ActivityBudget(testJob, "probe", true, pct))
 	})
 	for _, n := range []int64{960, 1, 1} {
 		m.Record(n, 0)
@@ -276,7 +276,7 @@ func TestActivityBudgetPercentAndJump(t *testing.T) {
 // along in a host name.
 func TestActivityEgressHostGrammarAndMask(t *testing.T) {
 	r, _ := clockRunner(t)
-	act := r.egressActivity(testJob, []string{"Sup3rSecret"})
+	act := r.egressActivity(testJob, "probe", []string{"Sup3rSecret"})
 	act("1.2.3.4", 443, false, "allowlist")
 	act("bad host!", 443, false, "allowlist")
 	act("sup3rsecret.example.com", 443, true, "")
@@ -305,7 +305,7 @@ func TestActivityEgressHostGrammarAndMask(t *testing.T) {
 	// not a substring of the host and passes as a plain host. A
 	// transformed or hashed secret passes as well.
 	r2, _ := clockRunner(t)
-	act2 := r2.egressActivity(testJob, []string{"abc123"})
+	act2 := r2.egressActivity(testJob, "probe", []string{"abc123"})
 	act2("abc.123.example.com", 443, true, "")
 	evs := r2.ActivityAll()
 	if len(evs) != 1 || evs[0].Target != "host" || evs[0].Host != "abc.123.example.com" {
@@ -344,7 +344,7 @@ func TestActivityGateAndBudget(t *testing.T) {
 	r.jobs[testJob] = j
 	r.mu.Unlock()
 	m := budget.New(budget.Limits{MaxTokens: 100}, nil, func(reason string) { r.stopOverBudget(j, reason) })
-	m.OnWarn(func(pct int) { r.activityAdd(ActivityBudget(testJob, true, pct)) })
+	m.OnWarn(func(pct int) { r.activityAdd(ActivityBudget(testJob, "probe", true, pct)) })
 	m.Record(85, 0)
 	m.Record(10, 0)
 	m.Record(10, 0) // over the limit: the stop fires
@@ -373,7 +373,7 @@ func TestActivityGateAndBudget(t *testing.T) {
 // the next event was phase 1's bug.
 func TestActivityJobEndFlushesRoll(t *testing.T) {
 	r := newRunner(t, &fakeProvider{}, 1)
-	act := r.egressActivity(testJob, nil)
+	act := r.egressActivity(testJob, "probe", nil)
 	act("api.example.com", 443, false, "allowlist")
 	act("api.example.com", 443, false, "allowlist")
 	j := &job{ID: testJob, Harness: "demo", State: StateQueued}
@@ -397,7 +397,7 @@ func TestActivityJobEndFlushesRoll(t *testing.T) {
 // minute. The job's end still drops everything.
 func TestActivityAllowedKeyKeptThirtyMinutes(t *testing.T) {
 	r, now := clockRunner(t)
-	say := r.egressActivity(testJob, nil)
+	say := r.egressActivity(testJob, "probe", nil)
 	for range 24 { // an hour, one call every 150 s
 		say("model.example.com", 443, true, "")
 		*now = now.Add(150 * time.Second)
@@ -412,7 +412,7 @@ func TestActivityAllowedKeyKeptThirtyMinutes(t *testing.T) {
 	}
 
 	r2, now2 := clockRunner(t)
-	quiet := r2.egressActivity(testJob, nil)
+	quiet := r2.egressActivity(testJob, "probe", nil)
 	quiet("model.example.com", 443, true, "")
 	quiet("model.example.com", 443, true, "")
 	*now2 = now2.Add(31 * time.Minute)
@@ -433,7 +433,7 @@ func TestActivityAllowedKeyKeptThirtyMinutes(t *testing.T) {
 func TestActivityAfterReadsToEmpty(t *testing.T) {
 	r, _ := clockRunner(t)
 	for range 1200 {
-		r.activityAdd(ActivityGate(testJob, "denied", ""))
+		r.activityAdd(ActivityGate(testJob, "probe", "denied", ""))
 	}
 	var got int
 	var after uint64

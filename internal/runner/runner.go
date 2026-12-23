@@ -709,7 +709,7 @@ func (r *Runner) resolveToolSet(image string, cat *tools.Catalog, grants []strin
 		pkgs = append(pkgs, p.Name)
 		files = append(files, f2...)
 		fetched = append(fetched, f2...)
-		r.activityAdd(ActivityToolFetch("", image, p.Name))
+		r.activityAdd(ActivityToolFetch("", "", image, p.Name))
 		resolved = append(resolved, p.Name+"@"+p.Version)
 	}
 	// The catalog's own order was sorted and deduplicated; keep it, so
@@ -853,11 +853,11 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 			meter = budget.New(budget.Limits{MaxTokens: h.Spec.Budget.MaxTokens, MaxCostUSD: h.Spec.Budget.MaxCostUSD},
 				r.price(h), func(reason string) { r.stopOverBudget(j, reason) })
 			// The budget warns before it stops (ADR-0034 phase 2).
-			meter.OnWarn(func(pct int) { r.activityAdd(ActivityBudget(activityJobID(id), true, pct)) })
+			meter.OnWarn(func(pct int) { r.activityAdd(ActivityBudget(activityJobID(id), h.Metadata.Name, true, pct)) })
 		}
 		ej := EgressJob{Harness: h, JobID: id, Meter: meter,
 			Approve:  func(ctx context.Context, req ApprovalRequest) error { return r.awaitApproval(ctx, j, req) },
-			Activity: r.egressActivity(id, masked)}
+			Activity: r.egressActivity(id, h.Metadata.Name, masked)}
 		local := http.NewServeMux()
 		if h.Spec.Permissions.Subagents.Max > 0 {
 			api = &agentAPI{r: r}
@@ -1147,7 +1147,7 @@ func (r *Runner) transitionLocked(j *job, to State, msg string) {
 		r.stopIdleLocked(j)
 	}
 	r.emitLocked(j, Event{JobID: j.ID, Harness: j.Harness, From: from, To: to, At: now, Message: msg})
-	r.activityAdd(ActivityJobState(j.ID, from, to))
+	r.activityAdd(ActivityJobState(j.ID, j.Harness, from, to))
 	if to.Terminal() {
 		// The job's pending egress counts roll now, not when the next
 		// event of any kind happens to arrive.
@@ -1480,7 +1480,7 @@ func (r *Runner) stopOverBudget(j *job, reason string) {
 	r.mu.Lock()
 	if j.overBudget == "" {
 		j.overBudget = reason
-		r.activityAdd(ActivityBudget(activityJobID(j.ID), false, 0))
+		r.activityAdd(ActivityBudget(activityJobID(j.ID), j.Harness, false, 0))
 	}
 	r.mu.Unlock()
 	j.cancel()

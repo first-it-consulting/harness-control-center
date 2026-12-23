@@ -420,6 +420,11 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	hosts := []string{l.Addr().String(), "localhost:" + port}
 	s.auth.setHosts(hosts)
 	s.startOnce()
+	if s.activityRunners != nil {
+		// The watchers start serving, not building: a Server that never
+		// serves opens no connections to any runner.
+		s.activityRunners.start()
+	}
 	srv := &http.Server{
 		Handler:           s.handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -1818,6 +1823,11 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := c.Submit(ctx, []byte(doc))
+	if err == nil {
+		// This Control Center will write its own "Started a run:" for
+		// this exact job: the runner's start line stays quiet for it.
+		s.activityRunners.noteSubmitJob(id)
+	}
 	if err != nil {
 		writeError(w, statusFor(err), userErr(err, req.Runner))
 		return

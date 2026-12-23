@@ -28,6 +28,10 @@ import (
 // per runner, so one chatty runner cannot wash the others) and in their
 // own file, and the page reads both rings merged.
 //
+// The wire is decoded into the runner's own struct: what the runner
+// sends and what the watcher reads cannot drift apart, because they are
+// the same type.
+//
 // The cursor is per runner {boot, seq}: the boot says which lifetime
 // the numbers belong to; a new boot means the runner started over and
 // the answer comes from the start. The pair is kept in a small 0600
@@ -44,20 +48,23 @@ type runnerEvents struct {
 	rings    map[string][]activity.Event
 	cursor   map[string]*runCursor
 	badLines map[string]uint64
+	wire     map[string]*wireMinute
 	wakes    map[string]chan struct{}
 	watchers map[string]*runWatcher
-	// lastSubmit remembers when a POST /v1/jobs through this Control
-	// Center succeeded: the runner's own start line stays quiet for a run
-	// the Control Center already announced.
-	lastSubmit map[string]time.Time
+	// submitted remembers, per job id, when this Control Center started
+	// a run: the runner's own start line stays quiet for that run, which
+	// the Control Center already announced - and only for that run, not
+	// for every job of that runner.
+	submitted map[string]time.Time
 	// ckpt is the highest cursor state the seq file may claim.
 	checkpointed map[string]uint64
 
+	started  bool
 	ctx      context.Context
-	syncCh   chan struct{}
 	cancel   context.CancelFunc
 	loopDone chan struct{}
 	ckDone   chan struct{}
+	wg       sync.WaitGroup
 	closeOne sync.Once
 }
 
@@ -80,6 +87,18 @@ type runWatcher struct {
 	key    string
 }
 
+// wireMinute is one runner's share of one minute of the wire: how many
+// lines could not be read, how many events were stored, and how many
+// were left out because the runner wrote more than its share. Each
+// count becomes at most one sentence per minute, so neither a hostile
+// runner nor a format drift can wash the shared file or stay silent.
+type wireMinute struct {
+	minute  int64
+	bad     int
+	stored  int
+	skipped int
+}
+
 const (
 	// runRingCap is how many events one runner may hold in memory:
 	// enough for a busy hour of decisions after folding, small enough
@@ -96,47 +115,22 @@ const (
 	// maxVersionLen bounds a semver the way the grammar does not.
 	maxVersionLen = 64
 	// startQuiet is how long a runner's own "started" line stays quiet
-	// after this Control Center submitted a job there: it already wrote
-	// "Started a run:" for it.
+	// after this Control Center submitted that exact run: it already
+	// wrote "Started a run:" for it.
 	startQuiet = 10 * time.Second
+	// eventsPerMinute is one runner's share of the shared file.
+	eventsPerMinute = 120
 )
 
 var runnerBootRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
-
-// wireEvent mirrors a runner's ActivityEvent JSON; unknown fields are
-// ignored, so a runner that grows fields cannot smuggle anything in.
-// Next to each string: the check it must pass before it can appear in
-// a sentence - a field without a check is a field that is never shown.
-// The reflection test feeds hostile text through every string field, so
-// a field added later without a check is caught there.
-type wireEvent struct {
-	Seq     uint64    `json:"seq"`     // bounded: cursor < seq <= head.newest + arrived
-	Time    time.Time `json:"time"`    // clamped: zero or future becomes now
-	Kind    string    `json:"kind"`    // wireKinds (closed)
-	Level   string    `json:"level"`   // never used: the level is ours to choose
-	Job     string    `json:"job"`     // jobIDRe, and required where the kind bears a job
-	Image   string    `json:"image"`   // imgRe, never empty for an update (both branches)
-	Version string    `json:"version"` // runner.SemverRe and at most 64 chars
-	State   string    `json:"state"`   // wireStates / updateStats (closed)
-	Phase   string    `json:"phase"`   // phaseRe (closed)
-	Pkg     string    `json:"pkg"`     // pkgRe (grammar)
-	Host    string    `json:"host"`    // spec.ValidateHostName, only when target is "host"; forced empty otherwise
-	Target  string    `json:"target"`  // targets (closed)
-	Port    int       `json:"port"`    // 0..65535, else zeroed
-	Verdict string    `json:"verdict"` // verdicts (closed)
-	Rule    string    `json:"rule"`    // ruleWordsOK (closed)
-	Count   int       `json:"count"`   // 0..maxCountBound, else zeroed
-	Percent int       `json:"percent"` // 0, 80 or 95
-}
 
 func newRunnerEvents(s *Server) *runnerEvents {
 	re := &runnerEvents{
 		s: s, dir: s.dir,
 		rings: map[string][]activity.Event{}, cursor: map[string]*runCursor{},
-		badLines: map[string]uint64{}, wakes: map[string]chan struct{}{},
-		watchers: map[string]*runWatcher{}, lastSubmit: map[string]time.Time{},
-		checkpointed: map[string]uint64{},
-		syncCh:       make(chan struct{}, 1),
+		badLines: map[string]uint64{}, wire: map[string]*wireMinute{},
+		wakes: map[string]chan struct{}{}, watchers: map[string]*runWatcher{},
+		submitted: map[string]time.Time{}, checkpointed: map[string]uint64{},
 	}
 	f, err := activity.New(activity.Config{Dir: s.dir, File: "activity-runners.jsonl", RealCap: 64})
 	if err != nil {
@@ -146,12 +140,26 @@ func newRunnerEvents(s *Server) *runnerEvents {
 	re.file = f
 	re.loadTail()
 	re.loadCheckpoint()
+	return re
+}
+
+// start opens the watcher loops; Serve calls it, so a Server that is
+// only built (a flag check, a test) opens no connections.
+func (re *runnerEvents) start() {
+	if re == nil {
+		return
+	}
+	re.mu.Lock()
+	defer re.mu.Unlock()
+	if re.started {
+		return
+	}
+	re.started = true
 	re.ctx, re.cancel = context.WithCancel(context.Background())
 	re.loopDone = make(chan struct{})
 	re.ckDone = make(chan struct{})
 	go re.loop()
 	go re.checkpointLoop()
-	return re
 }
 
 // loadTail refills the per-runner rings from the file tail and keeps the
@@ -180,10 +188,7 @@ func (re *runnerEvents) loadCheckpoint() {
 	if err != nil {
 		return
 	}
-	var m map[string]struct {
-		Boot string `json:"boot"`
-		Seq  uint64 `json:"seq"`
-	}
+	var m map[string]ckptEntry
 	if json.Unmarshal(b, &m) != nil {
 		return
 	}
@@ -191,7 +196,7 @@ func (re *runnerEvents) loadCheckpoint() {
 		if !runnerBootRe.MatchString(c.Boot) {
 			continue
 		}
-		re.cursor[name] = &runCursor{boot: c.Boot, seq: c.Seq}
+		re.cursor[name] = &runCursor{boot: c.Boot, seq: c.Seq, gseq: c.Seq}
 		re.checkpointed[name] = c.Seq
 	}
 }
@@ -209,8 +214,6 @@ func (re *runnerEvents) loop() {
 		case <-re.ctx.Done():
 			return
 		case <-t.C:
-			re.sync()
-		case <-re.syncCh:
 			re.sync()
 		}
 	}
@@ -235,6 +238,7 @@ func (re *runnerEvents) sync() {
 		}
 		ctx, cancel := context.WithCancel(re.ctx)
 		re.watchers[name] = &runWatcher{cancel: cancel, key: key}
+		re.wg.Add(1)
 		go re.watch(ctx, name)
 	}
 	for name, w := range re.watchers {
@@ -247,8 +251,7 @@ func (re *runnerEvents) sync() {
 
 // wake pokes a runner's watcher now: the reach edge says it answers
 // again, and a stream should open at once instead of on the backoff
-// timer. A 404 (no /v1/activity: an older runner) also waits only for
-// this.
+// timer.
 func (re *runnerEvents) wake(name string) {
 	if re == nil {
 		return
@@ -266,21 +269,29 @@ func (re *runnerEvents) wake(name string) {
 	}
 }
 
-// noteSubmit remembers that this Control Center started a job on a
-// runner, so the runner's own start line does not say it twice.
-func (re *runnerEvents) noteSubmit(name string) {
-	if re == nil {
+// noteSubmitJob remembers that this Control Center started one run, so
+// that run's start line does not say it twice - and no other run's.
+func (re *runnerEvents) noteSubmitJob(jobID string) {
+	if re == nil || jobID == "" {
 		return
 	}
 	re.mu.Lock()
-	re.lastSubmit[name] = time.Now()
+	re.submitted[jobID] = time.Now()
+	for id, when := range re.submitted {
+		if time.Since(when) > 2*startQuiet {
+			delete(re.submitted, id)
+		}
+	}
 	re.mu.Unlock()
 }
 
 // watch is one runner's stream loop: connect, read, and on any error
 // wait and try again, backing off to five minutes. A runner that does
-// not know the route (404) stays quiet until it is reached again.
+// not know the route (404) tries again every five minutes as well: an
+// update restarts a runner, and between two heartbeats nobody may
+// notice - one request every five minutes is cheap.
 func (re *runnerEvents) watch(ctx context.Context, name string) {
+	defer re.wg.Done()
 	backoff := 2 * time.Second
 	for ctx.Err() == nil {
 		c, err := re.s.client(name)
@@ -312,9 +323,8 @@ func (re *runnerEvents) watch(ctx context.Context, name string) {
 		}
 		var ae *runnerd.APIError
 		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-			// An older runner: no news, and no hammering - wait for the
-			// reach edge.
-			if !re.waitOrWake(ctx, name, 0) {
+			// An older runner: no news, and no hammering.
+			if !re.waitOrWake(ctx, name, 5*time.Minute) {
 				return
 			}
 			continue
@@ -326,8 +336,8 @@ func (re *runnerEvents) watch(ctx context.Context, name string) {
 	}
 }
 
-// waitOrWake waits for the wake channel, or the timer (no timer when
-// withTimer is false); false means the watcher must end.
+// waitOrWake waits for the wake channel or the timer; false means the
+// watcher must end.
 func (re *runnerEvents) waitOrWake(ctx context.Context, name string, d time.Duration) bool {
 	re.mu.Lock()
 	ch, ok := re.wakes[name]
@@ -356,11 +366,14 @@ func (re *runnerEvents) waitOrWake(ctx context.Context, name string, d time.Dura
 // runner already folded), stamps the one number line, and moves the
 // cursor.
 type runSession struct {
-	re         *runnerEvents
-	name       string
-	cur        *runCursor
+	re   *runnerEvents
+	name string
+	cur  *runCursor
+	// headNewest is what the runner promised; arrived counts every line
+	// that came since - good and bad alike - because a runner may
+	// honestly write new events past its own head number at any moment.
 	headNewest uint64
-	arrived    uint64 // events accepted since the head line
+	arrived    uint64
 	missedSent bool
 	// gotSomething says the runner answered the stream at all: it knows
 	// the route, so a break is worth a quick retry, not longer backoff.
@@ -374,26 +387,28 @@ func (s *runSession) head(boot string, newest uint64) bool {
 	s.headNewest = newest
 	s.re.mu.Lock()
 	if s.cur.boot != boot {
-		// A different lifetime: the numbers start over.
-		s.cur.boot, s.cur.seq = boot, 0
+		// A different lifetime: the numbers start over, and so does the
+		// checkpoint - pairing the new boot with the old claimed seq
+		// would make the next Control Center ask after=old and lose the
+		// new runner's first events.
+		s.cur.boot, s.cur.seq, s.cur.gseq = boot, 0, 0
+		s.re.checkpointed[s.name] = 0
 	}
 	s.re.mu.Unlock()
 	s.gotSomething = true
 	return true
 }
 
-// line judges one raw line. Bad lines are dropped and counted; the
-// cursor only ever moves on an accepted line, so a line without a
-// readable seq cannot strand it.
+// line judges one raw line. Bad lines are dropped and counted; a line
+// whose seq is readable and in bounds moves the cursor even when the
+// rest is bad, so the next good line does not look like a gap.
 func (s *runSession) line(raw []byte) bool {
-	var w wireEvent
+	var w runner.ActivityEvent
 	if json.Unmarshal(raw, &w) != nil {
 		s.re.count(s.name)
 		return true
 	}
-	// Bounded sequence: it must lie between the cursor and what the
-	// head promised plus what has arrived since. Anything else is a bad
-	// line, counted, and the cursor stays.
+	s.arrived++
 	s.re.mu.Lock()
 	cur := *s.cur
 	s.re.mu.Unlock()
@@ -402,12 +417,10 @@ func (s *runSession) line(raw []byte) bool {
 		// that replays its ring is honest, not hostile.
 		return true
 	}
+	// Bounded sequence: it must lie between the cursor and what the
+	// head promised plus what has arrived since. Anything else is a bad
+	// line, counted, and the cursor stays.
 	if w.Seq > s.headNewest+s.arrived {
-		s.re.count(s.name)
-		return true
-	}
-	ev, kind := s.validate(w)
-	if kind == lineBad {
 		s.re.count(s.name)
 		return true
 	}
@@ -418,11 +431,16 @@ func (s *runSession) line(raw []byte) bool {
 			s.cur.gseq = g
 		}
 		s.re.mu.Unlock()
-		s.arrived++
+	}
+	ev, kind := s.validate(w)
+	if kind == lineBad {
+		advance(0) // the number is readable and in bounds: spend it
+		s.re.count(s.name)
+		return true
 	}
 	if kind == lineMachine {
-		// queued, provisioning, over_budget: the machine's steps. They
-		// move the cursor (they were reported) but never make a line.
+		// queued, provisioning, over_budget, a resumed "running": the
+		// machine's steps. They move the cursor but never make a line.
 		advance(0)
 		return true
 	}
@@ -430,11 +448,16 @@ func (s *runSession) line(raw []byte) bool {
 	// per reconnect, not one per event.
 	if !s.missedSent && cur.seq > 0 && w.Seq > cur.seq+1 {
 		s.missedSent = true
-		gap := activity.MissedWords(s.name, w.Seq-cur.seq-1)
-		s.re.stampAndStore(s.name, gap)
+		s.re.stampAndStore(s.name, activity.MissedWords(s.name, w.Seq-cur.seq-1))
 	}
-	if w.Kind == "job-state" && w.State == "running" && s.re.recentSubmit(s.name) {
+	if w.Kind == "job-state" && w.To == "running" && s.re.recentSubmit(w.Job) {
 		// The Control Center started this run and said so already.
+		advance(0)
+		return true
+	}
+	if !s.re.allowEvent(s.name) {
+		// Over the runner's minute budget: counted, and one summary
+		// line per minute says so; the cursor still spends the number.
 		advance(0)
 		return true
 	}
@@ -463,7 +486,7 @@ const (
 
 // validate judges every field against closed sets and grammar and
 // builds the sentence.
-func (s *runSession) validate(w wireEvent) (activity.Event, lineResult) {
+func (s *runSession) validate(w runner.ActivityEvent) (activity.Event, lineResult) {
 	if !wireKinds[w.Kind] {
 		return activity.Event{}, lineBad
 	}
@@ -474,20 +497,26 @@ func (s *runSession) validate(w wireEvent) (activity.Event, lineResult) {
 	if needsJob && w.Job == "" {
 		return activity.Event{}, lineBad
 	}
+	if w.Job != "" && !spec.ValidName(w.Agent) {
+		// Every event that bears a job names the agent it belongs to;
+		// without a grammar-checked name the line would speak in ids.
+		return activity.Event{}, lineBad
+	}
 	now := time.Now()
 	if w.Time.IsZero() || w.Time.After(now) {
 		w.Time = now // the runner's own clock may be wrong; the event is ours from now on
 	}
+	var ev activity.Event
 	switch w.Kind {
 	case "job-state":
-		if !wireStates[w.State] {
+		if !wireStates[w.From] || !wireStates[w.To] {
 			return activity.Event{}, lineBad
 		}
-		ev, ok := activity.JobStateWords(s.name, w.Job, w.State)
+		e, ok := activity.JobStateWords(s.name, w.Agent, w.From, w.To)
 		if !ok {
 			return activity.Event{}, lineMachine
 		}
-		return ev, lineOK
+		ev = e
 	case "update":
 		// The image is checked first and must be there for both
 		// branches: an update line without one would read "st builds .".
@@ -501,23 +530,28 @@ func (s *runSession) validate(w wireEvent) (activity.Event, lineResult) {
 			if !phaseWord(w.Phase) {
 				return activity.Event{}, lineBad
 			}
-			return activity.PhaseWords(s.name, w.Image, w.Phase), lineOK
+			ev = activity.PhaseWords(s.name, w.Image, w.Phase)
+			break
 		}
 		if !updateStats[w.State] {
 			return activity.Event{}, lineBad
 		}
-		ev, ok := activity.UpdateWords(s.name, w.Image, w.Version, w.State)
+		e, ok := activity.UpdateWords(s.name, w.Image, w.Version, w.State)
 		if !ok {
 			return activity.Event{}, lineMachine
 		}
-		return ev, lineOK
+		ev = e
 	case "tool":
 		if !toolPkg(w.Pkg) {
 			return activity.Event{}, lineBad
 		}
-		return activity.ToolWords(s.name, w.Pkg), lineOK
+		ev = activity.ToolWords(s.name, w.Pkg)
 	case "egress":
-		if !verdicts[w.Verdict] || !targets[w.Target] || !ruleWordsOK[w.Rule] {
+		if !verdicts[w.Verdict] || !ruleWordsOK[w.Rule] {
+			return activity.Event{}, lineBad
+		}
+		// An over-cap roll-up names no target: it speaks for many.
+		if !targets[w.Target] && w.Rule != "over-cap" {
 			return activity.Event{}, lineBad
 		}
 		if w.Port < 0 || w.Port > 65535 {
@@ -534,21 +568,24 @@ func (s *runSession) validate(w wireEvent) (activity.Event, lineResult) {
 			w.Host = "" // a non-host target never carries a host, whatever the runner sent
 		}
 		if w.Rule == "over-cap" {
-			return activity.OverCapWords(s.name, w.Job, w.Verdict, w.Count), lineOK
+			ev = activity.OverCapWords(s.name, w.Agent, w.Verdict, w.Count)
+			break
 		}
-		return activity.EgressWords(s.name, w.Job, w.Host, w.Target, w.Port, w.Verdict, w.Rule, w.Count), lineOK
+		ev = activity.EgressWords(s.name, w.Agent, w.Host, w.Target, w.Port, w.Verdict, w.Rule, w.Count)
 	case "gate":
 		if !verdicts[w.Verdict] || (w.Rule != "" && w.Rule != "timed-out") {
 			return activity.Event{}, lineBad
 		}
-		return activity.GateWords(s.name, w.Job, w.Verdict, w.Rule), lineOK
+		ev = activity.GateWords(s.name, w.Agent, w.Verdict, w.Rule)
 	case "budget":
 		if w.Percent != 0 && w.Percent != 80 && w.Percent != 95 {
 			return activity.Event{}, lineBad
 		}
-		return activity.BudgetWords(s.name, w.Job, w.Percent != 0, w.Percent), lineOK
+		ev = activity.BudgetWords(s.name, w.Agent, w.Percent != 0, w.Percent)
 	}
-	return activity.Event{}, lineBad
+	ev.Job = w.Job
+	ev.Time = w.Time
+	return ev, lineOK
 }
 
 var (
@@ -563,16 +600,93 @@ func toolPkg(p string) bool   { return pkgRe.MatchString(p) }
 // runnerImageName: an update always names the image it is about.
 func runnerImageName(i string) bool { return imgRe.MatchString(i) }
 
-// stampAndStore gives the event its number on the one line, puts it in
-// the runner's ring and the runner file (poll events only in the ring),
-// and returns that number.
+// stampAndStore gives the event its number on the one line and puts it
+// in the runner's ring and the runner file - atomically: a reader that
+// sees the number must see the event. Poll events skip the file.
 func (re *runnerEvents) stampAndStore(name string, ev activity.Event) uint64 {
-	ev.Seq = re.s.activity.NextSeq()
+	return re.s.activity.StampOnly(func(seq uint64) {
+		ev.Seq = seq
+		re.mu.Lock()
+		re.rings[name] = ringPush(re.rings[name], ev)
+		re.mu.Unlock()
+		re.file.AddStamped(ev)
+	})
+}
+
+// allowEvent spends one unit of the runner's minute budget; false means
+// the event is left out and counted (the summary line tells about it).
+func (re *runnerEvents) allowEvent(name string) bool {
 	re.mu.Lock()
-	re.rings[name] = ringPush(re.rings[name], ev)
+	defer re.mu.Unlock()
+	re.rollMinuteLocked(name, time.Now())
+	b := re.wire[name]
+	if b.stored >= eventsPerMinute {
+		b.skipped++
+		return false
+	}
+	b.stored++
+	return true
+}
+
+func (re *runnerEvents) count(name string) {
+	re.mu.Lock()
+	defer re.mu.Unlock()
+	re.rollMinuteLocked(name, time.Now())
+	re.wire[name].bad++
+	re.badLines[name]++
+}
+
+// rollMinuteLocked closes a finished minute's bucket and hands its
+// counts out for one summary line each; the caller emits them outside
+// the lock.
+func (re *runnerEvents) rollMinuteLocked(name string, now time.Time) *wireMinute {
+	minute := now.Unix() / 60
+	b := re.wire[name]
+	if b == nil {
+		b = &wireMinute{minute: minute}
+		re.wire[name] = b
+	}
+	if b.minute == minute {
+		return nil
+	}
+	done := *b
+	b.minute, b.bad, b.stored, b.skipped = minute, 0, 0, 0
+	if done.bad == 0 && done.skipped == 0 {
+		return nil
+	}
+	return &done
+}
+
+// flushMinutes emits the summaries of minutes that ended; the
+// checkpoint ticker calls it so a quiet runner's last minute still
+// speaks.
+func (re *runnerEvents) flushMinutes() {
+	type out struct {
+		name string
+		b    wireMinute
+	}
+	var due []out
+	re.mu.Lock()
+	for name := range re.wire {
+		if b := re.rollMinuteLocked(name, time.Now()); b != nil {
+			due = append(due, out{name, *b})
+		}
+	}
 	re.mu.Unlock()
-	re.file.AddStamp(ev)
-	return ev.Seq
+	for _, o := range due {
+		if o.b.bad > 0 {
+			re.stampAndStore(o.name, activity.BadLinesWords(o.name, o.b.bad))
+		}
+		if o.b.skipped > 0 {
+			re.stampAndStore(o.name, activity.EventBudgetWords(o.name, o.b.skipped))
+		}
+	}
+}
+
+func (re *runnerEvents) recentSubmit(jobID string) bool {
+	re.mu.Lock()
+	defer re.mu.Unlock()
+	return time.Since(re.submitted[jobID]) < startQuiet
 }
 
 // ringPush keeps the newest runRingCap events: a full ring drops its
@@ -586,33 +700,15 @@ func ringPush(ring []activity.Event, ev activity.Event) []activity.Event {
 	return ring
 }
 
-func (re *runnerEvents) count(name string) {
-	re.mu.Lock()
-	re.badLines[name]++
-	re.mu.Unlock()
-}
-
-// dropped reports how many lines from a runner were dropped as bad.
-func (re *runnerEvents) dropped(name string) uint64 {
-	re.mu.Lock()
-	defer re.mu.Unlock()
-	return re.badLines[name]
-}
-
-func (re *runnerEvents) recentSubmit(name string) bool {
-	re.mu.Lock()
-	defer re.mu.Unlock()
-	return time.Since(re.lastSubmit[name]) < startQuiet
-}
-
 // Snapshot returns the real (non-poll) runner events after the cursor,
 // oldest first, at most limit.
 func (re *runnerEvents) Snapshot(after uint64, limit int) []activity.Event {
-	return re.snapshot(after, false, limit)
+	return re.snapshot(after, false, re.s.activity.NewestSeq(), limit)
 }
 
-// snapshot collects runner events after the cursor from every ring.
-func (re *runnerEvents) snapshot(after uint64, withPoll bool, limit int) []activity.Event {
+// snapshot collects runner events after the cursor and at or below cut
+// from every ring.
+func (re *runnerEvents) snapshot(after uint64, withPoll bool, cut uint64, limit int) []activity.Event {
 	if re == nil {
 		return nil
 	}
@@ -620,7 +716,7 @@ func (re *runnerEvents) snapshot(after uint64, withPoll bool, limit int) []activ
 	var out []activity.Event
 	for _, ring := range re.rings {
 		for _, e := range ring {
-			if e.Seq > after && (withPoll || !e.Poll) {
+			if e.Seq > after && e.Seq <= cut && (withPoll || !e.Poll) {
 				out = append(out, e)
 			}
 		}
@@ -643,7 +739,8 @@ func (re *runnerEvents) snapshot(after uint64, withPoll bool, limit int) []activ
 }
 
 // checkpointLoop writes the cursor file only after the events it
-// describes are in the log file: the checkpoint lags, never leads.
+// describes are in the log file: the checkpoint lags, never leads. The
+// same tick flushes finished wire minutes.
 func (re *runnerEvents) checkpointLoop() {
 	defer close(re.ckDone)
 	t := time.NewTicker(time.Second)
@@ -651,9 +748,9 @@ func (re *runnerEvents) checkpointLoop() {
 	for {
 		select {
 		case <-re.ctx.Done():
-			re.writeCheckpoint()
 			return
 		case <-t.C:
+			re.flushMinutes()
 			re.writeCheckpoint()
 		}
 	}
@@ -693,11 +790,31 @@ func (re *runnerEvents) writeCheckpoint() {
 	_ = os.Rename(tmp, re.ckptPath())
 }
 
+// dropped reports, per runner, how many lines were dropped as bad.
+func (re *runnerEvents) dropped() map[string]uint64 {
+	re.mu.Lock()
+	defer re.mu.Unlock()
+	m := make(map[string]uint64, len(re.badLines))
+	for k, v := range re.badLines {
+		m[k] = v
+	}
+	return m
+}
+
 func (re *runnerEvents) cursorSeq(name string) uint64 {
 	re.mu.Lock()
 	defer re.mu.Unlock()
 	if c := re.cursor[name]; c != nil {
 		return c.seq
+	}
+	return 0
+}
+
+func (re *runnerEvents) skipped(name string) int {
+	re.mu.Lock()
+	defer re.mu.Unlock()
+	if b := re.wire[name]; b != nil {
+		return b.skipped
 	}
 	return 0
 }
@@ -714,16 +831,26 @@ func (re *runnerEvents) watcherCount() int {
 	return len(re.watchers)
 }
 
-// Close ends every watcher, flushes the runner file, and lets the
-// checkpoint catch up.
+// Close ends every watcher and waits for them, flushes the runner file,
+// and only then lets the checkpoint catch up: the checkpoint may only
+// claim what is really in the file.
 func (re *runnerEvents) Close() {
 	if re == nil {
 		return
 	}
 	re.closeOne.Do(func() {
+		re.mu.Lock()
+		started := re.started
+		re.mu.Unlock()
+		if !started {
+			_ = re.file.Close()
+			return
+		}
 		re.cancel()
 		<-re.loopDone
-		<-re.ckDone
+		re.wg.Wait()
+		re.flushMinutes() // the last minute's summaries go into the file too
 		_ = re.file.Close()
+		re.writeCheckpoint() // now everything claimed is really in the file
 	})
 }

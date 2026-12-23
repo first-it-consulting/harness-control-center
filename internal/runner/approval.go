@@ -124,7 +124,7 @@ func (r *Runner) awaitApproval(ctx context.Context, j *job, req ApprovalRequest)
 	// decision that landed in the same moment wins, and the gate never
 	// reads as allowed and timed-out at once.
 	if timedOut && !a.done {
-		r.activityAdd(ActivityGate(activityJobID(j.ID), "denied", "timed-out"))
+		r.activityAdd(ActivityGate(activityJobID(j.ID), j.Harness, "denied", "timed-out"))
 	}
 	a.done = true
 	delete(r.approvals, a.ID)
@@ -178,7 +178,7 @@ func (r *Runner) decideLocked(id string, approve bool, by, reason string, at tim
 	if approve {
 		verdict = "allowed"
 	}
-	r.activityAdd(ActivityGate(activityJobID(a.JobID), verdict, ""))
+	r.activityAdd(ActivityGate(activityJobID(a.JobID), a.Harness, verdict, ""))
 	if j := r.jobs[a.JobID]; j != nil {
 		if j.decidedGates == nil {
 			j.decidedGates = map[string]bool{}

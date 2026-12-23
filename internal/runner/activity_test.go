@@ -14,7 +14,7 @@ import (
 func TestActivityRingAndCursor(t *testing.T) {
 	r := newRunner(t, &fakeProvider{}, 1)
 	for i := 1; i <= 2100; i++ {
-		r.activityAdd(ActivityToolFetch("", "claude-code", "pkg"+strconv.Itoa(i)))
+		r.activityAdd(ActivityToolFetch("", "", "claude-code", "pkg"+strconv.Itoa(i)))
 	}
 	got, _ := r.ActivityAfter(0, 0)
 	if len(got) != 2000 {
@@ -35,7 +35,7 @@ func TestActivityRingAndCursor(t *testing.T) {
 	// A second reader stands beside the first: one event must wake both,
 	// or one of them sleeps on forever.
 	_, more2 := r.ActivityAfter(2100, 500)
-	r.activityAdd(ActivityToolFetch("", "claude-code", "pkg-new"))
+	r.activityAdd(ActivityToolFetch("", "", "claude-code", "pkg-new"))
 	select {
 	case <-more:
 	default:
@@ -114,8 +114,8 @@ func TestActivitySentinelNeverStored(t *testing.T) {
 	r := newRunner(t, &fakeProvider{}, 1)
 	r.activityAdd(ActivityUpdateState("claude-code", sentinel, HarnessUpdateBuilding))
 	r.activityAdd(ActivityUpdateState("claude-code", "1.2.3", sentinel))
-	r.activityAdd(ActivityToolFetch(sentinel, "claude-code", "nodejs"))
-	r.activityAdd(ActivityJobState(sentinel, StateQueued, StateProvisioning))
+	r.activityAdd(ActivityToolFetch(sentinel, "probe", "claude-code", "nodejs"))
+	r.activityAdd(ActivityJobState(sentinel, "probe", StateQueued, StateProvisioning))
 	r.activityAdd(ActivityUpdatePhase("claude-code", "", sentinel))
 	b, err := json.Marshal(r.ActivityAll())
 	if err != nil {
@@ -156,7 +156,7 @@ func TestActivitySentinelNeverStored(t *testing.T) {
 func TestActivityRingBoundAndOrder(t *testing.T) {
 	r := newRunner(t, &fakeProvider{}, 1)
 	for i := 1; i <= 3*activityRingCap; i++ {
-		r.activityAdd(ActivityToolFetch("", "claude-code", "pkg"+strconv.Itoa(i)))
+		r.activityAdd(ActivityToolFetch("", "", "claude-code", "pkg"+strconv.Itoa(i)))
 	}
 	got, _ := r.ActivityAfter(0, 0)
 	if len(got) != activityRingCap {
