@@ -1803,6 +1803,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			writeError(w, statusFor(err), userErr(err, req.Runner))
 			return
 		}
+		setAbout(w, activity.About{Runner: req.Runner, Agent: h.Metadata.Name})
 		s.log.Info("schedule added", "runner", req.Runner, "schedule", sc.ID, "harness", h.Metadata.Name, "risk", chk.Risk)
 		writeJSON(w, http.StatusCreated, map[string]string{"runner": req.Runner, "schedule": sc.ID})
 		return
@@ -1812,6 +1813,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeError(w, statusFor(err), userErr(err, req.Runner))
 		return
 	}
+	setAbout(w, activity.About{Runner: req.Runner, Job: id, Agent: h.Metadata.Name})
 	s.log.Info("job started", "runner", req.Runner, "job", id, "harness", h.Metadata.Name, "risk", chk.Risk)
 	writeJSON(w, http.StatusCreated, map[string]string{"runner": req.Runner, "id": id})
 }
@@ -1879,6 +1881,7 @@ func (s *Server) saveHarness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "check": chk})
 		return
 	}
+	setAbout(w, activity.About{Agent: name})
 	s.log.Info("harness saved", "harness", name)
 	writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }

@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/activity"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // activityMiddleware records one event per Control Center API request (ADR-0034)
@@ -61,8 +63,29 @@ type anonLimiter struct {
 	minute       int64
 	buckets      [5]int // anonymous lines per minute, rolling window
 	addrs        map[string]*anonCount
-	cut          map[string]int64 // minute an address was cut off; silent for an hour
-	pendingTotal int              // suppressed lines this minute, all addresses
+	cut          map[string]int64     // minute an address was cut off; silent for an hour
+	pendingTotal int                  // suppressed lines this minute, all addresses
+	repeats      map[string]time.Time // when a failing read was last written down
+}
+
+// maxRepeats bounds repeats. Its keys are routes and status codes, a closed
+// set; the bound is for the day that stops being true.
+const maxRepeats = 1024
+
+// first says whether something that repeats is to be written down now: once a
+// minute for each key.
+func (l *anonLimiter) first(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if t, ok := l.repeats[key]; ok && now.Sub(t) < time.Minute {
+		return false
+	}
+	if l.repeats == nil || len(l.repeats) >= maxRepeats {
+		l.repeats = map[string]time.Time{}
+	}
+	l.repeats[key] = now
+	return true
 }
 
 func newAnonLimiter() *anonLimiter {
@@ -228,9 +251,17 @@ func emitRequests(act *activity.Stream, lim *anonLimiter, next http.Handler) htt
 		}
 		method := activity.Method(r.Method)
 		route := activity.Route(pattern)
-		// A successful poll of a known poll route is hidden noise.
-		poll := activity.IsCCPoll(route) && ww.status < 400
-		ev := activity.RequestEvent(method, route, ww.status, time.Since(start), ww.who, poll)
+		// What only reads and went well is routine; the same read failing again
+		// and again (a page asks every two seconds) is one line a minute. Who
+		// is not signed in has a limit of their own below, which counts them.
+		routine := activity.Routine(method, route) && ww.status < 400
+		if ww.status >= 400 && ww.who != "not signed in" && activity.Routine(method, route) && !lim.first(string(route)+" "+strconv.Itoa(ww.status)) {
+			return
+		}
+		if ww.req == nil {
+			ww.req = r
+		}
+		ev := activity.RequestEvent(method, route, ww.status, time.Since(start), ww.who, aboutRequest(ww), routine)
 		if ww.who != "not signed in" {
 			for _, sum := range lim.tick() {
 				act.Add(sum)
@@ -256,7 +287,9 @@ type statusWriter struct {
 	http.ResponseWriter
 	status  int
 	who     string
-	pattern string // route pattern set by an inner mux (see emitRequests)
+	pattern string         // route pattern set by an inner mux (see emitRequests)
+	req     *http.Request  // the request that mux dispatched: it holds the path's values
+	about   activity.About // what a handler knows of its request (setAbout)
 	wrote   bool
 }
 
@@ -279,6 +312,41 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 func (w *statusWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// setAbout says what a request was about where its address does not: the agent
+// a run was started for stands in the body, which nothing here reads.
+func setAbout(w http.ResponseWriter, a activity.About) {
+	if sw, ok := w.(*statusWriter); ok {
+		sw.about = a
+	}
+}
+
+// aboutRequest names what a request was about: what its handler said, or the
+// names in its address. An address is what the client typed, so a name counts
+// only when the request went well - it is then one the Control Center or a
+// runner knows - and only in the form such names have.
+func aboutRequest(w *statusWriter) activity.About {
+	if w.about != (activity.About{}) || w.status >= 400 || w.req == nil {
+		return w.about
+	}
+	name := func(key string) string {
+		if v := w.req.PathValue(key); spec.ValidName(v) {
+			return v
+		}
+		return ""
+	}
+	a := activity.About{Runner: name("runner"), Thing: name("name")}
+	if strings.Contains(w.req.Pattern, "/api/harnesses/{name}") {
+		a.Agent, a.Thing = a.Thing, ""
+	}
+	if id := w.req.PathValue("id"); jobIDRe.MatchString(id) && strings.Contains(w.req.Pattern, "/jobs/{id}") {
+		a.Job = id
+	}
+	return a
+}
+
+// jobIDRe is a job's id as runners make them.
+var jobIDRe = regexp.MustCompile(`^job-[0-9a-f]{16}$`)
 
 // setWho records the actor on the statusWriter the request middleware created, so
 // the activity line says who acted. It is a no-op when the request is not being

@@ -360,7 +360,7 @@ step("guard-selftest", async () => {
 // WHERE is an address for every route the app has. A route that is not here
 // fails the step: a new page must not slip past the check.
 const WHERE = () => ({
-  home: ["#/"], jobs: ["#/jobs"], agents: ["#/agents"], runs: ["#/runs"], dashboard: ["#/dashboard"], usage: ["#/usage"],
+  home: ["#/"], jobs: ["#/jobs"], agents: ["#/agents"], runs: ["#/runs"], dashboard: ["#/dashboard"], activity: ["#/activity"], usage: ["#/usage"],
   agent: ["#/agent/handover-probe", "#/agent/handover-nobody"], run: ["#/run/handover-probe"],
   job: ["#/job/" + RUNNER + "/job-0000000000000000"], sessions: ["#/sessions"], harnesses: ["#/harnesses", "#/harnesses/claude-code"],
   harness: ["#/harness/handover-probe"], new: ["#/new"], runners: ["#/runners"], runner: ["#/runner/" + RUNNER, "#/runner/handover-nobody"],

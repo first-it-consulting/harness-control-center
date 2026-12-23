@@ -112,51 +112,17 @@ const SourceControl = "control"
 // text, so it is run through safetext (a runner name is a user-supplied string).
 func RunnerSource(name string) string { return "runner:" + safetext.LogField(name) }
 
-// The routes the web UI re-fetches on a repeating timer (its every()/setInterval
-// loads). A successful poll of one of these is noise: tagged poll, hidden by
-// default, and kept out of the file so it cannot push real events out or fill the
-// disk. The list mirrors the timers in internal/control/web (pinned by
-// TestCCPollRoutesAreTheTimers and TestNoUnclassifiedGETRoute): a new timer route
-// must be added here or those tests fail.
-var ccPollRoutes = map[string]bool{
-	"GET /api/activity":                  true,
-	"GET /api/jobs":                      true, // dashboard, runs, job page
-	"GET /api/runners":                   true, // dashboard, runs, tools, runners list (?status=false is the same route)
-	"GET /api/runners/{runner}":          true, // runners list per-runner refresh, runner detail
-	"GET /api/runners/{runner}/settings": true, // runner detail
-	"GET /api/schedules":                 true, // dashboard, schedules page
-	"GET /api/approvals":                 true, // dashboard
-	"GET /api/agents":                    true, // the sidebar's agent poll
-	"GET /api/local":                     true, // runners list
-	"GET /api/runner-version":            true, // runners list (the update hint)
-	// The job page follows one job's record, conversation and console.
-	"GET /api/runners/{runner}/jobs/{id}":         true,
-	"GET /api/runners/{runner}/jobs/{id}/session": true,
-	"GET /api/runners/{runner}/jobs/{id}/console": true,
-}
-
-var runnerPollRoutes = map[string]bool{
-	"GET /v1/info": true, "GET /v1/jobs": true, "GET /v1/approvals": true,
-	"GET /v1/jobs/{id}": true, "GET /v1/jobs/{id}/session": true,
-}
-
-// IsCCPoll reports whether a Control Center route PATTERN is a periodic poll.
-// The pattern already carries the method (r.Pattern is e.g. "GET /api/jobs").
-func IsCCPoll(route Route) bool { return ccPollRoutes[string(route)] }
-
-// IsRunnerPoll reports whether a method + runner route is a periodic poll.
-// The method matters: GET /v1/jobs is the dashboard's poll, POST /v1/jobs
-// is a submitted run and always a real event.
-func IsRunnerPoll(method string, route Route) bool {
-	return runnerPollRoutes[method+" "+string(route)]
-}
+// Routine says whether a request that went well is routine: it only reads. The
+// pages read on timers, every few seconds, and what is read changes nothing, so
+// it is kept apart from what happened - hidden unless asked for, in a small ring
+// of its own and never in the file. A read that FAILS is an event like any other.
+func Routine(method string, route Route) bool { return reads(method + " " + pathOf(route)) }
 
 // RequestEvent is one Control Center API request: method (already folded by
 // Method), the route PATTERN (never the raw path), status, duration and who made
 // it. poll says whether this is a successful periodic poll.
-func RequestEvent(method string, route Route, status int, dur time.Duration, who string, poll bool) Event {
-	ms := dur.Milliseconds()
-	sent := "CC: " + method + " " + string(route) + ", " + strconv.Itoa(status) + " in " + strconv.FormatInt(ms, 10) + " ms"
+func RequestEvent(method string, route Route, status int, dur time.Duration, who string, about About, routine bool) Event {
+	ms := strconv.FormatInt(dur.Milliseconds(), 10)
 	lvl := Info
 	if status >= 500 {
 		lvl = Error
@@ -164,33 +130,51 @@ func RequestEvent(method string, route Route, status int, dur time.Duration, who
 		lvl = Warn
 	}
 	return Event{
-		Source:   SourceControl,
-		Kind:     "request",
-		Level:    lvl,
-		Sentence: sent,
+		Source: SourceControl, Kind: "request", Level: lvl,
+		Runner: about.Runner, Job: about.Job, Agent: about.Agent,
+		Sentence: requestSentence(method, route, status, about.words()),
 		Fields: []Field{
-			{"method", method}, {"route", string(route)}, {"status", strconv.Itoa(status)},
-			{"ms", strconv.FormatInt(ms, 10)}, {"who", safetext.LogField(who)},
+			{"method", method}, {"route", pathOf(route)}, {"status", strconv.Itoa(status)}, {"ms", ms}, {"who", safetext.LogField(who)},
 		},
-		Poll: poll,
+		Poll: routine,
 	}
+}
+
+// About is what a request was about, as far as it is known for certain: names
+// the Control Center checked and used, never text a refused request carried.
+type About struct{ Runner, Job, Agent, Thing string }
+
+func (a About) words() string {
+	what := a.Thing
+	if a.Agent != "" {
+		what = a.Agent
+	}
+	switch {
+	case a.Runner == "":
+		return what
+	case what == "":
+		return a.Runner
+	}
+	return what + " on " + a.Runner
 }
 
 // RunnerCallEvent is one call the Control Center made to a runner. On success it
 // says the route, status and duration; a failure carries only the status and the
 // error kind, never the runner's error text.
-func RunnerCallEvent(runner, method string, route Route, status int, dur time.Duration, kind ErrKind, poll bool) Event {
+func RunnerCallEvent(runner, method string, route Route, status int, dur time.Duration, kind ErrKind, routine bool) Event {
 	name := safetext.LogField(runner)
-	ms := dur.Milliseconds()
-	sent := "CC → runner " + name + ": " + method + " " + string(route) + ", " + strconv.Itoa(status) + " in " + strconv.FormatInt(ms, 10) + " ms"
-	lvl := Info
-	fields := []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"status", strconv.Itoa(status)}, {"ms", strconv.FormatInt(ms, 10)}}
+	ms := strconv.FormatInt(dur.Milliseconds(), 10)
+	what := "read " + string(route)
+	if w, ok := callWords[method+" "+string(route)]; ok {
+		what = w
+	}
+	lvl, sent := Info, "Asked "+name+" to "+what+": done in "+ms+" ms."
+	fields := []Field{{"runner", name}, {"route", string(route)}, {"method", method}, {"status", strconv.Itoa(status)}, {"ms", ms}}
 	if kind != "" {
-		lvl = Error
-		sent = "CC → runner " + name + ": " + method + " " + string(route) + " failed (" + string(kind) + ")"
+		lvl, sent = Error, "Asked "+name+" to "+what+": failed, "+errWords(kind)+"."
 		fields = append(fields, Field{"kind", string(kind)})
 	}
-	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: lvl, Runner: name, Sentence: sent, Fields: fields, Poll: poll}
+	return Event{Source: RunnerSource(runner), Kind: "runner-call", Level: lvl, Runner: name, Sentence: sent, Fields: fields, Poll: routine}
 }
 
 // ReachEvent marks a runner becoming unreachable or reachable again. It is
@@ -200,12 +184,13 @@ func ReachEvent(runner string, up bool, kind ErrKind) Event {
 	name := safetext.LogField(runner)
 	if up {
 		return Event{Source: RunnerSource(runner), Kind: "runner-reach", Level: Info, Runner: name,
-			Sentence: "Runner " + name + " is reachable again.", Fields: []Field{{"runner", name}, {"kind", "reached"}}}
+			Sentence: "Runner " + name + " answers again.", Fields: []Field{{"runner", name}, {"kind", "reached"}}}
 	}
-	sent := "Runner " + name + " could not be reached"
+	sent := "Runner " + name + " does not answer"
 	if kind != "" {
-		sent += " (" + string(kind) + ")"
+		sent += ": " + errWords(kind)
 	}
+	sent += ". Calls to it are left out here until it is back."
 	return Event{Source: RunnerSource(runner), Kind: "runner-reach", Level: Error, Runner: name,
 		Sentence: sent, Fields: []Field{{"runner", name}, {"kind", string(kind)}}}
 }

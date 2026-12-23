@@ -11,11 +11,11 @@ import (
 )
 
 func realEvent(n int) Event {
-	return RequestEvent("GET", "/api/runners", 200, time.Duration(n)*time.Millisecond, "owner", false)
+	return RequestEvent("GET", "/api/runners", 200, time.Duration(n)*time.Millisecond, "owner", About{}, false)
 }
 
 func pollEvent() Event {
-	return RequestEvent("GET", "/api/jobs", 200, time.Millisecond, "owner", true)
+	return RequestEvent("GET", "/api/jobs", 200, time.Millisecond, "owner", About{}, true)
 }
 
 func TestRealRingDropsOldest(t *testing.T) {
@@ -146,7 +146,7 @@ func TestSnapshotLimitKeepsNewest(t *testing.T) {
 func TestEventJSONHasNoLeakFields(t *testing.T) {
 	// The struct's JSON tags are the allowlist; nothing like a body, header,
 	// query, cookie, error text or credential may ever serialise.
-	b, err := json.Marshal(RequestEvent("GET", "/api/runners", 200, time.Millisecond, "owner", false))
+	b, err := json.Marshal(RequestEvent("GET", "/api/runners", 200, time.Millisecond, "owner", About{}, false))
 	if err != nil {
 		t.Fatal(err)
 	}

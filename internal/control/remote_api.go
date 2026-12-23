@@ -246,7 +246,7 @@ func (s *Server) remoteAPI() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r)
 		if sw, ok := w.(*statusWriter); ok {
-			sw.pattern = r.Pattern
+			sw.pattern, sw.req = r.Pattern, r
 		}
 	})
 }

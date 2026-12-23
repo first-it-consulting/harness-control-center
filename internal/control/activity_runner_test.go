@@ -35,7 +35,7 @@ func TestRunnerCallEvents(t *testing.T) {
 	for _, e := range s.activity.Snapshot(0, false, 0) {
 		switch e.Kind {
 		case "runner-reach":
-			if strings.Contains(e.Sentence, "unreachable") {
+			if strings.Contains(e.Sentence, "does not answer") {
 				down++
 			} else {
 				up++
@@ -80,13 +80,25 @@ func TestRunnerCallEvents(t *testing.T) {
 	if down != 1 || up != 1 {
 		t.Errorf("a cancelled call must not move reachability: down=%d up=%d", down, up)
 	}
-	// A refused poll route stays out of the default view too, so a runner
-	// that refuses a poll cannot flood.
+	// A read an older runner does not know (501) is no event. One that fails
+	// is, once a minute however often a page asks.
 	s.reportRunnerCall(runnerd.RunnerCall{Runner: "qa", Method: "GET",
 		Route: "/v1/approvals", Status: 501, Kind: "http-5xx"})
 	for _, e := range s.activity.Snapshot(0, false, 0) {
 		if strings.Contains(e.Sentence, "/v1/approvals") {
-			t.Error("a refused poll was written into the default view")
+			t.Error("a read an older runner does not know was written into the default view")
 		}
+	}
+	for range 30 {
+		s.reportRunnerCall(runnerd.RunnerCall{Runner: "qa", Method: "GET", Route: "/v1/schedules", Status: 500, Kind: "http-5xx"})
+	}
+	n := 0
+	for _, e := range s.activity.Snapshot(0, true, 0) {
+		if e.Sentence == "Asked qa to read /v1/schedules: failed, it had an error." {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("a read that fails on every beat is there %d times, want 1", n)
 	}
 }

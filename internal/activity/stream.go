@@ -45,6 +45,9 @@ type Status struct {
 	Writing   bool      `json:"writing"`
 	DownSince time.Time `json:"downSince,omitempty"`
 	Dropped   uint64    `json:"dropped"`
+	// Newest is the number of the newest event, of the routine checks too: a
+	// page that has seen a higher one knows that the log started over.
+	Newest uint64 `json:"newest"`
 }
 
 // Stream is the in-memory ring plus the best-effort rotating file. It is safe
@@ -176,9 +179,9 @@ func (s *Stream) Status() Status {
 	w, d := s.writing, s.downSince
 	s.wmu.Unlock()
 	s.mu.Lock()
-	dr := s.dropped
+	dr, newest := s.dropped, s.seq
 	s.mu.Unlock()
-	return Status{Writing: w, DownSince: d, Dropped: dr}
+	return Status{Writing: w, DownSince: d, Dropped: dr, Newest: newest}
 }
 
 // Close stops the writer, flushes and closes the file.

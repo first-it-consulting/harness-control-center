@@ -1,6 +1,9 @@
 package control
 
 import (
+	"net/http"
+	"strconv"
+
 	"github.com/first-it-consulting/harness-control-center/internal/activity"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 )
@@ -10,9 +13,8 @@ import (
 // failure that cannot reach a runner is one line, and further ones while it
 // stays down are quiet; the first call that gets through again is one line.
 // A runner that answers with an error of its own (4xx/5xx) is reachable, so
-// that call is a line of its own instead. A successful call is a line too -
-// except the periodic poll routes, which land in the poll ring and never in
-// the file. Only the route pattern and the closed error kind are kept, never
+// that call is a line of its own instead. A successful call that changes
+// something is a line too; what only reads is routine and never in the file. Only the route pattern and the closed error kind are kept, never
 // the runner's message.
 func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 	if s.activity == nil || c.Runner == "" {
@@ -36,7 +38,7 @@ func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 		// While a runner is down only polls stay quiet: a call somebody
 		// made on purpose - a submit, a kill - gets its own line even
 		// when it fails.
-		if !activity.IsRunnerPoll(activity.Method(c.Method), activity.Route(c.Route)) {
+		if !activity.Routine(activity.Method(c.Method), activity.Route(c.Route)) {
 			s.activity.Add(activity.RunnerCallEvent(c.Runner, activity.Method(c.Method),
 				activity.Route(c.Route), 0, c.Dur, kind, false))
 		}
@@ -49,13 +51,13 @@ func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 		if known && !wasUp {
 			s.record(activity.ReachEvent(c.Runner, true, ""))
 		}
-		poll := activity.IsRunnerPoll(activity.Method(c.Method), activity.Route(c.Route))
+		routine := activity.Routine(activity.Method(c.Method), activity.Route(c.Route))
 		s.activity.Add(activity.RunnerCallEvent(c.Runner, activity.Method(c.Method),
-			activity.Route(c.Route), c.Status, c.Dur, "", poll))
+			activity.Route(c.Route), c.Status, c.Dur, "", routine))
 	default:
 		// The runner answered with an error: it is reachable, and this
-		// call is the event. Poll routes keep their answers out of the
-		// file too, so a runner that refuses a poll cannot flood.
+		// call is the event. A read that it refuses on every beat of a
+		// page is one line a minute.
 		s.mu.Lock()
 		wasUp, known := s.reach[c.Runner]
 		s.reach[c.Runner] = true
@@ -63,8 +65,13 @@ func (s *Server) reportRunnerCall(c runnerd.RunnerCall) {
 		if known && !wasUp {
 			s.record(activity.ReachEvent(c.Runner, true, ""))
 		}
-		poll := activity.IsRunnerPoll(activity.Method(c.Method), activity.Route(c.Route))
+		reads := activity.Routine(activity.Method(c.Method), activity.Route(c.Route))
+		// An older runner does not know every door: no news, on any beat.
+		old := reads && (c.Status == http.StatusNotFound || c.Status == http.StatusNotImplemented)
+		if reads && !old && !s.anon.first(c.Runner+" "+c.Method+" "+c.Route+" "+strconv.Itoa(c.Status)) {
+			return
+		}
 		s.activity.Add(activity.RunnerCallEvent(c.Runner, activity.Method(c.Method),
-			activity.Route(c.Route), c.Status, c.Dur, kind, poll))
+			activity.Route(c.Route), c.Status, c.Dur, kind, old))
 	}
 }

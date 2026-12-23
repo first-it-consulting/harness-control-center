@@ -3810,7 +3810,7 @@ for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Harnesse
 }
 const navItems = walk(sidebar).filter((c) => hasClass(c, "nav-item") && !hasClass(c, "nav-agent")
   && !hasClass(c, "nav-all") && !hasClass(c, "nav-more"));
-if (navItems.length !== 12) throw new Error("the sidebar has " + navItems.length + " nav items, want 12");
+if (navItems.length !== 13) throw new Error("the sidebar has " + navItems.length + " nav items, want 13");
 if (!navItems.every((a) => walk(a).some((c) => hasClass(c, "nav-ico")))) {
   throw new Error("a nav item has no icon");
 }

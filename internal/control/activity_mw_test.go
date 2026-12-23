@@ -63,7 +63,7 @@ func TestActivityMiddlewareKeepsFlusher(t *testing.T) {
 func TestActivityMiddlewareUnknownRoute(t *testing.T) {
 	st := stream(t)
 	s := &Server{activity: st}
-	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
 	s.activityMiddleware(inner).ServeHTTP(httptest.NewRecorder(),
 		httptest.NewRequest("GET", "http://"+host+"/api/secret-page/12345", nil))
 	evs := st.Snapshot(0, false, 0)

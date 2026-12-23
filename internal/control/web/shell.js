@@ -36,6 +36,7 @@ const GROUPS = [
   ] },
   { name: "Observability", items: [
     { id: "dashboard", label: "Dashboard", href: "#/dashboard", ico: "dashboard" },
+    { id: "activity", label: "Activity", href: "#/activity", ico: "activity" },
   ] },
 ];
 

@@ -490,10 +490,10 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .harnesses-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .harnesses-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .activity-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .harnesses-root .page-head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .harnesses-root .page-head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .activity-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs, .harnesses-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
@@ -673,7 +673,7 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    hostname the one identifier that may not hold a whole line. */
 .runs-root .runner-id { overflow-wrap: anywhere; }
 /* The notice is a block of the page's column here too. */
-.runs-root .notice-box { margin: 0; }
+.runs-root .notice-box, .activity-root .notice-box { margin: 0; }
 .empty { padding: 2rem 1rem; text-align: center; color: var(--muted);
   border: 1px dashed var(--border); border-radius: var(--radius); }
 
@@ -2799,3 +2799,10 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .field-side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .field-side .field-error { max-width: 260px; }
 input.invalid { border-color: var(--danger); }
+
+/* The Activity page: one sentence a row, its fields under it when opened. */
+.activity-bar { min-height: 1.4em; }
+.activity-what { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; overflow-wrap: anywhere; }
+.activity-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin: 0; }
+.activity-fields dt { color: var(--muted); }
+.activity-fields dd { margin: 0; overflow-wrap: anywhere; }

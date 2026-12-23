@@ -25,7 +25,7 @@ func TestRunnerFailureCarriesNoErrorText(t *testing.T) {
 			t.Errorf("runner-call event leaked %q: %s", bad, got)
 		}
 	}
-	want := "CC → runner qa-p2: GET /v1/jobs failed (unreachable)"
+	want := "Asked qa-p2 to read /v1/jobs: failed, it cannot be reached."
 	if ev.Sentence != want {
 		t.Errorf("sentence = %q, want %q", ev.Sentence, want)
 	}
