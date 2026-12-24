@@ -88,6 +88,23 @@ else
 fi
 fi
 
+# newest_only DIR: one file per package name, the newest by apk's own compare,
+# read from each file's .PKGINFO, so that a seeded version beside a new one
+# leaves exactly the new one.
+newest_only() {
+	for n in $(for f in $(cd "$1" && ls); do tar -xzOf "$1/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p'; done | sort -u); do
+		keep=""
+		for f in $(cd "$1" && ls); do
+			[ "$(tar -xzOf "$1/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p')" = "$n" ] || continue
+			if [ -z "$keep" ]; then keep=$f; continue; fi
+			kv=$(tar -xzOf "$1/$keep" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
+			vv=$(tar -xzOf "$1/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
+			if [ "$(apk version -t "$kv" "$vv")" = "<" ]; then old=$keep; keep=$f; else old=$f; fi
+			rm -f "$1/$old"
+		done
+	done
+}
+
 # The image is named after the agent program, with the base appended where that
 # is not the default (internal/spec, ImageFor).
 IMG=claude-code
@@ -192,23 +209,7 @@ else
 			cached=$((cached+was))
 			echo "== fetching $p"
 			apk_root fetch --recursive --quiet -o $d "$p"
-			# One file per package name, the newest by apk's own compare, read
-			# from each file's .PKGINFO, so the own check below sees exactly
-			# one file even when a seeded version sits beside a new one.
-			for n in $(for f in $(cd $d && ls); do tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p'; done | sort -u); do
-				keep=""
-				for f in $(cd $d && ls); do
-					[ "$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p')" = "$n" ] || continue
-					if [ -z "$keep" ]; then keep=$f; continue; fi
-					kv=$(tar -xzOf "$d/$keep" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
-					vv=$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgver = //p')
-					[ "$(apk version -t "$kv" "$vv")" = ">" ] && keep=$f
-				done
-				for f in $(cd $d && ls); do
-					[ "$(tar -xzOf "$d/$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p')" = "$n" ] || continue
-					[ "$f" = "$keep" ] || rm -f "$d/$f"
-				done
-			done
+			newest_only $d
 			own=$(cd $d && ls | grep -E "^$(echo "$p" | sed 's/+/\\+/g')-[0-9][^-]*-r[0-9]+\.apk\$" || true)
 			# Wolfi names the package after its version and lets it provide the
 			# plain name: the file that says so is the tool's own.
