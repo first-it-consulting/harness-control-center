@@ -276,14 +276,15 @@ func (s *Stream) Snapshot(after uint64, withPoll bool, limit int) []Event {
 
 // OldestReal reports the oldest real event still in the
 // ring, and whether such an event exists. Routine polls have a separate ring;
-// retention notices deliberately rely on real events only.
-func (s *Stream) OldestReal() (Event, bool) {
+// retention notices deliberately rely on real events only. full says that the
+// ring is at its size, so older events may have left it.
+func (s *Stream) OldestReal() (oldest Event, full, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.realRing) == 0 {
-		return Event{}, false
+		return Event{}, false, false
 	}
-	return s.realRing[0], true
+	return s.realRing[0], len(s.realRing) >= s.realCap, true
 }
 
 // Dropped reports how many events could not reach the file (a full queue, or a

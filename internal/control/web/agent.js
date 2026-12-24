@@ -771,9 +771,9 @@ export function agentView(deps, opts) {
     const deletedAddress = Boolean(runner && id) || deletedTabAddress || tab === "settings" || tab === "maydo";
     if (agentGone && !deletedAddress) {
       // Its runs outlive it: the newest one is what this name still leads to.
-      // Asked until it is answered once, not on every tick.
+      // Asked until every runner answered once, not on every tick.
       const jd = runsAsked ? null : await get(() => api("GET", "/api/jobs"), null);
-      runsAsked = runsAsked || Boolean(jd);
+      runsAsked = runsAsked || Boolean(jd && Object.keys(jd.errors || {}).length === 0);
       const left = ((jd && jd.jobs) || []).filter((j) => j.harness === harness)
         .sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0];
       if (left && root.isConnected) {

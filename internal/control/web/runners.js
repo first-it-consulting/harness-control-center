@@ -1037,6 +1037,7 @@ export async function runnerView(ui, name, tab0) {
   try {
     r = await api("GET", path);
   } catch (err) {
+    if (err && err.status === 401) return; // the page already says so
     const none = err && err.status === 404;
     show(h("div", { class: "empty" },
       h("h1", {}, none ? "No runner named " : "This runner cannot be read: ", h("code", {}, name)),

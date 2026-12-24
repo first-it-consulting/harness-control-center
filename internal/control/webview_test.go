@@ -6439,6 +6439,24 @@ func TestHarnessVersionsFollowsThroughASilentRunner(t *testing.T) {
 	runViewTest(t, harnessVersionsBlipBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
 }
 
+// The catalogue has no word from a runner that went down right after its build:
+// its rows stay, for as long as it is silent.
+func TestHarnessVersionsKeepsASilentRunnersRows(t *testing.T) {
+	body := strings.Replace(harnessVersionsBlipBody[:strings.Index(harnessVersionsBlipBody, `if (!hasText(versions, "building"))`)],
+		"let reads = 0", "const later = globalThis.setTimeout; globalThis.setTimeout = (f, ms) => later(f, ms >= 1000 ? 1 : ms);\nlet down = false, reads = 0", 1)
+	body = strings.Replace(body, "const api = async (method, path) => {", `const api = async (method, path) => {
+  if (down && path === "/api/runners") { reads++; return [{ name: "box", error: "not answering" }]; }
+  if (down && path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", agents: [], versions: [] }] };
+  if (path === "/api/runners" && reads === 1) { reads++; down = true; return [{ name: "box", status: { target: "local", harnessUpdates: { "claude-code-wolfi": { state: "ready", at: new Date().toISOString() } } } }]; }`, 1)
+	runViewTest(t, body+`
+for (let i = 0; i < 200 && reads < 30; i++) await new Promise((r) => later(r, 20));
+if (reads < 30) throw new Error("the page stopped asking after " + reads + " reads");
+if (versions.textContent.split("box").length < 3) throw new Error("rows of a silent runner are gone: " + versions.textContent);
+console.log("OK");
+process.exit(0);
+`, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
 const harnessVersionsBlipBody = `
 const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
 

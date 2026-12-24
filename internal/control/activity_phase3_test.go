@@ -96,6 +96,7 @@ func TestActivityFeedRunRetentionWithEvents(t *testing.T) {
 				ev.Kind = "job-state"
 				phase3RunnerEvent(st, re, "mac", ev)
 			} else {
+				phase3FillControl(st, at)
 				phase3ControlEvent(st, ev)
 			}
 			code, events, missing := phase3Feed(t, s, url.Values{
@@ -135,6 +136,7 @@ func TestActivityFeedRunRetentionOnlyWhenKnown(t *testing.T) {
 		missing bool
 	}{
 		{name: "control ring older than run", start: "2026-12-22T00:00:00Z", missing: true},
+		{name: "control ring that dropped nothing", start: "2026-12-22T00:00:00Z", missing: false},
 		{name: "control ring younger than run", start: "2026-12-24T00:00:00Z", missing: false},
 		{name: "runner ring older than run", runner: true, start: "2026-12-22T00:00:00Z", missing: true},
 		{name: "empty ring is not evidence", start: "2026-12-22T00:00:00Z", missing: false},
@@ -145,6 +147,9 @@ func TestActivityFeedRunRetentionOnlyWhenKnown(t *testing.T) {
 				if test.runner {
 					phase3RunnerEvent(st, re, "mac", activity.Event{Time: at, Source: "runner:mac", Kind: "job-state", Job: "job-1111111111111111", Runner: "mac"})
 				} else {
+					if test.name != "control ring that dropped nothing" {
+						phase3FillControl(st, at)
+					}
 					phase3ControlEvent(st, activity.Event{Time: at, Source: "control", Kind: "request", Job: "job-1111111111111111", Runner: "mac"})
 				}
 			}
@@ -157,6 +162,43 @@ func TestActivityFeedRunRetentionOnlyWhenKnown(t *testing.T) {
 			if len(events) != 0 {
 				t.Fatalf("the unrelated event matched the run: %+v", events)
 			}
+			if missing != test.missing {
+				t.Errorf("missing = %v, want %v", missing, test.missing)
+			}
+		})
+	}
+}
+
+// phase3FillControl fills the Control Center's ring, so older events left it.
+func phase3FillControl(st *activity.Stream, at time.Time) {
+	for range activity.RealRingCap {
+		phase3ControlEvent(st, activity.Event{Time: at, Source: "control", Kind: "request"})
+	}
+}
+
+// Whether something is lost is what the ring dropped, not who its oldest
+// event belongs to.
+func TestActivityFeedRunRetentionKnowsWhatWasDropped(t *testing.T) {
+	start := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	own := activity.Event{Time: start.Add(5 * time.Second), Source: "runner:mac", Kind: "job-state", Job: phase3Job, Runner: "mac"}
+	other := own
+	other.Job, other.Time = "job-1111111111111111", start.Add(time.Second)
+	for name, test := range map[string]struct {
+		events  []activity.Event
+		repeat  int
+		missing bool
+	}{
+		"another run's event is the oldest": {[]activity.Event{other, own}, 1, false},
+		"a busy run wrapped the ring":       {[]activity.Event{own}, runRingCap + 5, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, st, re := phase3Server(t)
+			for range test.repeat {
+				for _, ev := range test.events {
+					phase3RunnerEvent(st, re, "mac", ev)
+				}
+			}
+			_, _, missing := phase3Feed(t, s, url.Values{"job": {phase3Job}, "runner": {"mac"}, "start": {start.Format(time.RFC3339)}})
 			if missing != test.missing {
 				t.Errorf("missing = %v, want %v", missing, test.missing)
 			}

@@ -369,7 +369,7 @@ export function sessionView(deps, jobPath, job, opts) {
     // Abort a fetch that stops answering so the guard below is released and
     // the next tick asks again; a hung request must not freeze the room.
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), pollTimeoutMs);
+    const timer = setTimeout(() => ctrl.abort(new DOMException("no answer", "TimeoutError")), pollTimeoutMs);
     try {
       const d = await api("GET", jobPath + "/session?after=" + last, undefined, { signal: ctrl.signal });
       const got = (d && d.events) || [];
@@ -398,7 +398,7 @@ export function sessionView(deps, jobPath, job, opts) {
   // The job's state decides what the viewer may do, so it is refreshed too.
   async function refreshJob() {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), pollTimeoutMs);
+    const timer = setTimeout(() => ctrl.abort(new DOMException("no answer", "TimeoutError")), pollTimeoutMs);
     try {
       const j = await api("GET", jobPath, undefined, { signal: ctrl.signal });
       state = j.state;

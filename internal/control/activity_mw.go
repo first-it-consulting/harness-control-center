@@ -512,13 +512,16 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 	// with the events it already holds rather than erasing those rows.
 	missing := false
 	if runFilter && !runStart.IsZero() {
-		// A ring that begins with the run's own first event has lost nothing
-		// of it: that is what the first run on a new runner looks like.
-		cutOff := func(oldest activity.Event, ok bool) bool {
-			own := oldest.Job == job && oldest.Runner == runner && oldest.Time.Before(runStart.Add(time.Minute))
-			return ok && oldest.Time.After(runStart) && !own
+		// A ring that begins after the run did has lost some of it when older
+		// events left the ring, or when the run's own start is not in it. The
+		// first run on a new runner has neither. The Control Center's own log
+		// need not hold a start: a schedule starts a run without it.
+		if oldest, full, ok := s.activity.OldestReal(); ok && full {
+			missing = oldest.Time.After(runStart)
 		}
-		missing = cutOff(s.activity.OldestReal()) || cutOff(s.activityRunners.oldest(runner))
+		if oldest, lost, started, ok := s.activityRunners.oldest(runner, job, runStart); ok && oldest.Time.After(runStart) {
+			missing = missing || lost || !started
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"events":  evs,

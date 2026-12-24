@@ -201,14 +201,18 @@ async function api(method, path, body, callOpts) {
     if (!(err && err.name === "AbortError")) heard(false);
     throw tooLong(err);
   }
-  heard(true);
   let data = null;
   try {
     data = await resp.json();
   } catch (err) {
-    if (err && err.name === "TimeoutError") throw tooLong(err);
+    // Headers alone are no answer: a body that never comes is silence too.
+    if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      if (err.name === "TimeoutError") heard(false);
+      throw tooLong(err);
+    }
     data = null;
   }
+  heard(true);
   if (!resp.ok) {
     const err = new Error((data && data.error) || resp.statusText);
     err.status = resp.status;

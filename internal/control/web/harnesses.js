@@ -950,7 +950,9 @@ export async function harnessPage(ui, name, tab0) {
         // A runner that does not answer this once has not ended its build:
         // what it said last stands until it speaks again.
         const said = page.runners || [];
-        page.runners = (await api("GET", "/api/runners").catch(() => said))
+        const heardNow = await api("GET", "/api/runners").catch(() => []);
+        const speaks = (name) => heardNow.some((r) => r.name === name && r.status);
+        page.runners = (heardNow.length ? heardNow : said)
           .map((r) => (r.status ? r : { ...r, status: (said.find((x) => x.name === r.name) || {}).status }));
         const updateNow = (v) => (((page.runners.find((x) => x.name === v.runner) || {}).status || {}).harnessUpdates || {})[v.image];
         if (!waited.some((v) => inFlight(updateNow(v)))) {
@@ -963,8 +965,14 @@ export async function harnessPage(ui, name, tab0) {
           const have = now ? now.versions || [] : hs.versions || [];
           const missing = waited.filter((v) => (!v.adding || (updateNow(v) || {}).state === "ready") &&
             !have.some((x) => x.runner === v.runner && x.image === v.image));
-          page.asked = missing.length ? (page.asked || 0) + 1 : 0;
-          if (page.asked >= 10) { page.asked = 0; missing.length = 0; }
+          // Only a runner that speaks can say that it has the image no more:
+          // the rows of a silent one stay until it is back.
+          const denied = missing.filter((v) => speaks(v.runner));
+          page.asked = denied.length ? (page.asked || 0) + 1 : 0;
+          if (page.asked >= 10) {
+            page.asked = 0;
+            for (const v of denied) missing.splice(missing.indexOf(v), 1);
+          }
           page.awaited = missing.map((v) => v.runner + " " + v.image);
           hs.versions = have.concat(missing.filter((v) => !v.adding));
           page.kept = {};
