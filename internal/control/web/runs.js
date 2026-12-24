@@ -275,6 +275,7 @@ export async function jobsView(ui, filter, runnerParam) {
 
   let list = [];          // the runs as the jobs endpoint last said
   let loading = false;    // a list call is in flight; a cycle skips itself
+  let knownNames = null;  // the runners as the last answer named them
   let namesKey = null;    // the runner list's last shape, so its chip is
                           // only rebuilt when the runners change
   let statuses = {};      // each runner's own limits, read once on mount
@@ -352,7 +353,7 @@ export async function jobsView(ui, filter, runnerParam) {
     try {
       [data, refs] = await Promise.all([
         api("GET", "/api/jobs"),
-        api("GET", "/api/runners?status=false").catch(() => []),
+        api("GET", "/api/runners?status=false").catch(() => null),
       ]);
     } catch (err) {
       loading = false;
@@ -364,15 +365,18 @@ export async function jobsView(ui, filter, runnerParam) {
     // and the runs that hold a slot are counted from the jobs list, which
     // carries the same count the runner's own running number does.
     if (!statusOnce) {
-      statusOnce = true;
-      const full = await api("GET", "/api/runners").catch(() => []);
+      const full = await api("GET", "/api/runners").catch(() => null);
+      statusOnce = Array.isArray(full);
       const byName = {};
       (Array.isArray(full) ? full : []).forEach((r) => { if (r && r.status) byName[r.name] = r.status; });
       statuses = byName;
     }
     loading = false;
     list = (data && data.jobs) || [];
-    const names = (Array.isArray(refs) ? refs : []).map((r) => r.name);
+    // Without an answer the runners known last still stand, and one the
+    // address names is not called unknown.
+    if (Array.isArray(refs)) knownNames = refs.map((r) => r.name);
+    const names = knownNames || (runner ? [runner] : []);
     // The runner chip lists every runner; an address naming one that is not
     // here falls back to "all runners", and the notice explains. The chip
     // is rebuilt only when the runners change, so the 3s cycle never

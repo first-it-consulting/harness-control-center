@@ -1133,6 +1133,38 @@ step("activity-runner", async () => {
   return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || "started once, refused while it ran, counted, finished last; exported " + file.length + "; told in its tab\njob " + id, files: [s1, s2] };
 });
 
+step("missed-reads", async () => {
+  // A Control Center or a runner that is silent for a moment: what a page
+  // showed stays, and it goes on by itself afterwards.
+  const bad = [], agent = (await jobsOf("handover-plain")).length ? "handover-plain" : "";
+  if (!agent) return { verdict: "SKIPPED", detail: "needs a run of handover-plain (run-plain)" };
+  const pages = [["#/", agent], ["#/agents", agent], ["#/runs", agent], ["#/agent/" + agent, "finished"], ["#/agent/" + agent + "/runs", "finished"],
+    ["#/runners", RUNNER], ["#/runner/" + RUNNER, RUNNER], ["#/dashboard", RUNNER], ["#/activity", agent], ["#/harnesses/claude-code/versions", RUNNER]];
+  const files = [];
+  for (const [at, want] of pages) {
+    await goto(at, 3500);
+    const has = async () => (await visibleText("main")).includes(want);
+    if (!(await until(has, 8000))) { bad.push(at + ": does not show " + want + " to begin with"); continue; }
+    const rows = () => evalJS(`[...document.querySelectorAll("main tbody tr")].filter((e) => e.getClientRects().length).length`);
+    const before = await rows();
+    await b.call("Network.setBlockedURLs", { urls: ["*/api/*"] });
+    try {
+      for (let i = 0; i < 9; i++) {
+        await sleep(1000);
+        if (!(await has())) { bad.push(at + ": " + want + " is gone after " + (i + 1) + " s without answers"); files.push(await shot(b, dir, "missed-" + files.length)); break; }
+      }
+      if (before > 0 && (await rows()) === 0) bad.push(at + ": the table went empty without answers");
+    } finally {
+      await b.call("Network.setBlockedURLs", { urls: [] });
+    }
+    await sleep(6500);
+    if (!(await has())) bad.push(at + ": did not come back");
+    if (/no runs yet|no agents yet|is not a runner here/i.test(await visibleText("main"))) bad.push(at + ": calls the list empty afterwards");
+  }
+  watch.problems.splice(0);
+  return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || pages.length + " pages keep what they show through 9 s of silence and go on", files };
+});
+
 step("signin-end", async () => {
   // A sign-in that ends while a page is open: every page puts the sign-in card
   // up by itself, and nothing goes on asking behind it.

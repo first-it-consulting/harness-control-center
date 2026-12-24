@@ -680,6 +680,7 @@ export function agentView(deps, opts) {
   // load reads the page again. One at a time: a runner that answers slower
   // than the poll must not stack loads up behind it, or their answers arrive
   // out of order and the console flickers back to an older one.
+  let lastJobs = [];
   async function load() {
     if (busy || stopped) return;
     busy = true;
@@ -779,11 +780,16 @@ export function agentView(deps, opts) {
       applyTab("conversation");
     }
     if (!chromeMounted) paintRoot();
-    const jobs = (await get(() => api("GET", "/api/jobs"), { jobs: [] })).jobs || [];
+    // A read that failed says nothing: what it said last stays on the page.
+    const jd = await get(() => api("GET", "/api/jobs"), null);
+    if (jd) lastJobs = jd.jobs || [];
+    const jobs = lastJobs;
     const mine = jobs.filter((j) => j.harness === harness);
-    const allR = await get(() => api("GET", "/api/runners"), []);
-    runnerStatuses = {};
-    runnerViews = {};
+    const allR = await get(() => api("GET", "/api/runners"), null);
+    if (Array.isArray(allR)) {
+      runnerStatuses = {};
+      runnerViews = {};
+    }
     (Array.isArray(allR) ? allR : []).forEach((r) => {
       if (!r || !r.name) return;
       runnerViews[r.name] = r;
@@ -797,8 +803,8 @@ export function agentView(deps, opts) {
       const newest = mine[0];   // /api/jobs is newest first
       if (newest) { runner = newest.runner; id = newest.id; }
     }
-    scheds = ((await get(() => api("GET", "/api/schedules"), { schedules: [] })).schedules || [])
-      .filter((sc) => sc.harness === harness);
+    const sd = await get(() => api("GET", "/api/schedules"), null);
+    if (sd) scheds = (sd.schedules || []).filter((sc) => sc.harness === harness);
     // The job at this address is read on its own so a job the runner has
     // cleared (a 404) is told apart from a runner merely out of reach: the
     // first is "no longer on the runner", the second keeps the last job read
@@ -1661,17 +1667,21 @@ export function agentView(deps, opts) {
     }
   }
 
+  let lastAsks = [], lastDecisions = [];
   async function loadAsks(j) {
     if (!j) {
       asks.replaceChildren();
       return;
     }
     const [d, dd] = await Promise.all([
-      get(() => api("GET", "/api/approvals"), { approvals: [] }),
-      get(() => api("GET", "/api/approvals/decisions"), { decisions: [] }),
+      get(() => api("GET", "/api/approvals"), null),
+      get(() => api("GET", "/api/approvals/decisions"), null),
     ]);
-    const mine = (d.approvals || []).filter((a) => a.jobId === j.id && a.runner === j.runner);
-    const done = (dd.decisions || [])
+    // A question that waits must not vanish because one read failed.
+    if (d) lastAsks = d.approvals || [];
+    if (dd) lastDecisions = dd.decisions || [];
+    const mine = lastAsks.filter((a) => a.jobId === j.id && a.runner === j.runner);
+    const done = lastDecisions
       .filter((a) => a.jobId === j.id && a.runner === j.runner)
       .slice(-3).reverse();
     asks.replaceChildren(...mine.map((a) => askCard(a)), ...done.map(decidedRow));

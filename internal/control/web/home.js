@@ -220,10 +220,11 @@ export function deviceHomeView(deps, opts) {
   async function load() {
     const [a, jb] = await Promise.allSettled([
       api("GET", "/api/agents"),
-      api("GET", "/api/jobs").catch(() => ({ jobs: [] })),
+      api("GET", "/api/jobs"),
     ]);
-    agents = (a.status === "fulfilled" && a.value && a.value.agents) || [];
-    jobs = (jb.status === "fulfilled" && jb.value && jb.value.jobs) || [];
+    // A read that failed says nothing: what it said last stays on the page.
+    if (a.status === "fulfilled") agents = (a.value && a.value.agents) || [];
+    if (jb.status === "fulfilled") jobs = (jb.value && jb.value.jobs) || [];
     draw();
   }
 
@@ -503,14 +504,15 @@ export function homeView(deps, opts) {
       api("GET", "/api/runners"),
       api("GET", "/api/providers"),
       seeded ? Promise.resolve(seeded) : api("GET", "/api/agents"),
-      api("GET", "/api/approvals").catch(() => ({ approvals: [] })),
-      api("GET", "/api/jobs").catch(() => ({ jobs: [] })),
+      api("GET", "/api/approvals"),
+      api("GET", "/api/jobs"),
     ]);
     runnersFailed = r.status === "rejected";
     providersFailed = p.status === "rejected";
     agentsFailed = a.status === "rejected";
-    approvals = (ap.status === "fulfilled" && ap.value && ap.value.approvals) || [];
-    jobs = (jb.status === "fulfilled" && jb.value && jb.value.jobs) || [];
+    // A read that failed says nothing: what it said last stays on the page.
+    if (ap.status === "fulfilled") approvals = (ap.value && ap.value.approvals) || [];
+    if (jb.status === "fulfilled") jobs = (jb.value && jb.value.jobs) || [];
     readToday();
     // /api/runners answers with the list itself, not an object around it.
     const run = runnersFailed ? [] : r.value;

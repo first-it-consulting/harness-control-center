@@ -161,6 +161,11 @@ function storeLinkSession(id) {
 // wrong password) or to letting go, not the end of the sign-in.
 const ANSWERS_401 = /^\/api\/(signin|signout|password|pair|logout)\b/;
 
+// READ_TIMEOUT ends a read nobody answers. A page that polls waits for its
+// last read before it asks again, so one that never ends would stop the page
+// for good. Writes are left alone: an upload may take its time.
+const READ_TIMEOUT = 60000;
+
 async function api(method, path, body, callOpts) {
   const opts = { method, headers: { "X-HCC-Session": session }, credentials: "omit" };
   if (body !== undefined) {
@@ -170,11 +175,19 @@ async function api(method, path, body, callOpts) {
   // The live session's polls abort a fetch that stops answering; the signal
   // rides through so the request is really cancelled, not just abandoned.
   if (callOpts && callOpts.signal) opts.signal = callOpts.signal;
-  const resp = await fetch(path, opts);
+  else if (method === "GET") opts.signal = AbortSignal.timeout(READ_TIMEOUT);
+  const tooLong = (err) => (err && err.name === "TimeoutError" ? new Error("The Control Center did not answer in time.") : err);
+  let resp;
+  try {
+    resp = await fetch(path, opts);
+  } catch (err) {
+    throw tooLong(err);
+  }
   let data = null;
   try {
     data = await resp.json();
-  } catch {
+  } catch (err) {
+    if (err && err.name === "TimeoutError") throw tooLong(err);
     data = null;
   }
   if (!resp.ok) {
