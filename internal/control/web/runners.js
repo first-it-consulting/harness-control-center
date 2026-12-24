@@ -1300,6 +1300,9 @@ export async function runnerView(ui, name, tab0) {
   // lists wear them.
   const menuItems = (st) => {
     const items = [];
+    // An ssh host without a runner, or with an install under way: the same
+    // rows as on the list, so this page is no dead end for it.
+    items.push(...runnerActionItems({ ...ui, updateTo, hasUpdateButton }, r, false, reload).filter((it) => it.label === "Install Runner" || it.label === "Show progress"));
     if (st && !st.killed && st.running + st.queued > 0) {
       items.push({
         label: "Stop all jobs", icon: "stop",

@@ -17885,6 +17885,18 @@ await new Promise((r) => setTimeout(r, 30));
 if (posted.join() !== "POST /api/runners/gpu/resume") throw new Error("the press: " + posted.join(" | "));
 if (!said.some((s) => s.includes("gpu accepts jobs again"))) throw new Error("the say: " + said.join(" | "));
 if (text(root).includes("stopped by Stop all")) throw new Error("the page did not revert after the resume");
+
+// An ssh host without a runner: the page itself offers the install, and
+// the progress once one is under way.
+for (const [r, want] of [[{ name: "bare", ssh: "bare" }, "Install Runner"], [{ name: "bare", ssh: "bare", installing: { started: ago(1) } }, "Show progress"]]) {
+  const barApi = async (method, path) => path === "/api/runners/bare" ? r : path.startsWith("/api/runners/bare/") ? Promise.reject(new Error("not answering")) : api(method, path);
+  document.body.querySelectorAll(".row-pop-layer").forEach((x) => x.remove());
+  await runnerView({ ...ui, api: barApi, fail: () => {} }, "bare");
+  await new Promise((r) => setTimeout(r, 30));
+  byTag(root, "button").find((b) => b.getAttribute("aria-label") === "More for bare").click();
+  const got = [...document.body.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+  if (!got.some((g) => g.includes(want))) throw new Error("no " + want + " on the page: " + got.join(" | "));
+}
 console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js"})
 }
