@@ -114,6 +114,7 @@ func init() {
 // Timeouts for calls to runners.
 const (
 	runnerTimeout   = 15 * time.Second
+	submitTimeout   = 5 * time.Minute // its tools may have to be fetched first
 	transferTimeout = 10 * time.Minute
 	maxJSONBody     = 2 << 20
 )
@@ -1825,7 +1826,13 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]string{"runner": req.Runner, "schedule": sc.ID})
 		return
 	}
-	id, err := c.Submit(ctx, []byte(doc))
+	// The runner starts the job whether or not the browser still waits: a page
+	// that is loaded again meanwhile must not turn a run that began into
+	// "could not start a run". The first job with a tool fetches it before the
+	// runner answers, so this waits longer than a plain question does.
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), submitTimeout)
+	defer scancel()
+	id, err := c.Submit(sctx, []byte(doc))
 	if err == nil {
 		// This Control Center will write its own "Started a run:" for
 		// this exact job: the runner's start line stays quiet for it.

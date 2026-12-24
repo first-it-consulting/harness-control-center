@@ -162,7 +162,8 @@ function toolsFromConsole(text) {
   for (const line of String(text || "").split("\n")) {
     const at = line.indexOf("HCC-TOOLS");
     // Inside the agent's stream-json the word is only what a tool read.
-    if (at < 0 || line.startsWith('{"type":"')) continue;
+    // HCC-TOOLS-ERROR says why none were installed: words, not names.
+    if (at < 0 || line.startsWith('{"type":"') || line.startsWith("HCC-TOOLS-ERROR", at)) continue;
     const rest = line.slice(at + "HCC-TOOLS".length);
     const colon = rest.indexOf(":");
     const names = (colon < 0 ? rest : rest.slice(colon + 1)).split(",");
@@ -343,6 +344,10 @@ export function makeAgentRunner(deps) {
       // run carries that list, and the Control Center refuses if the
       // library changed since.
       if (d.check.supervising) body.supervises = (d.check.supervises || []).slice();
+      // The first start with tools fetches them before the runner answers,
+      // which takes seconds. A page that says nothing meanwhile looks dead
+      // and is loaded again, away from the run that is just beginning.
+      say("Starting " + harness + " on " + where + "…");
       const r = await api("POST", "/api/runs", body);
       if (r.schedule) {
         say("Added schedule " + r.schedule + " on " + r.runner + ".");
@@ -520,6 +525,7 @@ export function agentView(deps, opts) {
   let lastMine = [];
   // The runners' own limits, read with the rest of the page: the sentence
   // a queued run wears needs the runner it waits for.
+  let picked = false;          // the page picked the run, not the address
   let runnerStatuses = {};
   let runnerViews = {};
   let runnerVersion = null;
@@ -716,6 +722,16 @@ export function agentView(deps, opts) {
     return ended;
   }
 
+  // look is what a settled page asks instead of a whole load: whether this
+  // agent has a run the page does not know. Without it a page opened a moment
+  // before its run began showed yesterday's failure for good.
+  async function look() {
+    const jd = await get(() => api("GET", "/api/jobs"), null);
+    if (!jd || !root.isConnected) return;
+    const said = (jobs) => jobs.filter((j) => j.harness === harness).map((j) => j.id + j.state).join();
+    if (said(jobsKept(lastJobs, jd)) !== said(lastJobs)) await load();
+  }
+
   // syncActivity keeps one shared list for the run at this address. The key
   // includes the run start because retention can only be decided when that
   // start is known; a deleted or replaced run gets a fresh controller.
@@ -813,9 +829,14 @@ export function agentView(deps, opts) {
     // read. On the computer, read the same version the Runners page uses so
     // updateTo can make the decision without a second comparison here.
     if (!remote && runnerVersion === null) runnerVersion = await get(() => api("GET", "/api/runner-version"), null);
-    if (!runner || !id) {
-      const newest = mine[0];   // /api/jobs is newest first
-      if (newest) { runner = newest.runner; id = newest.id; }
+    const newest = mine[0];   // /api/jobs is newest first
+    if (!runner || !id) picked = true;
+    // An address without a run shows the newest one, and goes on to the next
+    // when that is over. A run the person chose stays.
+    if (newest && picked && newest.id !== id && (!id || runEnded(known))) {
+      if (id) forgetRun();
+      runner = newest.runner;
+      id = newest.id;
     }
     const sd = await get(() => api("GET", "/api/schedules"), null);
     if (sd) scheds = (sd.schedules || []).filter((sc) => sc.harness === harness);
@@ -1004,6 +1025,7 @@ export function agentView(deps, opts) {
     forgetRun();
     runner = r;
     id = i;
+    picked = false;
     wakePage();
   }
   followAddress = followAddressNow;
@@ -1794,5 +1816,5 @@ export function agentView(deps, opts) {
   // showsAsk says whether this page has the approval on screen itself.
   const showsAsk = (id) => [...asks.children].some((c) => c.getAttribute("data-ask") === id && c.getClientRects().length > 0);
 
-  return { root, load, settled, setTab, stop: stopPage, showsAsk };
+  return { root, load, look, settled, setTab, stop: stopPage, showsAsk };
 }

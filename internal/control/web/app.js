@@ -641,28 +641,39 @@ async function agentPage(harness, runner, id, tabHint) {
     // is guaranteed: a fetch in flight gets one more pass after it.
     refreshSidebar: () => shell.refreshAgents(true),
     asksChanged: () => loadApprovals(),
-    // A settled page stops its poll so a finished run is not asked about
+    // A settled page slows its poll so a finished run is not asked about
     // twice a second; a run begun from the page, or an address walked to,
-    // wakes it again through this hook, or the new run is read once and
-    // then frozen until a reload.
-    wake: () => { if (!refresh && page.root.isConnected) every(2000, tick); } },
+    // wakes it again through this hook, or the new run is followed at the
+    // slow pace.
+    wake: () => { if (page.root.isConnected) follow(); } },
     { harness, runner: r, id: j, tab, root });
   onPageLeave(() => page.stop());
   liveAgent = { harness, root, setTab: page.setTab, showsAsk: page.showsAsk,
     // resume restarts the poll the way the wake hook above does, for the
     // liveAgent branch: the address moved, route() stopped the shared
     // poller, and that branch answers before the mount path starts a new
-    // one. tick is defined just below and only ever runs after this
+    // one. follow is defined just below and only ever runs after this
     // closure is called, the same as the wake hook's.
-    resume: () => { if (!refresh && root.isConnected) every(2000, tick); } };
+    resume: () => { if (root.isConnected) follow(); } };
   const tick = async () => {
     await page.load();
-    // A run that is over has nothing left to watch: stop asking every runner
-    // twice a second about a job that finished last month.
-    if (page.settled() && refresh) {
-      clearInterval(refresh);
-      refresh = null;
-    }
+    pace();
+  };
+  // A run that is over has nothing left to watch: the page stops reading it
+  // twice a second and only looks, slowly, whether the agent runs again - by
+  // its schedule, from another window, or from a start this page never saw
+  // answered.
+  let slow = false;
+  const pace = () => {
+    if (!root.isConnected || !refresh || page.settled() === slow) return;
+    slow = !slow;
+    if (slow) every(5000, async () => { await page.look(); pace(); });
+    else every(2000, tick);
+  };
+  const follow = () => {
+    if (refresh && !slow) return;
+    slow = false;
+    every(2000, tick);
   };
   // Claim the poll's handle before the first load finishes: navigating away
   // during a slow first load must not leave this page's poller running behind
