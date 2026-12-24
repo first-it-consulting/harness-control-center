@@ -892,7 +892,9 @@ export async function harnessPage(ui, name, tab0) {
         const at = rows.findLastIndex((v) => v.runner === a.runner);
         return at < 0 ? [...rows, a] : [...rows.slice(0, at + 1), a, ...rows.slice(at + 1)];
       }, vs.slice()),
-      subrow: (v) => (keptOpen(v) ? keptPanel(v) : null),
+      // A roll back uses the kept image up: with nothing kept there is no
+      // toggle, and no panel left open under it.
+      subrow: (v) => (keptOpen(v) && v.prev ? keptPanel(v) : null),
       empty: "No runner reports this harness yet.",
     });
     // The update log: what the runners remember of the updates they ran,
