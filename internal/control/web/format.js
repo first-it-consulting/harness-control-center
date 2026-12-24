@@ -534,8 +534,9 @@ export function jobsKept(before, answer) {
 }
 
 // noRuns is what an empty run list says: words for "there are none", unless a
-// runner did not answer - then nobody knows.
+// runner, or the Control Center itself, did not answer - then nobody knows.
 export function noRuns(answer, words) {
-  const silent = Object.keys((answer && answer.errors) || {});
+  if (!answer) return "Not known yet: the runs could not be read.";
+  const silent = Object.keys(answer.errors || {});
   return silent.length ? "No runs to show: " + silent.join(", ") + " did not answer." : words;
 }

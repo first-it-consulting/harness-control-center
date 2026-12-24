@@ -198,7 +198,7 @@ export function deviceHomeView(deps, opts) {
     live.replaceChildren(
       h("div", { class: "card-head" }, h("h2", {}, "Waiting or running")),
       rows.length === 0
-        ? h("p", { class: "muted" }, "Nothing is running right now.")
+        ? h("p", { class: "muted" }, noRuns(jobsAnswer, "Nothing is running right now."))
         : h("div", { class: "home-wait-list" }, ...rows));
     const runs = jobs.slice()
       .sort((x, y) => String(y.started || y.created || "").localeCompare(String(x.started || x.created || "")))

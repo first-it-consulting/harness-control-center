@@ -1102,6 +1102,14 @@ if (!said.includes("All agents")) throw new Error("an unknown name offers no way
 if (said.includes("Run now")) throw new Error("an unknown name still offers to run it");
 await view.load();
 if (jobFetches !== 1) throw new Error("an unknown name asks for its runs once, not on every tick: " + jobFetches);
+if (!view.settled()) throw new Error("an unknown name every runner answered for is not settled");
+// Until every runner answered, it goes on asking and says so.
+for (const jobs of [() => { throw new Error("down"); }, () => ({ jobs: [], errors: { r: "down" } })]) {
+  const root7 = document.createElement("div");
+  const v7 = agentView({ ...deps, api: async (m, p) => (p === "/api/jobs" ? jobs() : api(m, p)) }, { harness: "nope", root: root7 });
+  await v7.load();
+  if (v7.settled() || !say(root7).includes("Not every runner answered")) throw new Error("a silent runner settles the question: " + say(root7));
+}
 // A deleted agent whose runs are still there leads to the newest of them.
 let went = "";
 globalThis.location = { hash: "", replace: (u) => { went = u; } };
@@ -18775,7 +18783,7 @@ eq(ids(jobsKept([b, a], { jobs: [], errors: { gone: "down" } })), "");
 eq(ids(jobsKept([], null)), "");
 eq(ids(jobsKept([{ id: "9", runner: "constructor" }], { jobs: [], errors: {} })), "");
 eq(noRuns({ jobs: [], errors: {} }, "none"), "none");
-eq(noRuns(null, "none"), "none");
+eq(noRuns(null, "none"), "Not known yet: the runs could not be read.");
 eq(noRuns({ errors: { b: "down" } }, "none"), "No runs to show: b did not answer.");
 console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js"})
@@ -18796,16 +18804,19 @@ func TestPollRestsWhenSignedOut(t *testing.T) {
 	runViewTest(t, `
 let signedOut = false, refresh = null, n = 0, old = 0;
 document.hidden = false;
+const running = new Set();
+const setInterval = (f) => { running.add(f); return f; };
+const clearInterval = (f) => running.delete(f);
 function every(ms, fn) {`+body+`
 }
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const beat = () => { for (const f of running) f(); };
 every(5, () => old++);
 every(5, () => n++);
-await wait(60);
+beat();
 if (old !== 0 || n === 0) throw new Error("the page before polls on: " + old + ", " + n);
 signedOut = true;
 const at = n;
-await wait(60);
+beat();
 if (n !== at) throw new Error("a poll asks behind the sign-in card");
 clearInterval(refresh); refresh = null;
 every(5, () => n++);

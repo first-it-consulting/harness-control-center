@@ -405,6 +405,7 @@ export function deadAgent(deps, opts) {
   root.replaceChildren(h("div", { class: "empty" },
     h("h1", {}, "No agent named ", h("code", {}, opts.name)),
     h("p", { class: "muted" }, "There is no agent with that name, so there is nothing to run here."),
+    opts.unsure ? h("p", { class: "muted" }, "Not every runner answered yet. If one still has runs of it, they open here.") : null,
     h("a", { class: "button primary", href: "#/agents" }, "All agents")));
   return root;
 }
@@ -704,7 +705,8 @@ export function agentView(deps, opts) {
     // A deleted run is different: its state comes from the runner, so a live
     // run keeps polling. If the runner itself fails, keep asking too; another
     // error is not evidence that the run is gone.
-    if (agentGone && !deletedMode) return true;
+    // It asks on until every runner said whether it still has a run of it.
+    if (agentGone && !deletedMode) return runsAsked;
     if (deletedMode && runnerDown) return false;
     const ended = runEnded(known);
     // The agent page's one poll also drives Activity. An ended run keeps that
@@ -782,7 +784,7 @@ export function agentView(deps, opts) {
       }
       deletedMode = false;
       chromeMounted = false;
-      deadAgent({ h }, { root, name: harness });
+      deadAgent({ h }, { root, name: harness, unsure: !runsAsked });
       return;
     }
     deletedMode = agentGone;

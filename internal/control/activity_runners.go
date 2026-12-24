@@ -44,10 +44,8 @@ type runnerEvents struct {
 
 	file *activity.Stream // the runner file: activity-runners.jsonl
 
-	mu    sync.Mutex
-	rings map[string][]activity.Event
-	// cut says that the reload at the start did not reach the log's start.
-	cut      bool
+	mu       sync.Mutex
+	rings    map[string][]activity.Event
 	cursor   map[string]*runCursor
 	badLines map[string]uint64
 	wire     map[string]*wireMinute
@@ -175,9 +173,7 @@ func (re *runnerEvents) start() {
 func (re *runnerEvents) loadTail() {
 	path := filepath.Join(re.dir, "activity-runners.jsonl")
 	var maxSeq uint64
-	tail := activity.ReadTailRotated(path, runRingCap*4)
-	re.cut = len(tail) >= runRingCap*4
-	for _, ev := range tail {
+	for _, ev := range activity.ReadTailRotated(path, runRingCap*4) {
 		if ev.Runner == "" {
 			continue
 		}
@@ -856,7 +852,8 @@ func (re *runnerEvents) ringLen(name string) int {
 // oldest reports the first event still kept for one runner. A missing ring
 // says nothing about retention; the caller must not turn that into a claim
 // that earlier activity was lost. lost says that older events may have left:
-// the ring is at its size, or the reload stopped before the log's start.
+// the ring is at its size. A reload that stopped before the log's start shows
+// in started: what the log still has of a run after its start is whole.
 // started says that the ring holds job's own first minute after start.
 func (re *runnerEvents) oldest(name, job string, start time.Time) (first activity.Event, lost, started, ok bool) {
 	if re == nil {
@@ -871,7 +868,7 @@ func (re *runnerEvents) oldest(name, job string, start time.Time) (first activit
 	started = slices.ContainsFunc(ring, func(e activity.Event) bool {
 		return e.Job == job && e.Time.Before(start.Add(time.Minute))
 	})
-	return ring[0], re.cut || len(ring) >= runRingCap, started, true
+	return ring[0], len(ring) >= runRingCap, started, true
 }
 
 func (re *runnerEvents) watcherCount() int {
