@@ -173,7 +173,7 @@ func (re *runnerEvents) start() {
 func (re *runnerEvents) loadTail() {
 	path := filepath.Join(re.dir, "activity-runners.jsonl")
 	var maxSeq uint64
-	for _, ev := range activity.ReadTail(path, runRingCap*4) {
+	for _, ev := range activity.ReadTailRotated(path, runRingCap*4) {
 		if ev.Runner == "" {
 			continue
 		}
@@ -384,6 +384,8 @@ type runSession struct {
 	headNewest uint64
 	arrived    uint64
 	missedSent bool
+	// restarted says that this lifetime of a known runner is new to us.
+	restarted bool
 	// gotSomething says the runner answered the stream at all: it knows
 	// the route, so a break is worth a quick retry, not longer backoff.
 	gotSomething bool
@@ -400,6 +402,9 @@ func (s *runSession) head(boot string, newest uint64) bool {
 		// checkpoint - pairing the new boot with the old claimed seq
 		// would make the next Control Center ask after=old and lose the
 		// new runner's first events.
+		// Its first event has the number 1. A known runner whose first line
+		// is a later one has dropped what came before.
+		s.restarted = s.cur.boot != ""
 		s.cur.boot, s.cur.seq, s.cur.gseq = boot, 0, 0
 		s.re.checkpointed[s.name] = 0
 	}
@@ -441,6 +446,13 @@ func (s *runSession) line(raw []byte) bool {
 		}
 		s.re.mu.Unlock()
 	}
+	// A gap: the runner's ring dropped what we missed. One calm line
+	// per reconnect, not one per event. It is judged on every line with a
+	// number: a machine step after the gap would close it unseen.
+	if !s.missedSent && (cur.seq > 0 || s.restarted) && w.Seq > cur.seq+1 {
+		s.missedSent = true
+		s.re.stampAndStore(s.name, activity.MissedWords(s.name, w.Seq-cur.seq-1))
+	}
 	ev, kind := s.validate(w)
 	if kind == lineBad {
 		advance(0) // the number is readable and in bounds: spend it
@@ -452,12 +464,6 @@ func (s *runSession) line(raw []byte) bool {
 		// machine's steps. They move the cursor but never make a line.
 		advance(0)
 		return true
-	}
-	// A gap: the runner's ring dropped what we missed. One calm line
-	// per reconnect, not one per event.
-	if !s.missedSent && cur.seq > 0 && w.Seq > cur.seq+1 {
-		s.missedSent = true
-		s.re.stampAndStore(s.name, activity.MissedWords(s.name, w.Seq-cur.seq-1))
 	}
 	if w.Kind == "job-state" && w.To == "running" && s.re.recentSubmit(w.Job) {
 		// The Control Center started this run and said so already.

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/activity"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
 
@@ -685,5 +686,45 @@ func TestRunnerEventsCheckpointGseqStartsQuiet(t *testing.T) {
 	}
 	if c.gseq != 0 {
 		t.Errorf("gseq = %d, want 0: the file holds no event with that number", c.gseq)
+	}
+}
+
+// A known runner that restarted and has already dropped the start of its new
+// log: what is gone is said, even when a machine step comes first.
+func TestRunnerEventsMissedAfterARestart(t *testing.T) {
+	ts := newTestServer(t)
+	f := newActivityFeedRunner(t, "aabbccddeeff0011", 5)
+	addRunnerConfig(t, ts, f.socket)
+	f.nextConn(t)
+	f.push(evLine(1, `"kind":"tool","pkg":"one"`))
+	feedUntil(t, ts, 1)
+	f.setBoot("1122334455667788", 1500)
+	f.nextConn(t)
+	f.push(evLine(501, `"kind":"tool","pkg":"late"`))
+	feedUntil(t, ts, 3)
+	if got := strings.Join(runnerEventsOf(ts), "|"); !strings.Contains(got, "500 events were missed on st") {
+		t.Errorf("the lost start is not said: %q", got)
+	}
+}
+
+// Right after a rotation the newest file is empty: the events and the number
+// line come from the rotated one.
+func TestRunnerEventsReloadARotatedLog(t *testing.T) {
+	ts := newTestServer(t)
+	line, err := json.Marshal(activity.Event{Seq: 41, Time: time.Now(), Source: "runner:st", Runner: "st", Kind: "tool", Sentence: "from before"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "activity-runners.jsonl.1"), append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	re := &runnerEvents{s: ts.s, dir: dir, rings: map[string][]activity.Event{}}
+	re.loadTail()
+	if n := len(re.rings["st"]); n != 1 {
+		t.Errorf("%d events came back, want 1", n)
+	}
+	if n := ts.s.activity.NewestSeq(); n < 41 {
+		t.Errorf("the number line goes on from %d, below the 41 on disk", n)
 	}
 }

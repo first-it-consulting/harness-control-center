@@ -224,6 +224,20 @@ func (s *Stream) Flushed() uint64 {
 // first; a missing file yields nothing.
 func ReadTail(path string, n int) []Event { return readTail(path, n) }
 
+// ReadTailRotated is ReadTail over a log and its rotated files: right after a
+// rotation the newest file is almost empty.
+func ReadTailRotated(path string, n int) []Event {
+	var evs []Event
+	for i := 0; i <= Rotations && len(evs) < n; i++ {
+		p := path
+		if i > 0 {
+			p += "." + strconv.Itoa(i)
+		}
+		evs = append(readTail(p, n-len(evs)), evs...) // older files go before newer
+	}
+	return evs
+}
+
 // Snapshot returns real events with Seq greater than after, oldest first, at most
 // limit of them (newest kept). withPoll adds the small poll ring's events too.
 // The copy happens under the lock; the sort happens after it is released, so a
@@ -437,21 +451,7 @@ func openAppend(path string) (*os.File, int64, error) {
 // and then the rotated ones, because right after a rotation the newest file is
 // almost empty and reading only it would leave the page nearly blank.
 func (s *Stream) loadTail(limit int) {
-	var collected []Event
-	need := limit
-	for i := 0; i <= Rotations && need > 0; i++ {
-		path := s.path
-		if i > 0 {
-			path = s.path + "." + strconv.Itoa(i)
-		}
-		tail := readTail(path, need)
-		if len(tail) == 0 {
-			continue
-		}
-		collected = append(tail, collected...) // older files go before newer
-		need -= len(tail)
-	}
-	for _, ev := range collected {
+	for _, ev := range ReadTailRotated(s.path, limit) {
 		if ev.Seq > s.seq {
 			s.seq = ev.Seq
 		}
