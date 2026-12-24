@@ -678,10 +678,13 @@ async function redirectToAgent(runner, id) {
     location.replace("#/runs");
     return;
   }
+  // Who has gone on while the run was looked up is not called back to it.
+  const mine = visit;
   try {
     const j = await api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id));
-    location.replace(agentHash(j));
+    if (mine === visit) location.replace(agentHash(j));
   } catch (err) {
+    if (mine !== visit) return;
     // An empty main area is not an explanation: say which run nobody can
     // answer about, and give a way back. The page is the one message - a
     // toast on top of it would say the same thing twice.

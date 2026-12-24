@@ -18839,3 +18839,36 @@ if (refresh !== null) throw new Error("a late page starts a poll signed out");
 console.log("OK");
 `, nil)
 }
+
+// An old run address looks its run up first. Who has gone on meanwhile stays
+// where they went. app.js cannot be imported, so the function is taken verbatim.
+func TestRunAddressDoesNotCallBack(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(app), "\nasync function redirectToAgent(")
+	body, _, ok2 := strings.Cut(rest, "\n}\n")
+	if !ok || !ok2 {
+		t.Fatal("app.js no longer holds redirectToAgent")
+	}
+	runViewTest(t, `
+let visit = 1, went = "", shown = 0, answer;
+const location = { replace: (u) => { went = u; } };
+const agentHash = (j) => "#/agent/" + j.harness;
+const show = () => { shown++; }, deadLink = () => null;
+const api = () => new Promise((yes, no) => { answer = { yes, no }; });
+async function redirectToAgent(`+body+`
+}
+for (const [leave, how] of [[false, "yes"], [false, "no"], [true, "yes"], [true, "no"]]) {
+  went = ""; shown = 0;
+  const done = redirectToAgent("r", "j");
+  if (leave) visit++;
+  answer[how](how === "yes" ? { harness: "a" } : new Error("down"));
+  await done;
+  const want = leave ? ",0" : how === "yes" ? "#/agent/a,0" : ",1";
+  if (went + "," + shown !== want) throw new Error("left " + leave + ", answer " + how + ": " + went + "," + shown + ", want " + want);
+}
+console.log("OK");
+`, nil)
+}
