@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/control"
 )
@@ -200,5 +203,21 @@ func TestControlOpenRuns(t *testing.T) {
 	out.Reset()
 	if code := cmdControl([]string{"open", "--dir", dir}, strings.NewReader(""), &out, &errOut); code != exitInvalid || opened != "" {
 		t.Errorf("dead link: exit %d opened %q", code, opened)
+	}
+}
+
+// A Control Center that is slow to answer is running: "open" must not call
+// it stopped. One that is gone is told at once.
+func TestLinkAliveWaitsForABusyControlCenter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(2500 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	if !defaultLinkAlive(srv.URL) {
+		t.Error("a slow Control Center was taken for a stopped one")
+	}
+	srv.Close()
+	if defaultLinkAlive(srv.URL) {
+		t.Error("a stopped Control Center was taken for a running one")
 	}
 }

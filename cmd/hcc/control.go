@@ -212,10 +212,16 @@ func defaultOpenBrowser(u string) error {
 	}
 }
 
+// linkTimeout is how long a Control Center may take to answer before it
+// counts as stopped.
+const linkTimeout = 20 * time.Second
+
 // defaultLinkAlive asks the address the link names: a leftover file from
 // a stopped Control Center must not open a dead page.
 func defaultLinkAlive(u string) bool {
-	c := &http.Client{Timeout: 2 * time.Second}
+	// A stopped one refuses at once. A busy one can take seconds to answer,
+	// and must not be reported as stopped.
+	c := &http.Client{Timeout: linkTimeout}
 	resp, err := c.Get(u)
 	if err != nil {
 		return false
