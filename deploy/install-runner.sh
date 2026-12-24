@@ -30,6 +30,12 @@
 # changes, and the runner keeps running.
 set -euo pipefail
 
+# mkfs.ext4 lives in /usr/sbin, which a plain Debian leaves out of the PATH
+# of an ssh command: without this the script reports it missing although it
+# is installed.
+PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+export PATH
+
 UPDATE_IMAGE=${HCC_UPDATE_IMAGE:-}
 ROLLBACK=${HCC_ROLLBACK:-0}
 if [[ -n $UPDATE_IMAGE ]]; then
