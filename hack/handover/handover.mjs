@@ -1252,7 +1252,9 @@ async function updateOf(R, rebuild) {
   if (/failed/.test(t)) bad.push("the update failed: " + t);
   if ((await has()) !== want) bad.push("the runner reports " + (await has()) + ", want " + want);
   if ((await logged()) <= lines) bad.push("the update log got no line");
-  if (!new RegExp(R + " · ").test(await visibleText("main"))) bad.push("the update log does not name the runner");
+  // The log names the runner only where there is more than one.
+  const several = JSON.parse((await api("GET", "/api/runners?status=false")).body).length > 1;
+  if (several && !new RegExp(R + " · ").test(await visibleText("main"))) bad.push("the update log does not name the runner");
   if (!(await evalJS("window.__handoverMark === 1"))) bad.push("the page was reloaded on the way");
   return { verdict: bad.length ? "FAIL" : "PASS", detail: bad.join("\n") || R + ": " + was + " -> " + want + ", shown from the click to the end without a reload", files: [s1, await shot(b, dir, "update-after-" + R)] };
 }
