@@ -13758,6 +13758,21 @@ await jobsView(ui, "", "build-box");
 await settle();
 const root3 = globalThis.__page;
 if (!hasText(root3, "No runs on build-box yet.")) throw new Error("the runner with no runs does not say so: " + root3.textContent);
+// A runner that falls silent keeps its rows; one that answers without them
+// does not.
+JOBS = [ { id: "a", runner: "r1", harness: "first one", state: "succeeded" }, { id: "b", runner: "r2", harness: "second one", state: "succeeded" } ];
+ERRORS = {};
+cycles.length = 0;
+await jobsView(ui, "", "");
+await settle();
+const root4 = globalThis.__page;
+JOBS = JOBS.slice(0, 1);
+ERRORS = { r2: "down" };
+await cycles[0]();
+if (!hasText(root4, "second one") || !hasText(root4, "Runner r2 is unreachable")) throw new Error("a silent runner's runs vanish: " + root4.textContent);
+ERRORS = {};
+await cycles[0]();
+if (hasText(root4, "second one")) throw new Error("a run its runner no longer has stays");
 JOBS = keepJobs;
 console.log("OK");
 `

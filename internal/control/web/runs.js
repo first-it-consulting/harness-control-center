@@ -13,7 +13,7 @@ import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./comp
 import { TERMINAL, plainState, why } from "./states.js";
 import { OPEN, isOpenSession, queuedReason, queuedWhy, startedAt } from "./slots.js";
 import { ask } from "./ask.js";
-import { noRuns, usageTitle } from "./format.js";
+import { jobsKept, noRuns, usageTitle } from "./format.js";
 
 const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
 
@@ -374,7 +374,8 @@ export async function jobsView(ui, filter, runnerParam) {
       statuses = byName;
     }
     loading = false;
-    list = (data && data.jobs) || [];
+    // A runner that did not answer keeps the runs it named last.
+    list = jobsKept(list, data);
     // Without an answer the runners known last still stand, and one the
     // address names is not called unknown.
     if (Array.isArray(refs)) knownNames = refs.map((r) => r.name);
