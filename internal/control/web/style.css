@@ -426,6 +426,7 @@ main:has(.sessions-split) { max-width: 1500px; container-type: inline-size; cont
 /* The banner and the notice line up with the page under them: centring them
    in a column that is wider than the page would float them to the right of
    what they are about. */
+#silent { margin: 0.75rem 1.5rem 0; }
 #approvals { max-width: 1200px; margin: 0.75rem 0 0; padding: 0 1.5rem; display: grid; gap: 0.5rem; }
 .approval { border: 2px solid var(--warn); background: var(--surface); border-radius: var(--radius); padding: 0.75rem 1rem; }
 .approval h2 { margin: 0 0 0.25rem; font-size: 1rem; }
