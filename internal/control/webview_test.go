@@ -18740,6 +18740,7 @@ eq(ids(jobsKept([b, a], { jobs: [a], errors: { b: "down" } })), "2,1");
 eq(ids(jobsKept([b, a], { jobs: [a], errors: {} })), "1");
 eq(ids(jobsKept([b, a], { jobs: [], errors: { gone: "down" } })), "");
 eq(ids(jobsKept([], null)), "");
+eq(ids(jobsKept([{ id: "9", runner: "constructor" }], { jobs: [], errors: {} })), "");
 eq(noRuns({ jobs: [], errors: {} }, "none"), "none");
 eq(noRuns(null, "none"), "none");
 eq(noRuns({ errors: { b: "down" } }, "none"), "No runs to show: b did not answer.");

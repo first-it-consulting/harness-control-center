@@ -528,7 +528,7 @@ export function baseOf(image) {
 // not look like one that never ran anything.
 export function jobsKept(before, answer) {
   const jobs = (answer && answer.jobs) || [], errors = (answer && answer.errors) || {};
-  const kept = (before || []).filter((j) => errors[j.runner] && !jobs.some((x) => x.runner === j.runner && x.id === j.id));
+  const kept = (before || []).filter((j) => Object.hasOwn(errors, j.runner) && !jobs.some((x) => x.runner === j.runner && x.id === j.id));
   if (!kept.length) return jobs;
   return jobs.concat(kept).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
 }
