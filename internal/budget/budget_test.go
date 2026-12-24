@@ -145,3 +145,17 @@ func TestRecordSaturates(t *testing.T) {
 		t.Errorf("usage %+v exceeded %q", u, m.Exceeded())
 	}
 }
+
+// A charge that arrives after the stop (the rest of a cut stream) must not
+// warn that the budget is about to run out.
+func TestNoWarningAfterTheStop(t *testing.T) {
+	stops := 0
+	m := New(Limits{MaxTokens: 100}, nil, func(string) { stops++ })
+	m.OnWarn(func(pct int) { t.Errorf("warned of %d%% after the stop", pct) })
+	m.Record(10, 0)
+	m.Record(200, 0)
+	m.RecordUnmeasured(50)
+	if stops != 1 {
+		t.Errorf("stopped %d times", stops)
+	}
+}

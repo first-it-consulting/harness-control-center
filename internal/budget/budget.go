@@ -155,7 +155,7 @@ func (m *Meter) record(input, output, unmeasured int64) {
 		m.exceeded = reason
 	}
 	pct := 0
-	if reason == "" && m.onWarn != nil {
+	if m.exceeded == "" && m.onWarn != nil { // no warning once it stopped
 		frac := -1.0
 		total := addSat(m.usage.InputTokens, m.usage.OutputTokens)
 		if m.limits.MaxTokens > 0 {
