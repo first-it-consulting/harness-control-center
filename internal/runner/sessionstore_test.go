@@ -219,7 +219,7 @@ func TestSessionWriterForgetsAndSurvivesErrors(t *testing.T) {
 	ss.err = nil
 	ss.mu.Unlock()
 	w.add("b", []byte("y\n"))
-	w.close(5 * time.Second)
+	w.close()
 	w.add("b", []byte("late\n"))
 	if ss.HasSession("a") || string(ss.data["b"]) != "y\n" {
 		t.Errorf("stored %q", ss.data)
@@ -247,7 +247,7 @@ func TestSessionWriterKeepsWhatTheDiskRefused(t *testing.T) {
 	ss.mu.Lock()
 	ss.err = nil
 	ss.mu.Unlock()
-	w.close(5 * time.Second)
+	w.close()
 	if string(ss.data["a"]) != "1\n2\n" {
 		t.Errorf("stored %q", ss.data)
 	}
@@ -260,7 +260,7 @@ func TestSessionWriterGivesUp(t *testing.T) {
 		w := newSessionWriter(&memSessions{data: map[string][]byte{}, err: err}, slog.New(slog.DiscardHandler))
 		w.add("a", []byte("1\n"))
 		start := time.Now()
-		w.close(5 * time.Second)
+		w.close()
 		if time.Since(start) > 3*time.Second {
 			t.Errorf("%v: the close hung", err)
 		}

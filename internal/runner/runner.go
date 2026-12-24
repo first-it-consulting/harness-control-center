@@ -1335,7 +1335,7 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() { r.wg.Wait(); close(done) }()
 	if r.sessions != nil {
-		defer r.sessions.close(sessionCloseWait)
+		defer r.sessions.close()
 	}
 	select {
 	case <-done:

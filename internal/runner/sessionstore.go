@@ -198,15 +198,15 @@ func (w *sessionWriter) forget(ids []string) {
 }
 
 // close writes what is left and stops. A disk that hangs does not hold the
-// runner's shutdown for longer than wait.
-func (w *sessionWriter) close(wait time.Duration) {
+// runner's shutdown for longer than sessionCloseWait.
+func (w *sessionWriter) close() {
 	w.mu.Lock()
 	w.closed = true
 	w.signal()
 	w.mu.Unlock()
 	select {
 	case <-w.done:
-	case <-time.After(wait):
+	case <-time.After(sessionCloseWait):
 		w.log.Error("the last session lines were not stored in time")
 	}
 }
