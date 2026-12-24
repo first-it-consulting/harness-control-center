@@ -261,9 +261,9 @@ func TestHarnessUpdateSSHOrder(t *testing.T) {
 		t.Fatalf("the update failed: %s", st.Error)
 	}
 	// Each stage uploads the script itself: the host keeps no copy. The
-	// hold is renewed on the poll that found the jobs, because a hold is a
-	// lease and the wait must not outlive it.
-	want := []string{"build-guest", "upload", "stage:build", "hold", "wait", "hold", "upload", "stage:swap", "release"}
+	// hold is renewed before every ask, because a hold is a lease: neither
+	// the wait nor the swap after the last answer may outlive it.
+	want := []string{"build-guest", "upload", "stage:build", "hold", "hold", "wait", "hold", "upload", "stage:swap", "release"}
 	if got := fake.all(); !slices.Equal(got, want) {
 		t.Errorf("the update ran %v, want %v", got, want)
 	}
@@ -343,6 +343,25 @@ func exit96Error() error {
 
 // An update whose runner cannot be held does not swap: it would end the
 // jobs running under it, which is the one thing the hold is for.
+// "No jobs" from a runner that holds nothing (it restarted and forgot) is no
+// leave to swap: a job could start under it.
+func TestHarnessUpdateSSHNeedsTheHoldToSwap(t *testing.T) {
+	m := newRunnerInstaller()
+	m.holdPoll = time.Millisecond
+	holds, asks := 0, 0
+	m.holdImage = func(context.Context, string, string) error { holds++; return nil }
+	m.imageHold = func(context.Context, string, string) (runner.ImageHold, error) {
+		asks++
+		return runner.ImageHold{Held: asks >= 3}, nil
+	}
+	if err := m.waitImage(t.Context(), RunnerRef{Name: "agent", SSH: "host"}, &runnerInstallState{}, "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if asks != 3 || holds != 3 {
+		t.Errorf("the swap was let go after %d asks and %d holds, want 3 and 3", asks, holds)
+	}
+}
+
 func TestHarnessUpdateSSHWithoutAHold(t *testing.T) {
 	srv := httptestServer(t, updatePackument)
 	pointRegistry(t, srv.URL+"/")

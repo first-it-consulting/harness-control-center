@@ -337,6 +337,21 @@ swap_image_back() {
 	sudo rm -rf --one-file-system "$tmp"
 }
 
+# heal_image NAME puts an image back that an earlier swap or rollback left
+# out of its place: cut off (a reboot, a lost connection) between its two
+# moves, there is no live image, and every later attempt would fail on that.
+heal_image() {
+	local dir=$IMAGES/$1 from
+	sudo test -e "$dir" && return 0
+	for from in "$dir.rolling-back" "$dir.prev"; do
+		if sudo test -d "$from"; then
+			sudo mv "$from" "$dir"
+			echo "== $1 was left half swapped; the image from before is back in place"
+			return 0
+		fi
+	done
+}
+
 # update_image is update mode, in the stages the Control Center drives
 # (ADR-0032): HCC_UPDATE_STAGE=build rebuilds the image into its staging
 # directory and leaves the live one alone, =swap puts the staged one in
@@ -348,6 +363,7 @@ swap_image_back() {
 update_image() {
 	[[ $UPDATE_IMAGE =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || { echo "invalid image name: $UPDATE_IMAGE" >&2; exit 1; }
 	[[ $ROLLBACK == 0 || $ROLLBACK == 1 ]] || { echo "HCC_ROLLBACK is 0 or 1, not $ROLLBACK" >&2; exit 1; }
+	heal_image "$UPDATE_IMAGE"
 	local stage=${HCC_UPDATE_STAGE:-}
 	if [[ $ROLLBACK == 1 ]]; then
 		stage=rollback

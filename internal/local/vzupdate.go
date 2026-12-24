@@ -211,10 +211,29 @@ func withDockerDirs(path string) string {
 	return strings.Join(dirs, sep)
 }
 
+// HealHarnessImage puts an image back that a swap or a rollback left out of
+// its place: cut off between its two moves (a power cut, a kill) there is no
+// live image, only the one from before under its other name.
+func HealHarnessImage(imageRoot, image string) (healed bool, err error) {
+	dir := filepath.Join(imageRoot, image)
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	for _, from := range []string{dir + ".rolling-back", dir + ".prev"} {
+		if st, err := os.Lstat(from); err == nil && st.IsDir() {
+			return true, os.Rename(from, dir)
+		}
+	}
+	return false, nil
+}
+
 // SwapHarnessImage puts the staged image in place of the live one, keeping
 // the old directory as <image>.prev for one rollback. An empty staging is
 // a rollback: the previous directory swaps back, the same path in reverse.
 func SwapHarnessImage(imageRoot, image, staging string) error {
+	if _, err := HealHarnessImage(imageRoot, image); err != nil {
+		return err
+	}
 	dir := filepath.Join(imageRoot, image)
 	prev := dir + ".prev"
 	if staging == "" {

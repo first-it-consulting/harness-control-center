@@ -206,6 +206,50 @@ func TestSwapPutsANewImageInPlace(t *testing.T) {
 	}
 }
 
+// Cut off between its two moves, a swap or a rollback leaves no live image.
+// The one from before comes back, by itself and before the next attempt.
+func TestInterruptedSwapIsHealed(t *testing.T) {
+	mk := func(t *testing.T, dirs ...string) string {
+		root := t.TempDir()
+		for _, d := range dirs {
+			if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, d, "was"), []byte(d), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+	for name, test := range map[string]struct {
+		dirs   []string
+		healed bool
+		want   string
+	}{
+		"nothing wrong":     {[]string{"cc", "cc.prev"}, false, "cc"},
+		"cut in a swap":     {[]string{"cc.prev", "cc.new"}, true, "cc.prev"},
+		"cut in a rollback": {[]string{"cc.prev", "cc.rolling-back"}, true, "cc.rolling-back"},
+		"never there":       {nil, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := mk(t, test.dirs...)
+			healed, err := HealHarnessImage(root, "cc")
+			was, _ := os.ReadFile(filepath.Join(root, "cc", "was"))
+			if err != nil || healed != test.healed || string(was) != test.want {
+				t.Errorf("healed %v, live is %q, err %v", healed, was, err)
+			}
+		})
+	}
+	// A rollback after a cut rollback works again.
+	root := mk(t, "cc.prev", "cc.rolling-back")
+	if err := SwapHarnessImage(root, "cc", ""); err != nil {
+		t.Fatal(err)
+	}
+	if was, _ := os.ReadFile(filepath.Join(root, "cc", "was")); string(was) != "cc.prev" {
+		t.Errorf("rolled back to %q", was)
+	}
+}
+
 // Removing a base deletes that image and the version beside it, and no name
 // leads anywhere else.
 func TestRemoveHarnessImage(t *testing.T) {

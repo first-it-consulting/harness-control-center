@@ -128,6 +128,32 @@ func TestOwnUpdateIsNotAnOutsideSwap(t *testing.T) {
 	}
 }
 
+// A job held across the runner's own swap is recorded with the new version.
+func TestJobHeldAcrossOwnUpdateGetsTheNewVersion(t *testing.T) {
+	disk := &fakeImages{version: "2.1.353", stamp: "a"}
+	var r *Runner
+	ids := make(chan string, 1)
+	doc := harness(t, "")
+	r = refreshRunner(t, disk, func(c *Config) {
+		c.HarnessBuilder = func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			return []HarnessVersion{{Name: "claude-code", Version: "2.1.355", Manifest: true}}, "staging", nil
+		}
+		c.HarnessSwap = func(string, string) error {
+			id, err := r.Submit(doc)
+			if err != nil {
+				t.Error(err)
+			}
+			ids <- id
+			disk.set("2.1.355", "b", false)
+			return nil
+		}
+	})
+	if err := r.StartHarnessUpdate("claude-code", "2.1.355", sum353, "owner", false); err != nil {
+		t.Fatal(err)
+	}
+	waitVersion(t, r, <-ids, "2.1.355")
+}
+
 func waitVersion(t *testing.T, r *Runner, id, want string) {
 	t.Helper()
 	var got string

@@ -297,7 +297,6 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		if serr == nil && adding {
 			serr = r.addImage(image)
 		}
-		r.ReleaseImage(image)
 		r.updateMu.Lock()
 		if serr != nil {
 			st := failedUpdate(r.updates[image], serr.Error())
@@ -307,6 +306,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 				State: HarnessUpdateFailed, Reason: serr.Error(), Rollback: rollback,
 			})
 			r.updateMu.Unlock()
+			r.ReleaseImage(image)
 			r.notify(st)
 			return
 		}
@@ -331,8 +331,10 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			}
 		}
 		r.updateMu.Unlock()
+		// Only now may the jobs held across the swap start: before, they
+		// would be recorded with the version the swap replaced.
+		r.ReleaseImage(image)
 		r.notify(st)
-		r.dispatch() // the jobs held across the swap may start now
 	}()
 	return nil
 }

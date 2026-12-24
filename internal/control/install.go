@@ -309,15 +309,18 @@ func (m *runnerInstaller) waitImage(ctx context.Context, ref RunnerRef, st *runn
 	}
 	last := -1
 	for {
+		// Renewed before it is asked: the swap that follows the last answer
+		// has the whole lease before it, and a runner that restarted and
+		// forgot the hold has it again.
+		if err := m.holdImage(ctx, ref.Name, image); err != nil {
+			return fmt.Errorf("renew the hold on %s on %s: %w", image, ref.SSH, err)
+		}
 		h, err := m.imageHold(ctx, ref.Name, image)
 		if err != nil {
 			return fmt.Errorf("ask %s how many jobs boot from %s: %w", ref.SSH, image, err)
 		}
-		if h.Jobs == 0 {
+		if h.Jobs == 0 && h.Held {
 			return nil
-		}
-		if err := m.holdImage(ctx, ref.Name, image); err != nil {
-			return fmt.Errorf("renew the hold on %s on %s: %w", image, ref.SSH, err)
 		}
 		if h.Jobs != last {
 			m.logf(st, "Waiting for %d running jobs to finish…", h.Jobs)

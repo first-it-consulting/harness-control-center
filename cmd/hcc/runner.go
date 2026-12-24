@@ -120,6 +120,18 @@ func serve(configPath string, log *slog.Logger) error {
 	if me, err := user.Current(); err != nil || me.Username != cfg.RunnerUser {
 		return fmt.Errorf("must run as the configured runnerUser %q", cfg.RunnerUser)
 	}
+	if cfg.IsVZ() {
+		// An update cut off in the middle of its swap must not leave a runner
+		// without the image it had.
+		for image := range cfg.Images {
+			switch healed, err := local.HealHarnessImage(cfg.VZ.ImageRoot, image); {
+			case err != nil:
+				log.Warn("an image could not be put back after an interrupted update", "image", image, "err", err)
+			case healed:
+				log.Info("an interrupted update is undone: the image from before is back", "image", image)
+			}
+		}
+	}
 	if err := cfg.CheckFiles(); err != nil {
 		return err
 	}
