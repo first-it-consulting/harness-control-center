@@ -9,7 +9,7 @@
 import { jobDot, problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
-import { NO_AGE, fmtCompact, fmtNumber, jobsKept, money } from "./format.js";
+import { NO_AGE, fmtCompact, fmtNumber, jobsKept, money, noRuns } from "./format.js";
 import { HOLDING, openSessions } from "./slots.js";
 
 const WHEN = [
@@ -156,7 +156,7 @@ export function computerActCard(deps) {
 export function deviceHomeView(deps, opts) {
   const { h, api, say, fail } = deps;
   const root = opts.root;
-  let jobs = [];
+  let jobs = [], jobsAnswer = null;
   let agents = [];
   const fmtWhen = deps.fmtWhen || ((s) => String(s || "").slice(0, 16));
   const box = h("div", { class: "info-box" },
@@ -207,7 +207,7 @@ export function deviceHomeView(deps, opts) {
       h("div", { class: "card-head" }, h("h2", {}, "Recent activity"),
         h("a", { class: "card-link", href: "#/runs" }, "All runs →")),
       runs.length === 0
-        ? h("p", { class: "muted" }, "No runs yet: the first one you start lands here.")
+        ? h("p", { class: "muted" }, noRuns(jobsAnswer, "No runs yet: the first one you start lands here."))
         : h("ul", { class: "home-recent-list" }, ...runs.map((j) => h("li", {},
           h("span", { class: "dot " + jobDot(j.state), "aria-hidden": "true" }),
           h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },
@@ -224,7 +224,7 @@ export function deviceHomeView(deps, opts) {
     ]);
     // A read that failed says nothing: what it said last stays on the page.
     if (a.status === "fulfilled") agents = (a.value && a.value.agents) || [];
-    if (jb.status === "fulfilled") jobs = jobsKept(jobs, jb.value);
+    if (jb.status === "fulfilled") { jobs = jobsKept(jobs, jb.value); jobsAnswer = jb.value; }
     draw();
   }
 
@@ -340,7 +340,7 @@ export function homeView(deps, opts) {
   // What the three cards and the recent list read: the pending decisions,
   // the runs of today, and which runners are busy with one.
   let approvals = [];
-  let jobs = [];
+  let jobs = [], jobsAnswer = null;
   let runsToday = 0;
   let okToday = 0;
   let failToday = 0;
@@ -512,7 +512,7 @@ export function homeView(deps, opts) {
     agentsFailed = a.status === "rejected";
     // A read that failed says nothing: what it said last stays on the page.
     if (ap.status === "fulfilled") approvals = (ap.value && ap.value.approvals) || [];
-    if (jb.status === "fulfilled") jobs = jobsKept(jobs, jb.value);
+    if (jb.status === "fulfilled") { jobs = jobsKept(jobs, jb.value); jobsAnswer = jb.value; }
     readToday();
     // /api/runners answers with the list itself, not an object around it.
     const run = runnersFailed ? [] : r.value;
@@ -836,7 +836,7 @@ export function homeView(deps, opts) {
     recent.replaceChildren(
       cardHead("Recent activity", "#/runs", "All runs →"),
       rows.length === 0
-        ? h("p", { class: "muted" }, "No runs yet: the first one you start lands here.")
+        ? h("p", { class: "muted" }, noRuns(jobsAnswer, "No runs yet: the first one you start lands here."))
         : h("ul", { class: "home-recent-list" }, ...rows.map((j) => h("li", {},
           h("span", { class: "dot " + jobDot(j.state), "aria-hidden": "true" }),
           h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },

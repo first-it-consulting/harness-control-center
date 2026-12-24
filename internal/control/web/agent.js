@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, jobDot, plainState } from "./states.js";
-import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, jobsKept, usageTitle } from "./format.js";
+import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, jobsKept, noRuns, usageTitle } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
@@ -770,6 +770,16 @@ export function agentView(deps, opts) {
     }
     const deletedAddress = Boolean(runner && id) || deletedTabAddress || tab === "settings" || tab === "maydo";
     if (agentGone && !deletedAddress) {
+      // Its runs outlive it: the newest one is what this name still leads to.
+      // Asked until it is answered once, not on every tick.
+      const jd = runsAsked ? null : await get(() => api("GET", "/api/jobs"), null);
+      runsAsked = runsAsked || Boolean(jd);
+      const left = ((jd && jd.jobs) || []).filter((j) => j.harness === harness)
+        .sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0];
+      if (left && root.isConnected) {
+        location.replace("#/job/" + encodeURIComponent(left.runner) + "/" + encodeURIComponent(left.id));
+        return;
+      }
       deletedMode = false;
       chromeMounted = false;
       deadAgent({ h }, { root, name: harness });
@@ -784,7 +794,7 @@ export function agentView(deps, opts) {
     if (!chromeMounted) paintRoot();
     // A read that failed says nothing: what it said last stays on the page.
     const jd = await get(() => api("GET", "/api/jobs"), null);
-    if (jd) lastJobs = jobsKept(lastJobs, jd);
+    if (jd) { lastJobs = jobsKept(lastJobs, jd); jobsAnswer = jd; }
     const jobs = lastJobs;
     const mine = jobs.filter((j) => j.harness === harness);
     const allR = await get(() => api("GET", "/api/runners"), null);
@@ -1270,7 +1280,7 @@ export function agentView(deps, opts) {
         },
       ],
       rows: mine.slice(0, MAX_RUNS),
-      empty: "No runs yet.",
+      empty: noRuns(jobsAnswer, "No runs yet."),
       chrome: false,
       // The agent column is narrower than the runs page: the compact
       // cells let all five columns fit without a sideways scroll. The
@@ -1669,6 +1679,7 @@ export function agentView(deps, opts) {
     }
   }
 
+  let jobsAnswer = null, runsAsked = false;
   let lastAsks = [], lastDecisions = [], askedKey = "";
   async function loadAsks(j) {
     if (!j) {

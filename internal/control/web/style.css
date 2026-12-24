@@ -1465,7 +1465,7 @@ dialog .form-stack > p.note { margin: 0; }
 .info-box .reg-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 /* The update policy is one row: the label to the left of the select, as
    the mockup draws it, not the form's stacked label above the field. */
-.info-box .policy-row { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.info-box .policy-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .info-box .policy-row label { flex-direction: row; align-items: center; gap: 8px; }
 /* A link in the box wears the app's link style: accent coloured, no
    underline until the hover, the way a link in a card reads. */

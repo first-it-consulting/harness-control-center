@@ -1037,7 +1037,11 @@ export async function runnerView(ui, name, tab0) {
   try {
     r = await api("GET", path);
   } catch (err) {
-    fail(err);
+    const none = err && err.status === 404;
+    show(h("div", { class: "empty" },
+      h("h1", {}, none ? "No runner named " : "This runner cannot be read: ", h("code", {}, name)),
+      h("p", { class: "muted" }, none ? "There is no runner with that name here." : String((err && err.message) || err)),
+      h("a", { class: "button primary", href: "#/runners" }, "All runners")));
     return;
   }
 

@@ -1100,7 +1100,17 @@ const said = say(root);
 if (!said.includes("No agent named nope")) throw new Error("an unknown name does not say so: " + said.slice(0, 200));
 if (!said.includes("All agents")) throw new Error("an unknown name offers no way back: " + said.slice(0, 200));
 if (said.includes("Run now")) throw new Error("an unknown name still offers to run it");
-if (jobFetches !== 0) throw new Error("an unknown name still read the jobs: " + jobFetches);
+await view.load();
+if (jobFetches !== 1) throw new Error("an unknown name asks for its runs once, not on every tick: " + jobFetches);
+// A deleted agent whose runs are still there leads to the newest of them.
+let went = "";
+globalThis.location = { hash: "", replace: (u) => { went = u; } };
+const runs = [{ id: "j1", runner: "r", harness: "nope", created: "2026-01-01T00:00:00Z" }, { id: "j2", runner: "r", harness: "nope", created: "2026-01-02T00:00:00Z" }, { id: "j3", runner: "r", harness: "other", created: "2026-01-03T00:00:00Z" }];
+const root9 = document.createElement("div");
+document.body.append(root9);
+root9.isConnected ??= true;
+await agentView({ ...deps, api: async (m, p) => (p === "/api/jobs" ? { jobs: runs, errors: {} } : api(m, p)) }, { harness: "nope", root: root9 }).load();
+if (went !== "#/job/r/j2") throw new Error("a deleted agent's name leads to " + went);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
@@ -17275,7 +17285,7 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/credentials.js", `cls: "detail"`},
 		{"web/models.js", "Input price per million tokens for "},
 		{"web/models.js", "Output price per million tokens for "},
-		{"web/agent.js", `empty: "No runs yet."`},
+		{"web/agent.js", `"No runs yet."`},
 		{"web/agent.js", `cls: "runs-compact"`},
 		{"web/shell.js", "mount.append(paletteDialog)"},
 		{"web/shell.js", `"aria-label": "Search or jump to"`},
@@ -18713,4 +18723,23 @@ if (why("over_budget", "turns") !== "It reached the number of agent turns its ha
 if (why("over_budget") !== "It reached the money or tokens its agent allows.") throw new Error("the budget tooltip changed: " + why("over_budget"));
 console.log("OK");
 `, map[string]string{"states": "states.js"})
+}
+
+// A runner that does not answer keeps the runs it named last, and an empty
+// list says who is silent instead of claiming that nothing ever ran.
+func TestRunsOfASilentRunner(t *testing.T) {
+	runViewTest(t, `
+const { jobsKept, noRuns } = await import(new URL("__FORMAT_JS__"));
+const a = { id: "1", runner: "a", created: "2026-01-01T00:00:00Z" }, b = { id: "2", runner: "b", created: "2026-01-02T00:00:00Z" };
+const ids = (l) => l.map((j) => j.id).join();
+const eq = (got, want) => { if (got !== want) throw new Error("got " + got + ", want " + want); };
+eq(ids(jobsKept([b, a], { jobs: [a], errors: { b: "down" } })), "2,1");
+eq(ids(jobsKept([b, a], { jobs: [a], errors: {} })), "1");
+eq(ids(jobsKept([b, a], { jobs: [], errors: { gone: "down" } })), "");
+eq(ids(jobsKept([], null)), "");
+eq(noRuns({ jobs: [], errors: {} }, "none"), "none");
+eq(noRuns(null, "none"), "none");
+eq(noRuns({ errors: { b: "down" } }, "none"), "No runs to show: b did not answer.");
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
 }

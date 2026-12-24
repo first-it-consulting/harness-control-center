@@ -13,7 +13,7 @@ import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./comp
 import { TERMINAL, plainState, why } from "./states.js";
 import { OPEN, isOpenSession, queuedReason, queuedWhy, startedAt } from "./slots.js";
 import { ask } from "./ask.js";
-import { usageTitle } from "./format.js";
+import { noRuns, usageTitle } from "./format.js";
 
 const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
 
@@ -318,7 +318,9 @@ export async function jobsView(ui, filter, runnerParam) {
   // paintNotice says the runners the Control Center could not reach - their
   // runs are not in the list below - and, when the address names one that
   // is not here, that the list is every run instead of that runner's.
+  let silent = {};
   const paintNotice = (errs, names) => {
+    silent = errs;
     const lines = Object.entries(errs || {}).map(([r, e]) => "Runner " + r + " is unreachable: " + e);
     if (runner && !names.includes(runner)) lines.push(runner + " is not a runner here; showing every run.");
     notice.hidden = lines.length === 0;
@@ -330,7 +332,7 @@ export async function jobsView(ui, filter, runnerParam) {
     table.el.hidden = none;
     emptySlot.hidden = !none;
     if (none) {
-      set(emptySlot, emptyState(h, "No runs yet. Start an agent and its run appears here."));
+      set(emptySlot, emptyState(h, noRuns({ errors: silent }, "No runs yet. Start an agent and its run appears here.")));
     }
     // The empty line the table wears when the list narrows to nothing: a
     // runner that is here but has never run says so in its own words.
