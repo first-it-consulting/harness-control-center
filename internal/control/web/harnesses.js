@@ -774,7 +774,7 @@ export async function harnessPage(ui, name, tab0) {
     const beingAdded = () => runners.flatMap((r) => {
       const ups = (r.status && r.status.harnessUpdates) || {};
       return Object.keys(ups)
-        .filter((i) => baseOf(i) && i === page.name + "-" + baseOf(i) && ups[i].state !== "ready" && !vs.some((v) => v.runner === r.name && v.image === i))
+        .filter((i) => baseOf(i) && i === page.name + "-" + baseOf(i) && (ups[i].state !== "ready" || (page.awaited || []).includes(r.name + " " + i)) && !vs.some((v) => v.runner === r.name && v.image === i))
         .map((i) => ({ runner: r.name, image: i, version: "", adding: true }));
     });
 
@@ -936,7 +936,7 @@ export async function harnessPage(ui, name, tab0) {
     clearTimeout(updatePoll);
     // An image being added is in flight too, though no runner reports it yet.
     const waited = vs.concat(beingAdded());
-    if (waited.some((v) => inFlight(updateOf(v)))) {
+    if ((page.awaited || []).length || waited.some((v) => inFlight(updateOf(v)))) {
       updatePoll = setTimeout(async () => {
         // The poll must not outlive the view that armed it: once the page
         // is off the document, nothing reads what it re-reads.
@@ -945,16 +945,26 @@ export async function harnessPage(ui, name, tab0) {
           updatePoll = null;
           return;
         }
-        page.runners = await api("GET", "/api/runners").catch(() => page.runners);
-        if (!waited.some((v) => {
-          const r = page.runners.find((x) => x.name === v.runner);
-          return inFlight(((r && r.status && r.status.harnessUpdates) || {})[v.image]);
-        })) {
+        // A runner that does not answer this once has not ended its build:
+        // what it said last stands until it speaks again.
+        const said = page.runners || [];
+        page.runners = (await api("GET", "/api/runners").catch(() => said))
+          .map((r) => (r.status ? r : { ...r, status: (said.find((x) => x.name === r.name) || {}).status }));
+        const updateNow = (v) => (((page.runners.find((x) => x.name === v.runner) || {}).status || {}).harnessUpdates || {})[v.image];
+        if (!waited.some((v) => inFlight(updateNow(v)))) {
           // The last update ended: what the runners carry is the catalogue's
-          // to say, and what they keep beside it changed too.
+          // to say, and what they keep beside it changed too. An image that
+          // is ready but not in the catalogue yet is asked for again, a few
+          // times: the catalogue asks the runners itself and may miss one.
           const list = await api("GET", "/api/harness-catalog").catch(() => null);
           const now = ((list && list.harnesses) || []).find((x) => x.name === page.name);
-          if (now) hs.versions = now.versions;
+          const have = now ? now.versions || [] : hs.versions || [];
+          const missing = waited.filter((v) => (!v.adding || (updateNow(v) || {}).state === "ready") &&
+            !have.some((x) => x.runner === v.runner && x.image === v.image));
+          page.asked = missing.length ? (page.asked || 0) + 1 : 0;
+          if (page.asked >= 10) { page.asked = 0; missing.length = 0; }
+          page.awaited = missing.map((v) => v.runner + " " + v.image);
+          hs.versions = have.concat(missing.filter((v) => !v.adding));
           page.kept = {};
           for (const v of hs.versions || []) if (keptOpen(v) && v.prev) fetchKept(v);
           pick(tab, false);

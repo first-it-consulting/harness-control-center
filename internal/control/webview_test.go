@@ -6419,6 +6419,93 @@ await wait((t) => t.includes("ready") && !t.includes("building"), "ready");
 console.log("OK");
 `
 
+// TestHarnessVersionsFollowsThroughASilentRunner: one unanswered read is not
+// the end of a build. The row stays, the page goes on asking, and the new
+// image shows once the catalogue names it.
+func TestHarnessVersionsFollowsThroughASilentRunner(t *testing.T) {
+	runViewTest(t, harnessVersionsBlipBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessVersionsBlipBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const row = (image) => ({ runner: "box", image, version: "2.1.353" });
+let reads = 0, catReads = 0;
+// The build of a second image: on the way, then two reads in which the
+// runner does not answer (one with no status, one that fails), then ready.
+// The catalogue lags a read behind.
+const api = async (method, path) => {
+  if (path === "/api/harness-catalog") {
+    catReads++;
+    return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: catReads > 2 ? [row("claude-code"), row("claude-code-wolfi")] : catReads === 2 ? [] : [row("claude-code")] }] };
+  }
+  if (path === "/api/runners") {
+    reads++;
+    if (reads === 2) return [{ name: "box", error: "not answering" }];
+    if (reads === 3) throw new Error("not answering");
+    return [{ name: "box", status: { target: "local", harnessUpdates: { "claude-code-wolfi": { state: reads < 5 ? "building" : "ready", phase: "packing", at: new Date().toISOString() } } } }];
+  }
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (!hasText(versions, "building")) throw new Error("the new image does not wear building: " + versions.textContent);
+for (let i = 0; i < 200 && !(reads >= 5 && catReads > 2 && !hasText(versions, "building") && hasText(versions, "Wolfi")); i++) {
+  if (!hasText(versions, "Wolfi")) throw new Error("the row vanished after read " + reads + ": " + versions.textContent);
+  if (versions.textContent.split("box").length < 3) throw new Error("the first row vanished after read " + reads + ": " + versions.textContent);
+  await new Promise((r) => setTimeout(r, 100));
+}
+if (hasText(versions, "building") || !hasText(versions, "ready")) throw new Error("the page did not follow to the end: " + versions.textContent);
+if (catReads < 3) throw new Error("the catalogue was not asked again");
+const done = reads;
+await new Promise((r) => setTimeout(r, 2500));
+if (reads !== done) throw new Error("the page goes on asking after the end");
+console.log("OK");
+`
+
 // TestHarnessVersionsPollStopsWithThePage checks the poll does not outlive
 // the view that armed it: once the page is off the document, no further
 // read of the runners happens.
