@@ -141,7 +141,7 @@ func RemoveHarnessImage(imageRoot, image string) (int64, error) {
 		return 0, fmt.Errorf("%q is not a base that was added", image)
 	}
 	var freed int64
-	for _, dir := range []string{filepath.Join(imageRoot, image), filepath.Join(imageRoot, image+".prev")} {
+	for _, dir := range []string{filepath.Join(imageRoot, image), filepath.Join(imageRoot, image+".prev"), filepath.Join(imageRoot, image+".rolling-back")} {
 		n, err := dirSize(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

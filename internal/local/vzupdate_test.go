@@ -240,8 +240,17 @@ func TestInterruptedSwapIsHealed(t *testing.T) {
 			}
 		})
 	}
+	// The rest of a finished rollback is no image to go back to: it is gone
+	// before a later swap can be cut, and with the image itself.
+	root := mk(t, "cc", "cc.rolling-back")
+	if healed, err := HealHarnessImage(root, "cc"); err != nil || healed {
+		t.Fatalf("healed %v, %v", healed, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cc.rolling-back")); !os.IsNotExist(err) {
+		t.Errorf("the rest of a rollback stays: %v", err)
+	}
 	// A rollback after a cut rollback works again.
-	root := mk(t, "cc.prev", "cc.rolling-back")
+	root = mk(t, "cc.prev", "cc.rolling-back")
 	if err := SwapHarnessImage(root, "cc", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +263,7 @@ func TestInterruptedSwapIsHealed(t *testing.T) {
 // leads anywhere else.
 func TestRemoveHarnessImage(t *testing.T) {
 	root := t.TempDir()
-	for _, d := range []string{"claude-code", "claude-code-wolfi", "claude-code-wolfi.prev", "kernel"} {
+	for _, d := range []string{"claude-code", "claude-code-wolfi", "claude-code-wolfi.prev", "claude-code-wolfi.rolling-back", "kernel"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
 			t.Fatal(err)
 		}

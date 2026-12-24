@@ -216,7 +216,12 @@ func withDockerDirs(path string) string {
 // live image, only the one from before under its other name.
 func HealHarnessImage(imageRoot, image string) (healed bool, err error) {
 	dir := filepath.Join(imageRoot, image)
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+	switch _, err := os.Lstat(dir); {
+	case err == nil:
+		// What a finished rollback could not clear away must not be taken for
+		// the live image after a later cut.
+		return false, os.RemoveAll(dir + ".rolling-back")
+	case !errors.Is(err, os.ErrNotExist):
 		return false, err
 	}
 	for _, from := range []string{dir + ".rolling-back", dir + ".prev"} {
@@ -252,7 +257,8 @@ func SwapHarnessImage(imageRoot, image, staging string) error {
 			_ = os.Rename(tmp, dir)
 			return err
 		}
-		return os.RemoveAll(tmp)
+		_ = os.RemoveAll(tmp) // the rollback is done; the next one clears a rest
+		return nil
 	}
 	src := filepath.Join(staging, image)
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
@@ -263,7 +269,8 @@ func SwapHarnessImage(imageRoot, image, staging string) error {
 		if err := os.Rename(src, dir); err != nil {
 			return err
 		}
-		return os.RemoveAll(staging)
+		_ = os.RemoveAll(staging)
+		return nil
 	}
 	if err := os.RemoveAll(prev); err != nil {
 		return err
@@ -275,8 +282,10 @@ func SwapHarnessImage(imageRoot, image, staging string) error {
 		_ = os.Rename(prev, dir)
 		return err
 	}
-	// The build wrote every image; the ones not swapped are discarded.
-	return os.RemoveAll(staging)
+	// The build wrote every image; the ones not swapped are discarded. The
+	// swap is done: a rest that stays (the next build clears it) is no failure.
+	_ = os.RemoveAll(staging)
+	return nil
 }
 
 // PreviousHarnessVersion reports the version the previous image of image

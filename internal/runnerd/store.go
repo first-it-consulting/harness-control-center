@@ -141,11 +141,11 @@ func (s *FileStore) AppendSession(id string, lines []byte) error {
 	if err != nil {
 		return err
 	}
+	fi, err := f.Stat()
+	if err != nil {
+		return errors.Join(err, f.Close())
+	}
 	err = func() error {
-		fi, err := f.Stat()
-		if err != nil {
-			return err
-		}
 		if n := fi.Size(); n > 0 {
 			var last [1]byte
 			if _, err := f.ReadAt(last[:], n-1); err != nil {
@@ -155,12 +155,13 @@ func (s *FileStore) AppendSession(id string, lines []byte) error {
 				lines = append([]byte("\n"), lines...)
 			}
 		}
-		if _, err = f.Write(lines); err != nil {
-			err = errors.Join(err, f.Truncate(fi.Size()))
-		}
+		_, err := f.Write(lines)
 		return err
 	}()
-	return errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		err = errors.Join(err, os.Truncate(p, fi.Size()))
+	}
+	return err
 }
 
 // HasSession implements runner.SessionStore.
