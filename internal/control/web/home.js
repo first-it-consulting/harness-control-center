@@ -9,7 +9,7 @@
 import { jobDot, problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
-import { NO_AGE, fmtCompact, fmtNumber, money } from "./format.js";
+import { NO_AGE, fmtCompact, fmtNumber, jobsKept, money } from "./format.js";
 import { HOLDING, openSessions } from "./slots.js";
 
 const WHEN = [
@@ -224,7 +224,7 @@ export function deviceHomeView(deps, opts) {
     ]);
     // A read that failed says nothing: what it said last stays on the page.
     if (a.status === "fulfilled") agents = (a.value && a.value.agents) || [];
-    if (jb.status === "fulfilled") jobs = (jb.value && jb.value.jobs) || [];
+    if (jb.status === "fulfilled") jobs = jobsKept(jobs, jb.value);
     draw();
   }
 
@@ -512,7 +512,7 @@ export function homeView(deps, opts) {
     agentsFailed = a.status === "rejected";
     // A read that failed says nothing: what it said last stays on the page.
     if (ap.status === "fulfilled") approvals = (ap.value && ap.value.approvals) || [];
-    if (jb.status === "fulfilled") jobs = (jb.value && jb.value.jobs) || [];
+    if (jb.status === "fulfilled") jobs = jobsKept(jobs, jb.value);
     readToday();
     // /api/runners answers with the list itself, not an object around it.
     const run = runnersFailed ? [] : r.value;

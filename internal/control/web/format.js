@@ -522,3 +522,13 @@ export const BASES = {
 export function baseOf(image) {
   return Object.keys(BASES).find((b) => String(image || "").endsWith("-" + b)) || "";
 }
+
+// jobsKept is the job list after an answer: a runner that did not answer
+// (it stands in errors) keeps the jobs it named last, so a silent runner does
+// not look like one that never ran anything.
+export function jobsKept(before, answer) {
+  const jobs = (answer && answer.jobs) || [], errors = (answer && answer.errors) || {};
+  const kept = (before || []).filter((j) => errors[j.runner] && !jobs.some((x) => x.runner === j.runner && x.id === j.id));
+  if (!kept.length) return jobs;
+  return jobs.concat(kept).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+}

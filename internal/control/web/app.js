@@ -62,6 +62,7 @@ const view = shell.view;
 const dialog = document.getElementById("dialog");
 const notice = document.getElementById("notice");
 const approvalsBox = document.getElementById("approvals");
+const silentBox = document.getElementById("silent");
 
 const TEMPLATE = `# A new agent. Everything not written here is denied:
 # no network, no credentials, no subagents, 30 minutes, $1.
@@ -166,6 +167,22 @@ const ANSWERS_401 = /^\/api\/(signin|signout|password|pair|logout)\b/;
 // for good. Writes are left alone: an upload may take its time.
 const READ_TIMEOUT = 60000;
 
+// heard notes whether the Control Center answered at all. The pages keep what
+// they showed last, so one line has to say that it is no longer fresh. A
+// single missed answer is not worth a line.
+let silentSince = 0;
+function heard(answered) {
+  if (answered) {
+    silentSince = 0;
+    silentBox.hidden = true;
+    return;
+  }
+  if (!silentSince) silentSince = Date.now();
+  if (Date.now() - silentSince < 3000 || !silentBox.hidden) return;
+  set(silentBox, "The Control Center does not answer. This page shows what it said until " + fmtWhenSecs(new Date(silentSince).toISOString()) + " and goes on by itself when it is back.");
+  silentBox.hidden = false;
+}
+
 async function api(method, path, body, callOpts) {
   const opts = { method, headers: { "X-HCC-Session": session }, credentials: "omit" };
   if (body !== undefined) {
@@ -181,8 +198,10 @@ async function api(method, path, body, callOpts) {
   try {
     resp = await fetch(path, opts);
   } catch (err) {
+    if (!(err && err.name === "AbortError")) heard(false);
     throw tooLong(err);
   }
+  heard(true);
   let data = null;
   try {
     data = await resp.json();
@@ -599,6 +618,7 @@ async function agentPage(harness, runner, id, tabHint) {
     // waiting word without waiting for the five-second agent poll. The poke
     // is guaranteed: a fetch in flight gets one more pass after it.
     refreshSidebar: () => shell.refreshAgents(true),
+    asksChanged: () => loadApprovals(),
     // A settled page stops its poll so a finished run is not asked about
     // twice a second; a run begun from the page, or an address walked to,
     // wakes it again through this hook, or the new run is read once and
@@ -606,7 +626,7 @@ async function agentPage(harness, runner, id, tabHint) {
     wake: () => { if (!refresh && page.root.isConnected) every(2000, tick); } },
     { harness, runner: r, id: j, tab, root });
   onPageLeave(() => page.stop());
-  liveAgent = { harness, root, setTab: page.setTab,
+  liveAgent = { harness, root, setTab: page.setTab, showsAsk: page.showsAsk,
     // resume restarts the poll the way the wake hook above does, for the
     // liveAgent branch: the address moved, route() stopped the shared
     // poller, and that branch answers before the mount path starts a new
@@ -806,8 +826,11 @@ async function loadApprovals() {
     set(approvalsBox, ...phoneApprovals(data.approvals, done));
     return;
   }
-  set(approvalsBox, ...data.approvals.map(approvalCard), ...done.map(decidedLine));
-  approvalsBox.hidden = data.approvals.length === 0;
+  // An agent's page asks its own question; the same one twice on a page
+  // reads like two.
+  const away = data.approvals.filter((a) => !(liveAgent && liveAgent.root.isConnected && liveAgent.showsAsk(a.id)));
+  set(approvalsBox, ...away.map(approvalCard), ...done.map(decidedLine));
+  approvalsBox.hidden = away.length === 0;
 }
 
 // On a phone the full approval cards would eat half of every page and

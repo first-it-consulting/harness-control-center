@@ -353,6 +353,7 @@ export function mountShell(deps, mount) {
 
   const notices = h("div", { class: "stack" },
     killBanner,
+    h("div", { id: "silent", class: "warn-box", role: "status", hidden: true }),
     h("section", { id: "approvals", "aria-live": "assertive", hidden: true }),
     h("div", { id: "notice", role: "status", "aria-live": "polite", hidden: true }));
   const view = h("main", { class: "page", id: "view", tabindex: "-1" });
@@ -513,6 +514,13 @@ export function mountShell(deps, mount) {
     busy = true;
     let d = null;
     try { d = await api("GET", "/api/agents"); last = d; } catch (err) {
+      // A missed answer empties nothing: the list stands until the next one.
+      // The line over the page says that the Control Center is silent.
+      if (last && !(err && err.status)) {
+        busy = false;
+        if (again) { again = false; refreshAgents(); }
+        return;
+      }
       last = null;
       allCount.textContent = "";
       // The fold lists agents and nothing else: when it cannot answer, it

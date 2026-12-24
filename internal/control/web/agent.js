@@ -13,7 +13,7 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, jobDot, plainState } from "./states.js";
-import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, usageTitle } from "./format.js";
+import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, jobsKept, usageTitle } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
@@ -747,8 +747,10 @@ export function agentView(deps, opts) {
       agentGone = false;
       deletedMode = false;
     } catch (err) {
-      doc = null;
+      // Only "there is none" empties the page. Any other failure says nothing
+      // about the agent, and what was read last still describes it.
       if (err && err.status === 404) {
+        doc = null;
         if (!agentGone) {
           // Deletion is the notice for an open, dirty Settings form. Once the
           // agent is gone there is nothing left to save, so do not ask about
@@ -782,7 +784,7 @@ export function agentView(deps, opts) {
     if (!chromeMounted) paintRoot();
     // A read that failed says nothing: what it said last stays on the page.
     const jd = await get(() => api("GET", "/api/jobs"), null);
-    if (jd) lastJobs = jd.jobs || [];
+    if (jd) lastJobs = jobsKept(lastJobs, jd);
     const jobs = lastJobs;
     const mine = jobs.filter((j) => j.harness === harness);
     const allR = await get(() => api("GET", "/api/runners"), null);
@@ -1667,7 +1669,7 @@ export function agentView(deps, opts) {
     }
   }
 
-  let lastAsks = [], lastDecisions = [];
+  let lastAsks = [], lastDecisions = [], askedKey = "";
   async function loadAsks(j) {
     if (!j) {
       asks.replaceChildren();
@@ -1684,7 +1686,11 @@ export function agentView(deps, opts) {
     const done = lastDecisions
       .filter((a) => a.jobId === j.id && a.runner === j.runner)
       .slice(-3).reverse();
+    const key = mine.map((a) => a.id).join();
     asks.replaceChildren(...mine.map((a) => askCard(a)), ...done.map(decidedRow));
+    // The strip over every page leaves out what this page shows itself.
+    if (key !== askedKey && deps.asksChanged) deps.asksChanged();
+    askedKey = key;
   }
 
   function askCard(a) {
@@ -1699,7 +1705,7 @@ export function agentView(deps, opts) {
         fail(err);
       }
     };
-    return h("div", { class: "approval" },
+    return h("div", { class: "approval", "data-ask": a.id },
       h("h2", {}, "It asks to: ", (a.actions || []).join(", ")),
       h("p", {}, h("code", {}, a.method + " " + a.host + a.path)),
       a.details && a.details.length > 0 && h("ul", {}, a.details.map((d) => h("li", {}, h("code", {}, d)))),
@@ -1764,5 +1770,8 @@ export function agentView(deps, opts) {
     clearActivity();
   }
 
-  return { root, load, settled, setTab, stop: stopPage };
+  // showsAsk says whether this page has the approval on screen itself.
+  const showsAsk = (id) => [...asks.children].some((c) => c.getAttribute("data-ask") === id && c.getClientRects().length > 0);
+
+  return { root, load, settled, setTab, stop: stopPage, showsAsk };
 }
