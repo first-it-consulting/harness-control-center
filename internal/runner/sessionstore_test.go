@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -222,6 +223,62 @@ func TestSessionWriterForgetsAndSurvivesErrors(t *testing.T) {
 	w.add("b", []byte("late\n"))
 	if ss.HasSession("a") || string(ss.data["b"]) != "y\n" {
 		t.Errorf("stored %q", ss.data)
+	}
+}
+
+// A full disk delays a conversation; it must not cost a part of it.
+func TestSessionWriterKeepsWhatTheDiskRefused(t *testing.T) {
+	ss := &memSessions{data: map[string][]byte{}, err: errors.New("disk full")}
+	w := newSessionWriter(ss, slog.New(slog.DiscardHandler))
+	w.add("a", []byte("1\n"))
+	for tries := 0; ; tries++ {
+		w.mu.Lock()
+		refused := w.failed["a"]
+		w.mu.Unlock()
+		if refused {
+			break
+		}
+		if tries > 500 {
+			t.Fatal("nothing was written")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.add("a", []byte("2\n"))
+	ss.mu.Lock()
+	ss.err = nil
+	ss.mu.Unlock()
+	w.close(5 * time.Second)
+	if string(ss.data["a"]) != "1\n2\n" {
+		t.Errorf("stored %q", ss.data)
+	}
+}
+
+// Lines of a job whose directory is gone are not kept for ever, and a disk
+// that stays full does not hold the shutdown.
+func TestSessionWriterGivesUp(t *testing.T) {
+	for _, err := range []error{fs.ErrNotExist, errors.New("disk full")} {
+		w := newSessionWriter(&memSessions{data: map[string][]byte{}, err: err}, slog.New(slog.DiscardHandler))
+		w.add("a", []byte("1\n"))
+		start := time.Now()
+		w.close(5 * time.Second)
+		if time.Since(start) > 3*time.Second {
+			t.Errorf("%v: the close hung", err)
+		}
+		if gone := errors.Is(err, fs.ErrNotExist); gone != (len(w.pending) == 0) {
+			t.Errorf("%v: %d jobs still wait", err, len(w.pending))
+		}
+	}
+}
+
+// An agent that prints the runner's own words has not ended the session.
+func TestSessionAgentCannotFakeTheEnd(t *testing.T) {
+	line := string(sessionLine(SessionEvent{Seq: 1, Kind: EventText, Author: AuthorAgent, Text: stoppedNotice}))
+	ss := &memSessions{data: map[string][]byte{"job-a": []byte(line)}}
+	r, _ := storedRunner(t, newMemStore(Job{ID: "job-a", Harness: "a", State: StateWaiting, Created: time.Now(), Session: true}), ss)
+	defer shutdown(t, r)
+	evs, err := r.SessionEvents("job-a", 0)
+	if err != nil || texts(evs) != stoppedNotice+"|"+restartedNotice {
+		t.Errorf("conversation %q, err %v", texts(evs), err)
 	}
 }
 

@@ -3,6 +3,8 @@ package runner
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"sync"
 	"time"
@@ -79,14 +81,20 @@ func closeStoredSession(st SessionStore, id string, now time.Time) error {
 	evs, _ := ParseSession(data)
 	var last int64
 	if len(evs) > 0 {
-		if evs[len(evs)-1].Text == stoppedNotice {
-			return nil // it was told already, on the way down
+		e := evs[len(evs)-1]
+		// It was told already, on the way down - by the runner: an agent can
+		// print the same words.
+		if e.Kind == EventNotice && e.Author == AuthorSystem && e.Text == stoppedNotice {
+			return nil
 		}
-		last = evs[len(evs)-1].Seq
+		last = e.Seq
 	}
 	return st.AppendSession(id, sessionLine(SessionEvent{Seq: last + 1, At: now,
 		Kind: EventNotice, Author: AuthorSystem, Text: restartedNotice}))
 }
+
+// sessionRetry is how long lines wait after the disk refused them.
+const sessionRetry = 2 * time.Second
 
 // sessionWriter stores conversations from one goroutine, so a slow disk
 // never holds the runner's lock. What waits is bounded by the logs' own cap.
@@ -132,17 +140,22 @@ func (w *sessionWriter) signal() {
 func (w *sessionWriter) run() {
 	defer close(w.done)
 	for range w.wake {
-		w.flush()
 		w.mu.Lock()
-		end := w.closed && len(w.pending) == 0
+		last := w.closed // nothing is added any more: this flush sees it all
 		w.mu.Unlock()
-		if end {
+		if w.flush() && !last {
+			time.AfterFunc(sessionRetry, w.signal)
+		}
+		if last {
 			return
 		}
 	}
 }
 
-func (w *sessionWriter) flush() {
+// flush writes what waits. A batch the disk refused stays first in line, so
+// a full disk delays a conversation instead of dropping a part of it; retry
+// says that there is one. Lines of a job that is gone have no place to go.
+func (w *sessionWriter) flush() (retry bool) {
 	w.ioMu.Lock()
 	defer w.ioMu.Unlock()
 	w.mu.Lock()
@@ -153,14 +166,22 @@ func (w *sessionWriter) flush() {
 		err := w.st.AppendSession(id, lines)
 		w.mu.Lock()
 		first := err != nil && !w.failed[id]
-		if first {
+		switch {
+		case err == nil:
+			delete(w.failed, id)
+		case errors.Is(err, fs.ErrNotExist):
 			w.failed[id] = true
+		default:
+			w.failed[id] = true
+			w.pending[id] = append(lines, w.pending[id]...)
+			retry = true
 		}
 		w.mu.Unlock()
 		if first {
 			w.log.Error("session conversation not stored", "job", id, "err", err)
 		}
 	}
+	return retry
 }
 
 // forget drops what still waits for jobs that are being deleted, and

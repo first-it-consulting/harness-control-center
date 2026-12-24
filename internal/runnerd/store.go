@@ -130,7 +130,8 @@ func (s *FileStore) sessionPath(id string) (string, error) {
 // AppendSession implements runner.SessionStore. It never creates the job's
 // directory: a job that was deleted must not come back as a stray file. A
 // line the previous process left half written is ended first, so it costs
-// itself and not the line after it.
+// itself and not the line after it. Lines written only in part (a full disk)
+// are taken back: the caller tries again.
 func (s *FileStore) AppendSession(id string, lines []byte) error {
 	p, err := s.sessionPath(id)
 	if err != nil {
@@ -154,7 +155,9 @@ func (s *FileStore) AppendSession(id string, lines []byte) error {
 				lines = append([]byte("\n"), lines...)
 			}
 		}
-		_, err = f.Write(lines)
+		if _, err = f.Write(lines); err != nil {
+			err = errors.Join(err, f.Truncate(fi.Size()))
+		}
 		return err
 	}()
 	return errors.Join(err, f.Close())
