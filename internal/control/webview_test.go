@@ -6442,7 +6442,8 @@ func TestHarnessVersionsFollowsThroughASilentRunner(t *testing.T) {
 // The catalogue has no word from a runner that went down right after its build:
 // its rows stay, for as long as it is silent.
 func TestHarnessVersionsKeepsASilentRunnersRows(t *testing.T) {
-	body := strings.Replace(harnessVersionsBlipBody[:strings.Index(harnessVersionsBlipBody, `if (!hasText(versions, "building"))`)],
+	head, _, _ := strings.Cut(harnessVersionsBlipBody, `if (!hasText(versions, "building"))`)
+	body := strings.Replace(head,
 		"let reads = 0", "const later = globalThis.setTimeout; globalThis.setTimeout = (f, ms) => later(f, ms >= 1000 ? 1 : ms);\nlet down = false, reads = 0", 1)
 	body = strings.Replace(body, "const api = async (method, path) => {", `const api = async (method, path) => {
   if (down && path === "/api/runners") { reads++; return [{ name: "box", error: "not answering" }]; }
