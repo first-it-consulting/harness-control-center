@@ -1076,7 +1076,11 @@ step("activity", async () => {
   // What was just done stands on the Activity page in words, without a reload,
   // and nothing typed into a prompt does.
   const bad = [], mark = "PROMPT-" + Date.now();
+  // Come from the foot of a long page: the next one starts at its top.
+  await goto("#/account-preferences", 2000);
+  await evalJS("document.scrollingElement.scrollTop = 99999; true");
   await goto("#/activity", 2500);
+  if (await evalJS("document.scrollingElement.scrollTop > 0")) bad.push("the page opens scrolled down");
   await evalJS("window.__handoverMark = 1; true");
   await putAgent("handover-activity", { prompt: "Say " + mark });
   const main = () => visibleText("main");
@@ -1138,11 +1142,15 @@ step("missed-reads", async () => {
   // showed stays, and it goes on by itself afterwards.
   const bad = [], agent = (await jobsOf("handover-plain")).length ? "handover-plain" : "";
   if (!agent) return { verdict: "SKIPPED", detail: "needs a run of handover-plain (run-plain)" };
-  const pages = [["#/", agent], ["#/agents", agent], ["#/runs", agent], ["#/agent/" + agent, "finished"], ["#/agent/" + agent + "/runs", "finished"],
-    ["#/runners", RUNNER], ["#/runner/" + RUNNER, RUNNER], ["#/dashboard", RUNNER], ["#/activity", agent], ["#/harnesses/claude-code/versions", RUNNER]];
+  // Home and the activity list show the newest only: their own first entry it is.
+  const first = { "#/": ".home-recent-list a", "#/activity": ".activity-what span" };
+  const pages = [["#/", ""], ["#/agents", agent], ["#/runs", agent], ["#/agent/" + agent, "finished"], ["#/agent/" + agent + "/runs", "finished"],
+    ["#/runners", RUNNER], ["#/runner/" + RUNNER, RUNNER], ["#/dashboard", RUNNER], ["#/activity", ""], ["#/harnesses/claude-code/versions", RUNNER]];
   const files = [];
-  for (const [at, want] of pages) {
+  for (const [at, given] of pages) {
     await goto(at, 3500);
+    const want = given || (await until(() => evalJS(`(document.querySelector(${JSON.stringify(first[at])}) || {}).textContent || ""`), 8000));
+    if (!want) { bad.push(at + ": shows no entry to begin with"); continue; }
     const has = async () => (await visibleText("main")).includes(want);
     if (!(await until(has, 8000))) { bad.push(at + ": does not show " + want + " to begin with"); continue; }
     const rows = () => evalJS(`[...document.querySelectorAll("main tbody tr")].filter((e) => e.getClientRects().length).length`);

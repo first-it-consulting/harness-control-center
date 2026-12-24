@@ -205,9 +205,10 @@ async function api(method, path, body, callOpts) {
   try {
     data = await resp.json();
   } catch (err) {
-    // Headers alone are no answer: a body that never comes is silence too.
-    if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
-      if (err.name === "TimeoutError") heard(false);
+    // Headers alone are no answer: a body that never comes, or breaks off, is
+    // silence too. A body that is there and is no JSON is an answer.
+    if (!(err instanceof SyntaxError)) {
+      if (!(err && err.name === "AbortError")) heard(false);
       throw tooLong(err);
     }
     data = null;
@@ -406,7 +407,16 @@ async function removeDevice() {
 
 let refresh = null; // the current view's timer
 
+// visit counts the addresses walked to; lastPage is the page (not the tab) of
+// the last one.
+let visit = 0, lastPage = "";
+
 function route() {
+  // A page reads before it draws. When the person has gone on meanwhile, it
+  // neither draws over the next page nor starts its poll there.
+  const mine = ++visit, here = () => mine === visit && !signedOut;
+  const pageShow = (...c) => { if (here()) show(...c); };
+  const pageEvery = (ms, fn) => { if (here()) every(ms, fn); };
   if (refresh) {
     clearInterval(refresh);
     refresh = null;
@@ -430,41 +440,45 @@ function route() {
   shell.setActiveNav(parts[0]);
   shell.setOpen(false);
   shell.setBreadcrumb(crumbFor(parts));
+  // A new page starts at its top, not where the last one was scrolled to.
+  const page = parts.slice(0, 2).join("/");
+  if (page !== lastPage) window.scrollTo(0, 0);
+  lastPage = page;
   resolveRoute(location.hash, {
     redirect: (hash) => location.replace(hash),
     home: () => homePage(),
     agents: () => agentsPage(),
-    runs: (f, r) => jobsView({ h, api, set, show, fail, every, fmtWhen, fmtDuration, fmtUsage, listTime, listTimeTip, plural, say }, f, r),
-    usage: () => dashboardView({ h, api, set, show, every, fail, fmtTime, fmtWhen, fmtDuration, say, remote: deviceName !== null, localPanel: deviceName ? null : localPanel }),
+    runs: (f, r) => jobsView({ h, api, set, show: pageShow, fail, every: pageEvery, fmtWhen, fmtDuration, fmtUsage, listTime, listTimeTip, plural, say }, f, r),
+    usage: () => dashboardView({ h, api, set, show: pageShow, every: pageEvery, fail, fmtTime, fmtWhen, fmtDuration, say, remote: deviceName !== null, localPanel: deviceName ? null : localPanel }),
     // The log names every agent, host and device: it is read on the computer
     // only, and the listener refuses it to a paired device as well.
-    activity: () => (deviceName ? notFoundView() : activityView({ h, api, set, show, every })),
+    activity: () => (deviceName ? notFoundView() : activityView({ h, api, set, show: pageShow, every: pageEvery })),
     agent: (r, j, s, t) => agentPage(r, j, s, t),
     job: (r, j) => redirectToAgent(r, j),
     harness: (n) => harnessView(n),
-    runners: () => runnersView({ h, api, say, fail, show, set, every, updateTo, hasUpdateButton, deviceName }),
-    runner: (n, t) => runnerView({ h, api, say, fail, show, set, every, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName }, n, t),
+    runners: () => runnersView({ h, api, say, fail, show: pageShow, set, every: pageEvery, updateTo, hasUpdateButton, deviceName }),
+    runner: (n, t) => runnerView({ h, api, say, fail, show: pageShow, set, every: pageEvery, fmtTime, fmtWhen, ask, plural, fmtBytes, fmtDuration, deviceName }, n, t),
     credentials: (n) => (deviceName ? deviceSetupPage("Secrets & variables", "/api/credentials", (x) => x.scheme ? x.scheme + (x.hosts && x.hosts.length ? " · " + x.hosts.join(", ") : "") : "held on the runners")
-      : credentialsView({ h, api, set, show, fail, say, badge }, n)),
+      : credentialsView({ h, api, set, show: pageShow, fail, say, badge }, n)),
     models: () => (deviceName ? deviceSetupPage("Models", "/api/providers", (x) => x.url || "")
-      : modelsView({ h, api, set, show, fail, say, badge })),
+      : modelsView({ h, api, set, show: pageShow, fail, say, badge })),
     mcpServers: () => (deviceName ? deviceSetupPage("MCP servers", "/api/mcp-servers", (x) => x.url || x.command || x.plugin || "")
-      : mcpServersView({ h, api, set, show, fail, say })),
+      : mcpServersView({ h, api, set, show: pageShow, fail, say })),
     mcpServer: (n, t) => (deviceName ? deviceSetupPage("MCP servers", "/api/mcp-servers", (x) => x.url || x.command || x.plugin || "")
-      : mcpServerPage({ h, api, set, show, fail, say, fmtWhen }, n, t)),
+      : mcpServerPage({ h, api, set, show: pageShow, fail, say, fmtWhen }, n, t)),
     harnesses: (n, t) => (n
-      ? harnessPage({ h, api, set, show, fail, say, deviceName, crumb: (label) => shell.setBreadcrumb([{ label: "Setup" }, { label: "Harnesses", href: "#/harnesses" }, { label }]) }, n, t)
-      : harnessesView({ h, api, set, show, fail, say, deviceName })),
+      ? harnessPage({ h, api, set, show: pageShow, fail, say, deviceName, crumb: (label) => shell.setBreadcrumb([{ label: "Setup" }, { label: "Harnesses", href: "#/harnesses" }, { label }]) }, n, t)
+      : harnessesView({ h, api, set, show: pageShow, fail, say, deviceName })),
     network: () => (deviceName ? deviceSetupPage("Network", "/api/policies", (x) => ((x.hosts || x.egress || []).map((r) => r.host || String(r)).join(", ")))
-      : networkView({ h, api, set, show, fail, say, badge })),
-    tools: (t) => toolsView({ h, api, set, show, fail, every, plural, deviceName }, t),
-    schedules: () => schedulesView({ h, api, set, show, fail, say, every, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
+      : networkView({ h, api, set, show: pageShow, fail, say, badge })),
+    tools: (t) => toolsView({ h, api, set, show: pageShow, fail, every: pageEvery, plural, deviceName }, t),
+    schedules: () => schedulesView({ h, api, set, show: pageShow, fail, say, every: pageEvery, fmtWhen, fmtWhenSecs, listTime, listTimeTip, plural }),
     sessions: (r, j) => redirectToAgent(r, j),
-    devices: (t) => devicesView({ h, api, set, show, fail, say, deviceName }, t),
-    preferences: () => preferencesView({ h, api, set, show, fail, say, deviceName }),
+    devices: (t) => devicesView({ h, api, set, show: pageShow, fail, say, deviceName }, t),
+    preferences: () => preferencesView({ h, api, set, show: pageShow, fail, say, deviceName }),
     settings: () => settingsView(),
     signinSettings: () => signinSettingsView({
-      h, api, set, show, fail, say,
+      h, api, set, show: pageShow, fail, say,
       onSignedOut: () => { forgetSession(); signedOut = true; showSignin(); },
     }),
     notFound: notFoundView,
@@ -472,7 +486,11 @@ function route() {
   (bare ? bareView : view).focus();
 }
 
+// every starts the page's one poll. A page that was still loading when the
+// sign-in ended, or when the person went on, must not start one afterwards.
 function every(ms, fn) {
+  if (signedOut) return;
+  if (refresh) clearInterval(refresh);
   refresh = setInterval(() => {
     if (!document.hidden) fn();
   }, ms);

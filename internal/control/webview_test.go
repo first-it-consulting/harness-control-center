@@ -6444,16 +6444,23 @@ func TestHarnessVersionsFollowsThroughASilentRunner(t *testing.T) {
 func TestHarnessVersionsKeepsASilentRunnersRows(t *testing.T) {
 	head, _, _ := strings.Cut(harnessVersionsBlipBody, `if (!hasText(versions, "building"))`)
 	body := strings.Replace(head,
-		"let reads = 0", "const later = globalThis.setTimeout; globalThis.setTimeout = (f, ms) => later(f, ms >= 1000 ? 1 : ms);\nlet removed = false, down = false, reads = 0", 1)
+		"let reads = 0", "const later = globalThis.setTimeout; globalThis.setTimeout = (f, ms) => later(f, ms >= 1000 ? 1 : ms);\nlet noList = false, failed = 0, removed = false, down = false, reads = 0", 1)
 	body = strings.Replace(body, "const api = async (method, path) => {", `const api = async (method, path) => {
   if (removed && path === "/api/runners") { reads++; return []; }
   if (down && path === "/api/runners") { reads++; return [{ name: "box", error: "not answering" }]; }
+  if (noList && path === "/api/harness-catalog") { failed++; throw new Error("not answering"); }
+  if (noList && path === "/api/runners") { reads++; return [{ name: "box", status: { target: "local", harnessUpdates: { "claude-code-wolfi": { state: "ready", at: new Date().toISOString() } } } }]; }
   if (down && path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", agents: [], versions: [] }] };
   if (path === "/api/runners" && reads === 1) { reads++; down = true; return [{ name: "box", status: { target: "local", harnessUpdates: { "claude-code-wolfi": { state: "ready", at: new Date().toISOString() } } } }]; }`, 1)
 	runViewTest(t, body+`
 for (let i = 0; i < 200 && reads < 30; i++) await new Promise((r) => later(r, 20));
 if (reads < 30) throw new Error("the page stopped asking after " + reads + " reads");
 if (!hasText(versions, "Wolfi") || hasText(versions, "No runner reports")) throw new Error("rows of a silent runner are gone: " + versions.textContent);
+// The runner is back, the catalogue does not come: that denies no row.
+noList = true;
+for (let i = 0; i < 200 && failed < 25; i++) await new Promise((r) => later(r, 20));
+if (failed < 25 || !hasText(versions, "Wolfi")) throw new Error("a missing catalogue took a row, after " + failed + " tries: " + versions.textContent);
+noList = false;
 // Removed, it is gone, and nothing waits for it any more.
 removed = true;
 for (let i = 0; i < 200 && !hasText(versions, "No runner reports"); i++) await new Promise((r) => later(r, 20));

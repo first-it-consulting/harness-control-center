@@ -967,8 +967,9 @@ export async function harnessPage(ui, name, tab0) {
           const have = now ? now.versions || [] : hs.versions || [];
           const missing = waited.filter((v) => (!v.adding || (updateNow(v) || {}).state === "ready") &&
             !have.some((x) => x.runner === v.runner && x.image === v.image));
-          // The rows of a silent runner stay until it is back.
-          const denied = missing.filter((v) => !silent(v.runner));
+          // The rows of a silent runner stay until it is back, and a catalogue
+          // that did not come says nothing about any of them.
+          const denied = list ? missing.filter((v) => !silent(v.runner)) : [];
           page.asked = denied.length ? (page.asked || 0) + 1 : 0;
           if (page.asked >= 10) {
             page.asked = 0;
