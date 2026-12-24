@@ -1404,7 +1404,10 @@ export function agentView(deps, opts) {
         h("div", { class: "agent-bar" }, fill),
         h("small", { class: "muted" }, [
           maxCost
-            ? moneyFixed((j && j.usage && j.usage.costKnown) ? j.usage.costUSD : 0) + " of " + moneyFixed(maxCost)
+            // A model without a known price has a cost nobody knows; "$0.00"
+            // would say the run was free.
+            ? (measured + unmeasured > 0 && !j.usage.costKnown ? "cost not known, limit " + moneyFixed(maxCost)
+              : moneyFixed((j && j.usage && j.usage.costUSD) || 0) + " of " + moneyFixed(maxCost))
             : hasCheck ? "no spend limit written in the agent" : "spend limit not known",
           hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
         ].filter(Boolean).join(" · "))),
@@ -1546,12 +1549,17 @@ export function agentView(deps, opts) {
     // and the prompt alone once passed for its conversation - the page showed
     // the question and never the answer.
     const streamed = stream.length > 0;
-    if (prompt) stream.unshift({ kind: "text", author: "user", text: prompt });
-    if (stream.length || answer !== null) {
+    if (prompt) {
+      // Under its own heading: a run without an answer once showed the
+      // question under "Answer".
+      kids.push(h("h2", {}, "Prompt"),
+        h("div", { class: "agent-asked" }, ...streamRows(h, [{ kind: "text", author: "user", text: prompt }])));
+    }
+    if (prompt || streamed || answer !== null) {
       // What the agent said, then what it made, then the machine noise - in
       // that order, because that is the order a person wants it in.
       kids.push(h("h2", {}, "Answer"));
-      if (stream.length) kids.push(h("div", { class: "agent-answer" }, ...streamRows(h, stream)));
+      if (streamed) kids.push(h("div", { class: "agent-answer" }, ...streamRows(h, stream)));
       if (!streamed) {
         kids.push(stoppedEarly && (j.limit === "turns" || !answer) ? h("p", { class: "muted agent-noanswer" }, "The run was stopped before it gave an answer.")
           : answer ? h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer))

@@ -675,6 +675,9 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 		for i, ref := range cfg.Runners {
 			views[i].RunnerRef = ref
 			views[i].LastContact = s.lastSeen(ref.Name)
+			// The Control Center's own knowledge, no runner is asked: a page
+			// opened during an update has to know that one is going on.
+			views[i].Installing = s.installing(ref.Name)
 		}
 		writeJSON(w, http.StatusOK, views)
 		return

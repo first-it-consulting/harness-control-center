@@ -1015,6 +1015,18 @@ func TestRunnerOneByOne(t *testing.T) {
 		len(list) != 2 || list[0].Name != "up" || list[0].Status != nil || list[1].Error != "" {
 		t.Errorf("list only: %d %+v", code, list)
 	}
+	// The quick list knows of an update that is going on: a page opened
+	// during one offered it again, and the refusal read as a failed update.
+	ts.s.installs.mu.Lock()
+	ts.s.installs.states["down"] = &runnerInstallState{Running: true, Log: []string{"== image"}}
+	ts.s.installs.mu.Unlock()
+	list = nil
+	if ts.do(http.MethodGet, "/api/runners?status=false", nil, &list); len(list) != 2 || list[0].Installing != nil || list[1].Installing == nil || list[1].Installing.Step != "== image" {
+		t.Errorf("list during an update: %+v", list)
+	}
+	ts.s.installs.mu.Lock()
+	delete(ts.s.installs.states, "down")
+	ts.s.installs.mu.Unlock()
 	var up, down RunnerView
 	if code := ts.do(http.MethodGet, "/api/runners/up", nil, &up); code != http.StatusOK || up.Status == nil || up.Status.Target != "local" || up.Error != "" {
 		t.Errorf("up: %d %+v", code, up)

@@ -127,8 +127,9 @@ const stateOf = (statuses, ref) => ({ ref, st: (statuses.get(ref.name) || {}).st
 // that was stopped, or the two quiet words while the page is still asking.
 function problemOf(s) {
   if (!s.v) return ["checking…", "mute"];
-  if (s.ref.installing) return ["installing…", "mute"];
-  if (!s.st) return ["not answering", "bad"];
+  // An update leaves the old runner at work until its last step, so only one
+  // that does not answer is described by the install alone.
+  if (!s.st) return s.ref.installing ? ["installing…", "mute"] : ["not answering", "bad"];
   // A stopped runner wears the red, not the mute grey: it was stopped by
   // a decision, and the decision is still in force until someone undoes
   // it. The words name the decision ("stopped by Stop all"), so the pill
@@ -147,8 +148,8 @@ function problemOf(s) {
 
 const dotOf = (s) => {
   const p = problemOf(s);
-  if (!s.v || s.ref.installing) return "n";
-  if (!s.st) return "r";
+  if (!s.v) return "n";
+  if (!s.st) return s.ref.installing ? "n" : "r";
   if (s.st.killed) return "r";
   if (p) return "y";
   return "g";
@@ -159,8 +160,7 @@ const dotOf = (s) => {
 // stopped by a person and is not a problem.
 const isProblem = (s) => {
   if (!s.v) return false;
-  if (s.ref.installing) return false;
-  if (!s.st) return true;
+  if (!s.st) return !s.ref.installing;
   return s.st.queued > 0 || (Boolean(s.st.maxConcurrent) && s.st.running >= s.st.maxConcurrent);
 };
 
@@ -171,8 +171,7 @@ const isProblem = (s) => {
 // rank.
 const sev = (s) => {
   if (!s.v) return 9; // still being asked: nowhere near the top
-  if (s.ref.installing) return 3;
-  if (!s.st) return 0;
+  if (!s.st) return s.ref.installing ? 3 : 0;
   if (s.st.killed) return 2;
   if (s.st.queued > 0 || (Boolean(s.st.maxConcurrent) && s.st.running >= s.st.maxConcurrent)) return 1;
   return 4;
@@ -469,6 +468,13 @@ export function shortStep(line) {
   return s.length > 44 ? s.slice(0, 43).trimEnd() + "…" : s;
 }
 
+// upd is this tab's memory of the updates it follows: name → { phase:
+// "updating" | "done" | "failed", reason }. The Control Center knows an update
+// is running - the ref wears installing while one does - but the list does not
+// carry how one ended. It outlives the page, so an update that is followed
+// already is not followed twice when the person comes back to the list.
+const upd = new Map();
+
 // runnersView renders the Runners list. deps come in as ui:
 // { h, api, say, fail, show, set, badge, every, updateTo, hasUpdateButton,
 //   deviceName }.
@@ -555,11 +561,6 @@ export async function runnersView(ui) {
     return updateTo(v) || v.localUpdate;
   };
 
-  // The pill's own memory of the updates this page started. The Control
-  // Center knows an update is running - the ref wears installing while one
-  // does - but a failed attempt leaves no record there, so the failure is
-  // the page's own news until the next attempt answers.
-  const upd = new Map(); // name → { phase: "updating" | "done" | "failed", reason }
   const phaseOf = (s) => {
     if (s.ref.installing) return "updating";
     const m = upd.get(s.ref.name);
@@ -600,6 +601,26 @@ export async function runnersView(ui) {
     return now ? new Error("the update ended, but " + name + " still runs " + now) : null;
   };
 
+  // runsAlready says whether the runner itself is being installed or updated
+  // now. The update of one image is another thing: it brings no new runner.
+  const runsAlready = async (name) => {
+    const st = await api("GET", "/api/runners/" + encodeURIComponent(name) + "/install").catch(() => null);
+    return Boolean(st && st.running && !st.image);
+  };
+
+  // adopt follows an update this tab did not start: one from before the page
+  // was opened again, or from another window. Without it nobody hears how it
+  // ended.
+  const adopt = async (ref) => {
+    const name = ref.name;
+    upd.set(name, { phase: "updating", reason: "" });
+    const to = installable && installable.version;
+    const up = to && to !== "unknown" ? to : "";
+    let err = await followUpdate(name, false);
+    if (!err && up) err = await stillOld(name, up);
+    ended(name, up, err);
+  };
+
   // The pill's click: the same two endpoints the runner page's update takes,
   // with the guard in front - a runner with jobs running asks before it is
   // restarted - and the pill wearing what happens while it runs.
@@ -629,7 +650,9 @@ export async function runnersView(ui) {
       }
       else await api("POST", pathForInstall(r), { target: st ? st.target : "server:" + name, confirmed: true });
     } catch (e) {
-      err = e;
+      // Refused because one is running already is not a failed update: it is
+      // the update the person wants, so it is followed.
+      err = !local && (await runsAlready(name)) ? null : e;
     }
     if (!err) err = await followUpdate(name, local);
     // It ended without an error; what the runner says it is now is the proof.
@@ -643,12 +666,17 @@ export async function runnersView(ui) {
       installRunner(ui, r, up, load);
       return;
     }
+    ended(name, up, err);
+  };
+
+  // ended says how an attempt went, on the pill and in a notice.
+  const ended = (name, up, err) => {
     if (err) {
-      upd.set(name, { phase: "failed", reason: (err && err.message) || String(err) });
-      say("Update of " + name + " failed: " + ((err && err.message) || err));
+      upd.set(name, { phase: "failed", reason: err.message || String(err) });
+      say("Update of " + name + " failed: " + (err.message || err));
     } else {
       upd.set(name, { phase: "done", reason: "" });
-      say("Updated " + name + " to " + up + ".");
+      say("Updated " + name + (up ? " to " + up : "") + ".");
     }
     paint();
     load();
@@ -798,9 +826,10 @@ export async function runnersView(ui) {
         render: (s) => {
           // A finished update wears nothing from the moment it finishes; the
           // memory goes once the runner answers with the new version and
-          // there is no update left to wear.
+          // there is no update left to wear. A failure goes with it: there
+          // is nothing left to try again.
           const m = upd.get(s.ref.name);
-          if (m && m.phase === "done" && !updOf(s)) upd.delete(s.ref.name);
+          if (m && m.phase !== "updating" && s.st && !updOf(s)) upd.delete(s.ref.name);
           const up = updOf(s);
           const v = s.st && s.st.version;
           // An empty cell wears the em dash in the cell's own font, as
@@ -899,6 +928,11 @@ export async function runnersView(ui) {
     const parts = local && localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
     const arranged = arrangeRunners(runners, local, parts && parts.ready);
     allRefs = arranged.runners;
+    if (!deviceName) {
+      for (const ref of allRefs) {
+        if (ref.installing && ref.ssh && (upd.get(ref.name) || {}).phase !== "updating") adopt(ref);
+      }
+    }
     // Follow a running setup step by step; stop when the page is gone.
     if (parts && parts.running) setTimeout(() => load(), 1000);
     set(setupSlot, arranged.setup && h("div", { class: "card local" }, h("h3", {}, "This Mac"), ...parts.body));

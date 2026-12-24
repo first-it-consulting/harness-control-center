@@ -1195,10 +1195,11 @@ if (!conv.includes("Write")) throw new Error("the tool's name is missing: " + co
 if (!conv.includes("File created.")) throw new Error("the tool's result is missing: " + conv.slice(0, 300));
 // The run's own prompt is the first message, ahead of the agent's words,
 // wearing the live view's face for the person's words.
-const pi = conv.indexOf("Write me poem in german");
-const ai = conv.indexOf("I will write the poem.");
-if (pi < 0) throw new Error("the record view misses the run's prompt: " + conv.slice(0, 300));
-if (pi > ai) throw new Error("the prompt is not the first message: " + conv.slice(0, 300));
+const pi = whole.indexOf("Write me poem in german");
+const ai = whole.indexOf("I will write the poem.");
+if (conv.includes("Write me poem in german")) throw new Error("the question stands under Answer: " + conv.slice(0, 300));
+if (pi < 0) throw new Error("the record view misses the run's prompt: " + whole.slice(0, 300));
+if (pi > ai) throw new Error("the prompt is not the first message: " + whole.slice(0, 300));
 const who = root.querySelector(".session-who");
 if (!who || (who.textContent || "").trim() !== "You") {
   throw new Error("the prompt row wears no You label");

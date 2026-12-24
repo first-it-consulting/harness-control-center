@@ -30,10 +30,13 @@ const show = async (job, text) => {
     { harness: "a", root }).load();
   // The log repeats the console: only what stands before it is the answer.
   const all = root.textContent;
-  return all.slice(all.indexOf("Answer"), all.indexOf("Technical log"));
+  return all.slice(all.indexOf("Prompt"), all.indexOf("Technical log"));
 };
 const has = (what, got, ...want) => { for (const w of want) if (!got.includes(w)) throw new Error(what + " lacks " + JSON.stringify(w) + ": " + got); };
 const plain = (s, exit) => "HCC-GUEST-UP\nHCC-RESULT-BEGIN\nHCC-STDERR noise\n" + s + "HCC-RESULT-END exit=" + exit + "\n";
+const cut = await show({ state: "cancelled" }, "HCC-GUEST-UP\n");
+has("a stopped run", cut.slice(cut.indexOf("Answer")), "The run was stopped before it gave an answer.");
+if (cut.slice(cut.indexOf("Answer")).includes("17 plus 25")) throw new Error("the question stands under Answer: " + cut);
 has("a finished run", await show({ state: "succeeded" }, plain("The sum is **42**.\n", 0)), "What is 17 plus 25?", "The sum is", "42");
 has("a failed run", await show({ state: "failed", error: "agent exited with status 1" }, plain("Failed to authenticate. API Error: 401\n", 1)), "Failed to authenticate");
 has("an empty run", await show({ state: "succeeded" }, plain("", 0)), "The agent printed nothing.");
