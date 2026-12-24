@@ -492,7 +492,7 @@ function every(ms, fn) {
   if (signedOut) return;
   if (refresh) clearInterval(refresh);
   refresh = setInterval(() => {
-    if (!document.hidden) fn();
+    if (!document.hidden && !signedOut) fn();
   }, ms);
 }
 

@@ -18780,3 +18780,36 @@ eq(noRuns({ errors: { b: "down" } }, "none"), "No runs to show: b did not answer
 console.log("OK");
 `, map[string]string{"FORMAT_JS": "format.js"})
 }
+
+// Signed out by whatever way, a page's poll asks nothing, and a page that comes
+// too late starts none. app.js cannot be imported, so every is taken verbatim.
+func TestPollRestsWhenSignedOut(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(app), "\nfunction every(ms, fn) {")
+	body, _, ok2 := strings.Cut(rest, "\n}\n")
+	if !ok || !ok2 {
+		t.Fatal("app.js no longer holds every")
+	}
+	runViewTest(t, `
+let signedOut = false, refresh = null, n = 0, old = 0;
+document.hidden = false;
+function every(ms, fn) {`+body+`
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+every(5, () => old++);
+every(5, () => n++);
+await wait(60);
+if (old !== 0 || n === 0) throw new Error("the page before polls on: " + old + ", " + n);
+signedOut = true;
+const at = n;
+await wait(60);
+if (n !== at) throw new Error("a poll asks behind the sign-in card");
+clearInterval(refresh); refresh = null;
+every(5, () => n++);
+if (refresh !== null) throw new Error("a late page starts a poll signed out");
+console.log("OK");
+`, nil)
+}
