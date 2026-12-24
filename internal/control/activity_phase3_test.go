@@ -163,3 +163,20 @@ func TestActivityFeedRunRetentionOnlyWhenKnown(t *testing.T) {
 		})
 	}
 }
+
+// The first run on a new runner: the ring begins with the run itself, a
+// moment after its start, and nothing of it is gone.
+func TestActivityFeedFirstRunOfARunnerIsWhole(t *testing.T) {
+	s, st, re := phase3Server(t)
+	at := time.Date(2026, 12, 23, 12, 0, 6, 0, time.UTC)
+	phase3RunnerEvent(st, re, "mac", activity.Event{Time: at, Source: "runner:mac", Kind: "job-state", Job: phase3Job, Runner: "mac"})
+	code, events, missing := phase3Feed(t, s, url.Values{
+		"job": {phase3Job}, "runner": {"mac"}, "start": {"2026-12-23T12:00:00Z"},
+	})
+	if code != http.StatusOK || len(events) != 1 {
+		t.Fatalf("activity feed: code=%d events=%+v", code, events)
+	}
+	if missing {
+		t.Error("the first run on a runner is said to have lost activity")
+	}
+}

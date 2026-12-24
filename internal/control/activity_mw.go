@@ -512,14 +512,13 @@ func (s *Server) activityFeed(w http.ResponseWriter, r *http.Request) {
 	// with the events it already holds rather than erasing those rows.
 	missing := false
 	if runFilter && !runStart.IsZero() {
-		if oldest, ok := s.activity.OldestReal(); ok && oldest.After(runStart) {
-			missing = true
+		// A ring that begins with the run's own first event has lost nothing
+		// of it: that is what the first run on a new runner looks like.
+		cutOff := func(oldest activity.Event, ok bool) bool {
+			own := oldest.Job == job && oldest.Runner == runner && oldest.Time.Before(runStart.Add(time.Minute))
+			return ok && oldest.Time.After(runStart) && !own
 		}
-		if !missing {
-			if oldest, ok := s.activityRunners.oldest(runner); ok && oldest.After(runStart) {
-				missing = true
-			}
-		}
+		missing = cutOff(s.activity.OldestReal()) || cutOff(s.activityRunners.oldest(runner))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"events":  evs,

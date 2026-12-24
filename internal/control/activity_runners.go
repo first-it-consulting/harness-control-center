@@ -846,17 +846,17 @@ func (re *runnerEvents) ringLen(name string) int {
 // oldest reports the first event still kept for one runner. A missing ring
 // says nothing about retention; the caller must not turn that into a claim
 // that earlier activity was lost.
-func (re *runnerEvents) oldest(name string) (time.Time, bool) {
+func (re *runnerEvents) oldest(name string) (activity.Event, bool) {
 	if re == nil {
-		return time.Time{}, false
+		return activity.Event{}, false
 	}
 	re.mu.Lock()
 	defer re.mu.Unlock()
 	ring := re.rings[name]
 	if len(ring) == 0 {
-		return time.Time{}, false
+		return activity.Event{}, false
 	}
-	return ring[0].Time, true
+	return ring[0], true
 }
 
 func (re *runnerEvents) watcherCount() int {
