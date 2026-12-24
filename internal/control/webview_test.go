@@ -1111,6 +1111,9 @@ document.body.append(root9);
 root9.isConnected ??= true;
 await agentView({ ...deps, api: async (m, p) => (p === "/api/jobs" ? { jobs: runs, errors: {} } : api(m, p)) }, { harness: "nope", root: root9 }).load();
 if (went !== "#/job/r/j2") throw new Error("a deleted agent's name leads to " + went);
+const root8 = document.createElement("div");
+await agentView({ ...deps, api: async (m, p) => (p === "/api/jobs" ? { jobs: runs, errors: {} } : p.endsWith("/jobs/j2") ? { ...runs[1], state: "succeeded" } : api(m, p)) }, { harness: "nope", runner: "r", id: "j2", root: root8 }).load();
+if (!say(root8).includes("Not known: the agent was deleted.") || say(root8).includes("no limit written")) throw new Error("a deleted agent's limits are claimed: " + say(root8));
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }

@@ -1398,12 +1398,12 @@ export function agentView(deps, opts) {
         h("div", { class: "agent-budget-top" },
           h("b", { title: usageTitle(j && j.usage) },
             numEngine(measured) + " tokens" + (unmeasured > 0 ? " + up to " + numEngine(unmeasured) + " not measured" : "")),
-          h("span", { class: "muted" }, maxTokens ? "of " + numEngine(maxTokens) : "no limit written")),
+          h("span", { class: "muted" }, maxTokens ? "of " + numEngine(maxTokens) : hasCheck ? "no limit written" : "limit not known")),
         h("div", { class: "agent-bar" }, fill),
         h("small", { class: "muted" }, [
           maxCost
             ? moneyFixed((j && j.usage && j.usage.costKnown) ? j.usage.costUSD : 0) + " of " + moneyFixed(maxCost)
-            : "no spend limit written in the agent",
+            : hasCheck ? "no spend limit written in the agent" : "spend limit not known",
           hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
         ].filter(Boolean).join(" · "))),
       card(h, "May reach",
@@ -1413,7 +1413,7 @@ export function agentView(deps, opts) {
             "It may connect to " + host.host + " on port " +
             (host.ports || [443]).join(", ") + ", and to nothing else it does not name."),
             { title: "Hosts this agent may reach", name: (x) => x.host }),
-        !hasCheck ? h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.")
+        !hasCheck ? h("p", { class: "muted" }, deletedMode ? "Not known: the agent was deleted." : "Cannot tell: the stored agent could not be read.")
           : reach.private ? h("p", { class: "muted agent-note" }, "Nothing else on the internet. May also reach your own network.") : null),
       card(h, "Tools in the sandbox",
         toolsFromConsole(consoleText.textContent).length
