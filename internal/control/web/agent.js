@@ -496,6 +496,7 @@ export function agentView(deps, opts) {
   const openSlot = h("div", {});
   const deletedNote = h("div", { class: "agent-deleted-note", "aria-live": "polite" });
   const oldRunnerNote = h("div", {});
+  const endedSlot = h("div", {});
   const tabBar = h("div", { class: "agent-tabs" });
   const asks = h("div", { class: "agent-asks" });
   // One panel per tab; the one that shows is the one not hidden.
@@ -576,7 +577,7 @@ export function agentView(deps, opts) {
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
   function paintRoot() {
-    root.replaceChildren(head, meta, openSlot, offWarn, oldRunnerNote, qWarn, deletedNote, tabBar, split, sheetScrim);
+    root.replaceChildren(head, meta, openSlot, offWarn, endedSlot, oldRunnerNote, qWarn, deletedNote, tabBar, split, sheetScrim);
     chromeMounted = true;
   }
   paintRoot();
@@ -877,6 +878,7 @@ export function agentView(deps, opts) {
     // while it runs.
     await loadConsole(shown);
     draw(doc && doc.check ? doc.check : null, shown, mine);
+    drawEnded(shown);
     drawConversation(shown);
     syncActivity(shown);
     if (tab === "activity" && activityPanel) await activityPanel.load();
@@ -1502,6 +1504,16 @@ export function agentView(deps, opts) {
       })));
   }
 
+  // drawEnded says why the run ended, above the tabs: every tab shows it, and
+  // so does a session's run, whose conversation is a view of its own. It once
+  // stood in the record of a one-shot run only, and a session that failed
+  // before its first word gave no reason anywhere on the page.
+  function drawEnded(j) {
+    // "stopped" alone is what the pill beside the name says already.
+    const why = !jobGone && j && j.error && j.error !== "stopped" ? j.error : "";
+    endedSlot.replaceChildren(...(why ? [h("div", { class: "agent-error error-box" }, "Why it ended: ", why)] : []));
+  }
+
   function drawConversation(j) {
     // The job at this address is not on the runner any more. Say so, and do
     // not mount a session for it: a cleared job's conversation 404s, and the
@@ -1542,8 +1554,6 @@ export function agentView(deps, opts) {
     }
     sessionMounted = null;
     const kids = [];
-    // "stopped" alone is what the pill beside the name says already.
-    if (j && j.error && j.error !== "stopped") kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
     // A run stopped at the turn limit never gave an answer; Claude Code's
     // "Error: Reached max turns" line is the stop, not a reply, so it is not
     // shown as the answer. (A session run still shows its trail below.)

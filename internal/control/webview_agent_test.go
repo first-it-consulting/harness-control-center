@@ -158,7 +158,11 @@ if (other.includes("stopped before it gave an answer") || !other.slice(0, other.
 CONSOLE = "HCC-RESULT-BEGIN\nHCC-RESULT-END\n";
 const byHand = await convText({ ...mkJob(""), state: "cancelled", error: "stopped" });
 if (!byHand.includes("stopped before it gave an answer") || byHand.includes("Why it ended")) throw new Error("a run stopped by hand: " + byHand);
-const byAll = await convText({ ...mkJob(""), state: "cancelled", error: "Stop all stopped every job on this runner" });
+// The reason stands above the tabs, so the whole page is read for it.
+deps.api = apiFor({ ...mkJob(""), state: "cancelled", error: "Stop all stopped every job on this runner" });
+const page = document.createElement("div");
+await agentView(deps, { harness: "my agent", root: page, tab: "conversation" }).load();
+const byAll = page.textContent;
 if (!byAll.includes("Why it ended: Stop all")) throw new Error("a run Stop all took down does not say so: " + byAll);
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
