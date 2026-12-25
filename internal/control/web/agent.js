@@ -164,9 +164,16 @@ function toolsFromConsole(text) {
     // Inside the agent's stream-json the word is only what a tool read.
     // HCC-TOOLS-ERROR says why none were installed: words, not names.
     if (at < 0 || line.startsWith('{"type":"') || line.startsWith("HCC-TOOLS-ERROR", at)) continue;
+    // HCC-TOOLS-KEPT names what the image carried already, with the version.
+    if (line.startsWith("HCC-TOOLS-KEPT ", at)) {
+      for (const n of line.slice(at + "HCC-TOOLS-KEPT ".length).trim().split(/\s+/)) {
+        if (n) out.push(n.replace("@", " ") + " (from the image)");
+      }
+      continue;
+    }
     const rest = line.slice(at + "HCC-TOOLS".length);
     const colon = rest.indexOf(":");
-    const names = (colon < 0 ? rest : rest.slice(colon + 1)).split(",");
+    const names = (colon < 0 ? rest : rest.slice(colon + 1)).split(/[,\s]+/);
     for (const n of names) {
       const t = n.trim();
       if (t) out.push(t);

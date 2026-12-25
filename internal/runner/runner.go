@@ -813,6 +813,11 @@ func (r *Runner) enqueue(h *spec.Harness, o enqueueOpts) (string, error) {
 	var taskTools *TaskTools
 	if len(files) > 0 {
 		taskTools = &TaskTools{Packages: pkgs, Files: files}
+		for _, g := range h.Spec.Permissions.Tools.Install {
+			if strings.Contains(g, "@") {
+				taskTools.Pinned = append(taskTools.Pinned, g)
+			}
+		}
 	}
 	// The secrets go into this job's task, and nowhere else: not into the
 	// job's record, and its console shows them masked.
@@ -1059,6 +1064,7 @@ func (r *Runner) execute(j *job) {
 	}
 	r.mu.Lock()
 	j.LoopDone = result.loopDone()
+	j.Tools = result.withKept(j.Tools)
 	r.mu.Unlock()
 	switch {
 	case err != nil:
@@ -1670,6 +1676,10 @@ type resultWatcher struct {
 	// (HCC-TOOLS-ERROR), prefix stripped: the agent never started, and
 	// the person needs the apk's words, not "agent exited with status 1".
 	toolsErr []byte
+	// toolsKept are the packages init found in the image already and left
+	// as they are (HCC-TOOLS-KEPT), as name@version. Only read before the
+	// agent's output begins: later the line would be the agent's own.
+	toolsKept []string
 }
 
 func (w *resultWatcher) Write(p []byte) (int, error) {
@@ -1712,6 +1722,8 @@ func (w *resultWatcher) captureLine(line, raw string) {
 	switch {
 	case strings.HasPrefix(line, "HCC-TOOLS-ERROR"):
 		w.toolsErr = append(w.toolsErr[:0], strings.TrimSpace(strings.TrimPrefix(line, "HCC-TOOLS-ERROR"))...)
+	case !w.inOutput && !w.outputEnded && strings.HasPrefix(line, "HCC-TOOLS-KEPT "):
+		w.toolsKept = strings.Fields(strings.TrimPrefix(line, "HCC-TOOLS-KEPT "))
 	case w.outputEnded:
 	case isStderrLine(line):
 		content := strings.TrimPrefix(raw, stderrPrefix)
@@ -1809,6 +1821,27 @@ func (w *resultWatcher) toolsError() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return string(w.toolsErr)
+}
+
+// withKept gives the job's tools the versions the image really had: a
+// package init left alone was not installed in the resolved version. Only a
+// tool the job already names can change, and only its version.
+func (w *resultWatcher) withKept(resolved []string) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := slices.Clone(resolved)
+	for _, k := range w.toolsKept {
+		name, _, ok := strings.Cut(k, "@")
+		if !ok || !spec.ValidPackage(k) {
+			continue
+		}
+		for i, t := range out {
+			if n, _, _ := strings.Cut(t, "@"); n == name {
+				out[i] = k
+			}
+		}
+	}
+	return out
 }
 
 // exitFailMessage says why a run whose agent exited nonzero failed. A
@@ -1984,6 +2017,10 @@ type TaskSubagents struct {
 type TaskTools struct {
 	Packages []string `json:"packages"`
 	Files    []string `json:"files"`
+	// Pinned are the packages the harness names with a version
+	// ("name@version"): the guest may fall back to the version the image
+	// carries for the others, never for these.
+	Pinned []string `json:"pinned,omitempty"`
 }
 
 // TaskLoop tells a looping harness's runtime where it is. The runtime

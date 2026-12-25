@@ -95,6 +95,44 @@ hcc_forward() {
 	done
 }
 
+# "name version" of every installed package, one per line, from apk's
+# "name-version-rN" lines.
+hcc_installed() { apk info -v 2>/dev/null | sed -n 's/^\(.*\)-\([^-]*-r[0-9]*\)$/\1 \2/p'; }
+
+# Installs the package files after the first two arguments: the repositories
+# file (/dev/null for bare files) and the task's pinned packages
+# ("name@version" words). The image is older than the mirror, and a newer
+# file of a package it carries may not fit beside the parts of that package
+# it also carries (busybox and busybox-binsh want the same version). apk
+# then refuses the whole set and changes nothing, so the set is tried once
+# more without the files of packages the image has: apk itself checks that
+# what is left still fits. A version the harness pinned is never replaced
+# by another one in silence. Whatever fails, /tmp/hcc-apk.log says why.
+hcc_apk() {
+	repo=$1
+	pinned=$2
+	shift 2
+	apk add --no-network --no-cache --quiet --repositories-file "$repo" "$@" >/tmp/hcc-apk.log 2>&1 && return 0
+	{ [ "$repo" = /dev/null ] && grep -q 'breaks:' /tmp/hcc-apk.log; } || return 1
+	hcc_installed >/tmp/hcc-have
+	for p in $pinned; do
+		has=$(awk -v n="${p%%@*}" '$1 == n { print $2 }' /tmp/hcc-have)
+		if [ -n "$has" ] && [ "$has" != "${p#*@}" ]; then
+			echo "${p%%@*} is part of the image in version $has and cannot be replaced by ${p#*@}; ask for it without a version to use the image's" >/tmp/hcc-apk.log
+			return 1
+		fi
+	done
+	for f in "$@"; do
+		shift
+		n=${f##*/}
+		n=${n%-*}
+		n=${n%-*}
+		awk -v n="$n" '$1 == n { found = 1 } END { exit !found }' /tmp/hcc-have || set -- "$@" "$f"
+	done
+	[ "$#" -gt 0 ] || return 0
+	apk add --no-network --no-cache --quiet --repositories-file "$repo" "$@" >/tmp/hcc-apk2.log 2>&1
+}
+
 # Installs the task's tools (ADR-0010) before the agent starts, as root,
 # from the read-only tool catalog drive (hcc.tools) onto memory overlays
 # over the read-only system directories (nosuid: no package can hand the
@@ -158,7 +196,8 @@ hcc_tools() {
 			set -- "$@" "$p"
 		done
 	fi
-	apk add --no-network --no-cache --quiet --repositories-file "$repo" "$@" >/tmp/hcc-apk.log 2>&1
+	hcc_installed >/tmp/hcc-before
+	hcc_apk "$repo" "$(echo "$task" | jq -r '.tools.pinned[]? // empty')" "$@"
 	rc=$?
 	umount /tmp/hcc-tools && rmdir /tmp/hcc-tools || { echo "HCC-TOOLS-ERROR cannot unmount the catalog"; return 1; }
 	if [ "$rc" -ne 0 ]; then
@@ -168,15 +207,30 @@ hcc_tools() {
 	# apk said yes; ask the database whether each granted package is
 	# really there: a skipped package, a missing file or a wrong device
 	# must fail the job, naming what is missing.
+	# One the image carried already, unchanged, is told apart: the run then
+	# shows the version it really has.
+	hcc_installed >/tmp/hcc-after
 	missing=
+	kept=
+	added=
 	for p in $(echo "$task" | jq -r '.tools.packages[]? // empty' | sed 's/@.*//'); do
-		if ! apk info -e "$p" >/dev/null 2>&1; then missing="$missing $p"; fi
+		if ! apk info -e "$p" >/dev/null 2>&1; then
+			missing="$missing $p"
+			continue
+		fi
+		now=$(awk -v n="$p" '$1 == n { print $1 "@" $2 }' /tmp/hcc-after)
+		if [ -n "$now" ] && [ "$now" = "$(awk -v n="$p" '$1 == n { print $1 "@" $2 }' /tmp/hcc-before)" ]; then
+			kept="$kept $now"
+		else
+			added="$added $p"
+		fi
 	done
 	if [ -n "$missing" ]; then
 		echo "HCC-TOOLS-ERROR not installed:$missing"
 		return 1
 	fi
-	echo "HCC-TOOLS installed: $(echo "$task" | jq -r '.tools.packages | join(" ")')"
+	[ -z "$added" ] || echo "HCC-TOOLS installed:$added"
+	[ -z "$kept" ] || echo "HCC-TOOLS-KEPT$kept"
 }
 
 # Ends the VM. Firecracker stops on a reboot; Apple's Virtualization

@@ -25,6 +25,14 @@ outside the catalog is refused outright.
   starts, records the resolved version on the job (the run shows it), and
   the explanation says "latest at run time" for it. The explanation shows
   the exact versions chosen.
+- **What the image carries may stay.** The image is older than the mirror,
+  and a newer file of a package it carries can conflict with parts of it
+  the image also carries (`busybox` and `busybox-binsh` need the same
+  version). apk then refuses the set and changes nothing; the guest tries
+  once more without the files of packages the image has. The run names the
+  version it really had ("from the image"), in the console and in the
+  job's record. A pinned version never falls back: the run fails and says
+  which version the image carries.
 - **One mirror, pinned keys.** Each image names one https mirror in the
   runner config (`images.<name>.tools.mirror`) and a directory of public
   keys pinned at install time (`images.<name>.tools.keys`). The runner

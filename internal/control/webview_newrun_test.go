@@ -122,6 +122,12 @@ if (!p.root.textContent.includes("1 run going:")) throw new Error("the new run i
 // Why the tools were not installed is no list of tools.
 p = await mount({}, "HCC-TOOLS-ERROR apk failed: required by: world[x.apk]\nHCC-RESULT-END exit=1\n");
 if (!p.root.textContent.includes("None beyond the image's own.")) throw new Error("the error's words stand as tools");
+// Two installed, and one the image carried already with its own version.
+p = await mount({}, "HCC-TOOLS installed: jq tree\nHCC-TOOLS-KEPT busybox@1.37.0-r31\nHCC-RESULT-END exit=1\n");
+const tags = [];
+const walk = (n) => { if (n.className === "agent-tag") tags.push(n.textContent); (n.childNodes || n.children || []).forEach(walk); };
+walk(p.root);
+for (const w of ["jq", "tree", "busybox 1.37.0-r31 (from the image)"]) if (!tags.includes(w)) throw new Error("the tools lack " + w + ": " + tags.join("|"));
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
