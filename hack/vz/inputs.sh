@@ -72,7 +72,9 @@ fetch() {
 	fi
 	echo "== fetching $url"
 	dl=0
-	if ! curl -fsSL "${resume[@]}" --proto '=https' --tlsv1.2 -D "$part.headers" -o "$part" "$url"; then
+	# The runner's bash is the Mac's own 3.2, which calls an empty array
+	# unbound under "set -u"; the + form gives curl nothing instead.
+	if ! curl -fsSL ${resume[@]+"${resume[@]}"} --proto '=https' --tlsv1.2 -D "$part.headers" -o "$part" "$url"; then
 		dl=1
 	fi
 	# The ETag behind these bytes, kept whether the download finished or died
