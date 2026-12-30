@@ -131,6 +131,38 @@ func TestE2EExit(t *testing.T) {
 	e.assertNoTrace(t, id)
 }
 
+// A runner boots VMs for months: one that ended, by itself or stopped, must
+// leave no file open behind it.
+func TestE2ELeavesNoFilesOpen(t *testing.T) {
+	e := setup(t)
+	open := func() int {
+		names, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(names)
+	}
+	run := func(i int) {
+		s := e.spec(fmt.Sprintf("e2e-files-%d", i), 30*time.Second)
+		if i%2 == 1 { // stopped by its deadline
+			s = e.spec(s.ID, 2*time.Second, "hcc.mode=hang")
+		}
+		var c console
+		if _, err := e.provider.Run(context.Background(), s, &c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(0) // what the framework opens once and keeps
+	run(1)
+	before := open()
+	for i := 2; i < 8; i++ {
+		run(i)
+	}
+	if after := open(); after > before+1 {
+		t.Errorf("six VMs left %d files open", after-before)
+	}
+}
+
 func TestE2ETimeout(t *testing.T) {
 	e := setup(t)
 	id := fmt.Sprintf("e2e-timeout-%d", time.Now().UnixNano())

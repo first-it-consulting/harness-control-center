@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	vzf "github.com/Code-Hex/vz/v4"
 )
@@ -20,6 +21,7 @@ import (
 type machine struct {
 	vm      *vzf.VirtualMachine
 	console *os.File // the read end of the console pipe
+	serial  *vzf.FileHandleSerialPortAttachment
 	done    chan struct{}
 
 	mu  sync.Mutex
@@ -104,7 +106,16 @@ func newMachine(mc MachineConfig) (Machine, error) {
 		_ = errors.Join(null.Close(), r.Close(), w.Close())
 		return nil, err
 	}
-	m := &machine{vm: vm, console: r, done: make(chan struct{})}
+	// Subscribed before anybody can start the VM: past states are not
+	// replayed, and one that finds the channel full is dropped. A VM goes
+	// through a handful of states in its life, and watch reads all along.
+	states := make(chan vzf.VirtualMachineState, 16)
+	unsubscribe, err := vm.StateChangedNotify(states)
+	if err != nil {
+		_ = errors.Join(att.Close(), null.Close(), r.Close(), w.Close())
+		return nil, err
+	}
+	m := &machine{vm: vm, console: r, serial: att, done: make(chan struct{})}
 	// The framework holds its own references to the console's file
 	// handles; ours can go once it has them.
 	_ = null.Close()
@@ -114,15 +125,16 @@ func newMachine(mc MachineConfig) (Machine, error) {
 		_, _ = io.Copy(mc.Console, r)
 		close(consoleDone)
 	}()
-	go m.watch(consoleDone)
+	go m.watch(states, unsubscribe, consoleDone)
 	return m, nil
 }
 
 // watch closes done once the VM has stopped (or failed) and its console
 // output is read.
-func (m *machine) watch(consoleDone <-chan struct{}) {
+func (m *machine) watch(states <-chan vzf.VirtualMachineState, unsubscribe func(), consoleDone <-chan struct{}) {
+	defer close(m.done)
 loop:
-	for state := range m.vm.StateChangedNotify() {
+	for state := range states {
 		switch state {
 		case vzf.VirtualMachineStateStopped:
 			break loop
@@ -131,9 +143,32 @@ loop:
 			break loop
 		}
 	}
-	_ = m.console.Close() // ends the console copy once the VM is gone
+	unsubscribe()
+	m.closeSerial()
+	// With the writing end closed, the copy reads what is left and ends by
+	// itself. Closing our end is for the case that it does not: a console
+	// must never hold up the end of a run.
+	select {
+	case <-consoleDone:
+	case <-time.After(consoleDrain):
+	}
+	_ = m.console.Close()
 	<-consoleDone
-	close(m.done)
+}
+
+// consoleDrain is how long the rest of a stopped VM's console may take.
+const consoleDrain = 2 * time.Second
+
+// closeSerial closes the framework's copies of the console's files, which
+// would otherwise stay open for every VM that ever ran. It refuses while a
+// start or a stop is still settling, so it is asked again for a moment.
+func (m *machine) closeSerial() {
+	for range 20 {
+		if err := m.serial.Close(); !errors.Is(err, vzf.ErrSerialPortAttachmentInUse) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func (m *machine) setErr(err error) {
