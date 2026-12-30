@@ -225,6 +225,7 @@ func TestSessionsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, s2)
 	// It keeps what the signed-in list says of them, too.
 	before, after := ts.s.auth.snapshotSessions(), s2.auth.snapshotSessions()
 	for h, a := range after {
@@ -259,6 +260,7 @@ func TestSessionsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, s3)
 	s3.auth.now = func() time.Time { return time.Now().Add(31 * 24 * time.Hour) }
 	if err := s3.loadSessions(); err != nil {
 		t.Fatal(err)
@@ -301,6 +303,7 @@ func TestSignoutAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, s2)
 	req.Header.Set(sessionHeader, other)
 	rec = httptest.NewRecorder()
 	s2.startOnce()
@@ -422,6 +425,7 @@ func TestStaySessionSlidePersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, s2)
 	if err == nil {
 		s2.auth.setHosts([]string{host})
 	}
@@ -473,6 +477,7 @@ func TestNoSecretsInLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, s)
 	s.auth.setHosts([]string{host})
 	const pw = "a password nobody logs"
 	req := httptest.NewRequest(http.MethodPost, "http://"+host+"/api/password", strings.NewReader(`{"current":"","new":"`+pw+`"}`))

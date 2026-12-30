@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func hostN(i int) string { return fmt.Sprintf("h%d.example", i) }
@@ -96,6 +97,8 @@ func TestHostErrorSinceIsFirstAndSortsByTime(t *testing.T) {
 	p := newErrProxy()
 	p.noteStatus("z.host", 500) // first
 	p.noteStatus("a.host", 500) // second
+	// Told apart by hand: a coarse clock (Windows) gives both the same time.
+	p.hostErr["a.host"].Since = p.hostErr["z.host"].Since.Add(time.Second)
 	all := p.HostErrors()
 	if len(all) != 2 {
 		t.Fatalf("want two hosts in trouble, got %+v", all)

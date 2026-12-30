@@ -10,3 +10,8 @@ internal/local/keys/** -text
 # that comparison the way it breaks the keys pin. Git keeps it exactly as
 # committed.
 examples/plugins/notes-mcp/server.py -text
+# Tests read the web modules as text and cut functions out of them by their
+# line ends, and a build should embed the same bytes wherever it is made.
+internal/control/web/*.js text eol=lf
+internal/control/web/*.css text eol=lf
+internal/control/web/*.html text eol=lf
