@@ -58,6 +58,17 @@ type testServer struct {
 	session string
 }
 
+// endLogs stops a server's activity writers before TempDir removes the
+// directory: a write still in flight would land in a directory being deleted,
+// and Windows deletes no file that somebody has open.
+func endLogs(t *testing.T, s *Server) {
+	t.Helper()
+	t.Cleanup(func() {
+		s.activityRunners.Close()
+		_ = s.activity.Close()
+	})
+}
+
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
 	dir := t.TempDir()
@@ -75,9 +86,7 @@ func newTestServer(t *testing.T) *testServer {
 	}
 	s.installs.releaseImage = func(context.Context, string, string) error { return errUnreachable }
 	ts := &testServer{t: t, s: s, dir: dir}
-	// Stop the activity writer before TempDir removes the dir: a write still
-	// in flight would land in a directory being deleted.
-	t.Cleanup(func() { _ = s.activity.Close() })
+	endLogs(t, s)
 	rec := ts.raw(http.MethodGet, "/login?token="+s.auth.loginToken, "", nil)
 	loc := rec.Header().Get("Location")
 	session, ok := strings.CutPrefix(loc, "/#session=")
@@ -201,6 +210,7 @@ func TestAccountName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, again)
 	again.auth.setHosts([]string{host})
 	rec := again2Get(t, again)
 	if rec != "HW" {
@@ -1162,6 +1172,7 @@ func TestServeOverLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, s)
 	l, err := ListenLoopback("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

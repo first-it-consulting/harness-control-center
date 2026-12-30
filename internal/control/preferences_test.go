@@ -259,6 +259,7 @@ func TestPreferencesSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLogs(t, s2)
 	s2.auth.setHosts([]string{host, "localhost:7878"})
 	ts2 := &testServer{t: t, s: s2, dir: ts.dir}
 	rec = ts2.raw(http.MethodGet, "/login?token="+s2.auth.loginToken, "", nil)
