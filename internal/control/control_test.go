@@ -75,6 +75,9 @@ func newTestServer(t *testing.T) *testServer {
 	}
 	s.installs.releaseImage = func(context.Context, string, string) error { return errUnreachable }
 	ts := &testServer{t: t, s: s, dir: dir}
+	// Stop the activity writer before TempDir removes the dir: a write still
+	// in flight would land in a directory being deleted.
+	t.Cleanup(func() { _ = s.activity.Close() })
 	rec := ts.raw(http.MethodGet, "/login?token="+s.auth.loginToken, "", nil)
 	loc := rec.Header().Get("Location")
 	session, ok := strings.CutPrefix(loc, "/#session=")
@@ -782,6 +785,24 @@ func TestPinnedLocalTargetReachesItsRunner(t *testing.T) {
 	}
 }
 
+// pinnedMember is a library agent under the supervisor "boss", on the target
+// it is given ("" leaves the target at its default).
+func pinnedMember(target string) string {
+	line := ""
+	if target != "" {
+		line = "  target: " + target + "\n"
+	}
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: mem, description: a member}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  supervisor: boss\n" + line
+}
+
+// pinnedBoss is the supervisor "boss" that watches its members, pinned to the
+// local runner p1.
+func pinnedBoss() string {
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss, description: the boss}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: local:p1\n  supervise: {maxStarts: 2}\n"
+}
+
 // A supervisor whose member is pinned to another local runner is refused at
 // save and at run with the plain words; a member pinned to the supervisor's
 // own runner carries the plain "local" in the bundle.
@@ -796,18 +817,7 @@ func TestSupervisorPins(t *testing.T) {
 	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p2", Socket: p2}, &ref); code != http.StatusCreated {
 		t.Fatalf("add p2: %d", code)
 	}
-	member := func(target string) string {
-		line := ""
-		if target != "" {
-			line = "  target: " + target + "\n"
-		}
-		return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: mem, description: a member}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
-			"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  supervisor: boss\n" + line
-	}
-	boss := func(target string) string {
-		return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss, description: the boss}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
-			"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: " + target + "\n  supervise: {maxStarts: 2}\n"
-	}
+	member := pinnedMember
 	put := func(yaml string) (int, map[string]any) {
 		var out map[string]any
 		code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": yaml}, &out)
@@ -818,7 +828,7 @@ func TestSupervisorPins(t *testing.T) {
 	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": member("local:p2")}, &ref); code != http.StatusOK {
 		t.Fatalf("save member: %d", code)
 	}
-	code, out := put(boss("local:p1"))
+	code, out := put(pinnedBoss())
 	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "member mem is pinned to p2, but this supervisor runs on p1") {
 		t.Errorf("save did not refuse the mismatched pins: %d %v", code, out)
 	}
@@ -828,7 +838,7 @@ func TestSupervisorPins(t *testing.T) {
 	if code, _ = put(member("local:p1")); code != http.StatusOK {
 		t.Fatalf("save member on p1: %d", code)
 	}
-	if code, _ = put(boss("local:p1")); code != http.StatusOK {
+	if code, _ = put(pinnedBoss()); code != http.StatusOK {
 		t.Fatalf("save boss on p1: %d", code)
 	}
 	bundled := ts.s.memberDoc(member("local:p1"))
@@ -842,9 +852,37 @@ func TestSupervisorPins(t *testing.T) {
 		t.Fatalf("re-pin member: %d", code)
 	}
 	var refused map[string]any
-	if c := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: boss("local:p1"), Confirmed: true}, &refused); c != http.StatusBadRequest ||
+	if c := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: pinnedBoss(), Confirmed: true}, &refused); c != http.StatusBadRequest ||
 		!strings.Contains(fmt.Sprint(refused["error"]), "member mem is pinned to p2, but this supervisor runs on p1") {
 		t.Errorf("run did not refuse the re-pinned member: %d %v", c, refused)
+	}
+}
+
+// A supervisor pinned to a local runner travels with the agents pinned to the
+// same one. The pin is settled where the runner is known and the document the
+// runner receives carries the plain "local", so the member selection has to
+// see the pin and not the unwound target: dropping the member would start a
+// different run than the one the person confirmed.
+func TestPinnedSupervisorKeepsItsPinnedMember(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	for _, doc := range []string{pinnedMember("local:p1"), pinnedBoss()} {
+		if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: doc}, &ref); code != http.StatusOK {
+			t.Fatalf("save: %d %v", code, ref)
+		}
+	}
+	shown := []string{"mem"}
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs",
+		runRequest{Runner: "p1", YAML: pinnedBoss(), Confirmed: true, Supervises: &shown}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	if got := strings.Join(r.Supervised(started["id"]), ","); got != "mem" {
+		t.Errorf("the supervisor job holds %q, want the member pinned to the same runner", got)
 	}
 }
 
@@ -977,6 +1015,18 @@ func TestRunnerOneByOne(t *testing.T) {
 		len(list) != 2 || list[0].Name != "up" || list[0].Status != nil || list[1].Error != "" {
 		t.Errorf("list only: %d %+v", code, list)
 	}
+	// The quick list knows of an update that is going on: a page opened
+	// during one offered it again, and the refusal read as a failed update.
+	ts.s.installs.mu.Lock()
+	ts.s.installs.states["down"] = &runnerInstallState{Running: true, Log: []string{"== image"}}
+	ts.s.installs.mu.Unlock()
+	list = nil
+	if ts.do(http.MethodGet, "/api/runners?status=false", nil, &list); len(list) != 2 || list[0].Installing != nil || list[1].Installing == nil || list[1].Installing.Step != "== image" {
+		t.Errorf("list during an update: %+v", list)
+	}
+	ts.s.installs.mu.Lock()
+	delete(ts.s.installs.states, "down")
+	ts.s.installs.mu.Unlock()
 	var up, down RunnerView
 	if code := ts.do(http.MethodGet, "/api/runners/up", nil, &up); code != http.StatusOK || up.Status == nil || up.Status.Target != "local" || up.Error != "" {
 		t.Errorf("up: %d %+v", code, up)

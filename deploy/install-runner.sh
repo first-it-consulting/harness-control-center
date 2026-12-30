@@ -30,6 +30,12 @@
 # changes, and the runner keeps running.
 set -euo pipefail
 
+# mkfs.ext4 lives in /usr/sbin, which a plain Debian leaves out of the PATH
+# of an ssh command: without this the script reports it missing although it
+# is installed.
+PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+export PATH
+
 UPDATE_IMAGE=${HCC_UPDATE_IMAGE:-}
 ROLLBACK=${HCC_ROLLBACK:-0}
 if [[ -n $UPDATE_IMAGE ]]; then
@@ -314,7 +320,7 @@ swap_image() {
 		echo "the swap failed; $1 is as it was" >&2
 		exit 1
 	fi
-	sudo rm -rf --one-file-system "$IMAGE_DIR"
+	sudo rm -rf --one-file-system "$IMAGE_DIR" || true # the swap is done
 }
 
 # swap_image_back NAME: the previous image takes NAME's place. The one it
@@ -328,7 +334,26 @@ swap_image_back() {
 		echo "the rollback failed; $1 is as it was" >&2
 		exit 1
 	fi
-	sudo rm -rf --one-file-system "$tmp"
+	sudo rm -rf --one-file-system "$tmp" || true # the rollback is done
+}
+
+# heal_image NAME puts an image back that an earlier swap or rollback left
+# out of its place: cut off (a reboot, a lost connection) between its two
+# moves, there is no live image, and every later attempt would fail on that.
+heal_image() {
+	local dir=$IMAGES/$1 from
+	if sudo test -e "$dir"; then
+		# What a finished rollback left must not pass for the live image later.
+		sudo rm -rf --one-file-system "$dir.rolling-back"
+		return 0
+	fi
+	for from in "$dir.rolling-back" "$dir.prev"; do
+		if sudo test -d "$from"; then
+			sudo mv "$from" "$dir"
+			echo "== $1 was left half swapped; the image from before is back in place"
+			return 0
+		fi
+	done
 }
 
 # update_image is update mode, in the stages the Control Center drives
@@ -342,12 +367,14 @@ swap_image_back() {
 update_image() {
 	[[ $UPDATE_IMAGE =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || { echo "invalid image name: $UPDATE_IMAGE" >&2; exit 1; }
 	[[ $ROLLBACK == 0 || $ROLLBACK == 1 ]] || { echo "HCC_ROLLBACK is 0 or 1, not $ROLLBACK" >&2; exit 1; }
+	heal_image "$UPDATE_IMAGE"
 	local stage=${HCC_UPDATE_STAGE:-}
 	if [[ $ROLLBACK == 1 ]]; then
 		stage=rollback
 	fi
 	case $stage in
 	rollback)
+		trap '' HUP INT TERM PIPE # a lost connection does not cut the moves
 		sudo test -d "$IMAGES/$UPDATE_IMAGE.prev" || { echo "there is no previous $UPDATE_IMAGE image to roll back to" >&2; exit 1; }
 		swap_image_back "$UPDATE_IMAGE"
 		echo "== $UPDATE_IMAGE rolled back to the image it carried before"
@@ -371,6 +398,7 @@ update_image() {
 	swap)
 		[[ $UPDATE_IMAGE == claude-code ]] || { echo "install-runner.sh swaps only the claude-code image, not $UPDATE_IMAGE" >&2; exit 1; }
 		IMAGE_DIR=$IMAGES/$UPDATE_IMAGE.new
+		trap '' HUP INT TERM PIPE # a lost connection does not cut the moves
 		swap_image "$UPDATE_IMAGE"
 		echo "== $UPDATE_IMAGE updated"
 		;;
@@ -398,6 +426,7 @@ sudo usermod -aG "$GROUP" "$ADMIN_USER"
 echo "== binaries (root-owned: the helper and the jailer run as root)"
 sudo install -o root -g root -m 0755 "$HCC_BIN" /usr/local/bin/hcc
 sudo install -d -o root -g root -m 0755 "$LIB" "$IMAGES"
+heal_image claude-code
 sudo install -o root -g root -m 0755 "$ASSETS/firecracker" "$ASSETS/jailer" "$LIB/"
 sudo install -o root -g root -m 0755 "$HELPER_BIN" "$LIB/hcc-helper"
 # The jail tree is root's (hcc-helper builds every jail); 0711 lets the

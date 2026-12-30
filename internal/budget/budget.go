@@ -60,6 +60,11 @@ type Meter struct {
 	usage    Usage
 	exceeded string
 	inFlight int
+	// onWarn, warned80 and warned95 belong to the budget warning (ADR-0034
+	// phase 2): each threshold rings once; OnWarn may install late.
+	onWarn   func(pct int)
+	warned80 bool
+	warned95 bool
 }
 
 // New returns a meter. price may be nil (cost unknown). onExceeded is
@@ -149,10 +154,51 @@ func (m *Meter) record(input, output, unmeasured int64) {
 		}
 		m.exceeded = reason
 	}
+	pct := 0
+	if m.exceeded == "" && m.onWarn != nil { // no warning once it stopped
+		frac := -1.0
+		total := addSat(m.usage.InputTokens, m.usage.OutputTokens)
+		if m.limits.MaxTokens > 0 {
+			frac = float64(total) / float64(m.limits.MaxTokens)
+		}
+		if m.price != nil && m.limits.MaxCostUSD > 0 {
+			if c := m.usage.CostUSD / m.limits.MaxCostUSD; c > frac {
+				frac = c
+			}
+		}
+		switch {
+		case frac >= 0.95:
+			// Passing 95 marks 80 too: a job that jumps past both
+			// thresholds in one charge never later claims it only now
+			// crossed 80.
+			m.warned80 = true
+			if !m.warned95 {
+				m.warned95 = true
+				pct = 95
+			}
+		case frac >= 0.80 && !m.warned80:
+			m.warned80 = true
+			pct = 80
+		}
+	}
+	warn := m.onWarn
 	m.mu.Unlock()
 	if reason != "" && m.onExceeded != nil {
 		m.onExceeded(reason)
 	}
+	if pct > 0 && warn != nil {
+		warn(pct)
+	}
+}
+
+// OnWarn installs a callback for the moment the usage crosses 80% and
+// 95% of the binding limit, each once: a person should hear about a
+// budget before it runs out, not only after. Install it before the
+// first charge; it is called outside the meter's lock.
+func (m *Meter) OnWarn(fn func(pct int)) {
+	m.mu.Lock()
+	m.onWarn = fn
+	m.mu.Unlock()
 }
 
 // Usage returns a snapshot.

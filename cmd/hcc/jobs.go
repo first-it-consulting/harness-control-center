@@ -420,7 +420,7 @@ func cmdResults(args []string, stdout, stderr io.Writer) int {
 		printErrSafe(stderr, "hcc results", err)
 		return exitInvalid
 	}
-	fmt.Fprintf(stdout, "Saved the results of %s to %s.\n", id, *out)
+	fmt.Fprintf(stdout, "Saved the artifacts of %s to %s.\n", id, *out)
 	if j, err := c.Get(ctx, id); err == nil && j.Results != nil {
 		printResults(stdout, j.Results)
 	}
@@ -437,9 +437,9 @@ func printErrSafe(w io.Writer, prefix string, err error) {
 // printResults summarizes a job's results. Skipped names come from the
 // agent, so they are printed safely.
 func printResults(w io.Writer, r *runner.Results) {
-	fmt.Fprintf(w, "Results: %d files, %d bytes.\n", r.Files, r.Bytes)
+	fmt.Fprintf(w, "Artifacts: %d files, %d bytes.\n", r.Files, r.Bytes)
 	if r.Error != "" {
-		fmt.Fprintf(w, "Results problem: ")
+		fmt.Fprintf(w, "Artifacts problem: ")
 		_ = safetext.Write(w, strings.NewReader(r.Error+"\n"))
 	}
 	if len(r.Skipped) > 0 {
@@ -463,7 +463,7 @@ func printConsole(ctx context.Context, c *runnerd.Client, id string, raw bool, w
 		_, err := w.Write(buf.Bytes())
 		return err
 	}
-	return safetext.Write(w, &buf)
+	return safetext.Write(w, strings.NewReader(runner.ReadableConsole(buf.String())))
 }
 
 func printJobs(w io.Writer, jobs []runner.Job) {

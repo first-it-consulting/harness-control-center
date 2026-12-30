@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -62,6 +63,7 @@ func (b *broker) serve(ctx context.Context, conn net.Conn) {
 	_ = tconn.SetDeadline(time.Now().Add(headerTimeout))
 	if err := tconn.HandshakeContext(ctx); err != nil {
 		b.p.Log.Warn("egress: broker handshake failed", "job", b.p.JobID, "host", b.host, "err", err)
+		b.p.noteFailure(ctx, b.host, "tls")
 		return
 	}
 	_ = tconn.SetDeadline(time.Time{})
@@ -98,6 +100,7 @@ func (b *broker) serve(ctx context.Context, conn net.Conn) {
 		ModifyResponse: func(resp *http.Response) error {
 			b.p.Log.Info("egress: brokered request", "job", b.p.JobID, "credential", b.cred.Name,
 				"host", b.host, "method", resp.Request.Method, "path", resp.Request.URL.Path, "status", resp.StatusCode)
+			b.p.noteStatus(b.host, resp.StatusCode)
 			b.filterToolsList(resp)
 			return nil
 		},
@@ -138,6 +141,7 @@ func (b *broker) transport() *http.Transport {
 			// Always the checked address, whatever the request said.
 			raw, err := b.p.Dial(ctx, netip.AddrPortFrom(b.target, uint16(b.port))) //nolint:gosec // port is within 1..65535
 			if err != nil {
+				b.p.noteFailure(ctx, b.host, connectKind(runtime.GOOS, err, b.target))
 				return nil, err
 			}
 			tc := tls.Client(raw, &tls.Config{
@@ -148,6 +152,7 @@ func (b *broker) transport() *http.Transport {
 			})
 			if err := tc.HandshakeContext(ctx); err != nil {
 				_ = raw.Close()
+				b.p.noteFailure(ctx, b.host, "tls")
 				return nil, err
 			}
 			return tc, nil
@@ -228,18 +233,18 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 	if ps := req.URL.Port(); ps != "" {
 		n, err := strconv.Atoi(ps)
 		if err != nil || n < 1 || n > 65535 {
-			p.refuse(conn, http.StatusBadRequest, "invalid port", host, 0, nil)
+			p.refuse(conn, http.StatusBadRequest, "invalid port", host, 0, RuleTarget, nil)
 			return
 		}
 		port = n
 	}
 	cred, ok := p.Credentials[host]
 	if !ok || cred.Scheme != "http" || cred.Port != port {
-		p.refuse(conn, http.StatusMethodNotAllowed, "only HTTPS through CONNECT is supported", host, port, nil)
+		p.refuse(conn, http.StatusMethodNotAllowed, "only HTTPS through CONNECT is supported", host, port, RuleMethod, nil)
 		return
 	}
 	if d := p.Policy.CheckEgress(host, port); !d.Allowed {
-		p.refuse(conn, http.StatusForbidden, d.Reason, host, port, nil)
+		p.refuse(conn, http.StatusForbidden, d.Reason, host, port, RuleAllowlist, nil)
 		return
 	}
 	target, ok := p.resolveChecked(ctx, conn, host, port)
@@ -282,7 +287,8 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 
 		resp, err := metered.RoundTrip(out)
 		if err != nil {
-			p.refuse(conn, http.StatusBadGateway, "upstream request failed", host, port, err)
+			p.noteFailure(ctx, host, connectKind(runtime.GOOS, err, target))
+			p.refuse(conn, http.StatusBadGateway, "upstream request failed", host, port, RuleConnect, err)
 			return
 		}
 		for _, h := range hopHeaders {
@@ -290,11 +296,12 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 		}
 		p.Log.Info("egress: brokered request", "job", p.JobID, "credential", cred.Name, "host", host, "port", port,
 			"scheme", "http", "method", req.Method, "path", req.URL.Path, "status", resp.StatusCode)
+		p.noteStatus(host, resp.StatusCode)
 		// A tool list must be read whole before a byte reaches the agent;
 		// this path writes the answer out below, so filter it here (the
 		// TLS broker's ReverseProxy has its own hook).
 		if err := filterPlainToolsList(p, host, port, out, resp); err != nil {
-			p.refuse(conn, http.StatusBadGateway, "this answer cannot be checked", host, port, err)
+			p.refuse(conn, http.StatusBadGateway, "this answer cannot be checked", host, port, RuleChecked, err)
 			return
 		}
 		werr := resp.Write(conn)
@@ -312,7 +319,7 @@ func (p *Proxy) forwardHTTP(ctx context.Context, conn net.Conn, br *bufio.Reader
 		}
 		limited.N = math.MaxInt64
 		if !next.URL.IsAbs() || next.URL.Scheme != "http" || spec.NormalizeHost(next.URL.Hostname()) != host || next.URL.Port() != req.URL.Port() {
-			p.refuse(conn, http.StatusForbidden, "one host per connection", next.URL.Host, 0, nil)
+			p.refuse(conn, http.StatusForbidden, "one host per connection", next.URL.Host, 0, RuleTarget, nil)
 			return
 		}
 		req = next

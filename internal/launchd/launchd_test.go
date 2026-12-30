@@ -49,6 +49,12 @@ func TestAgentPlistNamesTheProgramAndKeepAlive(t *testing.T) {
 	if err := a.write(); err != nil {
 		t.Fatal(err)
 	}
+	if got := a.InstalledProgram(); got != "/opt/hcc <1>" {
+		t.Errorf("the installed program reads back as %q", got)
+	}
+	if got := (Agent{Plist: a.Plist + ".none"}).InstalledProgram(); got != "" {
+		t.Errorf("no definition, but the program %q", got)
+	}
 	b, err := os.ReadFile(a.Plist)
 	if err != nil {
 		t.Fatal(err)

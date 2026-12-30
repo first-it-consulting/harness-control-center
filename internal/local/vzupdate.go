@@ -7,15 +7,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
+	"github.com/first-it-consulting/harness-control-center/internal/spec"
 )
 
 // A build is bounded by a stall budget, not a fixed total: it fails only when
@@ -39,7 +43,7 @@ var (
 // checked. The script builds every image; only the one asked for is ever
 // swapped (SwapHarnessImage), and the staging directory is removed on
 // every path, including the timeout.
-func BuildHarnessImage(imageRoot, script, image, version, integrity string, rollback bool, progress func(string)) (staging string, entries []runner.HarnessVersion, err error) {
+func BuildHarnessImage(imageRoot, script, image, version, integrity string, rollback bool, progress func(string), log *slog.Logger) (staging string, entries []runner.HarnessVersion, err error) {
 	if !runner.SemverRe.MatchString(version) {
 		return "", nil, runner.ErrBadVersion
 	}
@@ -73,7 +77,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	defer cancel()
 	// The stall detector watches the build from the side: it cancels when
 	// nothing moves for the stall budget, naming the phase it last named.
-	w := &buildWatch{stagingDir: staging, cacheDir: apkCacheDir(), stallTimeout: buildStallTimeout, pollInterval: buildPollInterval}
+	w := &buildWatch{stagingDir: staging, cacheDir: apkCacheDir(image), stallTimeout: buildStallTimeout, pollInterval: buildPollInterval}
 	w.noteOutput()
 	go w.watchStall(ctx, cancel)
 	//nolint:gosec // the script is the runner's own configured build script
@@ -96,7 +100,7 @@ func BuildHarnessImage(imageRoot, script, image, version, integrity string, roll
 	if err != nil && ctx.Err() != nil {
 		// The build was cut: its own container is named by the staging dir,
 		// so exactly that one is removed and nothing else.
-		cleanupBuildContainers(staging)
+		cleanupBuildContainers(log, staging)
 	}
 	if err != nil {
 		// The state, the event log and the readers wear one plain sentence;
@@ -207,10 +211,34 @@ func withDockerDirs(path string) string {
 	return strings.Join(dirs, sep)
 }
 
+// HealHarnessImage puts an image back that a swap or a rollback left out of
+// its place: cut off between its two moves (a power cut, a kill) there is no
+// live image, only the one from before under its other name.
+func HealHarnessImage(imageRoot, image string) (healed bool, err error) {
+	dir := filepath.Join(imageRoot, image)
+	switch _, err := os.Lstat(dir); {
+	case err == nil:
+		// What a finished rollback could not clear away must not be taken for
+		// the live image after a later cut.
+		return false, os.RemoveAll(dir + ".rolling-back")
+	case !errors.Is(err, os.ErrNotExist):
+		return false, err
+	}
+	for _, from := range []string{dir + ".rolling-back", dir + ".prev"} {
+		if st, err := os.Lstat(from); err == nil && st.IsDir() {
+			return true, os.Rename(from, dir)
+		}
+	}
+	return false, nil
+}
+
 // SwapHarnessImage puts the staged image in place of the live one, keeping
 // the old directory as <image>.prev for one rollback. An empty staging is
 // a rollback: the previous directory swaps back, the same path in reverse.
 func SwapHarnessImage(imageRoot, image, staging string) error {
+	if _, err := HealHarnessImage(imageRoot, image); err != nil {
+		return err
+	}
 	dir := filepath.Join(imageRoot, image)
 	prev := dir + ".prev"
 	if staging == "" {
@@ -229,11 +257,20 @@ func SwapHarnessImage(imageRoot, image, staging string) error {
 			_ = os.Rename(tmp, dir)
 			return err
 		}
-		return os.RemoveAll(tmp)
+		_ = os.RemoveAll(tmp) // the rollback is done; the next one clears a rest
+		return nil
 	}
 	src := filepath.Join(staging, image)
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
 		return fmt.Errorf("the staged build left no %s directory", image)
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		// A base this runner did not have (ADR-0035): nothing to keep.
+		if err := os.Rename(src, dir); err != nil {
+			return err
+		}
+		_ = os.RemoveAll(staging)
+		return nil
 	}
 	if err := os.RemoveAll(prev); err != nil {
 		return err
@@ -245,8 +282,10 @@ func SwapHarnessImage(imageRoot, image, staging string) error {
 		_ = os.Rename(prev, dir)
 		return err
 	}
-	// The build wrote every image; the ones not swapped are discarded.
-	return os.RemoveAll(staging)
+	// The build wrote every image; the ones not swapped are discarded. The
+	// swap is done: a rest that stays (the next build clears it) is no failure.
+	_ = os.RemoveAll(staging)
+	return nil
 }
 
 // PreviousHarnessVersion reports the version the previous image of image
@@ -377,7 +416,7 @@ func (w *buildWatch) dirSize() int64 {
 // environment, where a download's bytes land and the stall detector reads
 // their growth. Empty when no home directory can be found, which simply
 // leaves the cache dir unwatched.
-func apkCacheDir() string {
+func apkCacheDir(image string) string {
 	cache := os.Getenv("HCC_BUILD_CACHE")
 	if cache == "" {
 		home, err := os.UserHomeDir()
@@ -385,6 +424,10 @@ func apkCacheDir() string {
 			return ""
 		}
 		cache = filepath.Join(home, "Library/Caches/hcc-build")
+	}
+	// build-images.sh keeps the packages of every base apart.
+	if _, base := spec.SplitImage(image); base != spec.BaseAlpine {
+		return filepath.Join(cache, "apk-"+base)
 	}
 	return filepath.Join(cache, "apk")
 }
@@ -461,17 +504,53 @@ func (o *buildOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// dockerBin resolves docker against the PATH the build script gets: launchd
+// starts the runner with /usr/bin:/bin:/usr/sbin:/sbin, where docker is not,
+// so a bare exec.Command("docker", ...) finds nothing and the cleanup leaves
+// the container running. It answers "" when no docker is there.
+func dockerBin() string {
+	names := []string{"docker"}
+	if runtime.GOOS == "windows" {
+		names = append(names, "docker.exe")
+	}
+	sep := string(os.PathListSeparator)
+	for _, dir := range strings.Split(withDockerDirs(os.Getenv("PATH")), sep) {
+		if dir == "" {
+			continue // an empty entry means the working directory
+		}
+		for _, n := range names {
+			p := filepath.Join(dir, n)
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode().Perm()&0111 != 0 {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
 // cleanupBuildContainers removes the containers a cancelled build left
 // running: the build script names them by the staging directory, so only
-// the cancelled build's own containers are ever removed.
-func cleanupBuildContainers(staging string) {
+// the cancelled build's own containers are ever removed. docker is called by
+// its absolute path, because the runner's own PATH under launchd does not
+// reach it. What could not be done is logged, because a container left
+// running keeps holding the image's disk.
+func cleanupBuildContainers(log *slog.Logger, staging string) {
+	docker := dockerBin()
+	if docker == "" {
+		log.Warn("a cancelled build left its containers running; docker was not found on the PATH",
+			"staging", safetext.Line(staging))
+		return
+	}
 	//nolint:gosec // the filter names the build's own staging directory
-	out, err := exec.Command("docker", "ps", "-q", "--filter", "label=hcc.build="+staging).Output()
+	out, err := exec.Command(docker, "ps", "-q", "--filter", "label=hcc.build="+staging).Output()
 	if err != nil {
+		log.Warn("a cancelled build left its containers running; docker could not list them", "error", safetext.Line(err.Error()))
 		return
 	}
 	for _, id := range strings.Fields(string(out)) {
 		//nolint:gosec // the id comes from docker's own listing
-		_ = exec.Command("docker", "rm", "-f", id).Run()
+		if err := exec.Command(docker, "rm", "-f", id).Run(); err != nil {
+			log.Warn("a cancelled build's container is still running", "error", safetext.Line(err.Error()))
+		}
 	}
 }

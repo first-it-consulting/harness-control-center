@@ -13,7 +13,7 @@ import { dot, emptyState, listTable, pageHeader, rowMenu, statRow } from "./comp
 import { TERMINAL, plainState, why } from "./states.js";
 import { OPEN, isOpenSession, queuedReason, queuedWhy, startedAt } from "./slots.js";
 import { ask } from "./ask.js";
-import { usageTitle } from "./format.js";
+import { jobsKept, noRuns, usageTitle } from "./format.js";
 
 const LEAD = "Every run on every runner, newest first; times are UTC on the runner and shown here in your time.";
 
@@ -94,14 +94,14 @@ export function runsURL(state, runner) {
 // title carries the plain sentence.
 function stateCell(h, j, reason) {
   const kind = pillKind(j.state);
-  const word = plainState(j.state);
+  const word = plainState(j.state, j.limit);
   // The line under the pill says why the run ended. A stop by a person
   // stores the transition's own word as the job's error, so the line
   // would repeat the pill ("stopped" under "stopped") and say nothing:
   // the row wears the pill alone. A stop with a reason keeps its line.
   const said = j.error && j.error.trim().toLowerCase() !== word.toLowerCase() ? j.error : "";
   const cell = h("div", { class: "runs-state" },
-    h("span", { class: "pill " + kind, title: why(j.state) + (said ? " " + said : "") + (reason ? " " + reason : "") },
+    h("span", { class: "pill " + kind, title: why(j.state, j.limit) + (said ? " " + said : "") + (reason ? " " + reason : "") },
       dot(h, DOT_KIND[kind] || "n"), " " + word));
   if (said) cell.append(h("div", { class: "runs-msg" }, h("span", { class: "runs-msg-text" }, said)));
   return cell;
@@ -165,7 +165,7 @@ export async function jobsView(ui, filter, runnerParam) {
   // the same call the agent page asks, so the act means the same from here
   // as from there, and the list repaints from the runner's answer.
   async function endSession(j) {
-    if (!(await ask("End this session? The agent is closed and the job finishes with its results."))) return;
+    if (!(await ask("End this session? The agent is closed and the job finishes with its artifacts."))) return;
     try {
       await api("POST", apiPath(j) + "/end");
       say("The session is ending.");
@@ -233,7 +233,7 @@ export async function jobsView(ui, filter, runnerParam) {
             }, fmtUsage(j.usage))),
       },
       {
-        key: "results", label: "Results", sortable: true,
+        key: "results", label: "Artifacts", sortable: true,
         sortValue: (j) => (j.results ? j.results.files : 0),
         render: (j) => (j.results && j.results.files > 0
           ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
@@ -275,6 +275,7 @@ export async function jobsView(ui, filter, runnerParam) {
 
   let list = [];          // the runs as the jobs endpoint last said
   let loading = false;    // a list call is in flight; a cycle skips itself
+  let knownNames = null;  // the runners as the last answer named them
   let namesKey = null;    // the runner list's last shape, so its chip is
                           // only rebuilt when the runners change
   let statuses = {};      // each runner's own limits, read once on mount
@@ -317,7 +318,9 @@ export async function jobsView(ui, filter, runnerParam) {
   // paintNotice says the runners the Control Center could not reach - their
   // runs are not in the list below - and, when the address names one that
   // is not here, that the list is every run instead of that runner's.
+  let silent = {};
   const paintNotice = (errs, names) => {
+    silent = errs;
     const lines = Object.entries(errs || {}).map(([r, e]) => "Runner " + r + " is unreachable: " + e);
     if (runner && !names.includes(runner)) lines.push(runner + " is not a runner here; showing every run.");
     notice.hidden = lines.length === 0;
@@ -329,7 +332,7 @@ export async function jobsView(ui, filter, runnerParam) {
     table.el.hidden = none;
     emptySlot.hidden = !none;
     if (none) {
-      set(emptySlot, emptyState(h, "No runs yet. Start an agent and its run appears here."));
+      set(emptySlot, emptyState(h, noRuns({ errors: silent }, "No runs yet. Start an agent and its run appears here.")));
     }
     // The empty line the table wears when the list narrows to nothing: a
     // runner that is here but has never run says so in its own words.
@@ -352,7 +355,7 @@ export async function jobsView(ui, filter, runnerParam) {
     try {
       [data, refs] = await Promise.all([
         api("GET", "/api/jobs"),
-        api("GET", "/api/runners?status=false").catch(() => []),
+        api("GET", "/api/runners?status=false").catch(() => null),
       ]);
     } catch (err) {
       loading = false;
@@ -364,15 +367,19 @@ export async function jobsView(ui, filter, runnerParam) {
     // and the runs that hold a slot are counted from the jobs list, which
     // carries the same count the runner's own running number does.
     if (!statusOnce) {
-      statusOnce = true;
-      const full = await api("GET", "/api/runners").catch(() => []);
+      const full = await api("GET", "/api/runners").catch(() => null);
+      statusOnce = Array.isArray(full);
       const byName = {};
       (Array.isArray(full) ? full : []).forEach((r) => { if (r && r.status) byName[r.name] = r.status; });
       statuses = byName;
     }
     loading = false;
-    list = (data && data.jobs) || [];
-    const names = (Array.isArray(refs) ? refs : []).map((r) => r.name);
+    // A runner that did not answer keeps the runs it named last.
+    list = jobsKept(list, data);
+    // Without an answer the runners known last still stand, and one the
+    // address names is not called unknown.
+    if (Array.isArray(refs)) knownNames = refs.map((r) => r.name);
+    const names = knownNames || (runner ? [runner] : []);
     // The runner chip lists every runner; an address naming one that is not
     // here falls back to "all runners", and the notice explains. The chip
     // is rebuilt only when the runners change, so the 3s cycle never

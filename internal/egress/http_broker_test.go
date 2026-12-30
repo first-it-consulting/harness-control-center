@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -279,5 +280,84 @@ func TestExhaustedBudgetStopsEveryBrokeredHost(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("status = %d, want 429", resp.StatusCode)
+	}
+}
+
+// The proxy notices a flaky model host while the run works: a fake upstream
+// that answers 503 twice and then 200 shows a streak of two that the 200
+// clears. This is the wiring the running page reads.
+func TestBrokerTracksFlakyModelHost(t *testing.T) {
+	var n atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n.Add(1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, "data: hello\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+
+	h, err := spec.Parse([]byte(httpHarness))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := policy.New(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Proxy{
+		Policy: engine, JobID: "job-1", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Credentials: map[string]credentials.Credential{
+			"llm.example": {Name: "llm", Hosts: []string{"llm.example"}, Scheme: "http", Port: 4000, Header: "x-api-key", Value: brokerSecret},
+		},
+		Resolve: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+		Dial: func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", upstream.Listener.Addr().String())
+		},
+		LocalAddrs: func() ([]netip.Addr, error) { return nil, nil },
+		ModelHost:  "llm.example",
+		ModelPort:  4000,
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = p.Serve(ctx, l); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	br := bufio.NewReader(c)
+	req := "POST http://llm.example:4000/v1/messages HTTP/1.1\r\nHost: llm.example:4000\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{}"
+	readStatus := func() int {
+		resp := send(t, c, br, req)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := readStatus(); got != 503 {
+		t.Fatalf("first upstream answer = %d, want 503", got)
+	}
+	if got := readStatus(); got != 503 {
+		t.Fatalf("second upstream answer = %d, want 503", got)
+	}
+	he := p.HostErrors()
+	if len(he) != 1 || he[0].Host != "llm.example" || he[0].Code != 503 || he[0].Count != 2 {
+		t.Fatalf("after two 503s want one 503 streak of 2, got %+v", he)
+	}
+	if got := readStatus(); got != 200 {
+		t.Fatalf("third upstream answer = %d, want 200", got)
+	}
+	if he := p.HostErrors(); len(he) != 0 {
+		t.Errorf("the 200 must clear the streak, got %+v", he)
 	}
 }

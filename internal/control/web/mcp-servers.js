@@ -16,6 +16,8 @@
 import { ask } from "./ask.js";
 import { card, listTable, pageHead, pageMeta, pill, rowMenu, saveBar, statRow, tabs } from "./components.js";
 import { fmtWhen } from "./format.js";
+import { liveText } from "./numbox.js";
+import { nameProblem, urlProblem } from "./textrules.js";
 import { dialogForm, newCredentialDialog, passwordBox } from "./credentials.js";
 
 const LEAD = "Tools your agents can use through MCP: a remote service, a package that runs in its own sandbox, or an installed plugin. Add one here once, then pick it in an agent's Settings. Passwords and tokens stay in Secrets.";
@@ -170,6 +172,14 @@ function serverForm(ui, base, opts) {
   const cmdArgs = h("input", { autocomplete: "off", placeholder: "server.js, --port, 8080", oninput: dirty });
   const plugin = h("input", { autocomplete: "off", placeholder: "github-plugin", oninput: dirty });
 
+  // What is wrong stands under its field while it is typed; read() below says
+  // the rest when it is saved.
+  const mcpURL = (v) => urlProblem(v, { https: true });
+  const noRegistry = (v) => (v.split(",").some((a) => /^--(registry|index-url|extra-index-url)(=|$)/.test(a.trim())) ? "may not choose a package registry" : "");
+  liveText(h, name, nameProblem, { when: () => !editing });
+  const urlOk = liveText(h, url, mcpURL, { when: () => kind.value === "http" || kind.value === "sse" });
+  const argsOk = [liveText(h, extraArgs, noRegistry, { when: () => kind.value === "package" }), liveText(h, cmdArgs, noRegistry, { when: () => kind.value === "command" })];
+
   // credSelect is one credential picker: the names the store holds,
   // "none", and the way out to a new credential. Picking the way out
   // opens the secrets dialog (the caller's onNewCredential) and leaves
@@ -311,6 +321,7 @@ function serverForm(ui, base, opts) {
     if (k === "http" || k === "sse") {
       const u = url.value.trim();
       if (!u) return { error: "Give the server its URL." };
+      if (!urlOk.ok()) return { error: "The URL " + urlOk.problem() + "." };
       entry.type = k;
       entry.url = u;
       const c = credential.el.value.trim();
@@ -324,6 +335,7 @@ function serverForm(ui, base, opts) {
       const pin = launcher.value === "npx" ? PIN_NPX.test(p) : PIN_UVX.test(p);
       if (!pin) return { error: PIN_MSG };
       entry.command = launcher.value;
+      if (!argsOk[0].ok()) return { error: "The arguments " + argsOk[0].problem() + "." };
       const rest = splitArgs(extraArgs.value);
       entry.args = rest.length > 0 ? [p, ...rest] : [p];
       const envErr = readEnv(entry);
@@ -332,6 +344,7 @@ function serverForm(ui, base, opts) {
       const c = command.value.trim();
       if (!c) return { error: "Give the server its command." };
       entry.command = c;
+      if (!argsOk[1].ok()) return { error: "The arguments " + argsOk[1].problem() + "." };
       const a = splitArgs(cmdArgs.value);
       if (a.length > 0) entry.args = a;
       const envErr = readEnv(entry);

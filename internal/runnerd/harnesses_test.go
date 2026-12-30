@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // manifestRootfs writes content as harnesses.json next to a rootfs file in
@@ -125,5 +126,53 @@ func TestReadHarnessManifestRejects(t *testing.T) {
 				t.Errorf("accepted %+v, want an error", got)
 			}
 		})
+	}
+}
+
+// An update over ssh renames the image's directory away and another one into
+// its place. Reading again sees the new manifest and another stamp; the gap
+// between the two renames reads as "not there", never as a version.
+func TestReadHarnessesAfterASwap(t *testing.T) {
+	root := t.TempDir()
+	write := func(dir, version string, at time.Time) {
+		t.Helper()
+		d := filepath.Join(root, dir)
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		m := filepath.Join(d, "harnesses.json")
+		if err := os.WriteFile(m, []byte(`[{"name":"claude-code","version":"`+version+`"}]`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "rootfs.ext4"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(m, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().Truncate(time.Second)
+	write("claude-code", "2.1.353", now.Add(-time.Hour))
+	write("staging", "2.1.355", now)
+	c := &Config{Images: map[string]ImageConfig{"claude-code": {RootFS: filepath.Join(root, "claude-code", "rootfs.ext4")}}}
+	before, stamp, ok := c.ReadHarnesses("claude-code")
+	if !ok || before[0].Version != "2.1.353" {
+		t.Fatalf("before the swap: %v %v", before, ok)
+	}
+	if err := os.Rename(filepath.Join(root, "claude-code"), filepath.Join(root, "claude-code.prev")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, ok := c.ReadHarnesses("claude-code"); ok {
+		t.Fatalf("mid-swap it reports %v", got)
+	}
+	if err := os.Rename(filepath.Join(root, "staging"), filepath.Join(root, "claude-code")); err != nil {
+		t.Fatal(err)
+	}
+	after, stamp2, ok := c.ReadHarnesses("claude-code")
+	if !ok || after[0].Version != "2.1.355" || !after[0].Manifest || stamp2 == stamp {
+		t.Fatalf("after the swap: %v, stamps %q %q", after, stamp, stamp2)
+	}
+	if _, _, ok := c.ReadHarnesses("nope"); ok {
+		t.Error("an image that is not configured is read")
 	}
 }

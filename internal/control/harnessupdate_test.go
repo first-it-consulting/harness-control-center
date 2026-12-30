@@ -261,9 +261,9 @@ func TestHarnessUpdateSSHOrder(t *testing.T) {
 		t.Fatalf("the update failed: %s", st.Error)
 	}
 	// Each stage uploads the script itself: the host keeps no copy. The
-	// hold is renewed on the poll that found the jobs, because a hold is a
-	// lease and the wait must not outlive it.
-	want := []string{"build-guest", "upload", "stage:build", "hold", "wait", "hold", "upload", "stage:swap", "release"}
+	// hold is renewed before every ask, because a hold is a lease: neither
+	// the wait nor the swap after the last answer may outlive it.
+	want := []string{"build-guest", "upload", "stage:build", "hold", "hold", "wait", "hold", "upload", "stage:swap", "release"}
 	if got := fake.all(); !slices.Equal(got, want) {
 		t.Errorf("the update ran %v, want %v", got, want)
 	}
@@ -343,6 +343,25 @@ func exit96Error() error {
 
 // An update whose runner cannot be held does not swap: it would end the
 // jobs running under it, which is the one thing the hold is for.
+// "No jobs" from a runner that holds nothing (it restarted and forgot) is no
+// leave to swap: a job could start under it.
+func TestHarnessUpdateSSHNeedsTheHoldToSwap(t *testing.T) {
+	m := newRunnerInstaller()
+	m.holdPoll = time.Millisecond
+	holds, asks := 0, 0
+	m.holdImage = func(context.Context, string, string) error { holds++; return nil }
+	m.imageHold = func(context.Context, string, string) (runner.ImageHold, error) {
+		asks++
+		return runner.ImageHold{Held: asks >= 3}, nil
+	}
+	if err := m.waitImage(t.Context(), RunnerRef{Name: "agent", SSH: "host"}, &runnerInstallState{}, "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if asks != 3 || holds != 3 {
+		t.Errorf("the swap was let go after %d asks and %d holds, want 3 and 3", asks, holds)
+	}
+}
+
 func TestHarnessUpdateSSHWithoutAHold(t *testing.T) {
 	srv := httptestServer(t, updatePackument)
 	pointRegistry(t, srv.URL+"/")
@@ -578,6 +597,57 @@ func TestHarnessUpdateRollbackWithoutAVersion(t *testing.T) {
 	// cannot says 501, the runner's own answer.
 	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "mac", "action": "update"}, &out); code != http.StatusNotImplemented {
 		t.Fatalf("update without a builder: %d %v", code, out)
+	}
+}
+
+// A rebuild builds the version the image already carries: an image change
+// (the effort and max-turns init) needs the same version built again, and
+// the runner keeps the current image as .prev. The Control Center sends the
+// installed version and the integrity the registry names for it - never the
+// newest release's - and the runner's door hears "update", because it knows
+// no third action.
+func TestHarnessUpdateRebuildsTheInstalledVersion(t *testing.T) {
+	srv := httptestServer(t, updatePackument)
+	pointRegistry(t, srv.URL+"/")
+
+	ts := newTestServer(t)
+	built := make(chan string, 1)
+	sock := startRunnerTuned(t, func(c runner.Config) runner.Config {
+		c.HarnessBuilder = func(_, version, integrity string, rollback bool) ([]runner.HarnessVersion, string, error) {
+			select {
+			case built <- version + " " + integrity + " rollback=" + strconv.FormatBool(rollback):
+			default:
+			}
+			return []runner.HarnessVersion{{Name: "claude-code", Version: version}}, "staging", nil
+		}
+		c.HarnessSwap = func(string, string) error { return nil }
+		c.Harnesses = map[string][]runner.HarnessVersion{"claude-code": {{Name: "claude-code", Version: "2.1.353"}}}
+		return c
+	})
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "mac", Socket: sock}, nil)
+
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "mac", "action": "rebuild"}, &out); code != http.StatusAccepted {
+		t.Fatalf("rebuild: %d %v", code, out)
+	}
+	if out["version"] != "2.1.353" {
+		t.Errorf("the rebuild names %v, want the version the runner carries", out["version"])
+	}
+	select {
+	case got := <-built:
+		f := strings.Split(got, " ")
+		if len(f) != 3 || f[0] != "2.1.353" || f[2] != "rollback=false" {
+			t.Errorf("the build ran as %q, want the installed version and no rollback", got)
+		}
+		if len(f) == 3 && f[1] != oldSum {
+			t.Errorf("the build ran with %q, want the integrity the registry names for 2.1.353", f[1])
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rebuild never reached the builder")
+	}
+	// An action that is not one of the three is refused, not passed on.
+	if code := ts.do(http.MethodPost, "/api/harness-catalog/claude-code/update", map[string]any{"runner": "mac", "action": "rebuild-later"}, &out); code != http.StatusBadRequest {
+		t.Errorf("an unknown action answered %d, want 400", code)
 	}
 }
 

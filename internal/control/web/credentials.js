@@ -12,6 +12,8 @@
 
 import { addPicker, grantedRow } from "./pickers.js";
 import { dot, listTable, rowMenu, statRow, tabs } from "./components.js";
+import { allOk, liveText, numBox } from "./numbox.js";
+import { envNameProblem, headerProblem, hostListProblem, nameProblem } from "./textrules.js";
 
 const LEAD = "Reusable configuration your agents pick up by name: a secret is write-only and a runner gets one only when an agent that uses it starts there; a variable is plain text, for data that is not sensitive.";
 
@@ -74,6 +76,7 @@ export async function credentialsView(ui, tab) {
         match: (c, v) => v === "all" || (v === "reads" ? c.kind === "secret" : c.kind === "web") },
     ],
     empty: "No secret matches.",
+    none: "No secrets yet.",
   });
   // The secrets a runner holds but this page does not, filled once the
   // runners have answered; empty until then, and then nothing at all.
@@ -91,6 +94,7 @@ export async function credentialsView(ui, tab) {
     ],
     rows: [],
     empty: "No variable matches.",
+    none: "No variables yet.",
   });
   const setsTable = listTable(h, {
     searchPlaceholder: "Search sets…",
@@ -105,6 +109,7 @@ export async function credentialsView(ui, tab) {
     ],
     rows: [],
     empty: "No set matches.",
+    none: "No sets yet.",
   });
   const panels = {
     // The legend under the secrets table says what the two chip shapes mean,
@@ -238,14 +243,18 @@ function editSecret(page, existing, onAdded) {
   const preset = h("select", {}, PRESETS.map((p) => h("option", { value: p.id }, p.label)));
   const hosts = h("input", { placeholder: "api.anthropic.com", autocomplete: "off" });
   const scheme = h("select", {}, h("option", { value: "https" }, "https (encrypted)"), h("option", { value: "http" }, "http (unencrypted)"));
-  const port = h("input", { type: "number", min: "1", max: "65535" });
+  const portBox = numBox(h, { min: 1, max: 65535 }, "");
+  const port = portBox.el;
   const header = h("input", { placeholder: "x-api-key", autocomplete: "off" });
   const prefix = h("input", { placeholder: "e.g. Bearer (with the space)", autocomplete: "off" });
   const web = h("div", { class: "form-stack nested" },
     h("label", {}, "Kind of key", preset),
     h("label", {}, "Only to these hosts", hosts, help(h, "Exact host names, separated by commas. It is never sent anywhere else.")),
-    h("div", { class: "row" }, h("label", {}, "Connection", scheme), h("label", {}, "Port", port)),
+    h("div", { class: "row" }, h("label", {}, "Connection", scheme), h("label", {}, "Port", port, portBox.err)),
     h("div", { class: "row" }, h("label", {}, "Header", header), h("label", {}, "Before the value", prefix)));
+  const toWeb = () => requests.checked;
+  const checks = [liveText(h, name, nameProblem), liveText(h, hosts, hostListProblem, { when: toWeb }),
+    liveText(h, header, headerProblem, { when: toWeb })];
   const warn = h("div", { class: "warn-box" }, "The agent can read this secret, and a misled agent could send it to any host its agent may reach. Prefer a token that can do little.");
   const fill = (p) => {
     hosts.value = p.hosts;
@@ -289,9 +298,11 @@ function editSecret(page, existing, onAdded) {
   ], async () => {
     const kindChanged = existing && (existing.kind === "secret") !== reads.checked;
     if (kindChanged && value.value === "") throw new Error("Changing how it is used needs the secret again: enter it above.");
+    // Every field says why under itself; the dialog stays open.
+    if ([allOk(checks), reads.checked || portBox.ok()].includes(false)) return false;
     const body = reads.checked
       ? { kind: "secret", hosts: [], scheme: "", port: 0, header: "" }
-      : { hosts: hosts.value.split(/[\s,]+/).filter(Boolean), scheme: scheme.value, port: Number(port.value), header: header.value.trim(), prefix: prefix.value };
+      : { hosts: hosts.value.split(/[\s,]+/).filter(Boolean), scheme: scheme.value, port: portBox.value(), header: header.value.trim(), prefix: prefix.value };
     if (value.value !== "") body.secret = value.value;
     try {
       await api("PUT", "/api/credentials/" + encodeURIComponent(name.value), body);
@@ -448,10 +459,12 @@ function editVariable(page, existing) {
     name.disabled = true;
     value.value = existing.value;
   }
+  const check = liveText(h, name, envNameProblem);
   dialogForm(ui, existing ? "Update variable " + existing.name : "New variable", [
     h("label", {}, "Name", name, help(h, "As the agent sees it: letters, digits and _, e.g. DB_HOST.")),
     h("label", {}, "Value", value, help(h, "Not secret: shown here and in every agent that uses it. Use a secret for passwords and tokens.")),
   ], async () => {
+    if (!existing && !check.ok()) return false;
     await api("PUT", "/api/variables/" + encodeURIComponent(name.value), { value: value.value });
     say((existing ? "Updated " : "Added ") + name.value + ".");
     page.reload();
@@ -487,7 +500,7 @@ export function editSet(page, existing) {
   const { h, api, say } = ui;
   const name = h("input", {
     required: true,
-    pattern: "[a-z0-9]([a-z0-9\\-]{0,61})?",
+    pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?",
     placeholder: "homelab",
     autocomplete: "off",
     // Password managers offer to fill a set name; it is not a password.

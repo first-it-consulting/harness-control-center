@@ -295,7 +295,7 @@ export function saveBar(h, opts) {
   function paint() {
     save.disabled = state !== "dirty" || blocked;
     discard.hidden = state !== "dirty";
-    note.textContent = state === "dirty" ? "Unsaved changes"
+    note.textContent = state === "dirty" ? (blocked ? "Fix the marked fields to save" : "Unsaved changes")
       : state === "saved" ? "✓ Saved"
         : (opts.cleanNote || "Nothing to save yet.");
     note.className = "save-note" + (state === "dirty" ? " warn" : state === "saved" ? " ok" : "");
@@ -645,6 +645,15 @@ export function listTable(h, opts) {
       g.groupAct ? h("span", { class: "grp-act" }, g.groupAct) : null));
   }
 
+  // opts.none is what a list says that holds nothing at all: "No policy
+  // matches." over an empty library blames a search nobody made.
+  let loaded = (opts.rows || []).length > 0;
+  let selectedRows = [];
+  function emptyLine() {
+    if (opts.none && !(opts.rows || []).length) return loaded ? opts.none : "Loading…";
+    return opts.empty || "Nothing here.";
+  }
+
   function draw() {
     cols.forEach((c, i) => {
       if (!c.sortable) return;
@@ -719,6 +728,11 @@ export function listTable(h, opts) {
         return ta < tb ? -dir : ta > tb ? dir : a - b;
       });
     }
+    // The page owns the rows; the table owns the current narrowing. Keep the
+    // filtered, sorted rows before pagination so an action such as Export can
+    // use everything the person sees across all pages, not just this page's
+    // DOM. The row objects are the page's own, never rendered copies.
+    selectedRows = order.map((i) => built[i].r);
     const total = order.length;
     const pagesCount = Math.max(1, Math.ceil(total / state.size));
     if (state.page > pagesCount) state.page = pagesCount;
@@ -746,16 +760,17 @@ export function listTable(h, opts) {
     }
     tbody.replaceChildren(...(kids.length
       ? kids
-      : [h("tr", {}, h("td", { class: "table-empty", colspan: String(cols.length) }, opts.empty || "Nothing here."))]));
+      : [h("tr", {}, h("td", { class: "table-empty", colspan: String(cols.length) }, emptyLine()))]));
     count.textContent = total === 0
       ? "No rows"
       : "Showing " + (start + 1) + "–" + (start + shown.length) + " of " + total;
     drawPages(pagesCount);
+    if (opts.onDraw) opts.onDraw(selectedRows);
   }
   draw();
   return {
     el: wrap,
-    setRows(rows) { opts.rows = rows; draw(); },
+    setRows(rows) { opts.rows = rows; loaded = true; draw(); },
     setValue(id, value) {
       const f = state.filters.find((x) => x.id === id);
       if (!f) return;
@@ -778,6 +793,8 @@ export function listTable(h, opts) {
     // nothing: the runs page says "No runs on <runner> yet." for a runner
     // that is here but has never run, and the generic line for the rest.
     setEmpty(text) { opts.empty = text; draw(); },
+    setNone(text) { opts.none = text; draw(); },
+    filteredRows() { return selectedRows.slice(); },
   };
 }
 // chipCap lays a list of chips out the way a fleet reads: at most three,

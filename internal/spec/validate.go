@@ -76,6 +76,7 @@ func (h *Harness) Validate() error {
 	validateSupervisor(s, add)
 	validateSupervise(s, add)
 	validateSandbox(&s.Sandbox, add)
+	validateBase(&s.Sandbox, add)
 	// An agent runtime needs an image that carries it. The base image
 	// carries no agent: a VM that boots into one finds nobody home and
 	// the run ends without the agent it asked for (hcc-uw16). The
@@ -331,6 +332,9 @@ func validateModel(m *Model, p *Permissions, add addFunc) {
 	if m.SmallModel != "" && !modelNameRe.MatchString(m.SmallModel) {
 		add("spec.model.smallModel", "invalid model name %q", m.SmallModel)
 	}
+	if m.Effort != "" && !slices.Contains(EffortLevels, m.Effort) {
+		add("spec.model.effort", "must be one of %s", strings.Join(EffortLevels, ", "))
+	}
 	if n := m.MaxOutputTokens; n != 0 && (n < MinOutputTokens || n > MaxOutputTokens) {
 		add("spec.model.maxOutputTokens", "must be between %d and %d tokens", MinOutputTokens, MaxOutputTokens)
 	}
@@ -584,6 +588,11 @@ func validateBudget(b *Budget, add addFunc) {
 	if b.MaxTokens <= 0 || b.MaxTokens > MaxTokens {
 		add("spec.budget.maxTokens", "must be greater than 0 and at most %d", MaxTokens)
 	}
+	// Zero is no limit and stays one; anything else is a limit and is
+	// refused outside 1..MaxTurns rather than clamped into one.
+	if n := b.MaxTurns; n != 0 && (n < 1 || n > MaxTurns) {
+		add("spec.budget.maxTurns", "must be 0 (no limit) or between 1 and %d", MaxTurns)
+	}
 }
 
 func checkRange(add addFunc, path string, v, lo, hi int) {
@@ -807,4 +816,24 @@ func portList(ports []int) string {
 		parts = append(parts, strconv.Itoa(p))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// validateBase checks the distribution a sandbox asks for. The set is fixed:
+// a base is a whole image to build, verify and keep current, not a string.
+func validateBase(sb *Sandbox, add addFunc) {
+	const path = "spec.sandbox.base"
+	switch {
+	case sb.Base == "":
+	case slices.Contains(plannedBases, sb.Base):
+		add(path, "%s is planned but not available yet; use one of %s", sb.Base, strings.Join(Bases, ", "))
+	case !slices.Contains(Bases, sb.Base):
+		add(path, "must be one of %s", strings.Join(Bases, ", "))
+	case sb.Base == BaseAlpine:
+	case sb.Image == DefaultImage:
+		add(path, "the base image carries no agent and exists on %s only", BaseAlpine)
+	default:
+		if _, b := SplitImage(sb.Image); b != BaseAlpine {
+			add(path, "the image %q names its base already; leave one of the two out", sb.Image)
+		}
+	}
 }

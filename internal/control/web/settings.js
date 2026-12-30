@@ -11,6 +11,8 @@
 // sticky save bar under the cards, the way the agent's form saves.
 
 import { card, saveBar } from "./components.js";
+import { liveText, numBox } from "./numbox.js";
+import { durationProblem } from "./textrules.js";
 
 // deniedToolRe is the shape of a package name, as the runner checks it.
 const deniedToolRe = /^[a-z0-9][a-z0-9._+-]{0,63}$/;
@@ -24,9 +26,13 @@ function short(d) {
 // the left, the value a column over, and the unit it is measured in beside
 // the value when it has one.
 function field(h, label, why, input, unit) {
+  // A number box brings its own error line, which stands under it.
+  const err = input.err || null;
+  const el = input.el || input;
+  const val = unit ? h("div", { class: "field-val" }, el, h("span", { class: "muted" }, unit)) : el;
   return h("div", { class: "field" },
     h("label", {}, label, why && h("small", {}, why)),
-    unit ? h("div", { class: "field-val" }, input, h("span", { class: "muted" }, unit)) : input);
+    err ? h("div", { class: "field-side" }, val, err) : val);
 }
 
 // settingsPanel shows a runner's settings as a form in the page (the
@@ -88,7 +94,7 @@ export function settingsCards(ui, r, v, done) {
   async function save() {
     set(problem);
     const settings = cur.read();
-    if (settings === null) return; // the deny box shows why
+    if (settings === null) return; // the field or the deny box shows why
     const req = { settings };
     if (!pwBox.hidden && pw.value !== "") req.sudoPassword = pw.value;
     pw.value = "";
@@ -113,6 +119,7 @@ export function settingsCards(ui, r, v, done) {
     api("GET", path).then((v2) => {
       cur = build(v2);
       paint();
+      bar.setBlocked(false);
       bar.setDirty(false);
     }, () => {}); // the next save asks again
   }
@@ -123,17 +130,30 @@ export function settingsCards(ui, r, v, done) {
     const s = v.settings;
     const b = v.bounds;
     // A value above its bound may stay as it is, but not grow.
-    const num = (value, min, max) => h("input", { type: "number", required: true, min: String(min), max: String(Math.max(max, value)), value: String(value) });
-    const dur = (value, placeholder) => h("input", { required: true, value: short(value), placeholder, autocomplete: "off", pattern: "off|([0-9]+(\\.[0-9]+)?(h|m|s))+" });
+    const boxes = [];
+    const follow = () => bar.setBlocked(boxes.some((y) => y.problem()));
+    const num = (value, min, max) => {
+      const x = numBox(h, { min, max: Math.max(max, value) }, value, {}, follow);
+      boxes.push(x);
+      return x;
+    };
+    // The save bar saves past the browser's own form checks, so a time is
+    // checked here, against the runner's own bounds (runnerd's Config).
+    const dur = (value, placeholder, bounds) => {
+      const el = h("input", { value: short(value), placeholder, autocomplete: "off" });
+      const x = liveText(h, el, (v) => (v.trim() === "" ? "enter a time, e.g. " + placeholder : durationProblem(v, bounds)), { onCheck: follow });
+      boxes.push(x);
+      return { el, err: x.err, value: () => el.value.trim() };
+    };
     const f = {
       maxConcurrent: num(s.maxConcurrent, 1, b.maxConcurrent),
       maxPluginVMs: num(s.maxPluginVMs, 0, b.maxPluginVMs),
       maxDiskMiB: num(s.maxDiskMiB, 1, b.maxDiskMiB),
       retentionJobs: num(s.retentionJobs, 1, 1000000),
-      retentionAge: dur(s.retentionAge, "720h"),
-      approvalTimeout: dur(s.approvalTimeout, "30m"),
-      minScheduleInterval: dur(s.minScheduleInterval, "15m"),
-      contactTimeout: dur(s.contactTimeout, "72h"),
+      retentionAge: dur(s.retentionAge, "720h", { min: "1h", max: "87600h" }),
+      approvalTimeout: dur(s.approvalTimeout, "30m", { min: "1m", max: "24h" }),
+      minScheduleInterval: dur(s.minScheduleInterval, "15m", { min: "1m", max: "24h" }),
+      contactTimeout: dur(s.contactTimeout, "72h", { min: "1h", max: "8760h", off: true }),
     };
     // The prices are not edited here any more (ADR-0030): the Models page
     // owns them and pushes the resolved table to the runner. The settings
@@ -189,6 +209,7 @@ export function settingsCards(ui, r, v, done) {
     renderDeny();
 
     const read = () => {
+      if (boxes.map((x) => x.ok()).includes(false)) return null; // each box says why
       // A name typed but not added is added now: pressing "Save and restart"
       // with a name in the box means the person wants it refused (hcc-0mox).
       // A name that is not a tool name stops the save instead, with its
@@ -199,7 +220,7 @@ export function settingsCards(ui, r, v, done) {
       }
       const out = {};
       for (const [k, input] of Object.entries(f)) {
-        out[k] = input.type === "number" ? Number(input.value) : input.value.trim();
+        out[k] = input.el ? input.value() : input.value.trim();
       }
       out.pricing = s.pricing || {};
       out.toolsDeny = [...deny.names];
@@ -226,7 +247,7 @@ export function settingsCards(ui, r, v, done) {
           field(h, "Plugin VMs at once", "plugins run in VMs of their own", f.maxPluginVMs),
           field(h, "Largest disk per agent", "reserved for each job", f.maxDiskMiB, "MiB")),
         card(h, title("Finished jobs", "how long its history stays"),
-          field(h, "Keep at most", "jobs, with their logs and results", f.retentionJobs),
+          field(h, "Keep at most", "jobs, with their logs and artifacts", f.retentionJobs),
           field(h, "Keep for", "e.g. 720h (30 days), at least 1h", f.retentionAge)),
         card(h, title("Waiting for people", "what happens when nobody answers"),
           field(h, "An approval waits for", "then the request is denied (1m to 24h)", f.approvalTimeout),

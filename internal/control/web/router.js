@@ -9,7 +9,7 @@ import { hashParts } from "./states.js";
 const CRUMB = {
   home: "Home", agents: "Agents", agent: "Agent", runs: "Runs", runners: "Runners",
   runner: "Runner", harnesses: "Harnesses", models: "Models", network: "Network", credentials: "Secrets & variables",
-  tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", devices: "Devices",
+  tools: "Tools", schedules: "Schedules", dashboard: "Dashboard", activity: "Activity", devices: "Devices",
   settings: "Settings", "signin-settings": "Password & sessions",
   "account-security": "Password & sessions", "account-preferences": "Preferences",
   "mcp-servers": "MCP servers", "mcp-server": "MCP server",
@@ -109,6 +109,7 @@ export function resolveRoute(hash, views) {
     agents: () => views.agents(),
     runs: () => views.runs(parts[1] || "", parts[2] || ""),
     dashboard: () => views.usage(),
+    activity: () => views.activity(),
     usage: () => views.redirect("#/dashboard"),
     // A fourth segment names the tab while a conversation is mounted
     // (#/agent/<name>/<runner>/<id>/<tab>), so a deep link to one run

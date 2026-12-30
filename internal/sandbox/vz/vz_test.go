@@ -146,6 +146,37 @@ func TestNewChecksConfig(t *testing.T) {
 	}
 }
 
+func TestAddImage(t *testing.T) {
+	p, err := New(Config{StagingBase: "/s", Images: map[string]Image{"base": {Kernel: "/k", RootFS: "/r"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.image("more"); ok {
+		t.Error("an image nobody added is there")
+	}
+	for name, img := range map[string]Image{"base": {Kernel: "/x", RootFS: "/y"}, "Bad Name": {Kernel: "/k", RootFS: "/r"}, "rel": {Kernel: "k", RootFS: "/r"}} {
+		if err := p.AddImage(name, img); err == nil {
+			t.Errorf("%s was added", name)
+		}
+	}
+	if err := p.AddImage("more", Image{Kernel: "/k", RootFS: "/m"}); err != nil {
+		t.Fatal(err)
+	}
+	if img, ok := p.image("more"); !ok || img.RootFS != "/m" {
+		t.Errorf("image = %+v, %v", img, ok)
+	}
+	if img, _ := p.image("base"); img.RootFS != "/r" {
+		t.Error("an image of the configuration was replaced")
+	}
+	p.RemoveImage("more")
+	if _, ok := p.image("more"); ok {
+		t.Error("a removed image can still be booted")
+	}
+	if err := p.AddImage("more", Image{Kernel: "/k", RootFS: "/m2"}); err != nil {
+		t.Errorf("it cannot come back: %v", err)
+	}
+}
+
 // The guest sees the drives in Firecracker's order and gets the same
 // kernel arguments, plus the vsock port instead of an address.
 func TestStageMatchesTheGuestContract(t *testing.T) {
@@ -265,6 +296,20 @@ func TestRunTimesOutAndIsKilled(t *testing.T) {
 	res, err = f.p.Run(ctx, spec("j2"), io.Discard)
 	if err != nil || res.Outcome != sandbox.OutcomeKilled || !f.machines[1].stopped {
 		t.Errorf("kill: %v, %v", res, err)
+	}
+}
+
+// A run stopped before its VM exists never gets one.
+func TestStoppedBeforeTheBoot(t *testing.T) {
+	f := newFixture(t, func(m *fakeMachine) { m.exit(nil) })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := f.p.Run(ctx, spec("j1"), io.Discard)
+	if err != nil || res.Outcome != sandbox.OutcomeKilled || len(f.machines) != 0 {
+		t.Errorf("Run = %v, %v with %d VMs", res, err, len(f.machines))
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "staging", "j1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its files stayed: %v", err)
 	}
 }
 

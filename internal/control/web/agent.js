@@ -13,12 +13,15 @@
 import { card, chipCap, dot, listTable, pageHead, pageMeta, pill, rowMenu, tabs, watchTabsFade } from "./components.js";
 import { renderMarkdown } from "./markdown.js";
 import { TERMINAL, jobDot, plainState } from "./states.js";
-import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, usageTitle } from "./format.js";
+import { fmtUsage, fmtUsageEngine, fmtWhenSecs as fmtWhenSecsDefault, harnessLabel, moneyEngine, moneyFixed, numEngine, jobsKept, noRuns, usageTitle } from "./format.js";
 import { tip } from "./shell.js";
 import { ask, askChoice, approvalQuestion, cancelQuestion, endNowLabel, endTurnChoice } from "./ask.js";
 import { freeSlots, liveJobs, queuedReasonPlain } from "./slots.js";
 import { deleteAgent, harnessEditor } from "./harness-form.js";
 import { streamEvents, streamRows } from "./streamrows.js";
+import { hostErrorSentences } from "./hosterrors.js";
+import { updateTo, hasUpdateButton } from "./runners.js";
+import { activityList } from "./activity.js";
 
 const MAX_RUNS = 10;
 
@@ -26,19 +29,38 @@ const MAX_RUNS = 10;
 // blank where a value would be.
 const UNKNOWN = "—";
 
-// TABS are the four ways the mockup lets a person look at one agent; the
-// runs tab wears the count of this agent's runs in its label.
+// TABS are the ways the mockup lets a person look at one agent; the runs tab
+// wears the count of this agent's runs in its label. Activity is appended so
+// the existing panel order and deep links keep their meaning.
 const TABS = [
   { id: "conversation", label: "Conversation" },
   { id: "runs", label: "Runs" },
   { id: "maydo", label: "What it may do" },
   { id: "settings", label: "Settings" },
+  { id: "activity", label: "Activity" },
 ];
 
 // TAB_IDS are the tabs an address can name: #/agent/<name>/<tab> wears one
 // of them, and a runner or a job id that happens to be spelled like a tab
 // would read as the tab - the addresses keep their own words for a reason.
 export const TAB_IDS = TABS.map((t) => t.id);
+
+// The old address word for the permission tab is accepted without making a
+// runner named "may" unaddressable: it is only a tab when the route says so.
+// hasJob is true when a job id follows the segment, which makes "may" a runner.
+const TAB_ALIASES = { may: "maydo" };
+export function normalizeTab(id, hasJob = false) {
+  if (hasJob && id === "may") return id;
+  return Object.hasOwn(TAB_ALIASES, id) ? TAB_ALIASES[id] : id;
+}
+
+// tabForAddress recognizes a tab only in the tab position. When a job id
+// follows the segment, the segment is a runner even if its name is a tab word.
+export function tabForAddress(id, hasJob = false) {
+  if (hasJob) return "";
+  const tab = normalizeTab(id);
+  return TAB_IDS.includes(tab) ? tab : "";
+}
 
 // leaveGuard is the mounted agent page's word on a navigation that would
 // lose unsaved work: one slot, replaced by each mount, so a page that is
@@ -86,9 +108,9 @@ const DOT_KIND = { ok: "g", warn: "y", bad: "r", info: "n", mute: "n" };
 
 // statePill is the state as the mockup writes it: the dot and the words in
 // one pill.
-function statePill(h, state) {
+function statePill(h, state, limit) {
   const kind = pillKind(state);
-  return pill(h, [dot(h, DOT_KIND[kind] || "n"), " " + plainState(state)], kind);
+  return pill(h, [dot(h, DOT_KIND[kind] || "n"), " " + plainState(state, limit)], kind);
 }
 
 // liveStateWord is a live run's state in the words the page wears: a turn
@@ -97,6 +119,20 @@ function statePill(h, state) {
 // so a chip and a pill never disagree about the same run.
 function liveStateWord(state) {
   return state === "running" ? "working…" : plainState(state);
+}
+
+// The states a run is still in, so the host-error line says the agent keeps
+// trying rather than "when the run ended".
+const LIVE_STATES = new Set(["queued", "provisioning", "starting", "running", "waiting", "awaiting_approval"]);
+
+// hostErrBox is the line above the answer about a model server that is
+// answering badly or rejecting the key, so a run that looks stuck says why. It
+// is null when nothing is wrong, and shows on a finished run too (frozen).
+function hostErrBox(h, j) {
+  const lines = j ? hostErrorSentences(j.hostErrors, LIVE_STATES.has(j.state)) : [];
+  if (!lines.length) return null;
+  return h("div", { class: "agent-hosterr", "aria-live": "polite" },
+    ...lines.map((s) => h("p", {}, s)));
 }
 
 // riskChip is the mockup's risk tag: a small tinted rectangle in the meta
@@ -125,10 +161,19 @@ function toolsFromConsole(text) {
   const out = [];
   for (const line of String(text || "").split("\n")) {
     const at = line.indexOf("HCC-TOOLS");
-    if (at < 0) continue;
+    // Inside the agent's stream-json the word is only what a tool read.
+    // HCC-TOOLS-ERROR says why none were installed: words, not names.
+    if (at < 0 || line.startsWith('{"type":"') || line.startsWith("HCC-TOOLS-ERROR", at)) continue;
+    // HCC-TOOLS-KEPT names what the image carried already, with the version.
+    if (line.startsWith("HCC-TOOLS-KEPT ", at)) {
+      for (const n of line.slice(at + "HCC-TOOLS-KEPT ".length).trim().split(/\s+/)) {
+        if (n) out.push(n.replace("@", " ") + " (from the image)");
+      }
+      continue;
+    }
     const rest = line.slice(at + "HCC-TOOLS".length);
     const colon = rest.indexOf(":");
-    const names = (colon < 0 ? rest : rest.slice(colon + 1)).split(",");
+    const names = (colon < 0 ? rest : rest.slice(colon + 1)).split(/[,\s]+/);
     for (const n of names) {
       const t = n.trim();
       if (t) out.push(t);
@@ -158,7 +203,7 @@ export function agentHash(job) {
 // is the run the page would have begun. getKnown answers the job the caller
 // last saw this agent on - the page reads its own, the list reads its row.
 export function makeAgentRunner(deps) {
-  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen, refreshSidebar } = deps;
+  const { api, say, fail, harness, remote, confirmRun, getKnown, onStarted, fmtWhen, refreshSidebar, beforeRun } = deps;
 
   // liveLine is one live run as the Run now dialog lists it: the state in
   // the words the page wears, and when it began - except a queued run,
@@ -168,7 +213,7 @@ export function makeAgentRunner(deps) {
     const at = j.started || j.created;
     const word = j.state === "running" ? "working…"
       : j.state === "awaiting_approval" ? "waits for your approval"
-      : plainState(j.state);
+      : plainState(j.state, j.limit);
     return "(started " + (at ? fmtWhen(at) : "?") + ", " + word + ")";
   }
 
@@ -206,18 +251,35 @@ export function makeAgentRunner(deps) {
         " new jobs after Stop all: accept jobs again on the Runners page.", true);
       return null;
     }
-    say(fit.length === 0
-      ? "No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
-        "), so nothing was started."
-      : "More than one runner fits this agent (" + fit.map((x) => x.name).join(", ") +
-        "). Start it from its page, where you choose which one.", true);
-    return null;
+    if (fit.length === 0) {
+      say("No reachable runner fits this agent (it is meant for " + (target || "an unknown target") +
+        "), so nothing was started.", true);
+      return null;
+    }
+    // More than one runner fits: ask which, right here. Telling the person to
+    // "start it from its page" sent them to the very page they were on, with
+    // no choice offered. Where your agent runs is a decision, so the dialog
+    // makes it; Escape starts nothing.
+    const note = fit.length === 2
+      ? "Both can run this agent; the run goes on the one you pick."
+      : "Each of these can run it; the run goes on the one you pick.";
+    // A Cancel button, because a phone has no Escape. Runner names are
+    // lowercase, so a label of "Cancel" can only be the way out.
+    const pick = await askChoice(
+      "Which runner should run " + harness + "?",
+      [...fit.map((x, i) => ({ label: x.name, primary: i === 0 })), { label: "Cancel" }],
+      note);
+    return pick && pick !== "Cancel" ? pick : null;
   }
 
   // runNow starts this harness again. It only starts what it can say the
   // runner will accept, and it shows the same explanation the harness page
   // shows before anything is confirmed.
   async function runNow() {
+    // Unsaved edits in the Settings tab: Run now would start the stored
+    // agent, silently not the edits on screen. Ask first (before the read
+    // below, so "Save and run" persists before what runs is re-read).
+    if (beforeRun && !(await beforeRun())) return;
     // Read again, here, now: what is confirmed has to be what is about to
     // run, not what a poll fetched two seconds ago.
     let d;
@@ -289,6 +351,10 @@ export function makeAgentRunner(deps) {
       // run carries that list, and the Control Center refuses if the
       // library changed since.
       if (d.check.supervising) body.supervises = (d.check.supervises || []).slice();
+      // The first start with tools fetches them before the runner answers,
+      // which takes seconds. A page that says nothing meanwhile looks dead
+      // and is loaded again, away from the run that is just beginning.
+      say("Starting " + harness + " on " + where + "…");
       const r = await api("POST", "/api/runs", body);
       if (r.schedule) {
         say("Added schedule " + r.schedule + " on " + r.runner + ".");
@@ -351,6 +417,7 @@ export function deadAgent(deps, opts) {
   root.replaceChildren(h("div", { class: "empty" },
     h("h1", {}, "No agent named ", h("code", {}, opts.name)),
     h("p", { class: "muted" }, "There is no agent with that name, so there is nothing to run here."),
+    opts.unsure ? h("p", { class: "muted" }, "Not every runner answered yet. If one still has runs of it, they open here.") : null,
     h("a", { class: "button primary", href: "#/agents" }, "All agents")));
   return root;
 }
@@ -393,16 +460,15 @@ function isAgentDiagnostic(line) {
 }
 
 // triggerWords is the button a harness with a trigger wears on its page:
-// starting one adds a schedule or a loop, and the harness page asks the
-// explicit "I want it unattended" confirmation - so the button points
-// there, in words that say what will happen. A loop that has finished its
+// starting one adds a schedule or a loop, after the explicit "I want it
+// unattended" confirmation - so its words say what will happen. A loop that has finished its
 // runs offers to run it again; the tooltip carries the loop's own limit.
 // Exported for the test.
 export function triggerWords(trigger, scheds) {
   if (trigger !== "loop") {
     return {
       label: "Start schedule…",
-      title: "This agent runs again and again on its own. Its page asks you to confirm that.",
+      title: "This agent runs again and again on its own. You confirm that first.",
     };
   }
   const loop = (scheds || []).find((sc) => sc && sc.maxRuns && !sc.cron);
@@ -417,9 +483,12 @@ export function triggerWords(trigger, scheds) {
 // agentView builds the page in opts.root and hands back load(), which app.js
 // calls again on its own beat.
 export function agentView(deps, opts) {
-  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, wake, refreshSidebar } = deps;
+  const { h, api, fail, badge, say, fmtTime, fmtWhen = fmtTime, fmtWhenSecs = fmtWhenSecsDefault, fmtDuration, fmtBytes, plural, sessionView, remote, confirmRun, runDialog, wake, refreshSidebar } = deps;
   const { harness, root } = opts;
   let { runner, id } = opts;
+  const requestedTab = normalizeTab(opts.tab);
+  const deletedTabAddress = requestedTab === "settings" || requestedTab === "maydo";
+  const activityAllowed = () => !remote && Boolean(runner && id);
   let description = null; // read once: the harness description rarely moves
   let image = "";         // the sandbox image the agent runs, from the library
 
@@ -432,6 +501,9 @@ export function agentView(deps, opts) {
   // wear nothing when there is nothing to say.
   const qWarn = h("div", {});
   const openSlot = h("div", {});
+  const deletedNote = h("div", { class: "agent-deleted-note", "aria-live": "polite" });
+  const oldRunnerNote = h("div", {});
+  const endedSlot = h("div", {});
   const tabBar = h("div", { class: "agent-tabs" });
   const asks = h("div", { class: "agent-asks" });
   // One panel per tab; the one that shows is the one not hidden.
@@ -440,22 +512,31 @@ export function agentView(deps, opts) {
     runs: h("div", { class: "agent-tabpanel", hidden: true }),
     maydo: h("div", { class: "agent-tabpanel", hidden: true }),
     settings: h("div", { class: "agent-tabpanel", hidden: true }),
+    activity: h("div", { class: "agent-tabpanel activity-panel", hidden: true }),
   };
-  const panelOrder = [panels.conversation, panels.runs, panels.maydo, panels.settings];
+  const panelOrder = [panels.conversation, panels.runs, panels.maydo, panels.settings, panels.activity];
   // The address names the tab the page opens on: a deep link to the
   // Settings tab wears the form, and the browser's back button walks the
   // tabs the way it walks any address.
-  let tab = TAB_IDS.includes(opts.tab) ? opts.tab : "conversation";
+  let tab = TAB_IDS.includes(requestedTab) ? requestedTab : "conversation";
+  if (tab === "activity" && !activityAllowed()) tab = "conversation";
   for (const p of panelOrder) p.hidden = true;
   panels[tab].hidden = false;
   // The form's own changes: the save bar wears them and a leave asks.
   let dirtySettings = false;
   let settingsMounted = false;
+  // The mounted Settings form, so Run now can save its edits (null until the
+  // tab is first opened).
+  let settingsEd = null;
   let firstDraw = true;
+  let chromeMounted = true;
   let lastMine = [];
   // The runners' own limits, read with the rest of the page: the sentence
   // a queued run wears needs the runner it waits for.
+  let picked = false;          // the page picked the run, not the address
   let runnerStatuses = {};
+  let runnerViews = {};
+  let runnerVersion = null;
   let lastGood = location.hash;
   let restoring = false;
   // The right column: on a phone it is the sheet the Details button opens.
@@ -502,17 +583,53 @@ export function agentView(deps, opts) {
   }
   // On a phone the conversation is the page: the pending approval reads
   // as the last message of the conversation, not as a header over it.
-  root.replaceChildren(head, meta, openSlot, offWarn, qWarn, tabBar, split, sheetScrim);
+  function paintRoot() {
+    root.replaceChildren(head, meta, openSlot, offWarn, endedSlot, oldRunnerNote, qWarn, deletedNote, tabBar, split, sheetScrim);
+    chromeMounted = true;
+  }
+  paintRoot();
 
   const consoleText = h("pre", { class: "console" }, "Loading...");
+  // The sandbox console and its collapsible are built once and reused. The
+  // record view of a finished one-shot run is repainted on every poll, and a
+  // fresh <details> always starts closed - so a log the person had opened
+  // snapped shut a few seconds later. Keeping one node keeps its open state
+  // across the repaint; the console text lives inside it and updates in place.
+  const logBox = h("details", { class: "agent-log" },
+    h("summary", {}, "Technical log (sandbox console)"),
+    h("p", { class: "muted" }, "Everything the sandbox printed while it ran, including the virtual machine starting. Control characters are shown visibly."),
+    consoleText);
   let sessionMounted = null;   // the conversation is mounted once and keeps itself current
   let known = null;            // the last job we managed to read
   let jobGone = false;         // the job at this address is not on the runner (it answered 404)
+  let runnerDown = false;      // the runner answered with another error, not a missing job
   let agentGone = false;       // the library holds no harness under this name (it answered 404)
+  let deletedMode = false;     // the address has a run (or a deleted-only tab) to keep readable
   let scheds = [];             // this harness's schedules, fetched with the rest
   let doc = null;              // the stored harness: its YAML and its check
 
   let busy = false;
+  let stopped = false;
+  let activityPanel = null;
+  let activityKey = "";
+
+  function clearActivity() {
+    if (activityPanel) activityPanel.setActive(false);
+    activityPanel = null;
+    activityKey = "";
+    panels.activity.replaceChildren();
+  }
+
+  // forgetRun drops everything that belongs to the previous run address.
+  // The next load may keep a job only after reading it for the new address.
+  function forgetRun() {
+    clearActivity();
+    known = null;
+    consoleText.textContent = "Loading...";
+    jobGone = false;
+    runnerDown = false;
+    sessionMounted = null;
+  }
 
   // wakePage is what a change on this page answers with: read the page
   // again, and wake the poll if it has stopped. A settled page stops its
@@ -528,11 +645,41 @@ export function agentView(deps, opts) {
   // finds the page already there.
   function onStarted(r) {
     if (r && r.runner) {
+      if (r.runner !== runner || r.id !== id) forgetRun();
       runner = r.runner;
       id = r.id;
       sessionMounted = null;
     }
     wakePage();
+  }
+
+  // beforeRun guards Run now against unsaved Settings edits: the button
+  // would start the stored agent, not the edits on screen. It asks which
+  // version to run. When a field blocks the save, "Save and run" is not
+  // offered and the dialog says why. Returns whether Run now should go on.
+  async function beforeRun() {
+    if (deletedMode) return false;
+    if (!dirtySettings || !settingsEd) return true;
+    const blocked = settingsEd.isBlocked();
+    const opts = blocked
+      ? [{ label: "Run the saved version", primary: true }, { label: "Cancel" }]
+      : [{ label: "Save and run", primary: true }, { label: "Run the saved version" }, { label: "Cancel" }];
+    const note = blocked
+      ? "You changed Settings, but some fields are invalid (marked in red) and cannot be saved. Run the version already saved, or cancel and fix them."
+      : "You changed Settings but have not saved. Run your changes, or the version already saved.";
+    const pick = await askChoice("Start which version of this agent?", opts, note);
+    if (!pick || pick === "Cancel") return false;
+    if (pick === "Run the saved version") return true;
+    const saved = await settingsEd.save();
+    if (!saved) return false; // save said why; nothing was started
+    dirtySettings = false;
+    // A new name made a copy, and this page still stands for the old agent:
+    // starting that one would run what the person did not mean.
+    if (saved !== harness) {
+      say("Saved as " + saved + ". Start it from its own page.");
+      return false;
+    }
+    return true;
   }
 
   // The Run now path, shared with the All agents list's row menu: the page
@@ -542,13 +689,15 @@ export function agentView(deps, opts) {
     getKnown: () => known,
     onStarted,
     refreshSidebar,
+    beforeRun,
   });
 
   // load reads the page again. One at a time: a runner that answers slower
   // than the poll must not stack loads up behind it, or their answers arrive
   // out of order and the console flickers back to an older one.
+  let lastJobs = [];
   async function load() {
-    if (busy) return;
+    if (busy || stopped) return;
     busy = true;
     try {
       await loadOnce();
@@ -557,57 +706,168 @@ export function agentView(deps, opts) {
     }
   }
 
+  function runEnded(shown) {
+    const current = shown || known;
+    return jobGone || (Boolean(current) && TERMINAL.has(current.state) && !current.session);
+  }
+
   // settled: the run is over and is not a session, so there is nothing left
   // to watch. app.js stops the poll then - a page left open on last month's
   // run should not keep asking every runner twice a second.
   function settled() {
-    // A job the runner has cleared has nothing left to watch, so the page
-    // stops asking about it the way it stops for a finished run.
-    return agentGone || jobGone || (Boolean(known) && TERMINAL.has(known.state) && !known.session);
+    // A deleted agent with no run address is the old dead page, and stops.
+    // A deleted run is different: its state comes from the runner, so a live
+    // run keeps polling. If the runner itself fails, keep asking too; another
+    // error is not evidence that the run is gone.
+    // It asks on until every runner said whether it still has a run of it.
+    if (agentGone && !deletedMode) return runsAsked;
+    if (deletedMode && runnerDown) return false;
+    const ended = runEnded(known);
+    // The agent page's one poll also drives Activity. An ended run keeps that
+    // poll until the open Activity tab has had a read with no new events;
+    // other tabs retain the old settled behavior.
+    if (ended && tab === "activity" && activityPanel && !activityPanel.quiet) return false;
+    return ended;
+  }
+
+  // look is what a settled page asks instead of a whole load: whether this
+  // agent has a run the page does not know. Without it a page opened a moment
+  // before its run began showed yesterday's failure for good.
+  async function look() {
+    const jd = await get(() => api("GET", "/api/jobs"), null);
+    if (!jd || !root.isConnected) return;
+    const said = (jobs) => jobs.filter((j) => j.harness === harness).map((j) => j.id + j.state).join();
+    if (said(jobsKept(lastJobs, jd)) !== said(lastJobs)) await load();
+  }
+
+  // syncActivity keeps one shared list for the run at this address. The key
+  // includes the run start because retention can only be decided when that
+  // start is known; a deleted or replaced run gets a fresh controller.
+  function syncActivity(shown) {
+    // A hidden tab does not need a hidden table (or its empty row) in the
+    // page. Mount the shared list only for the open Activity tab; leaving the
+    // tab clears it, and reopening makes a fresh read through the same poll.
+    if (tab !== "activity" || !activityAllowed() || stopped || !root.isConnected) {
+      clearActivity();
+      return;
+    }
+    const start = (shown || known) && ((shown || known).started || (shown || known).created) || "";
+    const key = runner && id ? runner + "\n" + id + "\n" + start : "";
+    const ended = runEnded(shown);
+    if (activityPanel && activityKey !== key) clearActivity();
+    if (!activityPanel) {
+      activityPanel = activityList({ h, api, set: setKids }, { job: id, runner, start, ended });
+      activityKey = key;
+      panels.activity.replaceChildren(activityPanel.el);
+    }
+    activityPanel.setEnded(ended);
+    activityPanel.setActive(true);
   }
 
   async function loadOnce() {
-    // The library answers 404 for a name it does not hold. That is a person
-    // at an address for an agent that was never made, not a runner out of
-    // reach: the page says so in plain words and stops, instead of drawing
-    // an agent that does not exist and offering to run it.
-    agentGone = false;
+    // A 404 from the library means the agent is gone, but it does not mean
+    // its runs are gone. Keep the old dead page only for an address with no
+    // run and no deleted-only tab; a run address gets the run-aware view.
     try {
       doc = await api("GET", "/api/harnesses/" + encodeURIComponent(harness));
+      agentGone = false;
+      deletedMode = false;
     } catch (err) {
-      doc = null;
-      if (err && err.status === 404) agentGone = true;
+      // Only "there is none" empties the page. Any other failure says nothing
+      // about the agent, and what was read last still describes it.
+      if (err && err.status === 404) {
+        doc = null;
+        if (!agentGone) {
+          // Deletion is the notice for an open, dirty Settings form. Once the
+          // agent is gone there is nothing left to save, so do not ask about
+          // those changes on a later navigation.
+          dirtySettings = false;
+          settingsEd = null;
+          settingsMounted = false;
+          panels.settings.replaceChildren();
+          description = null;
+          image = "";
+        }
+        agentGone = true;
+      }
+      // A non-404 library failure must not turn a previously deleted agent
+      // back into a normal one. On a normal page the existing fallback below
+      // still applies.
     }
-    if (agentGone) {
-      deadAgent({ h }, { root, name: harness });
+    const deletedAddress = Boolean(runner && id) || deletedTabAddress || tab === "settings" || tab === "maydo";
+    if (agentGone && !deletedAddress) {
+      // Its runs outlive it: the newest one is what this name still leads to.
+      // Asked until every runner answered once, not on every tick.
+      const jd = runsAsked ? null : await get(() => api("GET", "/api/jobs"), null);
+      runsAsked = runsAsked || Boolean(jd && Object.keys(jd.errors || {}).length === 0);
+      const left = ((jd && jd.jobs) || []).filter((j) => j.harness === harness)
+        .sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0];
+      if (left && root.isConnected) {
+        location.replace("#/job/" + encodeURIComponent(left.runner) + "/" + encodeURIComponent(left.id));
+        return;
+      }
+      deletedMode = false;
+      chromeMounted = false;
+      deadAgent({ h }, { root, name: harness, unsure: !runsAsked });
       return;
     }
-    const jobs = (await get(() => api("GET", "/api/jobs"), { jobs: [] })).jobs || [];
-    const mine = jobs.filter((j) => j.harness === harness);
-    const allR = await get(() => api("GET", "/api/runners"), []);
-    runnerStatuses = {};
-    (Array.isArray(allR) ? allR : []).forEach((r) => { if (r && r.status) runnerStatuses[r.name] = r.status; });
-    if (!runner || !id) {
-      const newest = mine[0];   // /api/jobs is newest first
-      if (newest) { runner = newest.runner; id = newest.id; }
+    deletedMode = agentGone;
+    if (deletedMode && (tab === "settings" || tab === "maydo")) {
+      // Settings and the permission tab describe the stored agent. A deleted
+      // agent keeps the run's Conversation and Runs instead.
+      applyTab("conversation");
     }
-    scheds = ((await get(() => api("GET", "/api/schedules"), { schedules: [] })).schedules || [])
-      .filter((sc) => sc.harness === harness);
+    if (!chromeMounted) paintRoot();
+    // A read that failed says nothing: what it said last stays on the page.
+    const jd = await get(() => api("GET", "/api/jobs"), null);
+    if (jd) { lastJobs = jobsKept(lastJobs, jd); jobsAnswer = jd; }
+    const jobs = lastJobs;
+    const mine = jobs.filter((j) => j.harness === harness);
+    const allR = await get(() => api("GET", "/api/runners"), null);
+    if (Array.isArray(allR)) {
+      runnerStatuses = {};
+      runnerViews = {};
+    }
+    (Array.isArray(allR) ? allR : []).forEach((r) => {
+      if (!r || !r.name) return;
+      runnerViews[r.name] = r;
+      if (r.status) runnerStatuses[r.name] = r.status;
+    });
+    // A paired device cannot update a runner and the listener refuses this
+    // read. On the computer, read the same version the Runners page uses so
+    // updateTo can make the decision without a second comparison here.
+    if (!remote && runnerVersion === null) runnerVersion = await get(() => api("GET", "/api/runner-version"), null);
+    const newest = mine[0];   // /api/jobs is newest first
+    if (!runner || !id) picked = true;
+    // An address without a run shows the newest one, and goes on to the next
+    // when that is over. A run the person chose stays.
+    if (newest && picked && newest.id !== id && (!id || runEnded(known))) {
+      if (id) forgetRun();
+      runner = newest.runner;
+      id = newest.id;
+    }
+    const sd = await get(() => api("GET", "/api/schedules"), null);
+    if (sd) scheds = (sd.schedules || []).filter((sc) => sc.harness === harness);
     // The job at this address is read on its own so a job the runner has
     // cleared (a 404) is told apart from a runner merely out of reach: the
     // first is "no longer on the runner", the second keeps the last job read
-    // instead of blanking the page.
+    // instead of blanking the page. This read happens even when the library
+    // 404'd: the run may still be going under a deleted agent's name.
     let job = null;
     jobGone = false;
+    runnerDown = false;
     if (runner && id) {
       try {
         job = await api("GET", "/api/runners/" + encodeURIComponent(runner) + "/jobs/" + encodeURIComponent(id));
       } catch (err) {
         if (err && err.status === 404) jobGone = true;
+        else runnerDown = true;
       }
     }
+    // A failed address must not borrow a different job from the list: the
+    // page keeps only a run it actually read for this address.
     if (job) known = job;
-    if (description === null) {
+    if (description === null && !agentGone) {
       // The description and the image live in the library, not in the
       // check: read them once, and let a failure leave the meta without
       // them.
@@ -625,7 +885,10 @@ export function agentView(deps, opts) {
     // while it runs.
     await loadConsole(shown);
     draw(doc && doc.check ? doc.check : null, shown, mine);
+    drawEnded(shown);
     drawConversation(shown);
+    syncActivity(shown);
+    if (tab === "activity" && activityPanel) await activityPanel.load();
     await loadAsks(shown);
   }
 
@@ -641,7 +904,12 @@ export function agentView(deps, opts) {
 
   function paintTabs(mine) {
     lastMine = mine;
-    tabBar.replaceChildren(tabs(h, TABS.map((t) => (t.id === "runs"
+    const visible = TABS.filter((t) => {
+      if (t.id === "activity") return activityAllowed();
+      if (deletedMode) return t.id === "conversation" || t.id === "runs";
+      return true;
+    });
+    tabBar.replaceChildren(tabs(h, visible.map((t) => (t.id === "runs"
       ? { id: t.id, label: "Runs (" + mine.length + ")" } : t)), tab, (pick) => setTab(pick)));
     watchTabsFade((tabBar.childNodes || [])[0] || tabBar);
   }
@@ -679,8 +947,11 @@ export function agentView(deps, opts) {
   // address: a form with changes of its own asks before it lets go, and
   // the address follows the tab so the back button walks them.
   function setTab(pick) {
+    pick = normalizeTab(pick);
+    if (deletedMode && (pick === "settings" || pick === "maydo")) pick = "conversation";
+    if (pick === "activity" && !activityAllowed()) pick = "conversation";
     if (pick === tab) return;
-    if (dirtySettings && tab === "settings") {
+    if (dirtySettings && tab === "settings" && !deletedMode) {
       ask("You have unsaved changes to this agent. Leave the Settings tab anyway?").then((ok) => {
         if (ok) { dirtySettings = false; applyTab(pick); }
       });
@@ -690,7 +961,11 @@ export function agentView(deps, opts) {
   }
 
   function applyTab(pick) {
+    pick = normalizeTab(pick);
+    if (deletedMode && (pick === "settings" || pick === "maydo")) pick = "conversation";
+    if (pick === "activity" && !activityAllowed()) pick = "conversation";
     tab = pick;
+    if (pick !== "activity") clearActivity();
     for (const p of panelOrder) p.hidden = true;
     panels[tab].hidden = false;
     paintChrome();
@@ -712,6 +987,8 @@ export function agentView(deps, opts) {
     }
     lastGood = location.hash;
     showActiveTab();
+    if (activityPanel) activityPanel.setActive(pick === "activity" && !stopped);
+    if (pick === "activity" && activityAllowed() && !stopped) wakePage();
   }
 
   // guardLeave answers the address when the page would lose unsaved work:
@@ -719,7 +996,7 @@ export function agentView(deps, opts) {
   // address goes back first and the question follows. A no keeps the page;
   // a yes walks to where the address wanted to go.
   function guardLeave() {
-    if (restoring || !dirtySettings) return;
+    if (restoring || !dirtySettings || deletedMode) return;
     const to = location.hash;
     if (to === lastGood) return;
     if (to.indexOf("#/agent/" + encodeURIComponent(harness)) === 0) { lastGood = to; return; }
@@ -748,13 +1025,16 @@ export function agentView(deps, opts) {
     if (parts[0] !== "agent" || parts[1] !== harness) return;
     // A word that names a tab is the tab's own business (the route answers
     // it with a setTab); only a runner and a job name a conversation.
-    if (TAB_IDS.includes(parts[2])) return;
+    if (tabForAddress(parts[2], Boolean(parts[3]))) return;
     const r = parts[2] || "";
     const i = parts[3] || "";
     if (r === runner && i === id) return;
+    // A different run address has no cached job yet. Do not let the previous
+    // address's job, console, or error state follow it to the new page.
+    forgetRun();
     runner = r;
     id = i;
-    sessionMounted = null;
+    picked = false;
     wakePage();
   }
   followAddress = followAddressNow;
@@ -763,7 +1043,7 @@ export function agentView(deps, opts) {
   // tab is worn: the form reads a dozen things and a person who never
   // opens it should not pay for them.
   function drawSettings() {
-    if (settingsMounted) return;
+    if (deletedMode || settingsMounted) return;
     settingsMounted = true;
     // The form makes the page tall once it mounts, and a tall page narrows
     // the phone's tab strip: the active word gets a look once more after.
@@ -773,7 +1053,28 @@ export function agentView(deps, opts) {
     }, harness, null, {
       embed: (body) => panels.settings.replaceChildren(body),
       onDirty: (d) => { dirtySettings = d; },
-    })).then(showActiveTab, () => {});
+    })).then((ed) => {
+      // Deletion can arrive while the form's reads are still in flight. Do
+      // not remount an editor that can no longer be saved.
+      if (agentGone || deletedMode) return;
+      settingsEd = ed;
+      showActiveTab();
+    }, () => {});
+  }
+
+  // startTrigger asks for the schedule or the loop this agent carries. A
+  // second one of the same agent is easy to add by pressing twice and hard to
+  // notice later, so the question names the one that is there.
+  async function startTrigger() {
+    if (!(await beforeRun())) return;
+    const d = await get(() => api("GET", "/api/harnesses/" + encodeURIComponent(harness)), null);
+    if (!d || !d.yaml) {
+      say("The stored agent could not be read, so nothing was started.", true);
+      return;
+    }
+    const on = (scheds || []).filter((s) => s && (s.state === "active" || s.state === "paused"));
+    await runDialog(d.yaml, { saved: true, warn: on.length
+      ? "It is scheduled already, on " + [...new Set(on.map((s) => s.runner))].join(", ") + " (" + on[0].state + "). This adds another one beside it." : "" });
   }
 
   // reachableRunners names the runners that are up, not killed by the kill
@@ -789,6 +1090,32 @@ export function agentView(deps, opts) {
     });
   }
 
+  // drawOldRunner says when the run's runner, or the only runner Run now
+  // could choose, is old enough to need an update. The update decision stays
+  // in runners.js: this page only reads its answer and the runner's own
+  // version for the sentence. A paired device has no update action, and an
+  // update already in progress has nothing new to ask for.
+  function drawOldRunner(j) {
+    oldRunnerNote.replaceChildren();
+    if (remote) return;
+    const up = reachableRunners();
+    const name = (j && j.runner) || runner || (up.length === 1 ? up[0] : "");
+    const r = runnerViews[name];
+    if (!r) return;
+    const update = hasUpdateButton(r, runnerVersion) ? (updateTo(r, runnerVersion) || r.localUpdate) : "";
+    if (!update) return;
+    // This is the runner's current version, not the runtime recorded on the job.
+    const version = r.status && r.status.version;
+    if (!version || version === "unknown") return;
+    const failed = j && j.state === "failed";
+    const message = failed
+      ? "This run failed, and " + r.name + " runs an older hcc (" + version + "). It may already be fixed: update the runner and run it again."
+      : r.name + " runs an older hcc (" + version + "). Some things may fail there that are already fixed.";
+    oldRunnerNote.replaceChildren(h("div", { class: "info-box agent-old-runner" },
+      h("p", {}, message),
+      h("a", { href: "#/runners" }, "Runners page")));
+  }
+
   // draw is the header, the meta and everything but the conversation.
   function draw(c, j, mine) {
     const state = j ? j.state : "unknown";
@@ -800,30 +1127,32 @@ export function agentView(deps, opts) {
     // says so beside the button instead of letting the press fail.
     const targetRunner = (j && j.runner) || runner;
     const stoppedRun = Boolean(targetRunner && runnerStatuses[targetRunner] && runnerStatuses[targetRunner].killed);
-    let runAct;
-    if (c && c.valid && c.trigger) {
-      // Starting a harness with a trigger adds a schedule or a loop: the
-      // runner runs it again on its own, without asking. That needs the
-      // explicit "I want it unattended" confirmation, which the harness page
-      // asks for - so this page points there instead of asking a yes/no.
-      const words = triggerWords(c.trigger, scheds);
-      runAct = h("a", {
-        class: "button primary", href: "#/harness/" + encodeURIComponent(harness),
-        title: words.title,
-      }, words.label);
-    } else if (c && c.valid && c.offConnection) {
-      // Its model's connection is switched off: the run would be
-      // refused, so the button is off and the sentence is said out
-      // loud below, not hidden in a hover.
-      runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
-    } else if (stoppedRun) {
-      // Its runner refuses new jobs after Stop all: the same shape as
-      // the switched-off connection - the button is off and the way back
-      // is said out loud below, because a disabled button's tooltip is
-      // shown by no browser and read by no phone.
-      runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
-    } else {
-      runAct = h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now");
+    let runAct = null;
+    if (!deletedMode) {
+      if (c && c.valid && c.trigger) {
+        // Starting a harness with a trigger adds a schedule or a loop: the
+        // runner runs it again on its own, without asking. The confirmation
+        // that says so opens right here, not behind the editor's Run button.
+        const words = triggerWords(c.trigger, scheds);
+        runAct = remote ? h("a", {
+          // A paired device may not add one; the page behind the link says so.
+          class: "button primary", href: "#/harness/" + encodeURIComponent(harness), title: words.title,
+        }, words.label)
+          : h("button", { class: "primary", type: "button", title: words.title, onclick: () => startTrigger() }, words.label);
+      } else if (c && c.valid && c.offConnection) {
+        // Its model's connection is switched off: the run would be
+        // refused, so the button is off and the sentence is said out
+        // loud below, not hidden in a hover.
+        runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
+      } else if (stoppedRun) {
+        // Its runner refuses new jobs after Stop all: the same shape as
+        // the switched-off connection - the button is off and the way back
+        // is said out loud below, because a disabled button's tooltip is
+        // shown by no browser and read by no phone.
+        runAct = h("button", { class: "primary", type: "button", disabled: true }, "Run now");
+      } else {
+        runAct = h("button", { class: "primary", type: "button", onclick: () => runNow() }, "Run now");
+      }
     }
     // The mockup's row: the dots and the run at the right. Editing lives on
     // the Settings tab now, not in a button beside the run.
@@ -839,20 +1168,20 @@ export function agentView(deps, opts) {
     const items = [];
     if (!done && j) items.push({ label: "Cancel run", fn: () => stop(j) });
     if (remote && j && j.session && !TERMINAL.has(j.state)) items.push({ label: "End session", fn: () => endFromSheet(j) });
-    items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail }, harness) });
-    acts.push(rowMenu(h, harness, items, { bordered: true }));
-    acts.push(runAct);
+    if (!remote && !deletedMode) items.push({ label: "Delete agent", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, harness) });
+    if (items.length) acts.push(rowMenu(h, harness, items, { bordered: true }));
+    if (runAct) acts.push(runAct);
     // A never-run agent on a reachable runner wears no state pill: there is
     // no run to describe, and "unknown" would claim no runner answered when
     // one did. With no runner reachable the pill keeps saying unknown.
-    pageHead(h, head, harness, j || up.length === 0 ? [statePill(h, state)] : [], acts);
+    pageHead(h, head, harness, j || up.length === 0 ? [statePill(h, state, j && j.limit)] : [], acts);
     // Said out loud under the actions, where a phone reads it too.
     // A disabled button's tooltip is shown by no browser and read by no
     // phone - the sentence lives in this box, next to the button.
     const warns = [];
     if (c && c.valid && c.offConnection) {
       warns.push(h("div", { class: "warn-box" }, c.offWhy, " ",
-        h("a", { href: "#/models" }, "Switch it on in Settings > Connections")));
+        h("a", { href: "#/models" }, "Switch it on at the Models page")));
     }
     if (stoppedRun) {
       warns.push(h("div", { class: "warn-box" },
@@ -878,6 +1207,20 @@ export function agentView(deps, opts) {
     // not a word. The short form, as the runs table wears it under its row.
     const qReason = j && j.state === "queued" ? queuedReasonPlain(j, mine, runnerStatuses[j.runner]) : "";
     qWarn.replaceChildren(...(qReason ? [h("p", { class: "muted agent-qreason" }, qReason)] : []));
+    if (deletedMode) {
+      const lastReadEnded = Boolean(known) && TERMINAL.has(known.state);
+      const notice = jobGone
+        ? "This agent was deleted, and this run is no longer on the runner."
+        : runnerDown && lastReadEnded
+          ? "This agent was deleted. The runner does not answer; this is what was last read."
+          : runnerDown
+            ? "This agent was deleted. The runner does not answer; the run may still be going."
+            : "This agent was deleted. What it did is still here.";
+      deletedNote.replaceChildren(h("p", { class: "agent-deleted-note" }, notice));
+    } else {
+      deletedNote.replaceChildren();
+    }
+    drawOldRunner(j);
     drawOpen(mine);
 
     // The one line under the header: what it does, where it runs, when it
@@ -919,15 +1262,18 @@ export function agentView(deps, opts) {
         ? h("span", {}, (shown && newest && shown.id !== newest.id ? "the run shown finished " : "last run ") +
           fmtWhen(lastRun.finished) +
           (lastRun.started ? ", took " + fmtDuration(lastRun.started, lastRun.finished) : ""))
-        : "has not run yet");
+        : deletedMode ? "run record unavailable" : "has not run yet");
     if (hasCheck && c.risk) parts.push(riskChip(h, c.risk, c.reasons));
     pageMeta(h, meta, parts);
 
     paintTabs(mine);
     drawRuns(mine);
-    drawMaydo(c, j, mine, scheds, hasCheck);
-    // The Settings tab wears the form, mounted the first time it shows.
-    if (tab === "settings") drawSettings();
+    if (deletedMode) panels.maydo.replaceChildren();
+    else drawMaydo(c, j, mine, scheds, hasCheck);
+    // The Settings tab wears the form, mounted the first time it shows. A
+    // deleted agent has no stored definition to edit, so its form is removed.
+    if (deletedMode) panels.settings.replaceChildren();
+    else if (tab === "settings") drawSettings();
     drawSide(c, j, hasCheck);
     paintChrome();
     // The first draw answers the address: a deep link to a tab other than
@@ -947,7 +1293,7 @@ export function agentView(deps, opts) {
   function drawRuns(mine) {
     const table = listTable(h, {
       columns: [
-        { key: "state", label: "State", render: (j) => statePill(h, j.state) },
+        { key: "state", label: "State", render: (j) => statePill(h, j.state, j.limit) },
         { key: "started", label: "Started", render: (j) => h("span", { class: "nowrap" }, fmtWhen(j.started || j.created)) },
         { key: "duration", label: "Duration", render: (j) => h("span", { class: "nowrap" }, fmtDuration(j.started, j.finished)) },
         {
@@ -960,14 +1306,14 @@ export function agentView(deps, opts) {
               }, UNKNOWN)),
         },
         {
-          key: "results", label: "Results",
+          key: "results", label: "Artifacts",
           render: (j) => (j.results && j.results.files > 0
             ? h("span", { class: "nowrap" }, plural(j.results.files, "file"))
             : h("span", { class: "muted nowrap", title: "No files handed back" }, UNKNOWN)),
         },
       ],
       rows: mine.slice(0, MAX_RUNS),
-      empty: "No runs yet.",
+      empty: noRuns(jobsAnswer, "No runs yet."),
       chrome: false,
       // The agent column is narrower than the runs page: the compact
       // cells let all five columns fit without a sideways scroll. The
@@ -1067,8 +1413,8 @@ export function agentView(deps, opts) {
     side.replaceChildren(
       card(h, "This session",
         h("div", { class: "agent-kv" },
-          h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state) : statePill(h, "not_run")),
-          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || specTarget || "unknown"),
+          h("span", {}, "State"), h("span", {}, j ? statePill(h, j.state, j.limit) : statePill(h, deletedMode ? "unknown" : "not_run")),
+          h("span", {}, "Runner"), h("span", {}, (j && j.runner) || reachableRunners().join(" or ") || specTarget || "unknown"),
           // The harness this run recorded, beside the runner: the run keeps
           // what it ran with, even after an update.
           j && j.runtime ? h("span", {}, "Harness") : null,
@@ -1085,12 +1431,15 @@ export function agentView(deps, opts) {
         h("div", { class: "agent-budget-top" },
           h("b", { title: usageTitle(j && j.usage) },
             numEngine(measured) + " tokens" + (unmeasured > 0 ? " + up to " + numEngine(unmeasured) + " not measured" : "")),
-          h("span", { class: "muted" }, maxTokens ? "of " + numEngine(maxTokens) : "no limit written")),
+          h("span", { class: "muted" }, maxTokens ? "of " + numEngine(maxTokens) : hasCheck ? "no limit written" : "limit not known")),
         h("div", { class: "agent-bar" }, fill),
         h("small", { class: "muted" }, [
           maxCost
-            ? moneyFixed((j && j.usage && j.usage.costKnown) ? j.usage.costUSD : 0) + " of " + moneyFixed(maxCost)
-            : "no spend limit written in the agent",
+            // A model without a known price has a cost nobody knows; "$0.00"
+            // would say the run was free.
+            ? (measured + unmeasured > 0 && !j.usage.costKnown ? "cost not known, limit " + moneyFixed(maxCost)
+              : moneyFixed((j && j.usage && j.usage.costUSD) || 0) + " of " + moneyFixed(maxCost))
+            : hasCheck ? "no spend limit written in the agent" : "spend limit not known",
           hasCheck && c.maxTimeout ? "stops after " + fmtTimeout(c.maxTimeout) : null,
         ].filter(Boolean).join(" · "))),
       card(h, "May reach",
@@ -1100,13 +1449,13 @@ export function agentView(deps, opts) {
             "It may connect to " + host.host + " on port " +
             (host.ports || [443]).join(", ") + ", and to nothing else it does not name."),
             { title: "Hosts this agent may reach", name: (x) => x.host }),
-        !hasCheck ? h("p", { class: "muted" }, "Cannot tell: the stored agent could not be read.")
+        !hasCheck ? h("p", { class: "muted" }, deletedMode ? "Not known: the agent was deleted." : "Cannot tell: the stored agent could not be read.")
           : reach.private ? h("p", { class: "muted agent-note" }, "Nothing else on the internet. May also reach your own network.") : null),
       card(h, "Tools in the sandbox",
         toolsFromConsole(consoleText.textContent).length
           ? chipCap(h, deps, toolsFromConsole(consoleText.textContent), (t) => h("span", { class: "agent-tag" }, t),
             { title: "Tools reported in the sandbox", name: (x) => x })
-          : h("p", { class: "muted" }, "Nothing reported yet.")));
+          : h("p", { class: "muted" }, j && TERMINAL.has(j.state) ? "None beyond the image's own." : "Nothing reported yet.")));
   }
 
   // drawOpen wears the agent's live runs as one slim line under the header
@@ -1162,6 +1511,16 @@ export function agentView(deps, opts) {
       })));
   }
 
+  // drawEnded says why the run ended, above the tabs: every tab shows it, and
+  // so does a session's run, whose conversation is a view of its own. It once
+  // stood in the record of a one-shot run only, and a session that failed
+  // before its first word gave no reason anywhere on the page.
+  function drawEnded(j) {
+    // "stopped" alone is what the pill beside the name says already.
+    const why = !jobGone && j && j.error && j.error !== "stopped" ? j.error : "";
+    endedSlot.replaceChildren(...(why ? [h("div", { class: "agent-error error-box" }, "Why it ended: ", why)] : []));
+  }
+
   function drawConversation(j) {
     // The job at this address is not on the runner any more. Say so, and do
     // not mount a session for it: a cleared job's conversation 404s, and the
@@ -1170,6 +1529,13 @@ export function agentView(deps, opts) {
       sessionMounted = null;
       panels.conversation.replaceChildren(h("p", { class: "muted" },
         "This run is no longer on the runner - its job was cleared from the list."));
+      return;
+    }
+    if (deletedMode && !j) {
+      sessionMounted = null;
+      panels.conversation.replaceChildren(h("p", { class: "muted" }, runnerDown
+        ? "The run cannot be read while the runner does not answer."
+        : "No run is available to show."));
       return;
     }
     if (j && j.session) {
@@ -1195,7 +1561,14 @@ export function agentView(deps, opts) {
     }
     sessionMounted = null;
     const kids = [];
-    if (j && j.error) kids.push(h("div", { class: "agent-error error-box" }, "Why it ended: ", j.error));
+    // A run stopped at the turn limit never gave an answer; Claude Code's
+    // "Error: Reached max turns" line is the stop, not a reply, so it is not
+    // shown as the answer. (A session run still shows its trail below.)
+    const stoppedEarly = Boolean(j) && (j.limit === "turns" || ["cancelled", "timed_out", "over_budget"].includes(j.state));
+    // Where the answer is waited for, not in the side column: on a phone that
+    // column is a sheet nobody has open.
+    const trouble = hostErrBox(h, j);
+    if (trouble) kids.push(trouble);
     const answer = j && TERMINAL.has(j.state) ? agentAnswer(consoleText.textContent) : null;
     // A session run's console is Claude Code's stream-json. Read it the way
     // the live conversation reads it - the agent's words and its tool rows -
@@ -1210,20 +1583,37 @@ export function agentView(deps, opts) {
     // invents words that were not sent. An agent that never ran has no run
     // to open with: the record view stays shut for it.
     const prompt = j ? (j.prompt || "") : "";
-    if (prompt) stream.unshift({ kind: "text", author: "user", text: prompt });
-    if (stream.length || answer !== null) {
+    // Whether the agent's own words came as stream-json is asked before the
+    // prompt joins them: a one-shot run of an older image prints plain text,
+    // and the prompt alone once passed for its conversation - the page showed
+    // the question and never the answer.
+    const streamed = stream.length > 0;
+    if (prompt) {
+      // Under its own heading: a run without an answer once showed the
+      // question under "Answer".
+      kids.push(h("h2", {}, "Prompt"),
+        h("div", { class: "agent-asked" }, ...streamRows(h, [{ kind: "text", author: "user", text: prompt }])));
+    }
+    if (prompt || streamed || answer !== null) {
       // What the agent said, then what it made, then the machine noise - in
       // that order, because that is the order a person wants it in.
-      kids.push(h("h2", {}, "Answer"),
-        stream.length
-          ? h("div", { class: "agent-answer" }, ...streamRows(h, stream))
-          : answer === "" ? h("p", { class: "muted" }, "The agent printed nothing.")
-            : h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer)),
+      kids.push(h("h2", {}, "Answer"));
+      if (streamed) kids.push(h("div", { class: "agent-answer" }, ...streamRows(h, stream)));
+      if (!streamed) {
+        kids.push(stoppedEarly && (j.limit === "turns" || !answer) ? h("p", { class: "muted agent-noanswer" }, "The run was stopped before it gave an answer.")
+          : answer ? h("div", { class: "agent-answer md-body" }, ...renderMarkdown(h, answer))
+          : h("p", { class: "muted agent-noanswer" }, answer === "" ? "The agent printed nothing."
+            : j && j.state === "queued" ? "Waiting for a free slot. The answer appears here when the run ends."
+              : "Working… The answer appears here when the run ends."));
+      } else if (!TERMINAL.has(j.state)) {
+        kids.push(h("p", { class: "muted agent-noanswer" }, "Working…"));
+      } else if (stoppedEarly && stream[stream.length - 1].kind !== "text") {
+        // Its steps stand above; what is missing is the end of them.
+        kids.push(h("p", { class: "muted agent-noanswer" }, "The run was stopped before it gave an answer."));
+      }
+      kids.push(
         ...results(j),
-        h("details", { class: "agent-log" },
-          h("summary", {}, "Technical log (sandbox console)"),
-          h("p", { class: "muted" }, "Everything the sandbox printed while it ran, including the virtual machine starting. Control characters are shown visibly."),
-          consoleText));
+        logBox);
     } else if (j) {
       kids.push(...results(j));
       kids.push(h("h2", {}, "Console"),
@@ -1238,7 +1628,14 @@ export function agentView(deps, opts) {
       // the page says the run has not happened yet and where it would go,
       // and only a genuinely unreachable world says no runner.
       const up = reachableRunners();
-      if (up.length === 0) {
+      const c = doc && doc.check && doc.check.valid ? doc.check : null;
+      const on = (scheds || []).filter((s) => s && s.state === "active");
+      if (up.length > 0 && c && c.trigger) {
+        // It starts by itself, so the sentence names what does that.
+        kids.push(h("p", { class: "muted" }, on.length
+          ? "Not run yet. It starts on its own on " + [...new Set(on.map((s) => s.runner))].join(", ") + "; Schedules says when."
+          : "Not run yet. \u201c" + triggerWords(c.trigger, scheds).label.replace("…", "") + "\u201d lets it run on its own."));
+      } else if (up.length === 0) {
         kids.push(h("p", { class: "muted" },
           "No runner reachable, so there is nothing to show about this agent yet."));
       } else if (up.length === 1) {
@@ -1255,10 +1652,10 @@ export function agentView(deps, opts) {
     const r = j.results;
     if (!r) {
       return TERMINAL.has(j.state)
-        ? [h("h2", {}, "Results"), h("p", { class: "muted" }, "This run handed nothing back.")]
+        ? [h("h2", {}, "Artifacts"), h("p", { class: "muted" }, "This run handed nothing back.")]
         : [];
     }
-    const out = [h("h2", {}, "Results")];
+    const out = [h("h2", {}, "Artifacts")];
     if (r.files > 0) {
       out.push(h("p", {}, plural(r.files, "file") + ", " + fmtBytes(r.bytes) + ". ",
         h("button", { type: "button", onclick: () => download(j) }, "Download (.tar)")),
@@ -1283,7 +1680,7 @@ export function agentView(deps, opts) {
     if (j.state === "running") {
       pick = await endTurnChoice();
     } else {
-      pick = (await ask("End this session? The agent is closed and the job finishes with its results.")) ? "end" : "Cancel";
+      pick = (await ask("End this session? The agent is closed and the job finishes with its artifacts.")) ? "end" : "Cancel";
     }
     if (pick === null || pick === "Cancel") return;
     try {
@@ -1331,20 +1728,29 @@ export function agentView(deps, opts) {
     }
   }
 
+  let jobsAnswer = null, runsAsked = false;
+  let lastAsks = [], lastDecisions = [], askedKey = "";
   async function loadAsks(j) {
     if (!j) {
       asks.replaceChildren();
       return;
     }
     const [d, dd] = await Promise.all([
-      get(() => api("GET", "/api/approvals"), { approvals: [] }),
-      get(() => api("GET", "/api/approvals/decisions"), { decisions: [] }),
+      get(() => api("GET", "/api/approvals"), null),
+      get(() => api("GET", "/api/approvals/decisions"), null),
     ]);
-    const mine = (d.approvals || []).filter((a) => a.jobId === j.id && a.runner === j.runner);
-    const done = (dd.decisions || [])
+    // A question that waits must not vanish because one read failed.
+    if (d) lastAsks = d.approvals || [];
+    if (dd) lastDecisions = dd.decisions || [];
+    const mine = lastAsks.filter((a) => a.jobId === j.id && a.runner === j.runner);
+    const done = lastDecisions
       .filter((a) => a.jobId === j.id && a.runner === j.runner)
       .slice(-3).reverse();
+    const key = mine.map((a) => a.id).join();
     asks.replaceChildren(...mine.map((a) => askCard(a)), ...done.map(decidedRow));
+    // The strip over every page leaves out what this page shows itself.
+    if (key !== askedKey && deps.asksChanged) deps.asksChanged();
+    askedKey = key;
   }
 
   function askCard(a) {
@@ -1359,7 +1765,7 @@ export function agentView(deps, opts) {
         fail(err);
       }
     };
-    return h("div", { class: "approval" },
+    return h("div", { class: "approval", "data-ask": a.id },
       h("h2", {}, "It asks to: ", (a.actions || []).join(", ")),
       h("p", {}, h("code", {}, a.method + " " + a.host + a.path)),
       a.details && a.details.length > 0 && h("ul", {}, a.details.map((d) => h("li", {}, h("code", {}, d)))),
@@ -1418,5 +1824,14 @@ export function agentView(deps, opts) {
     }
   }
 
-  return { root, load, settled, setTab };
+  // stopPage is the page lifecycle, not the run's Cancel run action above.
+  function stopPage() {
+    stopped = true;
+    clearActivity();
+  }
+
+  // showsAsk says whether this page has the approval on screen itself.
+  const showsAsk = (id) => [...asks.children].some((c) => c.getAttribute("data-ask") === id && c.getClientRects().length > 0);
+
+  return { root, load, look, settled, setTab, stop: stopPage, showsAsk };
 }

@@ -454,7 +454,7 @@ const want = {
   go: ["g", "running", "g", "running"],
   wait: ["y", null, "y", "needs you"],
   bad: ["r", "idle", "r", "failed"],
-  done: ["n", "idle", "n", "succeeded"],
+  done: ["n", "idle", "n", "finished"],
   fresh: ["n", "idle", "n", "never ran"],
   slow: ["r", "idle", "r", "ran out of time"],
   stopped: ["r", "idle", "r", "failed"],
@@ -1100,7 +1100,28 @@ const said = say(root);
 if (!said.includes("No agent named nope")) throw new Error("an unknown name does not say so: " + said.slice(0, 200));
 if (!said.includes("All agents")) throw new Error("an unknown name offers no way back: " + said.slice(0, 200));
 if (said.includes("Run now")) throw new Error("an unknown name still offers to run it");
-if (jobFetches !== 0) throw new Error("an unknown name still read the jobs: " + jobFetches);
+await view.load();
+if (jobFetches !== 1) throw new Error("an unknown name asks for its runs once, not on every tick: " + jobFetches);
+if (!view.settled()) throw new Error("an unknown name every runner answered for is not settled");
+// Until every runner answered, it goes on asking and says so.
+for (const jobs of [() => { throw new Error("down"); }, () => ({ jobs: [], errors: { r: "down" } })]) {
+  const root7 = document.createElement("div");
+  const v7 = agentView({ ...deps, api: async (m, p) => (p === "/api/jobs" ? jobs() : api(m, p)) }, { harness: "nope", root: root7 });
+  await v7.load();
+  if (v7.settled() || !say(root7).includes("Not every runner answered")) throw new Error("a silent runner settles the question: " + say(root7));
+}
+// A deleted agent whose runs are still there leads to the newest of them.
+let went = "";
+globalThis.location = { hash: "", replace: (u) => { went = u; } };
+const runs = [{ id: "j1", runner: "r", harness: "nope", created: "2026-01-01T00:00:00Z" }, { id: "j2", runner: "r", harness: "nope", created: "2026-01-02T00:00:00Z" }, { id: "j3", runner: "r", harness: "other", created: "2026-01-03T00:00:00Z" }];
+const root9 = document.createElement("div");
+document.body.append(root9);
+root9.isConnected ??= true;
+await agentView({ ...deps, api: async (m, p) => (p === "/api/jobs" ? { jobs: runs, errors: {} } : api(m, p)) }, { harness: "nope", root: root9 }).load();
+if (went !== "#/job/r/j2") throw new Error("a deleted agent's name leads to " + went);
+const root8 = document.createElement("div");
+await agentView({ ...deps, api: async (m, p) => (p === "/api/jobs" ? { jobs: runs, errors: {} } : p.endsWith("/jobs/j2") ? { ...runs[1], state: "succeeded" } : api(m, p)) }, { harness: "nope", runner: "r", id: "j2", root: root8 }).load();
+if (!say(root8).includes("Not known: the agent was deleted.") || say(root8).includes("no limit written")) throw new Error("a deleted agent's limits are claimed: " + say(root8));
 console.log("OK");
 `, map[string]string{"AGENT_JS": "agent.js"})
 }
@@ -1174,10 +1195,11 @@ if (!conv.includes("Write")) throw new Error("the tool's name is missing: " + co
 if (!conv.includes("File created.")) throw new Error("the tool's result is missing: " + conv.slice(0, 300));
 // The run's own prompt is the first message, ahead of the agent's words,
 // wearing the live view's face for the person's words.
-const pi = conv.indexOf("Write me poem in german");
-const ai = conv.indexOf("I will write the poem.");
-if (pi < 0) throw new Error("the record view misses the run's prompt: " + conv.slice(0, 300));
-if (pi > ai) throw new Error("the prompt is not the first message: " + conv.slice(0, 300));
+const pi = whole.indexOf("Write me poem in german");
+const ai = whole.indexOf("I will write the poem.");
+if (conv.includes("Write me poem in german")) throw new Error("the question stands under Answer: " + conv.slice(0, 300));
+if (pi < 0) throw new Error("the record view misses the run's prompt: " + whole.slice(0, 300));
+if (pi > ai) throw new Error("the prompt is not the first message: " + whole.slice(0, 300));
 const who = root.querySelector(".session-who");
 if (!who || (who.textContent || "").trim() !== "You") {
   throw new Error("the prompt row wears no You label");
@@ -3377,7 +3399,12 @@ class El {
   get value() {
     if (this._value !== undefined) return this._value;
     if (this.tagName === "select") {
-      const o = (this.childNodes || []).find((c) => c.tagName === "option" && c.getAttribute("disabled") === null);
+      // A browser answers with the option marked selected, and falls back
+      // to the first usable one; h() writes the attribute, so read it.
+      const opts = this.childNodes || [];
+      const on = opts.find((c) => c.tagName === "option" && c.getAttribute("selected") !== null);
+      if (on) return on.getAttribute("value");
+      const o = opts.find((c) => c.tagName === "option" && c.getAttribute("disabled") === null);
       return o ? o.getAttribute("value") : "";
     }
     return "";
@@ -3635,7 +3662,7 @@ for (const [k, word] of Object.entries(SAID)) {
 // tip hands the sentence to all three: title for the mouse, a described-by
 // tooltip for the reader, and a bubble for the keyboard.
 const host = document.createElement("span");
-tip(host, "It finished and its results were kept.");
+tip(host, "It finished and its artifacts were kept.");
 if (!host.getAttribute("title")) throw new Error("tip set no title");
 const described = host.getAttribute("aria-describedby");
 if (!described) throw new Error("tip tied no tooltip to the element");
@@ -3805,7 +3832,7 @@ for (const label of ["Home", "Agents", "Schedules", "Runs", "Runners", "Harnesse
 }
 const navItems = walk(sidebar).filter((c) => hasClass(c, "nav-item") && !hasClass(c, "nav-agent")
   && !hasClass(c, "nav-all") && !hasClass(c, "nav-more"));
-if (navItems.length !== 12) throw new Error("the sidebar has " + navItems.length + " nav items, want 12");
+if (navItems.length !== 13) throw new Error("the sidebar has " + navItems.length + " nav items, want 13");
 if (!navItems.every((a) => walk(a).some((c) => hasClass(c, "nav-ico")))) {
   throw new Error("a nav item has no icon");
 }
@@ -4571,10 +4598,14 @@ const outBox = byTag(pricePop, "input").filter((i) => cls(i).split(" ").includes
 if (inBox.value !== "3" || outBox.value !== "15") throw new Error("the editor does not wear the price: " + inBox.value + " / " + outBox.value);
 inBox.value = "-1";
 byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
-if (failed.length !== 1) throw new Error("a negative price was not refused");
+await settle();
+if (putBody) throw new Error("a negative price was saved: " + JSON.stringify(putBody));
+if (!hasText(pricePop, "must be a number")) throw new Error("a negative price is refused without a word: " + pricePop.textContent);
 if (popOf(sonnetCell) !== pricePop) throw new Error("a refused save closed the editor");
 inBox.value = "4";
+inBox.fire("input");
 outBox.value = "20";
+outBox.fire("input");
 byTag(pricePop, "button").find((b) => b.textContent === "Save").click();
 await settle();
 await settle();
@@ -4700,7 +4731,7 @@ if (byTag(dialog, "details").some((d) => d.contains(localBox))) throw new Error(
 const hint = byTag(dialog, "p").filter((p) => hasText(p, "Is this machine in your own network"))[0];
 if (!hint) throw new Error("the dialog has no own-network hint");
 const fire = (el, k) => { for (const fn of (el.listeners || {})[k] || []) fn({ preventDefault() {}, stopPropagation() {} }); };
-const urlBox = byTag(dialog, "input").filter((i) => i.type === "url")[0];
+const urlBox = byTag(dialog, "input").filter((i) => i.getAttribute("inputmode") === "url")[0];
 if (!hint.hidden) throw new Error("the hint shows while the box is ticked");
 localBox.checked = false; fire(localBox, "change");
 if (hint.hidden) throw new Error("the hint does not show for http with the box unticked");
@@ -5709,16 +5740,14 @@ if (byTag(row, "a").some((a) => hasText(a, "Claude Code"))) throw new Error("the
 row.click();
 if (globalThis.location.hash !== "#/harnesses/claude-code") throw new Error("the row does not open the harness: " + globalThis.location.hash);
 if (!hasText(row, "Claude Code")) throw new Error("the row does not name Claude Code");
-// The version column: the newest plain, the runners behind it amber.
-if (!hasText(row, "qa-p2 · 2.1.353")) throw new Error("the row does not show the version its runners carry");
-const behind = byTag(row, "span").find((s) => cls(s).includes("harnesses-behind"));
-if (!behind || !hasText(behind, "local · 2.1.310 – update ready")) {
-  throw new Error("the runner behind the newest wears no amber update line: " + row.textContent);
+// The version column is one line however many runners there are, with the
+// Versions tab's update count beside it; no runner is named there.
+if (!hasText(row, "2.1.353 on 1 of 2 runners")) throw new Error("the row does not say how many runners carry the newest: " + row.textContent);
+if (hasText(row, "qa-p2") || hasText(row, "local")) throw new Error("the row names runners: " + row.textContent);
+const chip = byTag(row, "a").find((a) => cls(a).includes("update-pill"));
+if (!chip || chip.textContent !== "1 update" || chip.getAttribute("href") !== "#/harnesses/claude-code/versions") {
+  throw new Error("the row has no chip into the Versions tab: " + row.textContent);
 }
-// The newest version wears a plain span of its own, at the table's weight:
-// with two runners on two versions the column must not bold the whole cell.
-const newest = byTag(row, "span").find((s) => hasText(s, "qa-p2 · 2.1.353") && !cls(s).includes("harnesses-behind"));
-if (!newest) throw new Error("the newest version wears no plain span: " + row.textContent);
 // The defaults wear the engine's format under a de locale.
 if (!hasText(row, "Thinking max 8,000")) throw new Error("the row does not show the thinking default: " + row.textContent);
 if (hasText(row, "Thinking max 8.000")) throw new Error("the defaults wear the owner's locale: " + row.textContent);
@@ -5775,6 +5804,7 @@ const cat = {
   harnesses: [
     {
       name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, maxOutputTokens: 32000,
+      effort: "high", maxTurns: 25,
       agents: [{ name: "worker-a", target: "local", thinkingTokens: 0 },
         { name: "worker-b", target: "qa-p2", thinkingTokens: 2048 }],
       versions: [{ runner: "local", image: "claude-code", version: "2.1.353" },
@@ -5793,6 +5823,8 @@ const api = async (method, path, body) => {
     const h = cat.harnesses.find((x) => x.name === mPut[1]);
     if (h && body && typeof body.thinkingTokens === "number") h.thinkingTokens = body.thinkingTokens;
     if (h && body && typeof body.maxOutputTokens === "number") h.maxOutputTokens = body.maxOutputTokens;
+    if (h && body && typeof body.maxTurns === "number") h.maxTurns = body.maxTurns;
+    if (h && body && typeof body.effort === "string") h.effort = body.effort;
     return JSON.parse(JSON.stringify(cat));
   }
   if (method === "POST" && path === "/api/check") return { valid: true, risk: "safe", errors: [], explain: [] };
@@ -5815,10 +5847,15 @@ await settle();
 const root = globalThis.__page;
 if (!root) throw new Error("the view never showed its page");
 const panel = (i) => root.childNodes[i];
-const budgetInput = () => {
-  const s = panel(1);
-  return byTag(s, "input").find((i) => i.getAttribute("type") === "number") || byTag(s, "input")[0];
+// A field is found by the label it sits under, not by its place among the
+// inputs: the Settings tab grew an effort choice and a turn limit, and a
+// positional lookup would silently read the wrong one.
+const fieldOf = (name) => {
+  const l = byTag(panel(1), "label").find((x) =>
+    String((x.childNodes[0] && x.childNodes[0].textContent) || "").trim() === name);
+  return l ? (byTag(l, "input")[0] || byTag(l, "select")[0] || null) : null;
 };
+const budgetInput = () => fieldOf("Thinking budget (tokens)");
 const saveBtn = () => byTag(panel(1), "button").find((b) => b.textContent === "Save");
 
 const headEl = root.childNodes[0].childNodes[0];
@@ -5829,12 +5866,12 @@ const settings = panel(1);
 if (!hasText(settings, "What it may do")) throw new Error("the settings tab has no 'What it may do' card");
 if (!hasText(settings, "not rights")) throw new Error("the card does not say the budget changes no rights");
 if (!hasText(settings, "Schedules")) throw new Error("the save bar does not say schedules pick the change up");
-if (!hasText(settings, "outside Anthropic")) throw new Error("the hint does not say the cap is for models outside Anthropic's API");
+if (!hasText(settings, "Hard cap per answer. 0 = no cap.")) throw new Error("the hint does not lead with what the cap does");
 if (hasText(settings, "Local models honour it")) throw new Error("the vague 'Local models honour it' hint is still there");
 if (!crumbs.some((c) => c === "Claude Code")) throw new Error("the crumb does not wear the display name: " + crumbs.join(" | "));
 
 const input = budgetInput();
-if (!input || input.value !== "8000") throw new Error("the budget field is not prefilled with 8000: " + (input && input.value));
+if (!input || input.value !== "8,000") throw new Error("the budget field is not prefilled with 8,000: " + (input && input.value));
 
 saveBtn().click();
 await settle();
@@ -5851,12 +5888,35 @@ if (!said.some((t) => t.indexOf("Claude Code") >= 0)) throw new Error("the save 
 budgetInput().value = "500";
 budgetInput().fire("input");
 await settle();
-const liveErr = byTag(panel(1), "div").find((d) => cls(d).includes("error-box"));
-if (!liveErr) throw new Error("typing an out-of-bound budget shows no error until Save");
-if (!hasText(liveErr, "1,024")) throw new Error("the live error does not name the bound: " + liveErr.textContent);
+// Every number field refuses what is not a plain number in range, under the
+// field itself, and nothing is saved while it does.
+const errOf = (name) => {
+  const l = byTag(panel(1), "label").find((x) => String((x.childNodes[0] && x.childNodes[0].textContent) || "").trim() === name);
+  const e = byTag(l, "p").find((p) => cls(p).includes("field-error"));
+  return e && !e.hidden ? e.textContent : "";
+};
+if (!errOf("Thinking budget (tokens)").includes("1,024")) throw new Error("the live error does not name the bound: " + errOf("Thinking budget (tokens)"));
 saveBtn().click();
 await settle();
 if (puts.length !== 1) throw new Error("the out-of-bound budget saved");
+budgetInput().value = "6000";
+budgetInput().fire("input");
+for (const name of ["Thinking budget (tokens)", "Max turns", "Output per answer (tokens)"]) {
+  const f = fieldOf(name);
+  const was = f.value;
+  if (f.getAttribute("type") === "number") throw new Error(name + " is a number box: it hides a letter from the form");
+  for (const v of ["e", "1e3", "1.5", "-1", "abc", "0x10", "8,00", "999999999"]) {
+    f.value = v;
+    f.fire("input");
+    if (!errOf(name)) throw new Error(name + " takes " + v);
+    saveBtn().click();
+    await settle();
+    if (puts.length !== 1) throw new Error(name + " saved with " + v + " in it: " + JSON.stringify(puts[puts.length - 1]));
+  }
+  f.value = was;
+  f.fire("input");
+  if (errOf(name)) throw new Error(name + " keeps its error on " + was + ": " + errOf(name));
+}
 
 // The tabs: Settings, Versions with its amber update count, Used by (N).
 const tabBtns = byTag(root, "button").filter((b) => cls(b).includes("tab"));
@@ -5869,17 +5929,32 @@ if (!tabBtns[2].textContent.startsWith("Used by (2)")) throw new Error("the thir
 // the thinking budget in one PUT.
 if (!hasText(settings, "Run limits")) throw new Error("the settings tab has no Run limits card");
 if (!hasText(settings, "defaults for every agent")) throw new Error("the Run limits card does not say it is a default");
-const outInput = byTag(settings, "input").filter((i) => i.getAttribute("type") === "number")[1];
-if (!outInput || outInput.value !== "32000") throw new Error("the output field is not prefilled with 32000: " + (outInput && outInput.value));
+const outInput = fieldOf("Output per answer (tokens)");
+if (!outInput || outInput.value !== "32,000") throw new Error("the output field is not prefilled with 32,000: " + (outInput && outInput.value));
+// Effort and the turn limit sit in the same form and ride the same PUT.
+const effortSel = fieldOf("Effort");
+const turnsInput = fieldOf("Max turns");
+if (!effortSel || effortSel.value !== "high") throw new Error("the effort choice does not wear the saved level: " + (effortSel && effortSel.value));
+if (!turnsInput || turnsInput.value !== "25") throw new Error("the turn limit is not prefilled with 25: " + (turnsInput && turnsInput.value));
+if (!hasText(settings, "Each tool call takes a turn")) throw new Error("the turn limit does not say what a turn is");
 budgetInput().value = "6000";
 budgetInput().fire("input");
 outInput.value = "16000";
 outInput.fire("input");
 saveBtn().click();
 await settle();
-if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTokens !== 6000) {
+if (puts.length !== 2 || puts[1].maxOutputTokens !== 16000 || puts[1].thinkingTokens !== 6000
+  || puts[1].effort !== "high" || puts[1].maxTurns !== 25) {
   throw new Error("the save did not write both levers: " + JSON.stringify(puts[puts.length - 1]));
 }
+
+// Effort alone is a change: a choice that did not arm Save could not be kept.
+effortSel.value = "low";
+effortSel.fire("change");
+saveBtn().click();
+await settle();
+if (puts.length !== 3 || puts[2].effort !== "low") throw new Error("changing only the effort does not save: " + JSON.stringify(puts[puts.length - 1]));
+puts.length = 2;
 
 // An empty output field is the default: it saves as 0, and the field wears
 // the placeholder again after the save.
@@ -5937,21 +6012,24 @@ if (usedRows.length !== 2) throw new Error("the Used by tab has " + usedRows.len
 usedRows[0].click();
 if (globalThis.location.hash !== "#/agent/worker-a") throw new Error("a Used by row does not open its agent: " + globalThis.location.hash);
 
-// The Versions tab: the newest wears a green pill, the runner behind it an
-// Update button that phase 3 will wake - disabled until then.
+// The Versions tab: the newest wears its version and nothing beside it, the
+// runner behind it the yellow update chip the runner list wears.
 tabBtns[1].click();
 await settle();
 const versPanel = panel(2);
 if (!byTag(settings, "span").some((x) => cls(x).includes("ok-text") && x.textContent === "newest")) throw new Error("the settings card's newest wears no green text: " + settings.textContent);
 if (byTag(settings, "span").some((x) => cls(x).includes("pill") && x.textContent === "newest")) throw new Error("the settings card's newest still wears a pill");
-if (!byTag(versPanel, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the versions tab's newest wears no muted newest: " + versPanel.textContent);
 if (!byTag(versPanel, "span").some((x) => cls(x).includes("pill") && x.textContent === "ready")) throw new Error("the versions tab's healthy row wears no ready pill: " + versPanel.textContent);
-if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && (x.textContent === "update ready" || x.textContent === "newest"))) throw new Error("the State column repeats the Update column: " + versPanel.textContent);
+if (byTag(versPanel, "span").some((x) => cls(x).includes("pill") && (x.textContent === "update ready" || x.textContent === "newest"))) throw new Error("the State column repeats the update: " + versPanel.textContent);
 const updMenus = byTag(versPanel, "button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("More for "));
 if (updMenus.length !== 2) throw new Error("the versions rows wear " + updMenus.length + " menus, not 2");
-const upd = byTag(versPanel, "button").find((b) => /update/i.test(b.textContent || ""));
-if (!upd) throw new Error("the runner behind the newest wears no Update button: " + versPanel.textContent);
-if (upd.getAttribute("disabled") !== null) throw new Error("the Update button is not live");
+const chips = byTag(versPanel, "button").filter((b) => cls(b).includes("update-pill"));
+if (chips.length !== 1) throw new Error("the versions tab wears " + chips.length + " update chips, want the one row behind the newest: " + versPanel.textContent);
+if (!cls(chips[0]).includes("risk medium") || !cls(chips[0]).includes("pill-hit")) throw new Error("the chip does not wear the runner list's classes: " + cls(chips[0]));
+if ((chips[0].textContent || "").trim() !== "update") throw new Error("the chip does not read update: " + chips[0].textContent);
+if (chips[0].getAttribute("title") !== "Update to 2.1.353") throw new Error("the chip does not name the release: " + String(chips[0].getAttribute("title")));
+if (byTag(versPanel, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row still says newest beside its version: " + versPanel.textContent);
+if (byTag(versPanel, "th").some((x) => (x.textContent || "").trim() === "Update")) throw new Error("the Update column is still there");
 console.log("OK");
 `
 
@@ -6060,9 +6138,19 @@ if (!hasText(versions, "Checks start in a later release.")) throw new Error("the
 if (!hasText(versions, "This Mac")) throw new Error("the local row does not wear its kind");
 if (!hasText(versions, "Linux")) throw new Error("the ssh row does not wear its kind");
 const pills = byTag(versions, "span").filter((x) => cls(x).includes("pill"));
-if (!byTag(versions, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row wears no muted newest: " + versions.textContent);
+if (byTag(versions, "span").some((x) => cls(x).includes("muted") && x.textContent === "newest")) throw new Error("the newest row still says newest beside its version: " + versions.textContent);
 if (!pills.some((x) => x.textContent === "ready")) throw new Error("the healthy rows wear no ready pill: " + versions.textContent);
-if (pills.some((x) => x.textContent === "update ready" || x.textContent === "newest")) throw new Error("the State column repeats the Update column: " + versions.textContent);
+if (pills.some((x) => x.textContent === "update ready" || x.textContent === "newest")) throw new Error("the State column repeats the update: " + versions.textContent);
+// The update is the yellow chip beside the version, as on the runner list:
+// the row behind the newest wears it, the newest and the row with a build in
+// flight wear nothing, and the Update column is gone.
+const chips = byTag(versions, "button").filter((b) => cls(b).includes("update-pill"));
+if (chips.length !== 1) throw new Error("the versions tab wears " + chips.length + " update chips, want the row behind the newest only: " + versions.textContent);
+if (!cls(chips[0]).includes("risk medium") || !cls(chips[0]).includes("pill-hit")) throw new Error("the chip does not wear the runner list's classes: " + cls(chips[0]));
+if ((chips[0].textContent || "").trim() !== "update") throw new Error("the chip does not read update: " + chips[0].textContent);
+if (chips[0].getAttribute("title") !== "Update to 2.1.353") throw new Error("the chip does not name the release: " + String(chips[0].getAttribute("title")));
+if (byTag(versions, "th").some((x) => (x.textContent || "").trim() === "Update")) throw new Error("the Update column is still there");
+if (!hasText(versions, "2.1.353")) throw new Error("the newest row does not show its version: " + versions.textContent);
 // The ⋯ menu: a bordered square button per row; the newest row offers no
 // update, the row behind offers it disabled until phase 3, and the image
 // details are live on both.
@@ -6076,22 +6164,23 @@ if (!hasText(versions, "Update log")) throw new Error("the tab has no update log
 if (!hasText(versions, "codex")) throw new Error("the update log does not name who: " + versions.textContent);
 if (!hasText(versions, "2.1.353 → 2.1.352")) throw new Error("the update log does not name the move: " + versions.textContent);
 if (!cls(menus[0]).includes("button")) throw new Error("the menu trigger is not the bordered button");
-// The update is a button in the row: the newest row wears none, the two
-// rows behind wear one each.
+// The update is the chip beside the version: the newest row and the row with
+// a build in flight wear none, the row behind wears one.
 const updateBtns = byTag(versions, "button").filter((b) => /update/i.test(b.textContent || ""));
-if (updateBtns.length !== 1) throw new Error("the rows wear " + updateBtns.length + " update buttons, not 1: the newest and the building rows wear none");
+if (updateBtns.length !== 1) throw new Error("the rows wear " + updateBtns.length + " update chips, not 1: the newest and the building rows wear none");
 menus[0].click();
 const newestItems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (newestItems.length !== 3) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 3");
-if (!newestItems[2].textContent.includes("Delete old versions…")) throw new Error("the menu has no delete: " + newestItems[2].textContent);
-if (newestItems[2].getAttribute("disabled") === null) throw new Error("the delete of a row with nothing kept is not disabled");
+if (newestItems.length !== 4) throw new Error("the newest row's menu wears " + newestItems.length + " items, not 4");
+if (!newestItems[0].textContent.includes("Rebuild 2.1.353")) throw new Error("the menu has no rebuild of the installed version: " + newestItems[0].textContent);
+if (!newestItems[3].textContent.includes("Delete old versions…")) throw new Error("the menu has no delete: " + newestItems[3].textContent);
+if (newestItems[3].getAttribute("disabled") === null) throw new Error("the delete of a row with nothing kept is not disabled");
 // The row behind keeps an older image: its delete is live, and asking
 // names the version and the space the delete frees.
 menus[1].click();
 const items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (items.length !== 3) throw new Error("the menu wears " + items.length + " items, not 3");
-if (items[2].getAttribute("disabled") !== null) throw new Error("the delete is not live on a row that keeps an older image");
-items[2].click();
+if (items.length !== 4) throw new Error("the menu wears " + items.length + " items, not 4");
+if (items[3].getAttribute("disabled") !== null) throw new Error("the delete is not live on a row that keeps an older image");
+items[3].click();
 await settle();
 const dlg = globalThis.__dialog;
 if (!dlg || !dlg.textContent.includes("2.1.309")) throw new Error("the delete does not name the version: " + (dlg && dlg.textContent));
@@ -6117,9 +6206,26 @@ const menus2 = byTag(versions, "button").filter((b) => (b.getAttribute("aria-lab
 if (updateBtns.length !== 1) throw new Error("the updating row grew an update button");
 menus2[2].click();
 const p2items = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
-if (p2items[2].getAttribute("disabled") === null) throw new Error("the updating row's delete is not disabled");
-if ((p2items[2].getAttribute("title") || "").indexOf("building") < 0) {
-  throw new Error("the updating row's delete does not say why: " + p2items[2].getAttribute("title"));
+if (p2items.length !== 4) throw new Error("the updating row's menu wears " + p2items.length + " items, not 4");
+if (p2items[0].getAttribute("disabled") === null) throw new Error("the updating row offers a rebuild while a build runs");
+if ((p2items[0].getAttribute("title") || "").indexOf("an update is running") < 0) {
+  throw new Error("the updating row's rebuild does not say why: " + p2items[0].getAttribute("title"));
+}
+if (p2items[3].getAttribute("disabled") === null) throw new Error("the updating row's delete is not disabled");
+if ((p2items[3].getAttribute("title") || "").indexOf("an update is running") < 0) {
+  throw new Error("the updating row's delete does not say why: " + p2items[3].getAttribute("title"));
+}
+// The rebuild builds the version the image already carries: an image change
+// needs the same version built again, and the runner keeps the current image
+// as .prev. It goes through the update door with the installed version.
+menus2[0].click();
+const ritems = byTag(document.body, "button").filter((b) => cls(b).includes("row-menu-item"));
+if (!ritems[0].textContent.includes("Rebuild 2.1.353")) throw new Error("the newest row has no rebuild: " + ritems[0].textContent);
+if (ritems[0].getAttribute("disabled") !== null) throw new Error("the rebuild of an idle row is not live");
+ritems[0].click();
+await settle();
+if (!globalThis.__upd || globalThis.__upd.action !== "rebuild" || globalThis.__upd.runner !== "local") {
+  throw new Error("the rebuild asked for " + JSON.stringify(globalThis.__upd));
 }
 // The what-an-update-does box at the bottom, and the old one gone.
 if (!hasText(versions, "What an update does")) throw new Error("the tab has no what-an-update-does box");
@@ -6219,6 +6325,7 @@ if (byTag(versions, "span").some((x) => cls(x).includes("pill") && x.textContent
 }
 const upd = byTag(versions, "button").find((b) => /update/i.test(b.textContent || ""));
 if (!upd) throw new Error("the legacy row offers no update: " + versions.textContent);
+if (!cls(upd).includes("update-pill")) throw new Error("the legacy row's update is not the chip the runner list wears: " + cls(upd));
 if (upd.getAttribute("disabled") !== null) throw new Error("the update is not live");
 upd.click();
 await settle();
@@ -6331,6 +6438,126 @@ await wait((t) => t.includes("failed") && t.includes("docker was not found on th
 // Then the other build ends and the runner reports ready; the page must
 // follow it without a reload, and no row may still wear building.
 await wait((t) => t.includes("ready") && !t.includes("building"), "ready");
+console.log("OK");
+`
+
+// TestHarnessVersionsFollowsThroughASilentRunner: one unanswered read is not
+// the end of a build. The row stays, the page goes on asking, and the new
+// image shows once the catalogue names it.
+func TestHarnessVersionsFollowsThroughASilentRunner(t *testing.T) {
+	runViewTest(t, harnessVersionsBlipBody, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+// The catalogue has no word from a runner that went down right after its build:
+// its rows stay, for as long as it is silent.
+func TestHarnessVersionsKeepsASilentRunnersRows(t *testing.T) {
+	head, _, _ := strings.Cut(harnessVersionsBlipBody, `if (!hasText(versions, "building"))`)
+	body := strings.Replace(head,
+		"let reads = 0", "const later = globalThis.setTimeout; globalThis.setTimeout = (f, ms) => later(f, ms >= 1000 ? 1 : ms);\nlet noList = false, failed = 0, removed = false, down = false, reads = 0", 1)
+	body = strings.Replace(body, "const api = async (method, path) => {", `const api = async (method, path) => {
+  if (removed && path === "/api/runners") { reads++; return []; }
+  if (down && path === "/api/runners") { reads++; return [{ name: "box", error: "not answering" }]; }
+  if (noList && path === "/api/harness-catalog") { failed++; throw new Error("not answering"); }
+  if (noList && path === "/api/runners") { reads++; return [{ name: "box", status: { target: "local", harnessUpdates: { "claude-code-wolfi": { state: "ready", at: new Date().toISOString() } } } }]; }
+  if (down && path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", agents: [], versions: [] }] };
+  if (path === "/api/runners" && reads === 1) { reads++; down = true; return [{ name: "box", status: { target: "local", harnessUpdates: { "claude-code-wolfi": { state: "ready", at: new Date().toISOString() } } } }]; }`, 1)
+	runViewTest(t, body+`
+for (let i = 0; i < 200 && reads < 30; i++) await new Promise((r) => later(r, 20));
+if (reads < 30) throw new Error("the page stopped asking after " + reads + " reads");
+if (!hasText(versions, "Wolfi") || hasText(versions, "No runner reports")) throw new Error("rows of a silent runner are gone: " + versions.textContent);
+// The runner is back, the catalogue does not come: that denies no row.
+noList = true;
+for (let i = 0; i < 200 && failed < 25; i++) await new Promise((r) => later(r, 20));
+if (failed < 25 || !hasText(versions, "Wolfi")) throw new Error("a missing catalogue took a row, after " + failed + " tries: " + versions.textContent);
+noList = false;
+// Removed, it is gone, and nothing waits for it any more.
+removed = true;
+for (let i = 0; i < 200 && !hasText(versions, "No runner reports"); i++) await new Promise((r) => later(r, 20));
+if (!hasText(versions, "No runner reports")) throw new Error("the rows of a removed runner stay: " + versions.textContent);
+const end = reads; await new Promise((r) => later(r, 200));
+if (reads > end + 1) throw new Error("the page goes on asking for a removed runner");
+console.log("OK");
+process.exit(0);
+`, map[string]string{"HARNESSES_JS": "harnesses.js"})
+}
+
+const harnessVersionsBlipBody = `
+const { harnessPage } = await import(new URL("__HARNESSES_JS__"));
+
+globalThis.location = { hash: "" };
+
+const byTag = (el, tag) => {
+  const out = [];
+  (function w(n) {
+    for (const c of n.childNodes || []) {
+      if (c.tagName === tag) out.push(c);
+      if (c.childNodes) w(c);
+    }
+  })(el);
+  return out;
+};
+const cls = (el) => el.className || "";
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const append = (el, kids) => {
+  for (const k of kids.flat()) {
+    if (k === undefined || k === null || k === false || k === "") continue;
+    el.append(k.nodeType === 1 ? k : document.createTextNode(String(k)));
+  }
+};
+const row = (image) => ({ runner: "box", image, version: "2.1.353" });
+let reads = 0, catReads = 0;
+// The build of a second image: on the way, then two reads in which the
+// runner does not answer (one with no status, one that fails), then ready.
+// The catalogue lags a read behind.
+const api = async (method, path) => {
+  if (path === "/api/harness-catalog") {
+    catReads++;
+    return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [],
+      versions: catReads > 2 ? [row("claude-code"), row("claude-code-wolfi")] : catReads === 2 ? [] : [row("claude-code")] }] };
+  }
+  if (path === "/api/runners") {
+    reads++;
+    if (reads === 2) return [{ name: "box", error: "not answering" }];
+    if (reads === 3) throw new Error("not answering");
+    return [{ name: "box", status: { target: "local", harnessUpdates: { "claude-code-wolfi": { state: reads < 5 ? "building" : "ready", phase: "packing", at: new Date().toISOString() } } } }];
+  }
+  if (path === "/api/harness-registry/claude-code") return { version: "2.1.353", released: "2026-12-19", checksum: "sha512-abcdef0123456789" };
+  throw new Error("unexpected call " + method + " " + path);
+};
+const ui = {
+  h, api,
+  set: (el, ...kids) => { el.replaceChildren(); append(el, kids); },
+  show: (...kids) => {
+    const flat = kids.flat();
+    globalThis.__page = flat.find((k) => k && k.nodeType === 1 && k.tagName === "section");
+  },
+  say: () => {},
+  fail: (err) => { throw err; },
+};
+
+await harnessPage(ui, "claude-code");
+await settle();
+const root = globalThis.__page;
+const panel = (i) => root.childNodes[i];
+const clickTab = (name) => {
+  const b = byTag(root, "button").find((x) => cls(x).includes("tab") && (x.textContent || "").startsWith(name));
+  if (!b) throw new Error("no " + name + " tab");
+  b.click();
+};
+clickTab("Versions");
+const versions = panel(2);
+if (versions.hidden) throw new Error("the Versions tab did not open");
+if (!hasText(versions, "building")) throw new Error("the new image does not wear building: " + versions.textContent);
+for (let i = 0; i < 200 && !(reads >= 5 && catReads > 2 && !hasText(versions, "building") && hasText(versions, "Wolfi")); i++) {
+  if (!hasText(versions, "Wolfi")) throw new Error("the row vanished after read " + reads + ": " + versions.textContent);
+  if (versions.textContent.split("box").length < 3) throw new Error("the first row vanished after read " + reads + ": " + versions.textContent);
+  await new Promise((r) => setTimeout(r, 100));
+}
+if (hasText(versions, "building") || !hasText(versions, "ready")) throw new Error("the page did not follow to the end: " + versions.textContent);
+if (catReads < 3) throw new Error("the catalogue was not asked again");
+const done = reads;
+await new Promise((r) => setTimeout(r, 2500));
+if (reads !== done) throw new Error("the page goes on asking after the end");
 console.log("OK");
 `
 
@@ -7561,7 +7788,8 @@ const doc = {
   spec: {
     prompt: "hi",
     model: { name: MODEL, endpoint: "http://mac-studio.fritz.box:11234",
-      ...(globalThis.__OVERRIDE ? { thinkingTokens: globalThis.__OVERRIDE } : {}) },
+      ...(globalThis.__OVERRIDE ? { thinkingTokens: globalThis.__OVERRIDE } : {}),
+      ...(globalThis.__EFFORT ? { effort: globalThis.__EFFORT } : {}) },
     permissions: { network: { egress: [{ host: "mac-studio.fritz.box", ports: [11234] }] } },
   },
 };
@@ -7572,7 +7800,10 @@ const api = async (method, path, body) => {
   if (path === "/api/policies") return { policies: [] };
   if (path === "/api/harness/limits") return { defaults: { image: "claude-code", timeout: "30m", cpus: 2, memoryMiB: 2048, diskMiB: 1024, maxTokens: 1000000, maxCostUSD: 5 }, maxCPUs: 8, maxMemoryMiB: 8192, maxDiskMiB: 4096, maxTokens: 8000000, maxCostUSD: 100, maxIterations: 50, maxSubagents: 4, approvalActions: ["git.push"] };
   if (path === "/api/harness/decode") return { doc };
-  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code", thinkingTokens: 8000, agents: [], versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
+  if (path === "/api/harness-catalog") return { harnesses: [{ name: "claude-code", displayName: "Claude Code",
+    ...(globalThis.__CAT_NO_BUDGET ? {} : { thinkingTokens: 8000 }),
+    ...(globalThis.__CAT_EFFORT ? { effort: globalThis.__CAT_EFFORT } : {}),
+    agents: [], versions: [{ runner: "local", image: "claude-code", version: "2.1.353" }] }] };
   if (path === "/api/credentials") return { credentials: [] };
   if (path === "/api/variables") return { variables: [] };
   if (path === "/api/sets") return { sets: [] };
@@ -7681,7 +7912,7 @@ const disc = byTag(box, "details").find((d) => (d.className || "").includes("ove
 if (!disc) throw new Error("the box has no override disclosure");
 if (!has(disc, "Override for this agent only")) throw new Error("the disclosure does not say what it overrides: " + disc.textContent);
 if (disc.open !== false) throw new Error("the disclosure is open without an override");
-const ov = byTag(box, "input").find((i) => i.getAttribute("type") === "number");
+const ov = byTag(box, "input").find((i) => i.getAttribute("name") === "spec.model.thinkingTokens");
 if (!ov) throw new Error("the box has no override input");
 let inDisc = false;
 for (let n = ov; n && n !== box; n = n.parent) if (n === disc) inDisc = true;
@@ -7727,6 +7958,90 @@ if (disc.open !== true) throw new Error("an agent with an override keeps the dis
 if (!has(box, "Thinking budget 8,000")) throw new Error("the summary line does not wear the engine's numbers: " + box.textContent);
 console.log("OK");
 `, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormEffortOverrideOffersTheLevels pins the effort override: the
+// picker offers the runtime's first option plus every level Claude Code
+// names, the first option's value is empty (inherit, never a copy of the
+// harness's level), picking a level saves it, and picking the first option
+// again takes the field out of the document.
+func TestAgentFormEffortOverrideOffersTheLevels(t *testing.T) {
+	runViewTest(t, `globalThis.__CAT_EFFORT = "high";
+`+agentFormMount+`
+const sel = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.model.effort");
+if (!sel) throw new Error("the override has no effort picker");
+const opts = byTag(sel, "option");
+const vals = opts.map((o) => o.getAttribute("value"));
+if (vals.join(",") !== ",low,medium,high,xhigh,max") throw new Error("the effort picker does not offer the levels: " + vals.join(","));
+if ((opts[0].textContent || "").trim() !== "use harness (high)") throw new Error("the inherit option does not name the harness's level: " + opts[0].textContent);
+if (opts[0].getAttribute("value") !== "") throw new Error("the inherit option copies the harness level: " + opts[0].getAttribute("value"));
+const save = byTag(embedded, "button").find((b) => b.textContent === "Save");
+if (!save) throw new Error("no Save button");
+const last = () => encodies[encodies.length - 1];
+sel.value = "high";
+fire(sel, "change");
+await settle();
+save.click();
+await settle();
+await settle();
+if (!last() || !last().spec.model || last().spec.model.effort !== "high") throw new Error("picking high did not save it: " + JSON.stringify(last()));
+sel.value = "";
+fire(sel, "change");
+await settle();
+save.click();
+await settle();
+await settle();
+if (last().spec.model && ("effort" in last().spec.model)) throw new Error("the inherit option did not remove the field: " + JSON.stringify(last()));
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormEffortOverrideShowsWhatSaved pins the reload: an agent that
+// saved "high" opens with high selected, not with the harness's own level,
+// and its disclosure is already open.
+func TestAgentFormEffortOverrideShowsWhatSaved(t *testing.T) {
+	runViewTest(t, `globalThis.__CAT_EFFORT = "max"; globalThis.__EFFORT = "high";
+`+agentFormMount+`
+const sel = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.model.effort");
+if (!sel) throw new Error("the override has no effort picker");
+const chosen = byTag(sel, "option").filter((o) => o.getAttribute("selected") !== null);
+if (chosen.length !== 1 || chosen[0].getAttribute("value") !== "high") {
+  throw new Error("the saved level is not the one shown: " + chosen.map((o) => o.getAttribute("value")).join(","));
+}
+const box = byTag(embedded, "div").find((d) => (d.className || "").includes("info-box"));
+const disc = byTag(box, "details").find((d) => (d.className || "").includes("override-disclosure"));
+if (disc.open !== true) throw new Error("an agent overriding effort keeps the disclosure closed");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+}
+
+// TestAgentFormOverrideWordsSayWhoDecides pins what every override field
+// says about the value the agent actually gets: the harness's value when it
+// sets one, and who decides when it sets none - named after the harness,
+// with no invented number. Both states, with and without a harness budget.
+func TestAgentFormOverrideWordsSayWhoDecides(t *testing.T) {
+	t.Run("the harness sets values", func(t *testing.T) {
+		runViewTest(t, agentFormMount+`
+const budget = byTag(embedded, "input").find((i) => i.getAttribute("name") === "spec.model.thinkingTokens");
+if ((budget.getAttribute("placeholder") || "") !== "use harness (8,000)") throw new Error("the budget override does not name the harness's number: " + budget.getAttribute("placeholder"));
+const effort = byTag(embedded, "select").find((s) => s.getAttribute("name") === "spec.model.effort");
+const first = byTag(effort, "option")[0];
+if ((first.textContent || "").trim() !== "not set – Claude Code decides") throw new Error("the effort override does not say who decides: " + first.textContent);
+if (!has(embedded, "Thinking budget 8,000")) throw new Error("the summary does not wear the harness budget");
+if (!has(embedded, "Effort: not set – Claude Code decides")) throw new Error("the summary does not say effort is unset: " + embedded.textContent);
+if (!has(embedded, "Max turns: no limit")) throw new Error("the summary does not say max turns is open");
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+	})
+	t.Run("the harness sets no budget", func(t *testing.T) {
+		runViewTest(t, `globalThis.__CAT_NO_BUDGET = true;
+`+agentFormMount+`
+const budget = byTag(embedded, "input").find((i) => i.getAttribute("name") === "spec.model.thinkingTokens");
+if ((budget.getAttribute("placeholder") || "") !== "no cap set – Claude Code decides") throw new Error("the budget override hides who decides: " + budget.getAttribute("placeholder"));
+if (!has(embedded, "Thinking budget: no cap set – Claude Code decides")) throw new Error("the summary still says the harness decides while it sets nothing: " + embedded.textContent);
+console.log("OK");
+`, map[string]string{"HARNESS_FORM_JS": "harness-form.js"})
+	})
 }
 
 // TestAgentFormAnthropicModelNote pins the Anthropic case: the box says the
@@ -8245,6 +8560,7 @@ const api = async (method, path, body) => {
   }
   if (path === "/api/harnesses") {
     if (method !== "PUT") throw new Error("the library is saved with PUT, not " + method);
+    if (body.replaces !== "") throw new Error("a new agent could be written over one of the same name made meanwhile");
     return {};
   }
   if (path === "/api/runs") {
@@ -8567,7 +8883,8 @@ if (!said.some((t) => t.toLowerCase().includes("saved") && t.includes("did not s
 }
 mode = "ok";
 
-// A name that is already taken is not written over.
+// A name that is already taken is not written over: the next free one is
+// offered, and the question names it before anything is saved.
 agentsPayload = {
   agents: [
     { name: "check-the-nightly-backups", status: "idle" },
@@ -8588,11 +8905,11 @@ calls.length = 0;
 confirmed = null;
 all(root3, "home-create")[0].click();
 await new Promise((r) => setTimeout(r, 0));
-if (confirmed) throw new Error("an existing agent was about to be overwritten");
-if (!said.some((t) => t.includes("check-the-nightly-backups"))) {
-  throw new Error("the taken name is not named: " + said.join(" | "));
+if (!confirmed) throw new Error("a taken name stops the person instead of getting a free one: " + said.join(" | "));
+if (confirmed.handlers.name !== "check-the-nightly-backups-2") {
+  throw new Error("the question does not name a free agent: " + confirmed.handlers.name);
 }
-if (calls.includes("POST /api/harness/encode")) throw new Error("it wrote a file over an existing agent");
+if (calls.some((c) => c.startsWith("PUT "))) throw new Error("something was saved before the person said yes");
 
 // A page with no model connection says so, and shows the way out, instead of
 // offering a button that cannot do anything.
@@ -8603,9 +8920,10 @@ await view4.load();
 if (all(root4, "home-create").length !== 0) {
   throw new Error("Create agent is offered with no connection to run on");
 }
-if (!hasText(root4, "Settings")) {
+if (!hasText(root4, "Add one on the Models page") || !(function f(n) { return (n.childNodes || []).some((c) => (c.tagName === "a" && c.getAttribute("href") === "#/models") || f(c)); })(root4)) {
   throw new Error("no connection does not say where to add one: " + root4.textContent.slice(0, 240));
 }
+if (hasText(root4, "Model connection")) throw new Error("an empty choice of connections is still offered");
 if (!hasText(root4, "form")) throw new Error("there is no way to the form: " + root4.textContent.slice(0, 200));
 mode = "noModels";
 const root5 = document.createElement("div");
@@ -9028,31 +9346,30 @@ if (!say(byClass(view.root, "agent-tabpanel")[2]).includes("stored agent")) {
 }
 
 // A harness that runs on its own is not started with a plain yes: that
-// decision needs the explicit "it runs unattended" confirmation, which lives
-// on the harness page.
+// decision needs the explicit "it runs unattended" confirmation, which opens
+// right here with the saved agent - and names a schedule that is there already.
 const withTrigger = async (method, path) => {
   if (path.startsWith("/api/harnesses/")) {
     return { yaml: "kind: Harness", check: Object.assign({}, CHECK, { trigger: "schedule" }) };
   }
   if (path === "/api/jobs") return { jobs: [], errors: {} };
-  if (path === "/api/schedules") return { schedules: [], errors: {} };
+  if (path === "/api/schedules") return { schedules: [{ harness: "my agent", runner: "r", id: "s1", state: "active", cron: "0 7 * * *" }], errors: {} };
   if (path === "/api/approvals") return { approvals: [] };
   if (path.endsWith("/console")) return { text: "x" };
   if (path.endsWith("/jobs/job-1")) return current;
   return {};
 };
-const viewT = agentView({ ...deps, api: withTrigger },
+let asked = null;
+const viewT = agentView({ ...deps, api: withTrigger, runDialog: async (yaml, o) => { asked = { yaml, ...o }; } },
   { harness: "my agent", runner: "r", id: "job-1", root: document.createElement("div") });
 await viewT.load();
 if (button(viewT.root, "Run now")) throw new Error("a scheduled harness offers Run now, which would add a schedule under a plain yes");
-// The Edit link also points at the harness page: the schedule link is the
-// one whose own words say schedule.
-const schedLink = walk(viewT.root).find((c) => c.tagName === "a" &&
-  String(c.getAttribute("href") || "").startsWith("#/harness/") &&
-  (c.textContent || "").toLowerCase().includes("schedule"));
-if (!schedLink) {
-  throw new Error("a scheduled harness gives no way to add its schedule where that is confirmed");
-}
+const schedBtn = button(viewT.root, "Start schedule…");
+if (!schedBtn) throw new Error("a scheduled harness gives no way to add its schedule");
+schedBtn.click();
+for (let i = 0; i < 20 && !asked; i++) await new Promise((r) => setTimeout(r, 0));
+if (!asked || asked.yaml !== "kind: Harness" || !asked.saved) throw new Error("the button does not open the confirmation with the saved agent: " + JSON.stringify(asked));
+if (!asked.warn.includes("scheduled already, on r")) throw new Error("a schedule that is there is not named: " + asked.warn);
 
 // A start is never confirmed on a check that could not be read.
 posted.length = 0;
@@ -9158,9 +9475,12 @@ if (!byClass(view.root, "badge").some((b) => say(b).includes("cannot run: connec
 scheds = [{ id: "sch-1", runner: "r", harness: "my agent", cron: "0 7 * * *", state: "active",
   nextRun: "2026-12-03T07:00:00Z", runs: 3 }];
 
-// With no run to learn from and two plausible runners, it does not guess
-// where your agent will run.
-let told = "";
+// With no run to learn from and two plausible runners, Run now does not guess
+// where your agent will run: it opens a chooser naming both, and starts nothing
+// until one is picked. (Picking one is pinned in the dedicated two-runner test.)
+const _prevShow = globalThis.onShowModal;
+let dialog = null;
+globalThis.onShowModal = (d) => { dialog = d; d.fire("cancel"); }; // read it, then back out
 const twoRunners = async (method, path) => {
   if (path.startsWith("/api/harnesses/")) return { yaml: "kind: Harness", check: CHECK };
   if (path === "/api/jobs") return { jobs: [], errors: {} };
@@ -9171,14 +9491,16 @@ const twoRunners = async (method, path) => {
   if (path === "/api/approvals") return { approvals: [] };
   return {};
 };
-const view1 = agentView({ ...deps, api: twoRunners, say: (m) => { told = m; } },
+const view1 = agentView({ ...deps, api: twoRunners, say: () => {} },
   { harness: "my agent", runner: "", id: "", root: document.createElement("div") });
 await view1.load();
 posted.length = 0;
 button(view1.root, "Run now").click();
 await new Promise((r) => setTimeout(r, 0));
-if (posted.some((x) => x.startsWith("POST /api/runs"))) throw new Error("Run now picked a runner it was not sure about");
-if (!told.includes("runner")) throw new Error("it stayed silent about why nothing started: " + told);
+if (!dialog) throw new Error("Run now did not open a chooser for the two runners");
+if (!say(dialog).includes("server1") || !say(dialog).includes("server2")) throw new Error("the chooser does not name both runners: " + say(dialog));
+if (posted.some((x) => x.startsWith("POST /api/runs"))) throw new Error("Run now started a run without a choice");
+globalThis.onShowModal = _prevShow;
 
 // Nothing answers at all: the page keeps the name and says so plainly.
 const view0 = agentView({ ...deps, api: async () => { throw new Error("unreachable"); } },
@@ -9363,18 +9685,19 @@ if (!walk(root).some((c) => (c.className || "").toString().split(" ").includes("
 if (!hasText(root, "runs on r")) throw new Error("the meta does not say where it runs");
 if (!hasText(root, "Prints the installed tree version")) throw new Error("the meta does not say what it does");
 
-// The four tabs, in the mockup's order, and the Runs tab counts the runs.
+// The five tabs, in the mockup's order with Activity appended, and the Runs
+// tab counts the runs.
 const tabEls = byClass(root, "tab");
 const labels = tabEls.map((t) => t.textContent);
-if (labels.length !== 4) throw new Error("the tabs are " + labels.join("/"));
+if (labels.length !== 5) throw new Error("the tabs are " + labels.join("/"));
 if (labels[0] !== "Conversation" || labels[1].indexOf("Runs (14") !== 0
-  || labels[2] !== "What it may do" || labels[3] !== "Settings") {
+  || labels[2] !== "What it may do" || labels[3] !== "Settings" || labels[4] !== "Activity") {
   throw new Error("the tabs are " + labels.join("/"));
 }
 
 // One panel at a time, and the conversation is the one that shows first.
 const panels = byClass(root, "agent-tabpanel");
-if (panels.length !== 4) throw new Error("there are " + panels.length + " tab panels");
+if (panels.length !== 5) throw new Error("there are " + panels.length + " tab panels");
 if (panels.filter((p) => p.hidden !== true).length !== 1) throw new Error("more than one panel shows");
 if (panels[0].hidden !== false) throw new Error("the conversation does not show first");
 if (!find(panels[0], ".session-send")) throw new Error("a live session has no way to answer it");
@@ -9487,7 +9810,7 @@ const view2 = agentView(deps, { harness: "my agent", tab: "settings", root: root
 await view2.load();
 await tick(10); await tick(10);
 const panels2 = byClass(root2, "agent-tabpanel");
-if (panels2.length !== 4 || panels2[3].hidden !== false) throw new Error("the settings deep link did not open the tab");
+if (panels2.length !== 5 || panels2[3].hidden !== false) throw new Error("the settings deep link did not open the tab");
 
 // Runs holds the last runs, as links to them.
 tabEls[1].click();
@@ -10279,6 +10602,7 @@ install.error = "";
 pillOf("hcc-dev").fire("click");
 await tick(30);
 if (!pillOf("hcc-dev").textContent.includes("updating")) throw new Error("the retry does not update");
+statuses["hcc-dev"].status.version = "v0.1.6"; // it answers with what it was given
 await tick(2500);
 if (pillOf("hcc-dev")) throw new Error("the finished update wears a pill");
 if (!said.some((m) => m.includes("Updated hcc-dev to v0.1.6"))) throw new Error("the success wears no notice: " + said.join(" | "));
@@ -10413,6 +10737,7 @@ if (!pillOf("build-12").textContent.includes("updating")) {
 // The install answers clean and the attempt ends: the page stops asking,
 // the pill stands down, and the test's node can leave.
 install.running = false;
+statuses["build-12"].status.version = "v0.1.6";
 await tick(2500);
 if (pillOf("build-12")) throw new Error("the finished update wears a pill");
 console.log("OK");
@@ -10561,7 +10886,7 @@ const api = async (method, path) => {
   if (path === "/api/runners?status=false") return refs;
   if (path === "/api/local") return { ready: true, registered: true, socket: "", setup: { running: false, steps: [] } };
   if (path === "/api/local/setup" && method === "POST") return {};
-  if (path === "/api/runners/build-12/install" && method === "POST") return { started: true };
+  if (path === "/api/runners/build-12/install" && method === "POST") { statuses["build-12"].status.version = "v0.1.6"; return { started: true }; }
   if (path === "/api/runners/build-12/install") return { running: false, error: "" };
   if (path.endsWith("/kill") && method === "POST") return {};
   if (path.startsWith("/api/runners/")) return statuses[path.split("/")[3]];
@@ -11018,7 +11343,19 @@ if (!page.includes("reserved for each job") || !page.includes("MiB")) {
   throw new Error("the disk field lost its unit or its short hint: " + page.slice(0, 400));
 }
 const disk = byTag(panel("settings"), "input").find((i) => i.getAttribute("value") === "4096");
-if (!disk || disk.getAttribute("max") !== "8192") throw new Error("the disk field lost its bound");
+if (!disk) throw new Error("the disk field is gone");
+// What is not a number within the runner's bound says so under the box, and
+// keeps Save dead: the bar saves past the browser's own form checks.
+const barSave = byTag(root, "button").find((b) => b.textContent === "Save and restart");
+for (const v of ["8193", "e", "1e3", "-1", "", "4,0"]) {
+  disk.value = v;
+  disk.fire("input");
+  if (!byTag(panel("settings"), "p").some((p) => (p.className || "").includes("field-error") && !p.hidden && p.textContent)) throw new Error("the disk field takes " + JSON.stringify(v));
+  if (barSave && !barSave.disabled) throw new Error("Save stays open with " + JSON.stringify(v) + " in the disk field");
+}
+disk.value = "4096";
+disk.fire("input");
+if (byTag(panel("settings"), "p").some((p) => (p.className || "").includes("field-error") && !p.hidden)) throw new Error("the error stays on a good value");
 // The prices are not edited here any more (ADR-0030): the card wears no
 // rows and no table, and points at the Models page instead.
 if (byTag(panel("settings"), "table").length !== 0) throw new Error("the prices are still a table");
@@ -11767,7 +12104,10 @@ func TestSaveActionsSay(t *testing.T) {
 		`/end"`, "/models", "/test", "/decode", "/encode", "/check", "/defaults", "/api/sessions",
 		// prefs.js is the store, not a page: the pages that save through it
 		// say what happened.
-		"/preferences"}
+		"/preferences",
+		// setupLocal (local.js) is asked by three pages, and each says what
+		// happened: it answers whether the setup started.
+		"/api/local/setup"}
 	writeRe := regexp.MustCompile(`api\("(PUT|POST|DELETE)"`)
 	entries, err := os.ReadDir("web")
 	if err != nil {
@@ -12441,7 +12781,7 @@ eq(triggerWords("loop", []).title, "Runs several times on its own. You confirm t
 eq(triggerWords("loop", []).label, "Start loop…", "a loop with no known limit still starts");
 const sched = triggerWords("schedule", []);
 eq(sched.label, "Start schedule…", "a schedule");
-eq(sched.title, "This agent runs again and again on its own. Its page asks you to confirm that.", "the schedule's tooltip");
+eq(sched.title, "This agent runs again and again on its own. You confirm that first.", "the schedule's tooltip");
 // A cron schedule is not a loop, even when a finished one sits beside it.
 eq(triggerWords("loop", [{ cron: "0 7 * * *", state: "finished" }]).label, "Start loop…", "a cron schedule is not the loop");
 console.log("OK");
@@ -13264,7 +13604,7 @@ const r1 = kept[1];
 const pill1 = byTag(r1, "span").find((s) => cls(s).includes("pill"));
 if (!pill1 || !hasText(pill1, "finished")) throw new Error("the state pill is missing: " + (pill1 ? pill1.textContent : "none"));
 if (!cls(pill1).includes("ok")) throw new Error("a finished run is not green");
-if (!String(pill1.getAttribute("title") || "").includes("results were kept")) {
+if (!String(pill1.getAttribute("title") || "").includes("artifacts were kept")) {
   throw new Error("the state pill does not explain itself: " + pill1.getAttribute("title"));
 }
 if (byTag(r1, "a")[0].getAttribute("href") !== "#/agent/nightly%20report") throw new Error("the agent does not link");
@@ -13419,6 +13759,21 @@ await jobsView(ui, "", "build-box");
 await settle();
 const root3 = globalThis.__page;
 if (!hasText(root3, "No runs on build-box yet.")) throw new Error("the runner with no runs does not say so: " + root3.textContent);
+// A runner that falls silent keeps its rows; one that answers without them
+// does not.
+JOBS = [ { id: "a", runner: "r1", harness: "first one", state: "succeeded" }, { id: "b", runner: "r2", harness: "second one", state: "succeeded" } ];
+ERRORS = {};
+cycles.length = 0;
+await jobsView(ui, "", "");
+await settle();
+const root4 = globalThis.__page;
+JOBS = JOBS.slice(0, 1);
+ERRORS = { r2: "down" };
+await cycles[0]();
+if (!hasText(root4, "second one") || !hasText(root4, "Runner r2 is unreachable")) throw new Error("a silent runner's runs vanish: " + root4.textContent);
+ERRORS = {};
+await cycles[0]();
+if (hasText(root4, "second one")) throw new Error("a run its runner no longer has stays");
 JOBS = keepJobs;
 console.log("OK");
 `
@@ -13492,7 +13847,7 @@ eq(unkRows.length, 2, "an unknown runner shows every run");
 const table = byTag(one, "table")[0];
 if (!cls(table).includes("stack-table")) throw new Error("the runs table does not stack on a narrow screen: " + cls(table));
 eq(rows(one)[0].childNodes.map((c) => c.getAttribute("data-label")).join(","),
-  "State,Agent,Runner,Started,Duration,Usage,Results,", "a run row's column names");
+  "State,Agent,Runner,Started,Duration,Usage,Artifacts,", "a run row's column names");
 console.log("OK");
 `, map[string]string{"RUNS_JS": "runs.js"})
 }
@@ -16990,7 +17345,7 @@ func TestPhoneSweepRules(t *testing.T) {
 		{"web/credentials.js", `cls: "detail"`},
 		{"web/models.js", "Input price per million tokens for "},
 		{"web/models.js", "Output price per million tokens for "},
-		{"web/agent.js", `empty: "No runs yet."`},
+		{"web/agent.js", `"No runs yet."`},
 		{"web/agent.js", `cls: "runs-compact"`},
 		{"web/shell.js", "mount.append(paletteDialog)"},
 		{"web/shell.js", `"aria-label": "Search or jump to"`},
@@ -17687,6 +18042,18 @@ await new Promise((r) => setTimeout(r, 30));
 if (posted.join() !== "POST /api/runners/gpu/resume") throw new Error("the press: " + posted.join(" | "));
 if (!said.some((s) => s.includes("gpu accepts jobs again"))) throw new Error("the say: " + said.join(" | "));
 if (text(root).includes("stopped by Stop all")) throw new Error("the page did not revert after the resume");
+
+// An ssh host without a runner: the page itself offers the install, and
+// the progress once one is under way.
+for (const [r, want] of [[{ name: "bare", ssh: "bare" }, "Install Runner"], [{ name: "bare", ssh: "bare", installing: { started: ago(1) } }, "Show progress"]]) {
+  const barApi = async (method, path) => path === "/api/runners/bare" ? r : path.startsWith("/api/runners/bare/") ? Promise.reject(new Error("not answering")) : api(method, path);
+  document.body.querySelectorAll(".row-pop-layer").forEach((x) => x.remove());
+  await runnerView({ ...ui, api: barApi, fail: () => {} }, "bare");
+  await new Promise((r) => setTimeout(r, 30));
+  byTag(root, "button").find((b) => b.getAttribute("aria-label") === "More for bare").click();
+  const got = [...document.body.querySelectorAll(".row-menu-item")].map((b) => b.textContent);
+  if (!got.some((g) => g.includes(want))) throw new Error("no " + want + " on the page: " + got.join(" | "));
+}
 console.log("OK");
 `, map[string]string{"RUNNERS_JS": "runners.js"})
 }
@@ -18280,6 +18647,46 @@ console.log("OK");
 // The update log's words and the pills' comparison live in the web source;
 // assert them there, so a regression is caught without a browser. The lead
 // checks the rendered page in the real app on top of these.
+// TestWebSaysArtifactsNotResults keeps the handed-back files called
+// "artifacts" in everything a person reads. Internally the word stays
+// "results": the side label's key, the API field and paths, and code like
+// j.results all keep it. Only a user-visible string may not say it. The test
+// reads every web script, drops // comments, and looks at quoted string
+// literals: a literal may contain "results" only when it is a bare key, an
+// identifier/property path, or a URL - never prose a person sees.
+func TestWebSaysArtifactsNotResults(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("web", "*.js"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no web scripts to check: %v", err)
+	}
+	quoted := regexp.MustCompile(`"([^"\n]*)"`)
+	// A token that is allowed to carry the word: a lowercase identifier or a
+	// property path (results, results.files), or anything with a path slash.
+	keyish := regexp.MustCompile(`^[a-z][A-Za-z0-9_.]*$`)
+	for _, name := range files {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			if c := strings.Index(line, "//"); c >= 0 {
+				line = line[:c]
+			}
+			for _, m := range quoted.FindAllStringSubmatch(line, -1) {
+				v := m[1]
+				if !strings.Contains(strings.ToLower(v), "results") {
+					continue
+				}
+				if v == "results" || keyish.MatchString(v) || strings.Contains(v, "/") {
+					continue
+				}
+				t.Errorf("%s:%d shows %q to a person; say \"artifacts\" (the word results stays for keys, fields and paths)",
+					filepath.Base(name), i+1, v)
+			}
+		}
+	}
+}
+
 func TestHarnessesWebSourceWords(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("web", "harnesses.js"))
 	if err != nil {
@@ -18287,14 +18694,14 @@ func TestHarnessesWebSourceWords(t *testing.T) {
 	}
 	s := string(src)
 	for _, want := range []string{
-		`", " + p(d.getHours()) + ":" + p(d.getMinutes())`,
+		`", " + fmtTime(s)`,
 		`if (by === "owner") return "you";`,
 		`return by || "runner API";`,
-		`const newest = (regRel && regRel.version) || versionNewest(vs);`,
-		// A failed update offers its retry in the row's button, and the
-		// state wears the cache count.
-		`u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update"`,
-		`class: "button primary versions-update"`,
+		`const newest = newestOf(page.name, vs);`,
+		// The update is the runner list's chip beside the version: yellow to
+		// catch up, red to retry a failed one.
+		`class: "risk medium update-pill pill-hit"`,
+		`class: "risk update-pill pill-hit"`,
 		`u.cached.replace(/^cache: /, "")`,
 		// An image built before versions were recorded wears "unknown" and
 		// says why, instead of an empty cell.
@@ -18360,3 +18767,109 @@ if (!root.textContent.includes("Nothing is running right now.")) throw new Error
 if (!root.textContent.includes("finished-one")) throw new Error("the recent list lost the finished run");
 console.log("OK");
 `
+
+// TestPlainStateNamesTheLimit: a run that stopped at a limit says which one.
+// The kind of limit rides on the job, so the words never come from parsing
+// the reason, and a job from a runner that carries no kind keeps the word
+// it has always had.
+func TestPlainStateNamesTheLimit(t *testing.T) {
+	runViewTest(t, `
+import { plainState, why } from "__states__";
+if (plainState("over_budget", "turns") !== "reached its turn limit") throw new Error("turns: " + plainState("over_budget", "turns"));
+if (plainState("over_budget", "budget") !== "ran out of budget") throw new Error("budget: " + plainState("over_budget", "budget"));
+if (plainState("over_budget") !== "ran out of budget") throw new Error("an older runner lost its word: " + plainState("over_budget"));
+if (plainState("timed_out", "turns") !== "ran out of time") throw new Error("the kind leaked into another state: " + plainState("timed_out", "turns"));
+if (why("over_budget", "turns") !== "It reached the number of agent turns its harness allows.") throw new Error("the tooltip still talks about money: " + why("over_budget", "turns"));
+if (why("over_budget") !== "It reached the money or tokens its agent allows.") throw new Error("the budget tooltip changed: " + why("over_budget"));
+console.log("OK");
+`, map[string]string{"states": "states.js"})
+}
+
+// A runner that does not answer keeps the runs it named last, and an empty
+// list says who is silent instead of claiming that nothing ever ran.
+func TestRunsOfASilentRunner(t *testing.T) {
+	runViewTest(t, `
+const { jobsKept, noRuns } = await import(new URL("__FORMAT_JS__"));
+const a = { id: "1", runner: "a", created: "2026-01-01T00:00:00Z" }, b = { id: "2", runner: "b", created: "2026-01-02T00:00:00Z" };
+const ids = (l) => l.map((j) => j.id).join();
+const eq = (got, want) => { if (got !== want) throw new Error("got " + got + ", want " + want); };
+eq(ids(jobsKept([b, a], { jobs: [a], errors: { b: "down" } })), "2,1");
+eq(ids(jobsKept([b, a], { jobs: [a], errors: {} })), "1");
+eq(ids(jobsKept([b, a], { jobs: [], errors: { gone: "down" } })), "");
+eq(ids(jobsKept([], null)), "");
+eq(ids(jobsKept([{ id: "9", runner: "constructor" }], { jobs: [], errors: {} })), "");
+eq(noRuns({ jobs: [], errors: {} }, "none"), "none");
+eq(noRuns(null, "none"), "Not known yet: the runs could not be read.");
+eq(noRuns({ errors: { b: "down" } }, "none"), "No runs to show: b did not answer.");
+console.log("OK");
+`, map[string]string{"FORMAT_JS": "format.js"})
+}
+
+// Signed out by whatever way, a page's poll asks nothing, and a page that comes
+// too late starts none. app.js cannot be imported, so every is taken verbatim.
+func TestPollRestsWhenSignedOut(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(app), "\nfunction every(ms, fn) {")
+	body, _, ok2 := strings.Cut(rest, "\n}\n")
+	if !ok || !ok2 {
+		t.Fatal("app.js no longer holds every")
+	}
+	runViewTest(t, `
+let signedOut = false, refresh = null, n = 0, old = 0;
+document.hidden = false;
+const running = new Set();
+const setInterval = (f) => { running.add(f); return f; };
+const clearInterval = (f) => running.delete(f);
+function every(ms, fn) {`+body+`
+}
+const beat = () => { for (const f of running) f(); };
+every(5, () => old++);
+every(5, () => n++);
+beat();
+if (old !== 0 || n === 0) throw new Error("the page before polls on: " + old + ", " + n);
+signedOut = true;
+const at = n;
+beat();
+if (n !== at) throw new Error("a poll asks behind the sign-in card");
+clearInterval(refresh); refresh = null;
+every(5, () => n++);
+if (refresh !== null) throw new Error("a late page starts a poll signed out");
+console.log("OK");
+`, nil)
+}
+
+// An old run address looks its run up first. Who has gone on meanwhile stays
+// where they went. app.js cannot be imported, so the function is taken verbatim.
+func TestRunAddressDoesNotCallBack(t *testing.T) {
+	app, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(app), "\nasync function redirectToAgent(")
+	body, _, ok2 := strings.Cut(rest, "\n}\n")
+	if !ok || !ok2 {
+		t.Fatal("app.js no longer holds redirectToAgent")
+	}
+	runViewTest(t, `
+let visit = 1, went = "", shown = 0, answer;
+const location = { replace: (u) => { went = u; } };
+const agentHash = (j) => "#/agent/" + j.harness;
+const show = () => { shown++; }, deadLink = () => null;
+const api = () => new Promise((yes, no) => { answer = { yes, no }; });
+async function redirectToAgent(`+body+`
+}
+for (const [leave, how] of [[false, "yes"], [false, "no"], [true, "yes"], [true, "no"]]) {
+  went = ""; shown = 0;
+  const done = redirectToAgent("r", "j");
+  if (leave) visit++;
+  answer[how](how === "yes" ? { harness: "a" } : new Error("down"));
+  await done;
+  const want = leave ? ",0" : how === "yes" ? "#/agent/a,0" : ",1";
+  if (went + "," + shown !== want) throw new Error("left " + leave + ", answer " + how + ": " + went + "," + shown + ", want " + want);
+}
+console.log("OK");
+`, nil)
+}

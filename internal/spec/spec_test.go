@@ -24,6 +24,33 @@ spec:
   prompt: Say hello.
 `
 
+// A turn limit caps the agent, not the model: 0 leaves it unlimited, and a
+// limit outside 1..MaxTurns is refused rather than clamped, so a typo is a
+// refusal and not a silently different run.
+func TestParseBudgetMaxTurns(t *testing.T) {
+	h, err := Parse([]byte(minimal + "  budget: {maxTurns: 12}\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Budget.MaxTurns != 12 {
+		t.Errorf("MaxTurns = %d, want 12", h.Spec.Budget.MaxTurns)
+	}
+	// Nothing written means no limit, not a default the harness never asked for.
+	h, err = Parse([]byte(minimal))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Budget.MaxTurns != 0 {
+		t.Errorf("MaxTurns = %d, want 0 (no limit)", h.Spec.Budget.MaxTurns)
+	}
+	for _, bad := range []string{"-1", "1001"} {
+		if _, err := Parse([]byte(minimal + "  budget: {maxTurns: " + bad + "}\n")); err == nil ||
+			!strings.Contains(err.Error(), "spec.budget.maxTurns") {
+			t.Errorf("maxTurns %s: error = %v, want one naming spec.budget.maxTurns", bad, err)
+		}
+	}
+}
+
 func TestParseMinimalAppliesSafeDefaults(t *testing.T) {
 	h, err := Parse([]byte(minimal))
 	if err != nil {
@@ -485,5 +512,36 @@ func TestDurationJSON(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`"soon"`), &d); err == nil {
 		t.Error("an invalid string was accepted; want an error")
+	}
+}
+
+// TestParseModelEffort: the effort levels are the fixed set Claude Code
+// names (low, medium, high, xhigh, max), and a value outside it is refused
+// here rather than left to whatever the agent does with a level it does not
+// know.
+func TestParseModelEffort(t *testing.T) {
+	for _, level := range EffortLevels {
+		doc := minimal + "  model: {name: m, endpoint: 'https://api.example', effort: " + level + "}\n"
+		h, err := Parse([]byte(doc))
+		if err != nil {
+			t.Fatalf("Parse(%s): %v", level, err)
+		}
+		if h.Spec.Model.Effort != level {
+			t.Errorf("effort = %q, want %q", h.Spec.Model.Effort, level)
+		}
+	}
+	// Nothing written means the model decides.
+	h, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'https://api.example'}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Spec.Model.Effort != "" {
+		t.Errorf("effort = %q, want none", h.Spec.Model.Effort)
+	}
+	for _, bad := range []string{"x-high", "HIGH", "ultra", "none", "high "} {
+		if _, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'https://api.example', effort: '" + bad + "'}\n")); err == nil ||
+			!strings.Contains(err.Error(), "spec.model.effort") {
+			t.Errorf("effort %q: error = %v, want one naming spec.model.effort", bad, err)
+		}
 	}
 }

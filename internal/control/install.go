@@ -55,7 +55,14 @@ const sudoPasswordMsg = "the runner host asks for a sudo password; run Update ru
 var runnerTargetRe = regexp.MustCompile(`^server:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type runnerInstallState struct {
-	Target   string    `json:"target"`
+	Target string `json:"target"`
+	// Image is set when only this image is updated (startUpdate), and
+	// Version the version it is updated to ("" for a rollback); an install
+	// of the whole runner has neither.
+	Image    string    `json:"image,omitempty"`
+	Version  string    `json:"version,omitempty"`
+	Rollback bool      `json:"rollback,omitempty"`
+	Ended    time.Time `json:"ended,omitzero"`
 	Started  time.Time `json:"started"`
 	Running  bool      `json:"running"`
 	Finished bool      `json:"finished"`
@@ -159,7 +166,7 @@ func (m *runnerInstaller) startUpdate(ref RunnerRef, target, image, version, int
 	if st := m.states[ref.Name]; st != nil && st.Running {
 		return errors.New("the runner installation is running already")
 	}
-	st := &runnerInstallState{Target: target, Started: time.Now(), Running: true}
+	st := &runnerInstallState{Target: target, Image: image, Version: version, Rollback: rollback, Started: time.Now(), Running: true}
 	m.states[ref.Name] = st
 	go m.runUpdate(ref, st, image, version, integrity, rollback)
 	return nil
@@ -302,15 +309,18 @@ func (m *runnerInstaller) waitImage(ctx context.Context, ref RunnerRef, st *runn
 	}
 	last := -1
 	for {
+		// Renewed before it is asked: the swap that follows the last answer
+		// has the whole lease before it, and a runner that restarted and
+		// forgot the hold has it again.
+		if err := m.holdImage(ctx, ref.Name, image); err != nil {
+			return fmt.Errorf("renew the hold on %s on %s: %w", image, ref.SSH, err)
+		}
 		h, err := m.imageHold(ctx, ref.Name, image)
 		if err != nil {
 			return fmt.Errorf("ask %s how many jobs boot from %s: %w", ref.SSH, image, err)
 		}
-		if h.Jobs == 0 {
+		if h.Jobs == 0 && h.Held {
 			return nil
-		}
-		if err := m.holdImage(ctx, ref.Name, image); err != nil {
-			return fmt.Errorf("renew the hold on %s on %s: %w", image, ref.SSH, err)
 		}
 		if h.Jobs != last {
 			m.logf(st, "Waiting for %d running jobs to finish…", h.Jobs)
@@ -384,7 +394,7 @@ func (m *runnerInstaller) logf(st *runnerInstallState, format string, args ...an
 func (m *runnerInstaller) finish(st *runnerInstallState, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st.Running, st.Finished = false, true
+	st.Running, st.Finished, st.Ended = false, true, time.Now()
 	if err != nil {
 		st.Error = safetext.Line(err.Error())
 	}
@@ -602,10 +612,11 @@ type installProgress struct {
 }
 
 // installing returns the progress of the install or update of the runner
-// called name, or nil if none runs.
+// called name, or nil if none runs. The update of one image is not one: the
+// runner itself stays as it is, and the image's row shows it (fillUpdate).
 func (s *Server) installing(name string) *installProgress {
 	st, ok := s.installs.status(name)
-	if !ok || !st.Running {
+	if !ok || !st.Running || st.Image != "" {
 		return nil
 	}
 	p := &installProgress{Started: st.Started}

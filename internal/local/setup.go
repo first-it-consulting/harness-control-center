@@ -54,6 +54,15 @@ type Options struct {
 	waitRunner func(ctx context.Context, socket string) error
 }
 
+// Executable is this hcc's own path, as the service names it.
+func Executable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(exe)
+}
+
 // Supported reports whether this computer can run local agents.
 func Supported() error {
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
@@ -106,11 +115,8 @@ func Up(ctx context.Context, o Options) error {
 		o.waitRunner = waitRunner
 	}
 	if o.Executable == "" {
-		exe, err := os.Executable()
+		exe, err := Executable()
 		if err != nil {
-			return err
-		}
-		if exe, err = filepath.EvalSymlinks(exe); err != nil {
 			return err
 		}
 		o.Executable = exe

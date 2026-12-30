@@ -10,6 +10,11 @@ import { TERMINAL } from "./states.js";
 import { renderMarkdown } from "./markdown.js";
 import { ask, endNowLabel, endTurnChoice } from "./ask.js";
 import { harnessLabel, moneyFixed, numEngine } from "./format.js";
+import { hostErrorSentences } from "./hosterrors.js";
+
+// The states a live session can be in, so the host-error line ends "the agent
+// keeps trying" rather than "when the run ended".
+const SESSION_LIVE = new Set(["queued", "provisioning", "starting", "running", "waiting", "awaiting_approval"]);
 
 // The row a person's words wear: the body face and the "You" label, no
 // clock - a console line carries none, and the run's prompt has no moment
@@ -98,6 +103,9 @@ export function sessionView(deps, jobPath, job, opts) {
   // would only come back with "this session is over".
   function setControls() {
     const off = ended || done;
+    // Only the last turn waits for words, and only while the session does:
+    // the style shows the note there and nowhere else.
+    log.classList.toggle("waits", state === "waiting" && !off);
     input.disabled = off;
     input.placeholder = off ? "This session has ended."
       : bare ? "Write a message…"
@@ -159,7 +167,7 @@ export function sessionView(deps, jobPath, job, opts) {
     if (state === "running") {
       pick = await endTurnChoice();
     } else {
-      pick = (await ask("End this session? The agent is closed and the job finishes with its results.")) ? "end" : "Cancel";
+      pick = (await ask("End this session? The agent is closed and the job finishes with its artifacts.")) ? "end" : "Cancel";
     }
     if (pick === null || pick === "Cancel") return;
     try {
@@ -214,8 +222,8 @@ export function sessionView(deps, jobPath, job, opts) {
     }
     if (e.kind === "turn_end" || e.kind === "notice") {
       return h("p", { class: "session-line " + e.kind }, e.kind === "turn_end"
-        ? h("span", { class: "session-brief" }, "End of turn" + (e.text ? " (" + e.text + ")" : "") +
-          " · waiting for your message")
+        ? h("span", { class: "session-brief" }, "End of turn" + (e.text ? " (" + e.text + ")" : ""),
+          h("span", { class: "session-waits" }, " · waiting for your message"))
         : h("span", { class: "session-brief" }, e.text));
     }
     // The mockup writes your own words in the body face and the agent's in
@@ -326,6 +334,11 @@ export function sessionView(deps, jobPath, job, opts) {
     } else {
       kids.push(...events.map(row));
     }
+    // A flaky model server (503s, a rejected key) says so here too, so a live
+    // session is not just a silent spinner with no reason.
+    for (const s of hostErrorSentences(job.hostErrors, SESSION_LIVE.has(state))) {
+      kids.push(h("p", { class: "session-hosterr", "aria-live": "polite" }, s));
+    }
     log.replaceChildren(...kids);
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
@@ -356,7 +369,7 @@ export function sessionView(deps, jobPath, job, opts) {
     // Abort a fetch that stops answering so the guard below is released and
     // the next tick asks again; a hung request must not freeze the room.
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), pollTimeoutMs);
+    const timer = setTimeout(() => ctrl.abort(new DOMException("no answer", "TimeoutError")), pollTimeoutMs);
     try {
       const d = await api("GET", jobPath + "/session?after=" + last, undefined, { signal: ctrl.signal });
       const got = (d && d.events) || [];
@@ -385,7 +398,7 @@ export function sessionView(deps, jobPath, job, opts) {
   // The job's state decides what the viewer may do, so it is refreshed too.
   async function refreshJob() {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), pollTimeoutMs);
+    const timer = setTimeout(() => ctrl.abort(new DOMException("no answer", "TimeoutError")), pollTimeoutMs);
     try {
       const j = await api("GET", jobPath, undefined, { signal: ctrl.signal });
       state = j.state;

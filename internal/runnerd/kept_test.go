@@ -64,7 +64,7 @@ func TestKeptImagesDoor(t *testing.T) {
 	})
 	ctx := context.Background()
 	var kept []runner.KeptImage
-	if err := d.client.do(ctx, "GET", "/v1/images/claude-code/kept", nil, &kept); err != nil {
+	if err := d.client.do(ctx, "GET", routeKeptImages, "/v1/images/claude-code/kept", nil, &kept); err != nil {
 		t.Fatal(err)
 	}
 	if len(kept) != 2 || !kept[0].Current || kept[1].Version != "2.1.353" {
@@ -72,19 +72,19 @@ func TestKeptImagesDoor(t *testing.T) {
 	}
 
 	var apiErr *APIError
-	err := d.client.do(ctx, "GET", "/v1/images/nope/kept", nil, &kept)
+	err := d.client.do(ctx, "GET", routeKeptImages, "/v1/images/nope/kept", nil, &kept)
 	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		t.Fatalf("an image the runner does not carry is answered with %v", err)
 	}
 	for _, image := range []string{"CLAUDE-CODE", "claude code", "claude-code;rm"} {
-		err := d.client.do(ctx, "GET", "/v1/images/"+image+"/kept", nil, &kept)
+		err := d.client.do(ctx, "GET", routeKeptImages, "/v1/images/"+image+"/kept", nil, &kept)
 		if !errors.As(err, &apiErr) || apiErr.Status != 400 {
 			t.Fatalf("%q is answered with %v, not 400", image, err)
 		}
 	}
 
 	plain := startKeptDaemon(t, runner.Config{})
-	err = plain.client.do(ctx, "GET", "/v1/images/claude-code/kept", nil, &kept)
+	err = plain.client.do(ctx, "GET", routeKeptImages, "/v1/images/claude-code/kept", nil, &kept)
 	if !errors.As(err, &apiErr) || apiErr.Status != 501 {
 		t.Fatalf("a runner with no kept door is answered with %v, not 501", err)
 	}
@@ -116,7 +116,7 @@ func TestDeleteKeptImageDoor(t *testing.T) {
 	ctx := context.Background()
 
 	var out struct{ Freed int64 }
-	if err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/kept/2.1.353?by=owner", nil, &out); err != nil {
+	if err := d.client.do(ctx, "DELETE", routeKeptImage, "/v1/images/claude-code/kept/2.1.353?by=owner", nil, &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.Freed != 1200 {
@@ -129,26 +129,26 @@ func TestDeleteKeptImageDoor(t *testing.T) {
 		"/v1/images/claude-code/kept/2.1.354",
 		"/v1/images/claude-code/kept/2.1.353;rm",
 	} {
-		err := d.client.do(ctx, "DELETE", path, nil, &out)
+		err := d.client.do(ctx, "DELETE", routeKeptImage, path, nil, &out)
 		if !errors.As(err, &apiErr) || apiErr.Status != 400 {
 			t.Fatalf("%s is answered with %v, not 400", path, err)
 		}
 	}
 	// A traversal in the URL never reaches the door: the path is cleaned
 	// away and the route is not there.
-	if err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/kept/2.1.353/../../etc", nil, &out); !errors.As(err, &apiErr) || apiErr.Status != 404 {
+	if err := d.client.do(ctx, "DELETE", routeKeptImage, "/v1/images/claude-code/kept/2.1.353/../../etc", nil, &out); !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		t.Fatalf("a traversing delete is answered with %v, not 404", err)
 	}
 
 	// While a build runs the door refuses: the build rotates the previous
 	// image, so a delete under it pulls the directory out from under the
 	// swap.
-	if err := d.client.do(ctx, "POST", "/v1/harness-update",
+	if err := d.client.do(ctx, "POST", routeHarnessUpdate, "/v1/harness-update",
 		strings.NewReader(`{"image":"claude-code","version":"2.1.353","integrity":"`+sum+`","action":"update"}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	<-started
-	err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/kept/2.1.353", nil, &out)
+	err := d.client.do(ctx, "DELETE", routeKeptImage, "/v1/images/claude-code/kept/2.1.353", nil, &out)
 	if !errors.As(err, &apiErr) || apiErr.Status != 409 {
 		t.Fatalf("the delete while a build runs is answered with %v, not 409", err)
 	}

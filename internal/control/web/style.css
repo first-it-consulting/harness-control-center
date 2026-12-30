@@ -109,6 +109,8 @@ code { overflow-wrap: anywhere; }
   background: linear-gradient(to right, var(--surface) 0 15.5rem,
     var(--border) 15.5rem calc(15.5rem + 1px), transparent calc(15.5rem + 1px));
 }
+/* The sign-in page has no sidebar, so no strip for one either. */
+#shell:has(> main.signin) { background: none; }
 
 /* The column's surface and its rule are painted by #shell's background for
    the whole page height; the sidebar itself stays sticky at the viewport. */
@@ -349,7 +351,7 @@ main:has(.agent-split) { max-width: 1500px; container-type: inline-size; contain
 .agent-run { overflow-wrap: anywhere; }
 .agent-error { overflow-wrap: anywhere; }
 /* The agent's own words read like a message, not like a log line. */
-.agent-answer {
+.agent-answer, .agent-asked {
   white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.3rem 0 0; padding: 0.85rem 1rem;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
 }
@@ -424,6 +426,7 @@ main:has(.sessions-split) { max-width: 1500px; container-type: inline-size; cont
 /* The banner and the notice line up with the page under them: centring them
    in a column that is wider than the page would float them to the right of
    what they are about. */
+#silent { margin: 0.75rem 1.5rem 0; }
 #approvals { max-width: 1200px; margin: 0.75rem 0 0; padding: 0 1.5rem; display: grid; gap: 0.5rem; }
 .approval { border: 2px solid var(--warn); background: var(--surface); border-radius: var(--radius); padding: 0.75rem 1rem; }
 .approval h2 { margin: 0 0 0.25rem; font-size: 1rem; }
@@ -490,10 +493,10 @@ a.card:hover { border-color: var(--muted); }
 #view > * { margin-block: 0; }
 /* Home stacks its blocks inside a wrapper of its own, so it spaces them the
    same way the page container does: 20px between hero, cards and recent. */
-.home-root, .agents-root, .models-root, .harnesses-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
+.home-root, .agents-root, .models-root, .harnesses-root, .network-root, .credentials-root, .tools-root, .schedules-root, .runs-root, .dash-root, .activity-root, .devices-root, .signin-root, .mcp-root { display: flex; flex-direction: column; gap: 20px; }
 /* Inside the stack the gap is the air; the head's and the tabs' own
    bottom margins would add to it and double the space. */
-.agents-root .page-head, .models-root .head, .harnesses-root .page-head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
+.agents-root .page-head, .models-root .head, .harnesses-root .page-head, .network-root .head, .credentials-root .head, .tools-root .page-head, .schedules-root .page-head, .runs-root .page-head, .dash-root .page-head, .activity-root .page-head, .devices-root .page-head, .signin-root .page-head, .mcp-root .page-head, .mcp-root .head { margin-bottom: 0; }
 .agents-root .tabs, .models-root .tabs, .harnesses-root .tabs, .credentials-root .tabs, .tools-root .tabs, .mcp-root .tabs { margin-bottom: 0; }
 /* The models mockup's search box is the mockup's 300px, not the list's
    260: its lead and its table are the mockup's own. */
@@ -513,13 +516,13 @@ a.card:hover { border-color: var(--muted); }
 .harnesses-name .small { margin: 0; }
 /* The version column wears the table's own weight: the mockup writes it in
    ordinary words, not in bold. */
-.harnesses-versions { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 400; }
+.harnesses-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; font-weight: 400; }
 /* The mockup's rows are tighter than the system table's: 8 px of vertical
    padding per cell, so a row stands about 59 px tall as the mockup draws it. */
 .harnesses-root .table-wrap table.list-table td { padding-block: 8px; }
-/* A runner behind the newest version: the amber line the mockup draws, so
-   "update ready" reads at a glance and the newest needs no colour. */
-.harnesses-behind { color: #f0b45a; }
+/* The same chip as a link: the list's update count opens the Versions tab. */
+a.update-pill { text-decoration: none; }
+a.update-pill.risk.medium { color: var(--pill-warn-ink); }
 /* The versions card's table runs flush to the card's edges under the head
    rule: the card is the frame, the table wears none of its own. */
 .harnesses-root .card > .table-wrap { margin: 0 -18px -16px; }
@@ -656,9 +659,6 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
 /* The older versions under a runner row: one line per kept image, its
    version and its date on the left and the roll back and the red delete
    at the right end, so a delete reads against its version. */
-/* The Versions table's update button wears the runner page's own button on
-   one line: the user's point was that the update must look clickable. */
-.versions-update { white-space: nowrap; }
 .kept-stack { display: flex; flex-direction: column; gap: 6px; }
 .kept-line { display: flex; align-items: center; gap: 10px; }
 .kept-line .small { margin: 0; }
@@ -676,7 +676,7 @@ tbody:has(tr.row-sub:hover) tr.row:has(+ tr.row-sub) td { background: var(--hove
    hostname the one identifier that may not hold a whole line. */
 .runs-root .runner-id { overflow-wrap: anywhere; }
 /* The notice is a block of the page's column here too. */
-.runs-root .notice-box { margin: 0; }
+.runs-root .notice-box, .activity-root .notice-box { margin: 0; }
 .empty { padding: 2rem 1rem; text-align: center; color: var(--muted);
   border: 1px dashed var(--border); border-radius: var(--radius); }
 
@@ -1169,6 +1169,9 @@ dialog .actions.sticky-foot { position: sticky; bottom: 0; background: var(--sur
 .error-box { border-left: 3px solid var(--danger); padding: 0.5rem 0.75rem; background: var(--badge-bg); border-radius: 0 var(--radius) var(--radius) 0; margin: 0.5rem 0; }
 /* A field the server would refuse says so under the field, at once. */
 .field-error { color: var(--danger); font-size: 0.85rem; margin: 0.1rem 0 0; }
+/* A soft, non-blocking caution under a field (it never disables Save), unlike the
+   red field-error which does. */
+.field-hint { color: var(--warn); font-size: 0.85rem; margin: 0.1rem 0 0; }
 
 /* --- dashboard --- */
 /* The range buttons and the runner choice ride in one row under the head. */
@@ -1463,7 +1466,7 @@ dialog .form-stack > p.note { margin: 0; }
 .info-box .reg-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 /* The update policy is one row: the label to the left of the select, as
    the mockup draws it, not the form's stacked label above the field. */
-.info-box .policy-row { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.info-box .policy-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .info-box .policy-row label { flex-direction: row; align-items: center; gap: 8px; }
 /* A link in the box wears the app's link style: accent coloured, no
    underline until the hover, the way a link in a card reads. */
@@ -1519,6 +1522,8 @@ details > summary:focus-visible { outline: 2px solid var(--accent); outline-offs
    sets the mono pre-wrap for the tool lines' full text, and a message
    rendered as markdown is prose, not a terminal. */
 .session-text.md-body, .session-plain.md-body, .agent-answer.md-body { font-family: inherit; font-size: 14px; line-height: 1.5; white-space: normal; }
+.session-waits { display: none; }
+.waits > .session-line:last-child .session-waits { display: inline; }
 .session-line { margin: 0; text-align: center; color: var(--muted); font-size: 0.85rem; }
 .session-send { display: grid; gap: 0.4rem; }
 .session-send textarea { width: 100%; resize: vertical; }
@@ -1601,6 +1606,11 @@ button.update-pill.risk { color: var(--pill-bad-ink); }
    the whole name in its title. min-width: 0 lets a grid item shrink below
    its content, which is what lets the ellipsis bite. */
 .agent-kv .agent-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A model server answering badly, in the warning colour, under the session card
+   and in a live session's log. It says why a run looks stuck. */
+.agent-hosterr { color: var(--warn); font-size: 0.9rem; }
+.agent-hosterr p { margin: 2px 0; }
+.session-hosterr { margin: 4px 0; color: var(--warn); }
 .agent-budget-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .agent-bar { height: 6px; border-radius: 4px; background: var(--border); overflow: hidden;
   margin: 6px 0 4px; }
@@ -1985,7 +1995,9 @@ a.agents-open {
   justify-content: flex-end;
   gap: 0.5rem;
   margin: 0;
+  padding: 10px 12px 12px;
 }
+.home-note { margin: 0; padding: 10px 14px 0; font-size: 13px; color: var(--muted); }
 
 /* The Start button wears the mockup's play glyph beside its word. */
 .home-create { display: inline-flex; align-items: center; gap: 0.4rem; }
@@ -2785,3 +2797,35 @@ dialog:has(.run-confirm) { width: min(600px, 92vw); }
 .update-bar > span { display: block; height: 100%; width: 40%; border-radius: 2px;
   background: var(--pill-warn-ink); animation: update-slide 1.3s ease-in-out infinite; }
 @keyframes update-slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+/* A number box with its error line under it, in a settings row: the row
+   keeps its two columns, the message sits under the value it is about. */
+.field-side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.field-side .field-error { max-width: 260px; }
+input.invalid { border-color: var(--danger); }
+
+/* The Activity page: one sentence a row, its fields under it when opened. */
+.activity-bar { min-height: 1.4em; }
+.activity-retention { margin: 0; }
+.activity-what { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; overflow-wrap: anywhere; }
+.activity-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin: 0; }
+.activity-fields dt { color: var(--muted); }
+.activity-fields dd { margin: 0; overflow-wrap: anywhere; }
+/* The run tab shares the list inside a narrower agent column. Its controls
+   wrap instead of forcing the column wide, and the time column does not
+   reserve the 190px that a name column needs. */
+.activity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.activity-export { white-space: nowrap; }
+.activity-embedded { min-width: 0; gap: 12px; }
+.activity-embedded .table-tools { gap: 8px; }
+.activity-embedded .table-search { flex: 1 1 12rem; min-width: 0; }
+.activity-root .table-wrap table.list-table th:first-child,
+.activity-root .table-wrap table.list-table td:first-child { min-width: 0; }
+.activity-embedded .table-wrap table.list-table th,
+.activity-embedded .table-wrap table.list-table td { padding-inline: 8px; }
+.activity-embedded .activity-what { min-width: 0; }
+@media (max-width: 700px) {
+  .activity-actions { width: 100%; }
+  .activity-embedded .table-search { flex-basis: 100%; }
+  .activity-root .activity-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .activity-root .activity-fields dd { margin-bottom: 6px; }
+}

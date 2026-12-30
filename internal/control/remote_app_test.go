@@ -173,6 +173,7 @@ func TestRemoteDeniesTheDesktopOnlyRoutes(t *testing.T) {
 	cli, base, token := remoteOn(t, ts, "Pixel")
 	denied := []struct{ method, path, body string }{
 		{"GET", "/api/remote", ""},
+		{"GET", "/api/activity", ""},
 		{"PUT", "/api/remote", `{"listen":"","hosts":[]}`},
 		{"POST", "/api/remote/paircode", `{}`},
 		{"POST", "/api/logout", `{}`},
@@ -637,14 +638,63 @@ func TestRemoteNewReadsRefuseEveryWrite(t *testing.T) {
 		}
 	}
 	after := dirHashes(t, ts.dir)
-	if len(before) != len(after) {
-		t.Errorf("a refused request wrote a new file: %d -> %d", len(before), len(after))
+	// The activity log is exactly where a refused request must leave a trace
+	// (ADR-0034), so it and its rotated files are excluded; every other file
+	// must be untouched.
+	skip := func(name string) bool {
+		return name == "activity.jsonl" || strings.HasPrefix(name, "activity.jsonl.")
+	}
+	count := func(m map[string]string) int {
+		n := 0
+		for k := range m {
+			if !skip(k) {
+				n++
+			}
+		}
+		return n
+	}
+	if count(before) != count(after) {
+		t.Errorf("a refused request wrote a new file: %d -> %d", count(before), count(after))
 	}
 	for name, want := range before {
+		if skip(name) {
+			continue
+		}
 		if got, ok := after[name]; !ok {
 			t.Errorf("a refused request removed %s", name)
 		} else if got != want {
 			t.Errorf("a refused request changed %s", name)
 		}
+	}
+	// The other half: the refusals are in the activity stream, named by the
+	// device that made them, and carry none of the body that was sent.
+	var refused int
+	for _, e := range ts.s.activity.Snapshot(0, true, 0) {
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), `"yaml":"x"`) || strings.Contains(string(b), `"providers":[]`) {
+			t.Errorf("an activity event carries the request body: %s", b)
+		}
+		if e.Kind == "request" && fieldOf(e, "who") == "device:Pixel" {
+			refused++
+		}
+	}
+	if refused == 0 {
+		t.Error("the refused device requests are not in the activity stream")
+	}
+	// A refusal with a bad token says "not signed in", never a device name.
+	if code, _ := remoteCall(t, cli, http.MethodPost, base+"/api/providers", "not-a-token", `{"x":1}`); code == http.StatusOK {
+		t.Fatalf("a bad token was accepted: %d", code)
+	}
+	var anon bool
+	for _, e := range ts.s.activity.Snapshot(0, true, 0) {
+		if e.Kind == "request" && fieldOf(e, "who") == "not signed in" {
+			anon = true
+		}
+	}
+	if !anon {
+		t.Error("a refusal with a bad token must be logged as \"not signed in\"")
 	}
 }

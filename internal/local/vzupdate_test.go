@@ -1,7 +1,9 @@
 package local
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,11 @@ import (
 
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 )
+
+// testLog is the logger the build tests hand the builder: the tests that do
+// not look at the log pass a discarding one, and the cleanup test reads its
+// own.
+var testLog = slog.New(slog.DiscardHandler)
 
 // TestMain points HCC_BUILD_CACHE at a throwaway dir for the whole package:
 // the stall detector watches the host cache dir, and no test may walk the
@@ -99,7 +106,7 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 	script := fakeScript(t, fakeBuild)
 	writeImage(t, root)
 
-	staging, entries, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	staging, entries, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil, testLog)
 	if err != nil {
 		t.Fatalf("the build failed: %v", err)
 	}
@@ -120,7 +127,7 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 	}
 
 	// A rollback swaps the previous directory back, the same path in reverse.
-	_, entries, err = BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true, nil)
+	_, entries, err = BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true, nil, testLog)
 	if err != nil {
 		t.Fatalf("the rollback build failed: %v", err)
 	}
@@ -133,7 +140,7 @@ func TestBuildThenSwapHarnessImage(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, "claude-code", "rootfs.ext4")); string(b) != "old" {
 		t.Fatal("the rollback did not bring the old image back")
 	}
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true, nil); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.310", sumFor("E"), true, nil, testLog); err == nil {
 		t.Fatal("a rollback with no previous image is not refused")
 	}
 }
@@ -160,7 +167,7 @@ printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" > "$out/claude-
 : > "$out/claude-code/tools.ext4"
 echo "# catalog" > "$out/claude-code/tools.txt"
 `)
-	staging, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	staging, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil, testLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,16 +185,117 @@ echo "# catalog" > "$out/claude-code/tools.txt"
 	}
 }
 
+// A base the runner did not have has no directory to keep (ADR-0035), and its
+// packages come from a cache of their own.
+func TestSwapPutsANewImageInPlace(t *testing.T) {
+	root := t.TempDir()
+	staging := filepath.Join(root, "claude-code-wolfi.new")
+	if err := os.MkdirAll(filepath.Join(staging, "claude-code-wolfi"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SwapHarnessImage(root, "claude-code-wolfi", staging); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "claude-code-wolfi" {
+		t.Errorf("the image root holds %v, %v", entries, err)
+	}
+	t.Setenv("HCC_BUILD_CACHE", root)
+	if a, w := apkCacheDir("claude-code"), apkCacheDir("claude-code-wolfi"); a != filepath.Join(root, "apk") || w != filepath.Join(root, "apk-wolfi") {
+		t.Errorf("caches: %s, %s", a, w)
+	}
+}
+
+// Cut off between its two moves, a swap or a rollback leaves no live image.
+// The one from before comes back, by itself and before the next attempt.
+func TestInterruptedSwapIsHealed(t *testing.T) {
+	mk := func(t *testing.T, dirs ...string) string {
+		root := t.TempDir()
+		for _, d := range dirs {
+			if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, d, "was"), []byte(d), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+	for name, test := range map[string]struct {
+		dirs   []string
+		healed bool
+		want   string
+	}{
+		"nothing wrong":     {[]string{"cc", "cc.prev"}, false, "cc"},
+		"cut in a swap":     {[]string{"cc.prev", "cc.new"}, true, "cc.prev"},
+		"cut in a rollback": {[]string{"cc.prev", "cc.rolling-back"}, true, "cc.rolling-back"},
+		"never there":       {nil, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := mk(t, test.dirs...)
+			healed, err := HealHarnessImage(root, "cc")
+			was, _ := os.ReadFile(filepath.Join(root, "cc", "was"))
+			if err != nil || healed != test.healed || string(was) != test.want {
+				t.Errorf("healed %v, live is %q, err %v", healed, was, err)
+			}
+		})
+	}
+	// The rest of a finished rollback is no image to go back to: it is gone
+	// before a later swap can be cut, and with the image itself.
+	root := mk(t, "cc", "cc.rolling-back")
+	if healed, err := HealHarnessImage(root, "cc"); err != nil || healed {
+		t.Fatalf("healed %v, %v", healed, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cc.rolling-back")); !os.IsNotExist(err) {
+		t.Errorf("the rest of a rollback stays: %v", err)
+	}
+	// A rollback after a cut rollback works again.
+	root = mk(t, "cc.prev", "cc.rolling-back")
+	if err := SwapHarnessImage(root, "cc", ""); err != nil {
+		t.Fatal(err)
+	}
+	if was, _ := os.ReadFile(filepath.Join(root, "cc", "was")); string(was) != "cc.prev" {
+		t.Errorf("rolled back to %q", was)
+	}
+}
+
+// Removing a base deletes that image and the version beside it, and no name
+// leads anywhere else.
+func TestRemoveHarnessImage(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"claude-code", "claude-code-wolfi", "claude-code-wolfi.prev", "claude-code-wolfi.rolling-back", "kernel"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, d, "f"), []byte("12345"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"claude-code", "kernel", "", "-wolfi", "../x-wolfi", "a/b-wolfi", "claude-code-wolfi.prev"} {
+		if _, err := RemoveHarnessImage(root, name); err == nil {
+			t.Errorf("%q was removed", name)
+		}
+	}
+	freed, err := RemoveHarnessImage(root, "claude-code-wolfi")
+	if err != nil || freed < 10 {
+		t.Errorf("freed %d, %v", freed, err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 2 {
+		t.Errorf("left: %v, %v", entries, err)
+	}
+}
+
 // The version and the integrity are validated before anything runs: the
 // script never sees free text.
 func TestBuildHarnessImageValidates(t *testing.T) {
 	root := t.TempDir()
 	script := fakeScript(t, fakeBuild)
 	writeImage(t, root)
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353; rm -rf /", sumFor("A"), false, nil); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353; rm -rf /", sumFor("A"), false, nil, testLog); err == nil {
 		t.Fatal("a version with a shell metacharacter reached the script")
 	}
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", "sha256-abc", false, nil); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", "sha256-abc", false, nil, testLog); err == nil {
 		t.Fatal("a sha256 integrity reached the script")
 	}
 }
@@ -199,7 +307,7 @@ func TestBuildHarnessImageTimeout(t *testing.T) {
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
 	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
 	writeImage(t, root)
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil, testLog); err == nil {
 		t.Fatal("a build that never finishes is not a timeout")
 	}
 	if _, err := os.Stat(filepath.Join(root, "claude-code.new")); !os.IsNotExist(err) {
@@ -217,7 +325,7 @@ func TestBuildHarnessImageDockerMissing(t *testing.T) {
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\necho 'needs Docker (a Linux container builds the images)' >&2\nexit 1\n")
 	writeImage(t, root)
-	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil, testLog)
 	if err == nil || !strings.Contains(err.Error(), "docker was not found on the runner's PATH") {
 		t.Fatalf("the error is %v, not the PATH way out", err)
 	}
@@ -349,7 +457,7 @@ exit 137`, "the build was stopped by the system, probably out of memory; nothing
 	for _, c := range cases {
 		root := t.TempDir()
 		script := fakeScript(t, c.script)
-		_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil)
+		_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil, testLog)
 		if err == nil || err.Error() != c.want {
 			t.Fatalf("the failure wears %v, want %q", err, c.want)
 		}
@@ -373,7 +481,7 @@ printf '[{"name":"claude-code","version":"%s"}]\n' "$CC_VERSION" > "$out/claude-
 : > "$out/claude-code/rootfs.ext4"
 printf '%s\n' "$HCC_UPDATE_IMAGE" > "$out/what-was-built"
 `)
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil); err != nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil, testLog); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "claude-code.new", "what-was-built"))
@@ -392,7 +500,7 @@ func TestBuildHarnessImageTimeoutWearsPlainWords(t *testing.T) {
 	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
-	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil)
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil, testLog)
 	var be *runner.UpdateBuildError
 	if !errors.As(err, &be) || be.Mapped != "no progress for 100ms; nothing was changed" {
 		t.Fatalf("the stall wears %v, want the plain sentence", err)
@@ -414,7 +522,7 @@ func TestBuildHarnessImageStallFails(t *testing.T) {
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\necho \"== fetching nodejs\"\nsleep 5\n")
 	writeImage(t, root)
-	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil, testLog)
 	want := "no progress for 1s while fetching nodejs; nothing was changed"
 	if err == nil || err.Error() != want {
 		t.Fatalf("the stall wears %v, want %q", err, want)
@@ -433,7 +541,7 @@ func TestBuildHarnessImageCapFails(t *testing.T) {
 	// Prints a phase line every 20ms, so the stall never fires; the cap does.
 	script := fakeScript(t, "#!/bin/sh\ni=0\nwhile [ $i -lt 200 ]; do echo \"== fetching nodejs\"; i=$((i+1)); sleep 0.02; done\n")
 	writeImage(t, root)
-	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil)
+	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false, nil, testLog)
 	want := "the image build took longer than 150ms; nothing was changed"
 	if err == nil || err.Error() != want {
 		t.Fatalf("the cap wears %v, want %q", err, want)
@@ -502,7 +610,7 @@ func TestBuildHarnessImageReportsPhases(t *testing.T) {
 	script := fakeScript(t, "#!/bin/sh\necho \"== fetching packages\"\n"+strings.TrimPrefix(fakeBuild, "#!/bin/sh\n"))
 	var phases []string
 	_, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.353", sumFor("A"), false,
-		func(p string) { phases = append(phases, p) })
+		func(p string) { phases = append(phases, p) }, testLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,33 +619,135 @@ func TestBuildHarnessImageReportsPhases(t *testing.T) {
 	}
 }
 
-// A cancelled build takes its container with it: the script names the
-// container by the staging dir, and the runner removes exactly that one.
-func TestCancelledBuildRemovesItsContainer(t *testing.T) {
-	requireSh(t)
-	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
-	dir := t.TempDir()
-	log := filepath.Join(dir, "docker-args.log")
+// fakeDocker writes an executable docker into dir that records its arguments
+// and answers "ps" with one container id, so the cleanup's remove is reached
+// too. It answers the path of the argument log.
+func fakeDocker(t *testing.T, dir string) string {
+	t.Helper()
+	args := filepath.Join(dir, "docker-args.log")
+	body := "#!/bin/sh\necho \"$@\" >> " + args + "\n" +
+		"if [ \"$1\" = ps ]; then echo abc123; fi\nexit 0\n"
 	fake := filepath.Join(dir, "docker")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\nexit 0\n"), 0o600); err != nil {
+	if err := os.WriteFile(fake, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	//nolint:gosec // the fake docker must be executable
 	if err := os.Chmod(fake, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return args
+}
+
+// onlyDockerIn leaves the runner's own PATH and the usual docker homes
+// empty, so the only docker a test can reach is the one it puts in
+// $HOME/.docker/bin: reachable through the extended PATH alone, which is what
+// launchd leaves the runner with.
+func onlyDockerIn(t *testing.T, home string) {
+	t.Helper()
+	old := dockerPathDirs
+	dockerPathDirs = []string{t.TempDir()}
+	t.Cleanup(func() { dockerPathDirs = old })
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+}
+
+// A cancelled build takes its container with it: the script names the
+// container by the staging dir, and the runner removes exactly that one.
+func TestCancelledBuildRemovesItsContainer(t *testing.T) {
+	requireSh(t)
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
+	dir := t.TempDir()
+	args := fakeDocker(t, dir)
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	root := t.TempDir()
 	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
-	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil); err == nil {
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil, testLog); err == nil {
 		t.Fatal("a build that never finishes is not a timeout")
 	}
-	data, err := os.ReadFile(log)
+	data, err := os.ReadFile(args)
 	if err != nil {
 		t.Fatalf("the fake docker was never asked: %v", err)
 	}
 	want := "ps -q --filter label=hcc.build=" + filepath.Join(root, "claude-code.new")
 	if !strings.Contains(string(data), want) {
 		t.Fatalf("the cleanup asked for %q, not the build's own containers:\n%s", want, data)
+	}
+}
+
+// The cleanup runs where the runner runs. Under launchd the runner's own PATH
+// is /usr/bin:/bin:/usr/sbin:/sbin and docker is not there, so the cleanup
+// resolves docker against the PATH the build script gets and calls it by its
+// absolute path: a fake docker that only the extended PATH reaches is found,
+// asked to list the build's containers and told to remove it.
+func TestCleanupBuildContainersFindsDockerOnTheExtendedPath(t *testing.T) {
+	requireSh(t)
+	setBuildBudget(t, 100*time.Millisecond, 10*time.Second)
+	home := t.TempDir()
+	bin := filepath.Join(home, ".docker", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := fakeDocker(t, bin)
+	// The build script's own tools, and no docker: the PATH launchd leaves the
+	// runner carries sleep, which the script needs to keep moving until the
+	// stall cuts it.
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep on this host")
+	}
+	onlyDockerIn(t, home)
+	if err := os.Symlink(sleep, filepath.Join(os.Getenv("PATH"), "sleep")); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	script := fakeScript(t, "#!/bin/sh\nsleep 5\n")
+	if _, _, err := BuildHarnessImage(root, script, "claude-code", "2.1.352", sumFor("A"), false, nil, testLog); err == nil {
+		t.Fatal("a build that never finishes is not a timeout")
+	}
+	data, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatalf("the cleanup never reached the docker only the extended PATH holds: %v", err)
+	}
+	staging := filepath.Join(root, "claude-code.new")
+	for _, want := range []string{"ps -q --filter label=hcc.build=" + staging, "rm -f abc123"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the cleanup did not run %q:\n%s", want, data)
+		}
+	}
+}
+
+// A cleanup that cannot reach docker says so: a container left running keeps
+// holding the image's disk, and a silent return hid that from the runner's log.
+func TestCleanupBuildContainersSaysWhenDockerIsMissing(t *testing.T) {
+	requireSh(t)
+	onlyDockerIn(t, t.TempDir())
+	var buf bytes.Buffer
+	cleanupBuildContainers(slog.New(slog.NewTextHandler(&buf, nil)), filepath.Join(t.TempDir(), "claude-code.new"))
+	if !strings.Contains(buf.String(), "docker") {
+		t.Errorf("the cleanup said nothing about the docker it could not reach:\n%s", buf.String())
+	}
+}
+
+// A container the remove failed on is named in the log too: the build is over
+// and the container is still there, which is the one thing a person needs to
+// hear about.
+func TestCleanupBuildContainersSaysWhenARemoveFails(t *testing.T) {
+	requireSh(t)
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "docker")
+	body := "#!/bin/sh\nif [ \"$1\" = ps ]; then echo abc123; fi\nif [ \"$1\" = rm ]; then exit 1; fi\nexit 0\n"
+	if err := os.WriteFile(fake, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	//nolint:gosec // the fake docker must be executable
+	if err := os.Chmod(fake, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	var buf bytes.Buffer
+	cleanupBuildContainers(slog.New(slog.NewTextHandler(&buf, nil)), filepath.Join(t.TempDir(), "claude-code.new"))
+	if !strings.Contains(buf.String(), "still running") {
+		t.Errorf("the cleanup did not say the container is still running:\n%s", buf.String())
 	}
 }

@@ -1143,3 +1143,96 @@ func TestDeleteKeptImageRefusesWhileBuilding(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// The delete removes the image directory while a build rotates the previous
+// one into place, so the two must not overlap: a delete reserves the image
+// for as long as it runs, and an update that starts under it is refused.
+// Run under -race, with the delete still inside the provider when the update
+// is asked for.
+func TestDeleteKeptImageReservesTheImage(t *testing.T) {
+	inside := make(chan struct{})
+	release := make(chan struct{})
+	r, err := New(Config{
+		Provider: &fakeProvider{},
+		Images:   []string{"claude-code"},
+		HarnessBuilder: func(string, string, string, bool) ([]HarnessVersion, string, error) {
+			return []HarnessVersion{{Name: "claude-code", Version: "2.1.355"}}, "staging", nil
+		},
+		HarnessSwap: func(string, string) error { return nil },
+		HarnessDeleteKept: func(string, string) (int64, error) {
+			close(inside)
+			<-release
+			return 1, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner")
+		done <- err
+	}()
+	<-inside // the delete is removing the image now
+
+	if err := r.StartHarnessUpdate("claude-code", "2.1.355", sum354, "", false); !errors.Is(err, ErrAlreadyDeleting) {
+		t.Fatalf("an update started under a delete answered %v, not ErrAlreadyDeleting", err)
+	}
+	if _, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner"); !errors.Is(err, ErrAlreadyDeleting) {
+		t.Fatalf("a second delete answered %v, not ErrAlreadyDeleting", err)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("the delete itself failed: %v", err)
+	}
+	// Once it is over the reservation is gone and an update starts again.
+	if err := r.StartHarnessUpdate("claude-code", "2.1.355", sum354, "", false); err != nil {
+		t.Fatalf("an update after the delete answered %v", err)
+	}
+	for i := 0; i < 100 && r.harnessUpdates()["claude-code"].State == HarnessUpdateBuilding; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A job boots from the image, so deleting it under a running job pulls the
+// directory out from under the VM: the delete is refused while a job uses the
+// image, and while its lease is still running.
+func TestDeleteKeptImageRefusesWhileTheImageIsInUse(t *testing.T) {
+	r, err := New(Config{
+		Provider:          &fakeProvider{},
+		Images:            []string{"claude-code"},
+		HarnessDeleteKept: func(string, string) (int64, error) { return 1, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+
+	r.jobs["j1"] = &job{Job: Job{ID: "j1", State: StateRunning}, spec: sandbox.Spec{Image: "claude-code"}}
+	if _, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner"); !errors.Is(err, ErrImageInUse) {
+		t.Fatalf("the delete under a running job answered %v, not ErrImageInUse", err)
+	}
+	delete(r.jobs, "j1")
+
+	if err := r.HoldImage("claude-code", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner"); !errors.Is(err, ErrImageInUse) {
+		t.Fatalf("the delete under a lease answered %v, not ErrImageInUse", err)
+	}
+	r.ReleaseImage("claude-code")
+	if _, err := r.DeleteKeptImage("claude-code", "2.1.353", "owner"); err != nil {
+		t.Fatalf("the delete with the image free answered %v", err)
+	}
+}

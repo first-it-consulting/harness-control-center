@@ -444,6 +444,10 @@ func (a *auth) guard(next http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, errString("not signed in: open the link that \"hcc control serve\" printed"))
 				return
 			}
+			// A live browser session exists: the loopback face is the owner's
+			// own. Recorded before the CSRF check, so a signed-in request
+			// refused for a wrong Origin still says who it was.
+			setWho(w, "owner")
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != "http://"+r.Host {
 				writeError(w, http.StatusForbidden, errString("cross-origin request refused"))
 				return

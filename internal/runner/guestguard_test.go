@@ -10,6 +10,7 @@ package runner
 import (
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -94,6 +95,88 @@ func TestGuestRefusesATaskItCannotRun(t *testing.T) {
 		cmd := exec.Command(bash, "-c", `. "$1"; hcc_no_agent "$2"`, "bash", guestCommon, task)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s: hcc_no_agent = %v, output %q, want silence and success", name, err, out)
+		}
+	}
+}
+
+// TestGuestTurnLimitFlag pins the guest's half of spec.budget.maxTurns: the
+// flag Claude Code takes, and nothing else. A limit the guest cannot apply
+// is refused rather than dropped - an agent that quietly runs unbounded is
+// worse than one that fails - and no limit adds no flag at all.
+func TestGuestTurnLimitFlag(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the guest's shell does not run on Windows")
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"", ""},
+		{"0", ""},
+		{"7", "--max-turns 7"},
+		{"1000", "--max-turns 1000"},
+	} {
+		cmd := exec.Command(bash, "-c", `. "$1"; hcc_max_turns "$2"`, "bash", guestCommon, tc.in)
+		out, err := cmd.CombinedOutput()
+		if err != nil || string(out) != tc.want {
+			t.Errorf("hcc_max_turns %q = %q (%v), want %q", tc.in, out, err, tc.want)
+		}
+	}
+	for _, in := range []string{"-1", "abc", "7 turns"} {
+		cmd := exec.Command(bash, "-c", `. "$1"; hcc_max_turns "$2"`, "bash", guestCommon, in)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("hcc_max_turns %q succeeded with %q, want the refusal", in, out)
+		}
+		if string(out) != "" {
+			t.Errorf("hcc_max_turns %q wrote %q, want nothing on the refusal", in, out)
+		}
+	}
+}
+
+// TestGuestEffortEnv pins the guest's half of spec.model.effort: the level
+// reaches Claude Code as CLAUDE_CODE_EFFORT_LEVEL, and a level outside the
+// set Claude Code names is refused rather than dropped - an agent that
+// quietly works at a different effort than the harness asked for is worse
+// than one that fails. No level means the model decides, so nothing is
+// exported at all.
+func TestGuestEffortEnv(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the guest's shell does not run on Windows")
+	}
+	// The helper's own status is what the init tests, so it is what this
+	// reads: a trailing printf would answer 0 whatever the helper did.
+	run := func(level string) (int, string) {
+		cmd := exec.Command(bash,
+			"-c", `. "$1"; hcc_effort_env "$2"; printf '%s %s' "$?" "${CLAUDE_CODE_EFFORT_LEVEL-}"`,
+			"bash", guestCommon, level)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("hcc_effort_env %q: %v (%s)", level, err, out)
+		}
+		rc, level, _ := strings.Cut(string(out), " ")
+		n, err := strconv.Atoi(rc)
+		if err != nil {
+			t.Fatalf("hcc_effort_env %q: no status in %q", level, out)
+		}
+		return n, strings.TrimPrefix(string(out), rc+" ")
+	}
+	for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
+		if rc, got := run(level); rc != 0 || got != level {
+			t.Errorf("hcc_effort_env %q = status %d, level %q; want 0 and the level exported", level, rc, got)
+		}
+	}
+	if rc, got := run(""); rc != 0 || got != "" {
+		t.Errorf(`hcc_effort_env "" = status %d, level %q; want 0 and nothing exported`, rc, got)
+	}
+	for _, bad := range []string{"HIGH", "x-high", "ultra", "high ", "-max"} {
+		if rc, got := run(bad); rc == 0 || got != "" {
+			t.Errorf("hcc_effort_env %q = status %d, level %q; want the refusal and nothing exported", bad, rc, got)
 		}
 	}
 }

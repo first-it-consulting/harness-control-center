@@ -82,6 +82,7 @@ func shortTempDir(t *testing.T) string {
 type testDaemon struct {
 	socket string
 	client *Client
+	runner *runner.Runner
 	cancel context.CancelFunc
 	done   chan error
 	state  string
@@ -124,6 +125,7 @@ func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (san
 		Console:       ConsoleFunc(state, log),
 		Results:       ResultsFunc(state),
 		Store:         NewFileStore(state, log),
+		SessionStore:  NewFileStore(state, log),
 		ScheduleStore: NewFileStore(state, log),
 		LastContact:   NewFileStore(state, log).LoadContact(),
 		SaveContact:   NewFileStore(state, log).SaveContact,
@@ -138,7 +140,7 @@ func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (san
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &testDaemon{socket: sock, client: NewUnixClient(sock), cancel: cancel, done: make(chan error, 1), state: state}
+	d := &testDaemon{socket: sock, client: NewUnixClient(sock), runner: r, cancel: cancel, done: make(chan error, 1), state: state}
 	srv := NewServer(r, state, log)
 	store := plugins.NewStore(filepath.Join(state, "plugins"))
 	srv.EnablePlugins(store, plugins.NewManager(plugins.Config{Store: store}))
@@ -236,7 +238,7 @@ func TestJobListsLeaveThePromptOut(t *testing.T) {
 		return dd.DialContext(ctx, "unix", d.socket)
 	})
 	var list []map[string]any
-	if err := raw.do(ctx, "GET", "/v1/jobs", nil, &list); err != nil {
+	if err := raw.do(ctx, "GET", routeJobs, "/v1/jobs", nil, &list); err != nil {
 		t.Fatal(err)
 	}
 	if len(list) != 1 {
@@ -246,7 +248,7 @@ func TestJobListsLeaveThePromptOut(t *testing.T) {
 		t.Errorf("the job list wears a prompt: %v", list[0])
 	}
 	var one map[string]any
-	if err := raw.do(ctx, "GET", "/v1/jobs/"+id, nil, &one); err != nil {
+	if err := raw.do(ctx, "GET", routeJob, "/v1/jobs/"+id, nil, &one); err != nil {
 		t.Fatal(err)
 	}
 	if one["prompt"] != "hi" {
@@ -385,7 +387,7 @@ func TestAPIRejectsBadInput(t *testing.T) {
 		var dd net.Dialer
 		return dd.DialContext(ctx, "unix", d.socket)
 	})
-	if err := raw.do(ctx, "GET", "/v1/jobs/..%2F..%2Fetc/console", nil, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
+	if err := raw.do(ctx, "GET", routeJob, "/v1/jobs/..%2F..%2Fetc/console", nil, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
 		t.Errorf("server accepted a traversal id: %v", err)
 	}
 	big := bytes.Repeat([]byte("a"), 2<<20)
@@ -973,14 +975,14 @@ func TestRevokeApproveRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	var apiErr *APIError
-	err = d.client.do(ctx, "POST", "/v1/jobs/"+id+"/revoke-approve", strings.NewReader(`{}`), nil)
+	err = d.client.do(ctx, "POST", routeJobRevoke, "/v1/jobs/"+id+"/revoke-approve", strings.NewReader(`{}`), nil)
 	if !errors.As(err, &apiErr) || apiErr.Status != 400 {
 		t.Errorf("revoking an ordinary job: %v, want 400", err)
 	}
 	if !strings.Contains(err.Error(), "supervise") {
 		t.Errorf("the refusal does not say why: %v", err)
 	}
-	if err := d.client.do(ctx, "POST", "/v1/jobs/job-does-not-exist/revoke-approve", strings.NewReader(`{}`), nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
+	if err := d.client.do(ctx, "POST", routeJobRevoke, "/v1/jobs/job-does-not-exist/revoke-approve", strings.NewReader(`{}`), nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		t.Errorf("revoking an unknown job: %v, want 404", err)
 	}
 }

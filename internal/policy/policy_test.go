@@ -560,7 +560,7 @@ func TestExplainNamesAPinnedLocalRunner(t *testing.T) {
 
 func TestExplain(t *testing.T) {
 	offline := strings.Join(mustEngine(t, base).Explain(), "\n")
-	for _, want := range []string{"this computer", "no network access", "no credentials", "Cannot start other agents", "$1.00", "1,000,000 tokens", "only when you start it", "hand back up to 4,096 MiB of files"} {
+	for _, want := range []string{"this computer", "no network access", "no credentials", "Cannot start other agents", "$1.00", "1,000,000 tokens", "only when you start it", "hand back up to 4,096 MiB of artifacts"} {
 		if !strings.Contains(offline, want) {
 			t.Errorf("offline explanation missing %q:\n%s", want, offline)
 		}
@@ -815,5 +815,19 @@ func TestEnvIsExplainedWithoutRisk(t *testing.T) {
 	}
 	if got := strings.Join(e.Explain(), "\n"); !strings.Contains(got, "Sets the environment variables DB_HOST, REGION for the agent (not secret") {
 		t.Errorf("explanation:\n%s", got)
+	}
+}
+
+// TestExplainTurnLimit: a turn limit is a cap on the agent, so the
+// explanation says the run stops after that many turns - and says nothing
+// about turns at all when the harness set no limit.
+func TestExplainTurnLimit(t *testing.T) {
+	out := strings.Join(mustEngine(t, base+"  budget: {maxTurns: 25}\n").Explain(), "\n")
+	if !strings.Contains(out, "25 agent turns") {
+		t.Errorf("the turn limit is not explained:\n%s", out)
+	}
+	offline := strings.Join(mustEngine(t, base).Explain(), "\n")
+	if strings.Contains(offline, "turns") {
+		t.Errorf("a harness with no limit grew a turn line:\n%s", offline)
 	}
 }

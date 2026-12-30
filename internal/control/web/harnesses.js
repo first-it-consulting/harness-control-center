@@ -5,15 +5,11 @@
 // the page edits a single number and shows the rest. The planned harnesses
 // are greyed rows that open nothing: they say what they are, and a harness
 // joins the live rows once a runner carries it.
+import { askChoice } from "./ask.js";
 import { pageHeader, pageHead, pageMeta, tabs, pill, listTable, saveBar, rowMenu } from "./components.js";
-import { fmtNumber, numEngine, plural } from "./format.js";
-
-// MIN_THINKING and MAX_THINKING are the bounds the Control Center holds a
-// budget to (spec.MinThinkingTokens .. spec.MaxThinkingTokens). 0 means no
-// cap. They are repeated here so the page can refuse a value the server
-// would refuse before it sends it, and say the bound in the person's words.
-const MIN_THINKING = 1024;
-const MAX_THINKING = 262144;
+import { BASES, baseOf, fmtNumber, fmtTime, numEngine, plural } from "./format.js";
+import { EFFORT_LEVELS } from "./levels.js";
+import { formCheck, parseNumber } from "./validate.js";
 
 // PUBLISHER names who makes each harness, for the quiet line under its
 // name. The catalogue does not carry it, and only the harnesses that run
@@ -42,6 +38,41 @@ function versionNewest(versions) {
   return best;
 }
 
+// newestOf is the version an update brings: the registry's newest once it
+// answered, or the highest a runner carries when that is newer (or nothing
+// else is known).
+function newestOf(name, versions) {
+  const seen = versionNewest(versions);
+  const rel = regCache[name] && regCache[name].version;
+  return rel && (!seen || newerThan(rel, seen)) ? rel : seen;
+}
+
+// behindOf counts the runners an update is on offer for: everything that is
+// not the newest, an image of an unknown version included.
+function behindOf(name, versions) {
+  const newest = newestOf(name, versions);
+  return (versions || []).filter((v) => !v.version || v.version !== newest).length;
+}
+
+const updatesText = (n) => n + (n === 1 ? " update" : " updates");
+
+// versionLine says how a harness stands in one line however many runners
+// there are: the newest version any of them carries and on how many. Which
+// runner has what is the Versions tab's to say.
+export function versionLine(versions) {
+  // One line per runner: a runner with a second base is still one runner, and
+  // the default image speaks for it.
+  const all = versions || [];
+  const vs = all.filter((v) => !baseOf(v.image) || !all.some((x) => x.runner === v.runner && !baseOf(x.image)));
+  const newest = versionNewest(vs);
+  const unknown = vs.filter((v) => !v.version).length;
+  if (!newest) return { text: "version unknown on " + plural(vs.length, "runner"), unknown: 0 };
+  const on = vs.filter((v) => v.version === newest).length;
+  const where = vs.length === 1 ? "1 runner"
+    : on === vs.length ? (on === 2 ? "both runners" : "all " + on + " runners") : on + " of " + vs.length + " runners";
+  return { text: newest + " on " + where, unknown };
+}
+
 // versionText is the version a row wears: what the manifest reported, or
 // "unknown" for an image built before versions were recorded.
 function versionText(v) {
@@ -54,8 +85,7 @@ function fmtAt(s) {
   const d = new Date(s);
   if (isNaN(d.getTime())) return String(s).slice(0, 16).replace("T", " ");
   const mo = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
-  const p = (n) => String(n).padStart(2, "0");
-  return d.getDate() + " " + mo + ", " + p(d.getHours()) + ":" + p(d.getMinutes());
+  return d.getDate() + " " + mo + ", " + fmtTime(s);
 }
 
 // regCache remembers what the registry said per harness, so the pills
@@ -114,12 +144,17 @@ function publisherOf(name) {
   return p ? "by " + p : "";
 }
 
-// thinkingText is the Defaults column: the budget a harness gives every
-// agent, or that it decides for itself when the budget is 0.
+// thinkingText is the Defaults column: what a harness gives every agent -
+// the effort level and the thinking budget, either of which it may leave to
+// the runtime.
 function thinkingText(harness) {
-  return harness.thinkingTokens > 0
+  const parts = [];
+  if (harness.effort) parts.push("Effort " + harness.effort);
+  if (BASES[harness.base]) parts.push(BASES[harness.base].name);
+  parts.push(harness.thinkingTokens > 0
     ? "Thinking max " + numEngine(harness.thinkingTokens)
-    : "Thinking: no cap";
+    : "Thinking: no cap");
+  return parts.join(" · ");
 }
 
 // harnessesView is the list: one row per harness a runner carries, with the
@@ -150,11 +185,17 @@ export async function harnessesView(ui) {
           if (r.planned) return h("span", { class: "muted" }, "not in any image yet");
           const vs = r.versions || [];
           if (!vs.length) return h("span", { class: "muted" }, "not reported yet");
-          const newest = versionNewest(vs);
+          const line = versionLine(vs);
+          const behind = behindOf(r.name, vs);
           return h("div", { class: "harnesses-versions" },
-            vs.map((v) => (v.version && v.version === newest
-              ? h("span", {}, v.runner + " · " + versionText(v))
-              : h("span", { class: "harnesses-behind" }, v.runner + " · " + versionText(v) + " – update ready"))));
+            h("span", {}, line.text),
+            line.unknown ? h("span", { class: "muted" }, "· " + line.unknown + " unknown") : null,
+            behind ? h("a", {
+              class: "risk medium update-pill", href: "#/harnesses/" + encodeURIComponent(r.name) + "/versions",
+              title: "See which runners are behind",
+              // The row opens the harness; the chip opens its Versions tab.
+              onclick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); },
+            }, updatesText(behind)) : null);
         },
       },
       { key: "defaults", label: "Defaults", render: (r) => h("span", {}, r.planned ? "–" : thinkingText(r)) },
@@ -191,21 +232,22 @@ export async function harnessesView(ui) {
       return;
     }
     page.harnesses = (list && list.harnesses) || [];
-    table.setRows(page.harnesses.concat(PLANNED.map((p) => ({
+    const paint = () => table.setRows(page.harnesses.concat(PLANNED.map((p) => ({
       planned: true, noNav: true, dim: true,
       name: p.name, displayName: p.displayName, by: p.by,
       versions: [], thinkingTokens: 0, agents: 0,
     }))));
+    paint();
+    // The registry says whether all of them are behind; the list does not
+    // wait for it, and says what the runners know when it does not answer.
+    // A paired device may not ask it.
+    await Promise.all(page.harnesses.filter((x) => !deviceName && !regCache[x.name]).map((x) =>
+      api("GET", "/api/harness-registry/" + encodeURIComponent(x.name))
+        .then((rel) => { if (rel && rel.version) { regCache[x.name] = rel; paint(); } })
+        .catch(() => {})));
   };
   await page.reload();
 }
-
-// MIN_OUTPUT and MAX_OUTPUT are the bounds the Control Center holds an
-// output cap to (spec.MinOutputTokens .. spec.MaxOutputTokens). 0 means the
-// model decides. They are repeated here so the page can refuse a value the
-// server would refuse before it sends it.
-const MIN_OUTPUT = 1024;
-const MAX_OUTPUT = 262144;
 
 // harnessPage is one harness's page: the Settings tab (the thinking budget
 // and the output cap every agent starts from, and what changing them does
@@ -222,10 +264,10 @@ export async function harnessPage(ui, name, tab0) {
   // the catalogue answers, both wear their plain words.
   const tabItems = () => {
     const hs = page.harness;
-    const behind = hs ? (hs.versions || []).filter((v) => v.version !== versionNewest(hs.versions)).length : 0;
+    const behind = hs ? behindOf(name, hs.versions) : 0;
     return [
       { id: "settings", label: "Settings" },
-      { id: "versions", label: behind ? ["Versions", pill(h, behind + (behind === 1 ? " update" : " updates"), "warn")] : "Versions" },
+      { id: "versions", label: behind ? ["Versions", pill(h, updatesText(behind), "warn")] : "Versions" },
       { id: "usedby", label: hs ? "Used by (" + (hs.agents || []).length + ")" : "Used by" },
     ];
   };
@@ -304,101 +346,115 @@ export async function harnessPage(ui, name, tab0) {
     const hs = page.harness;
     let saved = hs.thinkingTokens || 0;
     let savedOut = hs.maxOutputTokens || 0;
+    let savedEffort = hs.effort || "";
+    let savedTurns = hs.maxTurns || 0;
+    let savedBase = BASES[hs.base] ? hs.base : "";
     const problem = h("div", {});
-    const input = h("input", {
-      type: "number", min: "0", max: String(MAX_THINKING), step: "1",
-      value: String(saved),
-      // The bound is checked as it is typed, not only on Save: a value the
-      // server would refuse says so on the spot, in the person's words.
-      oninput: () => {
-        bar.setDirty(true);
-        const r = readBudget();
-        const o = readOutput();
-        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
-        else set(problem);
-      },
-    });
-    const outInput = h("input", {
-      type: "number", min: "0", max: String(MAX_OUTPUT), step: "1",
-      value: savedOut ? String(savedOut) : "",
-      placeholder: fmtNumber(32000),
-      oninput: () => {
-        bar.setDirty(true);
-        const r = readBudget();
-        const o = readOutput();
-        if (r.error || o.error) set(problem, h("div", { class: "error-box" }, (r.error || o.error)));
-        else set(problem);
-      },
-    });
+    // numField is one number of the form: a text box, because a number box
+    // keeps "" for a letter while it shows the letter; its own error line
+    // under it, read as it is typed; and what it would save. empty is what a
+    // blank field means: a number, or the sentence that asks for one.
+    const fields = [];
+    // Said, never enforced: so low a limit stops almost every task.
+    const turnsHint = h("span", { class: "field-hint", hidden: !(savedTurns === 1 || savedTurns === 2) }, "Few tasks finish in so few turns.");
+    const numField = (path, value, empty, attrs) => {
+      const err = h("p", { class: "field-error", hidden: true });
+      const f = {
+        err,
+        el: h("input", { type: "text", inputmode: "numeric", autocomplete: "off", ...attrs, oninput: () => { bar.setDirty(true); check(); } }),
+        problem: () => (f.el.value.trim() === "" ? (typeof empty === "string" ? empty : null) : formCheck(path, f.el.value)),
+        value: () => (f.el.value.trim() === "" ? empty : parseNumber(path, f.el.value)),
+        show: (n) => { f.el.value = n || typeof empty === "string" ? fmtNumber(n) : ""; },
+      };
+      f.show(value);
+      fields.push(f);
+      return f;
+    };
+    const check = () => {
+      let bad = 0;
+      for (const f of fields) {
+        const why = f.problem();
+        f.err.textContent = why || "";
+        f.err.hidden = !why;
+        f.el.classList.toggle("invalid", Boolean(why));
+        f.el.setAttribute("aria-invalid", why ? "true" : "false");
+        if (why) bad++;
+      }
+      turnsHint.hidden = !(turnsF.value() === 1 || turnsF.value() === 2);
+      bar.setBlocked(bad > 0);
+      return bad === 0;
+    };
+    const budgetF = numField("spec.model.thinkingTokens", saved, "enter a number, or 0 for no cap");
+    const turnsF = numField("spec.budget.maxTurns", savedTurns, "enter a number, or 0 for no limit");
+    const outF = numField("spec.model.maxOutputTokens", savedOut, 0, { placeholder: fmtNumber(32000) });
+    const effortSel = h("select", { onchange: () => bar.setDirty(true) },
+      [["", "not set – " + (hs.displayName || hs.name) + " decides"], ...EFFORT_LEVELS.map((l) => [l, l])]
+        .map(([v, l]) => h("option", { value: v, selected: v === (hs.effort || "") }, l)));
+    // The base every agent of this harness runs on unless it names one. It is
+    // there only where some runner has a second base, or one is chosen: then it
+    // moves agents, and the line under it says which runners cannot take them.
+    const baseSel = h("select", { onchange: () => { bar.setDirty(true); paintBase(); } },
+      [["", "Alpine (the default)"], ...Object.keys(BASES).map((b) => [b, BASES[b].name])]
+        .map(([v, l]) => h("option", { value: v, selected: v === savedBase }, l)));
+    const baseNote = h("span", { class: "note" });
+    const without = (b) => [...new Set((hs.versions || []).map((v) => v.runner))]
+      .filter((r) => !(hs.versions || []).some((v) => v.runner === r && baseOf(v.image) === b));
+    const paintBase = () => {
+      const b = baseSel.value;
+      const missing = b ? without(b) : [];
+      baseNote.textContent = !b ? "The Linux inside the sandbox. An agent may choose its own."
+        : BASES[b].why + (missing.length ? " Not on " + missing.join(", ") + ": agents that run there will not start until you add it on the Versions tab, or they choose Alpine." : "");
+    };
+    paintBase();
+    const baseCard = savedBase || (hs.versions || []).some((v) => baseOf(v.image))
+      ? h("div", { class: "card" },
+        h("div", { class: "card-head" }, h("h2", {}, "Base"), h("span", { class: "muted small" }, "the Linux inside the sandbox")),
+        h("div", { class: "form-stack" }, h("div", { class: "row" }, h("label", {}, "Base", baseSel, baseNote))))
+      : null;
     const bar = saveBar(h, {
       saveLabel: "Save",
       cleanNote: "Changes apply to the next run of " + plural((hs.agents || []).length, "agent")
         + ". Schedules pick it up when re-saved.",
       onSave: () => save(),
       onDiscard: () => {
-        input.value = String(saved);
-        outInput.value = savedOut ? String(savedOut) : "";
+        budgetF.show(saved);
+        outF.show(savedOut);
+        turnsF.show(savedTurns);
+        effortSel.value = savedEffort;
+        baseSel.value = savedBase;
+        paintBase();
+        check();
         bar.setDirty(false);
         set(problem);
       },
     });
 
-    // readBudget and readOutput answer { value } or { error }: a lever is a
-    // whole number of tokens, 0 for the model's own decision, or inside the
-    // bounds the server holds.
-    function readBudget() {
-      const raw = String(input.value).trim();
-      if (raw === "") return { error: "Enter a thinking budget, or 0 for no cap." };
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) {
-        return { error: "The thinking budget is a whole number of tokens, or 0 for no cap." };
-      }
-      if (n !== 0 && (n < MIN_THINKING || n > MAX_THINKING)) {
-        return {
-          error: "The thinking budget is 0 (no cap) or between "
-            + fmtNumber(MIN_THINKING) + " and " + fmtNumber(MAX_THINKING) + " tokens.",
-        };
-      }
-      return { value: n };
-    }
-    function readOutput() {
-      const raw = String(outInput.value).trim();
-      // An empty field is the default, as the placeholder says: it stores 0.
-      if (raw === "") return { value: 0 };
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) {
-        return { error: "The output cap is a whole number of tokens, or 0 for the model's own." };
-      }
-      if (n !== 0 && (n < MIN_OUTPUT || n > MAX_OUTPUT)) {
-        return {
-          error: "The output cap is 0 (the model decides) or between "
-            + fmtNumber(MIN_OUTPUT) + " and " + fmtNumber(MAX_OUTPUT) + " tokens.",
-        };
-      }
-      return { value: n };
-    }
-
     async function save() {
       set(problem);
-      const r = readBudget();
-      const o = readOutput();
-      if (r.error || o.error) {
-        set(problem, h("div", { class: "error-box" }, r.error || o.error));
-        return;
-      }
+      if (!check()) return;
+      // An empty choice is the runtime's own decision, stored as "".
+      const next = {
+        thinkingTokens: budgetF.value(), maxOutputTokens: outF.value(), maxTurns: turnsF.value(),
+        effort: EFFORT_LEVELS.includes(effortSel.value) ? effortSel.value : "",
+        base: BASES[baseSel.value] ? baseSel.value : "",
+      };
       try {
-        await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name),
-          { thinkingTokens: r.value, maxOutputTokens: o.value });
+        await api("PUT", "/api/harness-catalog/" + encodeURIComponent(page.name), next);
       } catch (err) {
         const errs = (err.data && err.data.errors) || [err.message];
         set(problem, h("div", { class: "error-box" }, errs.join("; ")));
         return;
       }
-      saved = r.value;
-      savedOut = o.value;
-      page.harness.thinkingTokens = r.value;
-      page.harness.maxOutputTokens = o.value;
-      outInput.value = savedOut ? String(savedOut) : "";
+      saved = next.thinkingTokens;
+      savedOut = next.maxOutputTokens;
+      savedEffort = next.effort;
+      savedTurns = next.maxTurns;
+      savedBase = next.base;
+      Object.assign(page.harness, next);
+      // The fields show what was saved, grouped.
+      budgetF.show(saved);
+      outF.show(savedOut);
+      turnsF.show(savedTurns);
       bar.setSaved();
       say("Saved " + (page.harness.displayName || page.name) + ".");
     }
@@ -407,7 +463,8 @@ export async function harnessPage(ui, name, tab0) {
     // the harness itself asks for nothing, so the rating says what an agent
     // adding its own permissions would inherit before it adds them.
     const riskPill = h("span", { class: "pill mute" }, "…");
-    api("POST", "/api/check", {
+    if (ui.deviceName) riskPill.hidden = true;
+    else api("POST", "/api/check", {
       yaml: "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: probe, description: probe}\nspec:\n  runtime: "
         + page.name + "\n  prompt: hi\n",
     }).then((chk) => {
@@ -419,39 +476,50 @@ export async function harnessPage(ui, name, tab0) {
         h("div", { class: "stack" },
           h("div", { class: "card" },
             h("div", { class: "card-head" },
-              h("h2", {}, "Thinking"),
-              h("span", { class: "muted small" }, "how long the model may think")),
+              h("h2", {}, "Thinking and effort"),
+              h("span", { class: "muted small" }, "how hard and how long the model works")),
             h("div", { class: "form-stack" },
               h("div", { class: "row" },
-                h("label", {}, "Thinking budget (tokens)", input,
+                h("label", {}, "Effort", effortSel,
                   h("span", { class: "note" },
-                    "Hard cap per answer for models outside Anthropic's API; there Claude Code decides. 0 = no cap."))))),
+                    "Set as CLAUDE_CODE_EFFORT_LEVEL for Claude Code; whether a local model uses it depends on the model.")),
+                h("label", {}, "Thinking budget (tokens)", budgetF.el, budgetF.err,
+                  h("span", { class: "note" },
+                    "Hard cap per answer. 0 = no cap. (At Anthropic's API Claude Code decides.)"))))),
           h("div", { class: "card" },
             h("div", { class: "card-head" },
               h("h2", {}, "Run limits"),
               h("span", { class: "muted small" }, "defaults for every agent")),
             h("div", { class: "form-stack" },
               h("div", { class: "row" },
-                h("label", {}, "Output per answer (tokens)", outInput,
+                h("label", {}, "Max turns", turnsF.el, turnsF.err, turnsHint,
+                  h("span", { class: "note" },
+                    "Each tool call takes a turn, and so does the final answer: a task with two tool calls needs at least 3. 0 means no limit.")),
+                h("label", {}, "Output per answer (tokens)", outF.el, outF.err,
                   h("span", { class: "note" },
                     "Claude Code's default is " + fmtNumber(32000) + ". The most one answer may reach."))))),
-          versionsCard(),
-          problem),
+          baseCard,
+          // The refusal sits under the fields it came from, not below the
+          // versions table: a person who typed a bad turn limit reads it
+          // where they typed it.
+          problem,
+          versionsCard()),
         h("aside", { class: "card" },
           h("h2", {}, "What it may do"),
-          h("p", { class: "risk-line" }, "Risk: ", riskPill),
+          ui.deviceName ? null : h("p", { class: "risk-line" }, "Risk: ", riskPill),
           h("ul", { class: "harnesses-list" },
             h("li", {}, "Runs unattended inside the sandbox; the sandbox and the agent's permissions set the limits."),
             h("li", {}, "Settings here change cost and duration, not rights."),
             h("li", {}, "Every agent may override a setting; the override shows in hcc explain.")))),
-      bar.el);
+      ui.deviceName ? null : bar.el);
+    if (ui.deviceName) for (const el of [effortSel, baseSel, ...fields.map((f) => f.el)]) el.disabled = true;
   }
 
   function paintVersions() {
     const hs = page.harness;
     const vs = hs.versions || [];
     const regRel = regCache[page.name] || null;
-    const newest = (regRel && regRel.version) || versionNewest(vs);
+    const newest = newestOf(page.name, vs);
     const runners = page.runners || [];
     const kindOf = (name) => {
       const r = runners.find((x) => x.name === name);
@@ -472,8 +540,19 @@ export async function harnessPage(ui, name, tab0) {
     // disabled face until the one-click update arrives.
     const policy = h("select", {},
       ["Ask me", "Always newest, when idle", "Stay on this version"].map((o) => h("option", { selected: o === "Ask me" }, o)));
-    const startUpdate = (runner, action) => {
-      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: action || "update" })
+    // An update is on its way: it builds, or waits for the image's jobs.
+    const inFlight = (u) => Boolean(u) && (u.state === "building" || u.state === "waiting");
+    // busyReason says why a runner takes no update and no delete now. An
+    // install of the runner itself uses the same door as an update over ssh.
+    const busyReason = (v, forUpdate) => {
+      const r = runners.find((x) => x.name === v.runner) || {};
+      if (inFlight(updateOf(v))) return "an update is running on this runner";
+      if (r.installing) return "the runner itself is being updated";
+      if (!forUpdate && r.status && r.status.running > 0) return "a job is running";
+      return "";
+    };
+    const startUpdate = (runner, action, image) => {
+      api("POST", "/api/harness-catalog/" + encodeURIComponent(page.name) + "/update", { runner: runner, action: action || "update", ...(baseOf(image) ? { base: baseOf(image) } : {}) })
         .then(async () => {
           // The runners feed the panel: re-read them so the new state
           // (building, waiting) shows without a full page reload.
@@ -482,6 +561,30 @@ export async function harnessPage(ui, name, tab0) {
         })
         .catch((err) => say(String((err && err.message) || err)));
     };
+    // The update chip, the runner list's own element and classes: yellow to
+    // catch the image up to the newest release, red to retry one that
+    // failed. The newest wears nothing beside its version, and a row with a
+    // build in flight wears nothing either - the State column says what that
+    // row is doing.
+    const updateChip = (v) => {
+      const u = updateOf(v) || {};
+      if (ui.deviceName || busyReason(v, true)) return null;
+      if (v.version && v.version === newest) return null;
+      if (u.state === "failed") {
+        const reason = u.detail || "the runner gave no reason";
+        return h("button", {
+          class: "risk update-pill pill-hit", type: "button",
+          title: "Update failed: " + reason + ". Click to try again",
+          onclick: () => startUpdate(v.runner, v.adding ? "add" : "update", v.image),
+        }, " retry");
+      }
+      return h("button", {
+        class: "risk medium update-pill pill-hit", type: "button",
+        title: "Update to " + (newest || "the newest release"),
+        onclick: () => startUpdate(v.runner, "update", v.image),
+      }, " update");
+    };
+
     const regBox = h("div", { class: "info-box" }, h("span", { class: "muted" }, "Asking the npm registry…"));
     const renderReg = (rel) => set(regBox,
       h("div", { class: "info-head" },
@@ -500,11 +603,15 @@ export async function harnessPage(ui, name, tab0) {
           h("span", {}, String((err && err.message) || err) + " The versions below are what the runners report.")),
         h("div", { class: "policy-row" }, h("label", {}, "Update policy"), policy,
           h("span", { class: "muted" }, "Checks start in a later release."))));
-    if (regRel) {
+    if (ui.deviceName) {
+      // Updates start on the computer; the listener refuses the registry too.
+      set(regBox, h("span", {}, "Versions are updated on the computer the Control Center runs on."));
+    } else if (regRel) {
       renderReg(regRel);
     } else {
       api("GET", "/api/harness-registry/" + encodeURIComponent(page.name))
-        .then((rel) => { regCache[page.name] = rel; paintVersions(); })
+        // The tab's count reads the registry's answer too.
+        .then((rel) => { regCache[page.name] = rel; paintVersions(); pick(tab, false); })
         .catch(renderRegFail);
     }
 
@@ -526,33 +633,23 @@ export async function harnessPage(ui, name, tab0) {
     // row is opened and kept per runner, so the two-second poll never
     // re-asks. A runner that keeps no images over its API answers an error
     // and the row wears that instead of a list.
-    const keptOf = (v) => (page.kept || {})[v.runner];
-    const keptOpen = (v) => Boolean((page.openKept || {})[v.runner]);
+    // The answers are kept per image: a runner with two bases keeps older
+    // versions of both.
+    const keyOf = (v) => v.runner + " " + v.image;
+    const keptOf = (v) => (page.kept || {})[keyOf(v)];
+    const keptOpen = (v) => Boolean((page.openKept || {})[keyOf(v)]);
     const fetchKept = (v) => {
       page.kept = page.kept || {};
-      page.kept[v.runner] = { loading: true };
+      page.kept[keyOf(v)] = { loading: true };
       api("GET", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) + "/kept")
-        .then((list) => { page.kept[v.runner] = { list: list || [] }; paintVersions(); })
-        .catch((err) => { page.kept[v.runner] = { err: String((err && err.message) || err) }; paintVersions(); });
+        .then((list) => { page.kept[keyOf(v)] = { list: list || [] }; paintVersions(); })
+        .catch((err) => { page.kept[keyOf(v)] = { err: String((err && err.message) || err) }; paintVersions(); });
     };
     const toggleKept = (v) => {
       page.openKept = page.openKept || {};
-      page.openKept[v.runner] = !keptOpen(v);
-      if (page.openKept[v.runner] && !keptOf(v)) fetchKept(v);
+      page.openKept[keyOf(v)] = !keptOpen(v);
+      if (page.openKept[keyOf(v)] && !keptOf(v)) fetchKept(v);
       paintVersions();
-    };
-    // The status of the runner a row names: what says whether a job runs
-    // and whether a build is in flight, the two things a delete waits for.
-    const statusOf = (v) => {
-      const r = runners.find((x) => x.name === v.runner);
-      return (r && r.status) || {};
-    };
-    const busyReason = (v) => {
-      const st = statusOf(v);
-      const u = updateOf(v) || {};
-      if (u.state === "building" || u.state === "waiting") return "an update is building";
-      if (st.running > 0) return "a job is running";
-      return "";
     };
     const olderKept = (v) => {
       const k = keptOf(v);
@@ -566,8 +663,8 @@ export async function harnessPage(ui, name, tab0) {
           // so the toggle and the expanded line go at once. The runners
           // are re-read behind it, and the row wears what they say.
           page.openKept = page.openKept || {};
-          page.openKept[v.runner] = false;
-          delete (page.kept || {})[v.runner];
+          page.openKept[keyOf(v)] = false;
+          delete (page.kept || {})[keyOf(v)];
           const rows = (page.harness && page.harness.versions) || [];
           const row = rows.find((x) => x.runner === v.runner && x.image === v.image);
           if (row) row.prev = "";
@@ -605,9 +702,9 @@ export async function harnessPage(ui, name, tab0) {
       if (keptOf(v)) ask();
       else {
         page.kept = page.kept || {};
-        page.kept[v.runner] = { loading: true };
+        page.kept[keyOf(v)] = { loading: true };
         api("GET", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image) + "/kept")
-          .then((list) => { page.kept[v.runner] = { list: list || [] }; ask(); })
+          .then((list) => { page.kept[keyOf(v)] = { list: list || [] }; ask(); })
           .catch((err) => say(String((err && err.message) || err)));
       }
     };
@@ -623,9 +720,63 @@ export async function harnessPage(ui, name, tab0) {
       return h("div", { class: "kept-stack" }, olds.map((x) => h("div", { class: "kept-line" },
         h("b", {}, x.version || "(no version)"),
         h("span", { class: "muted small" }, fmtAt(x.builtAt) + " · " + (x.size ? humanSize(x.size) : "size not reported")),
-        h("button", { type: "button", class: "button small", onclick: () => startUpdate(v.runner, "rollback") }, "Roll back"),
-        h("button", { type: "button", class: "button small danger-outline", onclick: () => confirmDelete(v, [x]) }, "Delete"))));
+        h("button", {
+          type: "button", class: "button small", disabled: Boolean(busyReason(v, true)), title: busyReason(v, true),
+          onclick: () => startUpdate(v.runner, "rollback", v.image),
+        }, "Roll back"),
+        h("button", {
+          type: "button", class: "button small danger-outline", disabled: Boolean(busyReason(v)), title: busyReason(v),
+          onclick: () => confirmDelete(v, [x]),
+        }, "Delete"))));
     };
+
+    // addable are the images of this harness the runner says it could build
+    // beside v; a base this page has no words for is not offered.
+    const addable = (v) => {
+      const st = (runners.find((x) => x.name === v.runner) || {}).status || {};
+      return baseOf(v.image) ? [] : (st.addableImages || []).filter((i) => baseOf(i) && i === v.image + "-" + baseOf(i) && !inFlight((st.harnessUpdates || {})[i]));
+    };
+    const confirmAdd = async (v, image) => {
+      const base = BASES[baseOf(image)];
+      const yes = await askChoice("Add " + base.name + " on " + v.runner + "?",
+        [{ label: "Add it", primary: true }, { label: "Cancel" }],
+        base.why + " The runner builds a second image beside the one it has: about 1 GB and some minutes. Running agents go on, and no agent changes until you choose it in its settings.");
+      if (yes === "Add it") startUpdate(v.runner, "add", image);
+    };
+    const removable = (v) => (((runners.find((x) => x.name === v.runner) || {}).status || {}).removableImages || []).includes(v.image) && Boolean(baseOf(v.image));
+    // Removing asks with the names of the agents that run on it: they stay as
+    // they are and cannot start on this runner any more.
+    const confirmRemove = async (v) => {
+      const base = BASES[baseOf(v.image)];
+      const agents = (await api("GET", "/api/harnesses").catch(() => []))
+        .filter((a) => a.image === v.image).map((a) => a.name);
+      const yes = await askChoice("Remove " + base.name + " from " + v.runner + "?",
+        [{ label: "Remove it", danger: true }, { label: "Cancel", primary: true }],
+        "The runner deletes this image and its older version and frees their space. " +
+        (agents.length ? (agents.length === 1 ? "The agent " + agents[0] + " runs" : "The agents " + agents.join(", ") + " run") + " on it and will not start on this runner until you add it again or choose the default base."
+          : "No agent uses it."));
+      if (yes !== "Remove it") return;
+      try {
+        const got = await api("DELETE", "/api/runners/" + encodeURIComponent(v.runner) + "/images/" + encodeURIComponent(v.image));
+        const list = await api("GET", "/api/harness-catalog").catch(() => null);
+        const now = ((list && list.harnesses) || []).find((x) => x.name === page.name);
+        page.harness.versions = now ? now.versions : page.harness.versions.filter((x) => !(x.runner === v.runner && x.image === v.image));
+        page.runners = await api("GET", "/api/runners").catch(() => page.runners);
+        say(base.name + " is removed from " + v.runner + (got && got.freed ? "; " + humanSize(got.freed) + " are free again." : "."));
+        pick(tab, false);
+        paintVersions();
+      } catch (err) {
+        say(String((err && err.message) || err), true);
+      }
+    };
+    // beingAdded are the images on their way: no runner reports them yet, and
+    // a build nobody can see looks like a click that did nothing.
+    const beingAdded = () => runners.flatMap((r) => {
+      const ups = (r.status && r.status.harnessUpdates) || {};
+      return Object.keys(ups)
+        .filter((i) => baseOf(i) && i === page.name + "-" + baseOf(i) && (ups[i].state !== "ready" || (page.awaited || []).includes(r.name + " " + i)) && !vs.some((v) => v.runner === r.name && v.image === i))
+        .map((i) => ({ runner: r.name, image: i, version: "", adding: true }));
+    });
 
     const table = listTable(h, {
       chrome: false,
@@ -635,9 +786,10 @@ export async function harnessPage(ui, name, tab0) {
           label: "Runner",
           render: (v) => h("div", {}, h("b", {}, v.runner),
             kindOf(v.runner) ? h("span", { class: "muted small" }, " " + kindOf(v.runner)) : null,
+            baseOf(v.image) ? h("div", { class: "muted small", title: BASES[baseOf(v.image)].why }, BASES[baseOf(v.image)].name) : null,
             // The older versions live under the row behind this toggle: the
             // count is what the runner says it keeps beside the live one.
-            v.prev ? h("div", {}, h("button", {
+            v.prev && !ui.deviceName ? h("div", {}, h("button", {
               type: "button", class: "link-button small", "aria-expanded": keptOpen(v) ? "true" : "false",
               onclick: () => toggleKept(v),
             }, (keptOpen(v) ? "▾ " : "▸ ") + "1 older version")) : null),
@@ -645,28 +797,13 @@ export async function harnessPage(ui, name, tab0) {
         {
           key: "version",
           label: "Installed",
-          // An image built before versions were recorded has no version to
-          // show: the page says so, and the Update column offers the update
-          // that gives it one.
-          render: (v) => v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
-        },
-        {
-          key: "update",
-          label: "Update",
-          // The update is a button in the row, not a word behind the dots:
-          // a runner that is behind wears the button that catches up, a
-          // current one wears "newest" in muted text, and a build in flight
-          // wears nothing - the State column says so.
-          render: (v) => {
-            const u = updateOf(v) || {};
-            if (u.state === "building" || u.state === "waiting") return null;
-            if (v.version && v.version === newest) return h("span", { class: "muted" }, "newest");
-            return h("button", {
-              type: "button", class: "button primary versions-update",
-              title: "Update to " + (newest || "the newest release"),
-              onclick: () => startUpdate(v.runner),
-            }, u.state === "failed" ? "Retry update" : newest ? "Update to " + newest : "Update");
-          },
+          // The version, and the update beside it as the runner list wears
+          // it. An image built before versions were recorded has no version
+          // to show: the page says so, and the chip offers the update that
+          // gives it one.
+          render: (v) => h("div", {},
+            v.adding ? "not there yet" : v.version || (v.manifest === false ? "unknown (built before versions were recorded)" : "(not reported)"),
+            updateChip(v)),
         },
         {
           key: "state",
@@ -694,6 +831,11 @@ export async function harnessPage(ui, name, tab0) {
                   [u.detail, u.state === "failed" && u.cached ? u.cached.replace(/^cache: /, "") : ""]
                     .filter(Boolean).join(" · ")));
             }
+            const r = runners.find((x) => x.name === v.runner);
+            if (r && r.installing) {
+              return h("div", {}, pill(h, "runner updating", "warn"),
+                h("div", { class: "muted small" }, r.installing.step || ""));
+            }
             // The State column is the image's health and nothing of the
             // update: the Update column says whether one is on offer.
             return pill(h, "ready", "ok");
@@ -703,9 +845,28 @@ export async function harnessPage(ui, name, tab0) {
           key: "act",
           label: "",
           render: (v) => {
+            if (ui.deviceName || v.adding) return null;
             const why = busyReason(v);
             return rowMenu(h, v.runner, [
+              // A rebuild builds the version the image already carries: an
+              // image change (the effort and max-turns init) needs the same
+              // version again, and the runner keeps the current image as
+              // .prev. It waits on a build and on running jobs like every
+              // other update, and says so on its face while it waits.
+              {
+                label: v.version ? "Rebuild " + v.version : "Rebuild (no version reported)",
+                disabled: Boolean(why) || !v.version,
+                title: why || (v.version ? "" : "the runner reports no version to rebuild"),
+                fn: () => startUpdate(v.runner, "rebuild", v.image),
+              },
               { label: "Other version…", disabled: true },
+              // Another base is a second image beside this one: it is built
+              // like an update and touches nothing that is there.
+              ...addable(v).map((image) => ({
+                label: "Add " + BASES[baseOf(image)].name + "…",
+                disabled: Boolean(busyReason(v, true)), title: busyReason(v, true) || BASES[baseOf(image)].why,
+                fn: () => confirmAdd(v, image),
+              })),
               { label: "Show image details", fn: () => showImageDetails(v) },
               // Deleting frees an old image and never touches the one in
               // use: it waits for a job and a build to end, and says so on
@@ -717,12 +878,23 @@ export async function harnessPage(ui, name, tab0) {
                 title: why || (v.prev ? "" : "no older version is kept"),
                 fn: () => deleteOldVersions(v),
               },
-            ], { bordered: true });
+              removable(v) && {
+                label: "Remove " + BASES[baseOf(v.image)].name + "…", danger: true,
+                disabled: Boolean(why), title: why || "Deletes this image; the default one stays.",
+                fn: () => confirmRemove(v),
+              },
+            ].filter(Boolean), { bordered: true });
           },
         },
       ],
-      rows: vs,
-      subrow: (v) => (keptOpen(v) ? keptPanel(v) : null),
+      // A new image stands under the runner it is built on.
+      rows: beingAdded().reduce((rows, a) => {
+        const at = rows.findLastIndex((v) => v.runner === a.runner);
+        return at < 0 ? [...rows, a] : [...rows.slice(0, at + 1), a, ...rows.slice(at + 1)];
+      }, vs.slice()),
+      // A roll back uses the kept image up: with nothing kept there is no
+      // toggle, and no panel left open under it.
+      subrow: (v) => (keptOpen(v) && v.prev ? keptPanel(v) : null),
       empty: "No runner reports this harness yet.",
     });
     // The update log: what the runners remember of the updates they ran,
@@ -733,7 +905,7 @@ export async function harnessPage(ui, name, tab0) {
     for (const r of runners) {
       const st = r && r.status;
       for (const e of (st && st.harnessUpdateEvents) || []) {
-        if (images.has(e.image)) events.push(e);
+        if (images.has(e.image)) events.push({ ...e, runner: r.name });
       }
     }
     events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -741,12 +913,12 @@ export async function harnessPage(ui, name, tab0) {
       ? h("div", { class: "card" },
         h("h2", {}, "Update log"),
         events.map((e) => h("p", { class: "muted small" },
-          fmtAt(e.at) + " · " + whoOf(e.by) + " · " +
+          fmtAt(e.at) + " · " + (runners.length > 1 ? e.runner + " · " : "") + whoOf(e.by) + " · " +
           // A delete is not a move: the line names the version it freed
           // and the space, as the runner wrote it.
           (e.state === "deleted"
-            ? "deleted " + e.to + ", " + e.reason
-            : e.image + " " + e.from + " → " + e.to + " · " + e.state +
+            ? "deleted " + (baseOf(e.image) ? e.image + " " : "") + e.to + ", " + e.reason
+            : e.image + " " + (e.from ? e.from + " → " + e.to : "added at " + e.to) + " · " + e.state +
               (e.rollback ? " (rollback)" : "") + (e.reason ? " · " + e.reason : "")))))
       : null;
 
@@ -764,7 +936,9 @@ export async function harnessPage(ui, name, tab0) {
     // re-reads the runners while any update is in flight, so a build that
     // fails leaves "building" without a reload.
     clearTimeout(updatePoll);
-    if (vs.some((v) => (updateOf(v) || {}).state === "building")) {
+    // An image being added is in flight too, though no runner reports it yet.
+    const waited = vs.concat(beingAdded());
+    if ((page.awaited || []).length || waited.some((v) => inFlight(updateOf(v)))) {
       updatePoll = setTimeout(async () => {
         // The poll must not outlive the view that armed it: once the page
         // is off the document, nothing reads what it re-reads.
@@ -773,7 +947,40 @@ export async function harnessPage(ui, name, tab0) {
           updatePoll = null;
           return;
         }
-        page.runners = await api("GET", "/api/runners").catch(() => page.runners);
+        // A runner that does not answer this once has not ended its build:
+        // what it said last stands until it speaks again.
+        const said = page.runners || [];
+        const heardNow = await api("GET", "/api/runners").catch(() => null);
+        // Silent is a runner that is there and says nothing, or all of them
+        // when the list itself did not come. One that was removed is gone.
+        const silent = (name) => !heardNow || heardNow.some((r) => r.name === name && !r.status);
+        page.runners = (heardNow || said)
+          .map((r) => (r.status ? r : { ...r, status: (said.find((x) => x.name === r.name) || {}).status }));
+        const updateNow = (v) => (((page.runners.find((x) => x.name === v.runner) || {}).status || {}).harnessUpdates || {})[v.image];
+        if (!waited.some((v) => inFlight(updateNow(v)))) {
+          // The last update ended: what the runners carry is the catalogue's
+          // to say, and what they keep beside it changed too. An image that
+          // is ready but not in the catalogue yet is asked for again, a few
+          // times: the catalogue asks the runners itself and may miss one.
+          const list = await api("GET", "/api/harness-catalog").catch(() => null);
+          const now = ((list && list.harnesses) || []).find((x) => x.name === page.name);
+          const have = now ? now.versions || [] : hs.versions || [];
+          const missing = waited.filter((v) => (!v.adding || (updateNow(v) || {}).state === "ready") &&
+            !have.some((x) => x.runner === v.runner && x.image === v.image));
+          // The rows of a silent runner stay until it is back, and a catalogue
+          // that did not come says nothing about any of them.
+          const denied = list ? missing.filter((v) => !silent(v.runner)) : [];
+          page.asked = denied.length ? (page.asked || 0) + 1 : 0;
+          if (page.asked >= 10) {
+            page.asked = 0;
+            for (const v of denied) missing.splice(missing.indexOf(v), 1);
+          }
+          page.awaited = missing.map((v) => v.runner + " " + v.image);
+          hs.versions = have.concat(missing.filter((v) => !v.adding));
+          page.kept = {};
+          for (const v of hs.versions || []) if (keptOpen(v) && v.prev) fetchKept(v);
+          pick(tab, false);
+        }
         paintVersions();
       }, 2000);
       // A test harness keeps the process alive while a timer is pending;

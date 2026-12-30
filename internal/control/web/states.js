@@ -25,7 +25,13 @@ const PLAIN = {
   not_run: "not run yet",
 };
 
-export function plainState(state) {
+// plainState says a state the way you would say it to someone over your
+// shoulder. limit is the kind of limit the run hit, as the job carries it
+// ("turns" or "budget"); it only refines over_budget, and a job from a
+// runner that carries none keeps the word it has always had. The kind is
+// read off the job, never parsed out of the reason.
+export function plainState(state, limit) {
+  if (state === "over_budget" && limit === "turns") return "reached its turn limit";
   return PLAIN[state] || state;
 }
 
@@ -79,14 +85,14 @@ const PAIRS = [
   ["running", "The agent is working."],
   ["waiting", "It asked you something and is paused until you answer."],
   ["awaiting_approval", "It wants to do something you said to ask about first."],
-  ["succeeded", "It finished and its results were kept."],
+  ["succeeded", "It finished and its artifacts were kept."],
   ["failed", "It ended badly. Its page says what went wrong."],
   ["timed_out", "It reached the time its agent allows for one run."],
   ["over_budget", "It reached the money or tokens its agent allows."],
   ["cancelled", "Someone stopped it."],
   ["needs_you", "It is waiting for you: a question, or an action to approve."],
   ["scheduled", "It is not running; it starts on its own at the time its schedule says."],
-  ["off", "Its model's connection is switched off, so its next run will fail at the model. Switch the connection on under Settings > Connections, or edit the agent to use another one."],
+  ["off", "Its model's connection is switched off, so its next run will fail at the model. Switch it on at the Models page, or edit the agent to use another one."],
   ["idle", "It is not running and nothing waits for you."],
   ["unknown", "No runner that could run it answered, so nobody can say what it is doing."],
   ["safe", "It can do nothing beyond talking to its model."],
@@ -112,7 +118,13 @@ const PAIRS = [
 
 const WHY = new Map(PAIRS);
 
-export function why(token) {
+// why is the sentence behind a badge. limit refines over_budget the way
+// plainState does, so a pill that says "reached its turn limit" cannot wear
+// a tooltip about money and tokens.
+export function why(token, limit) {
+  if (token === "over_budget" && limit === "turns") {
+    return "It reached the number of agent turns its harness allows.";
+  }
   return WHY.get(token) || "";
 }
 
@@ -149,6 +161,7 @@ const FIELD_LABELS = [
   ["metadata.description", "Description"],
   ["spec.target", "Runs on"],
   ["spec.sandbox.image", "Sandbox image"],
+  ["spec.sandbox.base", "Base"],
   ["spec.prompt", "What should the agent do?"],
   ["spec.model", "Model"],
   ["spec.permissions.tools.install", "Tools"],
@@ -156,7 +169,7 @@ const FIELD_LABELS = [
   ["spec.sandbox.timeout", "Longest run time"],
   ["spec.sandbox.cpus", "CPUs"],
   ["spec.sandbox.memoryMiB", "Memory"],
-  ["spec.sandbox.diskMiB", "Results it can hand back (MiB)"],
+  ["spec.sandbox.diskMiB", "Artifacts it can hand back (MiB)"],
   ["spec.budget.maxCostUSD", "Most money (USD)"],
   ["spec.budget.maxTokens", "Most tokens"],
   ["spec.permissions.subagents.max", "Helper agents it may start"],
@@ -192,4 +205,13 @@ export function problemItems(h, errors) {
     const rest = lines.slice(1).map((l) => l.trim()).filter(Boolean);
     return h("li", {}, labelProblem(lines[0].trim()), ...rest.map((l) => h("div", { class: "muted" }, l)));
   });
+}
+
+// fitsRunner says whether an agent with target may run on the runner r (GET
+// /api/runners' entry): a pin ("local:<name>") means that one runner, a plain
+// target every runner of its kind. A runner that does not answer fits none.
+export function fitsRunner(target, r) {
+  if (!r || !r.status) return false;
+  if (String(target || "").startsWith("local:")) return r.status.target === "local" && r.name === target.slice("local:".length);
+  return r.status.target === target;
 }

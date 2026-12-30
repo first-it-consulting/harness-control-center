@@ -18,9 +18,22 @@ CC_INTEGRITY=${CC_INTEGRITY:-"sha512-gH7/b33kKrQCGihAxnkPD2aOs92IFNjfes2FxlLnaDe
 # The tool catalog's Alpine packages (ADR-0010).
 DEFAULT_TOOLS="python3 py3-pip nodejs npm make gcc musl-dev curl go"
 
+# The Wolfi base (ADR-0035): glibc, the same package manager, another
+# publisher. Wolfi has no root filesystem to download; its tree is made from
+# signed packages, and this key - pinned here and in internal/local - is what
+# they are checked against. Its packages carry the major version in their name
+# ("python-3.13") and provide the plain one ("python3"), so the catalog asks
+# for the same tools as on Alpine; glibc's headers come with gcc.
+WOLFI_KEY_URL="https://packages.wolfi.dev/os/wolfi-signing.rsa.pub"
+WOLFI_KEY_SHA256=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
+DEFAULT_WOLFI_TOOLS="python3 py3-pip nodejs npm make gcc curl go"
+# The glibc build is a package of its own with a checksum of its own.
+CC_GLIBC_INTEGRITY=${CC_GLIBC_INTEGRITY:-"sha512-iMeS4NTdjNypoqMUR+m/trI72QFVaFtNxKO6WsOHksDU3K+YLNBc759A3dxiz5qfIAxsplElfzlqMQc+GU7qnQ=="}
+
 KERNEL_URL="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KERNEL_VERSION.tar.xz"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}/releases/aarch64/alpine-minirootfs-$ALPINE_VERSION-aarch64.tar.gz"
 CC_URL="https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64-musl/-/claude-code-linux-arm64-musl-$CC_VERSION.tgz"
+CC_GLIBC_URL="https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-$CC_VERSION.tgz"
 
 sha256_of() {
 	if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -59,7 +72,9 @@ fetch() {
 	fi
 	echo "== fetching $url"
 	dl=0
-	if ! curl -fsSL "${resume[@]}" --proto '=https' --tlsv1.2 -D "$part.headers" -o "$part" "$url"; then
+	# The runner's bash is the Mac's own 3.2, which calls an empty array
+	# unbound under "set -u"; the + form gives curl nothing instead.
+	if ! curl -fsSL ${resume[@]+"${resume[@]}"} --proto '=https' --tlsv1.2 -D "$part.headers" -o "$part" "$url"; then
 		dl=1
 	fi
 	# The ETag behind these bytes, kept whether the download finished or died

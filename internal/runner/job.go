@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
+	"github.com/first-it-consulting/harness-control-center/internal/egress"
 	"github.com/first-it-consulting/harness-control-center/internal/results"
 )
 
@@ -52,9 +53,16 @@ type Job struct {
 	ID      string `json:"id"`
 	Harness string `json:"harness"`
 	// Model is the model the job's agent uses, if any.
-	Model    string    `json:"model,omitempty"`
-	State    State     `json:"state"`
-	Error    string    `json:"error,omitempty"`
+	Model string `json:"model,omitempty"`
+	State State  `json:"state"`
+	Error string `json:"error,omitempty"`
+	// Limit is the kind of limit a job that stopped at one hit: "turns"
+	// for spec.budget.maxTurns, "budget" for the money and token caps. The
+	// UI says which from this and never from the reason's words, so the
+	// two stops do not have to share a sentence. A job that stopped
+	// another way, and one from a runner that has no such field, carry
+	// none.
+	Limit    string    `json:"limit,omitempty"`
 	Created  time.Time `json:"created"`
 	Started  time.Time `json:"started,omitzero"`  // zero until running
 	Finished time.Time `json:"finished,omitzero"` // zero until terminal
@@ -65,6 +73,13 @@ type Job struct {
 	// moved. A turn that only thinks wears it, so a person sees a busy model
 	// and not a dead conversation. Absent until the runtime reports reasoning.
 	Thinking *Thinking `json:"thinking,omitempty"`
+	// HostErrors are the hosts the run's egress is having trouble with right
+	// now: a model server answering 503, or rejecting the key, while the
+	// agent retries. Live while the job runs (read from the proxy), and
+	// frozen to the last streak when the job ends, so the finished record
+	// shows what was wrong. Absent when nothing is. The UI says which host
+	// and how many times from this, never from the console's words.
+	HostErrors []egress.HostError `json:"hostErrors,omitempty"`
 	// Results is what the job handed back, once collected.
 	Results *Results `json:"results,omitempty"`
 	// Schedule is the schedule that started this job, if any.
@@ -186,6 +201,11 @@ type Status struct {
 	// when one is kept beside it: the menu offers a roll back only where
 	// there is something to roll back to.
 	HarnessPrev map[string]string `json:"harnessPrev,omitempty"`
+	// AddableImages are the images this runner does not have and could
+	// build: other bases of the programs it runs (ADR-0035).
+	AddableImages []string `json:"addableImages,omitempty"`
+	// RemovableImages are the bases that were added and can be removed.
+	RemovableImages []string `json:"removableImages,omitempty"`
 	// ToolCache is what the runner has fetched from its mirror and keeps
 	// between jobs (ADR-0026). Nil when the runner has no cache.
 	ToolCache *ToolCache `json:"toolCache,omitempty"`

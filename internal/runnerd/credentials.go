@@ -39,5 +39,5 @@ func (s *Server) EnableCredentials(path string) {
 // Credentials lists the runner's credentials, without their secrets.
 func (c *Client) Credentials(ctx context.Context) (CredentialList, error) {
 	var l CredentialList
-	return l, c.do(ctx, http.MethodGet, "/v1/credentials", nil, &l)
+	return l, c.do(ctx, http.MethodGet, routeCredentials, "/v1/credentials", nil, &l)
 }

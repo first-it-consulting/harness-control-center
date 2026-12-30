@@ -105,7 +105,7 @@ await new Promise((r) => fake.listen(fakeSock, r));
 
 const ROUTES = ["#/", "#/agents", "#/agent/smoke-agent", "#/agent/smoke-agent/settings", "#/agent/smoke-agent-7", "#/runs", "#/schedules",
   "#/runners", "#/runner/smoke-runner", "#/models", "#/mcp-servers", "#/mcp-server/smoke-mcp", "#/network", "#/credentials",
-  "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/devices", "#/signin-settings",
+  "#/tools", "#/tools/sets", "#/tools/agents", "#/tools/runners", "#/dashboard", "#/activity", "#/devices", "#/signin-settings",
   "#/account-preferences", "#/account-security", "#/job/smoke-runner/gone-job", "#/sessions/smoke-runner/gone-session",
   "#/harness", "#/harness/smoke-agent", "#/agent/smoke-agent/runs", "#/agent/smoke-agent/maydo",
   "#/usage", "#/jobs", "#/harnesses", "#/harnesses/claude-code", "#/harnesses/claude-code/versions", "#/settings/models", "#/nowhere"];
@@ -284,7 +284,7 @@ try {
     // you are.
     "#/agent/smoke-agent-7": { h1: "smoke-agent-7",            crumb: "smoke-agent-7",      agentRow: true },
     "#/runs":                { h1: "Runs",                     crumb: "Runs",               nav: "runs",        empty: "No runs match this list." },
-    "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedule matches this list." },
+    "#/schedules":           { h1: "Schedules",                crumb: "Schedules",          nav: "schedules",   empty: "No schedules yet." },
     "#/runners":             { h1: "Runners",                  crumb: "Runners",            nav: "runners",     rows: 3 },
     "#/runner/smoke-runner": { h1: "smoke-runner",             crumb: "smoke-runner",       nav: "runners",     text: "smoke-runner" },
     "#/models":              { h1: "Models",                   crumb: "Models",             nav: "models",      row: "smoke-conn" },
@@ -296,6 +296,7 @@ try {
     "#/tools/sets":          { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 5, row: "Python" },
     "#/tools/agents":        { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 7, row: "smoke-agent" },
     "#/tools/runners":       { h1: "Tools",                    crumb: "Tools",              nav: "tools",       rows: 4, row: "smoke-runner" },
+    "#/activity":            { h1: "Activity",                 crumb: "Activity",           nav: "activity" },
     "#/dashboard":           { h1: "Dashboard",                crumb: "Dashboard",          nav: "dashboard" },
     "#/devices":             { h1: "Devices",                  crumb: "Devices",            nav: null },
     "#/signin-settings":     { h1: "Password & sessions",      crumb: "Password & sessions", nav: null },

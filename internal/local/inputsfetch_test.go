@@ -146,17 +146,24 @@ func (f *fakeSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = rw.Write(body)
 }
 
-// runFetch drives inputs.sh's fetch in a shell against the server.
+// runFetch drives inputs.sh's fetch in a shell against the server, with the
+// options its callers set. On a Mac it takes the system's bash 3.2, the one
+// the runner gets from launchd's PATH: a newer one from Homebrew forgives
+// what that one refuses, such as an empty array under "set -u".
 func runFetch(t *testing.T, url, check, dest string) (string, error) {
 	t.Helper()
-	cmd := exec.Command("bash", "-c", `source "$1"; fetch "$2" "$3" "$4"`, "bash",
+	bash := "bash"
+	if runtime.GOOS == "darwin" {
+		bash = "/bin/bash"
+	}
+	cmd := exec.Command(bash, "-c", `set -euo pipefail; source "$1"; fetch "$2" "$3" "$4"`, "bash",
 		filepath.Join("..", "..", "hack", "vz", "inputs.sh"), url, check, dest)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
-func payloadOf(n int) []byte {
-	b := make([]byte, n)
+func payloadOf() []byte {
+	b := make([]byte, 4096)
 	for i := range b {
 		b[i] = byte(i % 251)
 	}
@@ -178,10 +185,30 @@ func mustPartial(t *testing.T, dest string) {
 	}
 }
 
+// A first download, with nothing to resume, is the ordinary case: every new
+// version of a harness starts with it.
+func TestFetchFresh(t *testing.T) {
+	payload := payloadOf()
+	src := &fakeSrc{payload: payload, etag: `"v1"`}
+	url := fetchTest(t)(src)
+	dest := filepath.Join(t.TempDir(), "f.bin")
+
+	if out, err := runFetch(t, url, checkOf(t, payload), dest); err != nil {
+		t.Fatalf("the first fetch failed: %v %s\nthe server saw:\n%s", err, out, src.requestLog())
+	}
+	got, _ := os.ReadFile(dest)
+	if string(got) != string(payload) {
+		t.Fatal("the fetched file is not the payload")
+	}
+	if src.sawRange {
+		t.Fatal("a first fetch asked for a Range")
+	}
+}
+
 // A download cut mid-way leaves a partial that the next fetch resumes, and
 // the resumed file passes the checksum.
 func TestFetchResumesAfterCut(t *testing.T) {
-	payload := payloadOf(4096)
+	payload := payloadOf()
 	src := &fakeSrc{payload: payload, etag: `"v1"`, cutAt: 1024}
 	url := fetchTest(t)(src)
 	dest := filepath.Join(t.TempDir(), "f.bin")
@@ -207,7 +234,7 @@ func TestFetchResumesAfterCut(t *testing.T) {
 // A resume that serves changed bytes fails the checksum, deletes the partial
 // and says so; the wrong file never becomes the input.
 func TestFetchChangedBytesFailChecksum(t *testing.T) {
-	payload := payloadOf(4096)
+	payload := payloadOf()
 	src := &fakeSrc{payload: payload, etag: `"v1"`, cutAt: 1024, changed: true}
 	url := fetchTest(t)(src)
 	dest := filepath.Join(t.TempDir(), "f.bin")
@@ -235,7 +262,7 @@ func TestFetchChangedBytesFailChecksum(t *testing.T) {
 // A partial whose ETag no longer matches the server is discarded and the
 // download starts over from the beginning.
 func TestFetchDiscardsStaleETag(t *testing.T) {
-	payload := payloadOf(4096)
+	payload := payloadOf()
 	src := &fakeSrc{payload: payload, etag: `"v1"`, cutAt: 1024}
 	url := fetchTest(t)(src)
 	dest := filepath.Join(t.TempDir(), "f.bin")

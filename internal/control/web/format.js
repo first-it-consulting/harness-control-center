@@ -511,3 +511,32 @@ export function harnessLabel(name, version) {
   if (!name) return "";
   return (HARNESS_NAMES[name] || name) + (version ? " " + version : " (version unknown)");
 }
+
+// The bases an image may be built on beside the default one (ADR-0035,
+// internal/spec/base.go), with the words that say why somebody wants one.
+export const BASES = {
+  wolfi: { name: "Wolfi (glibc)", why: "For agents whose tools need glibc: most Python wheels and Node modules with native code. It has the same rights as the default." },
+};
+
+// baseOf is the base an image's name carries, or "" for the default.
+export function baseOf(image) {
+  return Object.keys(BASES).find((b) => String(image || "").endsWith("-" + b)) || "";
+}
+
+// jobsKept is the job list after an answer: a runner that did not answer
+// (it stands in errors) keeps the jobs it named last, so a silent runner does
+// not look like one that never ran anything.
+export function jobsKept(before, answer) {
+  const jobs = (answer && answer.jobs) || [], errors = (answer && answer.errors) || {};
+  const kept = (before || []).filter((j) => Object.hasOwn(errors, j.runner) && !jobs.some((x) => x.runner === j.runner && x.id === j.id));
+  if (!kept.length) return jobs;
+  return jobs.concat(kept).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+}
+
+// noRuns is what an empty run list says: words for "there are none", unless a
+// runner, or the Control Center itself, did not answer - then nobody knows.
+export function noRuns(answer, words) {
+  if (!answer) return "Not known yet: the runs could not be read.";
+  const silent = Object.keys(answer.errors || {});
+  return silent.length ? "No runs to show: " + silent.join(", ") + " did not answer." : words;
+}

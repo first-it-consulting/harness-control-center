@@ -15,6 +15,9 @@
 //	hcc-guest tcp-forward CONFIG.json
 //	    lets programs without proxy support reach the allowed hosts
 //	    through the proxy (ADR-0021)
+//	hcc-guest halt poweroff|reboot
+//	    ends the VM, for an init whose distribution has no command for it
+//	    (ADR-0035); only root may
 package main
 
 import (
@@ -33,6 +36,7 @@ const usage = `usage:
   hcc-guest vsock-proxy 127.0.0.1:PORT VSOCK-PORT
   hcc-guest session -- COMMAND [ARGS]
   hcc-guest tcp-forward CONFIG.json
+  hcc-guest halt poweroff|reboot
   hcc-guest supervise list|read|say|start|stop  (hcc-guest supervise for help)
 `
 
@@ -52,6 +56,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return sessionRelay(args[1:], stdin, stdout, stderr)
 	case "tcp-forward":
 		return cmdTCPForward(args[1:], stderr)
+	case "halt":
+		return cmdHalt(args[1:], stderr)
 	case "supervise":
 		return cmdSupervise(args[1:], stdin, stdout, stderr)
 	default:

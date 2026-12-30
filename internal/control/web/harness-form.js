@@ -3,7 +3,11 @@ import { addPicker as addPickerUI, grantedRow as grantedRowUI } from "./pickers.
 import { filterChip, pill, saveBar } from "./components.js";
 import { isSSE, kindOf } from "./mcp-servers.js";
 import { problemItems } from "./states.js";
-import { fmtNumber, numEngine } from "./format.js";
+import { BASES, baseOf, fmtNumber, numEngine } from "./format.js";
+import { EFFORT_LEVELS } from "./levels.js";
+import { formCheck, parseNumber, trim, check, checkEgressHost } from "./validate.js";
+import { liveText } from "./numbox.js";
+import { envNameProblem, nameProblem, secretFileProblem, urlProblem } from "./textrules.js";
 // The harness editor: a form for everyone, and the same harness as YAML
 // for those who want it. The form edits the harness as plain data; the
 // server turns it into YAML and checks it (POST /api/harness/encode), so
@@ -160,6 +164,11 @@ export async function harnessEditor(ui, name, template, opts) {
   ed.pre = h("pre", { class: "yaml-defaults", hidden: true, "aria-label": "Agent (YAML with defaults)" });
   ed.runBtn = h("button", { class: "primary", onclick: () => ui.runDialog(ed.yaml) }, "Run…");
   ed.saveBtn = h("button", { onclick: () => save(ed) }, "Save");
+  // Let the embedding page save and check the blocked state itself (the agent
+  // page's "Run now" offers "Save and run" without a round trip through a
+  // button click). save answers the name it stored the agent under, or "".
+  ed.save = () => save(ed);
+  ed.isBlocked = () => !!(ed.blockers && ed.blockers.size);
   const tabForm = h("button", { type: "button", class: embed ? undefined : "tab active", "aria-pressed": "true", onclick: () => switchMode(ed, "form") }, "Form");
   const tabYAML = h("button", { type: "button", class: embed ? undefined : "tab", "aria-pressed": "false", onclick: () => switchMode(ed, "yaml") }, "YAML");
   ed.tabs = { form: tabForm, yaml: tabYAML };
@@ -207,6 +216,7 @@ export async function harnessEditor(ui, name, template, opts) {
   render(ed);
   validateName(ed);
   await encode(ed);
+  return ed; // the agent page saves through it before a run
 }
 
 function schedule(ed, fn) {
@@ -228,6 +238,30 @@ function changed(ed, rerender) {
 // refuse says so under the field at once and keeps Save dead.
 const NAME_RE = /^[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?$/;
 
+// A field the server would refuse blocks Save until it is fixed, so a person
+// is not left clicking a dead button. Several fields can be bad at once, so
+// the block is a SET of keys (the name, each number path) and Save unlocks
+// only when the set is empty - the save bar's own setBlocked is a single
+// boolean, so it is driven from this aggregate.
+function recomputeBlock(ed) {
+  const blocked = !!(ed.blockers && ed.blockers.size > 0);
+  if (ed.bar) ed.bar.setBlocked(blocked);
+  // Standalone (no bar): Save is the head button, gated by the server check.
+  // Fold the client block into it so a bad field locks it too.
+  if (ed.saveBtn) ed.saveBtn.disabled = !(ed.check && ed.check.valid) || blocked;
+}
+function setBlock(ed, key, on) {
+  if (!ed.blockers) ed.blockers = new Set();
+  if (on) ed.blockers.add(key); else ed.blockers.delete(key);
+  recomputeBlock(ed);
+}
+
+// clearBlocks forgets what the fields of a part said when that part is drawn
+// anew: a row that is gone must not hold Save.
+function clearBlocks(ed, prefix) {
+  for (const k of [...(ed.blockers || [])]) if (k.startsWith(prefix)) setBlock(ed, k, false);
+}
+
 function validateName(ed) {
   const name = get(ed.doc, "metadata.name") || "";
   const ok = NAME_RE.test(name);
@@ -237,7 +271,7 @@ function validateName(ed) {
       ? "Give the agent a name."
       : "Names are 1-63 lowercase letters, digits or '-', starting and ending with a letter or digit.");
   }
-  if (ed.bar) ed.bar.setBlocked(!ok);
+  setBlock(ed, "name", !ok);
   return ok;
 }
 
@@ -271,7 +305,8 @@ function showCheck(ed, c) {
   ed.check = c;
   ed.ui.set(ed.panel, ...(ed.ui.checkBlock ? ed.ui.checkBlock(c) : defaultCheckBlock(ed.ui, c)));
   ed.runBtn.disabled = !c.valid;
-  ed.saveBtn.disabled = !c.valid;
+  // A client field-block stays in force even while the server check re-runs.
+  recomputeBlock(ed);
 }
 
 // --- the YAML view's tools ---
@@ -396,6 +431,7 @@ async function importYAML(ed, text) {
     // The form's data follows the text, so the Form tab shows the file
     // too; the check passed on the same text, so this cannot fail.
     ed.doc = (await api("POST", "/api/harness/decode", { yaml: text })).doc;
+    ed.typed = {};
   } catch {
     // Unreachable in practice: the check parsed this very text.
   }
@@ -445,10 +481,14 @@ async function switchMode(ed, mode) {
     clearTimeout(ed.timer);
     await encode(ed);
     ed.text.value = ed.yaml;
+    // The text is what would be saved, without what a field refused.
+    ed.typed = {};
+    for (const p of ["num:", "text:", "row:", "secret:"]) clearBlocks(ed, p);
   } else {
     // The YAML may have been edited: read it back into the form.
     try {
       ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml: ed.text.value })).doc;
+      ed.typed = {};
     } catch (err) {
       ed.ui.say("The YAML cannot be shown as a form: " + err.message, true);
       return;
@@ -482,7 +522,7 @@ async function save(ed) {
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: ed.name || "" });
     } catch (err) {
       if (err.status !== 409 || !err.data || !err.data.exists) throw err;
-      if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return;
+      if (!(await ask("An agent named " + err.data.exists + " already exists. Replace it with this one?"))) return "";
       r = await api("PUT", "/api/harnesses", { yaml: ed.yaml, replaces: err.data.exists });
     }
     if (ed.bar) ed.bar.setSaved();
@@ -495,8 +535,10 @@ async function save(ed) {
         ? "#/agent/" + encodeURIComponent(r.name) + "/settings"
         : "#/harness/" + encodeURIComponent(r.name);
     }
+    return r.name;
   } catch (err) {
     fail(err);
+    return "";
   }
 }
 
@@ -509,6 +551,7 @@ async function discard(ed) {
       : ed.template;
     ed.yaml = yaml;
     ed.doc = (await ed.ui.api("POST", "/api/harness/decode", { yaml })).doc;
+    ed.typed = {};
     ed.mode = "form";
     ed.formBox.hidden = false;
     syncYamlViews(ed);
@@ -529,14 +572,31 @@ async function discard(ed) {
 // deleteAgent removes one agent, asking by name first: the form's Delete
 // button and the All agents list's row menu share this, so both ask the
 // same question and both land on the list afterwards.
+//
+// Its schedules go with it: a runner keeps its own copy of what it starts, so
+// a schedule left behind would go on starting an agent the library no longer
+// has. They go first - an agent whose schedule could not be stopped stays,
+// where a person can still find it.
 export async function deleteAgent(ui, name) {
-  if (!(await ask("Delete the agent " + name + "? Jobs that already ran are kept."))) return;
+  const { api, say, fail, refreshSidebar } = ui;
+  const got = await api("GET", "/api/schedules").catch((err) => ({ schedules: [], errors: { "The Control Center": err.message } }));
+  const mine = (got.schedules || []).filter((s) => s.harness === name);
+  const down = Object.keys(got.errors || {});
+  const n = mine.length;
+  if (!(await ask("Delete the agent " + name + "?"
+    + (n ? " Its " + (n === 1 ? "schedule is" : n + " schedules are") + " deleted with it, so nothing starts it again." : "")
+    + " Jobs that already ran are kept."
+    + (down.length ? "\n\n" + down.join(", ") + (down.length === 1 ? " does" : " do") + " not answer: a schedule there would keep starting it. Look at the Schedules page when it answers again." : ""),
+  "Delete"))) return;
   try {
-    await ui.api("DELETE", "/api/harnesses/" + encodeURIComponent(name));
-    ui.say("Deleted " + name + ".");
+    for (const s of mine) await api("DELETE", "/api/runners/" + encodeURIComponent(s.runner) + "/schedules/" + encodeURIComponent(s.id));
+    await api("DELETE", "/api/harnesses/" + encodeURIComponent(name));
+    say("Deleted " + name + (n ? " and its " + (n === 1 ? "schedule" : n + " schedules") : "") + ".");
     location.hash = "#/agents";
+    // The sidebar and the list drop the row now, not on the next poll.
+    if (refreshSidebar) refreshSidebar();
   } catch (err) {
-    ui.fail(err);
+    fail(err);
   }
 }
 
@@ -570,7 +630,35 @@ async function loadCredentials(ed) {
 
 // --- the form ---
 
+// Drawing the form anew makes every field anew. What stood in one and was
+// refused is not in the document, so it is carried over by hand: the field
+// shows it again with its reason. A field that is not drawn any more (a cron,
+// after "When I start it") takes its block along - a dead Save with nothing on
+// the page to fix is worse than no check.
 function render(ed) {
+  ed.retyped = ed.typed || {};
+  ed.typed = {};
+  ed.recheck = [];
+  for (const p of ["num:", "text:", "row:", "secret:"]) clearBlocks(ed, p);
+  draw(ed);
+  for (const again of ed.recheck) again();
+  ed.retyped = {};
+}
+
+// refused remembers what a field holds while it is refused; undefined forgets
+// it. again says it once more after a redraw.
+function refused(ed, path, raw) {
+  if (!ed.typed) ed.typed = {};
+  if (raw === undefined) delete ed.typed[path]; else ed.typed[path] = raw;
+}
+function again(ed, path, el, run) {
+  const raw = (ed.retyped || {})[path];
+  if (raw === undefined) return;
+  el.value = raw;
+  ed.recheck.push(run);
+}
+
+function draw(ed) {
   const { h, set } = ed.ui;
   set(ed.formBox,
     section(ed, "Basics", basics(ed), "name, where it runs, which harness"),
@@ -623,8 +711,116 @@ function text(ed, path, attrs, transform = (v) => v) {
   return el;
 }
 
+// A number field is a plain text box, not type=number: a number box silently
+// throws away what it cannot parse (typing "e" leaves an empty field, so the
+// person sees no error and the form looks fine until Save fails), whereas a
+// text box keeps their keystrokes, shows why it is refused, and refuses to
+// save until fixed. The value stored is the parsed number (grouping stripped),
+// so what the field checked is exactly what the file carries.
 function number(ed, path, attrs) {
-  return text(ed, path, { type: "number", step: "any", ...attrs }, (v) => (v === undefined ? undefined : Number(v)));
+  const { h } = ed.ui;
+  // softHint is an optional (parsedNumber) => string | null. Its message is a
+  // gentle note under the field that never blocks saving (unlike formCheck's
+  // error) - e.g. a max-turns value a task will almost surely blow past.
+  const { softHint, ...inputAttrs } = attrs;
+  const el = h("input", { autocomplete: "off", name: path, type: "text", inputmode: "numeric", ...inputAttrs, value: get(ed.doc, path) ?? "" });
+  const errId = path.replace(/[^a-z0-9]+/gi, "-") + "-err";
+  let err = null;
+  if (softHint) {
+    let soft = null;
+    const showSoft = () => {
+      const msg = softHint(parseNumber(path, trim(el.value)));
+      if (msg) {
+        if (!soft) {
+          soft = h("p", { class: "field-hint" });
+          const lab = el.closest && el.closest("label");
+          if (lab) lab.appendChild(soft);
+        }
+        soft.hidden = false;
+        soft.textContent = msg;
+      } else if (soft) {
+        soft.hidden = true;
+      }
+    };
+    el.addEventListener("input", showSoft);
+    showSoft(); // a value already in the field shows its note at once
+  }
+  const run = () => {
+    const t = trim(el.value);
+    if (t !== el.value) el.value = t; // trim a pasted " 8000 " where it is shown
+    const msg = formCheck(path, el.value);
+    if (msg) {
+      if (!err) {
+        err = h("p", { class: "field-error", id: errId });
+        const lab = el.closest && el.closest("label");
+        if (lab) lab.appendChild(err);
+      }
+      err.hidden = false;
+      err.textContent = msg;
+      el.classList.add("invalid");
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", errId);
+      setBlock(ed, "num:" + path, true);
+      refused(ed, path, el.value);
+      put(ed.doc, path, undefined);
+    } else {
+      if (err) err.hidden = true;
+      el.classList.remove("invalid");
+      el.setAttribute("aria-invalid", "false");
+      setBlock(ed, "num:" + path, false);
+      refused(ed, path);
+      const n = parseNumber(path, el.value);
+      put(ed.doc, path, el.value.trim() === "" || Number.isNaN(n) ? undefined : n);
+    }
+  };
+  el.addEventListener("input", () => { run(); changed(ed); });
+  again(ed, path, el, run);
+  return el;
+}
+
+// textChecked is text() for a field the server constrains by pattern (a cron,
+// a duration): a plain text box that keeps what is typed, shows the server's
+// own words under it, and holds Save until it is fixed - the same contract as
+// number(), for text. `rule` is (value) => null | message; empty passes unless
+// the field is required.
+function textChecked(ed, path, rule, attrs = {}, transform = (v) => v) {
+  const { h } = ed.ui;
+  const el = h("input", { autocomplete: "off", name: path, ...attrs, value: get(ed.doc, path) ?? "" });
+  const errId = path.replace(/[^a-z0-9]+/gi, "-") + "-err";
+  let err = null;
+  const run = () => {
+    const raw = el.value;
+    const msg = attrs.required && raw.trim() === "" ? "Enter a value." : rule(raw);
+    if (msg) {
+      if (!err) {
+        err = h("p", { class: "field-error", id: errId });
+        const lab = el.closest && el.closest("label");
+        if (lab) lab.appendChild(err);
+      }
+      err.hidden = false;
+      err.textContent = msg;
+      el.classList.add("invalid");
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", errId);
+      setBlock(ed, "text:" + path, true);
+      refused(ed, path, raw);
+      put(ed.doc, path, undefined);
+    } else {
+      if (err) err.hidden = true;
+      el.classList.remove("invalid");
+      el.setAttribute("aria-invalid", "false");
+      setBlock(ed, "text:" + path, false);
+      refused(ed, path);
+      put(ed.doc, path, raw.trim() === "" ? undefined : transform(raw));
+    }
+  };
+  const typed = () => { run(); changed(ed); };
+  // Exposed so a caller that sets the value another way (a preset select) can
+  // re-run the same check and clear a stale block.
+  el.__validate = typed;
+  el.addEventListener("input", typed);
+  again(ed, path, el, run);
+  return el;
 }
 
 function select(ed, path, options, attrs = {}, rerender = false) {
@@ -697,7 +893,8 @@ function basics(ed) {
   // still offers the images it holds.
   const imageOpts = [];
   for (const r of runnersFor(ed, targetOf(ed.doc))) {
-    for (const list of Object.values((r.status && r.status.harnesses) || {})) {
+    for (const [image, list] of Object.entries((r.status && r.status.harnesses) || {})) {
+      if (baseOf(image)) continue; // the same program on another base: see basePicker
       for (const hv of list || []) {
         if (!imageOpts.some(([v]) => v === hv.name)) imageOpts.push([hv.name, harnessLabel(hv.name, hv.version)]);
       }
@@ -724,9 +921,44 @@ function basics(ed) {
         help(h, "The machine that runs it. Each runner holds its own images and its own limits.")),
       h("label", {}, "Harness", select(ed, "spec.sandbox.image", imageOpts, {}, true),
         help(h, "The agent program that runs in the sandbox. Only the harnesses this runner's images carry are offered."))),
+    basePicker(ed),
     fromHarnessBox(ed),
     imageWarning(ed),
   ];
+}
+
+// basePicker chooses the distribution inside the sandbox (ADR-0035). It is
+// there only when there is a choice: a runner this agent may run on has a
+// second base, or the agent names one already - which then stays on screen
+// even where no runner has it, with the way out under it.
+function basePicker(ed) {
+  const { h } = ed.ui;
+  const image = get(ed.doc, "spec.sandbox.image") || "";
+  const chosen = get(ed.doc, "spec.sandbox.base") || "";
+  const carried = Object.keys(BASES).filter((b) => runnersFor(ed, targetOf(ed.doc)).some((r) => ((r.status && r.status.images) || []).includes(image + "-" + b)));
+  // What the harness gives when the agent names none; choosing Alpine is then
+  // a choice of its own and is written down.
+  const given = ((ed.ctx.harnessCatalog || []).find((x) => x.name === image) || {}).base || "";
+  if (!carried.length && !BASES[given] && (!chosen || chosen === "alpine")) return null;
+  const opts = BASES[given]
+    ? [["", "use harness (" + BASES[given].name + ")"], ["alpine", "Alpine"]]
+    : [["", "Alpine (the default)"]];
+  if (chosen === "alpine" && !BASES[given]) opts.push(["alpine", "Alpine"]);
+  opts.push(...carried.map((b) => [b, BASES[b].name]));
+  const runsOn = chosen || given;
+  const missing = BASES[runsOn] && !carried.includes(runsOn);
+  if (missing && chosen) opts.push([chosen, BASES[chosen].name + " - not on this runner"]);
+  return h("label", {}, "Base", select(ed, "spec.sandbox.base", opts, {}, true),
+    missing
+      ? h("p", { class: "field-error" }, "No runner this agent may run on has it. Add it on the harness's Versions tab, or choose Alpine.")
+      : help(h, BASES[runsOn] ? BASES[runsOn].why : "The Linux inside the sandbox. Change it only when a tool this agent installs asks for glibc."));
+}
+
+// imageOf is the image the sandbox boots: the program's, on the base chosen.
+function imageOf(ed) {
+  const image = get(ed.doc, "spec.sandbox.image") || ed.ctx.limits.defaults.image;
+  const base = get(ed.doc, "spec.sandbox.base") || ((ed.ctx.harnessCatalog || []).find((x) => x.name === image) || {}).base || "";
+  return BASES[base] ? image + "-" + base : image;
 }
 
 // IMAGE_LABELS say what each image holds, in the words a person needs:
@@ -753,29 +985,54 @@ function fromHarnessBox(ed) {
   const cat = (ed.ctx.harnessCatalog || []).find((x) => x.name === name) || null;
   const display = (cat && cat.displayName) || harnessLabel(name);
   const budget = cat && cat.thinkingTokens > 0 ? numEngine(cat.thinkingTokens) : null;
+  const effort = (cat && cat.effort) || "";
+  const turns = cat && cat.maxTurns > 0 ? cat.maxTurns : 0;
   const m = get(ed.doc, "spec.model") || {};
   const prov = (ed.ctx.providers || []).find((p) => sameURL(p.url, m.endpoint));
   const anthropic = Boolean(prov && prov.type === "anthropic") || /^claude/i.test(m.name || "");
   // The override hides behind a disclosure: closed while the agent takes
-  // the harness's budget, open once it overrides it, so the box reads as
-  // what the agent gets and only opens on what it changes.
-  const ov = get(ed.doc, "spec.model.thinkingTokens");
-  const hasOverride = ov !== undefined && ov !== null && String(ov) !== "";
+  // the harness's settings, open once it overrides one of them, so the box
+  // reads as what the agent gets and only opens on what it changes.
+  const set = (v) => v !== undefined && v !== null && String(v) !== "";
+  const hasOverride = set(get(ed.doc, "spec.model.thinkingTokens"))
+    || set(get(ed.doc, "spec.model.effort"))
+    || set(get(ed.doc, "spec.budget.maxTurns"));
   const disclosure = h("details", { class: "override-disclosure" },
     h("summary", {}, "Override for this agent only"),
     h("div", { class: "form-stack" },
       h("div", { class: "row" },
+        h("label", {}, "Effort",
+          select(ed, "spec.model.effort",
+            // The first option is inherit - its value is empty, never a
+            // copy of the harness's level, so choosing it takes the field
+            // out of the agent. Then every level the runtime names. When
+            // the harness sets no level, the first option says who decides
+            // instead: the agent program, with no number invented.
+            [[ "", effort ? "use harness (" + effort + ")" : "not set – " + display + " decides" ],
+              ...EFFORT_LEVELS.map((l) => [l, l])],
+            { name: "spec.model.effort" }),
+          help(h, "How hard the model works per answer.")),
         h("label", {}, "Thinking budget",
           number(ed, "spec.model.thinkingTokens", {
             min: "1024", max: "262144", step: "1",
-            placeholder: budget ? "use harness (" + budget + ")" : "use the harness's default",
-          })))));
+            placeholder: budget ? "use harness (" + budget + ")" : "no cap set – " + display + " decides",
+          }))),
+      h("div", { class: "row" },
+        h("label", {}, "Max turns",
+          number(ed, "spec.budget.maxTurns", {
+            min: "0", max: "1000", step: "1",
+            placeholder: turns ? "use harness (" + turns + ")" : "no limit",
+            softHint: (n) => (n === 1 || n === 2 ? "Few tasks finish in so few turns." : null),
+          }),
+          help(h, "Each tool call takes a turn, and so does the final answer: a task with two tool calls needs at least 3. 0 means no limit.")))));
   disclosure.open = hasOverride;
   return h("div", { class: "info-box" },
     h("div", { class: "info-head" },
       h("b", {}, "From the harness"),
       h("a", { href: "#/harnesses/" + encodeURIComponent(name) }, "Edit " + display + " settings")),
-    h("span", {}, budget ? "Thinking budget " + budget : "Thinking budget: the harness decides"),
+    h("span", {}, effort ? "Effort " + effort : "Effort: not set – " + display + " decides"),
+    h("span", {}, budget ? "Thinking budget " + budget : "Thinking budget: no cap set – " + display + " decides"),
+    h("span", {}, turns ? "Max turns " + turns : "Max turns: no limit"),
     disclosure,
     anthropic
       ? h("span", { class: "muted" }, "Anthropic's API decides how long Claude Code thinks; this cap does not force a fixed budget there (adaptive stays).")
@@ -829,13 +1086,13 @@ function model(ed) {
   const providers = ed.ctx.providers;
   const m = get(ed.doc, "spec.model");
   const current = providerOf(ed);
-  // Connections switched off on the Connections page are not offered (unless
+  // Connections switched off on the Models page are not offered (unless
   // this harness uses one already).
   const opts = [["", "The runtime's default"], ...providers.filter((p) => !p.disabled || p === current)
     .map((p) => [p.name, p.name + " (" + p.url + ")" + (p.disabled ? " — switched off" : "")])];
   let value = current ? current.name : "";
   if (m && !current) {
-    opts.push(["custom", m.endpoint + " (not on the Connections page)"]);
+    opts.push(["custom", m.endpoint + " (not on the Models page)"]);
     value = "custom";
   }
   const providerSel = h("select", {}, opts.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
@@ -845,9 +1102,9 @@ function model(ed) {
     changed(ed, true);
   });
   const out = [h("label", {}, "Connection", providerSel,
-    providers.length === 0 ? help(h, "Add the services your models run at on the Connections page to choose them here.") : help(h, "Where the model runs."))];
+    providers.length === 0 ? help(h, "Add the services your models run at on the Models page to choose them here.") : help(h, "Where the model runs."))];
   if (current && current.disabled) {
-    out.push(h("div", { class: "error-box" }, current.name + " is switched off on the Connections page. Switch it on there, or pick another connection."));
+    out.push(h("div", { class: "error-box" }, current.name + " is switched off on the Models page. Switch it on there, or pick another connection."));
   }
   if (!m) return out;
 
@@ -1000,10 +1257,13 @@ const samePorts = (ports, port) => (ports && ports.length > 0 ? ports.length ===
 function trigger(ed) {
   const { h } = ed.ui;
   const t = get(ed.doc, "spec.trigger") || {};
-  const kind = t.schedule ? "schedule" : t.loop ? "loop" : "manual";
+  // A cron that is refused is not in the document; it is a schedule still.
+  const badCron = (ed.retyped || {})["spec.trigger.schedule"] !== undefined;
+  const kind = t.schedule || badCron ? "schedule" : t.loop ? "loop" : "manual";
   const radio = (value, label) => {
     const r = h("input", { type: "radio", name: "trigger", value, checked: kind === value });
     r.addEventListener("change", () => {
+      for (const k of Object.keys(ed.typed || {})) if (k.startsWith("spec.trigger.")) refused(ed, k);
       if (value === "manual") put(ed.doc, "spec.trigger", undefined);
       if (value === "schedule") put(ed.doc, "spec.trigger", { schedule: SCHEDULES[1][0] });
       if (value === "loop") put(ed.doc, "spec.trigger", { loop: { maxIterations: 5 } });
@@ -1014,15 +1274,17 @@ function trigger(ed) {
   const out = [h("div", { class: "row" }, radio("manual", "When I start it"), radio("schedule", "On a schedule"), radio("loop", "Again and again until done"))];
   if (kind === "schedule") {
     const preset = h("select", {}, [...SCHEDULES.map(([v, l]) => h("option", { value: v, selected: v === t.schedule }, l)),
-      h("option", { value: "custom", selected: !SCHEDULES.some(([v]) => v === t.schedule) }, "Something else…")]);
-    const cron = text(ed, "spec.trigger.schedule", { placeholder: "minute hour day month weekday", required: true });
+      h("option", { value: "custom", selected: badCron || !SCHEDULES.some(([v]) => v === t.schedule) }, "Something else…")]);
+    const cron = textChecked(ed, "spec.trigger.schedule", (v) => check("spec.trigger.schedule", v),
+      { placeholder: "minute hour day month weekday", required: true });
     cron.hidden = preset.value !== "custom";
     preset.addEventListener("change", () => {
       cron.hidden = preset.value !== "custom";
       if (preset.value !== "custom") {
         put(ed.doc, "spec.trigger.schedule", preset.value);
         cron.value = preset.value;
-        changed(ed);
+        // A preset is a valid cron, so clear any block a bad custom value left.
+        if (cron.__validate) cron.__validate(); else changed(ed);
       }
     });
     out.push(h("label", {}, "How often", preset, cron, help(h, "Times are UTC. A schedule pauses itself when nobody looks after the runner for a while.")));
@@ -1030,7 +1292,8 @@ function trigger(ed) {
   if (kind === "loop") {
     out.push(h("div", { class: "row" },
       h("label", {}, "At most this many runs", number(ed, "spec.trigger.loop.maxIterations", { min: "1", max: String(ed.ctx.limits.maxIterations), required: true })),
-      h("label", {}, "Pause between runs", text(ed, "spec.trigger.loop.interval", { placeholder: "none, e.g. 10m" }))),
+      h("label", {}, "Pause between runs", textChecked(ed, "spec.trigger.loop.interval",
+        (v) => check("spec.trigger.loop.interval", v), { placeholder: "none, e.g. 10m" }))),
     help(h, "Each run starts fresh and stops when the agent says the task is done."));
   }
   return out;
@@ -1059,7 +1322,7 @@ function limits(ed) {
           help(h, "How many processor cores the sandbox gets. A runner with fewer cores than this cannot take the job.")),
         h("label", {}, "Memory", select(ed, "spec.sandbox.memoryMiB", [["", "Default (" + l.defaults.memoryMiB + " MiB)"], ...MEMORY.map((m) => [m, m >= 1024 ? m / 1024 + " GiB" : m + " MiB"])]),
           help(h, "How much memory the sandbox has. A job that needs more than this fails.")),
-        h("label", {}, "Results it can hand back (MiB)", number(ed, "spec.sandbox.diskMiB", { min: "1", max: String(l.maxDiskMiB), step: "1", placeholder: String(l.defaults.diskMiB) }),
+        h("label", {}, "Artifacts it can hand back (MiB)", number(ed, "spec.sandbox.diskMiB", { min: "256", max: String(l.maxDiskMiB), step: "1", placeholder: String(l.defaults.diskMiB) }),
           help(h, "Files the agent leaves in its work folder are returned when it finishes, up to this size.")))),
   ];
 }
@@ -1294,10 +1557,23 @@ function network(ed) {
   // "Add a host" reveals the input with its Add and Cancel: one way to
   // add, not two.
   const hostInput = h("input", { placeholder: "github.com", autocomplete: "off", "aria-label": "Host to add" });
+  const hostErr = h("p", { class: "field-error", hidden: true });
   hostInput.addEventListener("change", () => askPrivate(hostInput.value));
   const addHost = () => {
     const host = hostInput.value.trim().toLowerCase();
     if (!host) return;
+    // Format only, allowing a private name through so the home-network prompt
+    // below can ask about it; a bad name (an IP, a stray space, no dot) is
+    // refused here and never added to the list.
+    const bad = checkEgressHost(host, true);
+    if (bad) {
+      hostErr.hidden = false;
+      hostErr.textContent = bad;
+      hostInput.classList.add("invalid");
+      return;
+    }
+    hostErr.hidden = true;
+    hostInput.classList.remove("invalid");
     askPrivate(host);
     const rules = get(ed.doc, "spec.permissions.network.egress") || [];
     put(ed.doc, "spec.permissions.network.egress", [...rules, { host }]);
@@ -1317,7 +1593,8 @@ function network(ed) {
     h("div", { class: "actions connect-actions" },
       hostInput,
       h("button", { type: "button", onclick: addHost }, "Add a host"),
-      h("button", { type: "button", onclick: openPolicies }, "Add a saved policy")),
+      h("button", { type: "button", onclick: openPolicies }, "Add a saved policy"),
+      hostErr),
     policyHost,
     // The reach rules are the one thing to read before adding a host, so
     // they wear the blue info box, always shown: a disclosure hides them
@@ -1432,14 +1709,14 @@ function credentials(ed) {
   const onRunners = (ed.ctx.credentials.get(targetOf(ed.doc)) || []).filter((n) => !secretNames.has(n));
   const all = [...new Set([...stored.keys(), ...onRunners, ...granted])].sort();
   if (all.length === 0) {
-    return [h("p", { class: "muted" }, "No credentials yet. Add API keys and tokens on the Credentials page, then attach them here.")];
+    return [h("p", { class: "muted" }, "No credentials yet. Add API keys and tokens on the Secrets & variables page, then attach them here.")];
   }
   const modelCred = get(ed.doc, "spec.model.credential");
   const where = (n) => {
     const c = stored.get(n);
     if (c) return " — sent to " + c.hosts.join(", ");
     if (onRunners.includes(n)) return " — only on the runner";
-    return " — not found: add it on the Credentials page";
+    return " — not found: add it on the Secrets & variables page";
   };
   const take = (n, on) => {
     grantCredential(ed, n, on);
@@ -1463,17 +1740,24 @@ function secrets(ed) {
   const available = ed.ctx.store.filter((c) => c.kind === "secret").map((c) => c.name);
   const all = [...new Set([...available, ...granted.map((s) => s.name)])].sort();
   if (all.length === 0) {
-    return [help(h, "Passwords, tokens or files the agent itself needs (a database password, a kubeconfig). Add them on the Credentials page as \"for the agent itself\", then choose them here.")];
+    return [help(h, "Passwords, tokens or files the agent itself needs (a database password, a kubeconfig). Add them on the Secrets & variables page as \"for the agent itself\", then choose them here.")];
   }
   const set_ = (next) => {
     put(ed.doc, "spec.permissions.secrets", next);
     changed(ed, true);
   };
+  clearBlocks(ed, "secret:");
   const rows = granted.slice().sort((a, b) => a.name.localeCompare(b.name)).map((g) => {
     const name = g.name;
     const as = h("select", {}, h("option", { value: "env", selected: !g.file }, "as the environment variable"), h("option", { value: "file", selected: !!g.file }, "as the file ~/"));
     const where = h("input", { autocomplete: "off", value: g.file || g.env || "", placeholder: g.file ? ".kube/config" : defaultEnv(name) });
+    const live = liveText(h, where, (v) => v.trim() === ""
+      ? (as.value === "file" ? "Name the file it is written to." : "Name the variable it is given as.")
+      : as.value === "file" ? secretFileProblem(v) : envNameProblem(v), { onCheck: (ok) => setBlock(ed, "secret:" + name, !ok) });
     const update = () => {
+      // A place that is none stays in the field with its reason and out of
+      // the document; Save waits for it.
+      if (!live.ok()) return;
       const v = where.value.trim();
       set_(granted.map((s) => (s.name === name ? (as.value === "file" ? { name, file: v } : { name, env: v }) : s)));
     };
@@ -1482,7 +1766,7 @@ function secrets(ed) {
       update();
     });
     where.addEventListener("change", update);
-    return grantedRow(ed, name + (available.includes(name) ? "" : " (not on the Credentials page)"), () => set_(granted.filter((s) => s.name !== name)),
+    return grantedRow(ed, name + (available.includes(name) ? "" : " (not on the Secrets & variables page)"), () => set_(granted.filter((s) => s.name !== name)),
       h("div", { class: "row rule" }, h("label", {}, "Given", as), h("label", {}, as.value === "file" ? "File" : "Variable", where)));
   });
   return [
@@ -1572,7 +1856,7 @@ export const TOOL_SETS = [
 // picker that hid the field would hide the failure instead.
 function tools(ed) {
   const { h, set } = ed.ui;
-  const image = get(ed.doc, "spec.sandbox.image") || ed.ctx.limits.defaults.image;
+  const image = imageOf(ed);
   const runners = runnersFor(ed, targetOf(ed.doc));
   // One runner answers for the search. They usually agree, and asking each
   // of them per keystroke would multiply the one thing the wait exists to
@@ -1821,13 +2105,13 @@ function supervising(ed) {
     h("h3", {}, "Watching over others"),
     watchesLine(ed),
     help(h, "Leave this empty unless this agent is meant to watch over other agents. The agents it watches are the saved agents that name it as their supervisor and fit the same runner; they start with it."),
-    h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "0", max: "50", step: "1", placeholder: "0 (it starts nothing)" }),
+    h("label", {}, "Runs of its agents it may start", number(ed, "spec.supervise.maxStarts", { min: "1", max: "50", step: "1", placeholder: "leave empty for the default (5)" }),
       help(h, "How many runs of the agents it supervises one run of this agent may start in total.")),
     checkbox(ed, "It may answer its agents' approvals", approveOn, (on) => {
       put(ed.doc, "spec.supervise.approve.enabled", on || undefined);
       changed(ed, true);
     }),
-    approveOn && h("label", {}, "Approvals it may answer per day", number(ed, "spec.supervise.approve.maxPerDay", { min: "1", max: "100", step: "1", placeholder: "how many in 24 hours" }),
+    approveOn && h("label", {}, "Approvals it may answer per day", number(ed, "spec.supervise.approve.maxPerDay", { min: "1", max: "500", step: "1", placeholder: "how many in 24 hours" }),
       help(h, "A rolling day: an approval counts for 24 hours after it was given. Refusals cost nothing.")),
     approveOn && help(h, "Answering approvals means acting on traffic it only read. Keep the number small, read the conversation, and take it away on the agent's page at any time."),
   ].filter(Boolean);
@@ -1883,7 +2167,8 @@ function advanced(ed) {
         // The same words the explanation uses, so the form and the summary
         // cannot drift apart.
         help(h, "0 means it works alone. A helper runs in its own sandbox, never with more than these permissions, and shares this budget."))],
-    rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer"], ["url", "Address (https://…)", "https://agent.example.com/a2a"]],
+    rows(ed, "Other agents (A2A)", "spec.a2a.agents", [["name", "Name", "reviewer", "", (v) => (v.trim() ? nameProblem(v) : "Give it a name.")],
+      ["url", "Address (https://…)", "https://agent.example.com/a2a", "", (v) => (v.trim() ? urlProblem(v, { https: true }) : "Give its address.")]],
       "Agents it may send messages to. Their host must be allowed under Internet and network."),
   ].map((x) => h("div", { class: "form-stack" }, ...x));
 }
@@ -1892,8 +2177,9 @@ function rows(ed, title, path, fields, note) {
   const { h } = ed.ui;
   const items = get(ed.doc, path) || [];
   const out = [h("h3", {}, title), help(h, note)];
+  clearBlocks(ed, "row:" + path);
   items.forEach((item, i) => {
-    const inputs = fields.map(([key, label, placeholder, kind]) => {
+    const inputs = fields.map(([key, label, placeholder, kind, rule]) => {
       const el = h("input", { value: kind === "list" ? (item[key] || []).join(", ") : item[key] || "", placeholder, autocomplete: "off" });
       el.addEventListener("input", () => {
         const next = (get(ed.doc, path) || []).map((x) => ({ ...x }));
@@ -1909,7 +2195,14 @@ function rows(ed, title, path, fields, note) {
         put(ed.doc, path, next);
         changed(ed);
       });
-      return h("label", {}, label, el);
+      const box = h("label", {}, label, el);
+      if (rule) {
+        const live = liveText(h, el, rule, { onCheck: (ok) => setBlock(ed, "row:" + path + ":" + i + ":" + key, !ok) });
+        // A row just added is empty and says nothing yet; one with something
+        // in it says what is wrong right away.
+        if (Object.keys(item).length > 0) live.ok();
+      }
+      return box;
     });
     out.push(h("div", { class: "row rule" }, ...inputs, h("button", { type: "button", onclick: () => {
       put(ed.doc, path, (get(ed.doc, path) || []).filter((_, j) => j !== i));

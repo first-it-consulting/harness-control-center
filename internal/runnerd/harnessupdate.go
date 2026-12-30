@@ -91,7 +91,7 @@ func (s *Server) harnessUpdate(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"state": runner.HarnessUpdateBuilding, "image": in.Image, "version": in.Version})
 	case errors.Is(err, runner.ErrNoHarnessBuilder):
 		writeError(w, http.StatusNotImplemented, err)
-	case errors.Is(err, runner.ErrAlreadyBuilding):
+	case errors.Is(err, runner.ErrAlreadyBuilding), errors.Is(err, runner.ErrAlreadyDeleting):
 		writeError(w, http.StatusConflict, err)
 	default:
 		writeError(w, http.StatusBadRequest, err)

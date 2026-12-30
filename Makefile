@@ -1,7 +1,7 @@
 GO       ?= go
 FUZZTIME ?= 30s
 
-.PHONY: all build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner ui-snap
+.PHONY: all handover handover-test build test cover fuzz lint vuln snapshot check clean e2e e2e-vz deploy-runner ui-snap
 
 all: check build
 
@@ -13,7 +13,9 @@ build:
 	$(GO) build -trimpath -ldflags "$(VERSION_FLAGS)" -o bin/hcc ./cmd/hcc
 ifeq ($(shell uname -s),Darwin)
 	# Ad-hoc signature with the virtualization entitlement (ADR-0016).
-	codesign --force --sign - --entitlements hack/vz/entitlements.plist bin/hcc
+	# A name of its own that stays: without one codesign makes a new one from
+	# each build's bytes, and macOS then sees another program every time.
+	codesign --force --sign - --identifier io.github.first-it-consulting.hcc --entitlements hack/vz/entitlements.plist bin/hcc
 endif
 
 test:
@@ -32,6 +34,7 @@ fuzz:
 	$(GO) test ./internal/results -run='^$$' -fuzz='^FuzzSanitize$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzHarnessUpdateRequest$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/local -run='^$$' -fuzz='^FuzzKeptHarnessDir$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzActivityWire$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/cron -run='^$$' -fuzz='^FuzzNext$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/tools -run='^$$' -fuzz='^FuzzParse$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEffectiveLines$$' -fuzztime=$(FUZZTIME)
@@ -48,6 +51,8 @@ fuzz:
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzStrictJSON$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/mcp -run='^$$' -fuzz='^FuzzFilterToolsList$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runner -run='^$$' -fuzz='^FuzzParseClaudeLine$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/runner -run='^$$' -fuzz='^FuzzParseSession$$' -fuzztime=$(FUZZTIME)
+	$(GO) test ./internal/runner -run='^$$' -fuzz='^FuzzStreamWriter$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzWithSettings$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/runnerd -run='^$$' -fuzz='^FuzzReadHarnessManifest$$' -fuzztime=$(FUZZTIME)
 	$(GO) test ./internal/control -run='^$$' -fuzz='^FuzzEncodeForm$$' -fuzztime=$(FUZZTIME)
@@ -116,3 +121,11 @@ check: lint test vuln
 
 clean:
 	rm -rf bin dist coverage.out
+
+# The handover check: drives the real app end to end (config tmp/handover.yaml).
+handover:
+	node hack/handover/handover.mjs
+
+# Prove the handover write guard refuses the dangerous routes (no browser, no app).
+handover-test:
+	node hack/handover/guard_test.mjs

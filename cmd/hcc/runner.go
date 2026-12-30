@@ -120,6 +120,18 @@ func serve(configPath string, log *slog.Logger) error {
 	if me, err := user.Current(); err != nil || me.Username != cfg.RunnerUser {
 		return fmt.Errorf("must run as the configured runnerUser %q", cfg.RunnerUser)
 	}
+	if cfg.IsVZ() {
+		// An update cut off in the middle of its swap must not leave a runner
+		// without the image it had.
+		for image := range cfg.Images {
+			switch healed, err := local.HealHarnessImage(cfg.VZ.ImageRoot, image); {
+			case err != nil:
+				log.Warn("an image could not be put back after an interrupted update", "image", image, "err", err)
+			case healed:
+				log.Info("an interrupted update is undone: the image from before is back", "image", image)
+			}
+		}
+	}
 	if err := cfg.CheckFiles(); err != nil {
 		return err
 	}
@@ -160,11 +172,51 @@ func serve(configPath string, log *slog.Logger) error {
 					if running != nil {
 						running.RecordUpdatePhase(image, phase)
 					}
-				})
+				}, log)
 			return entries, staging, err
 		}
 		swapper = func(staging, image string) error {
 			return local.SwapHarnessImage(cfg.VZ.ImageRoot, image, staging)
+		}
+	}
+	// A base added while the runner runs (ADR-0035) is written into its
+	// configuration first: what the provider boots now is there after a
+	// restart too.
+	var adder func(string) (*tools.Catalog, error)
+	var remover func(string) (int64, error)
+	if vzp, ok := provider.(*vz.Provider); ok && builder != nil {
+		adder = func(image string) (*tools.Catalog, error) {
+			program, _ := spec.SplitImage(image)
+			like, ok := cfg.Images[program]
+			if !ok {
+				return nil, fmt.Errorf("there is no image %q to take the kernel from", program)
+			}
+			dir := filepath.Join(cfg.VZ.ImageRoot, image)
+			img := runnerd.ImageConfig{Kernel: like.Kernel, RootFS: filepath.Join(dir, "rootfs.ext4")}
+			var cat *tools.Catalog
+			if f, err := os.Open(filepath.Join(dir, "tools.txt")); err == nil { //nolint:gosec // inside the configured image root
+				cat, err = tools.Parse(f)
+				_ = f.Close() // read-only
+				if err != nil {
+					return nil, err
+				}
+				img.Tools = &runnerd.ToolsConfig{Drive: filepath.Join(dir, "tools.ext4"), Packages: filepath.Join(dir, "tools.txt")}
+			}
+			vimg := vz.Image{Kernel: img.Kernel, RootFS: img.RootFS}
+			if img.Tools != nil {
+				vimg.Tools = img.Tools.Drive
+			}
+			if err := runnerd.ApplyImage(configPath, image, img); err != nil {
+				return nil, fmt.Errorf("the image is built, but could not be added to the runner's configuration: %w", err)
+			}
+			return cat, vzp.AddImage(image, vimg)
+		}
+		remover = func(image string) (int64, error) {
+			if err := runnerd.DropImage(configPath, image); err != nil {
+				return 0, err
+			}
+			vzp.RemoveImage(image)
+			return local.RemoveHarnessImage(cfg.VZ.ImageRoot, image)
 		}
 	}
 	// Every runner that keeps images on disk answers which ones have a
@@ -187,8 +239,11 @@ func serve(configPath string, log *slog.Logger) error {
 		Images:              images,
 		Tools:               catalogs,
 		Harnesses:           cfg.Harnesses(log),
+		HarnessRead:         cfg.ReadHarnesses,
 		HarnessBuilder:      builder,
 		HarnessSwap:         swapper,
+		HarnessAdd:          adder,
+		HarnessRemove:       remover,
 		HarnessPrev:         prev,
 		HarnessKept:         kept,
 		HarnessDeleteKept:   deleteKept,
@@ -203,6 +258,7 @@ func serve(configPath string, log *slog.Logger) error {
 		ReadResults:         runnerd.OpenResultsFunc(cfg.StateDir),
 		MaxDiskMiB:          cfg.MaxDiskMiB,
 		Store:               store,
+		SessionStore:        store,
 		Recover:             recoverVMs,
 		Log:                 log,
 		ScheduleStore:       store,
@@ -373,6 +429,7 @@ func egressFactory(blocked []netip.Prefix, credsPath string, log *slog.Logger) f
 			Log:          log,
 			Meter:        ej.Meter,
 			Local:        ej.Local,
+			Activity:     ej.Activity,
 		}
 		for _, s := range h.Spec.MCP.Servers {
 			if s.URL != "" {
@@ -477,7 +534,7 @@ func brokerModel(byHost map[string]credentials.Credential, m *spec.Model) error 
 	case m.Credential != "":
 		return fmt.Errorf("credential %q is not for the model endpoint %s", m.Credential, host)
 	case scheme == "http":
-		return fmt.Errorf("plain-http model endpoint %s needs a credential configured with scheme http on the runner", host)
+		return fmt.Errorf("the model server %s is reached over http, and that needs a key the runner adds: give its connection a key on the Models page (any word will do if the server asks for none)", host)
 	}
 	byHost[host] = credentials.Credential{Name: "model", Hosts: []string{host}, Scheme: scheme, Port: port}
 	return nil

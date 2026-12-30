@@ -238,6 +238,7 @@ export async function schedulesView(ui) {
     ],
     rows: [],
     empty: "No schedule matches this list.",
+    none: "Nothing scheduled yet.",
     // A row is the agent: a click anywhere on it (not on its own links or
     // buttons) opens the agent's Runs tab, where the runs live.
     onRow: (s) => { location.hash = "#/agent/" + encodeURIComponent(s.harness) + "/runs"; },

@@ -9,7 +9,7 @@
 import { jobDot, problemItems, plainState, TERMINAL, why } from "./states.js";
 import { dot } from "./components.js";
 import { icon } from "./icons.js";
-import { NO_AGE, fmtCompact, fmtNumber, money } from "./format.js";
+import { NO_AGE, fmtCompact, fmtNumber, jobsKept, money, noRuns } from "./format.js";
 import { HOLDING, openSessions } from "./slots.js";
 
 const WHEN = [
@@ -156,7 +156,7 @@ export function computerActCard(deps) {
 export function deviceHomeView(deps, opts) {
   const { h, api, say, fail } = deps;
   const root = opts.root;
-  let jobs = [];
+  let jobs = [], jobsAnswer = null;
   let agents = [];
   const fmtWhen = deps.fmtWhen || ((s) => String(s || "").slice(0, 16));
   const box = h("div", { class: "info-box" },
@@ -185,7 +185,7 @@ export function deviceHomeView(deps, opts) {
       dot(h, jobDot(j.state)),
       h("div", { class: "home-wait-text" },
         h("a", { class: "home-wait-name", href: "#/agent/" + encodeURIComponent(j.harness) }, j.harness),
-        h("p", { class: "muted" }, plainState(j.state) + " since " + fmtWhen(j.started || j.created))),
+        h("p", { class: "muted" }, plainState(j.state, j.limit) + " since " + fmtWhen(j.started || j.created))),
       h("div", { class: "home-decide" },
         h("button", { class: "home-end", type: "button", onclick: () => endJob(j) }, "End")));
   }
@@ -198,7 +198,7 @@ export function deviceHomeView(deps, opts) {
     live.replaceChildren(
       h("div", { class: "card-head" }, h("h2", {}, "Waiting or running")),
       rows.length === 0
-        ? h("p", { class: "muted" }, "Nothing is running right now.")
+        ? h("p", { class: "muted" }, noRuns(jobsAnswer, "Nothing is running right now."))
         : h("div", { class: "home-wait-list" }, ...rows));
     const runs = jobs.slice()
       .sort((x, y) => String(y.started || y.created || "").localeCompare(String(x.started || x.created || "")))
@@ -207,23 +207,24 @@ export function deviceHomeView(deps, opts) {
       h("div", { class: "card-head" }, h("h2", {}, "Recent activity"),
         h("a", { class: "card-link", href: "#/runs" }, "All runs →")),
       runs.length === 0
-        ? h("p", { class: "muted" }, "No runs yet: the first one you start lands here.")
+        ? h("p", { class: "muted" }, noRuns(jobsAnswer, "No runs yet: the first one you start lands here."))
         : h("ul", { class: "home-recent-list" }, ...runs.map((j) => h("li", {},
           h("span", { class: "dot " + jobDot(j.state), "aria-hidden": "true" }),
           h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },
             j.harness || j.id),
           h("span", { class: "muted home-recent-detail" },
-            [j.runner, plainState(j.state)].filter(Boolean).join(" · ")),
+            [j.runner, plainState(j.state, j.limit)].filter(Boolean).join(" · ")),
           h("span", { class: "muted home-recent-time" }, fmtWhen(j.started || j.created))))));
   }
 
   async function load() {
     const [a, jb] = await Promise.allSettled([
       api("GET", "/api/agents"),
-      api("GET", "/api/jobs").catch(() => ({ jobs: [] })),
+      api("GET", "/api/jobs"),
     ]);
-    agents = (a.status === "fulfilled" && a.value && a.value.agents) || [];
-    jobs = (jb.status === "fulfilled" && jb.value && jb.value.jobs) || [];
+    // A read that failed says nothing: what it said last stays on the page.
+    if (a.status === "fulfilled") agents = (a.value && a.value.agents) || [];
+    if (jb.status === "fulfilled") { jobs = jobsKept(jobs, jb.value); jobsAnswer = jb.value; }
     draw();
   }
 
@@ -302,6 +303,27 @@ export function confirmBody(deps, o) {
       h("button", { type: "button", onclick: o.onBack }, "Back")));
 }
 
+// freeName is name, or the first name-2, name-3, … nobody has.
+export function freeName(name, taken) {
+  let free = name;
+  for (let i = 2; taken.has(free); i++) free = name.slice(0, 63 - String(i).length - 1).replace(/-+$/, "") + "-" + i;
+  return free;
+}
+
+// NOT_CHAT are the words in the names of models that do something else than
+// talk: a server at home lists its speech, picture and search models beside
+// the one an agent can work with.
+const NOT_CHAT = /(audio|tts|asr|whisper|speech|diari[sz]|aligner|embed|bge-|rerank|flux|image|video|diffusion|ocr|music|sfx|3d\b)/i;
+
+// firstModel is the model the box offers before anybody chose one: the one
+// the newest run used, or else the first that sounds like it can talk. The
+// first of the list alone once offered a newcomer a speech model.
+export function firstModel(models, jobs) {
+  const used = (jobs || []).slice().sort((a, b) => String(b.created).localeCompare(String(a.created)))
+    .map((j) => j.model).find((m) => models.includes(m));
+  return used || models.find((m) => !NOT_CHAT.test(m)) || models[0] || "";
+}
+
 export function homeView(deps, opts) {
   const { h, api, plural, openConfirm, go, say, fail } = deps;
   const root = opts.root;
@@ -318,7 +340,7 @@ export function homeView(deps, opts) {
   // What the three cards and the recent list read: the pending decisions,
   // the runs of today, and which runners are busy with one.
   let approvals = [];
-  let jobs = [];
+  let jobs = [], jobsAnswer = null;
   let runsToday = 0;
   let okToday = 0;
   let failToday = 0;
@@ -437,6 +459,9 @@ export function homeView(deps, opts) {
   // Start joins Edit details only once something can actually run: a button
   // that cannot do anything is not an offer, it is a trap.
   const actions = h("div", { class: "home-actions" }, edit);
+  // What is missing before an agent can start, on a line of its own: a chip
+  // holds a choice, and a whole sentence pressed into one runs into its edges.
+  const note = h("p", { class: "home-note" });
 
   // The hero is one panel, as the mockup has it: the question, the sentence
   // that explains it, and one bordered box holding the textarea, the choices
@@ -446,6 +471,7 @@ export function homeView(deps, opts) {
     box,
     h("div", { class: "home-box-sep", "aria-hidden": "true" }),
     chips,
+    note,
     actions);
   // The blocks stack with the mockup's 20px between them. The page container
   // (#view) already spaces its own children that way, but Home is wrapped in
@@ -478,14 +504,15 @@ export function homeView(deps, opts) {
       api("GET", "/api/runners"),
       api("GET", "/api/providers"),
       seeded ? Promise.resolve(seeded) : api("GET", "/api/agents"),
-      api("GET", "/api/approvals").catch(() => ({ approvals: [] })),
-      api("GET", "/api/jobs").catch(() => ({ jobs: [] })),
+      api("GET", "/api/approvals"),
+      api("GET", "/api/jobs"),
     ]);
     runnersFailed = r.status === "rejected";
     providersFailed = p.status === "rejected";
     agentsFailed = a.status === "rejected";
-    approvals = (ap.status === "fulfilled" && ap.value && ap.value.approvals) || [];
-    jobs = (jb.status === "fulfilled" && jb.value && jb.value.jobs) || [];
+    // A read that failed says nothing: what it said last stays on the page.
+    if (ap.status === "fulfilled") approvals = (ap.value && ap.value.approvals) || [];
+    if (jb.status === "fulfilled") { jobs = jobsKept(jobs, jb.value); jobsAnswer = jb.value; }
     readToday();
     // /api/runners answers with the list itself, not an object around it.
     const run = runnersFailed ? [] : r.value;
@@ -539,7 +566,7 @@ export function homeView(deps, opts) {
         // This one did not answer; the next may.
       }
     }
-    if (!models.includes(modelValue.name)) modelValue.name = models[0] || "";
+    if (!models.includes(modelValue.name)) modelValue.name = firstModel(models, jobs);
     drawModelList();
     drawChoices();
   }
@@ -554,8 +581,10 @@ export function homeView(deps, opts) {
         ? h("span", { class: "chip chip-runner" },
           h("span", { class: "chip-label" }, "Runs on"),
           h("span", { class: "muted" }, "the runners could not be read"))
-        : choice("runner", "Runs on", runnerSel, caret()),
-      choice("provider", "Model connection", provSel, caret()),
+        : runners.length ? choice("runner", "Runs on", runnerSel, caret()) : null,
+      // A choice with nothing in it is not offered; the line below says what
+      // to do about it.
+      providers.length ? choice("provider", "Model connection", provSel, caret()) : null,
       // The mockup's order in every chip: the label, the name, the host in
       // small muted words, and the caret last - the caret is the end of the
       // sentence, never a word in the middle of it.
@@ -563,9 +592,7 @@ export function homeView(deps, opts) {
         ? choice("model", "Model", modelBtn, modelPop,
           host ? h("span", { class: "chip-host muted" }, "on " + host) : null,
           ...modelExtras(), caret())
-        : h("span", { class: "chip chip-model" },
-          h("span", { class: "chip-label" }, "Model"),
-          ...modelHint()),
+        : null,
       choice("when", "When", whenBtn, whenPop, cronBox, caret()),
       // Home's agent gets no tools: the chip says so in plain words, like
       // every other chip value, and one press opens the form, where tools
@@ -578,7 +605,13 @@ export function homeView(deps, opts) {
       }, h("span", { class: "chip-label" }, "Tools"), h("span", { class: "chip-value" }, "none"), caret()),
     ];
     actions.replaceChildren(edit, ...(models.length > 0 ? [create] : []));
-    chips.replaceChildren(...blocks);
+    chips.replaceChildren(...blocks.filter(Boolean));
+    const missing = [
+      ...(!runnersFailed && !runners.length ? ["No runner is set up yet. ", h("a", { href: "#/runners" }, "Add one on the Runners page"), ". "] : []),
+      ...(models.length ? [] : modelHint()),
+    ];
+    note.hidden = !missing.length;
+    note.replaceChildren(...missing);
   }
 
   // cardHead is a card's header, as the mockup has it: the words in caps on
@@ -803,7 +836,7 @@ export function homeView(deps, opts) {
     recent.replaceChildren(
       cardHead("Recent activity", "#/runs", "All runs →"),
       rows.length === 0
-        ? h("p", { class: "muted" }, "No runs yet: the first one you start lands here.")
+        ? h("p", { class: "muted" }, noRuns(jobsAnswer, "No runs yet: the first one you start lands here."))
         : h("ul", { class: "home-recent-list" }, ...rows.map((j) => h("li", {},
           h("span", { class: "dot " + jobDot(j.state), "aria-hidden": "true" }),
           h("a", { href: "#/job/" + encodeURIComponent(j.runner) + "/" + encodeURIComponent(j.id) },
@@ -816,7 +849,7 @@ export function homeView(deps, opts) {
   // it ended, or the error that ended it.
   function recentDetail(j) {
     if (j.error) return j.error;
-    const bits = [j.runner, plainState(j.state)].filter(Boolean);
+    const bits = [j.runner, plainState(j.state, j.limit)].filter(Boolean);
     if (j.usage && j.usage.tokens > 0) bits.push(j.usage.tokens >= 1000
       ? Math.round(j.usage.tokens / 1000) + "k tokens"
       : j.usage.tokens + " tokens");
@@ -843,17 +876,18 @@ export function homeView(deps, opts) {
   function modelHint() {
     const form = h("a", { href: "#/new" }, "write the agent in the form");
     if (providersFailed) {
-      return ["The model connections could not be read, so no model can be chosen. "
-        + "The settings page says what is wrong with them."];
+      return ["The model connections could not be read, so no model can be chosen. ",
+        h("a", { href: "#/models" }, "The Models page"), " says what is wrong with them."];
     }
     if (providers.length === 0) {
-      return ["No model connection is set up yet. Add one under Settings, or ", form, " instead."];
+      return ["No model connection is set up yet. ", h("a", { href: "#/models" }, "Add one on the Models page"), ", or ", form, "."];
     }
     if (providers.length > 1) {
-      return ["This connection did not list its models, so nothing can be chosen. Pick ",
-        h("em", {}, "another connection"), " above, or ", form, " instead."];
+      return ["This connection did not list its models, so none can be chosen. Pick ",
+        h("em", {}, "another connection"), " above, or ", form, "."];
     }
-    return ["This connection did not list its models, so nothing can be chosen. ", form, " instead."];
+    return ["This connection did not list its models, so none can be chosen. ",
+      h("a", { href: "#/models" }, "Check it on the Models page"), ", or ", form, "."];
   }
 
   function chosenProvider() {
@@ -880,12 +914,12 @@ export function homeView(deps, opts) {
     }
     const picked = byName[runnerSel.value];
     if (!picked) {
-      say("No runner answers, so nothing can start. Add one under Settings.", true);
+      say("No runner answers, so nothing can start. Add one on the Runners page.", true);
       return;
     }
     const provider = chosenProvider();
     if (!provider) {
-      say("Add a model connection under Settings first, then come back here.", true);
+      say("Add a model connection on the Models page first, then come back here.", true);
       return;
     }
     const model = modelValue.name.trim();
@@ -902,12 +936,10 @@ export function homeView(deps, opts) {
       cron: cronBox.value,
     });
     // The name comes from the first words, so two similar sentences collide.
-    // Overwriting an agent nobody is looking at is not a fair trade.
-    if (names.has(doc.metadata.name)) {
-      say("An agent called " + doc.metadata.name + " already exists. Change the first words " +
-        "of the sentence, or open the form and name it yourself.", true);
-      return;
-    }
+    // Overwriting an agent nobody is looking at is not a fair trade, and
+    // sending the person back to reword the sentence is none either: the next
+    // free number does, and the question below shows the name.
+    doc.metadata.name = freeName(doc.metadata.name, names);
     busy = true;
     let enc;
     try {
@@ -939,8 +971,10 @@ export function homeView(deps, opts) {
   }
 
   // The library is saved with PUT: the harness names itself in its metadata.
+  // replaces "" says it is a new one: an agent of that name made meanwhile,
+  // in another tab or by the CLI, is refused instead of written over.
   async function save(yaml) {
-    await api("PUT", "/api/harnesses", { yaml });
+    await api("PUT", "/api/harnesses", { yaml, replaces: "" });
   }
 
   async function saveAndRun(yaml, c, picked) {

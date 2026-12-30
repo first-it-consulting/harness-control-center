@@ -151,6 +151,37 @@ func (a Agent) Install(ctx context.Context, restart bool) (bool, error) {
 	return false, err
 }
 
+// InstalledProgram is the program the agent's definition on disk starts, or
+// "" when there is none (or none that can be read): what an Install would
+// replace.
+func (a Agent) InstalledProgram() string {
+	data, err := os.ReadFile(a.Plist)
+	if err != nil {
+		return ""
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	key := ""
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || (se.Name.Local != "key" && se.Name.Local != "string") {
+			continue
+		}
+		var v string
+		if err := dec.DecodeElement(&v, &se); err != nil {
+			return ""
+		}
+		if se.Name.Local == "key" {
+			key = v
+		} else if key == "ProgramArguments" {
+			return v // the first argument is the program
+		}
+	}
+}
+
 // Running reports whether launchd has the agent loaded.
 func (a Agent) Running(ctx context.Context) bool {
 	return a.Launchctl(ctx, "print", a.target()) == nil

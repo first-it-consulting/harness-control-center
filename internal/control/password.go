@@ -302,6 +302,8 @@ func (s *Server) signin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Warn("sign-in refused: wrong password", "ip", ip)
+		s.recordSignIn(false)
+		setTold(w)
 		writeError(w, http.StatusUnauthorized, errString("wrong password"))
 		return
 	}
@@ -314,6 +316,8 @@ func (s *Server) signin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("signed in", "stay", req.Stay)
+	s.recordSignIn(true)
+	setTold(w)
 	writeJSON(w, http.StatusOK, sessionOut{Session: id, ExpiresAt: exp})
 }
 
@@ -397,6 +401,7 @@ func (s *Server) setPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("password set")
+	setKind(w, "settings")
 	writeJSON(w, http.StatusOK, map[string]string{})
 }
 

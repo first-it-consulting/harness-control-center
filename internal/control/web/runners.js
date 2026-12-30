@@ -12,9 +12,10 @@
 import { ask, askChoice } from "./ask.js";
 import { card, dot, listTable, pageHead, pageMeta, pill, rowMenu, statRow, tabs, watchTabsFade } from "./components.js";
 import { fmtTime, harnessLabel, listTime, listTimeTip, relTime } from "./format.js";
-import { arrangeRunners, localParts } from "./local.js";
+import { arrangeRunners, localParts, setupLocal } from "./local.js";
 import { settingsCards } from "./settings.js";
 import { plainState } from "./states.js";
+import { socketPathProblem, sshAddressProblem } from "./textrules.js";
 import { mirrorText, toolCacheCard } from "./toolcache.js";
 
 const dialog = document.getElementById("dialog");
@@ -39,26 +40,51 @@ function imageList(st) {
 // a function that reads them back. The page passes its h() and the ssh
 // aliases it knows: the fields are built outside a view, so they cannot
 // close over one, and the runner's own page loads the aliases itself.
+// RUNNER_NAME_RE mirrors the runner-name rule the server accepts: lowercase
+// letters, digits and inner hyphens, like a host label.
+const RUNNER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
 export function runnerFields(h, ref, hosts) {
-  const name = h("input", { required: true, placeholder: "build-box", pattern: "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?" });
+  const name = h("input", { required: true, placeholder: "build-box", autocomplete: "off" });
+  const nameErr = h("p", { class: "field-error", hidden: true });
   const kind = h("select", {}, h("option", { value: "ssh" }, "over ssh"), h("option", { value: "socket" }, "on this computer"));
   // Over ssh, a host from your ssh configuration, or any other you type.
   const other = ""; // no ssh alias is empty
   const host = h("select", {}, ...(hosts || []).map((v) => h("option", { value: v }, v)), h("option", { value: other }, "Other host…"));
   const where = h("input", { autocomplete: "off" });
+  const whereErr = h("p", { class: "field-error", hidden: true });
   const sync = () => {
     const ssh = kind.value === "ssh";
     host.hidden = !ssh || (hosts || []).length === 0;
     where.hidden = ssh && !host.hidden && host.value !== other;
-    where.required = !where.hidden;
     where.placeholder = ssh ? "ssh host, e.g. user@10.0.0.5" : "/run/hcc/runner.sock";
   };
+  // A hidden field must not hold the form hostage: the address only counts
+  // while it is shown (a chosen ssh alias fills it in invisibly).
+  const nameMsg = () => (name.value.trim() === "" ? "Enter a name."
+    : RUNNER_NAME_RE.test(name.value) ? null : "Use lowercase letters, digits and hyphens (not at the ends).");
+  const whereMsg = () => (where.hidden ? null : where.value.trim() === "" ? "Say where to reach it."
+    : (kind.value === "ssh" ? sshAddressProblem : socketPathProblem)(where.value) || null);
+  const show = (el, err, msg) => {
+    if (msg) { err.hidden = false; err.textContent = msg; el.classList.add("invalid"); }
+    else { err.hidden = true; el.classList.remove("invalid"); }
+  };
+  // A field speaks up once it was typed in, or when the form is sent: a
+  // dialog that opens in red scolds for what nobody did yet.
+  const touched = new Set();
+  const checkAll = (all) => {
+    if (all === true) { touched.add(name); touched.add(where); }
+    show(name, nameErr, touched.has(name) ? nameMsg() : null);
+    show(where, whereErr, touched.has(where) ? whereMsg() : null);
+    return !nameMsg() && !whereMsg();
+  };
+  for (const el of [name, where]) el.addEventListener("input", () => { touched.add(el); checkAll(); });
   kind.addEventListener("change", () => {
     where.value = kind.value === "socket" ? "/run/hcc/runner.sock" : "";
-    sync();
+    sync(); checkAll();
   });
   host.addEventListener("change", () => {
-    sync();
+    sync(); checkAll();
     if (!where.hidden) where.focus();
   });
   if (ref) {
@@ -72,12 +98,20 @@ export function runnerFields(h, ref, hosts) {
   sync();
   const read = () => {
     const out = { name: name.value };
-    out[kind.value] = kind.value === "ssh" && !host.hidden && host.value !== other ? host.value : where.value;
+    out[kind.value] = kind.value === "ssh" && !host.hidden && host.value !== other ? host.value : where.value.trim();
     // Kept as it was: the UI does not show it.
     if (kind.value === "ssh" && ref && ref.remoteSocket) out.remoteSocket = ref.remoteSocket;
     return out;
   };
-  return { labels: [h("label", {}, "Name", name), h("label", {}, "Reached", kind), h("label", {}, "Address", host, where)], read };
+  return {
+    labels: [h("label", {}, "Name", name, nameErr), h("label", {}, "Reached", kind),
+      h("label", {}, "Address", host, where, whereErr)],
+    read,
+    ok: () => checkAll(true),
+    // clean: nothing on the form is marked. The button waits for that; what
+    // is still empty is said when it is pressed.
+    clean: () => nameErr.hidden && whereErr.hidden,
+  };
 }
 
 // Host aliases from ~/.ssh/config, loaded with the runners page.
@@ -93,8 +127,9 @@ const stateOf = (statuses, ref) => ({ ref, st: (statuses.get(ref.name) || {}).st
 // that was stopped, or the two quiet words while the page is still asking.
 function problemOf(s) {
   if (!s.v) return ["checking…", "mute"];
-  if (s.ref.installing) return ["installing…", "mute"];
-  if (!s.st) return ["not answering", "bad"];
+  // An update leaves the old runner at work until its last step, so only one
+  // that does not answer is described by the install alone.
+  if (!s.st) return s.ref.installing ? ["installing…", "mute"] : ["not answering", "bad"];
   // A stopped runner wears the red, not the mute grey: it was stopped by
   // a decision, and the decision is still in force until someone undoes
   // it. The words name the decision ("stopped by Stop all"), so the pill
@@ -113,8 +148,8 @@ function problemOf(s) {
 
 const dotOf = (s) => {
   const p = problemOf(s);
-  if (!s.v || s.ref.installing) return "n";
-  if (!s.st) return "r";
+  if (!s.v) return "n";
+  if (!s.st) return s.ref.installing ? "n" : "r";
   if (s.st.killed) return "r";
   if (p) return "y";
   return "g";
@@ -125,8 +160,7 @@ const dotOf = (s) => {
 // stopped by a person and is not a problem.
 const isProblem = (s) => {
   if (!s.v) return false;
-  if (s.ref.installing) return false;
-  if (!s.st) return true;
+  if (!s.st) return !s.ref.installing;
   return s.st.queued > 0 || (Boolean(s.st.maxConcurrent) && s.st.running >= s.st.maxConcurrent);
 };
 
@@ -137,8 +171,7 @@ const isProblem = (s) => {
 // rank.
 const sev = (s) => {
   if (!s.v) return 9; // still being asked: nowhere near the top
-  if (s.ref.installing) return 3;
-  if (!s.st) return 0;
+  if (!s.st) return s.ref.installing ? 3 : 0;
   if (s.st.killed) return 2;
   if (s.st.queued > 0 || (Boolean(s.st.maxConcurrent) && s.st.running >= s.st.maxConcurrent)) return 1;
   return 4;
@@ -309,8 +342,7 @@ async function updateLocal(ui, r, after) {
   }
   if (!(await ask("Update the runner on this Mac to " + r.localUpdate + "? It restarts; its jobs history, schedules and settings stay."))) return;
   try {
-    await api("POST", "/api/local/setup");
-    say("Updating the runner on this Mac…");
+    if (await setupLocal(api, true)) say("Updating the runner on this Mac…");
   } catch (err) {
     fail(err);
   }
@@ -403,6 +435,46 @@ function pathForInstall(r) {
   return "/api/runners/" + encodeURIComponent(r.name) + "/install";
 }
 
+// followAttempt asks how an update is doing until it has ended, however long
+// that takes: a new image is minutes of work, and giving up on it called an
+// update failed that was going well. Only silence ends the wait - five minutes
+// in which the Control Center itself did not answer. Returns null or the error.
+export async function followAttempt(ask, { onStep, wait = 2000, silence = 150 } = {}) {
+  let quiet = 0;
+  for (;;) {
+    await new Promise((res) => setTimeout(res, wait));
+    let st;
+    try {
+      st = await ask();
+      quiet = 0;
+    } catch (err) {
+      if (err && err.status === 404) {
+        return new Error("the Control Center was started again and no longer knows how the update went; look at the version");
+      }
+      if (++quiet >= silence) return new Error("the Control Center has not answered for five minutes; the update may still be going on");
+      continue;
+    }
+    if (!st) continue;
+    if (st.error) return new Error(st.error);
+    if (!st.running) return null;
+    const log = st.log || [];
+    if (onStep && log.length) onStep(log[log.length - 1]);
+  }
+}
+
+// shortStep is the installer's line, short enough to stand beside a version.
+export function shortStep(line) {
+  const s = String(line || "").replace(/^[=\s]+/, "").trim();
+  return s.length > 44 ? s.slice(0, 43).trimEnd() + "…" : s;
+}
+
+// upd is this tab's memory of the updates it follows: name → { phase:
+// "updating" | "done" | "failed", reason }. The Control Center knows an update
+// is running - the ref wears installing while one does - but the list does not
+// carry how one ended. It outlives the page, so an update that is followed
+// already is not followed twice when the person comes back to the list.
+const upd = new Map();
+
 // runnersView renders the Runners list. deps come in as ui:
 // { h, api, say, fail, show, set, badge, every, updateTo, hasUpdateButton,
 //   deviceName }.
@@ -489,11 +561,6 @@ export async function runnersView(ui) {
     return updateTo(v) || v.localUpdate;
   };
 
-  // The pill's own memory of the updates this page started. The Control
-  // Center knows an update is running - the ref wears installing while one
-  // does - but a failed attempt leaves no record there, so the failure is
-  // the page's own news until the next attempt answers.
-  const upd = new Map(); // name → { phase: "updating" | "done" | "failed", reason }
   const phaseOf = (s) => {
     if (s.ref.installing) return "updating";
     const m = upd.get(s.ref.name);
@@ -501,26 +568,57 @@ export async function runnersView(ui) {
   };
 
   // Follows one attempt to its answer: the ssh install keeps its own state
-  // (whether it runs, and the error it ends with), the Mac's own runner its
-  // setup. Five minutes of not answering before the pill gives up.
-  const followUpdate = async (name, local) => {
-    for (let i = 0; i < 150; i++) {
-      await new Promise((res) => setTimeout(res, 2000));
-      try {
-        if (local) {
-          const l = await api("GET", "/api/local");
-          if (l && l.setup && !l.setup.running) return null;
-        } else {
-          const st = await api("GET", "/api/runners/" + encodeURIComponent(name) + "/install");
-          if (st && st.error) return new Error(st.error);
-          if (st && !st.running) return null;
-        }
-      } catch {
-        // The runner restarting, or a call failing while it does: keep
-        // waiting for the attempt to answer.
-      }
+  // (whether it runs, its log and the error it ends with), the Mac's own
+  // runner its setup.
+  const followUpdate = (name, local) => followAttempt(async () => {
+    if (local) {
+      const l = await api("GET", "/api/local");
+      return l && l.setup ? l.setup : null;
     }
-    return new Error("the update did not answer within five minutes");
+    return api("GET", "/api/runners/" + encodeURIComponent(name) + "/install");
+  }, {
+    onStep: (step) => {
+      const m = upd.get(name);
+      if (!m || m.phase !== "updating" || m.step === step) return;
+      m.step = step;
+      paint();
+    },
+  });
+
+  // stillOld is the error of an update after which the runner answers with
+  // another version than the one it was to get; null when it is right or when
+  // the runner cannot be asked yet.
+  const stillOld = async (name, up) => {
+    let now = "";
+    for (let i = 0; i < 5; i++) {
+      try {
+        const hit = await api("GET", "/api/runners/" + encodeURIComponent(name));
+        now = (hit && hit.status && hit.status.version) || "";
+      } catch { now = ""; }
+      if (now === up) return null;
+      await new Promise((res) => setTimeout(res, 2000)); // it has just been restarted
+    }
+    return now ? new Error("the update ended, but " + name + " still runs " + now) : null;
+  };
+
+  // runsAlready says whether the runner itself is being installed or updated
+  // now. The update of one image is another thing: it brings no new runner.
+  const runsAlready = async (name) => {
+    const st = await api("GET", "/api/runners/" + encodeURIComponent(name) + "/install").catch(() => null);
+    return Boolean(st && st.running && !st.image);
+  };
+
+  // adopt follows an update this tab did not start: one from before the page
+  // was opened again, or from another window. Without it nobody hears how it
+  // ended.
+  const adopt = async (ref) => {
+    const name = ref.name;
+    upd.set(name, { phase: "updating", reason: "" });
+    const to = installable && installable.version;
+    const up = to && to !== "unknown" ? to : "";
+    let err = await followUpdate(name, false);
+    if (!err && up) err = await stillOld(name, up);
+    ended(name, up, err);
   };
 
   // The pill's click: the same two endpoints the runner page's update takes,
@@ -547,12 +645,18 @@ export async function runnersView(ui) {
     paint();
     let err = null;
     try {
-      if (local) await api("POST", "/api/local/setup");
+      if (local) {
+        if (!(await setupLocal(api, true))) { upd.delete(name); paint(); return; }
+      }
       else await api("POST", pathForInstall(r), { target: st ? st.target : "server:" + name, confirmed: true });
     } catch (e) {
-      err = e;
+      // Refused because one is running already is not a failed update: it is
+      // the update the person wants, so it is followed.
+      err = !local && (await runsAlready(name)) ? null : e;
     }
     if (!err) err = await followUpdate(name, local);
+    // It ended without an error; what the runner says it is now is the proof.
+    if (!err && !local) err = await stillOld(name, up);
     if (err && needsSudoPassword(err.message)) {
       // The host's sudo wants a password this list cannot ask for. The
       // attempt hands itself to the runner page's dialog, which has the
@@ -562,12 +666,17 @@ export async function runnersView(ui) {
       installRunner(ui, r, up, load);
       return;
     }
+    ended(name, up, err);
+  };
+
+  // ended says how an attempt went, on the pill and in a notice.
+  const ended = (name, up, err) => {
     if (err) {
-      upd.set(name, { phase: "failed", reason: (err && err.message) || String(err) });
-      say("Update of " + name + " failed: " + ((err && err.message) || err));
+      upd.set(name, { phase: "failed", reason: err.message || String(err) });
+      say("Update of " + name + " failed: " + (err.message || err));
     } else {
       upd.set(name, { phase: "done", reason: "" });
-      say("Updated " + name + " to " + up + ".");
+      say("Updated " + name + (up ? " to " + up : "") + ".");
     }
     paint();
     load();
@@ -612,10 +721,11 @@ export async function runnersView(ui) {
     const phase = phaseOf(s);
     const name = s.ref.name;
     if (phase === "updating") {
+      const step = (upd.get(name) || {}).step || (s.ref.installing && s.ref.installing.step) || "";
       return h("button", {
         class: "risk medium update-pill pill-hit", type: "button", disabled: true,
-        title: "Updating " + name + "…",
-      }, h("span", { class: "spin", "aria-hidden": "true" }), " updating…");
+        title: "Updating " + name + ": " + (step || "starting") + ". An image that is built anew takes ten minutes or more.",
+      }, h("span", { class: "spin", "aria-hidden": "true" }), " updating…" + (step ? " " + shortStep(step) : ""));
     }
     if (phase === "done") return null;
     if (phase === "failed") {
@@ -716,9 +826,10 @@ export async function runnersView(ui) {
         render: (s) => {
           // A finished update wears nothing from the moment it finishes; the
           // memory goes once the runner answers with the new version and
-          // there is no update left to wear.
+          // there is no update left to wear. A failure goes with it: there
+          // is nothing left to try again.
           const m = upd.get(s.ref.name);
-          if (m && m.phase === "done" && !updOf(s)) upd.delete(s.ref.name);
+          if (m && m.phase !== "updating" && s.st && !updOf(s)) upd.delete(s.ref.name);
           const up = updOf(s);
           const v = s.st && s.st.version;
           // An empty cell wears the em dash in the cell's own font, as
@@ -744,6 +855,7 @@ export async function runnersView(ui) {
     rows: [],
     onRow: (s) => { location.hash = "#/runner/" + encodeURIComponent(s.ref.name); },
     empty: "No runner matches this list.",
+    none: "No runners yet.",
   });
 
   show(
@@ -816,6 +928,11 @@ export async function runnersView(ui) {
     const parts = local && localParts({ h, api, fail, say, remote: deviceName !== null }, local, load);
     const arranged = arrangeRunners(runners, local, parts && parts.ready);
     allRefs = arranged.runners;
+    if (!deviceName) {
+      for (const ref of allRefs) {
+        if (ref.installing && ref.ssh && (upd.get(ref.name) || {}).phase !== "updating") adopt(ref);
+      }
+    }
     // Follow a running setup step by step; stop when the page is gone.
     if (parts && parts.running) setTimeout(() => load(), 1000);
     set(setupSlot, arranged.setup && h("div", { class: "card local" }, h("h3", {}, "This Mac"), ...parts.body));
@@ -835,8 +952,10 @@ export async function runnersView(ui) {
 function openAddDialog(ui, after) {
   const { h, api, say, fail, set } = ui;
   const fields = runnerFields(h, null, sshHosts);
+  const submit = h("button", { class: "primary" }, "Add runner");
   const form = h("form", { class: "form-stack", onsubmit: async (ev) => {
     ev.preventDefault();
+    if (!fields.ok()) return; // a bad name or address never reaches the server
     const ref = fields.read();
     try {
       await api("POST", "/api/runners", ref);
@@ -850,8 +969,10 @@ function openAddDialog(ui, after) {
     h("h2", {}, "Add a runner"),
     h("p", { class: "muted" }, "Over ssh, your own ssh configuration and keys are used. If a server is unreachable, its row can install the runner for you, and when a newer version is available, update it."),
     ...fields.labels,
-    h("div", { class: "actions" }, h("button", { class: "primary" }, "Add runner"),
+    h("div", { class: "actions" }, submit,
       h("button", { type: "button", onclick: () => dialog.close() }, "Cancel")));
+  // Save is dead while a field is bad, and wakes the moment it is fixed.
+  form.addEventListener("input", () => { submit.disabled = !fields.clean(); });
   set(dialog, form);
   dialog.showModal();
 }
@@ -863,8 +984,10 @@ function openAddDialog(ui, after) {
 let installable = null;
 
 // updateTo is the version r's runner can be updated to, if it runs another.
-export function updateTo(r) {
-  const v = installable && installable.version;
+// available is the version read for this page; the runners page keeps its
+// own in installable, while the agent page passes the answer it just read.
+export function updateTo(r, available = installable) {
+  const v = available && available.version;
   return r.ssh && r.status && v && v !== "unknown" && r.status.version !== v ? v : "";
 }
 
@@ -874,8 +997,8 @@ export function updateTo(r) {
 // show sends its reader looking for something that is not there. It is a
 // function and not a value because installable and the runner's own version
 // both arrive after the page is built.
-export function hasUpdateButton(r) {
-  return !r.installing && !!(updateTo(r) || r.localUpdate);
+export function hasUpdateButton(r, available = installable) {
+  return !r.installing && !!(updateTo(r, available) || r.localUpdate);
 }
 
 // DOWN is what the runner page says when the runner does not answer. It is a
@@ -948,7 +1071,12 @@ export async function runnerView(ui, name, tab0) {
   try {
     r = await api("GET", path);
   } catch (err) {
-    fail(err);
+    if (err && err.status === 401) return; // the page already says so
+    const none = err && err.status === 404;
+    show(h("div", { class: "empty" },
+      h("h1", {}, none ? "No runner named " : "This runner cannot be read: ", h("code", {}, name)),
+      h("p", { class: "muted" }, none ? "There is no runner with that name here." : String((err && err.message) || err)),
+      h("a", { class: "button primary", href: "#/runners" }, "All runners")));
     return;
   }
 
@@ -1016,9 +1144,11 @@ export async function runnerView(ui, name, tab0) {
   // typed. The actions and the plugins follow the runner.
   const fields = runnerFields(h, r, hosts);
   const connProblem = h("div", {});
+  const saveBtn = h("button", { class: "primary" }, "Save");
   const connection = card(h, "Connection",
     h("form", { onsubmit: async (ev) => {
       ev.preventDefault();
+      if (!fields.ok()) return; // a bad name or address never reaches the server
       set(connProblem);
       const ref = fields.read();
       try {
@@ -1029,14 +1159,16 @@ export async function runnerView(ui, name, tab0) {
       } catch (err) {
         set(connProblem, h("div", { class: "error-box" }, err.message));
       }
-    } },
+    }, oninput: () => { saveBtn.disabled = !fields.clean(); } },
       h("p", { class: "muted" }, "How this Control Center reaches the runner. Agents address a runner by its target (" +
         (r.status ? r.status.target : "set when it was installed") + "), which stays the same."),
       h("div", { class: "form-stack" }, ...fields.labels),
       connProblem,
-      h("div", { class: "actions" }, h("button", { class: "primary" }, "Save"))));
+      h("div", { class: "actions" }, saveBtn)));
   const pluginsSlot = h("div", {});
-  panels.overview.replaceChildren(connection, pluginsSlot);
+  // How the Control Center reaches a runner is changed on the computer: the
+  // listener refuses the write, so a paired device gets no form for it.
+  panels.overview.replaceChildren(...(deviceName ? [] : [connection]), pluginsSlot);
   panels.images.replaceChildren(h("div", {}));
 
   const loadSettings = () => {
@@ -1096,7 +1228,7 @@ export async function runnerView(ui, name, tab0) {
           h("span", {}, runLink(j), h("small", {},
             // The Runs page's words: the state as the table says it, the
             // error when there is one, and how long the run took.
-            plainState(j.state) + (j.error ? ": " + j.error : "") + " · " +
+            plainState(j.state, j.limit) + (j.error && j.error !== "stopped" ? ": " + j.error : "") + " · " +
             fmtDuration(j.started, j.finished))))),
         h("p", {}, h("a", { href: "#/runs/" + encodeURIComponent(r.name) }, "All runs on this runner"))));
     set(panels.runs, h("div", { class: "card" },
@@ -1207,6 +1339,9 @@ export async function runnerView(ui, name, tab0) {
   // lists wear them.
   const menuItems = (st) => {
     const items = [];
+    // An ssh host without a runner, or with an install under way: the same
+    // rows as on the list, so this page is no dead end for it.
+    items.push(...runnerActionItems({ ...ui, updateTo, hasUpdateButton }, r, false, reload).filter((it) => it.label === "Install Runner" || it.label === "Show progress"));
     if (st && !st.killed && st.running + st.queued > 0) {
       items.push({
         label: "Stop all jobs", icon: "stop",

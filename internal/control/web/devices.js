@@ -1,6 +1,8 @@
 import { ask } from "./ask.js";
 import { card, listTable, pageHeader, tabs } from "./components.js";
 import { fmtWhen } from "./format.js";
+import { liveText, numBox } from "./numbox.js";
+import { listenNamesProblem } from "./textrules.js";
 // "Reach from other devices" (ADR-0024): the remote listener switch,
 // the pairing code with its QR, and the list of paired devices. Only
 // the loopback page ever shows this; the phone reaches the pairing page
@@ -205,10 +207,9 @@ function render(ui, root, head, st, active) {
   hostSel.value = split.host && hostChoices.some((c) => c.value === split.host)
     ? split.host : (ownIP || hostChoices[0].value);
 
-  const port = h("input", {
-    type: "number", min: "1", max: "65535", step: "1",
-    value: split.port || "7443", "aria-label": "Port", size: 6,
-  });
+  const saveBtn = h("button", { class: "primary", onclick: () => save() }, st.running ? "Save and restart" : "Save");
+  const port = numBox(h, { min: 1, max: 65535 }, split.port || "7443", { "aria-label": "Port", size: 6 },
+    (ok) => { saveBtn.disabled = !ok; });
 
   // Other names: the chips ARE the list. The field is only for adding - a
   // name lands in a chip on a comma, Enter or blur and the field empties,
@@ -224,7 +225,11 @@ function render(ui, root, head, st, active) {
     names = names.filter((x) => x !== n);
     paintChips();
   })));
+  // A name that is none stays in the field with its reason; it becomes no
+  // chip, and Save does not go past it.
+  const namesOk = liveText(h, namesInput, listenNamesProblem);
   const commitNames = () => {
+    if (!namesOk.ok()) return;
     for (const n of parseNames(namesInput.value)) if (!names.includes(n)) names.push(n);
     namesInput.value = "";
     paintChips();
@@ -241,7 +246,7 @@ function render(ui, root, head, st, active) {
   // config and only stops the listener, so turning it back on comes up on
   // the same address and port instead of the defaults.
   const payload = (wantOff) => ({
-    listen: buildListen(hostSel.value, port.value),
+    listen: buildListen(hostSel.value, String(port.value())),
     hosts: uniq(names.concat(parseNames(namesInput.value))),
     certFile: cert.value.trim(),
     keyFile: key.value.trim(),
@@ -250,6 +255,9 @@ function render(ui, root, head, st, active) {
   // One PUT, one notice, one redraw: Save and the switch both go through
   // it, so neither can forget the word that says what happened.
   const put = async (body) => {
+    if (!port.ok()) throw new Error("The port: " + port.problem() + ".");
+    if (!namesOk.ok()) throw new Error("The other names: " + namesOk.problem() + ".");
+    if ((cert.value.trim() === "") !== (key.value.trim() === "")) throw new Error("Your own certificate needs both files: the certificate and its key.");
     const next = await api("PUT", "/api/remote", body);
     say(next.running ? "The remote listener is up." : "Remote access is off.");
     render(ui, root, head, next, active);
@@ -289,7 +297,7 @@ function render(ui, root, head, st, active) {
         // Row 1: Host | Port | Names. Row 2: cert | key.
         h("div", { class: "remote-row r3" },
           h("label", {}, "Host ", hostSel),
-          h("label", {}, "Port ", port),
+          h("label", {}, "Port ", port.el, port.err),
           h("div", { class: "remote-names" },
             // The listen address and this Mac's <hostname>.local answer and
             // are named on the certificate without being typed, so the hover
@@ -301,7 +309,7 @@ function render(ui, root, head, st, active) {
           h("label", {}, "Your own certificate (leave empty to get one from the Control Center) ", cert),
           h("label", {}, "Its key ", key))),
       h("div", { class: "actions" },
-        h("button", { class: "primary", onclick: save }, st.running ? "Save and restart" : "Save"))),
+        saveBtn)),
     st.running && st.ownCA ? card(h, "The certificate a phone must trust",
       h("p", {}, "Fingerprint: ", h("code", {}, st.fingerprint)),
       h("p", { class: "muted" }, "The pairing page offers the certificate for download. Check the fingerprint against this screen on the phone before trusting it."),

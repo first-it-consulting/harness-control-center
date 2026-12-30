@@ -12,9 +12,11 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
@@ -47,6 +49,7 @@ import (
 //	GET  /v1/approvals          requests waiting for a human's decision
 //	POST /v1/approvals/{id}     decide: {"approve": true|false}
 //	GET  /v1/events[?job=ID]    NDJSON event stream
+//	GET  /v1/activity[?after=N&boot=ID]  the runner's own events (ADR-0034)
 //	POST /v1/kill               kill switch
 //	POST /v1/resume             accept jobs again
 //	GET  /v1/plugins            installed plugins and their activity
@@ -105,8 +108,10 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/tools/available", s.toolsAvailable)
 	mux.HandleFunc("POST /v1/mcp/probe", s.mcpProbe)
 	mux.HandleFunc("GET /v1/events", s.events)
+	mux.HandleFunc("GET /v1/activity", s.activity)
 	mux.HandleFunc("POST /v1/harness-update", s.harnessUpdate)
 	mux.HandleFunc("GET /v1/images/{image}/kept", s.keptImages)
+	mux.HandleFunc("DELETE /v1/images/{image}", s.removeImage)
 	mux.HandleFunc("GET /v1/images/{image}/hold", s.imageHold)
 	mux.HandleFunc("POST /v1/images/{image}/hold", s.holdImage)
 	mux.HandleFunc("DELETE /v1/images/{image}/hold", s.releaseImage)
@@ -587,6 +592,92 @@ func (s *Server) results(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+j.ID+`.tar"`)
 	_, _ = io.Copy(w, f)
 }
+
+// activityStreams counts the open /v1/activity handlers; a test uses it
+// to prove a reader that goes away leaves nothing behind.
+var activityStreams atomic.Int64
+
+// activity streams the runner's own events as NDJSON (ADR-0034 phase
+// 2). The first line names the lifetime {"boot","newest"}; events
+// follow from ?after. A boot that differs from the runner's means the
+// reader's cursor is from a past lifetime and the answer comes from the
+// start; with the boot it knows, an after beyond the newest simply
+// waits. Batches hold at most 500 events and the handler reads on until
+// a batch comes back empty before waiting, so a full batch never stalls
+// a quiet ring. Each batch gets its own write deadline; a reader that
+// goes away ends the handler at once, and the stream never renews the
+// contact lease beyond the one call every request already makes.
+func (s *Server) activity(w http.ResponseWriter, req *http.Request) {
+	q := req.URL.Query()
+	var after uint64
+	if a := q.Get("after"); a != "" {
+		var err error
+		if after, err = strconv.ParseUint(a, 10, 64); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("after must be a number"))
+			return
+		}
+	}
+	boot := q.Get("boot")
+	if boot != "" && !activityBootQuery.MatchString(boot) {
+		writeError(w, http.StatusBadRequest, errors.New("boot must be a boot id"))
+		return
+	}
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	if err := rc.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return
+	}
+	if err := enc.Encode(map[string]any{"boot": s.r.ActivityBoot(), "newest": s.r.ActivityNewest()}); err != nil {
+		return // the reader is gone
+	}
+	if err := rc.Flush(); err != nil {
+		_ = rc.SetWriteDeadline(time.Time{})
+		return // the bytes would not go out
+	}
+	_ = rc.SetWriteDeadline(time.Time{})
+	if boot != "" && boot != s.r.ActivityBoot() {
+		after = 0 // the cursor is from a past lifetime: from the start
+	}
+	activityStreams.Add(1)
+	defer activityStreams.Add(-1)
+	for {
+		events, wake := s.r.ActivityAfter(after, 500)
+		if len(events) > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			var err error
+			for _, e := range events {
+				if err = enc.Encode(e); err != nil {
+					_ = rc.SetWriteDeadline(time.Time{})
+					return // the reader is gone
+				}
+			}
+			// The flush is inside the deadline: Encode only fills the
+			// server's buffer, so a reader that is connected but never
+			// reads must be cut off here, not stand in front of the
+			// handler forever - through Shutdown too.
+			err = rc.Flush()
+			_ = rc.SetWriteDeadline(time.Time{})
+			if err != nil {
+				return
+			}
+			after = events[len(events)-1].Seq
+			if len(events) == 500 {
+				continue // a full batch: read on until one comes back empty
+			}
+		}
+		select {
+		case <-req.Context().Done():
+			return
+		case <-s.r.ActivityStop():
+			return
+		case <-wake:
+		}
+	}
+}
+
+var activityBootQuery = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 // events streams events as NDJSON. With ?job=ID it first replays that
 // job's events so far, then streams the rest, and ends once the job is

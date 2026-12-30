@@ -38,10 +38,12 @@ type Entry struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Runtime     string `json:"runtime,omitempty"`
-	// Image is the sandbox image the harness runs (spec.sandbox.image), so
+	// Image is the sandbox image the harness boots (its base included), so
 	// a page can say which harness version an image carries without
 	// reading every file a second time.
-	Image  string `json:"image,omitempty"`
+	Image string `json:"image,omitempty"`
+	// base is what the file names, "" when it leaves it to the harness.
+	base   string
 	Target string `json:"target,omitempty"`
 	Risk   string `json:"risk,omitempty"`
 	// RiskWhy are the reasons behind Risk, in the engine's own words: a
@@ -93,7 +95,7 @@ func (l *Library) List() ([]Entry, error) {
 		}
 		if err == nil {
 			e.Description, e.Runtime, e.Target = h.Metadata.Description, h.Spec.Runtime, h.Spec.Target
-			e.Image = h.Spec.Sandbox.Image
+			e.Image, e.base = h.Spec.Sandbox.ImageName(), h.Spec.Sandbox.Base
 			e.Supervisor = h.Spec.Supervisor
 			if h.Spec.Model != nil {
 				e.Model = h.Spec.Model.Name

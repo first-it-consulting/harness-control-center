@@ -68,5 +68,6 @@ func (s *Server) accountSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	setKind(w, "settings")
 	writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }

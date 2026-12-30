@@ -63,7 +63,7 @@ func startUpdateDaemon(t *testing.T, builder runner.HarnessBuilder) *testDaemon 
 
 func postUpdate(t *testing.T, d *testDaemon, body string) error {
 	t.Helper()
-	return d.client.do(context.Background(), "POST", "/v1/harness-update", strings.NewReader(body), nil)
+	return d.client.do(context.Background(), "POST", routeHarnessUpdate, "/v1/harness-update", strings.NewReader(body), nil)
 }
 
 // The hold door an update over ssh drives: an image is held, the runner
@@ -76,19 +76,19 @@ func TestHarnessImageHoldDoor(t *testing.T) {
 	})
 	ctx := context.Background()
 	var h runner.ImageHold
-	if err := d.client.do(ctx, "POST", "/v1/images/claude-code/hold", nil, &h); err != nil {
+	if err := d.client.do(ctx, "POST", routeImageHold, "/v1/images/claude-code/hold", nil, &h); err != nil {
 		t.Fatal(err)
 	}
 	if !h.Held || h.Jobs != 0 {
 		t.Fatalf("the hold answered %+v", h)
 	}
-	if err := d.client.do(ctx, "GET", "/v1/images/claude-code/hold", nil, &h); err != nil {
+	if err := d.client.do(ctx, "GET", routeImageHold, "/v1/images/claude-code/hold", nil, &h); err != nil {
 		t.Fatal(err)
 	}
 	if !h.Held {
 		t.Fatalf("the held image reports %+v", h)
 	}
-	if err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/hold", nil, &h); err != nil {
+	if err := d.client.do(ctx, "DELETE", routeImageHold, "/v1/images/claude-code/hold", nil, &h); err != nil {
 		t.Fatal(err)
 	}
 	if h.Held {
@@ -96,18 +96,18 @@ func TestHarnessImageHoldDoor(t *testing.T) {
 	}
 	// Taking a hold that is not on is not an error: the Control Center
 	// releases on every path, and a second release must not fail one.
-	if err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/hold", nil, &h); err != nil || h.Held {
+	if err := d.client.do(ctx, "DELETE", routeImageHold, "/v1/images/claude-code/hold", nil, &h); err != nil || h.Held {
 		t.Fatalf("releasing an unheld image: %+v %v", h, err)
 	}
 
 	var apiErr *APIError
-	err := d.client.do(ctx, "POST", "/v1/images/nope/hold", nil, nil)
+	err := d.client.do(ctx, "POST", routeImageHold, "/v1/images/nope/hold", nil, nil)
 	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		t.Fatalf("an image the runner does not carry is answered with %v", err)
 	}
 	for _, image := range []string{"CLAUDE-CODE", "-claude", "claude code", strings.Repeat("a", 65), "claude-code;rm"} {
 		for _, method := range []string{"GET", "POST", "DELETE"} {
-			err := d.client.do(ctx, method, "/v1/images/"+image+"/hold", nil, nil)
+			err := d.client.do(ctx, method, routeImageHold, "/v1/images/"+image+"/hold", nil, nil)
 			if !errors.As(err, &apiErr) || apiErr.Status != 400 {
 				t.Fatalf("%s %q is answered with %v, not 400", method, image, err)
 			}
@@ -213,7 +213,7 @@ func TestHarnessUpdateWithoutBuilder(t *testing.T) {
 		}
 	})
 	c := NewUnixClient(sock)
-	err = c.do(ctx, "POST", "/v1/harness-update", strings.NewReader(`{"image":"claude-code","version":"2.1.353","integrity":"`+sum+`"}`), nil)
+	err = c.do(ctx, "POST", routeHarnessUpdate, "/v1/harness-update", strings.NewReader(`{"image":"claude-code","version":"2.1.353","integrity":"`+sum+`"}`), nil)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != 501 {
 		t.Fatalf("the door is refused with %v, not 501", err)
@@ -309,7 +309,7 @@ func TestHarnessImageHoldTTL(t *testing.T) {
 	})
 	ctx := context.Background()
 	var h runner.ImageHold
-	if err := d.client.do(ctx, "POST", "/v1/images/claude-code/hold?ttl=30", nil, &h); err != nil {
+	if err := d.client.do(ctx, "POST", routeImageHold, "/v1/images/claude-code/hold?ttl=30", nil, &h); err != nil {
 		t.Fatal(err)
 	}
 	if !h.Held || h.Since.IsZero() || !h.Until.After(h.Since) {
@@ -318,10 +318,10 @@ func TestHarnessImageHoldTTL(t *testing.T) {
 	if got := h.Until.Sub(h.Since); got > 31*time.Second {
 		t.Fatalf("the lease lasts %s, not the 30s that was asked for", got)
 	}
-	if err := d.client.do(ctx, "DELETE", "/v1/images/claude-code/hold", nil, &h); err != nil {
+	if err := d.client.do(ctx, "DELETE", routeImageHold, "/v1/images/claude-code/hold", nil, &h); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.client.do(ctx, "POST", "/v1/images/claude-code/hold", nil, &h); err != nil {
+	if err := d.client.do(ctx, "POST", routeImageHold, "/v1/images/claude-code/hold", nil, &h); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.Until.Sub(h.Since); got <= 0 || got > runner.DefaultImageHoldTTL {
@@ -329,7 +329,7 @@ func TestHarnessImageHoldTTL(t *testing.T) {
 	}
 	for _, bad := range []string{"?ttl=abc", "?ttl=-5", "?ttl="} {
 		var apiErr *APIError
-		err := d.client.do(ctx, "POST", "/v1/images/claude-code/hold"+bad, nil, nil)
+		err := d.client.do(ctx, "POST", routeImageHold, "/v1/images/claude-code/hold"+bad, nil, nil)
 		if bad == "?ttl=" {
 			if err != nil {
 				t.Fatalf("an empty ttl is the default: %v", err)

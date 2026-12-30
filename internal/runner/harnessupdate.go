@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -14,7 +15,8 @@ import (
 )
 
 // The errors the update door answers with: a runner without a builder,
-// an image it does not carry, a second update while one is building, and
+// an image it does not carry, a second update while one is building, a
+// delete that is removing the image, an image a job still boots from, and
 // the two values that never reach a shell unvalidated.
 var (
 	// ErrNoHarnessBuilder is what a runner that cannot update over its
@@ -22,8 +24,16 @@ var (
 	ErrNoHarnessBuilder = errors.New("runner: this runner does not update over its API")
 	ErrUnknownImage     = errors.New("runner: unknown image")
 	ErrAlreadyBuilding  = errors.New("runner: an update is already building")
-	ErrBadVersion       = errors.New("runner: not a version")
-	ErrBadIntegrity     = errors.New("runner: not an integrity")
+	// ErrAlreadyDeleting is what an update answers while a delete is
+	// removing the image, and a second delete while the first runs: the two
+	// touch the same directory.
+	ErrAlreadyDeleting = errors.New("runner: a delete is removing this image")
+	// ErrImageInUse is what a delete answers while a job boots the image or
+	// its lease is still running: the delete would pull the directory out
+	// from under the VM.
+	ErrImageInUse   = errors.New("runner: a job is still using this image")
+	ErrBadVersion   = errors.New("runner: not a version")
+	ErrBadIntegrity = errors.New("runner: not an integrity")
 )
 
 // UpdateBuildError is a build failure whose raw output the runner keeps:
@@ -178,7 +188,10 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 	if r.cfg.HarnessBuilder == nil || r.cfg.HarnessSwap == nil {
 		return ErrNoHarnessBuilder
 	}
-	if !slices.Contains(r.cfg.Images, image) {
+	// An image the runner does not have is built only as another base of one
+	// it has (ADR-0035), and there is nothing to roll one back to.
+	adding := !r.hasImage(image)
+	if adding && (rollback || !r.canAddImage(image)) {
 		return fmt.Errorf("%w %q", ErrUnknownImage, image)
 	}
 	if !SemverRe.MatchString(version) {
@@ -190,7 +203,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 	// The version the image carries now is what the event's "from" says;
 	// it is read before the build, because the swap replaces it.
 	from := r.imageVersion(image)
-	if from == "" {
+	if from == "" && !adding {
 		// An image built before manifests existed carries no version: the
 		// log says "unknown" rather than an arrow with nothing before it.
 		from = "unknown"
@@ -204,12 +217,17 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		}
 	}
 	r.updateMu.Lock()
+	if r.deleting[image] {
+		r.updateMu.Unlock()
+		return fmt.Errorf("%w for %q", ErrAlreadyDeleting, image)
+	}
 	if st, ok := r.updates[image]; ok && (st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting) {
 		r.updateMu.Unlock()
 		return fmt.Errorf("%w for %q", ErrAlreadyBuilding, image)
 	}
 	st := HarnessUpdate{State: HarnessUpdateBuilding, At: time.Now()}
 	r.updates[image] = st
+	r.activityUpdateState(image, to, st.State)
 	r.updateMu.Unlock()
 	r.notify(st)
 	go func() {
@@ -250,7 +268,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		// go on fails the update rather than swapping anyway. The image is
 		// the one this update already checked, so the only refusal left is
 		// one the update itself must not survive.
-		for {
+		for !adding { // no job can wait for or run on an image nobody has
 			if herr := r.HoldImage(image, DefaultImageHoldTTL); herr != nil {
 				r.updateMu.Lock()
 				st := failedUpdate(r.updates[image], herr.Error())
@@ -270,12 +288,15 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 			st := HarnessUpdate{State: HarnessUpdateWaiting, Detail: updateWaitDetail(n, r.waitingSessions(image)), At: time.Now()}
 			r.updateMu.Lock()
 			r.updates[image] = st
+			r.activityUpdateState(image, to, st.State)
 			r.updateMu.Unlock()
 			r.notify(st)
 			time.Sleep(updatePoll)
 		}
 		serr := r.cfg.HarnessSwap(staging, image)
-		r.ReleaseImage(image)
+		if serr == nil && adding {
+			serr = r.addImage(image)
+		}
 		r.updateMu.Lock()
 		if serr != nil {
 			st := failedUpdate(r.updates[image], serr.Error())
@@ -285,6 +306,7 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 				State: HarnessUpdateFailed, Reason: serr.Error(), Rollback: rollback,
 			})
 			r.updateMu.Unlock()
+			r.ReleaseImage(image)
 			r.notify(st)
 			return
 		}
@@ -302,9 +324,17 @@ func (r *Runner) StartHarnessUpdate(image, version, integrity, by string, rollba
 		}
 		r.cfg.Harnesses[image] = entries
 		r.harnessMu.Unlock()
+		// This update wrote its own event: the new file is not news.
+		if r.cfg.HarnessRead != nil {
+			if _, stamp, ok := r.cfg.HarnessRead(image); ok {
+				r.harnessStamps[image] = stamp
+			}
+		}
 		r.updateMu.Unlock()
+		// Only now may the jobs held across the swap start: before, they
+		// would be recorded with the version the swap replaced.
+		r.ReleaseImage(image)
 		r.notify(st)
-		r.dispatch() // the jobs held across the swap may start now
 	}()
 	return nil
 }
@@ -383,7 +413,7 @@ type holdLease struct {
 // hold that is already on keeps the time it went on and only moves its
 // end, so "held since" survives the renewals.
 func (r *Runner) HoldImage(image string, ttl time.Duration) error {
-	if !slices.Contains(r.cfg.Images, image) {
+	if !r.hasImage(image) {
 		return fmt.Errorf("%w %q", ErrUnknownImage, image)
 	}
 	if ttl <= 0 {
@@ -405,6 +435,9 @@ func (r *Runner) HoldImage(image string, ttl time.Duration) error {
 
 // ReleaseImage lets the jobs held for an image start again.
 func (r *Runner) ReleaseImage(image string) {
+	// The hold of an update over ssh comes off right after its swap: the
+	// version is read again before the held jobs start on it.
+	r.refreshHarness(image)
 	r.swapMu.Lock()
 	delete(r.holds, image)
 	r.swapMu.Unlock()
@@ -487,10 +520,78 @@ func (r *Runner) imageVersion(image string) string {
 	return ""
 }
 
+// UpdateBySSH is who the update log names for an image that was replaced
+// from outside the runner: install-runner.sh swaps it over ssh.
+const UpdateBySSH = "ssh update"
+
+// readHarnessStamps remembers which manifest files the versions read at
+// start came from.
+func (r *Runner) readHarnessStamps() {
+	r.harnessStamps = map[string]string{}
+	if r.cfg.HarnessRead == nil {
+		return
+	}
+	for _, image := range r.imageNames() {
+		if _, stamp, ok := r.cfg.HarnessRead(image); ok {
+			r.harnessStamps[image] = stamp
+		}
+	}
+}
+
+// refreshHarness reads an image's version again when its manifest file is
+// another one than the version was read from, and writes the change to the
+// update log: an update over ssh replaces the image without a word to the
+// runner, and a job must not be recorded with the version before it. The
+// runner's own update is left alone while it runs: it records itself.
+func (r *Runner) refreshHarness(image string) {
+	if r.cfg.HarnessRead == nil || !r.hasImage(image) {
+		return
+	}
+	r.updateMu.Lock()
+	defer r.updateMu.Unlock()
+	if st := r.updates[image].State; st == HarnessUpdateBuilding || st == HarnessUpdateWaiting {
+		return
+	}
+	entries, stamp, ok := r.cfg.HarnessRead(image)
+	if !ok || stamp == r.harnessStamps[image] {
+		return
+	}
+	r.harnessStamps[image] = stamp
+	version := func(vs []HarnessVersion) string {
+		if len(vs) > 0 && vs[0].Version != "" {
+			return vs[0].Version
+		}
+		return "unknown"
+	}
+	// The table is replaced, never written into: New got it from its caller.
+	r.harnessMu.Lock()
+	from := version(r.cfg.Harnesses[image])
+	next := maps.Clone(r.cfg.Harnesses)
+	if next == nil {
+		next = map[string][]HarnessVersion{}
+	}
+	next[image] = entries
+	r.cfg.Harnesses = next
+	r.harnessMu.Unlock()
+	to := version(entries)
+	// An older result ("failed", or "ready" at another version) is about
+	// the image that was replaced.
+	delete(r.updates, image)
+	r.recordUpdateLocked(HarnessUpdateEvent{
+		At: r.cfg.Now(), By: UpdateBySSH, Image: image, From: from, To: to, State: HarnessUpdateReady,
+	})
+	r.cfg.Log.Info("an image was replaced from outside the runner",
+		"image", safetext.LogField(image), "from", safetext.LogField(from), "to", safetext.LogField(to))
+}
+
 // recordUpdateLocked writes one finished update to the event log, oldest
 // dropped first, and keeps it beside the runner's state: a restart must not
 // lose who moved the image and what came of it. r.updateMu is held.
 func (r *Runner) recordUpdateLocked(e HarnessUpdateEvent) {
+	// The states the update log records (failed, ready, deleted) are the
+	// other half of the update's activity; building and waiting are
+	// recorded where the state itself is set.
+	r.activityUpdateState(e.Image, e.To, e.State)
 	r.updateEvents = append(r.updateEvents, e)
 	if len(r.updateEvents) > maxUpdateEvents {
 		r.updateEvents = append([]HarnessUpdateEvent(nil), r.updateEvents[len(r.updateEvents)-maxUpdateEvents:]...)
@@ -573,7 +674,7 @@ func (r *Runner) KeptImages(image string) ([]KeptImage, error) {
 	if r.cfg.HarnessKept == nil {
 		return nil, ErrNoHarnessBuilder
 	}
-	if !slices.Contains(r.cfg.Images, image) {
+	if !r.hasImage(image) {
 		return nil, ErrUnknownImage
 	}
 	return r.cfg.HarnessKept(image)
@@ -582,20 +683,39 @@ func (r *Runner) KeptImages(image string) ([]KeptImage, error) {
 // DeleteKeptImage removes one kept image and writes it to the update log:
 // the log says which version went and how much space the delete freed. A
 // build in flight for the image is refused - a build rotates the previous
-// image, so deleting under one pulls the directory out from under the swap.
+// image, so deleting under one pulls the directory out from under the swap -
+// and so is a delete that is already removing it. The delete reserves the
+// image for as long as it runs, so an update asked for meanwhile is refused
+// too: the two touch the same directory and must not overlap.
+//
+// An image a job still boots from, or whose lease is still running, is
+// refused as well: the delete would pull the directory out from under the VM.
 func (r *Runner) DeleteKeptImage(image, version, by string) (int64, error) {
 	if r.cfg.HarnessDeleteKept == nil {
 		return 0, ErrNoHarnessBuilder
 	}
-	if !slices.Contains(r.cfg.Images, image) {
+	if !r.hasImage(image) {
 		return 0, ErrUnknownImage
 	}
-	r.updateMu.RLock()
-	st := r.updates[image]
-	r.updateMu.RUnlock()
-	if st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting {
+	if r.imageHeld(image) || r.jobsUsingImage(image) > 0 {
+		return 0, ErrImageInUse
+	}
+	r.updateMu.Lock()
+	if r.deleting[image] {
+		r.updateMu.Unlock()
+		return 0, ErrAlreadyDeleting
+	}
+	if st, ok := r.updates[image]; ok && (st.State == HarnessUpdateBuilding || st.State == HarnessUpdateWaiting) {
+		r.updateMu.Unlock()
 		return 0, ErrAlreadyBuilding
 	}
+	r.deleting[image] = true
+	r.updateMu.Unlock()
+	defer func() {
+		r.updateMu.Lock()
+		delete(r.deleting, image)
+		r.updateMu.Unlock()
+	}()
 	freed, err := r.cfg.HarnessDeleteKept(image, version)
 	if err != nil {
 		return 0, err

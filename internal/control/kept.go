@@ -79,10 +79,40 @@ func (s *Server) runnerDeleteKeptImage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"freed": freed, "version": version})
 }
 
+// runnerRemoveImage answers DELETE /api/runners/{runner}/images/{image}: a
+// base that was added to the runner goes again (ADR-0035).
+func (s *Server) runnerRemoveImage(w http.ResponseWriter, r *http.Request) {
+	ref, ok := s.config().Runner(r.PathValue("runner"))
+	if !ok {
+		writeError(w, http.StatusNotFound, errNotFound("no runner called "+r.PathValue("runner")))
+		return
+	}
+	image := r.PathValue("image")
+	if !harnessImageRe.MatchString(image) {
+		writeError(w, http.StatusBadRequest, errString(image+" is not an image name"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), runnerTimeout)
+	defer cancel()
+	c, err := s.client(ref.Name)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	freed, err := c.RemoveImage(ctx, image, "owner")
+	if err != nil {
+		writeRunnerCallError(w, err)
+		return
+	}
+	s.log.Info("image removed", "runner", ref.Name, "image", image)
+	writeJSON(w, http.StatusOK, map[string]any{"freed": freed})
+}
+
 // writeRunnerCallError wears the runner's refusal as it came: a 4xx the
 // runner chose (501 with no kept door, 404 for an image it does not carry,
-// 409 while a build runs) is the page's to show; anything else is a runner
-// the Control Center could not reach.
+// 409 while a build runs, while a delete removes the image or while a job
+// still uses it) is the page's to show; anything else is a runner the Control
+// Center could not reach.
 func writeRunnerCallError(w http.ResponseWriter, err error) {
 	var api *runnerd.APIError
 	if errors.As(err, &api) && api.Status >= 400 && api.Status < 500 {

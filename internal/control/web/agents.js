@@ -48,7 +48,7 @@ export function lastRun(a) {
   else if (st === "failed") {
     kind = "bad";
     word = s === "timed_out" ? "ran out of time" : s === "over_budget" ? "out of budget" : "failed";
-  } else if (s === "succeeded") { kind = "mute"; word = "succeeded"; }
+  } else if (s === "succeeded") { kind = "mute"; word = "finished"; }
   else if (st === "idle") { kind = "mute"; word = "never ran"; }
   else if (st === "scheduled") { kind = "info"; word = "scheduled"; }
   else { kind = "mute"; word = "cannot tell"; }
@@ -120,13 +120,15 @@ export function agentsView(deps, opts) {
           getKnown: () => (a.job && a.runner ? { runner: a.runner } : null),
         }).runNow(),
       },
-      { label: "Edit", icon: "pencil", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name) + "/settings"; } },
-      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, fail }, a.name) },
+      // A paired device watches and steers: the listener refuses the rest, so
+      // its menu does not offer it.
+      ...(remote ? [] : [{ label: "Edit", icon: "pencil", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name) + "/settings"; } },
+      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, a.name) }]),
     ]);
   }
 
   const table = listTable(h, {
-    lead: newBtn,
+    lead: remote ? null : newBtn,
     search: "",
     searchPlaceholder: "Search agents…",
     filters: [
@@ -193,6 +195,7 @@ export function agentsView(deps, opts) {
     rows: [],
     onRow: (a) => { location.hash = "#/agent/" + encodeURIComponent(a.name); },
     empty: "No agent matches this list.",
+    none: "No agents yet.",
   });
 
   root.replaceChildren(head, openSlot, stats, tabBar, table.el);

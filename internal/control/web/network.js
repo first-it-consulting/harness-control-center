@@ -1,5 +1,7 @@
 import { ask } from "./ask.js";
 import { chipCap, listTable, rowMenu, statRow } from "./components.js";
+import { allOk, liveText } from "./numbox.js";
+import { nameProblem, policyHostsProblem } from "./textrules.js";
 // Network policies: named sets of hosts an agent may reach, defined once
 // and attached to harnesses. Attaching copies a policy's hosts into the
 // harness, so every runner enforces exactly what the harness says.
@@ -62,6 +64,7 @@ export async function networkView(ui) {
         match: (p, v) => v === "all" || (v === "used" ? p.usedBy.length > 0 : p.usedBy.length === 0) },
     ],
     empty: "No policy matches.",
+    none: "No policies yet.",
   });
 
   // The menu at the end of a row: the card's two buttons, as the Agents
@@ -161,6 +164,7 @@ function editPolicy(page, index) {
   const hosts = h("textarea", { rows: "6", required: true, spellcheck: "false", placeholder: "github.com\napi.github.com\nnas.lan:8443" });
   const priv = h("input", { type: "checkbox" });
   const problem = h("div", {});
+  const checks = [liveText(h, name, nameProblem), liveText(h, hosts, policyHostsProblem)];
   template.addEventListener("change", () => {
     const t = TEMPLATES[Number(template.value)];
     if (!t) return;
@@ -178,6 +182,7 @@ function editPolicy(page, index) {
   const form = h("form", { method: "dialog", onsubmit: async (ev) => {
     ev.preventDefault();
     set(problem);
+    if (!allOk(checks)) return; // each field says why
     const p = { name: name.value.trim(), description: description.value.trim(), hosts: parseHosts(hosts.value), private: priv.checked };
     const next = page.policies.map(plain);
     if (existing) next[index] = plain(p);

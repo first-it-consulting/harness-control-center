@@ -1,8 +1,8 @@
 // streamrows.js - reading a console that holds Claude Code's stream-json.
 //
 // A session run's stdout is Claude Code's stream-json. The live conversation
-// reads it from the runner's session log; after a runner restart that log is
-// gone, but the sandbox console still holds every line. This module reads the
+// reads it from the runner's session log; a run from before that log was
+// stored has none, but the sandbox console still holds every line. This module reads the
 // console the way the live conversation reads it - the agent's words and its
 // tool rows - so a restored run's page shows the conversation instead of a
 // wall of JSON. It never parses a line as HTML: the text is only ever put on
@@ -13,12 +13,14 @@ import { userRow } from "./session.js";
 
 // streamEvents parses console text into the conversation it carries. A line
 // that is not a stream event (the VM's noise, the agent's own prose) gives no
-// event; the init banner, the hooks and the final result line carry no
-// conversation and are dropped, exactly as the runner's own parser drops
-// them. Something that looks like JSON but is not a stream event is skipped,
+// event; the init banner and the hooks carry no conversation and are dropped,
+// exactly as the runner's own parser drops them. The final result line repeats
+// the agent's last words and is dropped too, unless it says something else: an
+// error of the model server is said nowhere but there. Something that looks like JSON but is not a stream event is skipped,
 // never thrown on.
 export function streamEvents(text) {
   const out = [];
+  let said = "";
   for (const raw of String(text || "").split("\n")) {
     const line = raw.trim();
     if (!line.startsWith("{")) continue;
@@ -33,16 +35,20 @@ export function streamEvents(text) {
     if (msg.type === "assistant") {
       for (const c of content) {
         if (!c) continue;
-        if (c.type === "text" && c.text) out.push({ kind: "text", author: "agent", text: c.text });
+        if (c.type === "text" && c.text) {
+          said = c.text;
+          out.push({ kind: "text", author: "agent", text: c.text });
+        }
         if (c.type === "tool_use") out.push({ kind: "tool", author: "agent", text: (c.name || "") + ": " + compact(c.input) });
       }
     } else if (msg.type === "user") {
       for (const c of content) {
         if (c && c.type === "tool_result") out.push({ kind: "tool_result", author: "agent", text: contentText(c.content) });
       }
+    } else if (msg.type === "result" && typeof msg.result === "string" && msg.result.trim() && msg.result.trim() !== said.trim()) {
+      said = msg.result;
+      out.push({ kind: "text", author: "agent", text: msg.result });
     }
-    // "result" ends the turn and every other type (system/init, hooks) carries
-    // no conversation: both are dropped, as the runner's parser drops them.
   }
   return out;
 }

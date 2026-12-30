@@ -233,6 +233,7 @@ func (s *Server) providersPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	setKind(w, "settings")
 	s.log.Info("model providers saved", "providers", len(c.Providers))
 	off, on := switchedConnections(before, &c)
 	sched := s.syncSchedules(r.Context(), off, on)
@@ -444,7 +445,7 @@ func (s *Server) fetchModelsWith(ctx context.Context, p Provider, header, value 
 	}
 	switch {
 	case (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && header == "":
-		return nil, nil, fmt.Errorf("it wants a credential (%s): add its key on the Credentials page and choose it for this provider", resp.Status)
+		return nil, nil, fmt.Errorf("it wants a credential (%s): add its key on the Secrets & variables page and choose it for this provider", resp.Status)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return nil, nil, fmt.Errorf("it refused the credential (%s)", resp.Status)
 	case resp.StatusCode != http.StatusOK:
@@ -552,7 +553,7 @@ func (s *Server) providerAuth(p Provider) (header, value string, err error) {
 		return "", "", err
 	}
 	if !held {
-		return "", "", fmt.Errorf("the credential %s is not on the Credentials page", p.Credential)
+		return "", "", fmt.Errorf("the credential %s is not on the Secrets & variables page", p.Credential)
 	}
 	scheme, host, port := (&spec.Model{Endpoint: p.URL}).EndpointHostPort()
 	if scheme != e.Scheme || port != e.Port || !slices.Contains(e.Hosts, host) {

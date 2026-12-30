@@ -138,7 +138,7 @@ because only a link session may set the first password. Add your server under
 **Install Runner**, and **Update runner** when a newer version is
 available. Write or paste a harness under **Harnesses**,
 read what it may do, and start it. **Jobs** shows every run with its
-console, usage and results; **Stop everything** is the kill switch for all
+console, usage and artifacts; **Stop everything** is the kill switch for all
 runners. **Log out** ends this browser; **Settings > Sign-in** changes
 the password and signs every browser out at once (your paired devices
 stay). The UI listens on this computer only; see
