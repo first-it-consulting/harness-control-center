@@ -124,7 +124,7 @@ func cmdCheck(cmd string, args []string, stdout, stderr io.Writer) int {
 	}
 	_, e, err := load(args[0])
 	if err != nil {
-		printInvalid(stderr, args[0], err)
+		loadInvalid(stderr, cmd, args[0], err)
 		return exitInvalid
 	}
 	if cmd == "validate" {
@@ -140,13 +140,13 @@ func cmdCheck(cmd string, args []string, stdout, stderr io.Writer) int {
 func load(path string) ([]byte, *policy.Engine, error) {
 	f, err := os.Open(path) //nolint:gosec // the user chooses which file to read
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &readError{path: path, err: err}
 	}
 	defer f.Close()
 	// Read one byte past the limit so spec.Parse can report oversize input.
 	data, err := io.ReadAll(io.LimitReader(f, spec.MaxDocumentBytes+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &readError{path: path, err: err}
 	}
 	h, err := spec.Parse(data)
 	if err == nil {
@@ -174,6 +174,29 @@ func printInvalid(w io.Writer, path string, err error) {
 	for _, line := range splitErrors(err) {
 		fmt.Fprintf(w, "  - %s\n", line)
 	}
+}
+
+// readError is a harness file that could not be read at all - missing, or
+// unreadable - which is not the same as a file that parsed to an invalid
+// harness. The commands say cannot read for it, never "is not valid".
+type readError struct {
+	path string
+	err  error
+}
+
+func (e *readError) Error() string { return e.err.Error() }
+func (e *readError) Unwrap() error { return e.err }
+
+// loadInvalid prints what went wrong with a harness file: a file that
+// could not be read says cannot read; a file that parsed to an invalid
+// harness lists every problem.
+func loadInvalid(w io.Writer, cmd, path string, err error) {
+	var re *readError
+	if errors.As(err, &re) {
+		fmt.Fprintf(w, "hcc %s: cannot read %s: %v\n", cmd, re.path, re.err)
+		return
+	}
+	printInvalid(w, path, err)
 }
 
 func explain(w io.Writer, e *policy.Engine) {

@@ -16,7 +16,7 @@ func newApprovalRunner(t *testing.T, timeout time.Duration) (*Runner, chan Appro
 	p := newFakeProvider()
 	p.block = true
 	r, err := New(Config{
-		Provider: p, Images: []string{"base"}, ApprovalTimeout: timeout,
+		Provider: p, Images: []string{"base", "claude-code"}, ApprovalTimeout: timeout,
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			got <- ej.Approve
 			return nopProxy{}, nil
@@ -159,7 +159,7 @@ func TestDecidedGatesSurviveOtherJobsTraffic(t *testing.T) {
 	p := newFakeProvider()
 	p.block = true
 	r, err := New(Config{
-		Provider: p, Images: []string{"base"}, ApprovalTimeout: time.Hour, MaxConcurrent: 2,
+		Provider: p, Images: []string{"base", "claude-code"}, ApprovalTimeout: time.Hour, MaxConcurrent: 2,
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			got <- ej.Approve
 			return nopProxy{}, nil

@@ -51,6 +51,23 @@ func (p *scriptProvider) spec(id string) sandbox.Spec {
 	return p.specs[id]
 }
 
+// waitSpec is spec, waited for: a job turns running before its spec reaches
+// the provider, so a test that reads the spec the moment the job runs races
+// that hand-off and is handed the zero spec. See waitSpecs, which is the
+// same wait for the fakeProvider.
+func (p *scriptProvider) waitSpec(t *testing.T, id string) sandbox.Spec {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if s := p.spec(id); s.ID != "" {
+			return s
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("the provider never saw a spec for %s", id)
+	return sandbox.Spec{}
+}
+
 type treeEnv struct {
 	r  *Runner
 	p  *scriptProvider
@@ -62,7 +79,7 @@ func newTreeEnv(t *testing.T, maxConcurrent int) *treeEnv {
 	t.Helper()
 	e := &treeEnv{p: &scriptProvider{specs: map[string]sandbox.Spec{}}, ej: map[string]EgressJob{}}
 	r, err := New(Config{
-		Provider: e.p, Images: []string{"base"}, MaxConcurrent: maxConcurrent,
+		Provider: e.p, Images: []string{"base", "claude-code"}, MaxConcurrent: maxConcurrent,
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			e.mu.Lock()
 			e.ej[ej.JobID] = ej
@@ -104,7 +121,7 @@ metadata: {name: lead}
 spec:
   runtime: claude-code
   prompt: block until stopped
-  sandbox: {image: base, cpus: 2, memoryMiB: 1024, timeout: 10m}
+  sandbox: {image: claude-code, cpus: 2, memoryMiB: 1024, timeout: 10m}
   permissions:
     subagents: {max: 2}
     network:
@@ -173,13 +190,13 @@ func TestSubagentInheritsAndShares(t *testing.T) {
 	if !slices.Equal(h.Spec.Approvals.RequireFor, []string{"git.push"}) {
 		t.Errorf("approvals = %v, want the parent's", h.Spec.Approvals.RequireFor)
 	}
-	if h.Spec.Sandbox.Image != "base" || h.Spec.Sandbox.CPUs != 1 || h.Spec.Sandbox.MemoryMiB != 1024 || h.Spec.Sandbox.Timeout.Duration != 5*time.Minute {
+	if h.Spec.Sandbox.Image != "claude-code" || h.Spec.Sandbox.CPUs != 1 || h.Spec.Sandbox.MemoryMiB != 1024 || h.Spec.Sandbox.Timeout.Duration != 5*time.Minute {
 		t.Errorf("sandbox = %+v", h.Spec.Sandbox)
 	}
 	if ce.Local != nil {
 		t.Error("a subagent without subagents.max got the subagent API")
 	}
-	if s := e.p.spec(j.ID); s.Timeout != 5*time.Minute || s.CPUs != 1 {
+	if s := e.p.waitSpec(t, j.ID); s.Timeout != 5*time.Minute || s.CPUs != 1 {
 		t.Errorf("sandbox spec = %+v", s)
 	}
 

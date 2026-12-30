@@ -1,12 +1,18 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+// targetRe is the target grammar the parser accepts, as the fuzz sees it:
+// any local runner, one named local runner, one ssh runner.
+var targetRe = regexp.MustCompile(`^(local|local:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?|server:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$`)
 
 const minimal = `
 apiVersion: hcc/v1alpha1
@@ -17,6 +23,33 @@ spec:
   runtime: claude-code
   prompt: Say hello.
 `
+
+// A turn limit caps the agent, not the model: 0 leaves it unlimited, and a
+// limit outside 1..MaxTurns is refused rather than clamped, so a typo is a
+// refusal and not a silently different run.
+func TestParseBudgetMaxTurns(t *testing.T) {
+	h, err := Parse([]byte(minimal + "  budget: {maxTurns: 12}\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Budget.MaxTurns != 12 {
+		t.Errorf("MaxTurns = %d, want 12", h.Spec.Budget.MaxTurns)
+	}
+	// Nothing written means no limit, not a default the harness never asked for.
+	h, err = Parse([]byte(minimal))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Budget.MaxTurns != 0 {
+		t.Errorf("MaxTurns = %d, want 0 (no limit)", h.Spec.Budget.MaxTurns)
+	}
+	for _, bad := range []string{"-1", "1001"} {
+		if _, err := Parse([]byte(minimal + "  budget: {maxTurns: " + bad + "}\n")); err == nil ||
+			!strings.Contains(err.Error(), "spec.budget.maxTurns") {
+			t.Errorf("maxTurns %s: error = %v, want one naming spec.budget.maxTurns", bad, err)
+		}
+	}
+}
 
 func TestParseMinimalAppliesSafeDefaults(t *testing.T) {
 	h, err := Parse([]byte(minimal))
@@ -38,6 +71,38 @@ func TestParseMinimalAppliesSafeDefaults(t *testing.T) {
 	if len(p.Network.Egress) != 0 || p.Network.AllowPrivateNetworks ||
 		len(p.Credentials) != 0 || len(p.Tools.Install) != 0 || p.Subagents.Max != 0 {
 		t.Errorf("Permissions = %+v, want none", p)
+	}
+}
+
+// TestParseAgentRuntimeDefaultsToAgentImage pins hcc-uw16: runtime
+// claude-code with no image named runs the claude-code image, not the
+// empty base one. A base VM finds no agent and the run ends without one,
+// so the defaults - the single source, the UI names no image for the
+// agent runtime - pair the runtime with an image that carries it.
+func TestParseAgentRuntimeDefaultsToAgentImage(t *testing.T) {
+	h, err := Parse([]byte(minimal))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h.Spec.Sandbox.Image != RuntimeClaudeCode {
+		t.Errorf("image = %q, want the agent image %q", h.Spec.Sandbox.Image, RuntimeClaudeCode)
+	}
+	// The image written down stays as written, agent image or not.
+	h2, err := Parse([]byte(minimal + "  sandbox: {image: claude-code}\n"))
+	if err != nil {
+		t.Fatalf("Parse with the image named: %v", err)
+	}
+	if h2.Spec.Sandbox.Image != RuntimeClaudeCode {
+		t.Errorf("image = %q, want %q", h2.Spec.Sandbox.Image, RuntimeClaudeCode)
+	}
+	// A runtime that is not the agent carries no such promise: it keeps
+	// the plain default.
+	h3, err := Parse([]byte(strings.Replace(minimal, "runtime: claude-code", "runtime: plugin", 1)))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if h3.Spec.Sandbox.Image != DefaultImage {
+		t.Errorf("image = %q, want the default %q", h3.Spec.Sandbox.Image, DefaultImage)
 	}
 }
 
@@ -98,6 +163,9 @@ func TestParseRejects(t *testing.T) {
 		{"bad name", strings.Replace(minimal, "name: hello", "name: Hello_World", 1), "metadata.name"},
 		{"empty prompt", strings.Replace(minimal, "Say hello.", "'  '", 1), "spec.prompt"},
 		{"bad target", minimal + "  target: cloud\n", "spec.target"},
+		{"bad target kind", minimal + "  target: localx:p2\n", "spec.target"},
+		{"empty local name", minimal + "  target: \"local:\"\n", "spec.target"},
+		{"target with two names", minimal + "  target: local:p2:3\n", "spec.target"},
 		{"schedule and loop", minimal + "  trigger: {schedule: '* * * * *', loop: {maxIterations: 1}}\n", "mutually exclusive"},
 		{"bad cron", minimal + "  trigger: {schedule: 'every day'}\n", "cron"},
 		{"cron out of range", minimal + "  trigger: {schedule: '61 * * * *'}\n", "minute"},
@@ -108,6 +176,8 @@ func TestParseRejects(t *testing.T) {
 		{"negative timeout", minimal + "  sandbox: {timeout: -1m}\n", "spec.sandbox.timeout"},
 		{"bad duration", minimal + "  sandbox: {timeout: forever}\n", "invalid duration"},
 		{"image traversal", minimal + "  sandbox: {image: base/../../etc}\n", "spec.sandbox.image"},
+		// hcc-uw16: the agent runtime on the image with no agent in it.
+		{"agent runtime on the empty image", minimal + "  sandbox: {image: base}\n", "needs an image that carries an agent"},
 		{"too many cpus", minimal + "  sandbox: {cpus: 999}\n", "spec.sandbox.cpus"},
 		{"budget too high", minimal + "  budget: {maxCostUSD: 100000}\n", "maxCostUSD"},
 		{"negative budget", minimal + "  budget: {maxCostUSD: -1}\n", "maxCostUSD"},
@@ -129,6 +199,16 @@ func TestParseRejects(t *testing.T) {
 				t.Errorf("error = %q, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The three shapes a target wears are accepted: any local runner, one
+// named local runner, one ssh runner.
+func TestTargetGrammarAccepted(t *testing.T) {
+	for _, target := range []string{"local", "local:p2", "server:homelab-01"} {
+		if _, err := Parse([]byte(minimal + "  target: " + target + "\n")); err != nil {
+			t.Errorf("target %q was refused: %v", target, err)
+		}
 	}
 }
 
@@ -212,12 +292,27 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(minimal + "  mcp: {servers: [{name: m, url: \"https://m.example.com/mcp\", tools: [a, B_1, x.y-z]}]}\n" +
 		"  permissions: {network: {egress: [{host: m.example.com}]}}\n"))
 	f.Add([]byte("a: &a [*a, *a, *a]"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: g, command: npx, args: [\"-y\", \"@scope/s@1.2.3\"], env: {T: {secret: pat}}}]}" + "\n"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: s, type: sse, url: \"https://m.example.com/mcp\", tools: [a]}]}\n"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: s, type: sse, url: \"https://m.example.com/mcp\"}], approvals: {requireFor: [mcp.s.x]}}\n"))
+	f.Add([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: true}\n"))
+	f.Add([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: notabool}\n"))
+	f.Add([]byte(minimal + "  mcp: {servers: [{name: g, command: uvx, args: [\"--registry=https://x\", \"p==1.0.0\"], cwd: \"../x\", run: agent-sandbox}]}\n"))
+	// The target grammar: a named local runner, a named server, and the
+	// shapes that are not targets at all.
+	f.Add([]byte(minimal + "  target: local:p2\n"))
+	f.Add([]byte(minimal + "  target: server:homelab-01\n"))
+	f.Add([]byte(minimal + "  target: \"local:\"\n"))
+	f.Add([]byte(minimal + "  target: local:p2:3\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		h, err := Parse(data)
 		if err != nil {
 			return
 		}
 		s := h.Spec
+		if !targetRe.MatchString(s.Target) {
+			t.Fatalf("accepted target %q", s.Target)
+		}
 		if s.Sandbox.Timeout.Duration <= 0 || s.Sandbox.Timeout.Duration > MaxTimeout {
 			t.Fatalf("accepted unbounded timeout %v", s.Sandbox.Timeout)
 		}
@@ -244,6 +339,27 @@ func TestValidateHostNameRejectsIPs(t *testing.T) {
 	for _, h := range []string{"a.example", "1.example", "x1.2.example"} {
 		if err := ValidateHostName(h); err != nil {
 			t.Errorf("ValidateHostName(%q) = %v", h, err)
+		}
+	}
+}
+
+// TestParseModelLocal pins the model's own-network declaration: it parses
+// strictly like every other field - a misspelling or a non-bool is refused,
+// and the flag reaches the spec when it is true (ADR-0028).
+func TestParseModelLocal(t *testing.T) {
+	h, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'http://m.home:8000', local: true}\n"))
+	if err != nil {
+		t.Fatalf("the declaration refused: %v", err)
+	}
+	if h.Spec.Model == nil || !h.Spec.Model.Local {
+		t.Fatalf("the declaration did not reach the spec: %+v", h.Spec.Model)
+	}
+	for _, bad := range []string{
+		"  model: {name: m, endpoint: 'http://m.home:8000', local: 3}\n",
+		"  model: {name: m, endpoint: 'http://m.home:8000', locall: true}\n",
+	} {
+		if _, err := Parse([]byte(minimal + bad)); err == nil {
+			t.Errorf("accepted %q", bad)
 		}
 	}
 }
@@ -368,6 +484,64 @@ func TestEnv(t *testing.T) {
 	} {
 		if _, err := Parse([]byte(minimal + tt.doc)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
+// TestDurationJSON pins the JSON shape of a duration: the same string a
+// harness file writes, and a number refused there and here, so an API
+// reader never sees nanoseconds and a writer never writes them.
+func TestDurationJSON(t *testing.T) {
+	b, err := json.Marshal(Duration{Duration: 30 * time.Minute})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	// The same string MarshalYAML writes (time.Duration's own spelling).
+	if string(b) != `"30m0s"` {
+		t.Errorf("marshal = %s, want \"30m0s\"", b)
+	}
+	var d Duration
+	if err := json.Unmarshal([]byte(`"2h"`), &d); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if d.Duration != 2*time.Hour {
+		t.Errorf("unmarshal = %v, want 2h", d.Duration)
+	}
+	if err := json.Unmarshal([]byte(`1800`), &d); err == nil {
+		t.Error("a number was accepted; want an error")
+	}
+	if err := json.Unmarshal([]byte(`"soon"`), &d); err == nil {
+		t.Error("an invalid string was accepted; want an error")
+	}
+}
+
+// TestParseModelEffort: the effort levels are the fixed set Claude Code
+// names (low, medium, high, xhigh, max), and a value outside it is refused
+// here rather than left to whatever the agent does with a level it does not
+// know.
+func TestParseModelEffort(t *testing.T) {
+	for _, level := range EffortLevels {
+		doc := minimal + "  model: {name: m, endpoint: 'https://api.example', effort: " + level + "}\n"
+		h, err := Parse([]byte(doc))
+		if err != nil {
+			t.Fatalf("Parse(%s): %v", level, err)
+		}
+		if h.Spec.Model.Effort != level {
+			t.Errorf("effort = %q, want %q", h.Spec.Model.Effort, level)
+		}
+	}
+	// Nothing written means the model decides.
+	h, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'https://api.example'}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Spec.Model.Effort != "" {
+		t.Errorf("effort = %q, want none", h.Spec.Model.Effort)
+	}
+	for _, bad := range []string{"x-high", "HIGH", "ultra", "none", "high "} {
+		if _, err := Parse([]byte(minimal + "  model: {name: m, endpoint: 'https://api.example', effort: '" + bad + "'}\n")); err == nil ||
+			!strings.Contains(err.Error(), "spec.model.effort") {
+			t.Errorf("effort %q: error = %v, want one naming spec.model.effort", bad, err)
 		}
 	}
 }

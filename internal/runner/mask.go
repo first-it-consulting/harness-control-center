@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"slices"
 	"strings"
@@ -38,6 +39,13 @@ func newMaskWriter(w io.Writer, values []string) io.WriteCloser {
 	return &maskWriter{w: w, secrets: secretPieces(values)}
 }
 
+// MaskConsole wraps w so that every one of the given secret values shows
+// up as Masked: a plugin VM's console, like a job's (ADR-0020). Close
+// flushes the last, unfinished line.
+func MaskConsole(w io.Writer, values []string) io.WriteCloser {
+	return newMaskWriter(w, values)
+}
+
 // secretPieces turns secret values into the byte strings to replace,
 // longest first so a longer secret is not half-eaten by a shorter one.
 // The session log masks with the same pieces as the console (ADR-0020),
@@ -45,11 +53,17 @@ func newMaskWriter(w io.Writer, values []string) io.WriteCloser {
 func secretPieces(values []string) [][]byte {
 	seen := map[string]bool{}
 	var secrets [][]byte
-	add := func(s string) {
+	one := func(s string) {
 		if len(s) >= minMasked && !seen[s] {
 			seen[s] = true
 			secrets = append(secrets, []byte(s))
 		}
+	}
+	// A secret with a quote or a backslash looks different inside JSON,
+	// which agents and their tools print all the time.
+	add := func(s string) {
+		one(s)
+		one(jsonEscaped(s))
 	}
 	for _, v := range values {
 		lines := strings.Split(strings.TrimRight(v, "\n"), "\n")
@@ -69,6 +83,17 @@ func secretPieces(values []string) [][]byte {
 	}
 	slices.SortFunc(secrets, func(a, b []byte) int { return len(b) - len(a) })
 	return secrets
+}
+
+// jsonEscaped is s as it stands between the quotes of a JSON string.
+func jsonEscaped(s string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return s // a string always encodes
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(b.String()), `"`), `"`)
 }
 
 // maskWith replaces every piece in b with Masked.
@@ -100,7 +125,8 @@ func (m *maskWriter) Write(p []byte) (int, error) {
 	// kept back for the next write.
 	if len(m.buf) > maxMaskLine {
 		masked := m.mask(m.buf)
-		keep := len(m.secrets[0]) - 1
+		// Masking shortens: a line of secrets may be shorter than that.
+		keep := min(len(m.secrets[0])-1, len(masked))
 		if _, err := m.w.Write(masked[:len(masked)-keep]); err != nil {
 			return 0, err
 		}

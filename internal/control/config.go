@@ -122,7 +122,11 @@ func (c *Config) WithLocalRunner(socket string) (next *Config, added bool, err e
 	if _, taken := c.Runner(LocalRunnerName); taken {
 		return c, false, fmt.Errorf("a runner called %s exists already; rename it to add this Mac's runner", LocalRunnerName)
 	}
+	// The rest of the config rides along: the remote listener's address
+	// and the device list live in this same file, and a runner joining
+	// must not take them with it.
 	next = &Config{Runners: append(append([]RunnerRef(nil), c.Runners...), RunnerRef{Name: LocalRunnerName, Socket: socket})}
+	next.Remote = c.Remote
 	if err := next.Validate(); err != nil {
 		return c, false, err
 	}

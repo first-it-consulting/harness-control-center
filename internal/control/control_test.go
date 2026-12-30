@@ -26,6 +26,7 @@ import (
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/version"
 )
 
 const host = "127.0.0.1:7878"
@@ -37,6 +38,17 @@ spec:
   runtime: claude-code
   prompt: hi
 `
+
+// requireCredentialStore skips a test that stores a credential. The store is
+// unix-only by design: internal/credentials/private_other.go answers every
+// non-unix platform with "credentials are only supported on Linux and macOS", so the
+// PUT answers 400 on Windows and a test that seeds one cannot run there.
+func requireCredentialStore(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the credential store is unix-only (internal/credentials/private_other.go)")
+	}
+}
 
 // testServer is a Control Center with a signed-in client.
 type testServer struct {
@@ -57,7 +69,15 @@ func newTestServer(t *testing.T) *testServer {
 	s.auth.setHosts([]string{host, "localhost:7878"})
 	// Tests' ssh runners must never be dialed for real.
 	s.installs.activeJobs = unreachable
+	s.installs.holdImage = func(context.Context, string, string) error { return errUnreachable }
+	s.installs.imageHold = func(context.Context, string, string) (runner.ImageHold, error) {
+		return runner.ImageHold{}, errUnreachable
+	}
+	s.installs.releaseImage = func(context.Context, string, string) error { return errUnreachable }
 	ts := &testServer{t: t, s: s, dir: dir}
+	// Stop the activity writer before TempDir removes the dir: a write still
+	// in flight would land in a directory being deleted.
+	t.Cleanup(func() { _ = s.activity.Close() })
 	rec := ts.raw(http.MethodGet, "/login?token="+s.auth.loginToken, "", nil)
 	loc := rec.Header().Get("Location")
 	session, ok := strings.CutPrefix(loc, "/#session=")
@@ -152,6 +172,88 @@ func TestAuth(t *testing.T) {
 	}
 }
 
+// TestAccountName pins the sidebar's name setting: empty until the owner
+// sets one, stored in its own file, and a name too long to be a name is
+// refused.
+func TestAccountName(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct{ Name string }
+	if code := ts.do(http.MethodGet, "/api/account", nil, &out); code != http.StatusOK {
+		t.Fatalf("account: %d", code)
+	}
+	if out.Name != "" {
+		t.Errorf("fresh Control Center has a name: %q", out.Name)
+	}
+	if code := ts.do(http.MethodPut, "/api/account", map[string]string{"name": "HW"}, &out); code != http.StatusOK {
+		t.Fatalf("put: %d", code)
+	}
+	if out.Name != "HW" {
+		t.Errorf("put answered %q", out.Name)
+	}
+	if code := ts.do(http.MethodGet, "/api/account", nil, &out); code != http.StatusOK || out.Name != "HW" {
+		t.Errorf("get after put: %d %q", code, out.Name)
+	}
+	// The name survives a restart: a second Control Center on the same
+	// directory reads the same file.
+	dir := ts.dir
+	cfg, lib := ConfigPaths(dir)
+	again, err := NewServer(cfg, lib, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.auth.setHosts([]string{host})
+	rec := again2Get(t, again)
+	if rec != "HW" {
+		t.Errorf("after a restart the name is %q", rec)
+	}
+	if code := ts.do(http.MethodPut, "/api/account", map[string]string{"name": strings.Repeat("n", 61)}, &out); code != http.StatusBadRequest {
+		t.Errorf("a 61-character name: %d", code)
+	}
+}
+
+// again2Get reads the account name from a second server on the same dir.
+func again2Get(t *testing.T, s *Server) string {
+	t.Helper()
+	// The second server has no session of its own: log in as its owner, the
+	// way newTestServer does, on the same host the guard accepts.
+	lrec := httptest.NewRecorder()
+	s.ServeHTTP(lrec, httptest.NewRequest(http.MethodGet, "http://"+host+"/login?token="+s.auth.loginToken, nil))
+	session, ok := strings.CutPrefix(lrec.Header().Get("Location"), "/#session=")
+	if !ok {
+		t.Fatalf("second login: %d %q", lrec.Code, lrec.Header().Get("Location"))
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/api/account", nil)
+	req.Header.Set(sessionHeader, session)
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account after restart: %d %q", rec.Code, rec.Body.String())
+	}
+	var out struct{ Name string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	return out.Name
+}
+
+// TestVersionEndpoint pins the badge's source: the brand's version badge
+// reads the Control Center's own build version from here, and a browser
+// without a session does not get it.
+func TestVersionEndpoint(t *testing.T) {
+	ts := newTestServer(t)
+	var out struct{ Version string }
+	if code := ts.do(http.MethodGet, "/api/version", nil, &out); code != http.StatusOK {
+		t.Fatalf("version: %d", code)
+	}
+	if out.Version != version.Version {
+		t.Errorf("version: got %q, want %q", out.Version, version.Version)
+	}
+	anon := &testServer{t: t, s: ts.s}
+	if rec := anon.raw(http.MethodGet, "/api/version", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no session: %d", rec.Code)
+	}
+}
+
 func TestDownloadTickets(t *testing.T) {
 	ts := newTestServer(t)
 	anon := &testServer{t: t, s: ts.s}
@@ -225,8 +327,9 @@ func TestWebCheckboxesUseTheCheckLabel(t *testing.T) {
 	checkbox := regexp.MustCompile(`type:\s*"checkbox"`)
 	// Every h("label", …, X pattern, with the class captured so the
 	// plain ones can be named. X is the identifier a view names its
-	// box with (box, ok, confirmBox, reads, requests, local, priv).
-	label := regexp.MustCompile(`h\("label",\s*\{([^}]*)\},\s*(ok|confirmBox|box|reads|requests|local|priv)`)
+	// box with (box, ok, confirmBox, reads, requests, local, priv,
+	// trust, free).
+	label := regexp.MustCompile(`h\("label",\s*\{([^}]*)\},\s*(ok|confirmBox|box|reads|requests|local|priv|trust|free)`)
 	// A switch is a checkbox that is its own control: no label wraps it,
 	// so it is not a box that could float above words.
 	switchBox := regexp.MustCompile(`class:\s*"switch"`)
@@ -415,7 +518,7 @@ func TestLibrary(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(ts.dir, "harnesses", "broken.yaml"), []byte("nope: ["), 0o600)
 	var list []Entry
 	ts.do(http.MethodGet, "/api/harnesses", nil, &list)
-	if len(list) != 2 || list[0].Name != "broken" || list[0].Error == "" || list[1].Risk != "low" || list[1].Description != "says hello" {
+	if len(list) != 2 || list[0].Name != "broken" || list[0].Error == "" || list[1].Risk != "safe" || list[1].Description != "says hello" {
 		t.Errorf("list = %+v", list)
 	}
 	var got struct {
@@ -463,7 +566,7 @@ func TestCheck(t *testing.T) {
 	ts := newTestServer(t)
 	var c Check
 	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": okHarness}, &c)
-	if !c.Valid || c.Name != "hello" || c.Risk != "low" || c.Target != "local" {
+	if !c.Valid || c.Name != "hello" || c.Risk != "safe" || c.Target != "local" {
 		t.Errorf("check = %+v", c)
 	}
 	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  bogus: 1", 1)}, &c)
@@ -473,6 +576,29 @@ func TestCheck(t *testing.T) {
 	var e map[string]any
 	if code := ts.do(http.MethodPost, "/api/check", map[string]any{"yaml": okHarness, "extra": 1}, &e); code != http.StatusBadRequest {
 		t.Errorf("unknown request field: %d", code)
+	}
+}
+
+// The agent page names the model before there is a run to report one, so the
+// check carries the model the harness itself names - and carries none when it
+// names none.
+func TestCheckCarriesTheModelName(t *testing.T) {
+	ts := newTestServer(t)
+	var c Check
+	withModel := strings.Replace(okHarness, "prompt: hi",
+		"prompt: hi\n  model:\n    name: ddalcu/Qwen4-35B-A3B\n    endpoint: http://mac.home:11234\n"+
+			"  permissions:\n    network:\n      egress:\n        - host: mac.home\n          ports: [11234]", 1)
+	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": withModel}, &c)
+	if !c.Valid {
+		t.Fatalf("check = %+v", c)
+	}
+	if c.Model != "ddalcu/Qwen4-35B-A3B" {
+		t.Errorf("the check does not carry the model name: %q", c.Model)
+	}
+	var none Check
+	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": okHarness}, &none)
+	if none.Model != "" {
+		t.Errorf("an agent that names no model carries one: %q", none.Model)
 	}
 }
 
@@ -571,22 +697,45 @@ func startRunnerTuned(t *testing.T, tune func(runner.Config) runner.Config) stri
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "r.sock")
+	startRunnerDaemon(t, dir, sock, tune)
+	return sock
+}
+
+// startRunnerOn starts a runner daemon on a socket path the test chose,
+// so a test can register the runner before its daemon exists: an
+// unreachable runner that comes back later.
+func startRunnerOn(t *testing.T, sock string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	dir, err := os.MkdirTemp("/tmp", "hcc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	startRunnerDaemon(t, dir, sock, func(c runner.Config) runner.Config { return c })
+}
+
+// startRunnerDaemon runs the daemon itself: state, the empty credential
+// store of the user's, as on the Mac, and the server on the socket.
+func startRunnerDaemon(t *testing.T, dir, sock string, tune func(runner.Config) runner.Config) {
+	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	cfg := tune(runner.Config{Provider: uiProvider{}, Images: []string{"base"}, MaxConcurrent: 2,
+	cfg := tune(runner.Config{Provider: uiProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 2,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state)})
 	r, err := runner.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sock := filepath.Join(dir, "r.sock")
 	l, err := runnerd.Listen(sock, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	// An empty credential store of the user's, as on the Mac.
 	store := filepath.Join(dir, "credentials.yaml")
 	if err := os.WriteFile(store, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -595,7 +744,146 @@ func startRunnerTuned(t *testing.T, tune func(runner.Config) runner.Config) stri
 	srv.EnableCredentials(store)
 	go func() { _ = srv.Serve(ctx, l); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return sock
+}
+
+// A target that pins a local runner reaches that runner and only that one:
+// the same document on another local runner is refused with the plain
+// words, and the pinned runner starts it under the plain "local" target.
+func TestPinnedLocalTargetReachesItsRunner(t *testing.T) {
+	ts := newTestServer(t)
+	p1 := startSessionRunner(t)
+	p2 := startSessionRunner(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: p1}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p1: %d %v", code, ref)
+	}
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p2", Socket: p2}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p2: %d %v", code, ref)
+	}
+	pinned := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  target: local:p2", 1)
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p2", YAML: pinned, Confirmed: true}, &started); code != http.StatusCreated {
+		t.Fatalf("the pinned run did not reach p2: %d %v", code, started)
+	}
+	ts.do(http.MethodPost, "/api/runners/p2/jobs/"+started["id"]+"/cancel", nil, nil)
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: pinned, Confirmed: true}, &out); code != http.StatusBadRequest ||
+		!strings.Contains(out["error"].(string), "pinned to the local runner") {
+		t.Errorf("the pinned run reached p1: %d %v", code, out)
+	}
+	// A schedule of the same agent lands on the runner it was pinned to,
+	// and never on another local runner: the schedule lives on that
+	// runner, so it cannot wander to a second one later.
+	triggered := strings.Replace(pinned, "target: local:p2", "target: local:p2\n  trigger: {schedule: '0 2 * * *'}", 1)
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: triggered, Confirmed: true}, &out); code != http.StatusBadRequest ||
+		!strings.Contains(out["error"].(string), "pinned to the local runner") {
+		t.Errorf("the pinned schedule reached p1: %d %v", code, out)
+	}
+	var sched map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p2", YAML: triggered, Confirmed: true}, &sched); code != http.StatusCreated || sched["schedule"] == "" {
+		t.Errorf("the pinned schedule did not land on p2: %d %v", code, sched)
+	}
+}
+
+// pinnedMember is a library agent under the supervisor "boss", on the target
+// it is given ("" leaves the target at its default).
+func pinnedMember(target string) string {
+	line := ""
+	if target != "" {
+		line = "  target: " + target + "\n"
+	}
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: mem, description: a member}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  supervisor: boss\n" + line
+}
+
+// pinnedBoss is the supervisor "boss" that watches its members, pinned to the
+// local runner p1.
+func pinnedBoss() string {
+	return "apiVersion: hcc/v1alpha1\nkind: Harness\nmetadata: {name: boss, description: the boss}\nspec:\n  runtime: claude-code\n  prompt: hi\n" +
+		"  model: {name: m, endpoint: 'https://api.anthropic.com'}\n  permissions: {network: {egress: [{host: api.anthropic.com}]}}\n  session: {idleTimeout: 5m}\n  target: local:p1\n  supervise: {maxStarts: 2}\n"
+}
+
+// A supervisor whose member is pinned to another local runner is refused at
+// save and at run with the plain words; a member pinned to the supervisor's
+// own runner carries the plain "local" in the bundle.
+func TestSupervisorPins(t *testing.T) {
+	ts := newTestServer(t)
+	p1 := startRunner(t)
+	p2 := startRunner(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: p1}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p1: %d", code)
+	}
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p2", Socket: p2}, &ref); code != http.StatusCreated {
+		t.Fatalf("add p2: %d", code)
+	}
+	member := pinnedMember
+	put := func(yaml string) (int, map[string]any) {
+		var out map[string]any
+		code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": yaml}, &out)
+		return code, out
+	}
+
+	// Save refuses a member pinned elsewhere.
+	if code := ts.do(http.MethodPut, "/api/harnesses", map[string]any{"yaml": member("local:p2")}, &ref); code != http.StatusOK {
+		t.Fatalf("save member: %d", code)
+	}
+	code, out := put(pinnedBoss())
+	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "member mem is pinned to p2, but this supervisor runs on p1") {
+		t.Errorf("save did not refuse the mismatched pins: %d %v", code, out)
+	}
+
+	// The same pin saves, and the member's document in the bundle carries
+	// the plain "local".
+	if code, _ = put(member("local:p1")); code != http.StatusOK {
+		t.Fatalf("save member on p1: %d", code)
+	}
+	if code, _ = put(pinnedBoss()); code != http.StatusOK {
+		t.Fatalf("save boss on p1: %d", code)
+	}
+	bundled := ts.s.memberDoc(member("local:p1"))
+	if !strings.Contains(bundled, "target: local\n") || strings.Contains(bundled, "local:p1") {
+		t.Errorf("the bundle's member does not carry the plain local:\n%s", bundled)
+	}
+
+	// A member re-pinned after the save is refused at run, not silently
+	// left out of the bundle.
+	if code, _ = put(member("local:p2")); code != http.StatusOK {
+		t.Fatalf("re-pin member: %d", code)
+	}
+	var refused map[string]any
+	if c := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "p1", YAML: pinnedBoss(), Confirmed: true}, &refused); c != http.StatusBadRequest ||
+		!strings.Contains(fmt.Sprint(refused["error"]), "member mem is pinned to p2, but this supervisor runs on p1") {
+		t.Errorf("run did not refuse the re-pinned member: %d %v", c, refused)
+	}
+}
+
+// A supervisor pinned to a local runner travels with the agents pinned to the
+// same one. The pin is settled where the runner is known and the document the
+// runner receives carries the plain "local", so the member selection has to
+// see the pin and not the unwound target: dropping the member would start a
+// different run than the one the person confirmed.
+func TestPinnedSupervisorKeepsItsPinnedMember(t *testing.T) {
+	ts := newTestServer(t)
+	sock, r := startSessionRunnerJob(t)
+	var ref map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "p1", Socket: sock}, &ref); code != http.StatusCreated {
+		t.Fatalf("add runner: %d", code)
+	}
+	for _, doc := range []string{pinnedMember("local:p1"), pinnedBoss()} {
+		if code := ts.do(http.MethodPut, "/api/harnesses", saveBody{YAML: doc}, &ref); code != http.StatusOK {
+			t.Fatalf("save: %d %v", code, ref)
+		}
+	}
+	shown := []string{"mem"}
+	var started map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs",
+		runRequest{Runner: "p1", YAML: pinnedBoss(), Confirmed: true, Supervises: &shown}, &started); code != http.StatusCreated {
+		t.Fatalf("run: %d %v", code, started)
+	}
+	if got := strings.Join(r.Supervised(started["id"]), ","); got != "mem" {
+		t.Errorf("the supervisor job holds %q, want the member pinned to the same runner", got)
+	}
 }
 
 func TestRunThroughTheUI(t *testing.T) {
@@ -648,6 +936,23 @@ func TestRunThroughTheUI(t *testing.T) {
 	ts.do(http.MethodGet, "/api/jobs", nil, &list)
 	if len(list.Jobs) != 1 || list.Jobs[0].Runner != "local" || len(list.Errors) != 0 {
 		t.Errorf("jobs = %+v", list)
+	}
+	// The prompt travels with the single job, not with the lists: a prompt
+	// can be 256 KB and every open page polls the lists every second.
+	var rawList struct {
+		Jobs []map[string]any `json:"jobs"`
+	}
+	ts.do(http.MethodGet, "/api/jobs", nil, &rawList)
+	if len(rawList.Jobs) != 1 {
+		t.Fatalf("jobs = %+v", rawList)
+	}
+	if _, ok := rawList.Jobs[0]["prompt"]; ok {
+		t.Errorf("the job list wears a prompt: %v", rawList.Jobs[0])
+	}
+	var rawOne map[string]any
+	ts.do(http.MethodGet, jobPath, nil, &rawOne)
+	if rawOne["prompt"] != "hi" {
+		t.Errorf("the single job wears prompt = %v, want %q", rawOne["prompt"], "hi")
 	}
 	var console map[string]string
 	ts.do(http.MethodGet, jobPath+"/console", nil, &console)
@@ -710,6 +1015,18 @@ func TestRunnerOneByOne(t *testing.T) {
 		len(list) != 2 || list[0].Name != "up" || list[0].Status != nil || list[1].Error != "" {
 		t.Errorf("list only: %d %+v", code, list)
 	}
+	// The quick list knows of an update that is going on: a page opened
+	// during one offered it again, and the refusal read as a failed update.
+	ts.s.installs.mu.Lock()
+	ts.s.installs.states["down"] = &runnerInstallState{Running: true, Log: []string{"== image"}}
+	ts.s.installs.mu.Unlock()
+	list = nil
+	if ts.do(http.MethodGet, "/api/runners?status=false", nil, &list); len(list) != 2 || list[0].Installing != nil || list[1].Installing == nil || list[1].Installing.Step != "== image" {
+		t.Errorf("list during an update: %+v", list)
+	}
+	ts.s.installs.mu.Lock()
+	delete(ts.s.installs.states, "down")
+	ts.s.installs.mu.Unlock()
 	var up, down RunnerView
 	if code := ts.do(http.MethodGet, "/api/runners/up", nil, &up); code != http.StatusOK || up.Status == nil || up.Status.Target != "local" || up.Error != "" {
 		t.Errorf("up: %d %+v", code, up)
@@ -722,6 +1039,55 @@ func TestRunnerOneByOne(t *testing.T) {
 	}
 	if code := ts.do(http.MethodGet, "/api/runners", nil, &list); code != http.StatusOK || len(list) != 2 || list[0].Status == nil || list[1].Error == "" {
 		t.Errorf("all with status: %d %+v", code, list)
+	}
+}
+
+// TestRunnerKeepsLastContactInMemory checks the Control Center's memory of
+// when a runner last answered: a runner that answered and then stopped
+// answering still reports its last time, and a runner never heard from
+// reports none. The memory is in memory only, so the test reaches it the
+// way the list does: point the runner at a socket that is not there.
+func TestRunnerKeepsLastContactInMemory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	sock := startRunner(t)
+	var out map[string]any
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "up", Socket: sock}, &out)
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "never", Socket: "/nonexistent/hcc.sock"}, &out)
+
+	var list []RunnerView
+	if code := ts.do(http.MethodGet, "/api/runners", nil, &list); code != http.StatusOK || len(list) != 2 ||
+		list[0].Status == nil || list[0].LastContact == nil {
+		t.Fatalf("first list: %d %+v", code, list)
+	}
+	// "up" stops answering: its socket is replaced by one that is not there.
+	if code := ts.do(http.MethodPut, "/api/runners/up", RunnerRef{Name: "up", Socket: "/nonexistent/hcc.sock"}, &out); code != http.StatusOK {
+		t.Fatalf("edit: %d %v", code, out)
+	}
+	// A fresh slice: decoding into the first one would leave the pointers
+	// the omitted fields carried, and the test would read the first list.
+	var after []RunnerView
+	if code := ts.do(http.MethodGet, "/api/runners", nil, &after); code != http.StatusOK || len(after) != 2 {
+		t.Fatalf("second list: %d %+v", code, after)
+	}
+	var up, never RunnerView
+	for i := range after {
+		if after[i].Name == "up" {
+			up = after[i]
+		} else {
+			never = after[i]
+		}
+	}
+	if up.Status != nil || up.Error == "" {
+		t.Errorf("up should not answer now: %+v", up)
+	}
+	if up.LastContact == nil {
+		t.Errorf("a runner that answered then failed lost its last contact: %+v", up)
+	}
+	if never.LastContact != nil {
+		t.Errorf("a runner never seen reports a last contact: %+v", never)
 	}
 }
 
@@ -847,7 +1213,9 @@ func TestSchedulesThroughTheUI(t *testing.T) {
 	doc := okHarness + "  trigger: {schedule: '0 4 * * *'}\n"
 	var c Check
 	ts.do(http.MethodPost, "/api/check", map[string]string{"yaml": doc}, &c)
-	if c.Trigger != "schedule" || c.Risk != "medium" {
+	// A schedule alone is low: it runs unattended, but it can reach
+	// nothing else (ADR-0028).
+	if c.Trigger != "schedule" || c.Risk != "low" {
 		t.Errorf("check = %+v", c)
 	}
 	var added map[string]string
@@ -879,6 +1247,195 @@ func TestSchedulesThroughTheUI(t *testing.T) {
 	ts.do(http.MethodGet, "/api/schedules", nil, &list)
 	if len(list.Schedules) != 0 {
 		t.Errorf("after delete: %+v", list.Schedules)
+	}
+}
+
+// Stop all, then Resume all: every runner accepts jobs again, the
+// schedules Stop all paused come back, and a hand pause stays paused.
+func TestResumeAllThroughTheUI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	var out map[string]any
+	for _, name := range []string{"one", "two", "three"} {
+		sock := startRunner(t)
+		if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: name, Socket: sock}, &out); code != http.StatusCreated && code != http.StatusOK {
+			t.Fatalf("add runner %s: %d", name, code)
+		}
+	}
+	add := func(runner, cron string) string {
+		t.Helper()
+		var added map[string]string
+		doc := okHarness + "  trigger: {schedule: '" + cron + "'}\n"
+		if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: runner, YAML: doc, Confirmed: true}, &added); code != http.StatusCreated || added["schedule"] == "" {
+			t.Fatalf("schedule on %s: %d %v", runner, code, added)
+		}
+		return added["schedule"]
+	}
+	s1 := add("one", "0 4 * * *")
+	s2 := add("one", "0 5 * * *")
+	s3 := add("two", "0 6 * * *")
+	if code := ts.do(http.MethodPost, "/api/runners/one/schedules/"+s2+"/pause", map[string]string{}, &out); code != http.StatusOK {
+		t.Fatalf("hand pause: %d", code)
+	}
+	// byID decodes into a fresh struct every call: the response order
+	// varies (runners answer in parallel) and omitempty fields absent
+	// from one answer would otherwise carry the previous one's values.
+	byID := func(id string) ScheduleView {
+		t.Helper()
+		var list struct {
+			Schedules []ScheduleView    `json:"schedules"`
+			Errors    map[string]string `json:"errors"`
+		}
+		ts.do(http.MethodGet, "/api/schedules", nil, &list)
+		for _, sc := range list.Schedules {
+			if sc.ID == id {
+				return sc
+			}
+		}
+		t.Fatalf("schedule %s missing: %+v", id, list)
+		return ScheduleView{}
+	}
+	// Stop all: every runner refuses, and the schedules it paused say so.
+	var killed []RunnerView
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	if len(killed) != 3 {
+		t.Fatalf("kill all = %+v", killed)
+	}
+	for _, v := range killed {
+		if v.Error != "" {
+			t.Errorf("kill %s: %s", v.Name, v.Error)
+		}
+	}
+	if sc := byID(s1); sc.State != runner.SchedulePaused || sc.PausedBy != runner.PausedByStopAll {
+		t.Errorf("after kill: %+v", sc)
+	}
+	if sc := byID(s2); sc.State != runner.SchedulePaused || sc.PausedBy != "" {
+		t.Errorf("after kill, the hand pause: %+v", sc)
+	}
+	// Resume all: the runners and the marked schedules come back in one
+	// click; the hand pause waits for a person.
+	var resumed []resumeAllView
+	if code := ts.do(http.MethodPost, "/api/resume", nil, &resumed); code != http.StatusOK {
+		t.Fatalf("resume all: %d %v", code, resumed)
+	}
+	counts := map[string]int{}
+	for _, v := range resumed {
+		if v.Error != "" {
+			t.Errorf("resume %s: %s", v.Runner, v.Error)
+		}
+		counts[v.Runner] = v.Schedules
+	}
+	if counts["one"] != 1 || counts["two"] != 1 || counts["three"] != 0 {
+		t.Errorf("resumed schedule counts = %+v", counts)
+	}
+	var runners []RunnerView
+	ts.do(http.MethodGet, "/api/runners", nil, &runners)
+	for _, v := range runners {
+		if v.Status == nil || v.Status.Killed {
+			t.Errorf("runner %s still stopped: %+v", v.Name, v.Status)
+		}
+	}
+	for _, id := range []string{s1, s3} {
+		if sc := byID(id); sc.State != runner.ScheduleActive || sc.PausedBy != "" {
+			t.Errorf("after resume: %+v", sc)
+		}
+	}
+	if sc := byID(s2); sc.State != runner.SchedulePaused || sc.PausedBy != "" {
+		t.Errorf("Resume all touched a hand pause: %+v", sc)
+	}
+	// With the schedules checkbox off, the runners come back and the
+	// marked schedules stay paused, ready for the next Resume all.
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	if code := ts.do(http.MethodPost, "/api/resume?schedules=false", nil, &resumed); code != http.StatusOK {
+		t.Fatalf("resume runners only: %d", code)
+	}
+	for _, v := range resumed {
+		if v.Error != "" || v.Schedules != 0 {
+			t.Errorf("resume %s: %+v", v.Runner, v)
+		}
+	}
+	if sc := byID(s1); sc.State != runner.SchedulePaused || sc.PausedBy != runner.PausedByStopAll {
+		t.Errorf("schedules=false resumed a schedule: %+v", sc)
+	}
+}
+
+// A runner Resume-all could not reach accepts jobs the next time the
+// Control Center talks to it: "they resume when they answer".
+func TestResumeAllUnreachableResumesOnContact(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	// A short path: unix socket paths are limited, and t.TempDir's is not.
+	dir, err := os.MkdirTemp("/tmp", "hcc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "late.sock")
+	var out map[string]any
+	if code := ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "late", Socket: sock}, &out); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("add runner: %d", code)
+	}
+	var killed []RunnerView
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	if len(killed) != 1 || killed[0].Error == "" {
+		t.Fatalf("kill all = %+v", killed)
+	}
+	var resumed []resumeAllView
+	ts.do(http.MethodPost, "/api/resume", nil, &resumed)
+	if len(resumed) != 1 || resumed[0].Error == "" {
+		t.Fatalf("resume all = %+v", resumed)
+	}
+	ts.s.pendingMu.Lock()
+	withSchedules, listed := ts.s.pendingResume["late"]
+	ts.s.pendingMu.Unlock()
+	if !listed || !withSchedules {
+		t.Fatalf("late not remembered as pending: %v", ts.s.pendingResume)
+	}
+	// The daemon comes up on the socket the Control Center already knows.
+	startRunnerOn(t, sock)
+	var runners []RunnerView
+	ts.do(http.MethodGet, "/api/runners", nil, &runners)
+	if len(runners) != 1 || runners[0].Error != "" || runners[0].Status == nil {
+		t.Fatalf("late after it answered: %+v", runners)
+	}
+	ts.s.pendingMu.Lock()
+	_, still := ts.s.pendingResume["late"]
+	ts.s.pendingMu.Unlock()
+	if still {
+		t.Error("a pending resume stayed pending after the runner answered")
+	}
+}
+
+// A killed runner's refusal reaches the person as the sentence that says
+// where accepting jobs again happens, never as runner jargon.
+func TestKilledRunnerRefusalsSayWhereToResume(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets")
+	}
+	ts := newTestServer(t)
+	sock := startRunner(t)
+	var out map[string]any
+	ts.do(http.MethodPost, "/api/runners", RunnerRef{Name: "local", Socket: sock}, &out)
+	var added map[string]string
+	doc := okHarness + "  trigger: {schedule: '0 4 * * *'}\n"
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "local", YAML: doc, Confirmed: true}, &added); code != http.StatusCreated {
+		t.Fatalf("schedule: %d %v", code, added)
+	}
+	var killed []RunnerView
+	ts.do(http.MethodPost, "/api/kill", map[string]string{}, &killed)
+	var body map[string]string
+	if code := ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "local", YAML: okHarness, Confirmed: true}, &body); code != http.StatusBadGateway ||
+		!strings.Contains(body["error"], "accept jobs again on the Runners page") {
+		t.Errorf("run while killed: %d %v", code, body)
+	}
+	path := "/api/runners/local/schedules/" + added["schedule"] + "/resume"
+	if code := ts.do(http.MethodPost, path, map[string]string{}, &body); code != http.StatusBadGateway ||
+		!strings.Contains(body["error"], "accept jobs again on the Runners page") {
+		t.Errorf("schedule resume while killed: %d %v", code, body)
 	}
 }
 
@@ -1048,7 +1605,7 @@ func startSessionRunnerJob(t *testing.T) (string, *runner.Runner) {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	r, err := runner.New(runner.Config{Provider: uiProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+	r, err := runner.New(runner.Config{Provider: uiProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state),
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
 	if err != nil {
@@ -1436,5 +1993,31 @@ func TestRunRefusesWhenTheSupervisorsAgentsChanged(t *testing.T) {
 	}
 	if got := fmt.Sprint(fail["supervises"]); got != "[late worker]" {
 		t.Errorf("the refusal does not say what it would take now: %v", fail["supervises"])
+	}
+}
+
+// A runner joining, changing or leaving writes the same file the remote
+// listener's address and the device list live in, so it must keep them: a
+// phone that stops working because someone added a runner is a bug nobody
+// would guess, and the listener is simply off after the next start.
+func TestRunnerSavesKeepTheRemoteSettings(t *testing.T) {
+	ts := newTestServer(t)
+	if code := ts.do(http.MethodPut, "/api/remote", map[string]any{"listen": "127.0.0.1:0", "hosts": []string{"hcc.test"}}, nil); code != http.StatusOK {
+		t.Fatalf("remote: %d", code)
+	}
+	// A paired device, so the device list is in the file too: the hub
+	// writes it through the server's own save.
+	hubPairDevice(t, ts, "Pixel")
+	addRunner(t, ts, "local", filepath.Join(t.TempDir(), "hcc.sock"))
+	ts.do(http.MethodPut, "/api/runners/local", RunnerRef{Name: "local", Socket: "/tmp/other.sock"}, nil)
+	ts.do(http.MethodDelete, "/api/runners/local", nil, nil)
+	data, err := os.ReadFile(filepath.Join(ts.dir, "control.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"listen:", "hcc.test", "Pixel"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("control.yaml lost %q once the runner was saved:\n%s", want, data)
+		}
 	}
 }

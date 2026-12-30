@@ -16,6 +16,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/first-it-consulting/harness-control-center/internal/activity"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 )
 
 // remoteDeviceKey carries the paired device's name into handlers.
@@ -28,6 +31,8 @@ type remoteListener struct {
 	api   http.Handler
 	dl    http.Handler // GET /download/{ticket}: the ticket is the right
 	log   *slog.Logger
+	act   *activity.Stream // the owner's activity stream; device actions land in it
+	anon  *anonLimiter     // caps anonymous lines on this face on its own
 }
 
 // appFiles are the app's own files, served to paired devices under fixed
@@ -36,14 +41,20 @@ type remoteListener struct {
 var appFiles = []struct{ path, name, ctype string }{
 	{"/", "index.html", "text/html; charset=utf-8"},
 	{"/app.js", "app.js", "text/javascript; charset=utf-8"},
+	{"/theme.js", "theme.js", "text/javascript; charset=utf-8"},
+	{"/icons.js", "icons.js", "text/javascript; charset=utf-8"},
+	{"/components.js", "components.js", "text/javascript; charset=utf-8"},
 	{"/runconfirm.js", "runconfirm.js", "text/javascript; charset=utf-8"},
 	{"/pickers.js", "pickers.js", "text/javascript; charset=utf-8"},
 	{"/sessions.js", "sessions.js", "text/javascript; charset=utf-8"},
+	{"/slots.js", "slots.js", "text/javascript; charset=utf-8"},
 	{"/ask.js", "ask.js", "text/javascript; charset=utf-8"},
 	{"/shell.js", "shell.js", "text/javascript; charset=utf-8"},
 	{"/signin.js", "signin.js", "text/javascript; charset=utf-8"},
 	{"/states.js", "states.js", "text/javascript; charset=utf-8"},
+	{"/runners.js", "runners.js", "text/javascript; charset=utf-8"},
 	{"/router.js", "router.js", "text/javascript; charset=utf-8"},
+	{"/activity.js", "activity.js", "text/javascript; charset=utf-8"},
 	{"/dashboard.js", "dashboard.js", "text/javascript; charset=utf-8"},
 	{"/agents.js", "agents.js", "text/javascript; charset=utf-8"},
 	{"/home.js", "home.js", "text/javascript; charset=utf-8"},
@@ -54,12 +65,26 @@ var appFiles = []struct{ path, name, ctype string }{
 	{"/schedules.js", "schedules.js", "text/javascript; charset=utf-8"},
 	{"/runs.js", "runs.js", "text/javascript; charset=utf-8"},
 	{"/models.js", "models.js", "text/javascript; charset=utf-8"},
+	{"/mcp-servers.js", "mcp-servers.js", "text/javascript; charset=utf-8"},
+	{"/harnesses.js", "harnesses.js", "text/javascript; charset=utf-8"},
 	{"/network.js", "network.js", "text/javascript; charset=utf-8"},
+	{"/tools.js", "tools.js", "text/javascript; charset=utf-8"},
+	{"/notice.js", "notice.js", "text/javascript; charset=utf-8"},
+	{"/notify.js", "notify.js", "text/javascript; charset=utf-8"},
 	{"/session.js", "session.js", "text/javascript; charset=utf-8"},
+	{"/markdown.js", "markdown.js", "text/javascript; charset=utf-8"},
 	{"/harness-form.js", "harness-form.js", "text/javascript; charset=utf-8"},
 	{"/toolcache.js", "toolcache.js", "text/javascript; charset=utf-8"},
 	{"/format.js", "format.js", "text/javascript; charset=utf-8"},
+	{"/levels.js", "levels.js", "text/javascript; charset=utf-8"},
+	{"/validate.js", "validate.js", "text/javascript; charset=utf-8"},
+	{"/numbox.js", "numbox.js", "text/javascript; charset=utf-8"},
+	{"/textrules.js", "textrules.js", "text/javascript; charset=utf-8"},
+	{"/prefs.js", "prefs.js", "text/javascript; charset=utf-8"},
+	{"/preferences.js", "preferences.js", "text/javascript; charset=utf-8"},
 	{"/agent.js", "agent.js", "text/javascript; charset=utf-8"},
+	{"/streamrows.js", "streamrows.js", "text/javascript; charset=utf-8"},
+	{"/hosterrors.js", "hosterrors.js", "text/javascript; charset=utf-8"},
 	{"/icon.svg", "icon.svg", "image/svg+xml"},
 	{"/eye.svg", "eye.svg", "image/svg+xml"},
 	{"/eye-off.svg", "eye-off.svg", "image/svg+xml"},
@@ -155,6 +180,10 @@ func (rl *remoteListener) pair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
+	if rl.act != nil {
+		rl.act.Add(activity.PairedEvent(pr.name))
+		setTold(w)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})
 }
 
@@ -182,6 +211,9 @@ func (rl *remoteListener) device(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		// The actor is this paired device, by name (the one piece of remote
+		// text we keep, neutralised).
+		setWho(w, "device:"+safetext.LogField(name))
 		rl.api.ServeHTTP(w, r.WithContext(withRemoteDevice(r.Context(), name, hashToken(token))))
 		return
 	}

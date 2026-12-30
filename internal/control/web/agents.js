@@ -1,217 +1,328 @@
-// The All agents page: every agent in the library, what each one is doing,
-// and the two ways to narrow the list - a search box and a handful of chips
-// that say what a person means ("needs you", "failed").
+// The All agents page: the library as one table, as the mockup draws it -
+// four figures on top, the tabs and the search and the filters over the
+// table, problems first, a row that opens the agent it names, and a footer
+// that counts the list and pages through it.
 //
 // One call fills it: the Control Center asks the runners, not the browser.
+// The jobs call reads "what ran today", which the agents call does not say.
 
-import { tip } from "./shell.js";
-import { why } from "./states.js";
+import { byProblem, dot, listTable, pageHeader, rowMenu, statRow, tabs } from "./components.js";
+import { agentState, why } from "./states.js";
+import { fmtCompact, listTime, listTimeTip, money } from "./format.js";
+import { makeAgentRunner } from "./agent.js";
+import { deleteAgent } from "./harness-form.js";
+import { runsURL } from "./runs.js";
+import { openSessions } from "./slots.js";
 
-// AGENT_WORDS says an agent's state in the words you would use out loud.
-// "cannot tell" is one of them on purpose: a runner that did not answer is
-// not evidence that an agent is idle.
-const AGENT_WORDS = {
-  needs_you: "needs you",
-  running: "running",
-  failed: "failed",
-  scheduled: "scheduled",
-  idle: "idle",
-  unknown: "cannot tell",
-};
+// TABS are the four ways the mockup lets a person narrow the list at a
+// glance; the status filter below the tabs says the same thing in one
+// menu, and the two stay in step.
+const TABS = [
+  { id: "all", label: "All agents" },
+  { id: "running", label: "Running" },
+  { id: "needs", label: "Needs you" },
+  { id: "scheduled", label: "Scheduled" },
+];
+const TAB_STATUS = { running: "running", needs: "needs_you", scheduled: "scheduled" };
 
-function agentDot(status) {
-  if (status === "needs_you") return "y";
-  if (status === "running") return "g";
-  if (status === "failed") return "r";
-  return "n";
+// STATUS_WORDS are the states the status menu offers, in plain words.
+const STATUS_WORDS = [
+  ["", "all"], ["needs_you", "needs you"], ["running", "running"],
+  ["scheduled", "scheduled"], ["failed", "failed"], ["idle", "idle"],
+];
+
+// lastRun is the pill in the "Last run" column: the state of the newest
+// run in the words a person uses, with its dot. The dot is the agent's
+// state from agentState - the one function the sidebar's dot asks too -
+// so the two surfaces cannot disagree about an agent: green is running
+// and nothing else, and a run that finished is grey, as the sidebar's
+// "idle" word says. An agent that never ran says so; a runner that did
+// not answer says it cannot tell.
+export function lastRun(a) {
+  const s = a.jobState || a.status;
+  const st = agentState(a);
+  const dotKind = st === "needs_you" ? "y" : st === "running" ? "g" : st === "failed" ? "r" : "n";
+  let kind, word;
+  if (st === "needs_you") { kind = "warn"; word = "needs you"; }
+  else if (st === "running") { kind = "ok"; word = "running"; }
+  else if (st === "failed") {
+    kind = "bad";
+    word = s === "timed_out" ? "ran out of time" : s === "over_budget" ? "out of budget" : "failed";
+  } else if (s === "succeeded") { kind = "mute"; word = "finished"; }
+  else if (st === "idle") { kind = "mute"; word = "never ran"; }
+  else if (st === "scheduled") { kind = "info"; word = "scheduled"; }
+  else { kind = "mute"; word = "cannot tell"; }
+  return [kind, word, dotKind];
 }
 
-// CHIPS are the states a person looks for, in the order they matter.
-const CHIPS = ["All", "Needs you", "Running", "Scheduled", "Failed"];
-const CHIP_STATUS = { "Needs you": "needs_you", Running: "running", Scheduled: "scheduled", Failed: "failed" };
+function tokensWord(n) {
+  if (!n) return "0";
+  return fmtCompact(n);
+}
+
+// needsYouSubline says what the "Needs you" figure counts, in words: the
+// figure is the number of agents that wait for you, and the subline the
+// open sessions that wait across them - "5 sessions across 2 agents" - so
+// the two never disagree the way "2" beside "2 sessions wait for you"
+// did while five sessions waited. One session waiting keeps the plain
+// words; a need without a session (an approval, say) says the agents.
+// Approvals are named beside the sentence when there are any.
+function needsYouSubline(needs, approvals) {
+  if (!needs.length) return "nobody is waiting";
+  const sessions = needs.reduce((n, a) => n + (a.waiting || 0), 0);
+  const tail = approvals
+    ? " · " + approvals + (approvals === 1 ? " approval waiting" : " approvals waiting")
+    : "";
+  if (!sessions) return needs.length + (needs.length === 1 ? " agent waits for you" : " agents wait for you") + tail;
+  if (sessions === 1 && needs.length === 1) return "1 session waits for you" + tail;
+  if (sessions === 1) return "1 session across " + needs.length + " agents" + tail;
+  if (needs.length === 1) return sessions + " sessions wait for you" + tail;
+  return sessions + " sessions across " + needs.length + " agents" + tail;
+}
 
 export function agentsView(deps, opts) {
-  const { h, api, fmtTime } = deps;
+  const { h, api, fmtTime, fmtWhen, say, fail, crumb, remote, confirmRun, refreshSidebar } = deps;
   const root = opts.root;
+  // The blocks stack with air between them, as Home's do: the page owns
+  // that stack inside its wrapper.
+  root.className = (root.className ? root.className + " " : "") + "agents-root";
+
   let agents = [];
-  let errors = {};
-  let chip = "All";
-  let query = "";
-  let runner = "";
-  let lastKey = "";
+  let jobs = [];
+  let today = null;
+  let status = "all";
 
-  const box = h("input", {
-    type: "search", placeholder: "Search by name or what it does",
-    "aria-label": "Search agents",
-    oninput: () => { query = box.value; draw(); },
-  });
-  const chips = CHIPS.map((label) => h("button", {
-    class: "chip" + (label === "All" ? " on" : ""), type: "button",
-    onclick: () => {
-      chip = label;
-      mark();
-      draw();
-    },
-    "data-label": label,
-  }, label));
+  const head = pageHeader(h, "Agents",
+    "Each agent runs in its own sandbox on a runner, with only what you allow.");
+  // The open sessions over the whole list, as one line above the figures:
+  // a person looking for a session that waits for them starts here, and
+  // the link is the runs list narrowed to exactly those runs.
+  const openSlot = h("div", { hidden: true });
+  const stats = h("div", {});
+  const tabBar = h("div", {});
+  const newBtn = h("button", {
+    class: "primary", type: "button",
+    onclick: () => { location.hash = "#/new"; },
+  }, "+ New agent");
 
-  // mark lights the chip that is chosen and says how many each one holds,
-  // so a filter never hides its own size.
-  function mark() {
-    for (const c of chips) {
-      const label = c.getAttribute("data-label");
-      c.className = "chip" + (label === chip ? " on" : "");
-    }
+  // The menu at the end of a row: the three things a person does with an
+  // agent from the list - start it again, change it, remove it. Opening
+  // the agent is the row itself, so the menu does not repeat it. Run now
+  // goes through the agent page's own path, confirmation and all.
+  function menu(a) {
+    return rowMenu(h, a.name, [
+      {
+        label: "Run now", icon: "play",
+        fn: () => makeAgentRunner({
+          api, say, fail, harness: a.name, remote, confirmRun, fmtWhen, refreshSidebar,
+          // The runner the list last saw this agent on, if any: the same
+          // "where it runs now" the agent page reads from its own job.
+          getKnown: () => (a.job && a.runner ? { runner: a.runner } : null),
+        }).runNow(),
+      },
+      // A paired device watches and steers: the listener refuses the rest, so
+      // its menu does not offer it.
+      ...(remote ? [] : [{ label: "Edit", icon: "pencil", fn: () => { location.hash = "#/agent/" + encodeURIComponent(a.name) + "/settings"; } },
+      { label: "Delete", icon: "trash", danger: true, fn: () => deleteAgent({ api, say, fail, refreshSidebar }, a.name) }]),
+    ]);
   }
-  const sel = h("select", {
-    "aria-label": "Show only one runner",
-    onchange: () => { runner = sel.value; draw(); },
-  });
-  const tools = h("div", { class: "agents-tools" }, box,
-    h("div", { class: "chip-row" }, ...chips), sel);
-  const head = h("div", { class: "head" },
-    h("h1", {}, "Agents"),
-    h("p", { class: "muted" }, "Every agent you have, and what each one is doing right now."));
-  const note = h("p", { class: "agents-note muted" });
-  const body = h("tbody", {});
-  const table = h("div", { class: "table-wrap agents-table" },
-    h("table", {},
-      h("thead", {}, h("tr", {},
-        h("th", {}, "Agent"), h("th", {}, "Risk"), h("th", {}, "Status"), h("th", {}, "Runner"),
-        h("th", {}, "Next / last run"))),
-      body));
-  // On a phone the same list is a stack of cards: one row per agent, no
-  // sideways table. Both are in the page; the CSS shows one.
-  const cards = h("div", { class: "agents-cards" });
 
-  root.replaceChildren(head, tools, note, table, cards);
+  const table = listTable(h, {
+    lead: remote ? null : newBtn,
+    search: "",
+    searchPlaceholder: "Search agents…",
+    filters: [
+      {
+        id: "runner", label: "Runner:", value: "",
+        options: [{ id: "", label: "all" }],
+        match: (r, v) => !v || r.runner === v,
+      },
+      {
+        id: "status", label: "Status:", value: "all",
+        options: STATUS_WORDS.map(([id, label]) => ({ id: id || "all", label })),
+        match: (r, v) => v === "all" || r.status === v,
+        onPick: (v) => { status = v; paintTabs(); },
+      },
+    ],
+    columns: [
+      {
+        key: "name", label: "Name", sortable: true,
+        render: (a) => h("a", {
+          class: "agents-name row-name" + (a.name.length > 24 ? " wrap-long" : ""),
+          href: "#/agent/" + encodeURIComponent(a.name),
+        }, a.name),
+      },
+      {
+        key: "last", label: "Last run",
+        render: (a) => {
+          const [kind, word, dotKind] = lastRun(a);
+          // Several sessions waiting for you is more than the pill's word:
+          // the count rides beside it in muted words, as in the sidebar's
+          // row, and one - or none - wears nothing.
+          return h("span", { class: "nowrap" },
+            h("span", { class: "pill " + kind }, dot(h, dotKind), word),
+            a.waiting > 1
+              ? h("span", { class: "muted", title: a.waiting + " open sessions" }, " · " + a.waiting + " open")
+              : null);
+        },
+      },
+      {
+        key: "runner", label: "Runner", sortable: true,
+        render: (a) => a.runner
+          ? h("span", { class: "nowrap" }, a.runner,
+              a.runnerOffline ? h("span", { class: "muted" }, " · offline") : null)
+          : h("span", { class: "muted" }, "—"),
+      },
+      {
+        key: "model", label: "Model",
+        render: (a) => h("span", { class: "mono" }, a.model || "—"),
+      },
+      {
+        key: "risk", label: "Risk",
+        // The word carries the level; the tooltip carries the engine's
+        // reasons, so the rating is never a bare coloured word.
+        render: (a) => a.risk
+          ? h("span", { class: "risk " + a.risk, title: (a.riskWhy || []).join("; ") || why(a.risk) }, a.risk)
+          : h("span", { class: "muted" }, "—"),
+      },
+      {
+        key: "used", label: "Last used",
+        render: (a) => h("span", { class: "nowrap", title: listTimeTip(a.lastEvent || a.finished) || undefined },
+          listTime(a.lastEvent || a.finished)),
+      },
+      { key: "menu", label: "", cls: "cell-act", render: menu },
+    ],
+    rows: [],
+    onRow: (a) => { location.hash = "#/agent/" + encodeURIComponent(a.name); },
+    empty: "No agent matches this list.",
+    none: "No agents yet.",
+  });
+
+  root.replaceChildren(head, openSlot, stats, tabBar, table.el);
+
+  // isProblem is what puts a row at the top: an agent that waits for a
+  // person, and an agent whose newest run went wrong.
+  const isProblem = (a) => a.status === "needs_you" || a.status === "failed";
+  const ordered = () => byProblem(agents, isProblem);
+
+  function activeTab() {
+    if (status === "all") return "all";
+    const hit = Object.keys(TAB_STATUS).find((id) => TAB_STATUS[id] === status);
+    return hit || "all";
+  }
+
+  // paintTabs rebuilds the tab row: the chosen one lit, and picking one
+  // moves the status menu with it, so the two can never disagree.
+  function paintTabs() {
+    const lit = activeTab();
+    // The top bar's breadcrumb follows the tab, as the mockup's "Agents ›
+    // All agents" reads: the page, then the way the list is narrowed.
+    if (crumb) {
+      const word = TABS.find((t) => t.id === lit);
+      if (word) crumb(word.label);
+    }
+    tabBar.replaceChildren(tabs(h, TABS, lit, (id) => {
+      status = TAB_STATUS[id] || "all";
+      // The table's own status filter moves with the tab, so the two can
+      // never disagree about what the list shows.
+      table.setValue("status", status);
+      paintTabs();
+    }));
+  }
+
+  function paintStats() {
+    const running = agents.filter((a) => a.status === "running");
+    const needs = agents.filter((a) => a.status === "needs_you");
+    const approvals = agents.reduce((n, a) => n + (a.approvals || 0), 0);
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const ranToday = jobs.filter((j) => {
+      const t = new Date(j.started || j.created || 0);
+      return !Number.isNaN(t.getTime()) && t >= start;
+    });
+    const ok = ranToday.filter((j) => j.state === "succeeded").length;
+    const bad = ranToday.filter((j) => ["failed", "timed_out", "over_budget", "cancelled"].includes(j.state)).length;
+    const runners = new Set(running.map((a) => a.runner).filter(Boolean)).size;
+    stats.replaceChildren(statRow(h, [
+      {
+        label: "Running now", value: String(running.length),
+        sub: running.length ? "on " + runners + (runners === 1 ? " runner" : " runners") : "nothing is running",
+      },
+      {
+        label: "Needs you", value: String(needs.length), cls: needs.length ? "warn" : "",
+        sub: needsYouSubline(needs, approvals),
+      },
+      {
+        label: "Runs today", value: String(ranToday.length),
+        sub: h("span", {},
+          h("span", { class: "good" }, ok + " ok"),
+          bad ? h("span", {}, " · ", h("span", { class: "bad" }, bad + " failed")) : null),
+      },
+      {
+        label: "Tokens today", value: tokensWord(today && today.tokens),
+        sub: today && today.known
+          ? money(today.costUSD) + " spent"
+          : "a model has no price",
+      },
+    ]));
+  }
+
+  function paint() {
+    paintOpen();
+    paintStats();
+    paintTabs();
+    table.setRows(ordered());
+  }
+
+  // paintOpen wears the one line over the figures: how many sessions wait
+  // for a person across every agent, and the way to see exactly them.
+  function paintOpen() {
+    const open = openSessions(jobs);
+    openSlot.hidden = open.length === 0;
+    if (open.length === 0) {
+      openSlot.replaceChildren();
+      return;
+    }
+    openSlot.replaceChildren(h("p", { class: "open-sessions" },
+      h("a", { href: runsURL("needs_you") },
+        open.length + (open.length === 1 ? " open session" : " open sessions") + " →")));
+  }
 
   async function load() {
     const d = await api("GET", "/api/agents");
-    set((d && d.agents) || [], (d && d.errors) || {});
+    let j = { jobs: [] };
+    try {
+      j = await api("GET", "/api/jobs");
+    } catch (err) {
+      j = { jobs: [] };
+    }
+    set((d && d.agents) || [], (d && d.errors) || {}, (j && j.jobs) || [], (d && d.today) || null);
   }
 
   // set takes a payload - from the load above or from the sidebar's shared
-  // poll - and shows it.
-  function set(list, errs) {
+  // poll - and shows it. The poll carries the agents; the jobs and the
+  // spend are the load's, and stay until the next load.
+  function set(list, errs, jobList, todayPayload) {
     agents = list;
-    errors = errs;
-    const dead = Object.keys(errors);
-    note.textContent = dead.length
-      ? dead.join(", ") + (dead.length === 1 ? " does not answer" : " do not answer") +
-        ", so the agents meant for it cannot be checked right now."
-      : "";
-    note.hidden = dead.length === 0;
-    fillRunners();
-    counts();
-    draw();
-  }
-
-  // counts puts the number of agents behind each chip on the chip.
-  function counts() {
-    for (const c of chips) {
-      const label = c.getAttribute("data-label");
-      const n = label === "All" ? agents.length
-        : agents.filter((a) => a.status === CHIP_STATUS[label]).length;
-      c.textContent = label + " " + n;
-    }
-  }
-
-  // fillRunners keeps the menu in step with what the list holds. An open
-  // dropdown is not rebuilt, or it closes under the hand reaching for it.
-  let runnerNames = "";
-  function fillRunners() {
-    const seen = [...new Set(agents.map((a) => a.runner).filter(Boolean))].sort();
-    if (seen.join(",") === runnerNames && (runner === "" || seen.includes(runner))) return;
-    runnerNames = seen.join(",");
-    sel.replaceChildren(h("option", { value: "" }, "all runners"),
-      ...seen.map((r) => h("option", { value: r }, r)));
-    if (seen.includes(runner)) {
-      sel.value = runner;
-    } else {
-      runner = "";
-      sel.value = "";
-    }
-  }
-
-  function draw() {
-    const q = query.trim().toLowerCase();
-    let list = agents;
-    if (q) list = list.filter((a) => (a.name + " " + (a.description || "")).toLowerCase().includes(q));
-    if (CHIP_STATUS[chip]) list = list.filter((a) => a.status === CHIP_STATUS[chip]);
-    if (runner) list = list.filter((a) => a.runner === runner);
-    // The rows are only rebuilt when something changed: a poll must not
-    // throw away the focus or the hover of someone reading the list.
-    const key = list.map((a) => a.name + a.status + (a.nextRun || "") + (a.finished || "")).join("|");
-    if (list.length === 0) {
-      // Home does not exist yet (PR 4); point at what does.
-      const why = agents.length === 0 ? "No agents yet. Start one with New agent."
-        : "No agent matches this search.";
-      body.replaceChildren(h("tr", {}, h("td", { colspan: "5" }, h("p", { class: "muted" }, why))));
-      cards.replaceChildren(h("p", { class: "muted" }, why));
-      lastKey = "";
-      return;
-    }
-    if (key !== lastKey) {
-      body.replaceChildren(...list.map(row));
-      cards.replaceChildren(...list.map(cardRow));
-      lastKey = key;
-    }
-  }
-
-  function cardRow(a) {
-    const hint = a.approvals > 0 ? a.approvals + (a.approvals === 1 ? " approval" : " approvals")
-      : a.waiting > 0 ? "waits for you" : "";
-    const when = !a.nextRun ? (a.lastEvent || a.finished) : a.nextRun;
-    const href = "#/agent/" + encodeURIComponent(a.name);
-    return h("a", { class: "card agents-card", href },
-      h("div", { class: "agents-card-top" },
-        h("b", {}, a.name),
-        a.risk ? tip(h("span", { class: "badge " + a.risk }, a.risk), why(a.risk)) : null,
-        h("span", { class: "agents-state" },
-          h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
-          tip(h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status), why(a.status)))),
-      h("p", { class: "muted" }, a.error || a.description || ""),
-      h("p", { class: "muted" }, [a.runner ? a.runner + (a.runnerOffline ? " (offline)" : "") : "",
-        a.nextRun ? "next " + fmtTime(a.nextRun) : when ? "last " + fmtTime(when) : "", hint].filter(Boolean).join(" - ")));
-  }
-
-  function row(a) {
-    const hint = a.approvals > 0 ? a.approvals + (a.approvals === 1 ? " approval" : " approvals")
-      : a.waiting > 0 ? "waits for you" : "";
-    const when = !a.nextRun ? (a.lastEvent || a.finished) : a.nextRun;
-    const href = "#/agent/" + encodeURIComponent(a.name);
-    return h("tr", {
-      class: "agents-row",
-      // The row is the thing you open; the name inside it is the real link,
-      // so the keyboard and the middle click still work.
-      onclick: (ev) => {
-        if (ev && ev.target && ev.target.tagName === "A") return;
-        // Someone selecting text in a row is not asking to leave it.
-        const selNow = typeof getSelection === "function" ? getSelection() : null;
-        if (selNow && !selNow.isCollapsed) return;
-        location.hash = href;
-      },
-    },
-    h("td", {},
-      h("a", { class: "agents-open", href }, h("span", { class: "agents-name" }, a.name)),
-      h("div", { class: "muted" }, a.error || a.description || "")),
-    h("td", {}, a.risk ? tip(h("span", { class: "badge " + a.risk }, a.risk), why(a.risk)) : h("span", { class: "muted" }, "-")),
-    h("td", {},
-      // The dot repeats the word next to it, so it stays out of the way of
-      // anyone reading aloud; the word is the one that carries the sentence.
-      h("span", { class: "agents-state" },
-        h("span", { class: "dot " + agentDot(a.status), "aria-hidden": "true" }),
-        tip(h("span", { class: "badge b-" + a.status }, AGENT_WORDS[a.status] || a.status), why(a.status))),
-      hint ? h("div", { class: "muted" }, hint) : null),
-    // A runner that did not answer is named where its agent belongs, rather
-    // than a dash: "gone, offline" is something a person can act on.
-    h("td", {}, a.runner
-      ? a.runner + (a.runnerOffline ? " " : "")
-      : "–",
-    a.runnerOffline ? h("span", { class: "muted" }, a.runner ? "offline" : "offline") : null),
-    h("td", {}, a.nextRun ? "next " + fmtTime(a.nextRun) : when ? fmtTime(when) : "–"));
+    jobs = jobList || jobs;
+    today = todayPayload || today;
+    table.setOptions("runner", [
+      { id: "", label: "all" },
+      ...[...new Set(agents.map((a) => a.runner).filter(Boolean))].sort().map((r) => ({ id: r, label: r })),
+    ]);
+    paint();
   }
 
   return { root, load, set };
+}
+
+// paintThenLoad is how the agents page starts: it paints the sidebar's
+// last answer first, if there is one, and then runs the page's own reads.
+// The poll carries the agents, but the jobs and the spend of today are the
+// page's, and only load() fetches them - painting from the cache and
+// returning there left the figures counting an empty list while the rows,
+// fed by the poll, showed runs of today.
+export async function paintThenLoad(page, cached) {
+  if (cached) page.set((cached.agents) || [], (cached.errors) || {});
+  await page.load();
 }

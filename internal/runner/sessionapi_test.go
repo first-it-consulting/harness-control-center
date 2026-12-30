@@ -55,7 +55,7 @@ func sessionRunner(t *testing.T, idle time.Duration) (*Runner, *captureEgress, *
 	p := newFakeProvider()
 	p.block = true
 	eg := &captureEgress{}
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 4,
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Egress: eg.factory, sessionIdle: idle})
 	if err != nil {
 		t.Fatal(err)
@@ -124,10 +124,7 @@ func findEvent(evs []SessionEvent, kind, author, text string) bool {
 func TestSessionTaskTellsTheGuest(t *testing.T) {
 	r, _, p := sessionRunner(t, 0)
 	startSession(t, r)
-	specs := p.startedSpecs()
-	if len(specs) == 0 {
-		t.Fatal("the provider never saw a spec")
-	}
+	specs := waitSpecs(t, p, 1)
 	var task struct {
 		Session bool `json:"session"`
 	}
@@ -247,6 +244,26 @@ func TestSessionEndSession(t *testing.T) {
 	}
 }
 
+// TestStatusCountsWaitingSessions pins the waiting count: a session that
+// waits for a person holds its slot, and the status has to say how many of
+// the running jobs are those, so the UI can explain a full runner instead
+// of leaving a person looking for a run that is not there.
+func TestStatusCountsWaitingSessions(t *testing.T) {
+	r, eg, _ := sessionRunner(t, time.Hour)
+	a := startSession(t, r)
+	postEvents(t, eg.handler(t), resultLine)
+	waitState(t, r, a, StateWaiting)
+	if got := r.Status(); got.Waiting != 1 || got.Running != 1 {
+		t.Errorf("status with one open session: waiting %d running %d, want 1 and 1", got.Waiting, got.Running)
+	}
+	b := startSession(t, r)
+	postEvents(t, eg.handler(t), resultLine)
+	waitState(t, r, b, StateWaiting)
+	if got := r.Status(); got.Waiting != 2 || got.Running != 2 {
+		t.Errorf("status with two open sessions: waiting %d running %d, want 2 and 2", got.Waiting, got.Running)
+	}
+}
+
 // Review focus 4: cancelling a waiting session stops its idle timer and
 // leaves nothing behind.
 func TestSessionCancelWhileWaiting(t *testing.T) {
@@ -337,12 +354,58 @@ func TestSessionEventsTooLarge(t *testing.T) {
 	}
 }
 
+// A turn the runtime reports as thinking carries the estimate on the job, so
+// the page's working row can show a busy model instead of a silent one. The
+// estimate is a figure on the job, never a conversation event; a later
+// estimate moves the figure but keeps the turn's clock; the turn end clears
+// it so the next turn starts fresh.
+func TestSessionThinkingRidesOnTheJob(t *testing.T) {
+	r, eg, _ := sessionRunner(t, 0)
+	id := startSession(t, r)
+	h := eg.handler(t)
+
+	postEvents(t, h, `{"type":"system","subtype":"thinking_tokens","estimated_tokens":42}`+"\n")
+	snap, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job is gone")
+	}
+	if snap.Thinking == nil || snap.Thinking.Tokens != 42 {
+		t.Fatalf("thinking = %+v, want tokens 42", snap.Thinking)
+	}
+	if snap.Thinking.Since.IsZero() || snap.Thinking.At.IsZero() {
+		t.Errorf("thinking has no clock: %+v", snap.Thinking)
+	}
+	// It is not a conversation event and not counted unread.
+	evs, err := r.SessionEvents(id, 0)
+	if err != nil {
+		t.Fatalf("SessionEvents: %v", err)
+	}
+	for _, e := range evs {
+		if strings.Contains(e.Text, "unread") || e.Text == "42" {
+			t.Errorf("a thinking line leaked into the conversation: %+v", e)
+		}
+	}
+
+	since := snap.Thinking.Since
+	postEvents(t, h, `{"type":"system","subtype":"thinking_tokens","estimated_tokens":99}`+"\n")
+	snap, _ = r.Get(id)
+	if snap.Thinking.Tokens != 99 || !snap.Thinking.Since.Equal(since) {
+		t.Errorf("thinking after a second estimate = %+v, want 99 and the same since", snap.Thinking)
+	}
+
+	postEvents(t, h, resultLine)
+	waitState(t, r, id, StateWaiting)
+	if snap, _ = r.Get(id); snap.Thinking != nil {
+		t.Errorf("thinking survived the turn end: %+v", snap.Thinking)
+	}
+}
+
 // A harness that did not opt in gets no session API at all.
 func TestNoSessionNoAPI(t *testing.T) {
 	p := newFakeProvider()
 	p.block = true
 	eg := &captureEgress{}
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 2, Egress: eg.factory})
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 2, Egress: eg.factory})
 	if err != nil {
 		t.Fatal(err)
 	}

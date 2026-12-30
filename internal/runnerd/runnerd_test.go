@@ -82,6 +82,7 @@ func shortTempDir(t *testing.T) string {
 type testDaemon struct {
 	socket string
 	client *Client
+	runner *runner.Runner
 	cancel context.CancelFunc
 	done   chan error
 	state  string
@@ -119,11 +120,12 @@ func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (san
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
 		Provider:      testProvider{},
-		Images:        []string{"base"},
+		Images:        []string{"base", "claude-code"},
 		MaxConcurrent: 2,
 		Console:       ConsoleFunc(state, log),
 		Results:       ResultsFunc(state),
 		Store:         NewFileStore(state, log),
+		SessionStore:  NewFileStore(state, log),
 		ScheduleStore: NewFileStore(state, log),
 		LastContact:   NewFileStore(state, log).LoadContact(),
 		SaveContact:   NewFileStore(state, log).SaveContact,
@@ -138,7 +140,7 @@ func startDaemonNet(t *testing.T, dir string, egress func(runner.EgressJob) (san
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &testDaemon{socket: sock, client: NewUnixClient(sock), cancel: cancel, done: make(chan error, 1), state: state}
+	d := &testDaemon{socket: sock, client: NewUnixClient(sock), runner: r, cancel: cancel, done: make(chan error, 1), state: state}
 	srv := NewServer(r, state, log)
 	store := plugins.NewStore(filepath.Join(state, "plugins"))
 	srv.EnablePlugins(store, plugins.NewManager(plugins.Config{Store: store}))
@@ -216,6 +218,41 @@ func TestSubmitFollowConsole(t *testing.T) {
 	j, err := d.client.Get(ctx, id)
 	if err != nil || j.State != runner.StateSucceeded {
 		t.Errorf("Get = %+v, %v", j, err)
+	}
+}
+
+// TestJobListsLeaveThePromptOut pins where the prompt travels: every open
+// page polls the job lists every second and a prompt can be 256 KB, so a
+// list carrying one makes every poll megabytes. The record view reads the
+// prompt from the single-job GET, and that response is the only one that
+// wears it; the stored job.json keeps it either way.
+func TestJobListsLeaveThePromptOut(t *testing.T) {
+	d := startDaemon(t)
+	ctx := context.Background()
+	id, err := d.client.Submit(ctx, []byte(harnessDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := newClient(func(ctx context.Context) (net.Conn, error) {
+		var dd net.Dialer
+		return dd.DialContext(ctx, "unix", d.socket)
+	})
+	var list []map[string]any
+	if err := raw.do(ctx, "GET", routeJobs, "/v1/jobs", nil, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("list = %d jobs", len(list))
+	}
+	if _, ok := list[0]["prompt"]; ok {
+		t.Errorf("the job list wears a prompt: %v", list[0])
+	}
+	var one map[string]any
+	if err := raw.do(ctx, "GET", routeJob, "/v1/jobs/"+id, nil, &one); err != nil {
+		t.Fatal(err)
+	}
+	if one["prompt"] != "hi" {
+		t.Errorf("the single job wears prompt = %v, want %q", one["prompt"], "hi")
 	}
 }
 
@@ -350,7 +387,7 @@ func TestAPIRejectsBadInput(t *testing.T) {
 		var dd net.Dialer
 		return dd.DialContext(ctx, "unix", d.socket)
 	})
-	if err := raw.do(ctx, "GET", "/v1/jobs/..%2F..%2Fetc/console", nil, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
+	if err := raw.do(ctx, "GET", routeJob, "/v1/jobs/..%2F..%2Fetc/console", nil, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
 		t.Errorf("server accepted a traversal id: %v", err)
 	}
 	big := bytes.Repeat([]byte("a"), 2<<20)
@@ -502,7 +539,8 @@ func TestFileStore(t *testing.T) {
 	dir := t.TempDir()
 	log := slog.New(slog.DiscardHandler)
 	s := NewFileStore(dir, log)
-	j := runner.Job{ID: "job-1", Harness: "h", State: runner.StateSucceeded, Created: time.Unix(1700000000, 0).UTC()}
+	j := runner.Job{ID: "job-1", Harness: "h", State: runner.StateSucceeded, Created: time.Unix(1700000000, 0).UTC(),
+		Prompt: "write me a poem"}
 	if err := s.Save(j); err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +560,8 @@ func TestFileStore(t *testing.T) {
 	}
 	_ = os.MkdirAll(filepath.Join(dir, "jobs", "Not_An_ID"), 0o700)
 	jobs, err := s.Load()
-	if err != nil || len(jobs) != 1 || jobs[0].Error != "updated" || !jobs[0].Created.Equal(j.Created) {
+	if err != nil || len(jobs) != 1 || jobs[0].Error != "updated" || !jobs[0].Created.Equal(j.Created) ||
+		jobs[0].Prompt != "write me a poem" {
 		t.Fatalf("Load = %+v, %v", jobs, err)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "jobs", "job-1")); len(entries) != 1 {
@@ -579,6 +618,29 @@ func TestFileStoreKeepsSuperviseState(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "supervise") {
 		t.Errorf("an ordinary job was stored with a supervise section:\n%s", raw)
+	}
+}
+
+// TestFileStoreKeepsRuntimeVersion: the harness version a job ran with is
+// part of the job's record, written when the job was submitted: a restored
+// job keeps the version it ran with, not whatever the runner's images carry
+// after a restart or an update.
+func TestFileStoreKeepsRuntimeVersion(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStore(dir, slog.New(slog.DiscardHandler))
+	j := runner.Job{ID: "job-11", Harness: "h", State: runner.StateRunning,
+		Created:        time.Unix(1700000000, 0).UTC(),
+		RuntimeVersion: &runner.HarnessVersion{Name: "claude-code", Version: "2.1.310"}}
+	if err := s.Save(j); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Load()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("Load = %d jobs, %v", len(jobs), err)
+	}
+	got := jobs[0].RuntimeVersion
+	if got == nil || *got != (runner.HarnessVersion{Name: "claude-code", Version: "2.1.310"}) {
+		t.Errorf("RuntimeVersion = %+v, want claude-code 2.1.310", got)
 	}
 }
 
@@ -649,7 +711,7 @@ func TestHistorySurvivesRestart(t *testing.T) {
 func TestInfo(t *testing.T) {
 	d := startDaemon(t)
 	st, err := d.client.Info(context.Background())
-	if err != nil || st.Target != "local" || !slices.Equal(st.Images, []string{"base"}) || st.MaxConcurrent != 2 || st.Killed {
+	if err != nil || st.Target != "local" || !slices.Equal(st.Images, []string{"base", "claude-code"}) || st.MaxConcurrent != 2 || st.Killed {
 		t.Fatalf("Info = %+v, %v", st, err)
 	}
 	if err := d.client.KillAll(context.Background()); err != nil {
@@ -722,7 +784,7 @@ func TestApprovalAPI(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	approvers := make(chan runner.Approver, 1)
 	r, err := runner.New(runner.Config{
-		Provider: testProvider{}, Images: []string{"base"},
+		Provider: testProvider{}, Images: []string{"base", "claude-code"},
 		Egress: func(ej runner.EgressJob) (sandbox.Proxy, error) {
 			approvers <- ej.Approve
 			return nopProxy{}, nil
@@ -913,14 +975,14 @@ func TestRevokeApproveRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	var apiErr *APIError
-	err = d.client.do(ctx, "POST", "/v1/jobs/"+id+"/revoke-approve", strings.NewReader(`{}`), nil)
+	err = d.client.do(ctx, "POST", routeJobRevoke, "/v1/jobs/"+id+"/revoke-approve", strings.NewReader(`{}`), nil)
 	if !errors.As(err, &apiErr) || apiErr.Status != 400 {
 		t.Errorf("revoking an ordinary job: %v, want 400", err)
 	}
 	if !strings.Contains(err.Error(), "supervise") {
 		t.Errorf("the refusal does not say why: %v", err)
 	}
-	if err := d.client.do(ctx, "POST", "/v1/jobs/job-does-not-exist/revoke-approve", strings.NewReader(`{}`), nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
+	if err := d.client.do(ctx, "POST", routeJobRevoke, "/v1/jobs/job-does-not-exist/revoke-approve", strings.NewReader(`{}`), nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
 		t.Errorf("revoking an unknown job: %v, want 404", err)
 	}
 }

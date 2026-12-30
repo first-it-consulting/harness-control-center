@@ -23,6 +23,11 @@ var ErrNoHarness = errors.New("no such harness")
 // harness document each, named after its metadata.name.
 type Library struct {
 	dir string
+	// resolve, when set, rewrites a document before it is parsed - the
+	// Control Center's MCP catalogue: a name-only server reference becomes
+	// its inline definition. What is saved stays as written; what is
+	// checked and listed is the resolved document.
+	resolve func(doc []byte) ([]byte, error)
 }
 
 // NewLibrary returns the library in dir.
@@ -33,11 +38,28 @@ type Entry struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Runtime     string `json:"runtime,omitempty"`
-	Target      string `json:"target,omitempty"`
-	Risk        string `json:"risk,omitempty"`
+	// Image is the sandbox image the harness boots (its base included), so
+	// a page can say which harness version an image carries without
+	// reading every file a second time.
+	Image string `json:"image,omitempty"`
+	// base is what the file names, "" when it leaves it to the harness.
+	base   string
+	Target string `json:"target,omitempty"`
+	Risk   string `json:"risk,omitempty"`
+	// RiskWhy are the reasons behind Risk, in the engine's own words: a
+	// list shows them beside the word so the rating is never bare (ADR-0028).
+	RiskWhy []string `json:"riskWhy,omitempty"`
+	// Model is the identifier of the model the harness runs, so a list of
+	// agents can say which model each one uses without reading every file
+	// a second time.
+	Model string `json:"model,omitempty"`
 	// Supervisor names the harness that watches this one (ADR-0023), so
 	// the list can answer who watches whom without reading every file.
 	Supervisor string `json:"supervisor,omitempty"`
+	// Tools are the packages the agent asks the runner to install
+	// (spec.permissions.tools.install), so a page about tools can say what
+	// each agent asks for without reading every file a second time.
+	Tools []string `json:"tools,omitempty"`
 	// Error says why a file in the library is not a valid harness (it was
 	// edited outside the Control Center).
 	Error string `json:"error,omitempty"`
@@ -69,14 +91,20 @@ func (l *Library) List() ([]Entry, error) {
 		data, err := l.Get(name)
 		var h *spec.Harness
 		if err == nil {
-			h, err = spec.Parse(data)
+			h, err = l.parse(data)
 		}
 		if err == nil {
 			e.Description, e.Runtime, e.Target = h.Metadata.Description, h.Spec.Runtime, h.Spec.Target
+			e.Image, e.base = h.Spec.Sandbox.ImageName(), h.Spec.Sandbox.Base
 			e.Supervisor = h.Spec.Supervisor
+			if h.Spec.Model != nil {
+				e.Model = h.Spec.Model.Name
+			}
+			e.Tools = h.Spec.Permissions.Tools.Install
 			if eng, perr := policy.New(h); perr == nil {
-				risk, _ := eng.Risk()
+				risk, why := eng.Risk()
 				e.Risk = risk.String()
+				e.RiskWhy = why
 			}
 		} else {
 			e.Error = err.Error()
@@ -111,10 +139,25 @@ func (l *Library) Get(name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, spec.MaxDocumentBytes+1))
 }
 
+// parse resolves a document when a resolver is set, and parses it: the
+// resolved shape is what validity is judged by, as everywhere in the
+// Control Center.
+func (l *Library) parse(data []byte) (*spec.Harness, error) {
+	if l.resolve != nil {
+		resolved, err := l.resolve(data)
+		if err != nil {
+			return nil, err
+		}
+		data = resolved
+	}
+	return spec.Parse(data)
+}
+
 // Put saves a harness document under its metadata.name. Only valid
-// harnesses are saved, exactly as written (comments included).
+// harnesses are saved, exactly as written (comments included): a document
+// is checked as resolved, and saved as the person wrote it.
 func (l *Library) Put(data []byte) (string, error) {
-	h, err := spec.Parse(data)
+	h, err := l.parse(data)
 	if err != nil {
 		return "", err
 	}

@@ -200,7 +200,7 @@ func foldMirror(states []string) string {
 // resolves the version at run time. An empty image means every image this
 // runner has.
 func (r *Runner) AvailableTools(ctx context.Context, image, prefix string, limit int) (names []string, mirror string) {
-	images := r.cfg.Images
+	images := r.imageNames()
 	if image != "" {
 		images = []string{image}
 	}
@@ -214,7 +214,7 @@ func (r *Runner) AvailableTools(ctx context.Context, image, prefix string, limit
 	var states []string
 	configured := 0
 	for _, img := range images {
-		if cat := r.cfg.Tools[img]; cat != nil {
+		if cat := r.catalogOf(img); cat != nil {
 			for _, p := range cat.Packages() {
 				n, _, _ := strings.Cut(p, "@")
 				if strings.HasPrefix(n, prefix) {

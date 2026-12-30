@@ -11,5 +11,9 @@ coverage.out
 *.key
 /hcc
 /hcc-helper
+/hcc-guest
 .cache/
 /vz-images/
+
+# local scratch: worktrees, patches, leftovers
+/tmp/

@@ -3,8 +3,10 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,8 +72,10 @@ func (a *sessionAPI) events(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var (
-		evs []SessionEvent
-		bad int
+		evs      []SessionEvent
+		bad      int
+		think    int
+		thinking bool
 	)
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		if line = bytes.TrimSpace(line); len(line) == 0 {
@@ -83,8 +87,17 @@ func (a *sessionAPI) events(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		evs = append(evs, got...)
+		// The reasoning estimate rides along: it is a figure for the page's
+		// working row, not a conversation event, so it never joins evs.
+		if n, ok := ParseThinking(line); ok {
+			think = n
+			thinking = true
+		}
 	}
 	a.r.recordSessionEvents(a.j.ID, evs, bad)
+	if thinking {
+		a.r.recordThinking(a.j.ID, think)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -162,6 +175,9 @@ func (r *Runner) recordSessionEvents(id string, evs []SessionEvent, bad int) {
 		j.LastEvent = last
 	}
 	if turnEnd {
+		// The turn's reasoning is over with the turn: the next turn starts
+		// its own estimate, and the page must not wear a stale one.
+		j.Thinking = nil
 		r.transitionLocked(j, StateWaiting, "its turn is over, waiting for a message")
 		// Only a job that is really waiting has something to time out:
 		// events can arrive after it ended (the relay flushes its last
@@ -171,6 +187,27 @@ func (r *Runner) recordSessionEvents(id string, evs []SessionEvent, bad int) {
 			r.armIdleLocked(j)
 		}
 	}
+}
+
+// recordThinking notes the reasoning estimate a running turn reported, so
+// the page's working row can show a model that is thinking instead of a
+// conversation that says nothing. The first estimate of a turn also starts
+// its clock: two minutes of thinking without a word is when the page begins
+// to warn that the model may be stuck in its reasoning.
+func (r *Runner) recordThinking(id string, tokens int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j := r.jobs[id]
+	if j == nil || j.session == nil {
+		return
+	}
+	now := time.Now()
+	if j.Thinking == nil {
+		j.Thinking = &Thinking{Tokens: tokens, At: now, Since: now}
+		return
+	}
+	j.Thinking.Tokens = tokens
+	j.Thinking.At = now
 }
 
 // armIdleLocked starts (or restarts) the timer that ends a session nobody
@@ -245,15 +282,25 @@ func notifySession(j *job) {
 // people came back to read.
 func (r *Runner) SessionEvents(id string, after int64) ([]SessionEvent, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	j := r.jobs[id]
 	if j == nil {
+		r.mu.Unlock()
 		return nil, ErrNotFound
 	}
-	if j.session == nil {
+	log, stored := j.session, j.stored
+	r.mu.Unlock()
+	switch {
+	case log != nil:
+		return log.since(after), nil
+	case !stored:
 		return nil, ErrNotSession
 	}
-	return j.session.since(after), nil
+	// Read without the runner's lock: this one is on the disk.
+	evs, err := readStoredSession(r.cfg.SessionStore, id)
+	if err != nil {
+		return nil, fmt.Errorf("runner: the stored conversation cannot be read: %w", err)
+	}
+	return slices.DeleteFunc(evs, func(e SessionEvent) bool { return e.Seq <= after }), nil
 }
 
 // SendMessage records a message from a person (or, later, a supervisor) and
@@ -273,7 +320,7 @@ func (r *Runner) SendMessage(id, author, text string) error {
 	if j == nil {
 		return ErrNotFound
 	}
-	if j.session == nil {
+	if j.session == nil && !j.stored {
 		return ErrNotSession
 	}
 	if j.State.Terminal() {
@@ -294,7 +341,7 @@ func (r *Runner) EndSession(id string) error {
 	case j == nil:
 		r.mu.Unlock()
 		return ErrNotFound
-	case j.session == nil:
+	case j.session == nil && !j.stored:
 		r.mu.Unlock()
 		return ErrNotSession
 	case j.State.Terminal():
@@ -305,6 +352,3 @@ func (r *Runner) EndSession(id string) error {
 	r.endSession(id)
 	return nil
 }
-
-// The session log lives in the runner's memory, like the console does for
-// jobs without one; it is lost when the runner restarts (ADR-0022).

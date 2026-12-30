@@ -57,7 +57,9 @@ func (s *Server) pairBase() string {
 // remoteApply stops the current listener and starts one for cfg, off
 // when cfg has no address. The caller has validated cfg.
 func (s *Server) remoteApply(cfg Remote) error {
-	if cfg.Listen == "" {
+	// No address, or the switch is off: the listener goes down but the
+	// address stays in the config, so turning it back on is one press.
+	if cfg.Listen == "" || cfg.Off {
 		s.remoteStop()
 		return nil
 	}
@@ -100,9 +102,9 @@ func (s *Server) remoteApply(cfg Remote) error {
 	} else {
 		s.remoteStop()
 	}
-	rl := &remoteListener{hub: s.hub, hosts: hosts, caPEM: m.CAPEM, api: s.remoteAPI(), dl: http.HandlerFunc(s.results), log: s.log}
+	rl := &remoteListener{hub: s.hub, hosts: hosts, caPEM: m.CAPEM, api: s.remoteAPI(), dl: http.HandlerFunc(s.results), log: s.log, act: s.activity, anon: newAnonLimiter()}
 	srv := &http.Server{
-		Handler:           rl.handler(),
+		Handler:           emitRequests(rl.act, rl.anon, rl.handler()),
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -111,6 +113,7 @@ func (s *Server) remoteApply(cfg Remote) error {
 	}
 	s.remoteMu.Lock()
 	s.remoteSrv = srv
+	s.remoteAnon = rl.anon
 	s.remoteAddr = l.Addr().String()
 	s.remoteFP = m.Fingerprint
 	s.remoteCAPEM = m.CAPEM
@@ -157,28 +160,59 @@ func remoteRefused(w http.ResponseWriter, _ *http.Request) {
 // 403 - a stolen phone or token can stop and steer, but cannot widen
 // what an agent may do or add access. The desktop handlers are reused
 // unchanged; the four remote wrappers below narrow what a device may ask.
+// remoteGets are the GET routes the listener allows, in one table the mux
+// registers from and the tests walk: a route added here is covered by the
+// no-secret test without a second list to keep in step with it.
+var remoteGets = []struct {
+	pattern string
+	handle  func(*Server) http.HandlerFunc
+}{
+	{"/api/me", func(_ *Server) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			name, _ := r.Context().Value(remoteDeviceKey{}).(string)
+			writeJSON(w, http.StatusOK, map[string]string{"name": name})
+		}
+	}},
+	{"/api/session", func(s *Server) http.HandlerFunc { return s.session }},
+	{"/api/agents", func(s *Server) http.HandlerFunc { return s.agents }},
+	{"/api/version", func(s *Server) http.HandlerFunc { return s.version }},
+	{"/api/jobs", func(s *Server) http.HandlerFunc { return s.jobs }},
+	{"/api/runners", func(s *Server) http.HandlerFunc { return s.runners }},
+	{"/api/runners/{runner}", func(s *Server) http.HandlerFunc { return s.oneRunner }},
+	{"/api/runners/{runner}/jobs/{id}", func(s *Server) http.HandlerFunc { return s.job }},
+	{"/api/runners/{runner}/jobs/{id}/console", func(s *Server) http.HandlerFunc { return s.console }},
+	{"/api/runners/{runner}/jobs/{id}/session", func(s *Server) http.HandlerFunc { return s.sessionEvents }},
+	{"/api/schedules", func(s *Server) http.HandlerFunc { return s.schedules }},
+	{"/api/approvals", func(s *Server) http.HandlerFunc { return s.approvals }},
+	{"/api/approvals/decisions", func(s *Server) http.HandlerFunc { return s.decisions }},
+	{"/api/harnesses", func(s *Server) http.HandlerFunc { return s.harnesses }},
+	{"/api/harnesses/{name}", func(s *Server) http.HandlerFunc { return s.remoteHarnessGet }},
+	{"/api/local", func(s *Server) http.HandlerFunc { return s.localState }},
+	// The reads the read-only Setup pages show on a paired device: names
+	// and addresses, never a secret (credentialsList answers without them)
+	// and never a document a device could write.
+	{"/api/providers", func(s *Server) http.HandlerFunc { return s.providersGet }},
+	{"/api/credentials", func(s *Server) http.HandlerFunc { return s.credentialsList }},
+	{"/api/policies", func(s *Server) http.HandlerFunc { return s.policiesGet }},
+	{"/api/mcp-servers", func(s *Server) http.HandlerFunc { return s.mcpServersList }},
+	// The catalogue is the read-only list of the library: names, versions
+	// and which runners carry them. A device reads it; it never writes it.
+	{"/api/harness-catalog", func(s *Server) http.HandlerFunc { return s.harnessCatalogGet }},
+	// The display preferences are read here so the phone wears the same
+	// settings as the computer. Changing them is the computer's job: the
+	// catch-all below refuses the write, and a phone that tries is told so.
+	{"/api/preferences", func(s *Server) http.HandlerFunc { return s.preferencesGet }},
+}
+
 func (s *Server) remoteAPI() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
-		name, _ := r.Context().Value(remoteDeviceKey{}).(string)
-		writeJSON(w, http.StatusOK, map[string]string{"name": name})
-	})
-	// Reads.
-	mux.HandleFunc("GET /api/session", s.session)
-	mux.HandleFunc("GET /api/agents", s.agents)
-	mux.HandleFunc("GET /api/jobs", s.jobs)
-	mux.HandleFunc("GET /api/runners", s.runners)
-	mux.HandleFunc("GET /api/runners/{runner}", s.oneRunner)
-	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}", s.job)
-	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/console", s.console)
-	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}/session", s.sessionEvents)
-	mux.HandleFunc("GET /api/schedules", s.schedules)
-	mux.HandleFunc("GET /api/approvals", s.approvals)
-	mux.HandleFunc("GET /api/approvals/decisions", s.decisions)
-	mux.HandleFunc("GET /api/harnesses", s.harnesses)
-	mux.HandleFunc("GET /api/harnesses/{name}", s.remoteHarnessGet)
-	mux.HandleFunc("GET /api/local", s.localState)
-	// Steering: messages, endings, cancels, approvals, schedules, kill.
+	for _, g := range remoteGets {
+		mux.HandleFunc("GET "+g.pattern, g.handle(s))
+	}
+	// Steering: messages, endings, cancels, approvals, schedules, kill,
+	// resume. A device may stop and start what is stopped: Resume-all is
+	// the exact inverse of kill-all, and resumes nothing a hand pause left
+	// alone.
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/messages", s.sendMessage)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/end", s.endSession)
 	mux.HandleFunc("POST /api/runners/{runner}/jobs/{id}/cancel", s.cancel)
@@ -187,6 +221,7 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("POST /api/runners/{runner}/approvals/{id}", s.decide)
 	mux.HandleFunc("POST /api/runners/{runner}/schedules/{id}/{action}", s.scheduleAction)
 	mux.HandleFunc("POST /api/kill", s.killAll)
+	mux.HandleFunc("POST /api/resume", s.resumeAll)
 	mux.HandleFunc("POST /api/runners/{runner}/kill", s.killRunner)
 	mux.HandleFunc("POST /api/runners/{runner}/resume", s.resumeRunner)
 	// Explaining is read-only; starting takes a name, never a document.
@@ -206,7 +241,15 @@ func (s *Server) remoteAPI() http.Handler {
 	mux.HandleFunc("DELETE /api/devices/{name}", s.remoteDeviceDelete)
 	// Everything else stays on the computer that owns these decisions.
 	mux.HandleFunc("/", remoteRefused)
-	return mux
+	// Record the matched pattern on the statusWriter: the remote listener hands
+	// this mux a context copy, so r.Pattern set here would not reach the outer
+	// activity middleware. (A no-op when nothing is being logged.)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		if sw, ok := w.(*statusWriter); ok {
+			sw.pattern, sw.req = r.Pattern, r
+		}
+	})
 }
 
 // remoteRun starts a saved harness by name: the Control Center loads the
@@ -247,10 +290,17 @@ func (s *Server) remoteRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no saved harness called " + in.Name})
 		return
 	}
+	// The gates below judge what a run would do, so the document is
+	// resolved first - and the resolved document is what the run gets.
+	resolved, err := s.resolveMCP(data)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	// The phone UI refuses these two, and the server refuses them too:
 	// a stolen phone must not turn one watched run into an unattended
 	// schedule or a whole supervised agent list.
-	chk, h := checkHarness(string(data))
+	chk, h := checkHarness(string(resolved))
 	if chk.Trigger != "" {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: a harness that runs on its own is started from a schedule you add there"})
 		return
@@ -259,7 +309,7 @@ func (s *Server) remoteRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "that is a job for your computer: a supervisor starts its whole agent list, and you confirm that list there"})
 		return
 	}
-	body, err := json.Marshal(map[string]any{"runner": in.Runner, "yaml": string(data), "confirmed": true})
+	body, err := json.Marshal(map[string]any{"runner": in.Runner, "yaml": string(resolved), "confirmed": true})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not prepare the run"})
 		return
@@ -313,7 +363,11 @@ func (s *Server) remoteGet(w http.ResponseWriter, _ *http.Request) {
 	s.remoteMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"listen": r0.Listen, "hosts": r0.Hosts, "certFile": r0.CertFile, "keyFile": r0.KeyFile,
+		"off":     r0.Off,
 		"running": running, "fingerprint": fp, "ownCA": own, "addr": addr,
+		// The machine's own address, so the remote form's Host picker can
+		// default to the one a phone reaches this Mac on.
+		"localIP": localIP(),
 		// What the listener actually answers to (and the self-made
 		// certificate names): typed names, the address, the machine's
 		// own names. The page shows it, so nothing answers unseen.
@@ -327,11 +381,12 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 		Hosts    []string `json:"hosts"`
 		CertFile string   `json:"certFile"`
 		KeyFile  string   `json:"keyFile"`
+		Off      bool     `json:"off"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	next := Remote{Listen: strings.TrimSpace(in.Listen), Hosts: in.Hosts, CertFile: in.CertFile, KeyFile: in.KeyFile}
+	next := Remote{Listen: strings.TrimSpace(in.Listen), Hosts: in.Hosts, CertFile: in.CertFile, KeyFile: in.KeyFile, Off: in.Off}
 	if err := next.Validate(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -352,6 +407,7 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Remote.Listen, cfg.Remote.Hosts = next.Listen, next.Hosts
 	cfg.Remote.CertFile, cfg.Remote.KeyFile = next.CertFile, next.KeyFile
+	cfg.Remote.Off = next.Off
 	if err := SaveConfig(s.cfgPath, cfg); err != nil {
 		s.cfgMu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -361,6 +417,7 @@ func (s *Server) remotePut(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.cfg.Remote = cfg.Remote
 	s.mu.Unlock()
+	setKind(w, "settings")
 	s.remoteGet(w, nil)
 }
 
@@ -413,6 +470,7 @@ func (s *Server) deviceDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
+	setKind(w, "pairing")
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "removed"})
 }
 
@@ -425,8 +483,9 @@ func (s *Server) StartRemote(override string) error {
 	s.mu.Unlock()
 	if override != "" {
 		cfg.Listen = override
+		cfg.Off = false
 	}
-	if cfg.Listen == "" {
+	if cfg.Listen == "" || cfg.Off {
 		return nil
 	}
 	if len(cfg.Hosts) == 0 {

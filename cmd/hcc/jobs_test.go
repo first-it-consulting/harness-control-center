@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/local"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
@@ -68,7 +69,7 @@ func startTestRunner(t *testing.T) string {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
 		Provider: cliProvider{},
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) {
 			return cliNoProxy{}, nil
 		},
@@ -103,7 +104,7 @@ func TestRunWithYes(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 	}
-	for _, want := range []string{"Risk: low", "Started job job-", "running", "succeeded after", "--- console ---", "HCC-GUEST-UP"} {
+	for _, want := range []string{"Risk: safe", "Started job job-", "running", "succeeded after", "--- console ---", "HCC-GUEST-UP"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -246,7 +247,7 @@ func TestResultsCommand(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("run: exit %d\n%s\n%s", code, out, errOut)
 	}
-	if !strings.Contains(out, "Results: 1 files, 3 bytes.") || !strings.Contains(out, "hcc results job-") {
+	if !strings.Contains(out, "Artifacts: 1 files, 3 bytes.") || !strings.Contains(out, "hcc results job-") {
 		t.Errorf("run output lacks the results:\n%s", out)
 	}
 	if strings.Contains(out, "\x1b") {
@@ -403,5 +404,68 @@ func TestRunSupervisorBundle(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestUpgradeLocalRepairsTheLocalConfig pins the upgrade path of hcc-l8zw:
+// a Mac runner whose runner.yaml an older "hcc local up" wrote (only the
+// catalog drive, no mirror, no keys directory) gets the pinned mirror and
+// keys the first time a newer hcc serves it - and a config that is not the
+// local one is left alone.
+func TestUpgradeLocalRepairsTheLocalConfig(t *testing.T) {
+	// The local layout is darwin-only: the repaired config carries the Unix
+	// socket default, which is not an absolute path on Windows, and the
+	// layout has no Windows behaviour to check (as internal/local skips).
+	if runtime.GOOS == "windows" {
+		t.Skip("the local layout is darwin-only (vz provider, Unix sockets): the upgrade repair does not apply on Windows")
+	}
+	dir := t.TempDir()
+	l := local.Layout{Dir: dir}
+	images := filepath.Join(dir, "images")
+	old := "target: local\nrunnerUser: agent\nprovider: vz\n" +
+		"stateDir: " + filepath.Join(dir, "state") + "\n" +
+		"vz:\n" +
+		"  stagingDir: " + filepath.Join(dir, "staging") + "\n" +
+		"  imageRoot: " + images + "\n" +
+		"images:\n" +
+		"  claude-code:\n" +
+		"    kernel: " + filepath.Join(images, "kernel", "Image") + "\n" +
+		"    rootfs: " + filepath.Join(images, "claude-code", "rootfs.ext4") + "\n" +
+		"    tools:\n" +
+		"      drive: " + filepath.Join(images, "claude-code", "tools.ext4") + "\n" +
+		"      packages: " + filepath.Join(images, "claude-code", "tools.txt") + "\n"
+	if err := os.WriteFile(l.Config(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.DiscardHandler)
+	upgradeLocal(l, l.Config(), log)
+	c, err := runnerd.LoadConfig(l.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := c.ToolSources()["claude-code"]
+	if src.Mirror == "" || len(src.Repos) == 0 || src.Keys == "" {
+		t.Errorf("the local config was not repaired: %+v", src)
+	}
+	// The deny list path comes with the repair (hcc-7mj1): the local
+	// layout's own file, not the Linux default.
+	if want := filepath.Join(dir, "tools-deny"); c.ToolsDenyFile != want {
+		t.Errorf("toolsDenyFile = %q, want %q", c.ToolsDenyFile, want)
+	}
+	if _, err := os.Stat(l.Config() + ".new"); !os.IsNotExist(err) {
+		t.Error("a half-written config was left")
+	}
+
+	// A runner served from another config is not the local one: it is
+	// never touched, wherever it lives.
+	other := local.Layout{Dir: t.TempDir()}
+	otherOld := "target: server:hcc-dev\n"
+	if err := os.WriteFile(other.Config(), []byte(otherOld), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	upgradeLocal(l, other.Config(), log)
+	got, err := os.ReadFile(other.Config())
+	if err != nil || string(got) != otherOld {
+		t.Errorf("another config was changed: %q, %v", got, err)
 	}
 }

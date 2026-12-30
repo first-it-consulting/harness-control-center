@@ -1,5 +1,7 @@
 # A simple, modern Control Center
 
+Status: implemented in #90 (daf5aa9).
+
 - Date: 2026-12-02
 - Status: approved by the user ("Looks much better. go for it.")
 - Mockup: `2026-12-02-simple-control-center-mockup.html` (open it in a browser)

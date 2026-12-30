@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,13 +17,16 @@ type Risk int
 
 // Risk levels, from least to most dangerous.
 const (
-	RiskLow Risk = iota
+	RiskSafe Risk = iota
+	RiskLow
 	RiskMedium
 	RiskHigh
 )
 
 func (r Risk) String() string {
 	switch r {
+	case RiskSafe:
+		return "safe"
 	case RiskLow:
 		return "low"
 	case RiskMedium:
@@ -32,73 +36,123 @@ func (r Risk) String() string {
 	}
 }
 
-// Risk scores the harness's permissions. The rules are intentionally
-// simple so the UI can show why a harness got its rating:
+// Risk rates the harness's permissions by explicit rules; the highest
+// matching tier wins and every rule that matched says itself in the
+// reasons, so the rating is never a bare word (ADR-0028):
 //
-//	+1 any network egress     +1 any wildcard egress
-//	+1 any credential         +1 network AND credentials (exfiltration path)
-//	+1 any subagents          +2 private networks
-//	+1 http model endpoint    +1 runs unattended (schedule or loop)
-//	+3 secrets handed to the agent (always high: it can read and send them)
-//	+1 controls other agents  +3 decides approvals for them by its prompt
-//
-// 0 is low, 1-2 medium, 3+ high.
+//	safe    nothing scored: only its model, no other grant at all
+//	low     named hosts besides the model, credentials, subagents,
+//	        a schedule or loop
+//	medium  wildcard hosts, the private network when the model does not
+//	        sit on it, an unencrypted model on a public host, controls
+//	        other agents
+//	high    secrets in the sandbox, wildcard hosts together with
+//	        credentials, decides approvals for other agents
 //
 // A reason may also be said without scoring: some things are worth telling
 // the person deciding whether to start a harness even though they add no
-// risk of their own. Those are marked where they are added.
+// risk of their own. Those are marked where they are added. The model's
+// own plumbing - reaching the model, the credential that talks to it, the
+// private network the model sits on - is said, not scored: it is why the
+// harness exists, and scoring it rated every harness with a model medium
+// or high no matter how little else it could do.
 func (e *Engine) Risk() (Risk, []string) {
 	p := e.h.Spec.Permissions
-	score := 0
+	risk := RiskSafe
 	var why []string
-	bump := func(n int, reason string) {
-		score += n
+	// rate adds a reason and lifts the rating to at least tier.
+	rate := func(tier Risk, reason string) {
+		if tier > risk {
+			risk = tier
+		}
 		why = append(why, reason)
 	}
-	// say is bump without the score.
+	// say adds a reason without lifting the rating.
 	say := func(reason string) { why = append(why, reason) }
-	if len(p.Network.Egress) > 0 {
-		// One pass decides whether anything is wildcarded: a host like
-		// "*.example.com" opens every name under it, which is a different
-		// thing from an allowlist and has to be said differently.
-		wildcard := false
-		for _, r := range p.Network.Egress {
-			if strings.HasPrefix(r.Host, "*.") {
-				wildcard = true
+
+	// The model's own endpoint, to tell the model's plumbing apart from
+	// every other grant.
+	modelHost, modelPort, modelScheme := "", 0, ""
+	if m := e.h.Spec.Model; m != nil {
+		modelScheme, modelHost, modelPort = m.EndpointHostPort()
+	}
+	// The model counts as sitting on the person's own network when its
+	// name says so or when the person declared it so (the connection's
+	// `local`, copied in when the harness took the model). The declaration
+	// reaches these words and nothing else: the allowlist and the proxy's
+	// resolved-IP check never read it (ADR-0028).
+	modelPrivate := modelHost != "" && (isPrivateHost(modelHost) || (e.h.Spec.Model != nil && e.h.Spec.Model.Local))
+	// A rule is the model's own when it names the model's host and either
+	// only the model's port or no port list at all: the model's machine and
+	// nothing else.
+	isModelRule := func(r spec.EgressRule) bool {
+		return r.Host == modelHost && (len(r.Ports) == 0 || (len(r.Ports) == 1 && r.Ports[0] == modelPort))
+	}
+	wildcard, named, modelRules, privateNamed := 0, 0, 0, false
+	for _, r := range p.Network.Egress {
+		switch {
+		case r.Host == "*" || strings.HasPrefix(r.Host, "*."):
+			wildcard++
+		case isModelRule(r):
+			modelRules++
+		default:
+			named++
+			if isPrivateHost(r.Host) {
+				privateNamed = true
+			}
+		}
+	}
+	if wildcard > 0 {
+		rate(RiskMedium, "can reach the internet")
+		rate(RiskMedium, "uses wildcard hosts")
+	}
+	if named > 0 {
+		if named == 1 {
+			rate(RiskLow, "can connect to 1 named host")
+		} else {
+			rate(RiskLow, fmt.Sprintf("can connect to %d named hosts", named))
+		}
+	}
+	// The model's own credential is said, not scored: without it the model
+	// cannot answer. Any other credential is a grant of its own.
+	credsModelOnly := false
+	if m := e.h.Spec.Model; m != nil && m.Credential != "" && len(p.Credentials) > 0 {
+		credsModelOnly = true
+		for _, c := range p.Credentials {
+			if c != m.Credential {
+				credsModelOnly = false
 				break
 			}
 		}
-		// The words have to match the grant. An allowlist of named hosts is
-		// not the open internet, and the person deciding whether to start
-		// this should not have to work out which of the two they are looking
-		// at. The score is the same either way: what adds the risk is that the
-		// agent can make outbound connections at all.
-		switch {
-		case wildcard:
-			bump(1, "can reach the internet")
-		case len(p.Network.Egress) == 1:
-			bump(1, "can connect to 1 named host")
-		default:
-			bump(1, fmt.Sprintf("can connect to %d named hosts", len(p.Network.Egress)))
-		}
-		if wildcard {
-			bump(1, "uses wildcard hosts")
-		}
 	}
 	if len(p.Credentials) > 0 {
-		bump(1, "can act with your credentials")
-		if len(p.Network.Egress) > 0 {
-			bump(1, "combines network access with credentials")
+		if credsModelOnly {
+			say("acts with its model's own credential")
+		} else {
+			rate(RiskLow, "can act with your credentials")
+			if wildcard > 0 {
+				// The exfiltration path: roam, and act as the person.
+				rate(RiskHigh, "can reach the internet with your credentials")
+			}
 		}
 	}
 	if len(p.Secrets) > 0 {
-		bump(3, "can read secrets itself (and could send them where it may connect)")
+		rate(RiskHigh, "can read secrets itself (and could send them where it may connect)")
 	}
 	if p.Subagents.Max > 0 {
-		bump(1, "can start subagents")
+		rate(RiskLow, "can start subagents")
 	}
 	if p.Network.AllowPrivateNetworks {
-		bump(2, "can reach your private network")
+		// The flag lifts the proxy's resolved-IP check, not the allowlist:
+		// the names still limit what may be reached, but any of them - a
+		// named private host, or a public or wildcard name whose DNS
+		// answers a private address - may land on the person's network
+		// once the flag is set. The grant scores when anything but the
+		// model is private; the model's own network is said below, once,
+		// whatever the scheme, so the two lines never repeat each other.
+		if privateNamed || !modelPrivate {
+			rate(RiskMedium, "can reach your private network")
+		}
 	}
 	if len(p.Tools.Install) > 0 {
 		// Said, but not scored (ADR-0026, ADR-0027): the runner host reaches
@@ -111,30 +165,181 @@ func (e *Engine) Risk() (Risk, []string) {
 		// rating on their own.
 		say("may make the runner fetch packages from its mirror, which may be Alpine's community repository, reviewed less closely than main")
 	}
-	if m := e.h.Spec.Model; m != nil {
-		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
-			bump(1, "talks to its model unencrypted (http)")
+	// The model's own network is said here and only here, once: over http
+	// the sentence carries the clear text with it, so the private-network
+	// grant above never repeats it and the bare line stays for https. On a
+	// public host the clear text scores instead: prompts, code and the
+	// credential cross someone else's network in the open.
+	if modelPrivate {
+		if modelScheme == "http" {
+			say("has its model on your own network, unencrypted (http)")
+		} else {
+			say("has its model on your own network")
 		}
 	}
+	if modelScheme == "http" && !modelPrivate {
+		rate(RiskMedium, "talks to its model unencrypted (http)")
+	}
+	if modelScheme != "" && modelRules > 0 {
+		say(fmt.Sprintf("reaches its model at %s:%d", modelHost, modelPort))
+	}
 	if t := e.h.Spec.Trigger; t.Schedule != "" || t.Loop != nil {
-		bump(1, "runs again and again without anyone watching")
+		rate(RiskLow, "runs again and again without anyone watching")
 	}
 	// A supervisor acts on other agents, and approving for them is the
 	// dangerous half: it decides by a prompt, on text it only read.
 	if su := e.h.Spec.Supervise; su != nil {
-		bump(1, "controls other agents")
+		rate(RiskMedium, "controls other agents")
 		if su.Approve.Enabled {
-			bump(3, "decides approvals for other agents by its prompt")
+			rate(RiskHigh, "decides approvals for other agents by its prompt")
 		}
 	}
-	switch {
-	case score == 0:
-		return RiskLow, why
-	case score <= 2:
-		return RiskMedium, why
-	default:
-		return RiskHigh, why
+	// Every MCP server the agent uses says what it adds: the highest tier
+	// wins over the harness's own rules and the servers' alike.
+	for _, srv := range e.h.Spec.MCP.Servers {
+		rateMCPServer(srv, rate, say)
 	}
+	return risk, why
+}
+
+// rateMCPServer rates one MCP server the agent uses and says what it adds
+// (the design's risk table, section 7). A plugin server adds nothing here:
+// a plugin's risk is the plugin's own - its manifest's permissions, rated
+// where plugins are rated - and the server entry only names it. The
+// agent-sandbox rows of the table are refused by the validator in phase 1,
+// so they carry no rules yet either.
+func rateMCPServer(srv spec.MCPServer, rate func(Risk, string), say func(string)) {
+	switch srv.Transport() {
+	case "http", "sse":
+		// The remote server is reached through the agent's own network
+		// access, which is already rated above: what the server adds is
+		// the address and, when it acts as the person, the credential
+		// the runner adds.
+		host, _, _ := srv.EndpointHostPort()
+		reason := fmt.Sprintf("can use the MCP server %s at %s", srv.Name, host)
+		if srv.Credential != "" {
+			reason += fmt.Sprintf(" with your credential %s (added by the runner; the agent never sees it)", srv.Credential)
+		}
+		rate(RiskLow, reason)
+		if srv.Transport() == "sse" {
+			// SSE cannot be filtered by the relay, so a tool list or a
+			// gate would promise a filter that does not run (the spec
+			// refuses both): the whole toolset is open. Worth saying; it
+			// adds no score of its own.
+			say("may call every tool the server offers (SSE cannot be filtered)")
+		}
+	case "stdio":
+		rateStdioMCPServer(srv, rate, say)
+	}
+}
+
+// RateMCPServer rates one server definition on its own - the tier it adds
+// to a harness that uses it, and the reasons - as the Control Center's
+// catalogue lists its servers. It runs the same rule the harness rating
+// runs per server, so the two never disagree.
+func RateMCPServer(srv spec.MCPServer) (Risk, []string) {
+	risk := RiskSafe
+	var why []string
+	rate := func(tier Risk, reason string) {
+		if tier > risk {
+			risk = tier
+		}
+		why = append(why, reason)
+	}
+	say := func(reason string) { why = append(why, reason) }
+	rateMCPServer(srv, rate, say)
+	return risk, why
+}
+
+// rateStdioMCPServer rates a stdio server: the program the runner starts in
+// a sandbox of its own, what that sandbox may reach (its allowlist plus the
+// registry its launcher fetches the package from) and which secrets it
+// holds. The sandbox is the server's, not the agent's: what it can do is
+// what the server's own code and package do.
+func rateStdioMCPServer(srv spec.MCPServer, rate func(Risk, string), _ func(string)) {
+	var secrets []string
+	for _, k := range sortedEnvKeys(srv.Env) {
+		if v := srv.Env[k]; v.Secret != "" {
+			secrets = append(secrets, v.Secret)
+		}
+	}
+	var wildcard, named []string
+	for _, h := range srv.Egress {
+		if strings.HasPrefix(h, "*") {
+			wildcard = append(wildcard, h)
+		} else {
+			named = append(named, h)
+		}
+	}
+	pkg, hasPkg := srv.Package()
+	reach := mcpReach(srv)
+	if len(secrets) == 0 && len(wildcard) == 0 && len(named) == 0 && !hasPkg {
+		rate(RiskSafe, fmt.Sprintf("runs the MCP server %s in a sandbox of its own, with no network", srv.Name))
+		return
+	}
+	for _, secret := range secrets {
+		if len(reach) == 0 {
+			rate(RiskMedium, fmt.Sprintf("holds your secret %s; it has no network, so it cannot send it anywhere", secret))
+			continue
+		}
+		rate(RiskMedium, fmt.Sprintf("holds your secret %s; it could send it to %s", secret, strings.Join(reach, ", ")))
+	}
+	for _, h := range wildcard {
+		rate(RiskMedium, fmt.Sprintf("can reach %s through the MCP server %s", describeEgress(h, nil), srv.Name))
+	}
+	if len(named) > 0 {
+		rate(RiskLow, fmt.Sprintf("can reach %s through the MCP server %s", strings.Join(named, ", "), srv.Name))
+	}
+	if hasPkg {
+		if pkg.Pinned {
+			rate(RiskLow, fmt.Sprintf("fetches %s %s from %s at every run", pkg.Name, pkg.Version, strings.Join(srv.RegistryHosts(), ", ")))
+		} else {
+			rate(RiskMedium, fmt.Sprintf("fetches the newest version of %s at every run (not pinned)", pkg.Name))
+		}
+	}
+}
+
+// mcpReach is everything a stdio server's own sandbox may reach: its
+// allowlist, plus the registry its launcher fetches the package from.
+func mcpReach(srv spec.MCPServer) []string {
+	reach := append(slices.Clone(srv.Egress), srv.RegistryHosts()...)
+	slices.Sort(reach)
+	return slices.Compact(reach)
+}
+
+// sortedEnvKeys are an MCP server's env keys in order, so the reasons and
+// the explanation say the same things every run.
+func sortedEnvKeys(env map[string]spec.EnvValue) []string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// isPrivateHost says whether a host can only mean a machine on the
+// person's own network: a private or loopback address literal, or a name
+// in a suffix reserved for home and local networks. The suffixes are the
+// parser's own list, asked through spec.IsPrivateName, so the rating and
+// everything else that classifies a name never disagree about what
+// "internal" means. The proxy decides for real at connection time; this
+// is for the rating's words.
+func isPrivateHost(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate() || ip.IsLoopback()
+	}
+	return spec.IsPrivateName(strings.ToLower(host))
+}
+
+// HarnessDisplayName is a harness's name as a person reads it: the runtime
+// key ("claude-code") becomes the product name ("Claude Code"). An unknown
+// runtime is shown as it is, never guessed.
+func HarnessDisplayName(name string) string {
+	if name == spec.RuntimeClaudeCode {
+		return "Claude Code"
+	}
+	return name
 }
 
 // Explain describes in plain language what the harness can do. It is
@@ -144,11 +349,20 @@ func (e *Engine) Explain() []string {
 	s := e.h.Spec
 	p := s.Permissions
 	lines := []string{
-		fmt.Sprintf("Runs the %s agent on %s.", s.Runtime, describeTarget(s.Target)),
+		fmt.Sprintf("Runs the %s agent on %s, in the %s.", s.Runtime, describeTarget(s.Target), describeImage(s.Sandbox)),
 		fmt.Sprintf("Stops after %s per run, or once its model has used %s tokens (or cost $%.2f, for models the runner has a price for).",
 			shortDur(s.Sandbox.Timeout.Duration), groupDigits(s.Budget.MaxTokens), s.Budget.MaxCostUSD),
 	}
-	lines = append(lines, fmt.Sprintf("When it finishes, it can hand back up to %s MiB of files (plain files and folders only; nothing else is kept).",
+	// A turn limit is a cap on the agent, so it belongs with the other
+	// things that end the run; no limit means no words about turns.
+	if n := s.Budget.MaxTurns; n > 0 {
+		turns := fmt.Sprintf("%s agent turns", groupDigits(int64(n)))
+		if n == 1 {
+			turns = "one agent turn"
+		}
+		lines = append(lines, "Stops after "+turns+", whatever it has done by then.")
+	}
+	lines = append(lines, fmt.Sprintf("When it finishes, it can hand back up to %s MiB of artifacts (plain files and folders only; nothing else is kept).",
 		groupDigits(int64(s.Sandbox.DiskMiB))))
 
 	if m := s.Model; m != nil {
@@ -166,8 +380,14 @@ func (e *Engine) Explain() []string {
 		if m.MaxOutputTokens > 0 {
 			line += " Each answer is at most " + groupDigits(int64(m.MaxOutputTokens)) + " tokens long."
 		}
-		if m.ThinkingTokens > 0 {
-			line += " It may think for up to " + groupDigits(int64(m.ThinkingTokens)) + " tokens per answer (they count toward the budget)."
+		switch {
+		case m.ThinkingTokens > 0:
+			line += " It may think for up to " + groupDigits(int64(m.ThinkingTokens)) + " tokens per answer, a limit " + HarnessDisplayName(s.Runtime) + " applies (they count toward the budget)."
+		default:
+			line += " It may think as much as " + HarnessDisplayName(s.Runtime) + " decides (they count toward the budget)."
+		}
+		if m.Effort != "" {
+			line += " It works at " + m.Effort + " effort: how hard it reasons per answer, which costs more the higher the level."
 		}
 		if scheme, _, _ := m.EndpointHostPort(); scheme == "http" {
 			line += " UNENCRYPTED: prompts, code and the credential cross the network in clear text."
@@ -274,9 +494,16 @@ func (e *Engine) Explain() []string {
 	}
 
 	for _, m := range s.MCP.Servers {
-		if m.URL != "" {
-			lines = append(lines, fmt.Sprintf("Can use the MCP server %s at %s (through its network access above).", m.Name, m.URL))
-		} else {
+		switch m.Transport() {
+		case "http", "sse":
+			line := fmt.Sprintf("Can use the MCP server %s at %s (through its network access above).", m.Name, m.URL)
+			if m.Credential != "" {
+				line += fmt.Sprintf(" It acts with your credential %s for that host (added by the runner; the agent never sees it).", m.Credential)
+			}
+			lines = append(lines, line)
+		case "stdio":
+			lines = append(lines, explainStdioMCPServer(m)...)
+		default:
 			lines = append(lines, fmt.Sprintf("Can use the MCP server %s: the runner's plugin %s, started for this job in a sandbox "+
 				"of its own with its own permissions (see \"hcc plugins\"). It sees what the agent sends it.", m.Name, m.Plugin))
 		}
@@ -302,9 +529,44 @@ func (e *Engine) Explain() []string {
 	return lines
 }
 
+// explainStdioMCPServer says where a stdio server runs, what its own
+// sandbox may reach and which secrets it holds: the plan the risk rating
+// summarises, in the lines a person reads before starting.
+func explainStdioMCPServer(m spec.MCPServer) []string {
+	lines := []string{fmt.Sprintf("Runs the MCP server %s in a sandbox of its own, started for this job like a plugin: "+
+		"it sees what the agent sends it, and nothing else of the agent's.", m.Name)}
+	reg := m.RegistryHosts()
+	reach := mcpReach(m)
+	switch {
+	case len(reach) == 0:
+		lines = append(lines, "Its sandbox has no network: it cannot reach any host.")
+	case len(reg) > 0:
+		lines = append(lines, fmt.Sprintf("Its sandbox may reach only: %s - the runner fetches its package from the registry at every run.", strings.Join(reach, ", ")))
+	default:
+		lines = append(lines, fmt.Sprintf("Its sandbox may reach only: %s.", strings.Join(reach, ", ")))
+	}
+	var secrets []string
+	for _, k := range sortedEnvKeys(m.Env) {
+		if v := m.Env[k]; v.Secret != "" {
+			secrets = append(secrets, v.Secret)
+		}
+	}
+	if len(secrets) > 0 {
+		word := "secret"
+		if len(secrets) > 1 {
+			word = "secrets"
+		}
+		lines = append(lines, fmt.Sprintf("It holds your %s %s (in its own environment; the agent never sees it).", word, strings.Join(secrets, ", ")))
+	}
+	return lines
+}
+
 func describeTarget(t string) string {
 	if name, ok := strings.CutPrefix(t, "server:"); ok {
 		return "server " + name
+	}
+	if name, ok := strings.CutPrefix(t, "local:"); ok {
+		return "the local runner " + name
 	}
 	return "this computer"
 }
@@ -403,4 +665,13 @@ func explainSupervises(su *spec.Supervise, agents []*spec.Harness) []string {
 		lines = append(lines, "It cannot approve anything: every gate its agent reaches goes to a person.")
 	}
 	return lines
+}
+
+// describeImage names the image a sandbox boots, with its base where that is
+// not the one everybody gets (ADR-0035).
+func describeImage(sb spec.Sandbox) string {
+	if name := sb.ImageName(); name != sb.Image {
+		return name + " image (" + spec.BaseWords(sb.Base) + ")"
+	}
+	return sb.Image + " image"
 }

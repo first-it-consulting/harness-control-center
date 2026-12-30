@@ -1,5 +1,7 @@
 # Sign in with a password
 
+Status: implemented in #71 (3965abb).
+
 - Date: 2026-12-03
 - Status: approved by the user (option "2")
 - Changes the loopback login of ADR-0007 / `internal/control/auth.go`

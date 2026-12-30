@@ -4,12 +4,15 @@ package control
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/first-it-consulting/harness-control-center/internal/credentials"
 )
 
 // grantedHarness is okHarness granted the credential "llm" for its host.
@@ -190,5 +193,37 @@ func TestSecretForTheAgentIsCopied(t *testing.T) {
 	}
 	if strings.Contains(string(runnerStore), "kube-token") {
 		t.Error("the secret is in the store file itself (it belongs in its own file)")
+	}
+}
+
+// TestImportKeepsCredentialPort checks the port a pasted server's URL
+// names survives into the store: a broker credential defaults to 443, and
+// a server on another port must keep its endpoint, not silently get the
+// default.
+func TestImportKeepsCredentialPort(t *testing.T) {
+	ts := newTestServer(t)
+	const lit = "Bearer fake_value"
+	block := `{"mcpServers":{"jira":{"type":"http","url":"https://jira.example.com:8443/mcp","headers":{"Authorization":"` + lit + `"}}}}`
+	body, err := json.Marshal(map[string]any{"json": block, "confirm": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := ts.raw(http.MethodPost, "/api/mcp-servers/import", string(body),
+		map[string]string{"Origin": "http://" + host, "Content-Type": "application/json"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body.String())
+	}
+	store, _, _ := ts.s.storePaths()
+	entries, err := credentials.List(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("store = %+v", entries)
+	}
+	e := entries[0]
+	if e.Name != "jira" || len(e.Hosts) != 1 || e.Hosts[0] != "jira.example.com" ||
+		e.Port != 8443 || e.Scheme != "https" || e.Header != "Authorization" {
+		t.Errorf("stored credential = %+v", e)
 	}
 }

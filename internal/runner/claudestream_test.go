@@ -89,6 +89,28 @@ func toolResultEvent(t *testing.T, payload string) SessionEvent {
 	return got[0]
 }
 
+// ParseThinking reads only the runtime's reasoning estimate: the
+// system/thinking_tokens line's estimated_tokens. Everything else - other
+// system lines, assistant text, a zero or missing estimate, a line that is
+// not JSON - is not a thinking line.
+func TestParseThinking(t *testing.T) {
+	if n, ok := ParseThinking([]byte(`{"type":"system","subtype":"thinking_tokens","estimated_tokens":42}`)); !ok || n != 42 {
+		t.Errorf("a thinking line = (%d, %v), want (42, true)", n, ok)
+	}
+	for _, line := range []string{
+		`{"type":"system","subtype":"init"}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}`,
+		`{"type":"system","subtype":"thinking_tokens"}`,
+		`{"type":"system","subtype":"thinking_tokens","estimated_tokens":0}`,
+		`not json at all`,
+		``,
+	} {
+		if n, ok := ParseThinking([]byte(line)); ok {
+			t.Errorf("ParseThinking(%q) = (%d, true), want false", line, n)
+		}
+	}
+}
+
 // A tool's payload is kept short in the log, and the cut is marked. What the
 // agent said is not cut at all: see TestSessionAgentTextIsNotCut.
 func TestSessionLogCutsLongToolText(t *testing.T) {

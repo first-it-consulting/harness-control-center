@@ -84,6 +84,17 @@ func NewCA(hosts []string, now time.Time) (*CA, error) {
 // PEM is the CA certificate for the guest to trust (public, no secret).
 func (c *CA) PEM() []byte { return slices.Clone(c.pem) }
 
+// CAPEM is the certificate of the CA this proxy's broker signs with, for
+// a client on the runner that must trust it - a probe's HTTP client reads
+// brokered hosts through it, as the guest does. Nil when the proxy
+// brokers nothing (no CA was built).
+func (p *Proxy) CAPEM() []byte {
+	if p.CA == nil {
+		return nil
+	}
+	return p.CA.PEM()
+}
+
 // constraints turns hosts into permitted DNS domains: "*.example.com"
 // becomes ".example.com" (subdomains only).
 func constraints(hosts []string) []string {

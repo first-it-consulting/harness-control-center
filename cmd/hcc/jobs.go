@@ -76,7 +76,7 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	data, e, err := load(pos[0])
 	if err != nil {
-		printInvalid(stderr, pos[0], err)
+		loadInvalid(stderr, "run", pos[0], err)
 		return exitInvalid
 	}
 	c, err := conn.client()
@@ -156,7 +156,9 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *console {
 		fmt.Fprintln(stdout, "\n--- console ---")
 		if err := printConsole(ctx, c, id, *raw, stdout); err != nil {
-			fmt.Fprintln(stderr, "hcc run: console:", err)
+			// The job did succeed; only its console is missing. Saying
+			// so keeps a script's exit 0 from reading as a failed run.
+			fmt.Fprintf(stderr, "hcc run: the job succeeded; its console could not be fetched: %v\n", err)
 		}
 	}
 	if j, err := c.Get(ctx, id); err == nil && j.Results != nil {
@@ -418,7 +420,7 @@ func cmdResults(args []string, stdout, stderr io.Writer) int {
 		printErrSafe(stderr, "hcc results", err)
 		return exitInvalid
 	}
-	fmt.Fprintf(stdout, "Saved the results of %s to %s.\n", id, *out)
+	fmt.Fprintf(stdout, "Saved the artifacts of %s to %s.\n", id, *out)
 	if j, err := c.Get(ctx, id); err == nil && j.Results != nil {
 		printResults(stdout, j.Results)
 	}
@@ -435,9 +437,9 @@ func printErrSafe(w io.Writer, prefix string, err error) {
 // printResults summarizes a job's results. Skipped names come from the
 // agent, so they are printed safely.
 func printResults(w io.Writer, r *runner.Results) {
-	fmt.Fprintf(w, "Results: %d files, %d bytes.\n", r.Files, r.Bytes)
+	fmt.Fprintf(w, "Artifacts: %d files, %d bytes.\n", r.Files, r.Bytes)
 	if r.Error != "" {
-		fmt.Fprintf(w, "Results problem: ")
+		fmt.Fprintf(w, "Artifacts problem: ")
 		_ = safetext.Write(w, strings.NewReader(r.Error+"\n"))
 	}
 	if len(r.Skipped) > 0 {
@@ -461,7 +463,7 @@ func printConsole(ctx context.Context, c *runnerd.Client, id string, raw bool, w
 		_, err := w.Write(buf.Bytes())
 		return err
 	}
-	return safetext.Write(w, &buf)
+	return safetext.Write(w, strings.NewReader(runner.ReadableConsole(buf.String())))
 }
 
 func printJobs(w io.Writer, jobs []runner.Job) {

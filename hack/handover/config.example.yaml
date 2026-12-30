@@ -1,0 +1,46 @@
+# Example handover config. Copy it to tmp/handover.yaml (outside git) and
+# fill in your own machine; the real file must never be committed.
+# Required: url, ccDir, bin, runner, model.
+
+# The Control Center to drive, and the directory it serves from (the
+# handover gets its login link with "<bin> control open -dir <ccDir> -print"
+# and never prints it). A CC on 127.0.0.1:7878 is refused unless the run
+# says --users-cc.
+url: http://127.0.0.1:7899
+ccDir: /home/me/hcc/cc-state
+bin: /home/me/hcc/bin/hcc
+
+# The runner the throwaway agents run on, as the Runners page names it.
+runner: box-a
+
+# The model every handover agent uses, and how the sandbox reaches it:
+# the endpoint, its host, its port, and the credential the runner brokers
+# for that host.
+model: example/model-name
+modelEndpoint: http://modelhost.example:11234
+modelHost: modelhost.example
+modelPort: 11234
+modelCredential: modelhost
+
+# Optional. An ssh runner for the update step (runs only with --ssh-update).
+sshRunner: ""
+# Optional. An MCP server for the MCP step: name plus a plugin the runner
+# has installed, or a URL. Without them the step reports SKIPPED.
+mcpServer: ""
+mcpPlugin: ""
+mcpUrl: ""
+# The runner's credential for that server, what to ask it (a read, please),
+# and a pattern of the answer that the question does not contain.
+mcpCredential: ""
+mcpPrompt: ""
+mcpExpect: ""
+
+# Optional. A second local runner (a /tmp socket) for the question "which
+# runner?"; nothing is started on it.
+secondRunner: ""
+# Optional. The remote listener's address for the paired-device step.
+remoteUrl: ""
+# Optional. A free port on this machine for the check's own model server,
+# which refuses and then answers (the step about a model in trouble). The
+# sandbox reaches it as modelHost, so modelHost must be this machine.
+fakePort: ""

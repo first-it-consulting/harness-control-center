@@ -242,6 +242,63 @@ func TestUpNewClaudeCodeRedoesTheImage(t *testing.T) {
 	}
 }
 
+func TestUpWritesTheHarnessManifest(t *testing.T) {
+	f := newSetup(t)
+	if err := Up(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(f.opts.Layout.images(), "claude-code", "harnesses.json")
+	got, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[{\"name\":\"claude-code\",\"version\":\"9.9.9\"}]\n"; string(got) != want {
+		t.Errorf("harnesses.json = %s, want %s", got, want)
+	}
+	if fi, err := os.Stat(manifest); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("manifest mode %v: %v", fi, err)
+	}
+}
+
+func TestUpFailedInstallLeavesNoManifest(t *testing.T) {
+	f := newSetup(t)
+	// A previous install left a manifest behind; a failed one must not.
+	manifest := filepath.Join(f.opts.Layout.images(), "claude-code", "harnesses.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte("[{\"name\":\"claude-code\",\"version\":\"9.9.8\"}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.say = "HCC-INSTALL-ERROR boom\n"
+	if err := Up(context.Background(), f.opts); err == nil {
+		t.Fatal("a failed install succeeded")
+	}
+	if _, err := os.Stat(manifest); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the failed install left a manifest: %v", err)
+	}
+}
+
+func TestUpNewPinReplacesTheHarnessManifest(t *testing.T) {
+	f := newSetup(t)
+	if err := Up(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(f.opts.Layout.images(), "claude-code", "harnesses.json")
+	f.opts.claude.Version = "9.9.10"
+	f.say = "HCC-INSTALL-OK 9.9.10 (Claude Code)\n"
+	if err := Up(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[{\"name\":\"claude-code\",\"version\":\"9.9.10\"}]\n"; string(got) != want {
+		t.Errorf("harnesses.json = %s, want %s", got, want)
+	}
+}
+
 func TestUpRefusesATamperedImage(t *testing.T) {
 	f := newSetup(t)
 	if err := os.WriteFile(filepath.Join(f.release, "vz-base-arm64.ext4.gz"), gz(t, []byte("evil")), 0o600); err != nil {

@@ -93,7 +93,7 @@ func approveFixture(t *testing.T, enabled bool, maxPerDay int) (*Runner, *perJob
 	eg := &perJobEgress{}
 	p := newFakeProvider()
 	p.block = true
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 8, Egress: eg.factory})
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 8, Egress: eg.factory})
 	if err != nil {
 		t.Fatal(err)
 	}

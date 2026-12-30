@@ -25,7 +25,9 @@ spec:
 	}
 	risk, why, lines := ExplainPlugin(p)
 	text := strings.Join(lines, "\n")
-	if risk != RiskHigh || len(why) != 4 {
+	// The harness's own grants rate low (a named host and its credential);
+	// the notifier's view of every job lifts it to medium (ADR-0028).
+	if risk != RiskMedium || len(why) != 3 {
 		t.Errorf("risk %s %v", risk, why)
 	}
 	for _, want := range []string{"A notifier", "the end of each job", "./notify.sh", "hooks.example.com", "The plugin never sees"} {

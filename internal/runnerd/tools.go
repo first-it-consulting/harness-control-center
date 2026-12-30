@@ -81,7 +81,7 @@ func (c *Client) ToolsAvailable(ctx context.Context, image, query string, limit 
 		q.Set("limit", strconv.Itoa(limit))
 	}
 	var out ToolsAvailable
-	err := c.do(ctx, http.MethodGet, "/v1/tools/available?"+q.Encode(), nil, &out)
+	err := c.do(ctx, http.MethodGet, routeToolsAvailable, "/v1/tools/available?"+q.Encode(), nil, &out)
 	if out.Mirror == "" {
 		out.Mirror = runner.MirrorNone
 	}

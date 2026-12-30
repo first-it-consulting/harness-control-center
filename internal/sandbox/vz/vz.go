@@ -22,8 +22,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,7 +61,9 @@ type Image struct {
 	Kernel string
 	RootFS string
 	// Tools is the image's tool catalog drive (ADR-0010), if it has one.
-	// On-demand packages are not staged on this provider yet (ADR-0026).
+	// An image without one may still serve a job whose packages were
+	// fetched on demand (ADR-0026): this provider builds that job's own
+	// catalog drive instead.
 	Tools string
 }
 
@@ -121,9 +125,54 @@ type Provider struct {
 
 	mu    sync.Mutex
 	inUse int
+	// images are what can be booted: the configuration's, and what came and
+	// went since (AddImage, RemoveImage). mu guards them.
+	images map[string]Image
 }
 
 var _ sandbox.Provider = (*Provider)(nil)
+
+func checkImage(name string, img Image) error {
+	errs := []error{sandbox.ValidateImage(name)}
+	for what, p := range map[string]string{"kernel": img.Kernel, "rootfs": img.RootFS, "tools": img.Tools} {
+		if p == "" && what == "tools" {
+			continue
+		}
+		if !cleanAbs(p) {
+			errs = append(errs, fmt.Errorf("image %s: %s must be a clean absolute path, got %q", name, what, p))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// AddImage takes one more image into service while the provider runs.
+func (p *Provider) AddImage(name string, img Image) error {
+	if err := checkImage(name, img); err != nil {
+		return fmt.Errorf("vz: %w", err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.images[name]; ok {
+		return fmt.Errorf("vz: there is an image %q already", name)
+	}
+	p.images[name] = img
+	return nil
+}
+
+// RemoveImage takes an image out of service: nothing boots it from now on. A
+// VM that runs from it is the caller's to rule out.
+func (p *Provider) RemoveImage(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.images, name)
+}
+
+func (p *Provider) image(name string) (Image, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	img, ok := p.images[name]
+	return img, ok
+}
 
 // New validates cfg and returns a provider.
 func New(cfg Config) (*Provider, error) {
@@ -147,17 +196,7 @@ func New(cfg Config) (*Provider, error) {
 		errs = append(errs, errors.New("at least one image is required"))
 	}
 	for name, img := range cfg.Images {
-		if err := sandbox.ValidateImage(name); err != nil {
-			errs = append(errs, err)
-		}
-		for what, p := range map[string]string{"kernel": img.Kernel, "rootfs": img.RootFS, "tools": img.Tools} {
-			if p == "" && what == "tools" {
-				continue
-			}
-			if !cleanAbs(p) {
-				errs = append(errs, fmt.Errorf("image %s: %s must be a clean absolute path, got %q", name, what, p))
-			}
-		}
+		errs = append(errs, checkImage(name, img))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, fmt.Errorf("vz: invalid config: %w", err)
@@ -168,7 +207,7 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.NewMachine == nil {
 		cfg.NewMachine = newMachine
 	}
-	return &Provider{cfg: cfg}, nil
+	return &Provider{cfg: cfg, images: maps.Clone(cfg.Images)}, nil
 }
 
 // Name implements sandbox.Provider.
@@ -192,15 +231,12 @@ func (p *Provider) release() {
 
 // Run implements sandbox.Provider.
 func (p *Provider) Run(ctx context.Context, spec sandbox.Spec, console io.Writer) (res sandbox.Result, err error) {
-	if len(spec.ToolPackages) > 0 {
-		return res, fmt.Errorf("vz: on-demand tools are not staged on this provider yet (ADR-0026)")
-	}
 	start := time.Now()
 	res.Outcome = sandbox.OutcomeFailed
 	if err := spec.Validate(); err != nil {
 		return res, err
 	}
-	img, ok := p.cfg.Images[spec.Image]
+	img, ok := p.image(spec.Image)
 	if !ok {
 		return res, fmt.Errorf("vz: unknown image %q", spec.Image)
 	}
@@ -240,6 +276,12 @@ func (p *Provider) Run(ctx context.Context, spec sandbox.Spec, console io.Writer
 	mc, err := p.stage(staging, &spec, img)
 	if err != nil {
 		return res, err
+	}
+	// Stopped while its files were laid out, which takes a while on a slow
+	// disk: a VM the person already stopped is not booted first.
+	if ctx.Err() != nil {
+		res.Outcome = sandbox.OutcomeKilled
+		return res, nil
 	}
 	mc.Console = console
 	m, err := p.cfg.NewMachine(mc)
@@ -353,8 +395,21 @@ func (p *Provider) stage(dir string, spec *sandbox.Spec, img Image) (MachineConf
 		}
 		add(path, true)
 	}
-	if spec.Tools {
-		args = append(args, "hcc.tools="+add(img.Tools, true))
+	if spec.Tools || len(spec.ToolPackages) > 0 {
+		// The image's catalog, or - when the runner fetched packages the
+		// catalog does not carry (ADR-0026) - this job's own. Either way
+		// the guest sees one read-only ext4 drive named by hcc.tools, so
+		// its init needs to know nothing about where the packages came
+		// from.
+		tools := img.Tools
+		if len(spec.ToolPackages) > 0 {
+			p, err := stageTools(dir, spec.ToolPackages)
+			if err != nil {
+				return mc, err
+			}
+			tools = p
+		}
+		args = append(args, "hcc.tools="+add(tools, true))
 	}
 	if len(spec.Bundle) > 0 {
 		path := filepath.Join(dir, "bundle.img")
@@ -378,6 +433,66 @@ func (p *Provider) stage(dir string, spec *sandbox.Spec, img Image) (MachineConf
 	}
 	mc.CmdLine = strings.Join(args, " ")
 	return mc, nil
+}
+
+// mke2fsKeg is where Homebrew's keg-only e2fsprogs puts mke2fs on an
+// Apple Silicon Mac. It is not symlinked into /opt/homebrew/bin, so a
+// runner started by launchd does not find it on PATH.
+var mke2fsKeg = "/opt/homebrew/opt/e2fsprogs/sbin/mke2fs"
+
+// errNoMke2fs is the plain refusal ADR-0026 gives a runner that cannot
+// build a job's tool drive. It names the one command that fixes it.
+var errNoMke2fs = errors.New("vz: cannot stage tools on demand: mke2fs is not installed (brew install e2fsprogs)")
+
+// findMke2fs looks mke2fs up on PATH and then in Homebrew's keg.
+func findMke2fs() (string, error) {
+	if p, err := exec.LookPath("mke2fs"); err == nil {
+		return p, nil
+	}
+	if fi, err := os.Stat(mke2fsKeg); err == nil && !fi.IsDir() && fi.Mode().Perm()&0o111 != 0 {
+		return mke2fsKeg, nil
+	}
+	return "", errNoMke2fs
+}
+
+// stageTools builds the job's tools.ext4 from the package files the
+// runner fetched (ADR-0026) and returns its path inside the run's staging
+// directory, which the provider removes on every exit path.
+//
+// Unlike the Linux provider there is no helper here: vz runs unprivileged
+// (ADR-0016), so the runner builds the image itself with mke2fs -d, and
+// fails the job with a plain message when that tool is missing.
+func stageTools(dir string, pkgs []sandbox.ToolPackage) (string, error) {
+	mke2fs, err := findMke2fs()
+	if err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp("", "hcc-tools")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	var total int64
+	for _, tp := range pkgs {
+		if err := os.WriteFile(filepath.Join(tmp, tp.Name), tp.Data, 0o600); err != nil {
+			return "", err
+		}
+		total += int64(len(tp.Data))
+	}
+	// The same sizing as the Linux provider, and for the same reason: the
+	// guest mounts this drive read-only, so a journal and the blocks held
+	// back for a writer are waste that would keep small jobs from fitting
+	// at all (firecracker.stageTools).
+	blocks := total/4096 + 512 + total/4096/4
+	img := filepath.Join(dir, "tools.ext4")
+	//nolint:gosec // mke2fs comes from findMke2fs under a fixed name
+	cmd := exec.Command(mke2fs, "-t", "ext4", "-q", "-b", "4096",
+		"-O", "^has_journal", "-m", "0",
+		"-d", tmp, img, strconv.FormatInt(blocks, 10))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("vz: stage tools: %w: %s", err, string(out))
+	}
+	return img, nil
 }
 
 // Utility is a VM outside of any sandbox run: a setup task of the local

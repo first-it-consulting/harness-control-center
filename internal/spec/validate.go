@@ -15,7 +15,10 @@ import (
 )
 
 var (
-	nameRe       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	// mcpEnvKeyRe is an MCP server's env key: an upper-case name, as every
+	// env name in a harness is.
+	mcpEnvKeyRe  = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 	labelRe      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	imageRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,128})?$`)
 	packageRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,127}(@[A-Za-z0-9._-]{1,64})?$`)
@@ -73,13 +76,22 @@ func (h *Harness) Validate() error {
 	validateSupervisor(s, add)
 	validateSupervise(s, add)
 	validateSandbox(&s.Sandbox, add)
+	validateBase(&s.Sandbox, add)
+	// An agent runtime needs an image that carries it. The base image
+	// carries no agent: a VM that boots into one finds nobody home and
+	// the run ends without the agent it asked for (hcc-uw16). The
+	// defaults give runtime claude-code the claude-code image; this
+	// refuses the combination when it is written down instead.
+	if s.Runtime == RuntimeClaudeCode && s.Sandbox.Image == DefaultImage {
+		add("spec.sandbox.image", "runtime claude-code needs an image that carries an agent, and the base image carries none: name one (e.g. \"claude-code\")")
+	}
 	validatePermissions(&s.Permissions, add)
 	if s.Model != nil {
 		validateModel(s.Model, &s.Permissions, add)
 	}
 	validateBudget(&s.Budget, add)
 	validateEnv(s.Env, s.Permissions.Secrets, add)
-	validateMCP(&s.MCP, &s.Permissions, add)
+	validateMCP(&s.MCP, &s.Permissions, s.Approvals.RequireFor, add)
 	validateA2A(&s.A2A, &s.Permissions, add)
 	for i, a := range s.Approvals.RequireFor {
 		if !actionRe.MatchString(a) {
@@ -91,13 +103,17 @@ func (h *Harness) Validate() error {
 
 type addFunc func(path, format string, args ...any)
 
+// validateTarget accepts the three shapes a target wears: "local" (any
+// local runner), "local:<runner>" (one named local runner) and
+// "server:<name>" (one ssh runner). The name is the same shape a runner
+// name wears, so a target can never carry a path or a shell word.
 func validateTarget(t string, add addFunc) {
 	if t == "local" {
 		return
 	}
-	name, ok := strings.CutPrefix(t, "server:")
-	if !ok || !nameRe.MatchString(name) {
-		add("spec.target", "must be \"local\" or \"server:<name>\", got %q", t)
+	kind, name, ok := strings.Cut(t, ":")
+	if !ok || (kind != "server" && kind != "local") || !nameRe.MatchString(name) {
+		add("spec.target", "must be \"local\", \"local:<runner>\" or \"server:<name>\", got %q", t)
 	}
 }
 
@@ -135,7 +151,7 @@ func validateSession(s *Spec, add addFunc) {
 	if s.Trigger.Loop != nil {
 		add("spec.session", "a live session cannot be combined with trigger.loop: a loop run has no turn to wait after")
 	}
-	if s.Runtime != "claude-code" {
+	if s.Runtime != RuntimeClaudeCode {
 		add("spec.session", "a live session needs runtime claude-code, got %q", s.Runtime)
 	}
 	if s.Model == nil {
@@ -316,6 +332,9 @@ func validateModel(m *Model, p *Permissions, add addFunc) {
 	if m.SmallModel != "" && !modelNameRe.MatchString(m.SmallModel) {
 		add("spec.model.smallModel", "invalid model name %q", m.SmallModel)
 	}
+	if m.Effort != "" && !slices.Contains(EffortLevels, m.Effort) {
+		add("spec.model.effort", "must be one of %s", strings.Join(EffortLevels, ", "))
+	}
 	if n := m.MaxOutputTokens; n != 0 && (n < MinOutputTokens || n > MaxOutputTokens) {
 		add("spec.model.maxOutputTokens", "must be between %d and %d tokens", MinOutputTokens, MaxOutputTokens)
 	}
@@ -328,7 +347,7 @@ func validateModel(m *Model, p *Permissions, add addFunc) {
 	}
 }
 
-func validateMCP(m *MCP, p *Permissions, add addFunc) {
+func validateMCP(m *MCP, p *Permissions, approvals []string, add addFunc) {
 	if len(m.Servers) > MaxMCPServers {
 		add("spec.mcp.servers", "at most %d servers", MaxMCPServers)
 	}
@@ -341,17 +360,143 @@ func validateMCP(m *MCP, p *Permissions, add addFunc) {
 			add(path+".name", "%q is listed twice", s.Name)
 		}
 		seen[s.Name] = true
-		switch {
-		case (s.URL == "") == (s.Plugin == ""):
-			add(path, "set exactly one of url and plugin")
-		case s.Plugin != "":
+		switch s.Type {
+		case "", "stdio", "http", "sse":
+		default:
+			add(path+".type", "must be \"stdio\", \"http\" or \"sse\", got %q", s.Type)
+		}
+		set := 0
+		for _, one := range []string{s.URL, s.Plugin, s.Command} {
+			if one != "" {
+				set++
+			}
+		}
+		// Without a written type the standard format decides: exactly one
+		// of url, plugin or command.
+		if s.Type == "" && set != 1 {
+			add(path, "exactly one of url, plugin or command")
+		}
+		switch s.Transport() {
+		case "http", "sse":
+			switch {
+			case s.URL == "":
+				add(path+".url", "a %s server needs its url", s.Transport())
+			case s.Plugin != "" || s.Command != "":
+				add(path, "exactly one of url, plugin or command")
+			default:
+				validateRemoteURL(path+".url", s.URL, p, add)
+			}
+			if s.Credential != "" && !nameRe.MatchString(s.Credential) {
+				add(path+".credential", "must be 1-63 lowercase letters, digits or '-'")
+			}
+			// SSE cannot be filtered: the relay sees the whole toolset, so
+			// a tool list or a gate naming it would promise a filter that
+			// does not run.
+			if s.Type == "sse" {
+				if len(s.Tools) > 0 {
+					add(path+".tools", "SSE cannot be filtered: drop the tool list or use streamable HTTP")
+				}
+				for _, a := range approvals {
+					if a == "mcp."+s.Name || strings.HasPrefix(a, "mcp."+s.Name+".") {
+						add("spec.approvals", "SSE cannot be filtered: drop the tool list or use streamable HTTP")
+					}
+				}
+			}
+		case "stdio":
+			if s.Type == "stdio" && s.URL != "" {
+				add(path+".url", "a stdio server takes command and args, not url")
+			}
+			if s.Type == "stdio" && s.Plugin != "" {
+				add(path+".plugin", "a stdio server takes command and args, not plugin")
+			}
+			if s.Command == "" {
+				add(path+".command", "a stdio server needs its command")
+			}
+			if s.Credential != "" {
+				add(path+".credential", "credential is for remote servers; a stdio server gets secrets in env")
+			}
+			validateMCPStdio(path, s, add)
+		case "plugin":
+			if s.URL != "" || s.Command != "" {
+				add(path, "exactly one of url, plugin or command")
+			}
 			if !nameRe.MatchString(s.Plugin) {
 				add(path+".plugin", "invalid plugin name %q", s.Plugin)
 			}
-		default:
-			validateRemoteURL(path+".url", s.URL, p, add)
 		}
 		validateMCPTools(path+".tools", s.Name, s.Tools, add)
+	}
+}
+
+// ValidateMCPServer checks one server definition the way a harness's
+// spec.mcp.servers entry is checked, with no harness around it: the
+// Control Center's catalogue saves its entries this way. The checks that
+// need a harness are relaxed here - a private host passes, because whether
+// it may be reached is the resolving harness's decision, checked when the
+// reference is resolved.
+func ValidateMCPServer(s MCPServer) error {
+	var errs []error
+	validateMCP(&MCP{Servers: []MCPServer{s}}, &Permissions{Network: Network{AllowPrivateNetworks: true}}, nil,
+		func(path, format string, args ...any) {
+			errs = append(errs, &FieldError{Path: path, Msg: fmt.Sprintf(format, args...)})
+		})
+	return errors.Join(errs...)
+}
+
+// validateMCPStdio checks a stdio server's own fields: the arguments that
+// may not choose a registry, the bounds of args, the line breaks the command
+// and the args may not hold (an inline server runs as a plugin, whose
+// command items may not), env, egress and cwd, and where the server runs.
+func validateMCPStdio(path string, s MCPServer, add addFunc) {
+	if strings.ContainsAny(s.Command, "\x00\n\r") {
+		add(path+".command", "must be 1-1024 characters, without line breaks")
+	}
+	if len(s.Args) > MaxMCPArgs {
+		add(path+".args", "at most %d arguments", MaxMCPArgs)
+	}
+	for i, a := range s.Args {
+		p := fmt.Sprintf("%s.args[%d]", path, i)
+		switch {
+		case len(a) > MaxMCPArgBytes:
+			add(p, "an argument is at most %d bytes", MaxMCPArgBytes)
+		case a == "" || strings.ContainsAny(a, "\x00\n\r"):
+			add(p, "must be 1-1024 characters, without line breaks")
+		case a == "--registry" || strings.HasPrefix(a, "--registry=") ||
+			a == "--index-url" || strings.HasPrefix(a, "--index-url=") ||
+			a == "--extra-index-url" || strings.HasPrefix(a, "--extra-index-url="):
+			add(p, "may not choose a package registry")
+		}
+	}
+	if len(s.Env) > MaxMCPEnv {
+		add(path+".env", "at most %d environment variables", MaxMCPEnv)
+	}
+	keys := make([]string, 0, len(s.Env))
+	for k := range s.Env {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if !mcpEnvKeyRe.MatchString(k) {
+			add(path+".env", "env keys are upper-case names like GITHUB_TOKEN, got %q", k)
+		}
+	}
+	if len(s.Egress) > MaxMCPEgress {
+		add(path+".egress", "at most %d egress hosts", MaxMCPEgress)
+	}
+	for i, h := range s.Egress {
+		if err := ValidateEgressHost(NormalizeHost(h), false); err != nil {
+			add(fmt.Sprintf("%s.egress[%d]", path, i), "%v", err)
+		}
+	}
+	if s.Cwd != "" && (strings.HasPrefix(s.Cwd, "/") || slices.Contains(strings.Split(s.Cwd, "/"), "..")) {
+		add(path+".cwd", "cwd must be relative and without '..'")
+	}
+	switch s.Run {
+	case "", "own-sandbox":
+	case "agent-sandbox":
+		add(path+".run", "runs in the agent's sandbox: not available yet")
+	default:
+		add(path+".run", "must be \"own-sandbox\" or \"agent-sandbox\", got %q", s.Run)
 	}
 }
 
@@ -405,6 +550,14 @@ func validateA2A(a *A2A, p *Permissions, add addFunc) {
 }
 
 // validateRemoteURL checks an https endpoint of a remote server.
+//
+// A token in the URL path cannot be told from a legal path segment, so no
+// check can refuse one: the rule is that a token lives in a credential
+// (the broker adds it as a header) or in an env reference, and a URL
+// carries only the endpoint. The import that reads a pasted block refuses
+// the shapes it can recognise - userinfo, a query or a fragment, a query
+// parameter whose name looks like a credential's - and no error echoes
+// what it refused, so a refused URL never becomes a logged token.
 func validateRemoteURL(path, raw string, p *Permissions, add addFunc) {
 	u, err := url.Parse(raw)
 	switch {
@@ -434,6 +587,11 @@ func validateBudget(b *Budget, add addFunc) {
 	}
 	if b.MaxTokens <= 0 || b.MaxTokens > MaxTokens {
 		add("spec.budget.maxTokens", "must be greater than 0 and at most %d", MaxTokens)
+	}
+	// Zero is no limit and stays one; anything else is a limit and is
+	// refused outside 1..MaxTurns rather than clamped into one.
+	if n := b.MaxTurns; n != 0 && (n < 1 || n > MaxTurns) {
+		add("spec.budget.maxTurns", "must be 0 (no limit) or between 1 and %d", MaxTurns)
 	}
 }
 
@@ -658,4 +816,24 @@ func portList(ports []int) string {
 		parts = append(parts, strconv.Itoa(p))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// validateBase checks the distribution a sandbox asks for. The set is fixed:
+// a base is a whole image to build, verify and keep current, not a string.
+func validateBase(sb *Sandbox, add addFunc) {
+	const path = "spec.sandbox.base"
+	switch {
+	case sb.Base == "":
+	case slices.Contains(plannedBases, sb.Base):
+		add(path, "%s is planned but not available yet; use one of %s", sb.Base, strings.Join(Bases, ", "))
+	case !slices.Contains(Bases, sb.Base):
+		add(path, "must be one of %s", strings.Join(Bases, ", "))
+	case sb.Base == BaseAlpine:
+	case sb.Image == DefaultImage:
+		add(path, "the base image carries no agent and exists on %s only", BaseAlpine)
+	default:
+		if _, b := SplitImage(sb.Image); b != BaseAlpine {
+			add(path, "the image %q names its base already; leave one of the two out", sb.Image)
+		}
+	}
 }

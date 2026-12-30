@@ -33,6 +33,15 @@ const (
 	ScheduleFinished = "finished"
 )
 
+// Who paused a schedule (Schedule.PausedBy). The kill switch marks the
+// schedules it paused PausedByStopAll, so a Resume-all brings back
+// exactly those; a lapsed contact lease marks them PausedByContact. A
+// hand pause marks nothing: it waits for a person, as it always did.
+const (
+	PausedByStopAll = "stop-all"
+	PausedByContact = "contact"
+)
+
 // Errors for schedules.
 var (
 	ErrNoSchedule   = errors.New("runner: no such schedule")
@@ -66,9 +75,29 @@ type Schedule struct {
 	// has not run yet, and for one saved before this field existed (the
 	// page then shows the job link without a time).
 	LastRunAt time.Time `json:"lastRunAt,omitzero"`
+	// LastJobState is the state of the job LastJob names, as the runner
+	// keeps it: the page's Last run cell wears the state's dot and word
+	// beside the time. Empty when the runner no longer keeps the job (see
+	// LastJobGone), and when the schedule has not run. Schedules and
+	// GetSchedule fill it in from the runner's own job list; it is never
+	// what the store said.
+	LastJobState string `json:"lastJobState,omitempty"`
+	// LastJobGone says the runner no longer keeps the job LastJob names:
+	// it was pruned from the runner's list. The page then shows the last
+	// run without a link to it. A runner that does not know the field
+	// leaves it false, and the page links as it always did.
+	LastJobGone bool `json:"lastJobGone,omitempty"`
 	// Message says why the schedule is paused or finished, or what
 	// happened at the last due time.
 	Message string `json:"message,omitempty"`
+	// PausedBy says who paused the schedule (PausedByStopAll,
+	// PausedByContact, or empty for a hand pause). Resume-all brings back
+	// only the ones the kill switch paused; hand pauses and contact pauses
+	// wait for a person, as they always have. It is saved with the
+	// schedule, so it survives both a runner and a Control Center restart.
+	PausedBy string `json:"pausedBy,omitempty"`
+	// PausedAt is when the schedule was paused, whoever paused it.
+	PausedAt time.Time `json:"pausedAt,omitzero"`
 	// Document is the harness as submitted.
 	Document []byte `json:"document"`
 }
@@ -210,11 +239,28 @@ func (r *Runner) Schedules() []Schedule {
 	r.mu.Lock()
 	out := make([]Schedule, 0, len(r.schedules))
 	for _, s := range r.schedules {
-		out = append(out, s.Schedule)
+		out = append(out, r.withLastJobFate(s.Schedule))
 	}
 	r.mu.Unlock()
 	slices.SortStableFunc(out, func(a, b Schedule) int { return a.Created.Compare(b.Created) })
 	return out
+}
+
+// withLastJobFate fills in what the runner's own job list knows about the
+// schedule's last job: its state while the runner keeps it, and the fact
+// that it is gone once the runner has pruned it. The store's copy of the
+// two fields is never what goes out: the job list is the only truth.
+func (r *Runner) withLastJobFate(sc Schedule) Schedule {
+	sc.LastJobState, sc.LastJobGone = "", false
+	if sc.LastJob == "" {
+		return sc
+	}
+	if j := r.jobs[sc.LastJob]; j != nil {
+		sc.LastJobState = string(j.State)
+	} else {
+		sc.LastJobGone = true
+	}
+	return sc
 }
 
 // GetSchedule returns one schedule.
@@ -225,7 +271,7 @@ func (r *Runner) GetSchedule(id string) (Schedule, bool) {
 	if !ok {
 		return Schedule{}, false
 	}
-	return s.Schedule, true
+	return r.withLastJobFate(s.Schedule), true
 }
 
 // PauseSchedule stops a schedule from starting runs (a running one goes
@@ -239,6 +285,8 @@ func (r *Runner) PauseSchedule(id string) error {
 	}
 	if s.State == ScheduleActive {
 		s.State, s.Message = SchedulePaused, "paused"
+		// A hand pause marks nobody: Resume-all must leave it alone.
+		s.PausedBy, s.PausedAt = "", r.cfg.Now()
 		r.planLocked(s, r.cfg.Now())
 		r.saveScheduleLocked(s)
 	}
@@ -259,6 +307,7 @@ func (r *Runner) ResumeSchedule(id string) error {
 		return ErrKilled
 	case s.State == SchedulePaused:
 		s.State, s.Message = ScheduleActive, ""
+		s.PausedBy, s.PausedAt = "", time.Time{}
 		r.planLocked(s, r.cfg.Now())
 		r.saveScheduleLocked(s)
 		r.wakeScheduler()
@@ -283,12 +332,17 @@ func (r *Runner) DeleteSchedule(id string) error {
 	return nil
 }
 
-// pauseAllLocked pauses every active schedule (kill switch).
-func (r *Runner) pauseAllLocked(why string) {
+// pauseAllLocked pauses every active schedule and says who paused it: the
+// kill switch marks them "stop-all" so Resume-all can bring exactly those
+// back, and a lapsed contact lease marks them "contact". A hand pause marks
+// nothing, and stays a hand pause.
+func (r *Runner) pauseAllLocked(why, by string) {
+	now := r.cfg.Now()
 	for _, s := range r.schedules {
 		if s.State == ScheduleActive {
 			s.State, s.Message = SchedulePaused, why
-			r.planLocked(s, r.cfg.Now())
+			s.PausedBy, s.PausedAt = by, now
+			r.planLocked(s, now)
 			r.saveScheduleLocked(s)
 		}
 	}
@@ -317,6 +371,9 @@ func (r *Runner) scheduler() {
 	defer timer.Stop()
 	for {
 		r.fireDue()
+		// An image hold is a lease: it ends on its own, whether or not
+		// whoever put it on comes back for it.
+		r.expireHolds()
 		wait := time.Hour
 		r.mu.Lock()
 		now := r.cfg.Now()
@@ -329,6 +386,9 @@ func (r *Runner) scheduler() {
 			wait = min(wait, max(d.Sub(now), 0))
 		}
 		r.mu.Unlock()
+		if d := r.holdDeadline(); !d.IsZero() {
+			wait = min(wait, max(d.Sub(r.cfg.Now()), 0))
+		}
 		timer.Reset(wait)
 		select {
 		case <-r.stopScheduler:

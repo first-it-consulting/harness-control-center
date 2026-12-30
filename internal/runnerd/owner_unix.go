@@ -117,6 +117,73 @@ func checkDenyFile(path, runnerUser string) error {
 	return nil
 }
 
+// checkKeyDir checks the directory the runner reads the mirror's public
+// keys from, and every key in it (ADR-0026). These keys are the trust
+// anchor of on-demand tools: whoever can write one can sign an index of
+// their own and put any package into a sandbox on the mirror's word. So
+// the directory and each key must be owned by root or the runner's own
+// user, writable by nobody else, and reached without a symlink - a link
+// could point at a file someone else writes.
+func checkKeyDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	// The directory itself and the one above it: a writable parent would
+	// allow replacing it.
+	for _, p := range []string{dir, filepath.Dir(dir)} {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if err := checkKeyOwner(p, fi); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p)
+		}
+		if err := checkKeyOwner(p, fi); err != nil {
+			return err
+		}
+		n++
+	}
+	if n == 0 {
+		return fmt.Errorf("%s holds no keys", dir)
+	}
+	return nil
+}
+
+// checkKeyOwner fails unless fi is owned by root or this process's user
+// and not writable by group or others.
+func checkKeyOwner(path string, fi os.FileInfo) error {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("cannot read the owner of %s", path)
+	}
+	if st.Uid != 0 && st.Uid != uint32(os.Getuid()) { //nolint:gosec // a uid fits
+		return fmt.Errorf("%s must be owned by root or the runner's user", path)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s must not be writable by group or others", path)
+	}
+	return nil
+}
+
 func checkNotWorldReadable(path string) error {
 	fi, err := os.Stat(path)
 	if err != nil {

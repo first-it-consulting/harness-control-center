@@ -46,3 +46,14 @@ set of permissions: the sandbox an agent runs in.
   batched so this stays rare.
 - A notifier learns about every job on its runner, including text agents
   wrote; the explanation says so and rates it accordingly.
+
+## Note (2026-12-18): secrets in the plugin VM
+
+A plugin's `permissions.secrets` - and the `env` secret references of an
+inline MCP server, the stdio servers written straight into a harness - are
+delivered to the plugin's own process: the runner resolves the values from
+its store when the run starts (a secret the runner does not have fails the
+start, naming it, never a silent run without it), the guest exports them
+before the command runs, and the plugin VM's console masks every value as
+ADR-0020 masks a job's. The plugin VM is its own sandbox: the agent never
+sees them. See docs/threat-model.md.

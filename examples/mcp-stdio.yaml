@@ -1,0 +1,28 @@
+# An agent with an MCP server of its own beside it: a stdio server the
+# harness defines itself (command and args), started for the job in a
+# sandbox of its own, reached only through the job's proxy. The server
+# needs no egress of its own; what it must reach goes under Internet and
+# network. A secret it needs is a reference to the credential store
+# ({secret: NAME}), never a literal written here. A server the Control
+# Center's catalogue holds is named instead: see examples/mcp-catalogue.yaml.
+apiVersion: hcc/v1alpha1
+kind: Harness
+metadata:
+  name: mcp-stdio
+  description: Runs its own stdio MCP server beside the agent.
+spec:
+  runtime: claude-code
+  prompt: |
+    Use the notes server's read_file tool to read notes.md and reply with
+    its first line. Do not try any other tool.
+  target: server:my-runner
+  sandbox:
+    image: claude-code
+    timeout: 10m
+  mcp:
+    servers:
+      - name: notes
+        command: npx
+        args: ["@example/notes-mcp@1.0.0"]
+        env:
+          NOTES_DIR: { secret: notes-dir }

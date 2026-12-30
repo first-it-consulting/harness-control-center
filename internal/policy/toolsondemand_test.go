@@ -82,15 +82,14 @@ func TestRiskSaysTheRunnerFetchesButDoesNotScore(t *testing.T) {
 		t.Errorf("the rating does not say why:\n%s", joined(why))
 	}
 	// Nothing else in this harness: the reason alone must not lift it.
-	if r != RiskLow {
-		t.Errorf("risk = %s, want low: fetching packages adds no risk of its own", r)
+	if r != RiskSafe {
+		t.Errorf("risk = %s, want safe: fetching packages adds no risk of its own", r)
 	}
 }
 
 // TestRiskToolsReasonAloneIsTheOnlyOne: the reason is said even when it is
-// the only thing to say, and it is the only thing said - a scoring reason
-// could never reach this case, because a score of 0 returns with whatever
-// reasons it had collected and no more.
+// the only thing to say, and it is the only thing said - no scoring rule
+// matched, so no scoring reason is there beside it.
 func TestRiskToolsReasonAloneIsTheOnlyOne(t *testing.T) {
 	_, list := mustEngine(t, toolsBase).Risk()
 	if len(list) != 1 || !strings.HasPrefix(list[0], "may make the runner fetch packages from its mirror") {
@@ -104,7 +103,7 @@ func TestRiskWithoutToolsHasNoFetchReason(t *testing.T) {
 	if strings.Contains(joined(why), "fetch packages") {
 		t.Errorf("a harness without tools still says the runner fetches:\n%s", joined(why))
 	}
-	if r != RiskLow || len(why) != 0 {
-		t.Errorf("risk = %s with reasons %q, want low and none", r, why)
+	if r != RiskSafe || len(why) != 0 {
+		t.Errorf("risk = %s with reasons %q, want safe and none", r, why)
 	}
 }

@@ -21,6 +21,21 @@ import (
 // controlService builds the user's launchd agent; tests replace it.
 var controlService = control.DefaultService
 
+// resolveDir turns the --dir flag into an absolute path. A relative --dir
+// left every path below it relative too, and the credential store refuses a
+// secretFile that is not a clean absolute path, so every new secret would be
+// rejected; resolving once at startup keeps the whole tree absolute.
+func resolveDir(dir string) (string, error) {
+	if dir == "" {
+		d, err := control.DefaultDir()
+		if err != nil {
+			return "", err
+		}
+		dir = d
+	}
+	return filepath.Abs(dir)
+}
+
 func cmdControl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintf(stderr, "hcc control: expected serve, mcp, install or uninstall\n\n%s", usage)
@@ -40,19 +55,17 @@ func cmdControl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("control "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:7878", "loopback address and port to serve the web UI on")
-	remote := fs.String("remote", "", "also serve https on this IP and port for your other devices (see Settings > Reach from other devices)")
+	remote := fs.String("remote", "", "also serve https on this IP and port for your other devices (see the Devices page)")
 	dir := fs.String("dir", "", "directory for control.yaml and saved harnesses (default: <user config dir>/hcc)")
 	if _, err := parseFlags(fs, args[1:]); err != nil {
 		return exitUsage
 	}
-	if *dir == "" {
-		d, err := control.DefaultDir()
-		if err != nil {
-			fmt.Fprintln(stderr, "hcc control:", err)
-			return exitInvalid
-		}
-		*dir = d
+	d, err := resolveDir(*dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "hcc control:", err)
+		return exitInvalid
 	}
+	*dir = d
 	if err := os.MkdirAll(*dir, 0o700); err != nil { //nolint:gosec // the user's own directory
 		fmt.Fprintln(stderr, "hcc control:", err)
 		return exitInvalid
@@ -199,10 +212,16 @@ func defaultOpenBrowser(u string) error {
 	}
 }
 
+// linkTimeout is how long a Control Center may take to answer before it
+// counts as stopped.
+const linkTimeout = 20 * time.Second
+
 // defaultLinkAlive asks the address the link names: a leftover file from
 // a stopped Control Center must not open a dead page.
 func defaultLinkAlive(u string) bool {
-	c := &http.Client{Timeout: 2 * time.Second}
+	// A stopped one refuses at once. A busy one can take seconds to answer,
+	// and must not be reported as stopped.
+	c := &http.Client{Timeout: linkTimeout}
 	resp, err := c.Get(u)
 	if err != nil {
 		return false

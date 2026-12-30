@@ -1,0 +1,12 @@
+# The Alpine release keys under internal/local/keys are embedded byte for
+# byte (go:embed keys/*.pub) and pinned by sha256 in internal/local/tools.go:
+# a checkout that rewrote their line endings would change the embedded bytes
+# and break the pin (Windows checkouts with core.autocrlf do). Git keeps
+# them exactly as committed. They are the only embedded files whose bytes
+# are pinned; the embedded web/ tree is parsed, not hashed.
+internal/local/keys/** -text
+# The notes example's source is copied byte for byte into mcpnotes_test.go
+# and compared there; a checkout that rewrote its line endings would break
+# that comparison the way it breaks the keys pin. Git keeps it exactly as
+# committed.
+examples/plugins/notes-mcp/server.py -text

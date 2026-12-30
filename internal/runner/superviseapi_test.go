@@ -118,7 +118,7 @@ func TestSuperviseAPIStartsNothingWhileNobodyWatches(t *testing.T) {
 	p := newFakeProvider()
 	p.block = true
 	r, err := New(Config{
-		Provider: p, Images: []string{"base"}, MaxConcurrent: 8, Egress: eg.factory,
+		Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 8, Egress: eg.factory,
 		ContactTimeout: time.Hour, LastContact: time.Now().Add(-2 * time.Hour),
 	})
 	if err != nil {
@@ -161,7 +161,7 @@ func TestSuperviseAPIDecidesNothingWhileNobodyWatches(t *testing.T) {
 	eg := &perJobEgress{}
 	p := newFakeProvider()
 	p.block = true
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 8, Egress: eg.factory,
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 8, Egress: eg.factory,
 		ContactTimeout: time.Hour, LastContact: time.Now().Add(-2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestSuperviseDecideReadsTheLeaseUnderTheLock(t *testing.T) {
 	eg := &perJobEgress{}
 	p := newFakeProvider()
 	p.block = true
-	r, err := New(Config{Provider: p, Images: []string{"base"}, MaxConcurrent: 8, Egress: eg.factory,
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, MaxConcurrent: 8, Egress: eg.factory,
 		ContactTimeout: time.Hour})
 	if err != nil {
 		t.Fatal(err)

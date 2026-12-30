@@ -1,0 +1,29 @@
+# The shape of the Control Center's MCP server catalogue: what agents name
+# in spec.mcp.servers instead of defining. The file itself lives in the
+# config directory as mcp-servers.yaml, beside the models and the
+# credentials, and is edited on the MCP servers page; copy this shape to
+# start one. A secret is a reference ({secret: NAME}) to the credential
+# store beside this file, never a literal written here - the import that
+# reads a pasted block moves literals there and writes the references.
+#
+# A harness names an entry by its key, and may narrow it:
+#
+#   spec:
+#     mcp:
+#       servers:
+#         - name: notes
+#           tools: [read_file]
+#
+# The run resolves the name into the entry before the document is checked,
+# saved for a schedule or submitted, so the runner only ever sees inline
+# definitions. A remote entry's host must be in the using harness's egress
+# allowlist; a package or stdio entry needs nothing.
+servers:
+  notes:
+    command: npx
+    args: ["@example/notes-mcp@1.0.0"]
+    env:
+      NOTES_DIR: { secret: notes-dir }
+  github:
+    type: http
+    url: https://api.github.com/mcp

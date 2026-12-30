@@ -25,6 +25,14 @@ outside the catalog is refused outright.
   starts, records the resolved version on the job (the run shows it), and
   the explanation says "latest at run time" for it. The explanation shows
   the exact versions chosen.
+- **What the image carries may stay.** The image is older than the mirror,
+  and a newer file of a package it carries can conflict with parts of it
+  the image also carries (`busybox` and `busybox-binsh` need the same
+  version). apk then refuses the set and changes nothing; the guest tries
+  once more without the files of packages the image has. The run names the
+  version it really had ("from the image"), in the console and in the
+  job's record. A pinned version never falls back: the run fails and says
+  which version the image carries.
 - **One mirror, pinned keys.** Each image names one https mirror in the
   runner config (`images.<name>.tools.mirror`) and a directory of public
   keys pinned at install time (`images.<name>.tools.keys`). The runner
@@ -80,7 +88,19 @@ outside the catalog is refused outright.
   bounds it.
 - Tools are as current as the mirror's index at fetch time; a pinned
   version refuses rather than drifts.
-- Mac runners: static catalog only until staging works without `mke2fs`.
-  Open point for the user: a Go ext4 writer (a new dependency, needing the
-  user's OK) or a simpler read-only image format init can mount. No
-  dependency is added now; the static catalog keeps working on a Mac.
+- Mac runners stage tools too (ADR-0016). The `vz` provider runs
+  unprivileged, so there is no helper to hand the staged file to: the
+  runner builds the job's `tools.ext4` itself with `mke2fs -d`, exactly as
+  the Linux provider does, and attaches it read-only as the drive the guest
+  contract already names. That needs `mke2fs` on the Mac, which macOS does
+  not ship: Homebrew's keg-only `e2fsprogs` provides it, and the runner
+  looks for it on `PATH` and then in its keg, refusing the job with a plain
+  message that names `brew install e2fsprogs` when neither has it. A Go
+  ext4 writer was the alternative and is still open; it would remove the
+  dependency rather than replace it with one the user must install.
+- The Mac's mirror configuration is this build's own, not the installer's:
+  `internal/local` pins the Alpine release, the repositories and the
+  `aarch64` architecture (the `vz` images are arm64, so the host
+  architecture would name a directory of packages that cannot run in the
+  VM), and carries the release's public keys in the binary, writing them
+  into the local layout. Nothing is fetched to set them up.

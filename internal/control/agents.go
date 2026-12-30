@@ -35,7 +35,20 @@ type AgentView struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Risk        string `json:"risk,omitempty"`
-	Target      string `json:"target,omitempty"`
+	// RiskWhy are the reasons behind Risk, in the engine's own words: the
+	// list shows them in the tooltip so the word is never bare (ADR-0028).
+	RiskWhy []string `json:"riskWhy,omitempty"`
+	// Model is the model the agent runs, from its harness: the list shows it
+	// because "which model is this?" is one of the first questions asked.
+	Model  string `json:"model,omitempty"`
+	Target string `json:"target,omitempty"`
+	// Image is the sandbox image the agent runs, from its harness: the page
+	// says which harness version the image carries beside the agent.
+	Image string `json:"image,omitempty"`
+	// Tools are the packages the agent asks the runner to install
+	// (spec.permissions.tools.install), from its harness: the Tools page
+	// says per agent what it asks for and whether its runner blocks any.
+	Tools []string `json:"tools,omitempty"`
 	// Error says the file in the library is not a valid harness. The agent
 	// stays listed: hiding it would hide the problem.
 	Error  string `json:"error,omitempty"`
@@ -130,7 +143,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			errs[v.Name] = v.Error
 		}
 	}
-	entries, err := s.lib.List()
+	entries, err := s.agentEntries()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -143,7 +156,11 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 			Name:        e.Name,
 			Description: e.Description,
 			Risk:        e.Risk,
+			RiskWhy:     e.RiskWhy,
+			Model:       e.Model,
 			Target:      e.Target,
+			Image:       e.Image,
+			Tools:       e.Tools,
 			Error:       e.Error,
 			Status:      "idle",
 		}
@@ -237,6 +254,8 @@ func runnersFor(target string, views []RunnerView) []RunnerView {
 		case remote && (v.Name == host || sshHost(v.SSH) == host):
 			out = append(out, v)
 		case !remote && target == "local" && v.SSH == "":
+			out = append(out, v)
+		case !remote && strings.HasPrefix(target, "local:") && v.SSH == "" && v.Name == strings.TrimPrefix(target, "local:"):
 			out = append(out, v)
 		}
 	}

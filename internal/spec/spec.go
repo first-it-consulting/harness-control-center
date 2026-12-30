@@ -12,9 +12,13 @@
 package spec
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"strconv"
 	"time"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // APIVersion is the only spec version this build understands.
@@ -22,6 +26,11 @@ const APIVersion = "hcc/v1alpha1"
 
 // Kind is the only document kind this package parses.
 const Kind = "Harness"
+
+// RuntimeClaudeCode is the agent runtime the images carry: its harnesses
+// need an image with an agent in it, which the defaults give them and
+// Validate protects when the image is written down.
+const RuntimeClaudeCode = "claude-code"
 
 // Harness is the top-level document.
 type Harness struct {
@@ -46,7 +55,8 @@ type Spec struct {
 	// Model selects the model and the endpoint the runtime talks to; nil
 	// means the runtime's default.
 	Model *Model `yaml:"model,omitempty"`
-	// Target is "local" or "server:<name>".
+	// Target is "local" (any local runner), "local:<runner>" (one named
+	// local runner) or "server:<name>".
 	Target      string      `yaml:"target,omitempty"`
 	Trigger     Trigger     `yaml:"trigger,omitempty"`
 	Sandbox     Sandbox     `yaml:"sandbox,omitempty"`
@@ -134,18 +144,132 @@ type MCP struct {
 type MCPServer struct {
 	// Name is how the agent and approval actions (mcp.<name>.<tool>)
 	// refer to it.
-	Name string `yaml:"name"`
+	Name string `yaml:"name" json:"name"`
 	// URL is a remote server's endpoint (streamable HTTP, https). Its host
 	// and port must be in the egress allowlist; a credential for that host
 	// is added by the broker.
-	URL string `yaml:"url,omitempty"`
+	URL string `yaml:"url,omitempty" json:"url,omitempty"`
 	// Plugin is an installed mcp-server plugin, started for each job in a
 	// sandbox of its own, with its own permissions.
-	Plugin string `yaml:"plugin,omitempty"`
+	Plugin string `yaml:"plugin,omitempty" json:"plugin,omitempty"`
 	// Tools names the tools of this server the agent may call (1..100
 	// names, compared case-insensitively). Omitted: every tool the server
 	// offers, as before; an empty list is a spec error.
-	Tools []string `yaml:"tools,omitempty"`
+	Tools []string `yaml:"tools,omitempty" json:"tools,omitempty"`
+	// Type is the transport: "stdio", "http" or "sse". Absent, a server
+	// with command is stdio and a server with url is http, as in the
+	// standard format; absent with plugin it is a plugin, as before.
+	Type string `yaml:"type,omitempty" json:"type,omitempty"`
+	// Command and args start a stdio server: the program and its
+	// arguments, as the standard format writes them.
+	Command string   `yaml:"command,omitempty" json:"command,omitempty"`
+	Args    []string `yaml:"args,omitempty" json:"args,omitempty"`
+	// Env is the server's environment: a plain non-secret value or a
+	// reference to a secret in the store. A literal token belongs in the
+	// store, not here; the import that reads a pasted block moves one
+	// there and writes the reference.
+	Env map[string]EnvValue `yaml:"env,omitempty" json:"env,omitempty"`
+	// Cwd is the working directory the server starts in, relative to its
+	// own sandbox.
+	Cwd string `yaml:"cwd,omitempty" json:"cwd,omitempty"`
+	// Run is where a stdio server runs: "own-sandbox" (the default, a VM
+	// of its own like a plugin) or "agent-sandbox" (phase 2, refused for
+	// now).
+	Run string `yaml:"run,omitempty" json:"run,omitempty"`
+	// Egress is what the server itself may reach, by name, in its own
+	// sandbox. The registry of its launcher is added to it, and said.
+	Egress []string `yaml:"egress,omitempty" json:"egress,omitempty"`
+	// Sandbox bounds the server's own VM, as a plugin's does.
+	Sandbox *PluginSandbox `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	// Credential names the credential the broker adds for a remote
+	// server's host; it never enters any VM.
+	Credential string `yaml:"credential,omitempty" json:"credential,omitempty"`
+}
+
+// EnvValue is one environment value of an MCP server: a plain non-secret
+// string, or a reference to a secret in the store. The parser cannot know
+// whether a plain value is a secret in disguise - only the operator can -
+// so a literal is valid here; the import that reads a pasted block moves
+// literals into the store and writes a reference instead.
+type EnvValue struct {
+	Value  string
+	Secret string
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler: a scalar is the plain value,
+// a one-key map {secret: NAME} the reference.
+func (v *EnvValue) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		return n.Decode(&v.Value)
+	case yaml.MappingNode:
+		if len(n.Content) != 2 || n.Content[0].Value != "secret" {
+			return fmt.Errorf("env value must be a plain string or {secret: NAME}")
+		}
+		if err := n.Content[1].Decode(&v.Secret); err != nil {
+			return err
+		}
+		if v.Secret == "" {
+			return fmt.Errorf("env value {secret: NAME} needs a name")
+		}
+		return nil
+	}
+	return fmt.Errorf("env value must be a plain string or {secret: NAME}")
+}
+
+// UnmarshalJSON implements json.Unmarshaler for the same two shapes.
+func (v *EnvValue) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		v.Value = s
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal(data, &m); err != nil || len(m) != 1 {
+		return fmt.Errorf("env value must be a plain string or {\"secret\": NAME}")
+	}
+	name, ok := m["secret"]
+	if !ok || name == "" {
+		return fmt.Errorf("env value {\"secret\": NAME} needs a name")
+	}
+	v.Secret = name
+	return nil
+}
+
+// MarshalYAML implements yaml.Marshaler: the mirror of UnmarshalYAML, so
+// a server the import produced round-trips through the catalogue file.
+func (v EnvValue) MarshalYAML() (any, error) {
+	if v.Secret != "" {
+		return map[string]string{"secret": v.Secret}, nil
+	}
+	return v.Value, nil
+}
+
+// MarshalJSON implements json.Marshaler for the same two shapes.
+func (v EnvValue) MarshalJSON() ([]byte, error) {
+	if v.Secret != "" {
+		return json.Marshal(map[string]string{"secret": v.Secret})
+	}
+	return json.Marshal(v.Value)
+}
+
+// Transport is the server's transport: "stdio", "http", "sse" or
+// "plugin". type wins when written; otherwise command means stdio, plugin
+// means a plugin and url means http, as in the standard format.
+func (s MCPServer) Transport() string {
+	switch s.Type {
+	case "stdio", "http", "sse":
+		return s.Type
+	}
+	switch {
+	case s.Command != "":
+		return "stdio"
+	case s.Plugin != "":
+		return "plugin"
+	case s.URL != "":
+		return "http"
+	}
+	return ""
 }
 
 // EndpointHostPort returns a remote server's host and port.
@@ -175,6 +299,12 @@ type Model struct {
 	// Credential names the granted credential that authenticates to the
 	// endpoint (added by the egress proxy; the agent never sees it).
 	Credential string `yaml:"credential,omitempty"`
+	// Local says the endpoint sits in the person's own network, as the
+	// connection in models.yaml declares it and the Control Center copies
+	// in when a harness takes the model. It changes the rating's words and
+	// nothing else: the egress allowlist and the proxy's resolved-IP check
+	// never read it (ADR-0028).
+	Local bool `yaml:"local,omitempty"`
 	// ContextWindow is the model's context window in tokens, for a model
 	// the runtime does not know (it then assumes one; Claude Code assumes
 	// 200k). Zero leaves it to the runtime.
@@ -189,7 +319,16 @@ type Model struct {
 	// answer; zero leaves it to the runtime (Claude Code: no thinking
 	// unless asked). It must be below MaxOutputTokens when both are set.
 	ThinkingTokens int `yaml:"thinkingTokens,omitempty"`
+	// Effort is how hard the model works per answer, one of EffortLevels;
+	// empty leaves it to the runtime. The set is Claude Code's own and is
+	// checked here, so a level it does not know is refused before a run
+	// rather than left to whatever the agent does with it.
+	Effort string `yaml:"effort,omitempty"`
 }
+
+// EffortLevels are the effort levels a harness may ask for, as Claude Code
+// names them.
+var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // EndpointHostPort returns the endpoint's host and port (default 443 for
 // https, 80 for http). The endpoint must have been validated.
@@ -224,7 +363,10 @@ type Loop struct {
 
 // Sandbox describes the isolated environment the agent runs in.
 type Sandbox struct {
-	Image     string `yaml:"image,omitempty"`
+	Image string `yaml:"image,omitempty"`
+	// Base is the distribution the image is built on, one of Bases; empty is
+	// the default. The image booted is ImageName().
+	Base      string `yaml:"base,omitempty"`
 	CPUs      int    `yaml:"cpus,omitempty"`
 	MemoryMiB int    `yaml:"memoryMiB,omitempty"`
 	// DiskMiB bounds the files the agent can hand back (see ADR-0006).
@@ -287,6 +429,10 @@ type Subagents struct {
 type Budget struct {
 	MaxCostUSD float64 `yaml:"maxCostUSD,omitempty"`
 	MaxTokens  int64   `yaml:"maxTokens,omitempty"`
+	// MaxTurns caps how many agent turns one job may take. It caps the
+	// agent, not the model, so it sits with the other caps; zero leaves
+	// the agent unlimited, as it is today.
+	MaxTurns int `yaml:"maxTurns,omitempty"`
 }
 
 // Approvals lists actions that pause the agent until a human approves.

@@ -12,12 +12,17 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/plugins"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
+	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
 	"github.com/first-it-consulting/harness-control-center/internal/version"
@@ -44,6 +49,7 @@ import (
 //	GET  /v1/approvals          requests waiting for a human's decision
 //	POST /v1/approvals/{id}     decide: {"approve": true|false}
 //	GET  /v1/events[?job=ID]    NDJSON event stream
+//	GET  /v1/activity[?after=N&boot=ID]  the runner's own events (ADR-0034)
 //	POST /v1/kill               kill switch
 //	POST /v1/resume             accept jobs again
 //	GET  /v1/plugins            installed plugins and their activity
@@ -51,6 +57,7 @@ import (
 //	DELETE /v1/plugins/{name}
 //	GET  /v1/plugins/{name}/log the plugin's last run's console
 //	GET  /v1/credentials        the credentials it can broker, without secrets
+//	POST /v1/mcp/probe          test one MCP server definition (no job)
 //	GET  /v1/tools/available    the tool names it can offer (ADR-0026)
 //
 // Every request counts as contact (runner.Runner.Contact).
@@ -64,6 +71,13 @@ type Server struct {
 	mux      *http.ServeMux
 	plugins  *plugins.Store
 	manager  *plugins.Manager
+	// livePricing is the price table the runner wears now (ADR-0030): a
+	// pushed table is swapped in whole, without a restart. The file is not
+	// the daemon's to write - the privileged side does that - so this is
+	// the only place a pushed table lives until the next start reads it
+	// back. pricingMu guards livePricing; the settings view reads it.
+	livePricing map[string]budget.Price
+	pricingMu   sync.Mutex
 }
 
 // NewServer returns a server for r. Console logs are read from stateDir
@@ -92,7 +106,16 @@ func NewServer(r *runner.Runner, stateDir string, log *slog.Logger) *Server {
 	mux.HandleFunc("GET /v1/approvals/decisions", s.approvalDecisions)
 	mux.HandleFunc("POST /v1/approvals/{id}", s.decide)
 	mux.HandleFunc("GET /v1/tools/available", s.toolsAvailable)
+	mux.HandleFunc("POST /v1/mcp/probe", s.mcpProbe)
 	mux.HandleFunc("GET /v1/events", s.events)
+	mux.HandleFunc("GET /v1/activity", s.activity)
+	mux.HandleFunc("POST /v1/harness-update", s.harnessUpdate)
+	mux.HandleFunc("GET /v1/images/{image}/kept", s.keptImages)
+	mux.HandleFunc("DELETE /v1/images/{image}", s.removeImage)
+	mux.HandleFunc("GET /v1/images/{image}/hold", s.imageHold)
+	mux.HandleFunc("POST /v1/images/{image}/hold", s.holdImage)
+	mux.HandleFunc("DELETE /v1/images/{image}/hold", s.releaseImage)
+	mux.HandleFunc("DELETE /v1/images/{image}/kept/{version}", s.deleteKeptImage)
 	mux.HandleFunc("POST /v1/kill", s.kill)
 	mux.HandleFunc("POST /v1/resume", s.resume)
 	s.http = &http.Server{
@@ -213,7 +236,9 @@ func (s *Server) submit(w http.ResponseWriter, req *http.Request) {
 		id, err = s.r.Submit(h)
 	}
 	switch {
-	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
+	case errors.Is(err, runner.ErrKilled):
+		writeKilled(w, err)
+	case errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
@@ -237,7 +262,9 @@ func (s *Server) addSchedule(w http.ResponseWriter, req *http.Request) {
 	}
 	sc, err := s.r.AddSchedule(data)
 	switch {
-	case errors.Is(err, runner.ErrKilled), errors.Is(err, runner.ErrClosed):
+	case errors.Is(err, runner.ErrKilled):
+		writeKilled(w, err)
+	case errors.Is(err, runner.ErrClosed):
 		writeError(w, http.StatusServiceUnavailable, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
@@ -285,7 +312,7 @@ func (s *Server) scheduleAction(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, runner.ErrNoSchedule):
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, runner.ErrKilled):
-		writeError(w, http.StatusServiceUnavailable, err)
+		writeKilled(w, err)
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)
 	default:
@@ -364,7 +391,17 @@ func (s *Server) decide(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *Server) list(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.r.List())
+	jobs := s.r.List()
+	// The list wears every job but its prompt: a prompt can be 256 KB
+	// (spec.MaxPromptBytes) and every open page polls the job lists every
+	// second, so a list carrying one makes every poll megabytes. The
+	// record view reads the prompt from the single-job GET, where it
+	// belongs; the stored job.json keeps it either way. List answers
+	// snapshots, so clearing the copy touches no live job.
+	for i := range jobs {
+		jobs[i].Prompt = ""
+	}
+	writeJSON(w, http.StatusOK, jobs)
 }
 
 func (s *Server) job(w http.ResponseWriter, req *http.Request) (runner.Job, bool) {
@@ -556,6 +593,92 @@ func (s *Server) results(w http.ResponseWriter, req *http.Request) {
 	_, _ = io.Copy(w, f)
 }
 
+// activityStreams counts the open /v1/activity handlers; a test uses it
+// to prove a reader that goes away leaves nothing behind.
+var activityStreams atomic.Int64
+
+// activity streams the runner's own events as NDJSON (ADR-0034 phase
+// 2). The first line names the lifetime {"boot","newest"}; events
+// follow from ?after. A boot that differs from the runner's means the
+// reader's cursor is from a past lifetime and the answer comes from the
+// start; with the boot it knows, an after beyond the newest simply
+// waits. Batches hold at most 500 events and the handler reads on until
+// a batch comes back empty before waiting, so a full batch never stalls
+// a quiet ring. Each batch gets its own write deadline; a reader that
+// goes away ends the handler at once, and the stream never renews the
+// contact lease beyond the one call every request already makes.
+func (s *Server) activity(w http.ResponseWriter, req *http.Request) {
+	q := req.URL.Query()
+	var after uint64
+	if a := q.Get("after"); a != "" {
+		var err error
+		if after, err = strconv.ParseUint(a, 10, 64); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("after must be a number"))
+			return
+		}
+	}
+	boot := q.Get("boot")
+	if boot != "" && !activityBootQuery.MatchString(boot) {
+		writeError(w, http.StatusBadRequest, errors.New("boot must be a boot id"))
+		return
+	}
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	if err := rc.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return
+	}
+	if err := enc.Encode(map[string]any{"boot": s.r.ActivityBoot(), "newest": s.r.ActivityNewest()}); err != nil {
+		return // the reader is gone
+	}
+	if err := rc.Flush(); err != nil {
+		_ = rc.SetWriteDeadline(time.Time{})
+		return // the bytes would not go out
+	}
+	_ = rc.SetWriteDeadline(time.Time{})
+	if boot != "" && boot != s.r.ActivityBoot() {
+		after = 0 // the cursor is from a past lifetime: from the start
+	}
+	activityStreams.Add(1)
+	defer activityStreams.Add(-1)
+	for {
+		events, wake := s.r.ActivityAfter(after, 500)
+		if len(events) > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			var err error
+			for _, e := range events {
+				if err = enc.Encode(e); err != nil {
+					_ = rc.SetWriteDeadline(time.Time{})
+					return // the reader is gone
+				}
+			}
+			// The flush is inside the deadline: Encode only fills the
+			// server's buffer, so a reader that is connected but never
+			// reads must be cut off here, not stand in front of the
+			// handler forever - through Shutdown too.
+			err = rc.Flush()
+			_ = rc.SetWriteDeadline(time.Time{})
+			if err != nil {
+				return
+			}
+			after = events[len(events)-1].Seq
+			if len(events) == 500 {
+				continue // a full batch: read on until one comes back empty
+			}
+		}
+		select {
+		case <-req.Context().Done():
+			return
+		case <-s.r.ActivityStop():
+			return
+		case <-wake:
+		}
+	}
+}
+
+var activityBootQuery = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
 // events streams events as NDJSON. With ?job=ID it first replays that
 // job's events so far, then streams the rest, and ends once the job is
 // terminal: a client that connects late still sees every event once.
@@ -632,6 +755,35 @@ func (s *Server) resume(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "accepting"})
 }
 
+// mcpProbe tests one MCP server definition: the Control Center's
+// catalogue holds definitions; the runner is where servers run, so this
+// is where they are tested. The server starts in its own sandbox, answers
+// initialize and tools/list, and stops again; the answer is its tools and
+// its idea of its own name and version.
+func (s *Server) mcpProbe(w http.ResponseWriter, req *http.Request) {
+	var in struct {
+		Server spec.MCPServer `json:"server"`
+	}
+	dec := json.NewDecoder(io.LimitReader(req.Body, spec.MaxDocumentBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("expected a JSON object with the server definition"))
+		return
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, errors.New("one server per probe"))
+		return
+	}
+	ans, err := s.r.ProbeMCPServer(req.Context(), in.Server)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.log.Info("mcp server probed", "server", safetext.LogField(in.Server.Name), "tools", len(ans.Tools))
+	writeJSON(w, http.StatusOK, ans)
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -640,4 +792,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+// writeKilled answers a request the kill switch refuses, with a code the
+// Control Center recognises: the message alone says "resume the runner",
+// which means nothing to a person at the Control Center, and the code is
+// what turns it into "accept jobs again on the Runners page".
+func writeKilled(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": CodeKilled})
 }

@@ -50,7 +50,7 @@ func schedEnvAt(t *testing.T, clock *fakeClock, jobs *memStore, scheds *memSched
 	p := newFakeProvider()
 	var n atomic.Int32
 	r, err := New(Config{
-		Provider: p, Images: []string{"base"}, Now: clock.Now, Store: jobs, ScheduleStore: scheds,
+		Provider: p, Images: []string{"base", "claude-code"}, Now: clock.Now, Store: jobs, ScheduleStore: scheds,
 		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
 		NewID:  func() string { return fmt.Sprintf("id-%d-%d", time.Now().UnixNano(), n.Add(1)) },
 	})
@@ -115,12 +115,12 @@ func supSchedImgDoc() []byte {
 // removed pauses instead of starting a run that cannot start.
 func TestSupervisorScheduleRechecksItsAgents(t *testing.T) {
 	e := schedEnvWithEgress(t)
-	e.r.cfg.Images = []string{"base", "extra"} // both fit when the schedule is made
+	e.r.cfg.Images = []string{"base", "claude-code", "extra"} // both fit when the schedule is made
 	s, err := e.r.AddSchedule(supSchedImgDoc())
 	if err != nil {
 		t.Fatalf("a schedule that fits was refused: %v", err)
 	}
-	e.r.cfg.Images = []string{"base"} // the agent's image was removed
+	e.r.cfg.Images = []string{"base", "claude-code"} // the agent's image was removed
 	e.at("2026-10-25 11:00")
 	got, ok := e.r.GetSchedule(s.ID)
 	if !ok || got.State != SchedulePaused || !strings.Contains(got.Message, "extra") {

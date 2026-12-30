@@ -19,6 +19,10 @@ func checkOwnedBySelf(string) error {
 // equivalent of here: see owner_unix.go.
 func checkDenyFile(string, string) error { return nil }
 
+func checkKeyDir(string) error {
+	return errors.New("the runner daemon is only supported on Linux and macOS")
+}
+
 func checkNotWorldReadable(string) error {
 	return errors.New("the runner daemon is only supported on Linux")
 }

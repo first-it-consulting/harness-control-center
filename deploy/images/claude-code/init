@@ -64,18 +64,63 @@ run_plugin() {
 	chown -R agent:agent /home/agent/plugin
 	echo "$ptask" | jq -c '.events[]?' >/tmp/events.jsonl
 	chown agent:agent /tmp/events.jsonl
-	echo "$ptask" | jq -r '.plugin.command[]' >/tmp/command.txt
-	set --
-	while IFS= read -r a; do set -- "$@" "$a"; done </tmp/command.txt
+	# The plugin's variables (spec.env): not secret, exported as given. The
+	# runner checked the names; checked here again, values never evaluated.
+	for sname in $(printf '%s' "$ptask" | jq -r '.env // {} | keys[]'); do
+		case "$sname" in
+		*[!A-Za-z0-9_]* | [0-9]*) echo "hcc: variable $sname: invalid name, skipped" ;;
+		*) export "$sname=$(printf '%s' "$ptask" | jq -r --arg n "$sname" '.env[$n]')" ;;
+		esac
+	done
+	# Secrets handed to the plugin's own process (ADR-0020): variables it
+	# inherits, or files in its home. The runner resolved them from its own
+	# store; the names are checked here again, and no value is ever
+	# evaluated by the shell. The runner masks them in the console.
+	NSECRETS=$(printf '%s' "$ptask" | jq '.secrets // [] | length')
+	i=0
+	while [ "$i" -lt "$NSECRETS" ]; do
+		sname=$(printf '%s' "$ptask" | jq -r ".secrets[$i].name")
+		senv=$(printf '%s' "$ptask" | jq -r ".secrets[$i].env // empty")
+		sfile=$(printf '%s' "$ptask" | jq -r ".secrets[$i].file // empty")
+		if [ -n "$senv" ]; then
+			case "$senv" in
+			*[!A-Za-z0-9_]* | [0-9]*) echo "hcc: secret $sname: invalid variable name, skipped" ;;
+			*)
+				svalue=$(printf '%s' "$ptask" | jq -r ".secrets[$i].value")
+				export "$senv=$svalue"
+				svalue=
+				;;
+			esac
+		elif [ -n "$sfile" ]; then
+			case "$sfile" in
+			/* | *..* | *[!A-Za-z0-9._/-]*) echo "hcc: secret $sname: invalid file name, skipped" ;;
+			*)
+				mkdir -p "/home/agent/$(dirname "$sfile")"
+				(umask 077 && printf '%s' "$ptask" | jq -j ".secrets[$i].value" >"/home/agent/$sfile")
+				;;
+			esac
+		fi
+		i=$((i + 1))
+	done
+	if [ "$NSECRETS" -gt 0 ]; then chown -R agent:agent /home/agent; fi
+	# The command line, shell-quoted (jq's @sh), for the -c string below.
+	# Its arguments must not travel to su as arguments of su's own: busybox
+	# su parses an option-looking argument anywhere in its tail as one of
+	# its own options, so a command like "notify-send -a ..." or a server
+	# started with "--port 1" died with "su: unrecognized option" before it
+	# ran. Quoted into the -c string, su sees one argument and cannot
+	# mistake any part of the command for its own.
+	cmdline=$(echo "$ptask" | jq -r '.plugin.command | map(@sh) | join(" ")')
+	[ -n "$cmdline" ] || { echo "HCC-PLUGIN-ERROR the plugin names no command"; return 1; }
 	echo 0 >/proc/sys/user/max_user_namespaces
 	export HOME=/home/agent USER=agent SHELL=/bin/sh TERM=dumb PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 	echo "HCC-PLUGIN-START $(echo "$ptask" | jq -r '.plugin.name') ($(echo "$ptask" | jq -r '.plugin.type'))"
 	case $(echo "$ptask" | jq -r '.plugin.type') in
-	notifier) su -s /bin/sh agent -c 'cd /home/agent/plugin && exec "$0" "$@" </tmp/events.jsonl' "$@" ;;
+	notifier) su -s /bin/sh agent -c "cd /home/agent/plugin && exec $cmdline </tmp/events.jsonl" ;;
 	mcp-server)
 		[ -n "$HCC_PROXY" ] || { echo "HCC-PLUGIN-ERROR no network to reach the runner"; return 1; }
 		export HCC_PLUGIN_API="$HCC_PROXY"
-		su -s /bin/sh agent -c 'cd /home/agent/plugin && exec /usr/local/bin/hcc-guest plugin-shim -- "$0" "$@"' "$@" ;;
+		su -s /bin/sh agent -c "cd /home/agent/plugin && exec /usr/local/bin/hcc-guest plugin-shim -- $cmdline" ;;
 	*) echo "HCC-PLUGIN-ERROR unknown plugin type"; return 1 ;;
 	esac
 }
@@ -101,11 +146,13 @@ if [ -n "$SUBAGENTS" ] && [ -n "$HCC_PROXY" ]; then
 	printf '\n\n(You can hand parts of this task to helper agents with the command hcc-subagent; run "hcc-subagent help" first. Each helper runs in its own sandbox with only the permissions you give it, never more than yours, and shares your budget. At most %s helpers can be started in total, including helpers of helpers. Helpers stop when you finish, so wait for those whose work you need.)\n' \
 		"$SUBAGENTS" >>/tmp/prompt.txt
 fi
-# MCP servers (ADR-0014): remote ones at their URL (through the proxy,
-# like everything), plugins at the proxy's own address.
+# MCP servers (ADR-0014): a remote one at its URL, configured as the
+# task's type says (http or sse), through the proxy like everything; a
+# plugin or an inline stdio server at the proxy's own address, over the
+# relay's streamable HTTP, whatever its type.
 MCP_ARGS=""
 if [ "$(echo "$TASK" | jq '.mcp // [] | length')" -gt 0 ]; then
-	echo "$TASK" | jq --arg proxy "$HCC_PROXY" '{mcpServers: (.mcp | map({key: .name, value: {type: "http",
+	echo "$TASK" | jq --arg proxy "$HCC_PROXY" '{mcpServers: (.mcp | map({key: .name, value: {type: (if .local then "http" else (.type // "http") end),
 		url: (if .local then "http://" + $proxy + "/hcc/v1/mcp/" + .name else .url end)}}) | from_entries)}' >/tmp/mcp.json
 	chmod 0644 /tmp/mcp.json
 	MCP_ARGS="--mcp-config /tmp/mcp.json --strict-mcp-config"
@@ -143,6 +190,23 @@ MAXOUT=$(echo "$TASK" | jq -r '.model.maxOutputTokens // empty | numbers | floor
 THINK=$(echo "$TASK" | jq -r '.model.thinkingTokens // empty | numbers | floor')
 # A model name (checked by the runner): only its characters, else dropped.
 SMALL=$(echo "$TASK" | jq -r '.model.smallModel // empty | select(test("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"))')
+# How many agent turns the job may take (spec.budget.maxTurns). The flag is
+# built before the agent boots, and a value that is not a limit ends the
+# job rather than being dropped: an agent that quietly runs unbounded is
+# worse than one that fails.
+if ! TURN_FLAG=$(hcc_max_turns "$(echo "$TASK" | jq -r '.maxTurns // empty | numbers | floor')"); then
+	echo "HCC-STDERR the task's maxTurns is not a limit this guest can apply"
+	echo "HCC-RESULT-END exit=1"
+	hcc_shutdown
+fi
+# How hard the model works (spec.model.effort). Exported here, before the
+# agent's own variables, and a level outside the set Claude Code names ends
+# the job rather than being dropped, for the reason above.
+if ! hcc_effort_env "$(echo "$TASK" | jq -r '.model.effort // empty')"; then
+	echo "HCC-STDERR the task's model.effort is not a level this guest can apply"
+	echo "HCC-RESULT-END exit=1"
+	hcc_shutdown
+fi
 
 # Writable home and workspace in memory, owned by the agent. The
 # workspace is handed back as the job's results.
@@ -202,7 +266,9 @@ fi
 # For a model Claude Code does not know, its real window (else 200k).
 [ -n "$WINDOW" ] && export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WINDOW"
 [ -n "$MAXOUT" ] && export CLAUDE_CODE_MAX_OUTPUT_TOKENS="$MAXOUT"
-[ -n "$THINK" ] && export MAX_THINKING_TOKENS="$THINK"
+# A thinking budget caps Claude Code's thinking; outside Anthropic's API it
+# also turns on the capability that makes it send the budget.
+hcc_thinking_env "$ENDPOINT" "$THINK"
 export DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
 	CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 USE_BUILTIN_RIPGREP=0
 
@@ -210,14 +276,18 @@ export DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
 # hcc-guest session, which carries the conversation to and from the runner
 # over the proxy, so people can answer the agent while it works; its
 # messages arrive as further prompts. Without it the agent runs unattended,
-# exactly as before.
-AGENT_CMD="/usr/local/bin/claude -p --output-format text --dangerously-skip-permissions $MCP_ARGS"
+# and its stream-json shows on the console what it did, step by step, also
+# when it is stopped before it answers.
+AGENT_CMD="/usr/local/bin/claude -p --output-format stream-json --verbose --dangerously-skip-permissions $MCP_ARGS"
 if [ "$(echo "$TASK" | jq -r '.session // empty')" = "true" ] && [ -n "$HCC_PROXY" ]; then
 	AGENT_CMD="hcc-guest session -- /usr/local/bin/claude -p --input-format stream-json --output-format stream-json --verbose --dangerously-skip-permissions $MCP_ARGS"
 	# The relay talks to the proxy's own address: never through a proxy.
 	export HCC_SESSION_API="$HCC_PROXY"
 	export NO_PROXY="${HCC_PROXY%:*}" no_proxy="${HCC_PROXY%:*}"
 fi
+# The turn limit last, after every other agent flag, in both forms: it is
+# the agent's own limit, not the session's.
+[ -n "$TURN_FLAG" ] && AGENT_CMD="$AGENT_CMD $TURN_FLAG"
 echo "HCC-RESULT-BEGIN"
 # The agent's stdout is the answer and streams live between the markers.
 # Its stderr is the machine's noise (Claude Code's "unrecognized model"

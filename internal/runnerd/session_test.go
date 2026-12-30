@@ -32,7 +32,7 @@ func startSessionDaemon(t *testing.T) *Client {
 	dir := shortTempDir(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
-		Provider: testProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+		Provider: testProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
 	})
 	if err != nil {
@@ -193,7 +193,7 @@ func TestEndSessionIgnoresTheBody(t *testing.T) {
 	dir := shortTempDir(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runner.New(runner.Config{
-		Provider: testProvider{}, Images: []string{"base"}, MaxConcurrent: 4,
+		Provider: testProvider{}, Images: []string{"base", "claude-code"}, MaxConcurrent: 4,
 		Egress: func(runner.EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
 	})
 	if err != nil {
@@ -224,7 +224,7 @@ func TestEndSessionIgnoresTheBody(t *testing.T) {
 		return dd.DialContext(ctx, "unix", sock)
 	})
 	body := io.MultiReader(strings.NewReader(strings.Repeat("a", 2<<20)))
-	if err := raw.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/end", body, nil); err != nil {
+	if err := raw.do(ctx, http.MethodPost, routeJobEnd, "/v1/jobs/"+id+"/end", body, nil); err != nil {
 		t.Fatalf("end with a 2 MiB body: %v", err)
 	}
 }

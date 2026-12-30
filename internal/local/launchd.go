@@ -53,6 +53,9 @@ func (s Service) Install(ctx context.Context, exe string, l Layout, restart bool
 	return a.Install(ctx, restart)
 }
 
+// Program is the hcc the installed agent runs, or "" without one.
+func (s Service) Program() string { return s.agent().InstalledProgram() }
+
 // Running reports whether launchd has the agent loaded.
 func (s Service) Running(ctx context.Context) bool {
 	return s.agent().Running(ctx)

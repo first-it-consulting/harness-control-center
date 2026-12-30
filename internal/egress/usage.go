@@ -284,7 +284,10 @@ func (t *meteredTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 			case !metered || !ok || final:
 			case seen && maxOut > 0:
 				// Cut short: the model may have generated up to max_tokens.
-				t.meter.Record(0, max(0, maxOut-out))
+				// The budget charges the bound; Usage keeps it apart from
+				// the tokens the stream actually reported, so a page can
+				// say what was measured and what was only charged for.
+				t.meter.RecordUnmeasured(max(0, maxOut-out))
 			default:
 				t.meter.Fail(fmt.Sprintf("model reported no usage for %.200q", req.URL.Path))
 			}

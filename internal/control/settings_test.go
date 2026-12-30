@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v4"
+
 	"github.com/first-it-consulting/harness-control-center/internal/budget"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
@@ -40,7 +42,7 @@ func startSettingsRunner(t *testing.T, provider uiProvider) (sock, config string
 	}
 	log := slog.New(slog.DiscardHandler)
 	state := filepath.Join(dir, "state")
-	r, err := runner.New(runner.Config{Provider: provider, Images: []string{"base"}, MaxConcurrent: 1,
+	r, err := runner.New(runner.Config{Provider: provider, Images: []string{"base", "claude-code"}, MaxConcurrent: 1,
 		Console: runnerd.ConsoleFunc(state, log), Results: runnerd.ResultsFunc(state),
 		ToolsDenyFile: cfg.ToolsDenyFile})
 	if err != nil {
@@ -127,6 +129,100 @@ func TestSettingsThroughTheUI(t *testing.T) {
 	}
 }
 
+// TestPricesPushedToTheRunner is ADR-0030's push end to end: the table the
+// catalog and the last listings resolve is written into the runner's own
+// file, a price the runner held that the table does not carry is dropped,
+// a free model wears a price of nothing, and the runner's view wears the
+// table. A price push restarts nothing - the settings channel that seeds
+// the old price restarts, the push must not add one - and a second push
+// of a table the runner already wears is a no-op, down to the file's own
+// modification time. The runner is put into the config directly rather
+// than through POST /api/runners: adding a runner pushes in the
+// background, and this test wants the push it asks for.
+func TestPricesPushedToTheRunner(t *testing.T) {
+	ts := newTestServer(t)
+	sock, config := startSettingsRunner(t, uiProvider{})
+	restarts := 0
+	ts.s.local = &localRunner{restart: func(context.Context) error { restarts++; return nil }, config: config}
+	ts.s.mu.Lock()
+	ts.s.cfg = &Config{Runners: append(ts.s.cfg.Runners, RunnerRef{Name: "mac", Socket: sock})}
+	ts.s.mu.Unlock()
+
+	// The runner holds a price the Control Center does not know yet.
+	var v runnerd.SettingsView
+	if code := ts.do(http.MethodGet, "/api/runners/mac/settings", nil, &v); code != http.StatusOK {
+		t.Fatalf("GET: %d", code)
+	}
+	v.Settings.Pricing = map[string]budget.Price{"old-model": {InputPerMTok: 1, OutputPerMTok: 2}}
+	if code := ts.do(http.MethodPut, "/api/runners/mac/settings", map[string]any{"settings": v.Settings}, nil); code != http.StatusOK {
+		t.Fatalf("PUT: %d", code)
+	}
+
+	// The catalog gains an override and a free connection, whose last
+	// listing says which models are its own.
+	cat := Catalog{Providers: []Provider{
+		{Name: "one", Type: "other", URL: "https://one.example", Prices: map[string]budget.Price{"priced": {InputPerMTok: 3, OutputPerMTok: 15}}},
+		{Name: "free", Type: "ollama", URL: "http://free.lan:11434", Free: true},
+	}}
+	data, err := yaml.Marshal(&cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ts.s.modelsPath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts.s.rememberPrices("free", []ProviderModel{{ID: "local-model"}}, nil)
+
+	// The seed went through the settings channel, which restarts; the
+	// price push must not add a restart of its own.
+	seeded := restarts
+	ts.s.pushPrices(context.Background())
+
+	body, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "priced") || !strings.Contains(text, "local-model") || strings.Contains(text, "old-model") {
+		t.Errorf("runner.yaml after the push:\n%s", text)
+	}
+	if restarts != seeded {
+		t.Errorf("a price push restarted the runner: restarts %d -> %d", seeded, restarts)
+	}
+	// The runner's view wears the pushed table, free model and all.
+	var w runnerd.SettingsView
+	if code := ts.do(http.MethodGet, "/api/runners/mac/settings", nil, &w); code != http.StatusOK {
+		t.Fatalf("GET settings: %d", code)
+	}
+	want := map[string]budget.Price{"priced": {InputPerMTok: 3, OutputPerMTok: 15}, "local-model": {}}
+	if len(w.Settings.Pricing) != len(want) {
+		t.Fatalf("the view wears %+v, want %+v", w.Settings.Pricing, want)
+	}
+	for m, p := range want {
+		if w.Settings.Pricing[m] != p {
+			t.Errorf("the view's price of %s = %+v, want %+v", m, w.Settings.Pricing[m], p)
+		}
+	}
+
+	// The heartbeat's next beat finds the table already worn: a no-op,
+	// down to the file's own modification time.
+	fi, err := os.Stat(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.s.pushPrices(context.Background())
+	after, err := os.Stat(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(fi.ModTime()) {
+		t.Error("an unchanged table wrote the runner's file again")
+	}
+	if restarts != seeded {
+		t.Errorf("the no-op push restarted the runner: restarts %d -> %d", seeded, restarts)
+	}
+}
+
 // TestSettingsToolsDenyThroughTheUI is the admin's brake end to end: the
 // list is set from the Control Center, the runner refuses a job that asks
 // for a listed tool, and clearing the list lets it through again.
@@ -147,7 +243,7 @@ func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
 	}
 
 	// A job asking for jq gets as far as the runner and is stopped there.
-	wants := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  sandbox: {image: base}\n  permissions: {tools: {install: [jq]}}", 1)
+	wants := strings.Replace(okHarness, "prompt: hi", "prompt: hi\n  sandbox: {image: claude-code}\n  permissions: {tools: {install: [jq]}}", 1)
 	submit := func() int {
 		var out map[string]any
 		return ts.do(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}, &out)
@@ -168,7 +264,7 @@ func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
 	// The runner reads the file again for every job, so the refusal is
 	// there now, with no restart in between.
 	var rec2 = ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true})
-	if rec2.Code == http.StatusCreated || !strings.Contains(rec2.Body.String(), "refused by this runner's admin") {
+	if rec2.Code == http.StatusCreated || !strings.Contains(rec2.Body.String(), "is blocked on this runner") {
 		t.Errorf("after setting the brake: %d %s", rec2.Code, rec2.Body.String())
 	}
 
@@ -191,7 +287,7 @@ func TestSettingsToolsDenyThroughTheUI(t *testing.T) {
 	if data, err := os.ReadFile(denyFile); err != nil || strings.TrimSpace(string(data)) != "" {
 		t.Errorf("deny file after clearing = %q, %v", data, err)
 	}
-	if body := ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}).Body.String(); strings.Contains(body, "refused by this runner's admin") {
+	if body := ts.rawJSON(http.MethodPost, "/api/runs", runRequest{Runner: "mac", YAML: wants, Confirmed: true}).Body.String(); strings.Contains(body, "is blocked on this runner") {
 		t.Errorf("still refused after clearing: %s", body)
 	}
 }

@@ -87,7 +87,7 @@ metadata: {name: hello}
 spec:
   runtime: claude-code
   prompt: hi
-  sandbox: {image: base, cpus: 2, memoryMiB: 512, timeout: 10m}
+  sandbox: {image: claude-code, cpus: 2, memoryMiB: 512, timeout: 10m}
 `
 
 func harness(t *testing.T, extra string) *spec.Harness {
@@ -104,7 +104,7 @@ func newRunner(t *testing.T, p *fakeProvider, maxConcurrent int) *Runner {
 	var n atomic.Int32
 	r, err := New(Config{
 		Provider:      p,
-		Images:        []string{"base"},
+		Images:        []string{"base", "claude-code"},
 		MaxConcurrent: maxConcurrent,
 		NewID:         func() string { return fmt.Sprintf("job-%d", n.Add(1)) },
 	})
@@ -134,6 +134,25 @@ func waitState(t *testing.T, r *Runner, id string, want State) Job {
 	j, _ := r.Get(id)
 	t.Fatalf("job %s: state %s, want %s (error %q)", id, j.State, want, j.Error)
 	return j
+}
+
+// waitSpecs polls until the provider has been handed n specs, and fails the
+// test. A job turns running before its spec reaches the provider: the
+// transition to StateRunning happens first and Provider.Run, where the
+// fake records the spec, happens after. A test that reads the specs the
+// moment the job runs therefore races that hand-off and can see none, so
+// the specs are waited for on their own.
+func waitSpecs(t *testing.T, p *fakeProvider, n int) []sandbox.Spec {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if s := p.startedSpecs(); len(s) >= n {
+			return s
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("the provider was handed %d specs, want %d", len(p.startedSpecs()), n)
+	return nil
 }
 
 func TestSubmitRunsToSuccessWithFullEventTrail(t *testing.T) {
@@ -169,8 +188,24 @@ func TestSubmitRunsToSuccessWithFullEventTrail(t *testing.T) {
 
 	s := p.startedSpecs()[0]
 	if s.ID != id || s.CPUs != 2 || s.MemoryMiB != 512 || s.Timeout != 10*time.Minute ||
-		s.Image != "base" || len(s.BootArgs) != 0 {
+		s.Image != "claude-code" || len(s.BootArgs) != 0 {
 		t.Errorf("sandbox spec = %+v", s)
+	}
+}
+
+// TestSubmitRecordsThePromptItRanWith pins the job's record of the words it
+// was submitted with: the record view of a finished run shows them, so a
+// harness edited since cannot put words in its runs' mouths.
+func TestSubmitRecordsThePromptItRanWith(t *testing.T) {
+	p := newFakeProvider()
+	r := newRunner(t, p, 1)
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := waitState(t, r, id, StateSucceeded)
+	if j.Prompt != "hi" {
+		t.Errorf("job prompt = %q, want %q", j.Prompt, "hi")
 	}
 }
 
@@ -223,7 +258,7 @@ func toolsRunner(t *testing.T, p *fakeProvider) *Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(Config{Provider: p, Images: []string{"base", "plain"}, Tools: map[string]*tools.Catalog{"base": cat}})
+	r, err := New(Config{Provider: p, Images: []string{"base", "plain", "claude-code"}, Tools: map[string]*tools.Catalog{"claude-code": cat}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +290,7 @@ func TestToolsComeFromTheImageCatalog(t *testing.T) {
 	if task.Tools == nil || !slices.Equal(task.Tools.Packages, want.Packages) || !slices.Equal(task.Tools.Files, want.Files) {
 		t.Errorf("task tools = %+v, want %+v", task.Tools, want)
 	}
-	if got := r.Status().Tools; !slices.Equal(got["base"], []string{"make@4.4.1-r2", "python3@3.12.8-r1"}) || len(got) != 1 {
+	if got := r.Status().Tools; !slices.Equal(got["claude-code"], []string{"make@4.4.1-r2", "python3@3.12.8-r1"}) || len(got) != 1 {
 		t.Errorf("status tools = %v", got)
 	}
 
@@ -267,6 +302,104 @@ func TestToolsComeFromTheImageCatalog(t *testing.T) {
 	waitState(t, r, id, StateSucceeded)
 	if s := p.startedSpecs()[1]; s.Tools || strings.Contains(string(s.Task), `"tools"`) {
 		t.Errorf("a harness without tools got them: %s", s.Task)
+	}
+}
+
+// TestStatusReportsHarnesses is the catalogue phase 1: a runner configured
+// with the harnesses its images carry reports them in its status, and an
+// image without an entry simply has none (no version is ever guessed).
+func TestStatusReportsHarnesses(t *testing.T) {
+	r, err := New(Config{
+		Provider: newFakeProvider(),
+		Images:   []string{"base", "claude-code"},
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code", Version: "2.1.353"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	got := r.Status().Harnesses
+	if len(got) != 1 {
+		t.Fatalf("status harnesses = %v, want exactly the claude-code entry", got)
+	}
+	if len(got["claude-code"]) != 1 || got["claude-code"][0].Name != "claude-code" || got["claude-code"][0].Version != "2.1.353" {
+		t.Errorf("status harnesses[claude-code] = %+v, want claude-code 2.1.353", got["claude-code"])
+	}
+}
+
+func TestSubmitRecordsRuntimeVersion(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "claude-code", Version: "2.1.353"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The version is read when the VM boots, not at submit, so the job
+	// carries it once it has started.
+	j := waitState(t, r, id, StateSucceeded)
+	if j.RuntimeVersion == nil || *j.RuntimeVersion != (HarnessVersion{Name: "claude-code", Version: "2.1.353"}) {
+		t.Errorf("RuntimeVersion = %+v, want claude-code 2.1.353", j.RuntimeVersion)
+	}
+}
+
+func TestSubmitWithoutManifestRecordsNothing(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job was not queued")
+	}
+	if j.RuntimeVersion != nil {
+		t.Errorf("RuntimeVersion = %+v, want nil for an image without a manifest", *j.RuntimeVersion)
+	}
+}
+
+func TestSubmitRuntimeNotInManifest(t *testing.T) {
+	r, err := New(Config{
+		Provider:      newFakeProvider(),
+		Images:        []string{"base", "claude-code"},
+		MaxConcurrent: 1,
+		Harnesses: map[string][]HarnessVersion{
+			"claude-code": {{Name: "other", Version: "1.0.0"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown(context.Background()) })
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, ok := r.Get(id)
+	if !ok {
+		t.Fatal("the job was not queued")
+	}
+	if j.RuntimeVersion != nil {
+		t.Errorf("RuntimeVersion = %+v, want nil for a runtime the manifest does not list", *j.RuntimeVersion)
 	}
 }
 
@@ -379,6 +512,12 @@ func TestKillSwitch(t *testing.T) {
 	r.KillAll()
 	waitState(t, r, a, StateCancelled)
 	waitState(t, r, b, StateCancelled)
+	// The running one and the queued one both say what took them down.
+	for _, id := range []string{a, b} {
+		if j, ok := r.Get(id); !ok || j.Error != stoppedByAll {
+			t.Errorf("job %s after KillAll: %q; want %q", id, j.Error, stoppedByAll)
+		}
+	}
 	if _, err := r.Submit(harness(t, "")); !errors.Is(err, ErrKilled) {
 		t.Fatalf("Submit after KillAll = %v, want ErrKilled", err)
 	}
@@ -395,7 +534,7 @@ func TestKillSwitch(t *testing.T) {
 func TestShutdown(t *testing.T) {
 	p := newFakeProvider()
 	p.block = true
-	r, err := New(Config{Provider: p, Images: []string{"base"}})
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +612,7 @@ func TestWaitingTransitions(t *testing.T) {
 func TestJobReportsSession(t *testing.T) {
 	// A session needs a model, a model needs the egress proxy, so this
 	// runner has one (a nop proxy: the job never starts a real network).
-	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, MaxConcurrent: 2,
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, MaxConcurrent: 2,
 		Egress: func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -560,7 +699,7 @@ func TestRejectsOtherTargets(t *testing.T) {
 		t.Errorf("local runner accepted a remote harness: %v", err)
 	}
 
-	remote, err := New(Config{Provider: p, Target: "server:homelab-01", Images: []string{"base"}})
+	remote, err := New(Config{Provider: p, Target: "server:homelab-01", Images: []string{"base", "claude-code"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +726,7 @@ func TestConsoleIsClosedWhenJobEnds(t *testing.T) {
 	rec := &closeRecorder{Writer: io.Discard}
 	r, err := New(Config{
 		Provider: newFakeProvider(),
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Console:  func(string) io.Writer { return rec },
 	})
 	if err != nil {
@@ -670,7 +809,7 @@ func TestNetworkGetsPerJobProxy(t *testing.T) {
 	var asked []string
 	r, err := New(Config{
 		Provider: p,
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			asked = append(asked, ej.Harness.Metadata.Name+"/"+ej.JobID)
 			return nopProxy{job: ej.JobID}, nil
@@ -707,7 +846,7 @@ func TestNetworkGetsPerJobProxy(t *testing.T) {
 func TestEgressFactoryErrorRejectsJob(t *testing.T) {
 	r, err := New(Config{
 		Provider: newFakeProvider(),
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(EgressJob) (sandbox.Proxy, error) {
 			return nil, errors.New("no subnet")
 		},
@@ -735,7 +874,7 @@ func TestTaskReachesTheSandbox(t *testing.T) {
 	p := newFakeProvider()
 	r, err := New(Config{
 		Provider: p,
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress:   func(EgressJob) (sandbox.Proxy, error) { return nopProxy{}, nil },
 	})
 	if err != nil {
@@ -802,10 +941,17 @@ func TestAgentExitStatusDecidesTheOutcome(t *testing.T) {
 		"succeeded, stderr stays out": {
 			"HCC-RESULT-BEGIN\nok\nHCC-STDERR warning: something\nHCC-RESULT-END exit=0\n",
 			StateSucceeded, ""},
+		// The base image's init, asked for a runtime it does not carry
+		// (hcc-g6l8): the reason arrives as HCC-STDERR before any result
+		// marker, and the run fails with it instead of succeeding without
+		// an agent.
+		"no agent runtime in the image": {
+			"HCC-GUEST-UP kernel=6.1\nHCC-STDERR this image carries no agent runtime; the job asked for claude-code\nHCC-RESULT-END exit=1\n",
+			StateFailed, "agent exited with status 1: this image carries no agent runtime; the job asked for claude-code"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			r, err := New(Config{Provider: consoleProvider{out: tt.console}, Images: []string{"base"}})
+			r, err := New(Config{Provider: consoleProvider{out: tt.console}, Images: []string{"base", "claude-code"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -876,7 +1022,7 @@ func TestBudgetStopsTheJob(t *testing.T) {
 	meters := make(chan *budget.Meter, 1)
 	r, err := New(Config{
 		Provider: budgetProvider{},
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Egress: func(ej EgressJob) (sandbox.Proxy, error) {
 			meters <- ej.Meter
 			return nopProxy{}, nil
@@ -907,6 +1053,11 @@ func TestBudgetStopsTheJob(t *testing.T) {
 	if !strings.Contains(j.Error, "budget exceeded: used 1000 of 1000 tokens") {
 		t.Errorf("error = %q", j.Error)
 	}
+	// The money and token stop says which kind of limit it hit, so the pill
+	// and the turn limit's do not have to share a word.
+	if j.Limit != "budget" {
+		t.Errorf("limit = %q, want budget", j.Limit)
+	}
 	if j.Usage == nil || j.Usage.CostUSD <= 0 {
 		t.Errorf("final usage = %+v", j.Usage)
 	}
@@ -929,7 +1080,7 @@ func diskHarness(t *testing.T, mib int) *spec.Harness {
 
 func resultsRunner(t *testing.T, p *fakeProvider, store func(string, io.Reader, int64) (results.Summary, error)) *Runner {
 	t.Helper()
-	r, err := New(Config{Provider: p, Images: []string{"base"}, Results: store, MaxDiskMiB: 4096,
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, Results: store, MaxDiskMiB: 4096,
 		NewID: func() string { return "job-1" }})
 	if err != nil {
 		t.Fatal(err)
@@ -1050,7 +1201,7 @@ func (s *memStore) get(id string) Job {
 func TestJobsArePersistedOnEveryChange(t *testing.T) {
 	store := newMemStore()
 	p := newFakeProvider()
-	r, err := New(Config{Provider: p, Images: []string{"base"}, Store: store, NewID: func() string { return "job-1" }})
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, Store: store, NewID: func() string { return "job-1" }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1077,7 +1228,7 @@ func TestLoadMarksUnfinishedJobsFailedAndRecovers(t *testing.T) {
 		Job{ID: "../bad", State: StateSucceeded},
 	)
 	var recovered []string
-	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, Store: store,
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Store: store,
 		Recover: func(_ context.Context, ids []string) error { recovered = append(recovered, ids...); return nil },
 		NewID:   func() string { return "job-old" }, // collides with a stored job at first
 	})
@@ -1124,6 +1275,37 @@ func TestLoadMarksUnfinishedJobsFailedAndRecovers(t *testing.T) {
 	}
 }
 
+// TestLoadDoesNotAdvertiseARestoredSession checks the wire tells the truth
+// about a session whose conversation died with the previous process: a
+// restored job keeps its state but is no longer a session, so the page does
+// not open a session view and fetch a conversation that answers 404.
+func TestLoadDoesNotAdvertiseARestoredSession(t *testing.T) {
+	created := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	store := newMemStore(
+		Job{ID: "job-sess", Harness: "a", State: StateTimedOut, Created: created, Finished: created.Add(time.Minute), Session: true},
+	)
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Shutdown(context.Background()) }()
+	j, ok := r.Get("job-sess")
+	if !ok {
+		t.Fatal("the stored session job was not loaded")
+	}
+	if j.Session {
+		t.Error("a restored job still advertises a session whose conversation is not kept")
+	}
+	if j.State != StateTimedOut {
+		t.Errorf("State = %q, want the stored timed_out", j.State)
+	}
+	// The conversation is genuinely not served: asking for it says not a
+	// session, which is the 404 the page must not trip over.
+	if _, err := r.SessionEvents("job-sess", 0); err == nil {
+		t.Error("SessionEvents served a conversation for a restored job")
+	}
+}
+
 func TestPrune(t *testing.T) {
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	var stored []Job
@@ -1133,7 +1315,7 @@ func TestPrune(t *testing.T) {
 	}
 	stored = append(stored, Job{ID: "job-running", State: StateRunning, Created: now.Add(-30 * 24 * time.Hour)})
 	store := newMemStore(stored...)
-	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"}, Store: store, Now: func() time.Time { return now }})
+	r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"}, Store: store, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1195,7 +1377,7 @@ func TestSecretsReachOnlyTheTask(t *testing.T) {
 	asked := 0
 	r, err := New(Config{
 		Provider: p,
-		Images:   []string{"base"},
+		Images:   []string{"base", "claude-code"},
 		Console: func(string) io.Writer {
 			return writerFunc(func(b []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return console.Write(b) })
 		},
@@ -1259,6 +1441,48 @@ func TestTaskCarriesEnv(t *testing.T) {
 	}
 }
 
+// The turn limit is the agent's, so it rides at the top of the task beside
+// the prompt and the runtime, not under the model: a harness with no model
+// still carries it. A harness that set no limit carries no key at all.
+func TestTaskCarriesMaxTurns(t *testing.T) {
+	task, err := taskFor(harness(t, "  budget: {maxTurns: 7}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Task
+	if err := json.Unmarshal(task, &got); err != nil || got.MaxTurns != 7 {
+		t.Errorf("task = %s (%v)", task, err)
+	}
+	task, err = taskFor(harness(t, ""), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(task), "maxTurns") {
+		t.Errorf("a harness with no limit grew a maxTurns key: %s", task)
+	}
+}
+
+// The effort level rides under the model, where the runtime reads it: it
+// says how the model works, so a harness with no model has no effort. A
+// harness that set none carries no key at all.
+func TestTaskCarriesModelEffort(t *testing.T) {
+	task, err := taskFor(harness(t, "  model: {name: m, endpoint: 'https://api.example', effort: xhigh}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Task
+	if err := json.Unmarshal(task, &got); err != nil || got.Model == nil || got.Model.Effort != "xhigh" {
+		t.Errorf("task = %s (%v)", task, err)
+	}
+	task, err = taskFor(harness(t, "  model: {name: m, endpoint: 'https://api.example'}\n"), nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(task, &got); err != nil || strings.Contains(string(task), "effort") {
+		t.Errorf("a harness with no effort grew an effort key: %s (%v)", task, err)
+	}
+}
+
 func TestForwardsForExactHosts(t *testing.T) {
 	h := harness(t, `  permissions:
     network:
@@ -1292,7 +1516,7 @@ func TestToolsDenyList(t *testing.T) {
 	r := toolsRunner(t, p)
 	t.Setenv("HCC_TOOLS_DENY", "python3")
 	_, err := r.Submit(harness(t, "  permissions: {tools: {install: [python3]}}\n"))
-	if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+	if err == nil || !strings.Contains(err.Error(), "is blocked on this runner") {
 		t.Fatalf("Submit = %v, want the admin's refusal", err)
 	}
 	if len(p.startedSpecs()) != 0 {
@@ -1332,7 +1556,7 @@ func TestToolsDenyListReadsTheConfiguredFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(Config{Provider: p, Images: []string{"base"}, Tools: map[string]*tools.Catalog{"base": cat},
+	r, err := New(Config{Provider: p, Images: []string{"base", "claude-code"}, Tools: map[string]*tools.Catalog{"claude-code": cat},
 		ToolsDenyFile: file})
 	if err != nil {
 		t.Fatal(err)
@@ -1356,7 +1580,7 @@ func TestToolsDenyListReadsTheConfiguredFile(t *testing.T) {
 	}
 	// And a job asking for one is refused before it boots.
 	if _, err := r.Submit(harness(t, "  permissions: {tools: {install: [jq]}}\n")); err == nil ||
-		!strings.Contains(err.Error(), "refused by this runner's admin") {
+		!strings.Contains(err.Error(), "is blocked on this runner") {
 		t.Errorf("Submit = %v, want the admin's refusal", err)
 	}
 	if len(p.startedSpecs()) != 0 {
@@ -1391,7 +1615,7 @@ func TestToolsDenyListIgnoresTheVersion(t *testing.T) {
 			r := toolsRunner(t, p)
 			t.Setenv("HCC_TOOLS_DENY", tc.deny)
 			_, err := r.Submit(harness(t, "  permissions: {tools: {install: ["+tc.grant+"]}}\n"))
-			if err == nil || !strings.Contains(err.Error(), "refused by this runner's admin") {
+			if err == nil || !strings.Contains(err.Error(), "is blocked on this runner") {
 				t.Fatalf("Submit(%s) with deny %q = %v, want the admin's refusal", tc.grant, tc.deny, err)
 			}
 			if len(p.startedSpecs()) != 0 {
@@ -1423,7 +1647,7 @@ func TestToolsDenyListLeavesOtherVersionsAlone(t *testing.T) {
 // catalog, which install-runner.sh writes. Every tool the image offered
 // was therefore also denied, and a harness could not ask for one:
 //
-//	hcc run: not started: runner: tool "go" is refused by this runner's admin
+//	hcc run: not started: tool "go" is blocked on this runner (Runners > hcc-dev > Blocked tools)
 //
 // With an empty deny list, and on a host an update has not finished
 // migrating - the old variable still in its environment - a catalog tool
@@ -1458,9 +1682,9 @@ func toolsAllowCatalogAndMirror(t *testing.T, oldTool string) {
 	p := newFakeProvider()
 	r, err := New(Config{
 		Provider:    p,
-		Images:      []string{"base"},
-		Tools:       map[string]*tools.Catalog{"base": cat},
-		ToolSources: map[string]tools.Source{"base": mirror.Source()},
+		Images:      []string{"base", "claude-code"},
+		Tools:       map[string]*tools.Catalog{"claude-code": cat},
+		ToolSources: map[string]tools.Source{"claude-code": mirror.Source()},
 		ToolCache:   cache,
 	})
 	if err != nil {
@@ -1498,5 +1722,58 @@ func TestTaskForRefusesToolsWithoutBothHalves(t *testing.T) {
 	}
 	if _, err := taskFor(h, nil, &TaskTools{Packages: []string{"jq@1.8.2-r0"}, Files: []string{"jq-1.8.2-r0.apk"}}, nil, nil); err != nil {
 		t.Fatalf("taskFor with both halves: %v", err)
+	}
+}
+
+// TestTurnLimitStopsReadAsALimit: Claude Code stops at --max-turns by
+// printing "Error: Reached max turns (N)" on its stdout, between the
+// markers and after its HCC-STDERR lines - the real 2.1.353 stream, kept
+// whole here. That is a limit the agent reached, not a crash, so the job
+// ends the way a budget stop does and the reason names the limit and where
+// to raise it. A harness that set no limit has no such limit to speak of
+// and keeps the plain failure.
+func TestTurnLimitStopsReadAsALimit(t *testing.T) {
+	console := "HCC-RESULT-BEGIN\n" +
+		"HCC-STDERR Claude Code doesn't recognize the model \"m\", so it assumes a context window of 1m tokens.\n" +
+		"HCC-STDERR [claude-code:unrecognized_model] {\"model\":\"m\"}\n" +
+		"Error: Reached max turns (%s)\n" +
+		"HCC-RESULTS saved\nHCC-RESULT-END exit=1\n"
+	for _, tt := range []struct{ n, turns string }{{"1", "1 agent turn"}, {"7", "7 agent turns"}} {
+		r, err := New(Config{Provider: consoleProvider{out: fmt.Sprintf(console, tt.n)},
+			Images: []string{"base", "claude-code"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := r.Submit(harness(t, "  budget: {maxTurns: "+tt.n+"}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := waitState(t, r, id, StateOverBudget)
+		want := "stopped after " + tt.turns + ", the limit this agent has (each tool call is a turn). Raise Max turns in Settings if it needs more."
+		if j.Error != want {
+			t.Errorf("maxTurns %s: error = %q, want %q", tt.n, j.Error, want)
+		}
+		// The pill reads the kind of limit off the job, never the reason's
+		// words: a turn limit must not wear "ran out of budget".
+		if j.Limit != "turns" {
+			t.Errorf("maxTurns %s: limit = %q, want turns", tt.n, j.Limit)
+		}
+		_ = r.Shutdown(context.Background())
+	}
+
+	// No limit: the line is not this agent's limit, and the run fails as
+	// any agent failure does.
+	r, err := New(Config{Provider: consoleProvider{out: fmt.Sprintf(console, "1")},
+		Images: []string{"base", "claude-code"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Shutdown(context.Background()) }()
+	id, err := r.Submit(harness(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitState(t, r, id, StateFailed); j.Error != "agent exited with status 1" {
+		t.Errorf("a harness with no turn limit: error = %q, want the plain failure", j.Error)
 	}
 }

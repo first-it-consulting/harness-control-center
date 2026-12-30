@@ -140,7 +140,7 @@ func TestLocalSetupFailureIsReported(t *testing.T) {
 func TestLocalNeedsASession(t *testing.T) {
 	ts := newTestServer(t)
 	ts.session = ""
-	for _, p := range []string{"/api/local/setup", "/api/local/stop"} {
+	for _, p := range []string{"/api/local/register", "/api/local/setup", "/api/local/stop"} {
 		if rec := ts.raw(http.MethodPost, p, "", map[string]string{"Origin": "http://" + host}); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s without a session: %d", p, rec.Code)
 		}
@@ -199,7 +199,13 @@ func TestLocalRunnerUpdate(t *testing.T) {
 	if ts.do(http.MethodGet, "/api/runners", nil, &all); len(all) != 1 || all[0].LocalUpdate != "v1.1.0" {
 		t.Errorf("list: %+v", all)
 	}
-	if code := ts.do(http.MethodPost, "/api/local/setup", nil, nil); code != http.StatusAccepted {
+	// The plain setup replaces nothing unasked: it says what it would.
+	var refused struct{ Replace localReplace }
+	if code := ts.do(http.MethodPost, "/api/local/setup", nil, &refused); code != http.StatusConflict ||
+		refused.Replace.NowVersion != "v1.0.0" || refused.Replace.Version != "v1.1.0" {
+		t.Fatalf("a plain setup over an older runner: %d %+v", code, refused)
+	}
+	if code := ts.do(http.MethodPost, "/api/local/setup", localSetupRequest{Update: true}, nil); code != http.StatusAccepted {
 		t.Fatalf("update: %d", code)
 	}
 	if !<-restarts {
@@ -214,7 +220,7 @@ func TestLocalRunnerUpdate(t *testing.T) {
 		t.Fatalf("run: %d", code)
 	}
 	var out map[string]any
-	if code := ts.do(http.MethodPost, "/api/local/setup", nil, &out); code != http.StatusConflict || !strings.Contains(fmt.Sprint(out), "jobs running") {
+	if code := ts.do(http.MethodPost, "/api/local/setup", localSetupRequest{Update: true, Replace: true}, &out); code != http.StatusConflict || !strings.Contains(fmt.Sprint(out), "jobs running") {
 		t.Errorf("update with a job: %d %v", code, out)
 	}
 	select {
@@ -233,4 +239,64 @@ func TestLocalRunnerUpdate(t *testing.T) {
 			t.Errorf("srv: %+v", v)
 		}
 	}
+}
+
+// Listing the runner that runs on this Mac already changes nothing of it: a
+// second Control Center's "Add it here" once pointed the first one's service
+// at another hcc and restarted it.
+func TestLocalRegisterTouchesNothing(t *testing.T) {
+	ts := newTestServer(t)
+	answering := false
+	sock := filepath.Join(ts.dir, "local", "runner.sock")
+	ts.s.local = &localRunner{
+		up:      func(context.Context, bool, func(local.Step)) error { t.Error("adding ran the setup"); return nil },
+		restart: func(context.Context) error { t.Error("adding restarted the runner"); return nil },
+		stop:    func(context.Context) error { t.Error("adding stopped the runner"); return nil },
+		status:  func(context.Context) local.Status { return local.Status{Answering: answering, Socket: sock} },
+	}
+	if code := ts.do(http.MethodPost, "/api/local/register", nil, nil); code != http.StatusConflict {
+		t.Errorf("a runner that does not answer: %d", code)
+	}
+	answering = true
+	for range 2 { // again is fine
+		if code := ts.do(http.MethodPost, "/api/local/register", nil, nil); code != http.StatusOK {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	cfg, err := LoadConfig(ts.s.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := cfg.Runner(LocalRunnerName); !ok || r.Socket != sock || len(cfg.Runners) != 1 {
+		t.Errorf("config: %+v", cfg)
+	}
+}
+
+// A service that starts another hcc is replaced only after the person saw
+// both, even for an update they asked for and even at the same version.
+func TestLocalSetupAsksBeforeAnotherProgram(t *testing.T) {
+	ts := newTestServer(t)
+	ran := make(chan struct{}, 1)
+	ts.s.local = &localRunner{
+		up:      func(context.Context, bool, func(local.Step)) error { ran <- struct{}{}; return nil },
+		status:  func(context.Context) local.Status { return local.Status{Socket: filepath.Join(ts.dir, "runner.sock")} },
+		version: "v1.1.0", exe: "/new/hcc", program: func() string { return "/old/hcc" },
+	}
+	for _, body := range []any{nil, localSetupRequest{Update: true}} {
+		var out struct{ Replace localReplace }
+		if code := ts.do(http.MethodPost, "/api/local/setup", body, &out); code != http.StatusConflict ||
+			out.Replace.NowProgram != "/old/hcc" || out.Replace.Program != "/new/hcc" {
+			t.Errorf("%+v: %d %+v", body, code, out)
+		}
+	}
+	select {
+	case <-ran:
+		t.Fatal("the setup ran unconfirmed")
+	default:
+	}
+	if code := ts.do(http.MethodPost, "/api/local/setup", localSetupRequest{Replace: true}, nil); code != http.StatusAccepted {
+		t.Fatalf("confirmed: %d", code)
+	}
+	<-ran
+	waitLocal(t, ts)
 }

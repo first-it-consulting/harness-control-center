@@ -25,7 +25,7 @@ import (
 func toolsServer(t *testing.T, cfg runner.Config) *Server {
 	t.Helper()
 	cfg.Provider = testProvider{}
-	cfg.Images = []string{"base"}
+	cfg.Images = []string{"base", "claude-code"}
 	r, err := runner.New(cfg)
 	if err != nil {
 		t.Fatal(err)

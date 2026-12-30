@@ -225,6 +225,15 @@ func TestSessionsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// It keeps what the signed-in list says of them, too.
+	before, after := ts.s.auth.snapshotSessions(), s2.auth.snapshotSessions()
+	for h, a := range after {
+		b := before[h]
+		if b == nil || a.Browser != b.Browser || a.Listener != b.Listener || a.Listener == "" ||
+			!a.Created.Equal(b.Created) || a.Created.IsZero() || a.LastSeen.IsZero() {
+			t.Errorf("after a restart the list says %+v, before it said %+v", a, b)
+		}
+	}
 	call := func(id string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "http://"+host+"/api/session", nil)
 		req.Header.Set(sessionHeader, id)

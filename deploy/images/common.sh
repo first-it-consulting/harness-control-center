@@ -95,6 +95,44 @@ hcc_forward() {
 	done
 }
 
+# "name version" of every installed package, one per line, from apk's
+# "name-version-rN" lines.
+hcc_installed() { apk info -v 2>/dev/null | sed -n 's/^\(.*\)-\([^-]*-r[0-9]*\)$/\1 \2/p'; }
+
+# Installs the package files after the first two arguments: the repositories
+# file (/dev/null for bare files) and the task's pinned packages
+# ("name@version" words). The image is older than the mirror, and a newer
+# file of a package it carries may not fit beside the parts of that package
+# it also carries (busybox and busybox-binsh want the same version). apk
+# then refuses the whole set and changes nothing, so the set is tried once
+# more without the files of packages the image has: apk itself checks that
+# what is left still fits. A version the harness pinned is never replaced
+# by another one in silence. Whatever fails, /tmp/hcc-apk.log says why.
+hcc_apk() {
+	repo=$1
+	pinned=$2
+	shift 2
+	apk add --no-network --no-cache --quiet --repositories-file "$repo" "$@" >/tmp/hcc-apk.log 2>&1 && return 0
+	{ [ "$repo" = /dev/null ] && grep -q 'breaks:' /tmp/hcc-apk.log; } || return 1
+	hcc_installed >/tmp/hcc-have
+	for p in $pinned; do
+		has=$(awk -v n="${p%%@*}" '$1 == n { print $2 }' /tmp/hcc-have)
+		if [ -n "$has" ] && [ "$has" != "${p#*@}" ]; then
+			echo "${p%%@*} is part of the image in version $has and cannot be replaced by ${p#*@}; ask for it without a version to use the image's" >/tmp/hcc-apk.log
+			return 1
+		fi
+	done
+	for f in "$@"; do
+		shift
+		n=${f##*/}
+		n=${n%-*}
+		n=${n%-*}
+		awk -v n="$n" '$1 == n { found = 1 } END { exit !found }' /tmp/hcc-have || set -- "$@" "$f"
+	done
+	[ "$#" -gt 0 ] || return 0
+	apk add --no-network --no-cache --quiet --repositories-file "$repo" "$@" >/tmp/hcc-apk2.log 2>&1
+}
+
 # Installs the task's tools (ADR-0010) before the agent starts, as root,
 # from the read-only tool catalog drive (hcc.tools) onto memory overlays
 # over the read-only system directories (nosuid: no package can hand the
@@ -141,7 +179,25 @@ hcc_tools() {
 			{ echo "HCC-TOOLS-ERROR cannot make /$d writable"; return 1; }
 	done
 	mount -t ext4 -o ro,nodev,nosuid,noexec "/dev/$dev" /tmp/hcc-tools || { echo "HCC-TOOLS-ERROR cannot mount the catalog"; return 1; }
-	apk add --no-network --no-cache --quiet --repositories-file /dev/null "$@" >/tmp/hcc-apk.log 2>&1
+	repo=/dev/null
+	if [ -f "/tmp/hcc-tools/$(uname -m)/APKINDEX.tar.gz" ]; then
+		# The drive is a repository (Wolfi, ADR-0035): its packages carry no
+		# signature of their own, the index beside them does and names their
+		# checksums. apk is asked for the packages and checks both; a bare
+		# file it would have to trust.
+		echo /tmp/hcc-tools >/tmp/hcc-repo
+		repo=/tmp/hcc-repo
+		set --
+		for p in $(printf '%s\n' "$packages" | sed 's/@.*//'); do
+			case "$p" in
+			[a-z0-9]*) case "$p" in *[!a-z0-9._+-]*) echo "HCC-TOOLS-ERROR invalid package name"; return 1 ;; esac ;;
+			*) echo "HCC-TOOLS-ERROR invalid package name"; return 1 ;;
+			esac
+			set -- "$@" "$p"
+		done
+	fi
+	hcc_installed >/tmp/hcc-before
+	hcc_apk "$repo" "$(echo "$task" | jq -r '.tools.pinned[]? // empty')" "$@"
 	rc=$?
 	umount /tmp/hcc-tools && rmdir /tmp/hcc-tools || { echo "HCC-TOOLS-ERROR cannot unmount the catalog"; return 1; }
 	if [ "$rc" -ne 0 ]; then
@@ -151,15 +207,30 @@ hcc_tools() {
 	# apk said yes; ask the database whether each granted package is
 	# really there: a skipped package, a missing file or a wrong device
 	# must fail the job, naming what is missing.
+	# One the image carried already, unchanged, is told apart: the run then
+	# shows the version it really has.
+	hcc_installed >/tmp/hcc-after
 	missing=
+	kept=
+	added=
 	for p in $(echo "$task" | jq -r '.tools.packages[]? // empty' | sed 's/@.*//'); do
-		if ! apk info -e "$p" >/dev/null 2>&1; then missing="$missing $p"; fi
+		if ! apk info -e "$p" >/dev/null 2>&1; then
+			missing="$missing $p"
+			continue
+		fi
+		now=$(awk -v n="$p" '$1 == n { print $1 "@" $2 }' /tmp/hcc-after)
+		if [ -n "$now" ] && [ "$now" = "$(awk -v n="$p" '$1 == n { print $1 "@" $2 }' /tmp/hcc-before)" ]; then
+			kept="$kept $now"
+		else
+			added="$added $p"
+		fi
 	done
 	if [ -n "$missing" ]; then
 		echo "HCC-TOOLS-ERROR not installed:$missing"
 		return 1
 	fi
-	echo "HCC-TOOLS installed: $(echo "$task" | jq -r '.tools.packages | join(" ")')"
+	[ -z "$added" ] || echo "HCC-TOOLS installed:$added"
+	[ -z "$kept" ] || echo "HCC-TOOLS-KEPT$kept"
 }
 
 # Ends the VM. Firecracker stops on a reboot; Apple's Virtualization
@@ -167,15 +238,82 @@ hcc_tools() {
 # power-off (hcc.shutdown=poweroff).
 hcc_shutdown() {
 	sync
-	if [ "$(hcc_arg hcc.shutdown)" = poweroff ]; then
-		poweroff -f
-	else
-		reboot -f
-	fi
+	how=reboot
+	[ "$(hcc_arg hcc.shutdown)" != poweroff ] || how=poweroff
+	# Not every distribution brings the two commands (Wolfi, ADR-0035).
+	if command -v "$how" >/dev/null 2>&1; then "$how" -f; else hcc-guest halt "$how"; fi
 }
 
 # The task (JSON, read-only drive vdb), zero padding removed.
 hcc_task() { [ -b /dev/vdb ] && tr -d '\000' </dev/vdb; }
+
+# An image with no agent runtime (the base one) asked to run a task that
+# names a runtime: end the job failed with the reason instead of booting
+# to a shell no agent will ever use (hcc-g6l8). The runner turns the exit
+# status and the HCC-STDERR line into the job's error. $1 is the task
+# JSON ("" when the job has none); the runtime is the first field of the
+# compact task JSON, and head keeps the first match even if the prompt
+# repeats the pattern. Succeeds (prints nothing) when no runtime is asked
+# for, so a taskless boot - the test modes, the local setup - goes on.
+hcc_no_agent() {
+	runtime=$(printf '%s' "$1" | grep -o '"runtime":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+	[ -n "$runtime" ] || return 0
+	echo "HCC-STDERR this image carries no agent runtime; the job asked for $runtime"
+	echo "HCC-RESULT-END exit=1"
+	return 1
+}
+
+# Applies a thinking budget to Claude Code (the cap, and for a model outside
+# Anthropic's API the capability that makes it send the budget). Anthropic's
+# own API rejects a fixed budget with a 400, so there - and with no endpoint,
+# where Claude Code falls back to its own - only the cap is set. $1 is the
+# endpoint URL, $2 the budget in tokens ("" for no cap). The host is normalised
+# as spec.NormalizeHost does - lowercased, without userinfo or a trailing dot -
+# so a variant of Anthropic's name is still caught; the task carries the
+# endpoint as the harness wrote it, and tr is already the image's (hcc_task).
+hcc_thinking_env() {
+	[ -n "$2" ] || return 0
+	export MAX_THINKING_TOKENS="$2"
+	host=${1#*://}
+	host=${host%%/*}
+	host=${host##*@}
+	host=${host%%:*}
+	host=$(printf '%s' "$host" | tr 'A-Z' 'a-z')
+	host=${host%.}
+	if [ -n "$host" ] && [ "$host" != "api.anthropic.com" ]; then
+		export CLAUDE_CODE_MODEL_CAPABILITIES=-adaptive_thinking
+	fi
+}
+
+# The agent flag for a turn limit (spec.budget.maxTurns), as Claude Code
+# takes it. Nothing, or 0, means no limit and adds no flag. A value that is
+# not a limit is refused rather than dropped: an agent that quietly runs
+# unbounded is worse than one that fails, and the runner only ever sends a
+# number between 1 and spec.MaxTurns, so anything else is a task this guest
+# was not meant to run. $1 is the task's value ("" when it carries none);
+# the flag alone goes to stdout, and a refusal writes nothing.
+hcc_max_turns() {
+	case "$1" in
+		"" | 0) return 0 ;;
+		-*) return 1 ;;
+		*[!0-9]*) return 1 ;;
+		*) printf '%s %s' '--max-turns' "$1" ;;
+	esac
+}
+
+# The effort level for the agent (spec.model.effort), as Claude Code takes
+# it. Nothing means the model decides and exports nothing. A level outside
+# the set Claude Code names is refused rather than dropped: an agent that
+# quietly works at another effort than the harness asked for is worse than
+# one that fails, and the runner only ever sends one of the five. $1 is the
+# task's value ("" when it carries none).
+hcc_effort_env() {
+	case "$1" in
+		"") return 0 ;;
+		low | medium | high | xhigh | max) export CLAUDE_CODE_EFFORT_LEVEL="$1" ;;
+		*) return 1 ;;
+	esac
+}
 
 # The writable disk (spec.sandbox.diskMiB), if the runner attached one:
 # the only virtio disk that is not read-only.

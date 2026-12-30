@@ -69,3 +69,51 @@ func TestParse(t *testing.T) {
 		t.Errorf("ErrorResponse = %s (%+v, %v)", r, m, err)
 	}
 }
+
+func TestResponseJSON(t *testing.T) {
+	const answer = `{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"notes"}}}`
+	const other = `{"jsonrpc":"2.0","id":2,"result":{}}`
+
+	// A JSON body is the message itself.
+	for _, ct := range []string{"application/json", "application/json; charset=utf-8", "Application/JSON"} {
+		got, err := ResponseJSON([]byte(answer), ct, "1")
+		if err != nil || string(got) != answer {
+			t.Errorf("ResponseJSON(%q, %q) = %s, %v", answer, ct, got, err)
+		}
+	}
+	// A batch holds the response among its messages.
+	got, err := ResponseJSON([]byte(`[`+other+`,`+answer+`]`), "application/json", "1")
+	if err != nil || string(got) != answer {
+		t.Errorf("batch: %s, %v", got, err)
+	}
+	// In a stream the answer is the event data that responds to the id.
+	sse := "event: message\ndata: " + `{"jsonrpc":"2.0","method":"notifications/message","params":{}}` +
+		"\n\ndata: " + answer + "\n\n"
+	got, err = ResponseJSON([]byte(sse), "text/event-stream", "1")
+	if err != nil || string(got) != answer {
+		t.Errorf("stream: %s, %v", got, err)
+	}
+	// Everything else is an error, and no error quotes the body.
+	for _, bad := range []struct {
+		body, ct, id, why string
+	}{
+		{answer, "application/json", "2", "another request"},
+		{answer, "application/json", "", "no request id"},
+		{`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "application/json", "1", "a request is no response"},
+		{`{"id":1,"result":{}}`, "application/json", "1", "not JSON-RPC 2.0"},
+		{`{"jsonrpc":"2.0","id":1,"result":`, "application/json", "1", "not strict JSON"},
+		{sse, "text/event-stream", "2", "stream without the answer"},
+		{`{"jsonrpc":"2.0","id":1,"result":{}}`, "text/html", "1", "unknown content type"},
+		{answer, "", "1", "no content type"},
+	} {
+		out, err := ResponseJSON([]byte(bad.body), bad.ct, bad.id)
+		if err == nil {
+			t.Errorf("ResponseJSON accepted (%s)", bad.why)
+		} else if strings.Contains(err.Error(), "serverInfo") {
+			t.Errorf("the error quotes the body: %v", err)
+		}
+		if out != nil {
+			t.Errorf("ResponseJSON returned a body alongside the error (%s)", bad.why)
+		}
+	}
+}

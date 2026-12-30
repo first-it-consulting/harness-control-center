@@ -70,6 +70,11 @@ type PluginSpec struct {
 	// a file of the plugin ("./notify.py") or a program of the image or
 	// its tools ("python3"), then its arguments.
 	Command []string `yaml:"command"`
+	// Env sets environment variables for the plugin: plain non-secret
+	// values, validated as a harness's spec.env. An inline MCP server's
+	// plain values arrive here; its secret references are
+	// permissions.secrets, never env.
+	Env map[string]string `yaml:"env,omitempty"`
 	// Events a notifier gets.
 	Events  []string      `yaml:"events,omitempty"`
 	Sandbox PluginSandbox `yaml:"sandbox,omitempty"`
@@ -79,12 +84,12 @@ type PluginSpec struct {
 
 // PluginSandbox sizes a plugin's sandbox.
 type PluginSandbox struct {
-	Image     string `yaml:"image,omitempty"`
-	CPUs      int    `yaml:"cpus,omitempty"`
-	MemoryMiB int    `yaml:"memoryMiB,omitempty"`
+	Image     string `yaml:"image,omitempty" json:"image,omitempty"`
+	CPUs      int    `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	MemoryMiB int    `yaml:"memoryMiB,omitempty" json:"memoryMiB,omitempty"`
 	// Timeout bounds one notifier run (an MCP server lives as long as its
 	// job).
-	Timeout Duration `yaml:"timeout,omitempty"`
+	Timeout Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 }
 
 // ParsePlugin decodes, defaults and validates a plugin manifest, as
@@ -183,6 +188,7 @@ func (p *Plugin) Validate() error {
 	if len(s.Command) > 0 && !validProgram(s.Command[0]) {
 		add("spec.command[0]", "must be a file of the plugin (\"./run.sh\", \"bin/server\") or a program name (\"python3\")")
 	}
+	validateEnv(s.Env, s.Permissions.Secrets, add)
 	sb := &s.Sandbox
 	if !imageRe.MatchString(sb.Image) || strings.Contains(sb.Image, "..") {
 		add("spec.sandbox.image", "invalid image reference %q", sb.Image)

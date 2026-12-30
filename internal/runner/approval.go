@@ -106,6 +106,7 @@ func (r *Runner) awaitApproval(ctx context.Context, j *job, req ApprovalRequest)
 	timer := time.NewTimer(r.cfg.ApprovalTimeout)
 	defer timer.Stop()
 	var result error
+	timedOut := false
 	select {
 	case result = <-a.decided:
 	case <-ctx.Done():
@@ -114,10 +115,17 @@ func (r *Runner) awaitApproval(ctx context.Context, j *job, req ApprovalRequest)
 		result = errors.New("the job ended")
 	case <-timer.C:
 		result = fmt.Errorf("nobody decided within %s", r.cfg.ApprovalTimeout)
+		timedOut = true
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Under r.mu and only while the request is still undecided: a
+	// decision that landed in the same moment wins, and the gate never
+	// reads as allowed and timed-out at once.
+	if timedOut && !a.done {
+		r.activityAdd(ActivityGate(activityJobID(j.ID), j.Harness, "denied", "timed-out"))
+	}
 	a.done = true
 	delete(r.approvals, a.ID)
 	still := slices.ContainsFunc(r.pendingLocked(), func(p Approval) bool { return p.JobID == j.ID })
@@ -166,6 +174,11 @@ func (r *Runner) decideLocked(id string, approve bool, by, reason string, at tim
 		return ErrAlreadyDecided
 	}
 	a.done = true
+	verdict := "denied"
+	if approve {
+		verdict = "allowed"
+	}
+	r.activityAdd(ActivityGate(activityJobID(a.JobID), a.Harness, verdict, ""))
 	if j := r.jobs[a.JobID]; j != nil {
 		if j.decidedGates == nil {
 			j.decidedGates = map[string]bool{}

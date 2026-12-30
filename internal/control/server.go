@@ -21,12 +21,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/first-it-consulting/harness-control-center/internal/activity"
 	"github.com/first-it-consulting/harness-control-center/internal/policy"
 	"github.com/first-it-consulting/harness-control-center/internal/runner"
 	"github.com/first-it-consulting/harness-control-center/internal/runnerd"
 	"github.com/first-it-consulting/harness-control-center/internal/safetext"
 	"github.com/first-it-consulting/harness-control-center/internal/sandbox"
 	"github.com/first-it-consulting/harness-control-center/internal/spec"
+	"github.com/first-it-consulting/harness-control-center/internal/version"
 )
 
 //go:embed web
@@ -50,11 +52,15 @@ func init() {
 //	PUT    /api/runners/{runner}                 change how a runner is reached, or rename it
 //	DELETE /api/runners/{runner}                 remove a runner (from this list only)
 //	POST   /api/runners/{runner}/kill            kill switch on one runner
+//	GET    /api/runners/{runner}/images/{image}/kept  the images the runner keeps for one harness
+//	DELETE /api/runners/{runner}/images/{image}/kept/{version}  free one kept image
+//	DELETE /api/runners/{runner}/images/{image}  remove a base that was added
 //	POST   /api/runners/{runner}/resume
 //	GET    /api/runners/{runner}/install         installation progress
 //	POST   /api/runners/{runner}/install         install or update the runner over ssh
 //	GET    /api/runner-version                   the version an install or update would put on a server
 //	POST   /api/kill                             kill switch on every runner
+//	POST   /api/resume                           resume on every runner (?schedules=false: runners only)
 //	GET    /api/jobs                             jobs of every runner
 //	GET    /api/runners/{runner}/jobs/{id}
 //	POST   /api/runners/{runner}/jobs/{id}/cancel
@@ -72,6 +78,7 @@ func init() {
 //	GET    /api/harnesses/{name}
 //	PUT    /api/harnesses                        save (named by its metadata.name)
 //	DELETE /api/harnesses/{name}
+//	POST   /api/harness-catalog/{name}/update    update one runner's image to the newest release, roll it back, or rebuild the version it carries: {"runner": name, "action": "update"|"rollback"|"rebuild"}
 //	GET    /api/runners/{runner}/credentials     the credentials it can broker, without secrets
 //	PUT    /api/runners/{runner}/credentials/{name}   add or change one (the secret is write-only)
 //	DELETE /api/runners/{runner}/credentials/{name}
@@ -81,6 +88,7 @@ func init() {
 //	POST   /api/credentials/{name}/copy          copy it to a runner now
 //	POST   /api/harness/decode                   a harness's YAML as the form's data
 //	POST   /api/harness/encode                   the form's data as YAML, checked
+//	POST   /api/harness/defaults                 the YAML with every default filled in, line by line
 //	GET    /api/harness/limits                   the bounds and defaults the form shows
 //	GET    /api/variables                        the variables (not secret) harnesses can be given
 //	PUT    /api/variables/{name}                 add or change one
@@ -97,12 +105,16 @@ func init() {
 //	GET    /api/runners/{runner}/settings        its settings and the bounds the UI may set them within
 //	PUT    /api/runners/{runner}/settings        change them (written as the file's owner) and restart it
 //	GET    /api/local                            the runner on this Mac: what is set up, and the setup's progress
+//	POST   /api/local/register                   list the runner that answers on this Mac here, and change nothing else
 //	POST   /api/local/setup                      set it up (in the background) and add it here
 //	POST   /api/local/stop                       stop its background service
+//	GET    /api/preferences                      the owner's display preferences, every field filled, with their rev
+//	PUT    /api/preferences                      store them (the rev must be the one the last read answered; 409 when it is not)
 
 // Timeouts for calls to runners.
 const (
 	runnerTimeout   = 15 * time.Second
+	submitTimeout   = 5 * time.Minute // its tools may have to be fetched first
 	transferTimeout = 10 * time.Minute
 	maxJSONBody     = 2 << 20
 )
@@ -115,6 +127,15 @@ type Server struct {
 	pwds    *passwordStore
 	log     *slog.Logger
 	handler http.Handler
+	// activity is the owner-only activity stream (ADR-0034). It records the
+	// Control Center's own requests, its sign-ins and settings changes, and its
+	// calls to runners. It is nil only in tests that build a bare Server.
+	activity *activity.Stream
+	// activityRunners watches the runners' own activity streams
+	// (ADR-0034 phase 2); nil only when the runner log cannot open.
+	activityRunners *runnerEvents
+	// anon caps the "not signed in" activity lines (see anonLimiter).
+	anon *anonLimiter
 	// sshConfig is the user's ssh configuration, read for host suggestions.
 	sshConfig string
 
@@ -133,21 +154,54 @@ type Server struct {
 	mu      sync.Mutex
 	cfg     *Config
 	clients map[RunnerRef]*runnerd.Client
+	// reach remembers whether each runner answered its last call, so the
+	// activity log marks a runner down or reachable again once per change
+	// instead of once per call (ADR-0034).
+	reach map[string]bool
 
 	// started guards the one-time load of the sign-in stores.
 	startMu sync.Mutex
 	started bool
 
+	// seenMu guards seen: when each runner last answered a status call,
+	// in memory only, so a runner that is down now still says when it was
+	// last heard from. A restart forgets; nothing on disk carries it.
+	seenMu sync.Mutex
+	seen   map[string]time.Time
+
+	// pendingMu guards pendingResume: runners a Resume-all could not
+	// reach, mapped to whether its Stop-all-paused schedules come back
+	// with it. The next time the Control Center talks to one, it accepts
+	// jobs again on its own ("they resume when they answer"). In memory
+	// only, like the seen map: a restart forgets, and the Runners page
+	// still shows what is stopped.
+	pendingMu     sync.Mutex
+	pendingResume map[string]bool
+
 	// modelsMu serializes the model catalog's reads and writes.
 	modelsMu sync.Mutex
+	// harnessMu serializes the harness catalogue's load-modify-saves, so
+	// two tabs saving different harness budgets cannot lose one another's.
+	harnessMu sync.Mutex
+	// priceMu guards priceCache: what each provider last listed and the
+	// prices it reported with them (ADR-0030). In memory only, like the
+	// seen map: a restart forgets and the next listing fills it again.
+	priceMu    sync.Mutex
+	priceCache map[string]priceCache
+	// pushMu keeps one price push running at a time: a save and the
+	// heartbeat can ask together, and the second skips itself.
+	pushMu sync.Mutex
 	// credMu serializes the credential store and copying from it.
 	credMu sync.Mutex
+	// prefsMu serializes the read-modify-write of preferences.yaml: the
+	// revision check and the write happen under it, so two tabs holding
+	// different copies cannot store over each other's change.
+	prefsMu sync.Mutex
+	// mcpMu serializes the MCP catalogue's load-modify-saves. The import
+	// takes credMu under it, and nothing takes mcpMu under credMu.
+	mcpMu sync.Mutex
 	// providerClient asks model providers for their models.
 	providerClient *http.Client
-	// metaMu guards metaCache: the model metadata answers and the
-	// filtered listings, cached per connection for a few minutes.
-	metaMu    sync.Mutex
-	metaCache modelMetaCache
 
 	// hub is the remote listener's pairing and device bookkeeping
 	// (ADR-0024); remoteMu guards the running listener's state.
@@ -157,8 +211,9 @@ type Server struct {
 	cfgMu       sync.Mutex
 	remoteMu    sync.Mutex
 	remoteSrv   *http.Server
-	remoteAddr  string // what the listener actually bound
-	remoteFP    string // our CA's fingerprint, "" with the user's certificate
+	remoteAnon  *anonLimiter // its budget of lines nobody signed in to
+	remoteAddr  string       // what the listener actually bound
+	remoteFP    string       // our CA's fingerprint, "" with the user's certificate
 	remoteCAPEM []byte
 	remoteHosts []string
 }
@@ -170,12 +225,19 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfgPath: cfgPath, dir: filepath.Dir(cfgPath), lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
+	s := &Server{cfgPath: cfgPath, dir: filepath.Dir(cfgPath), lib: NewLibrary(libDir), auth: newAuth(), log: log, cfg: cfg, clients: map[RunnerRef]*runnerd.Client{}, reach: map[string]bool{}, local: newLocalRunner(), installs: newRunnerInstaller(), providerClient: newProviderClient()}
 	s.pwds = newPasswordStore(s.dir, log)
 	// A session change is worth a disk write only when it signs someone
 	// in or out; the 30-day slide needs none.
 	s.auth.save = s.saveSessions
 	s.installs.activeJobs = s.activeJobs
+	s.installs.holdImage = s.holdImage
+	s.installs.imageHold = s.imageHold
+	s.installs.releaseImage = s.releaseImage
+	// The library parses through the MCP catalogue: an agent names a
+	// server, and what is saved and listed is the document as written,
+	// checked as the resolved one.
+	s.lib.resolve = s.resolveMCP
 	s.hub = newRemoteHub(time.Now, log, s.saveRemoteDevices, s.pairBase)
 	s.hub.load(cfg.Remote.Devices)
 	if home, err := os.UserHomeDir(); err == nil {
@@ -187,12 +249,22 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 			s.stayUp = svc
 		}
 	}
+	// The activity stream lives in the Control Center's own directory. If it
+	// cannot start, the Control Center runs without it (never fails a start).
+	s.anon = newAnonLimiter()
+	if as, err := activity.New(activity.Config{Dir: s.dir}); err != nil {
+		log.Warn("activity stream disabled", "err", err)
+	} else {
+		s.activity = as
+		s.activityRunners = newRunnerEvents(s)
+	}
 	mux := http.NewServeMux()
 	static, err := fs.Sub(webFS, "web")
 	if err != nil {
 		return nil, err
 	}
 	mux.Handle("GET /", http.FileServerFS(static))
+	mux.HandleFunc("GET /api/activity", s.activityFeed)
 	mux.HandleFunc("GET /login", s.linkLogin)
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("POST /api/logout", s.logout)
@@ -216,7 +288,13 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/runners/{runner}/install", s.runnerInstallState)
 	mux.HandleFunc("POST /api/runners/{runner}/install", s.startRunnerInstall)
 	mux.HandleFunc("GET /api/runner-version", s.runnerVersion)
+	mux.HandleFunc("GET /api/version", s.version)
+	mux.HandleFunc("GET /api/account", s.accountGet)
+	mux.HandleFunc("PUT /api/account", s.accountSet)
+	mux.HandleFunc("GET /api/preferences", s.preferencesGet)
+	mux.HandleFunc("PUT /api/preferences", s.preferencesSet)
 	mux.HandleFunc("POST /api/kill", s.killAll)
+	mux.HandleFunc("POST /api/resume", s.resumeAll)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/agents", s.agents)
 	mux.HandleFunc("GET /api/runners/{runner}/jobs/{id}", s.job)
@@ -240,6 +318,17 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/harnesses/{name}", s.harness)
 	mux.HandleFunc("PUT /api/harnesses", s.saveHarness)
 	mux.HandleFunc("DELETE /api/harnesses/{name}", s.deleteHarness)
+	// The npm registry's newest release of a harness runtime, cached for a
+	// quarter of an hour: the Versions tab's "newest release" line.
+	mux.HandleFunc("GET /api/harness-registry/{name}", s.harnessRegistry)
+	// The harness catalogue (harnesses.yaml): per-harness defaults such as
+	// the thinking budget. Distinct from /api/harnesses, the agent library.
+	mux.HandleFunc("GET /api/harness-catalog", s.harnessCatalogGet)
+	mux.HandleFunc("PUT /api/harness-catalog/{name}", s.harnessCatalogPut)
+	mux.HandleFunc("POST /api/harness-catalog/{name}/update", s.harnessCatalogUpdate)
+	mux.HandleFunc("GET /api/runners/{runner}/images/{image}/kept", s.runnerKeptImages)
+	mux.HandleFunc("DELETE /api/runners/{runner}/images/{image}/kept/{version}", s.runnerDeleteKeptImage)
+	mux.HandleFunc("DELETE /api/runners/{runner}/images/{image}", s.runnerRemoveImage)
 	mux.HandleFunc("GET /api/runners/{runner}/credentials", s.credentialList)
 	mux.HandleFunc("GET /api/runners/{runner}/tools/available", s.toolsAvailable)
 	mux.HandleFunc("PUT /api/runners/{runner}/credentials/{name}", s.credentialSet)
@@ -248,8 +337,15 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("PUT /api/credentials/{name}", s.credentialStore)
 	mux.HandleFunc("DELETE /api/credentials/{name}", s.credentialDelete)
 	mux.HandleFunc("POST /api/credentials/{name}/copy", s.credentialCopy)
+	mux.HandleFunc("GET /api/mcp-servers", s.mcpServersList)
+	mux.HandleFunc("GET /api/mcp-servers/{name}", s.mcpServerGet)
+	mux.HandleFunc("PUT /api/mcp-servers/{name}", s.mcpServerPut)
+	mux.HandleFunc("DELETE /api/mcp-servers/{name}", s.mcpServerDelete)
+	mux.HandleFunc("POST /api/mcp-servers/import", s.mcpServersImport)
+	mux.HandleFunc("POST /api/mcp-servers/{name}/test", s.mcpServerTest)
 	mux.HandleFunc("POST /api/harness/decode", s.harnessDecode)
 	mux.HandleFunc("POST /api/harness/encode", s.harnessEncode)
+	mux.HandleFunc("POST /api/harness/defaults", s.harnessDefaults)
 	mux.HandleFunc("GET /api/harness/limits", s.harnessLimits)
 	mux.HandleFunc("GET /api/variables", s.variablesGet)
 	mux.HandleFunc("PUT /api/variables/{name}", s.variablePut)
@@ -274,15 +370,25 @@ func NewServer(cfgPath, libDir string, log *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /api/remote/ca.pem", s.remoteCA)
 	mux.HandleFunc("GET /api/devices", s.devicesGet)
 	mux.HandleFunc("DELETE /api/devices/{name}", s.deviceDelete)
+	mux.HandleFunc("POST /api/local/register", s.localRegister)
 	mux.HandleFunc("POST /api/local/setup", s.localSetup)
 	mux.HandleFunc("POST /api/local/stop", s.localStop)
 	// The sign-in page's two routes live outside the guard; everything
-	// else behind it.
-	s.handler = s.auth.route(mux, map[string]http.Handler{
+	// else behind it. The activity middleware wraps the whole thing so it
+	// sees every request that reached a route (and reads r.Pattern, which
+	// the mux fills during dispatch, once the handler is done).
+	s.handler = s.activityMiddleware(s.auth.route(mux, map[string]http.Handler{
 		"POST /api/signin":      s.auth.public(s.signin),
 		"GET /api/signin/state": s.auth.public(s.signinState),
-	})
+	}))
 	return s, nil
+}
+
+// version answers GET /api/version with the Control Center's own build
+// version, so the badge beside the brand says what is running without a
+// build having to remember to update it. A build number is not a secret.
+func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"version": version.Version})
 }
 
 // ListenLoopback listens on addr, which must be a loopback IP and port:
@@ -315,6 +421,11 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	hosts := []string{l.Addr().String(), "localhost:" + port}
 	s.auth.setHosts(hosts)
 	s.startOnce()
+	if s.activityRunners != nil {
+		// The watchers start serving, not building: a Server that never
+		// serves opens no connections to any runner.
+		s.activityRunners.start()
+	}
 	srv := &http.Server{
 		Handler:           s.handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -326,6 +437,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
 	go s.heartbeat(ctx)
+	go s.rollAnon(ctx)
 	select {
 	case err := <-errc:
 		return err
@@ -335,6 +447,12 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	defer cancel()
 	err = srv.Shutdown(sctx)
 	s.remoteStop() // the remote face goes with the rest of it
+	if s.activity != nil {
+		if s.activityRunners != nil {
+			s.activityRunners.Close() // end the watchers, flush their log and cursors
+		}
+		_ = s.activity.Close() // flush the activity log before we go
+	}
 	return err
 }
 
@@ -356,6 +474,10 @@ func (s *Server) heartbeat(ctx context.Context) {
 				s.log.Warn("runner not reached", "runner", v.Name, "err", v.Error)
 			}
 		}
+		// The beat is also where a runner meets the price table again:
+		// one that was busy or off when it last changed wears it now
+		// (ADR-0030). Runners that already wear it are skipped.
+		s.pushPrices(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -444,6 +566,9 @@ func (s *Server) client(name string) (*runnerd.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Every call this client makes lands in the activity log, named by the
+	// runner's configured name (ADR-0034).
+	c.SetObserver(ref.Name, s.reportRunnerCall)
 	s.clients[ref] = c
 	return c, nil
 }
@@ -466,6 +591,34 @@ type RunnerView struct {
 	// LocalUpdate is set on the Mac's own runner when it runs another
 	// version than this Control Center: the version an update brings.
 	LocalUpdate string `json:"localUpdate,omitempty"`
+	// LastContact is when this runner last answered a status call, kept
+	// in memory so a runner that is down now still says when it was last
+	// heard from; nil for one this Control Center has never heard from.
+	// In memory only: a restart forgets, and no file carries it.
+	LastContact *time.Time `json:"lastContact,omitempty"`
+}
+
+// markSeen remembers that a runner answered its status just now. The
+// memory is in memory only: a restart forgets, and that is the point -
+// nothing on disk carries a runner's last word.
+func (s *Server) markSeen(name string) {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	if s.seen == nil {
+		s.seen = map[string]time.Time{}
+	}
+	s.seen[name] = time.Now()
+}
+
+// lastSeen is when a runner last answered a status call, or nil for one
+// this Control Center has never heard from since it started.
+func (s *Server) lastSeen(name string) *time.Time {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	if t, ok := s.seen[name]; ok {
+		return &t
+	}
+	return nil
 }
 
 // fillLocal sets what only the Mac's own runner's card shows.
@@ -496,6 +649,15 @@ func (s *Server) eachRunner(ctx context.Context, fn func(ctx context.Context, c 
 				err = fn(rctx, c, ref)
 				cancel()
 			}
+			if err == nil {
+				// A runner a Resume-all could not reach accepts jobs
+				// again now that it answers. Its own deadline: the
+				// request's may already be spent, and the retry is
+				// worth finishing.
+				pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), runnerTimeout)
+				s.retryPendingResume(pctx, c, ref)
+				pcancel()
+			}
 			if err != nil {
 				out[i].Error = safetext.String(err.Error())
 			}
@@ -513,6 +675,10 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 		views := make([]RunnerView, len(cfg.Runners))
 		for i, ref := range cfg.Runners {
 			views[i].RunnerRef = ref
+			views[i].LastContact = s.lastSeen(ref.Name)
+			// The Control Center's own knowledge, no runner is asked: a page
+			// opened during an update has to know that one is going on.
+			views[i].Installing = s.installing(ref.Name)
 		}
 		writeJSON(w, http.StatusOK, views)
 		return
@@ -521,6 +687,9 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 	got := map[string]RunnerView{}
 	views := s.eachRunner(r.Context(), func(ctx context.Context, c *runnerd.Client, ref RunnerRef) error {
 		v, err := runnerStatus(ctx, c)
+		if err == nil {
+			s.markSeen(ref.Name)
+		}
 		mu.Lock()
 		got[ref.Name] = v
 		mu.Unlock()
@@ -529,6 +698,8 @@ func (s *Server) runners(w http.ResponseWriter, r *http.Request) {
 	for i := range views {
 		views[i].Status, views[i].Plugins = got[views[i].Name].Status, got[views[i].Name].Plugins
 		views[i].Installing = s.installing(views[i].Name)
+		s.fillUpdate(&views[i])
+		views[i].LastContact = s.lastSeen(views[i].Name)
 		s.fillLocal(&views[i])
 	}
 	writeJSON(w, http.StatusOK, views)
@@ -550,11 +721,16 @@ func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		var st RunnerView
 		st, err = runnerStatus(ctx, c)
+		if err == nil {
+			s.markSeen(name)
+		}
 		v.Status, v.Plugins = st.Status, st.Plugins
 	}
 	if err != nil {
 		v.Error = safetext.String(err.Error())
 	}
+	v.LastContact = s.lastSeen(name)
+	s.fillUpdate(&v)
 	s.fillLocal(&v)
 	writeJSON(w, http.StatusOK, v)
 }
@@ -572,6 +748,22 @@ func runnerStatus(ctx context.Context, c *runnerd.Client) (RunnerView, error) {
 	return RunnerView{Status: &st, Plugins: pl}, nil
 }
 
+// runnerConfig is the config a runner change writes: the runners it was
+// given, and everything else exactly as the file holds it. The remote
+// listener's address and the device list live in this same file, and the
+// device list is written by the hub behind this server's back, so the file
+// - not the copy in memory - is what a runner save must keep. A runner
+// joining, changing or leaving must not take a paired phone with it.
+func (s *Server) runnerConfig(runners []RunnerRef) *Config {
+	next := &Config{Runners: runners}
+	if onDisk, err := LoadConfig(s.cfgPath); err == nil {
+		next.Remote = onDisk.Remote
+	} else {
+		next.Remote = s.cfg.Remote
+	}
+	return next
+}
+
 func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 	var ref RunnerRef
 	if !readJSON(w, r, &ref) {
@@ -583,13 +775,16 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Errorf("a runner called %s exists already", ref.Name))
 		return
 	}
-	next := &Config{Runners: append(append([]RunnerRef(nil), s.cfg.Runners...), ref)}
+	next := s.runnerConfig(append(append([]RunnerRef(nil), s.cfg.Runners...), ref))
 	if err := SaveConfig(s.cfgPath, next); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	s.cfg = next
 	s.log.Info("runner added", "runner", ref.Name, "ssh", ref.SSH, "socket", ref.Socket)
+	// A runner that joins wears the price table from its first contact
+	// (ADR-0030), in the background: adding answers before it does.
+	s.pushPricesLater()
 	writeJSON(w, http.StatusCreated, ref)
 }
 
@@ -621,7 +816,7 @@ func (s *Server) updateRunner(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Errorf("a runner called %s exists already", ref.Name))
 		return
 	}
-	next := &Config{Runners: append([]RunnerRef(nil), s.cfg.Runners...)}
+	next := s.runnerConfig(append([]RunnerRef(nil), s.cfg.Runners...))
 	next.Runners[i] = ref
 	if err := SaveConfig(s.cfgPath, next); err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -636,12 +831,13 @@ func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("runner")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := &Config{}
+	var kept []RunnerRef
 	for _, ref := range s.cfg.Runners {
 		if ref.Name != name {
-			next.Runners = append(next.Runners, ref)
+			kept = append(kept, ref)
 		}
 	}
+	next := s.runnerConfig(kept)
 	if len(next.Runners) == len(s.cfg.Runners) {
 		writeError(w, http.StatusNotFound, errNotFound("no runner called "+name))
 		return
@@ -679,6 +875,103 @@ func (s *Server) killAll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, views)
 }
 
+// resumeAllView is one runner's answer to a Resume-all.
+type resumeAllView struct {
+	Runner string `json:"runner"`
+	// Schedules is how many schedules Stop all had paused on this runner
+	// were brought back (0 when the runner was not asked to, or had none).
+	Schedules int `json:"schedules"`
+	// Error is why this runner could not be reached or resumed; the
+	// Control Center remembers it and resumes it the next time it answers.
+	Error string `json:"error,omitempty"`
+}
+
+// resumeAll releases the kill switch on every runner and, unless asked
+// not to (?schedules=false), brings back the schedules Stop all paused:
+// exactly the ones the runner marked, never a hand pause. A runner that
+// could not be reached is remembered and accepts jobs the next time the
+// Control Center talks to it. One click, every runner in parallel.
+func (s *Server) resumeAll(w http.ResponseWriter, r *http.Request) {
+	withSchedules := r.URL.Query().Get("schedules") != "false"
+	s.log.Info("resume on every runner", "schedules", withSchedules)
+	var mu sync.Mutex
+	counts := map[string]int{}
+	views := s.eachRunner(r.Context(), func(ctx context.Context, c *runnerd.Client, ref RunnerRef) error {
+		n, err := resumeOne(ctx, c, withSchedules)
+		mu.Lock()
+		counts[ref.Name] = n
+		mu.Unlock()
+		return err
+	})
+	out := make([]resumeAllView, len(views))
+	for i, v := range views {
+		out[i] = resumeAllView{Runner: v.Name, Schedules: counts[v.Name], Error: v.Error}
+		if v.Error != "" {
+			s.rememberPendingResume(v.Name, withSchedules)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// resumeOne releases one runner's kill switch and, when withSchedules,
+// resumes the schedules Stop all paused on it. The runner comes first:
+// the runner refuses a schedule resume while its kill switch is engaged.
+// It returns how many schedules it brought back.
+func resumeOne(ctx context.Context, c *runnerd.Client, withSchedules bool) (int, error) {
+	if err := c.Resume(ctx); err != nil {
+		return 0, err
+	}
+	if !withSchedules {
+		return 0, nil
+	}
+	scheds, err := c.Schedules(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, sc := range scheds {
+		if sc.PausedBy == runner.PausedByStopAll && sc.State == runner.SchedulePaused {
+			if err := c.ScheduleAction(ctx, sc.ID, "resume"); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
+}
+
+// rememberPendingResume marks a runner a Resume-all could not reach: it
+// accepts jobs again the next time the Control Center talks to it.
+func (s *Server) rememberPendingResume(name string, withSchedules bool) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if s.pendingResume == nil {
+		s.pendingResume = map[string]bool{}
+	}
+	s.pendingResume[name] = withSchedules
+}
+
+// retryPendingResume brings back a runner a Resume-all could not reach,
+// the next time it answers ("they resume when they answer"). It runs
+// inside eachRunner after a call to the runner succeeded. A failure here
+// keeps it pending: the next answer tries again.
+func (s *Server) retryPendingResume(ctx context.Context, c *runnerd.Client, ref RunnerRef) {
+	s.pendingMu.Lock()
+	withSchedules, ok := s.pendingResume[ref.Name]
+	s.pendingMu.Unlock()
+	if !ok {
+		return
+	}
+	if _, err := resumeOne(ctx, c, withSchedules); err != nil {
+		s.log.Warn("a pending resume did not take", "runner", ref.Name, "err", err)
+		return
+	}
+	s.pendingMu.Lock()
+	delete(s.pendingResume, ref.Name)
+	s.pendingMu.Unlock()
+	s.log.Info("a runner Resume-all could not reach accepted jobs again", "runner", ref.Name)
+}
+
 // withRunner runs fn against the request's runner and writes its result.
 func (s *Server) withRunner(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, c *runnerd.Client) (any, error)) {
 	c, err := s.client(r.PathValue("runner"))
@@ -690,7 +983,7 @@ func (s *Server) withRunner(w http.ResponseWriter, r *http.Request, fn func(ctx 
 	defer cancel()
 	v, err := fn(ctx, c)
 	if err != nil {
-		writeError(w, statusFor(err), err)
+		writeError(w, statusFor(err), userErr(err, r.PathValue("runner")))
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
@@ -726,6 +1019,13 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 	sortJobs(jobs)
 	if jobs == nil {
 		jobs = []JobView{}
+	}
+	// The lists wear every job but its prompt: a prompt can be 256 KB
+	// (spec.MaxPromptBytes) and every open page polls the job lists every
+	// second. The record view reads the prompt from the single-job GET,
+	// where it belongs; the runner's stored job.json keeps it either way.
+	for i := range jobs {
+		jobs[i].Prompt = ""
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "errors": errs})
 }
@@ -1085,10 +1385,14 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 
 // Check is what the UI shows before a harness may start.
 type Check struct {
-	Valid   bool     `json:"valid"`
-	Errors  []string `json:"errors,omitempty"`
-	Name    string   `json:"name,omitempty"`
-	Target  string   `json:"target,omitempty"`
+	Valid  bool     `json:"valid"`
+	Errors []string `json:"errors,omitempty"`
+	Name   string   `json:"name,omitempty"`
+	Target string   `json:"target,omitempty"`
+	// Model is the identifier of the model the harness runs, from its own
+	// spec: the agent page names it before there is a run to report one, the
+	// way the agents list already does. Empty when the harness names none.
+	Model   string   `json:"model,omitempty"`
 	Risk    string   `json:"risk,omitempty"`
 	Reasons []string `json:"reasons,omitempty"`
 	Explain []string `json:"explain,omitempty"`
@@ -1133,7 +1437,11 @@ func checkHarness(yamlDoc string) (Check, *spec.Harness) {
 		return Check{Errors: splitErrors(err)}, nil
 	}
 	risk, why := e.Risk()
-	c := Check{Valid: true, Name: h.Metadata.Name, Target: h.Spec.Target, Risk: risk.String(), Reasons: why,
+	var model string
+	if h.Spec.Model != nil {
+		model = h.Spec.Model.Name
+	}
+	c := Check{Valid: true, Name: h.Metadata.Name, Target: h.Spec.Target, Model: model, Risk: risk.String(), Reasons: why,
 		Explain: e.Explain(), Reach: e.Reach(), MaxCostUSD: h.Spec.Budget.MaxCostUSD, MaxTokens: h.Spec.Budget.MaxTokens}
 	switch {
 	case h.Spec.Trigger.Schedule != "":
@@ -1162,13 +1470,25 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 // read, or a supervisor it does not hold, explains the harness alone - the
 // runner re-checks everything at submit either way.
 func (s *Server) checkDoc(yamlDoc string) Check {
-	c, h := checkHarness(yamlDoc)
+	// The check must say what a run would do: catalogue references
+	// resolved into their entries, so the explanation names the servers.
+	resolved, err := s.resolveMCP([]byte(yamlDoc))
+	if err != nil {
+		return Check{Errors: []string{err.Error()}}
+	}
+	// The check must show the budget a run would use: the harness
+	// catalogue's thinking default resolved in, as s.run resolves it.
+	resolved = s.applyHarnessDefaults(resolved)
+	// The errors name a server by its name, never by its raw spec path:
+	// the person reads "MCP server svc-001", not "spec.mcp.servers[0]".
+	names := mcpNames([]byte(yamlDoc))
+	c, h := checkHarness(string(resolved))
 	if h == nil {
-		return c
+		return mapMCPPaths(names, c)
 	}
 	if h.Spec.Supervise != nil {
 		c.Supervising = true
-		es, _ := s.supervisees(h) // a library that will not read says nothing here; run refuses it
+		es, _ := s.supervisorMembers(h, "") // a library that will not read says nothing here; run refuses it
 		for _, e := range es {
 			c.Supervises = append(c.Supervises, e.name)
 		}
@@ -1209,17 +1529,28 @@ func (s *Server) checkDoc(yamlDoc string) Check {
 			c.OffWhy = offConnectionWhy(c.Name, conn)
 		}
 	}
-	return c
+	return mapMCPPaths(names, c)
+}
+
+// libraryParse reads a library entry as a harness: its document resolved
+// (catalogue references inlined) and parsed. An entry that does not
+// resolve is an error to its caller, as one that does not parse is.
+func (s *Server) libraryParse(name string) (*spec.Harness, error) {
+	data, err := s.lib.Get(name)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := s.resolveMCP(data)
+	if err != nil {
+		return nil, err
+	}
+	return spec.Parse(resolved)
 }
 
 // libraryHarness parses a library harness by name: nil when the library
 // does not hold it or it stopped being valid.
 func (s *Server) libraryHarness(name string) *spec.Harness {
-	data, err := s.lib.Get(name)
-	if err != nil {
-		return nil
-	}
-	h, err := spec.Parse(data)
+	h, err := s.libraryParse(name)
 	if err != nil {
 		return nil
 	}
@@ -1233,16 +1564,31 @@ type supervisee struct {
 	h    *spec.Harness
 }
 
-// supervisees collects the agents of a supervisor from the library: the
-// harnesses that name it, are not it, and carry its target, by name. The
-// runner re-checks every one of them at submit; the Control Center only
+// supervisorMembers collects the agents of a supervisor from the library:
+// the harnesses that name it and can run where it runs. runner is the local
+// runner the supervisor runs on - at run, the one asked; at save and in the
+// check behind the confirm dialog, "" while it is not known, and then the
+// supervisor's own pin is all there is to go by.
+//
+// A member pinned to the supervisor's own runner belongs to it, and so does
+// one that is not pinned at all: it runs wherever its supervisor runs. A
+// member pinned to ANOTHER local runner is refused with the plain words,
+// because leaving it out of the bundle would start a different run than the
+// one a person confirmed. A member meant for another kind of runner (a
+// server target) is left out: it is another runner's agent.
+//
+// A library entry that stopped being valid on disk is left out too: the
+// runner would refuse it, and a stale file must not block a supervisor's
+// run. The runner re-checks every member at submit; the Control Center only
 // collects what a person can see in the confirm dialog before approving.
-// A library entry that stopped being valid on disk is left out: the runner
-// would refuse it, and a stale file must not block a supervisor's run.
-func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
+func (s *Server) supervisorMembers(sup *spec.Harness, runner string) ([]supervisee, error) {
 	list, err := s.lib.List()
 	if err != nil {
 		return nil, err
+	}
+	supPin, supPinned := strings.CutPrefix(sup.Spec.Target, "local:")
+	if !supPinned {
+		supPin = runner
 	}
 	var out []supervisee
 	for _, e := range list {
@@ -1253,13 +1599,57 @@ func (s *Server) supervisees(sup *spec.Harness) ([]supervisee, error) {
 		if err != nil {
 			continue // it went away between the list and the read
 		}
+		// The pin is read from the document as it is on disk, before any
+		// unwinding: the check has to see what the member says, not what
+		// the runner is about to be handed.
 		a, err := spec.Parse(data)
-		if err != nil || a.Spec.Supervisor != sup.Metadata.Name || a.Spec.Target != sup.Spec.Target {
+		if err != nil || a.Spec.Supervisor != sup.Metadata.Name {
 			continue
 		}
-		out = append(out, supervisee{name: a.Metadata.Name, doc: string(data), h: a})
+		if !memberRunsWhere(a.Spec.Target, sup.Spec.Target, supPin) {
+			if name, pinned := strings.CutPrefix(a.Spec.Target, "local:"); pinned && name != supPin {
+				return nil, fmt.Errorf("member %s is pinned to %s, but this supervisor runs on %s", e.Name, name, supPin)
+			}
+			continue
+		}
+		// The bundle the runner gets is resolved like any run's: a member
+		// that does not resolve is left out, as one that does not parse is.
+		resolved, err := s.resolveMCP(data)
+		if err != nil {
+			continue
+		}
+		m, err := spec.Parse(resolved)
+		if err != nil {
+			continue
+		}
+		out = append(out, supervisee{name: m.Metadata.Name, doc: string(resolved), h: m})
 	}
 	return out, nil
+}
+
+// memberRunsWhere says whether a member's target and its supervisor's name
+// the same runner, where supPin is the local runner the supervisor runs on
+// ("" while it is not known). A target that pins a local runner and the
+// plain "local" are that runner there, so a pinned member and an unpinned
+// one both belong to a supervisor pinned to it; two server targets have to
+// be the same server.
+func memberRunsWhere(member, sup, supPin string) bool {
+	mPin, mPinned := strings.CutPrefix(member, "local:")
+	sPin, sPinned := strings.CutPrefix(sup, "local:")
+	if !mPinned && !sPinned {
+		return member == sup
+	}
+	if strings.HasPrefix(member, "server:") || strings.HasPrefix(sup, "server:") {
+		return false
+	}
+	m, s := supPin, supPin
+	if mPinned {
+		m = mPin
+	}
+	if sPinned {
+		s = sPin
+	}
+	return m == s
 }
 
 type runRequest struct {
@@ -1293,7 +1683,19 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errString("confirm that you reviewed what this harness may do"))
 		return
 	}
-	chk, h := checkHarness(req.YAML)
+	// The runner only ever sees inline definitions: references to the MCP
+	// catalogue are resolved here, and the resolved document is what a
+	// schedule stores and the runner is given.
+	resolved, err := s.resolveMCP([]byte(req.YAML))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	// The harness catalogue's thinking budget is resolved into the document
+	// before it is checked, explained and handed to the runner, so all three
+	// see the effective budget. The library file on disk is never rewritten.
+	resolved = s.applyHarnessDefaults(resolved)
+	chk, h := checkHarness(string(resolved))
 	if !chk.Valid {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the harness is not valid", "check": chk})
 		return
@@ -1317,7 +1719,20 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	if st.Target != h.Spec.Target {
+	// A target that pins a local runner ("local:<name>") is checked here,
+	// where the runner is known: the runner keeps one comparison against
+	// its own target, so the name is settled here and the document the
+	// runner receives carries the plain "local".
+	wantTarget := h.Spec.Target
+	if name, ok := strings.CutPrefix(h.Spec.Target, "local:"); ok {
+		if name != req.Runner {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("this agent is pinned to the local runner %q, but %s was asked: pick the pinned runner or change spec.target",
+				name, req.Runner))
+			return
+		}
+		wantTarget = "local"
+	}
+	if st.Target != wantTarget {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("this harness is meant for %q, but runner %s is %q: change spec.target or pick another runner",
 			h.Spec.Target, req.Runner, st.Target))
 		return
@@ -1326,6 +1741,18 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	names := slices.Clone(h.Spec.Permissions.Credentials)
 	for _, s := range h.Spec.Permissions.Secrets {
 		names = append(names, s.Name)
+	}
+	// The resolved servers grant names too: a server's credential and the
+	// secrets its env references are copied with the harness's own.
+	for _, srv := range h.Spec.MCP.Servers {
+		if srv.Credential != "" {
+			names = append(names, srv.Credential)
+		}
+		for _, ev := range srv.Env {
+			if ev.Secret != "" {
+				names = append(names, ev.Secret)
+			}
+		}
 	}
 	if len(names) > 0 {
 		cctx, ccancel := context.WithTimeout(r.Context(), adminTimeout)
@@ -1342,11 +1769,20 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	}
 	// A supervisor travels with the agents it was given: the exact
 	// documents the confirm dialog showed, collected from the library.
-	doc := req.YAML
+	doc := string(resolved)
+	// The pinned target is unwound here, on a copy: the name was settled
+	// above and the runner compares against its own target alone, while the
+	// member checks below still read the pin from the parsed harness.
+	if pinned, ok := s.pinLocalDoc(h); ok {
+		doc = string(pinned)
+	}
 	if h.Spec.Supervise != nil {
-		agents, err := s.supervisees(h)
+		// A member pinned to another local runner is refused here, before
+		// the bundle is built: the supervisor would run without it, and a
+		// silent omission is not a decision a person made.
+		agents, err := s.supervisorMembers(h, req.Runner)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
+			writeError(w, http.StatusBadRequest, err)
 			return
 		}
 		actual := make([]string, 0, len(agents))
@@ -1375,31 +1811,44 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		for _, a := range agents {
-			doc += "\n---\n" + a.doc
-		}
+		// Each member's document carries the catalogue's thinking budget too:
+		// a member must run under a supervisor exactly as it would alone.
+		doc = s.superviseeDocs(doc, agents)
 	}
 	if chk.Trigger != "" {
 		sc, err := c.AddSchedule(ctx, []byte(doc))
 		if err != nil {
-			writeError(w, statusFor(err), err)
+			writeError(w, statusFor(err), userErr(err, req.Runner))
 			return
 		}
+		setAbout(w, activity.About{Runner: req.Runner, Agent: h.Metadata.Name})
 		s.log.Info("schedule added", "runner", req.Runner, "schedule", sc.ID, "harness", h.Metadata.Name, "risk", chk.Risk)
 		writeJSON(w, http.StatusCreated, map[string]string{"runner": req.Runner, "schedule": sc.ID})
 		return
 	}
-	id, err := c.Submit(ctx, []byte(doc))
+	// The runner starts the job whether or not the browser still waits: a page
+	// that is loaded again meanwhile must not turn a run that began into
+	// "could not start a run". The first job with a tool fetches it before the
+	// runner answers, so this waits longer than a plain question does.
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), submitTimeout)
+	defer scancel()
+	id, err := c.Submit(sctx, []byte(doc))
+	if err == nil {
+		// This Control Center will write its own "Started a run:" for
+		// this exact job: the runner's start line stays quiet for it.
+		s.activityRunners.noteSubmitJob(id)
+	}
 	if err != nil {
-		writeError(w, statusFor(err), err)
+		writeError(w, statusFor(err), userErr(err, req.Runner))
 		return
 	}
+	setAbout(w, activity.About{Runner: req.Runner, Job: id, Agent: h.Metadata.Name})
 	s.log.Info("job started", "runner", req.Runner, "job", id, "harness", h.Metadata.Name, "risk", chk.Risk)
 	writeJSON(w, http.StatusCreated, map[string]string{"runner": req.Runner, "id": id})
 }
 
 func (s *Server) harnesses(w http.ResponseWriter, _ *http.Request) {
-	list, err := s.lib.List()
+	list, err := s.agentEntries()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1416,6 +1865,9 @@ func (s *Server) harness(w http.ResponseWriter, r *http.Request) {
 		writeError(w, statusFor(err), err)
 		return
 	}
+	// The prompt travels with the job, not with the harness: the record
+	// view opens a run with the prompt that run was submitted with, so a
+	// harness edited since does not put words in its runs' mouths.
 	writeJSON(w, http.StatusOK, map[string]any{"yaml": string(data), "check": s.checkDoc(string(data))})
 }
 
@@ -1444,12 +1896,21 @@ func (s *Server) saveHarness(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// A supervisor whose member is pinned elsewhere is refused at save too:
+	// the person should hear it now, not at the first run.
+	if h, err := spec.Parse([]byte(b.YAML)); err == nil && h.Spec.Supervise != nil {
+		if _, err := s.supervisorMembers(h, ""); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+	}
 	name, err := s.lib.Put([]byte(b.YAML))
 	if err != nil {
 		chk, _ := checkHarness(b.YAML)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "check": chk})
 		return
 	}
+	setAbout(w, activity.About{Agent: name})
 	s.log.Info("harness saved", "harness", name)
 	writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }
@@ -1464,6 +1925,17 @@ func (s *Server) deleteHarness(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- helpers ---
+
+// userErr turns a runner's refusal into the sentence a person needs: the
+// runner says "resume the runner", which means nothing outside the
+// runner, and accepting jobs again happens on the Runners page.
+func userErr(err error, name string) error {
+	var api *runnerd.APIError
+	if errors.As(err, &api) && api.Code == runnerd.CodeKilled {
+		return fmt.Errorf("runner %s refuses new jobs after Stop all: accept jobs again on the Runners page", name)
+	}
+	return err
+}
 
 func statusFor(err error) int {
 	var nf notFound

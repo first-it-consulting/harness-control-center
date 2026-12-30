@@ -414,7 +414,7 @@ func TestAvailableToolsWhenTheMirrorIsDown(t *testing.T) {
 	// are exercised against a real signed index in TestAvailableTools.
 	r, err := New(Config{
 		Provider:    newFakeProvider(),
-		Images:      []string{"base"},
+		Images:      []string{"base", "claude-code"},
 		Tools:       map[string]*tools.Catalog{"base": cat},
 		ToolSources: map[string]tools.Source{"base": {Mirror: "https://mirror.invalid/alpine", Repos: []string{"main"}, Keys: t.TempDir()}},
 	})
@@ -444,8 +444,8 @@ func TestOnDemandToolUsesTheCachedIndex(t *testing.T) {
 	r, err := New(Config{
 		Provider:    p,
 		Target:      "local",
-		Images:      []string{"base"},
-		ToolSources: map[string]tools.Source{"base": mirror.Source()},
+		Images:      []string{"base", "claude-code"},
+		ToolSources: map[string]tools.Source{"claude-code": mirror.Source()},
 		ToolCache:   cache,
 	})
 	if err != nil {
@@ -462,7 +462,7 @@ spec:
   runtime: claude-code
   target: local
   prompt: hi
-  sandbox: {image: base, cpus: 2, memoryMiB: 512, timeout: 10m}
+  sandbox: {image: claude-code, cpus: 2, memoryMiB: 512, timeout: 10m}
   permissions: {tools: {install: [testtool]}}
 `))
 		if err != nil {
@@ -509,7 +509,7 @@ func newCommunityRunner(t *testing.T, dead, forged map[string]bool) (*Runner, *m
 	}
 	r, err := New(Config{
 		Provider:    newFakeProvider(),
-		Images:      []string{"base"},
+		Images:      []string{"base", "claude-code"},
 		ToolSources: map[string]tools.Source{"base": mirror.Source()},
 		ToolCache:   cache,
 	})
@@ -631,7 +631,7 @@ func TestMainWinsWhenBothRepositoriesCarryAName(t *testing.T) {
 	}
 	r, err := New(Config{
 		Provider:    newFakeProvider(),
-		Images:      []string{"base"},
+		Images:      []string{"base", "claude-code"},
 		ToolSources: map[string]tools.Source{"base": mirror.Source()},
 		ToolCache:   cache,
 	})
@@ -661,7 +661,7 @@ func TestMirrorThisRunnerWillNotFetchFrom(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base"},
+			r, err := New(Config{Provider: newFakeProvider(), Images: []string{"base", "claude-code"},
 				ToolSources: map[string]tools.Source{"base": src}, ToolCache: cache})
 			if err != nil {
 				t.Fatal(err)
