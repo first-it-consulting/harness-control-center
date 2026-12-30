@@ -336,20 +336,14 @@ type statusWriter struct {
 	wrote   bool
 }
 
+// WriteHeader is all there is to watch: a body written without it is a 200,
+// which is what status starts as.
 func (w *statusWriter) WriteHeader(code int) {
 	if !w.wrote {
 		w.status = code
 		w.wrote = true
 	}
 	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusWriter) Write(b []byte) (int, error) {
-	if !w.wrote {
-		w.status = http.StatusOK
-		w.wrote = true
-	}
-	return w.ResponseWriter.Write(b)
 }
 
 func (w *statusWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }

@@ -80,11 +80,18 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errString("the action is update, rollback, rebuild or add"))
 		return
 	}
-	if req.Base != "" && !slices.Contains(spec.Bases, req.Base) {
-		writeError(w, http.StatusBadRequest, fmt.Errorf("the base must be one of %s", strings.Join(spec.Bases, ", ")))
-		return
+	// From here on the base is the entry of our own list, not the request's
+	// text: it becomes part of an image name, a path and a log line.
+	base := ""
+	if req.Base != "" {
+		i := slices.Index(spec.Bases, req.Base)
+		if i < 0 {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("the base must be one of %s", strings.Join(spec.Bases, ", ")))
+			return
+		}
+		base = spec.Bases[i]
 	}
-	image := spec.ImageFor(name, req.Base)
+	image := spec.ImageFor(name, base)
 	if req.Action == "add" && image == name {
 		writeError(w, http.StatusBadRequest, errString("every runner has the default base; name another one to add"))
 		return
@@ -114,7 +121,7 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	target, installed := st.Target, harnessVersionOf(st, image)
 	route := harnessUpdateRoute(target)
 	if image != name && route == "ssh" {
-		writeError(w, http.StatusConflict, fmt.Errorf("%s is a Linux runner, and those cannot build the %s base yet", ref.Name, req.Base))
+		writeError(w, http.StatusConflict, fmt.Errorf("%s is a Linux runner, and those cannot build the %s base yet", ref.Name, base))
 		return
 	}
 	if req.Action == "add" {
@@ -126,7 +133,7 @@ func (s *Server) harnessCatalogUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	// The build fetches the platform package, not the main one: the
 	// integrity sent must be the tarball's, or the fetch refuses it.
-	pk, ok := platformPackage(pkg, st.Arch, req.Base)
+	pk, ok := platformPackage(pkg, st.Arch, base)
 	if !ok {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("%s reports the architecture %q, which has no platform package", ref.Name, st.Arch))
 		return
